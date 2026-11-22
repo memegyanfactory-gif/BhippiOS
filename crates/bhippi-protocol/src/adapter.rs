@@ -1,0 +1,125 @@
+//! The contract between the core runtime and every agent adapter.
+//!
+//! An adapter wraps one CLI. `start` launches a session and returns two
+//! channels: commands in, normalized [`AgentEvent`]s out. Channels are
+//! `async-channel`, so either side may live on any executor.
+
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+
+use crate::{AgentEvent, ApprovalDecision, PermissionMode};
+
+/// A CLI found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Install {
+    pub path: PathBuf,
+    pub version: Option<String>,
+    /// `None` when the adapter cannot tell without starting a session.
+    pub logged_in: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Capabilities {
+    pub images: bool,
+    pub resume: bool,
+    pub mcp: bool,
+    pub usage: bool,
+    pub plan: bool,
+}
+
+/// An MCP server the session should connect to (ours runs on localhost).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServerRef {
+    pub name: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartOptions {
+    /// The project folder (or worktree) the agent works in.
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    pub mode: PermissionMode,
+    pub mcp_servers: Vec<McpServerRef>,
+    /// The CLI's own session id, to continue a previous conversation.
+    pub resume_id: Option<String>,
+    /// Extra environment, e.g. the config-dir variable that selects an account profile.
+    pub env: Vec<(String, String)>,
+}
+
+impl StartOptions {
+    pub fn new(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            cwd: cwd.into(),
+            model: None,
+            mode: PermissionMode::default(),
+            mcp_servers: Vec::new(),
+            resume_id: None,
+            env: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserInput {
+    pub text: String,
+    /// Files the user attached or mentioned with `@`.
+    pub files: Vec<PathBuf>,
+}
+
+impl UserInput {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self { text: text.into(), files: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionCommand {
+    /// Start a turn. The adapter answers with events ending in `Status(Idle | Done | Error)`.
+    Send(UserInput),
+    /// Answer an `ApprovalRequest`.
+    Approve { approval_id: String, decision: ApprovalDecision },
+    /// Stop the current turn; the session stays usable.
+    Interrupt,
+    SetModel(String),
+    SetMode(PermissionMode),
+    /// End the session and the CLI process. Dropping the sender does the same.
+    Dispose,
+}
+
+/// A live session. Closing `commands` (or sending `Dispose`) ends it; the
+/// adapter closes `events` once the CLI process has exited.
+#[derive(Debug, Clone)]
+pub struct SessionHandle {
+    pub commands: async_channel::Sender<SessionCommand>,
+    pub events: async_channel::Receiver<AgentEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AdapterError {
+    #[error("{0} is not installed")]
+    NotInstalled(String),
+    #[error("could not start the agent: {0}")]
+    Spawn(String),
+    #[error("the agent did not follow its protocol: {0}")]
+    Protocol(String),
+}
+
+/// One per CLI. Implementations must be cheap to keep around: no process is
+/// started until [`AgentAdapter::start`].
+///
+/// `start` is called from inside a Tokio runtime and may use `tokio::spawn`.
+/// After the session ends for any reason the adapter must close the event
+/// channel; a process that dies mid-turn is reported as `Error { fatal: true }`
+/// followed by `Status(Error)` before closing.
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    /// Stable id stored with each chat, e.g. `"claude"`.
+    fn id(&self) -> &str;
+    fn display_name(&self) -> &str;
+    fn capabilities(&self) -> Capabilities;
+    async fn detect(&self) -> Option<Install>;
+    async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError>;
+}

@@ -1,0 +1,17 @@
+[package]
+name = "bhippi-core"
+description = "Session runtime: starts agent sessions, persists their events, feeds the UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-protocol.workspace = true
+bhippi-store.workspace = true
+async-channel.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true

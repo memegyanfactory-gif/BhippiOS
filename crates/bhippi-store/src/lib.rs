@@ -212,6 +212,34 @@ impl Store {
         Ok(())
     }
 
+    /// The CLI's own session id for this chat, used to resume it later.
+    pub fn native_session_id(&self, chat_id: &str) -> Result<Option<String>> {
+        let id = self
+            .conn
+            .query_row("SELECT native_session_id FROM chats WHERE id = ?1", [chat_id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?;
+        Ok(id.flatten())
+    }
+
+    pub fn set_native_session_id(&self, chat_id: &str, native_id: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET native_session_id = ?1 WHERE id = ?2",
+            params![native_id, chat_id],
+        )?;
+        Ok(())
+    }
+
+    /// No agent survives an app restart, so chats left "running" or "waiting"
+    /// by the previous run go back to idle. Returns how many were reset.
+    pub fn reset_active_statuses(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE chats SET status = 'idle' WHERE status IN ('running', 'waiting')",
+            [],
+        )?)
+    }
+
     /// Archiving frees the chat's planet name for reuse.
     pub fn archive_chat(&self, id: &str) -> Result<()> {
         self.conn.execute(
@@ -383,6 +411,25 @@ mod tests {
         store.set_setting("theme", "dark").unwrap();
         store.set_setting("theme", "light").unwrap();
         assert_eq!(store.get_setting("theme").unwrap().as_deref(), Some("light"));
+    }
+
+    #[test]
+    fn native_session_id_is_stored_and_stale_statuses_reset() {
+        let (mut store, project) = store_with_project();
+        let running = store.create_chat(&project.id, "claude").unwrap();
+        let done = store.create_chat(&project.id, "claude").unwrap();
+
+        assert_eq!(store.native_session_id(&running.id).unwrap(), None);
+        store.set_native_session_id(&running.id, Some("sess-1")).unwrap();
+        assert_eq!(store.native_session_id(&running.id).unwrap().as_deref(), Some("sess-1"));
+        assert_eq!(store.native_session_id("no-such-chat").unwrap(), None);
+
+        store.set_chat_status(&running.id, ChatStatus::Running).unwrap();
+        store.set_chat_status(&done.id, ChatStatus::Done).unwrap();
+        assert_eq!(store.reset_active_statuses().unwrap(), 1);
+
+        let statuses: Vec<_> = store.list_chats().unwrap().into_iter().map(|c| c.status).collect();
+        assert_eq!(statuses, [ChatStatus::Idle, ChatStatus::Done]);
     }
 
     #[test]

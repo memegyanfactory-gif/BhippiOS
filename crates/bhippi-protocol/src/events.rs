@@ -111,6 +111,17 @@ pub enum ExhaustedReason {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
 pub enum AgentEvent {
+    /// What the user sent. Written by the core, never by an adapter.
+    UserMessage {
+        message_id: String,
+        text: String,
+    },
+    /// The CLI's session is up. Carries its own session id when it reports one,
+    /// which is what a later resume needs.
+    SessionReady {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        native_session_id: Option<String>,
+    },
     MessageDelta {
         message_id: String,
         text: String,
@@ -191,6 +202,8 @@ impl AgentEvent {
     /// The tag stored in the `events.type` column.
     pub const fn type_name(&self) -> &'static str {
         match self {
+            Self::UserMessage { .. } => "user-message",
+            Self::SessionReady { .. } => "session-ready",
             Self::MessageDelta { .. } => "message-delta",
             Self::MessageDone { .. } => "message-done",
             Self::ThinkingDelta { .. } => "thinking-delta",
