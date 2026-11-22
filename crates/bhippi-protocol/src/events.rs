@@ -1,0 +1,253 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChatStatus {
+    #[default]
+    Idle,
+    Running,
+    /// Blocked on the user: an approval or a question.
+    Waiting,
+    Error,
+    Done,
+}
+
+impl ChatStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Running => "running",
+            Self::Waiting => "waiting",
+            Self::Error => "error",
+            Self::Done => "done",
+        }
+    }
+
+    /// Unknown values read back from storage fall back to `Idle`.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "running" => Self::Running,
+            "waiting" => Self::Waiting,
+            "error" => Self::Error,
+            "done" => Self::Done,
+            _ => Self::Idle,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Idle => "Idle",
+            Self::Running => "Running",
+            Self::Waiting => "Waiting for you",
+            Self::Error => "Error",
+            Self::Done => "Done",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ToolKind {
+    Bash,
+    Edit,
+    Read,
+    Search,
+    Web,
+    Mcp,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PermissionMode {
+    #[default]
+    Ask,
+    AutoEdit,
+    Plan,
+    FullAuto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ApprovalDecision {
+    AllowOnce,
+    AllowAlways,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PlanItemStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanItem {
+    pub content: String,
+    pub status: PlanItemStatus,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FileChange {
+    Created,
+    Modified,
+    Deleted,
+}
+
+/// Why an account can no longer serve a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ExhaustedReason {
+    UsageLimit,
+    RateLimit,
+    Quota,
+    AuthExpired,
+}
+
+/// The normalized event stream every adapter emits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "kebab-case")]
+pub enum AgentEvent {
+    MessageDelta {
+        message_id: String,
+        text: String,
+    },
+    MessageDone {
+        message_id: String,
+        text: String,
+    },
+    ThinkingDelta {
+        message_id: String,
+        text: String,
+    },
+    ToolStart {
+        tool_call_id: String,
+        kind: ToolKind,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<String>,
+    },
+    ToolUpdate {
+        tool_call_id: String,
+        output: String,
+    },
+    ToolEnd {
+        tool_call_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
+    },
+    ApprovalRequest {
+        approval_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        kind: ToolKind,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    PlanUpdate {
+        items: Vec<PlanItem>,
+    },
+    FileChanged {
+        path: String,
+        change: FileChange,
+    },
+    /// Every field is optional: adapters report only what their CLI reports.
+    Usage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_tokens: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_tokens: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_used: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_limit: Option<u64>,
+    },
+    Status {
+        status: ChatStatus,
+    },
+    AccountExhausted {
+        reason: ExhaustedReason,
+        /// Unix seconds, when the CLI reports a reset time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<i64>,
+    },
+    Error {
+        message: String,
+        #[serde(default)]
+        fatal: bool,
+    },
+}
+
+impl AgentEvent {
+    /// The tag stored in the `events.type` column.
+    pub const fn type_name(&self) -> &'static str {
+        match self {
+            Self::MessageDelta { .. } => "message-delta",
+            Self::MessageDone { .. } => "message-done",
+            Self::ThinkingDelta { .. } => "thinking-delta",
+            Self::ToolStart { .. } => "tool-start",
+            Self::ToolUpdate { .. } => "tool-update",
+            Self::ToolEnd { .. } => "tool-end",
+            Self::ApprovalRequest { .. } => "approval-request",
+            Self::PlanUpdate { .. } => "plan-update",
+            Self::FileChanged { .. } => "file-changed",
+            Self::Usage { .. } => "usage",
+            Self::Status { .. } => "status",
+            Self::AccountExhausted { .. } => "account-exhausted",
+            Self::Error { .. } => "error",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_name_matches_the_serialized_tag() {
+        let events = [
+            AgentEvent::MessageDelta { message_id: "m".into(), text: "hi".into() },
+            AgentEvent::ToolStart {
+                tool_call_id: "t".into(),
+                kind: ToolKind::Bash,
+                title: "ls".into(),
+                input: None,
+            },
+            AgentEvent::Status { status: ChatStatus::Waiting },
+            AgentEvent::AccountExhausted {
+                reason: ExhaustedReason::UsageLimit,
+                resets_at: Some(1),
+            },
+            AgentEvent::Error { message: "x".into(), fatal: false },
+        ];
+        for event in events {
+            let json = serde_json::to_value(&event).unwrap();
+            assert_eq!(json["t"], event.type_name());
+            let back: AgentEvent = serde_json::from_value(json).unwrap();
+            assert_eq!(back, event);
+        }
+    }
+
+    #[test]
+    fn chat_status_round_trips_through_storage_strings() {
+        for status in [
+            ChatStatus::Idle,
+            ChatStatus::Running,
+            ChatStatus::Waiting,
+            ChatStatus::Error,
+            ChatStatus::Done,
+        ] {
+            assert_eq!(ChatStatus::parse(status.as_str()), status);
+        }
+        assert_eq!(ChatStatus::parse("something-new"), ChatStatus::Idle);
+    }
+}

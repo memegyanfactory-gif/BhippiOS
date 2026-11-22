@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/bhippi-protocol", "crates/bhippi-store", "app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+bhippi-protocol = { path = "crates/bhippi-protocol" }
+bhippi-store = { path = "crates/bhippi-store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.dev]
+# Keep our own code quick to rebuild, but make dependencies (GPU, text) fast at runtime.
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

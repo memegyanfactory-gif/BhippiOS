@@ -1,0 +1,457 @@
+# Bhippi OS — Build Plan
+
+A desktop app that runs many AI coding CLIs (Claude Code, Codex, OpenCode, Gemini/Antigravity, Grok, Kimi and others) side by side, across many projects at once, through one clean chat + terminal + browser + files interface, with handoffs between chats and automatic updates from GitHub.
+
+Repo: `https://github.com/memegyanfactory-gif/BhippiOS` (default remote, release source for updates)
+
+---
+
+## 1. Things to settle before coding
+
+| # | Item | Status / decision needed |
+|---|------|--------------------------|
+| 1 | **Repo visibility** | **Decided: private, always, personal use only.** Source and releases both live in the private repo. The app updates itself from private GitHub Releases using a read-only GitHub token that you paste once in Settings → Updates; it is stored in the OS keychain, never in the installer or the code (details in section 6). |
+| 0 | **Language** | **Decided: 100% Rust, including the UI. No Electron, no web UI (no HTML/CSS/JS for the app's own screens).** The one unavoidable exception is the built-in browser pane, which must embed Windows' WebView2 to display websites, because no Rust browser engine is usable yet; it shows web pages only, never the app's interface. |
+| 2 | **Tooling on this PC** | Git is installed. Rust (rustup, stable MSVC toolchain) and the Visual Studio C++ Build Tools are required to compile. Node and pnpm were installed for the abandoned Electron attempt and are no longer needed. |
+| 3 | **Look and feel** | Since this is a private, personal tool, the interface follows Claude Code desktop closely: same layout, spacing, sidebar, chat style, composer and pane behavior. It still carries the Bhippi name and its own logo and icons (no Anthropic logos or artwork bundled). If it is ever shared or made public, the visual identity must be changed first. |
+| 4 | **Code signing** | Not needed for personal use on Windows: SmartScreen warns once on first install ("More info → Run anyway") and updates then work unsigned. Only macOS would require signing for auto-update. |
+| 5 | **Platforms** | Windows only for now (your machine). macOS/Linux builds can be added to CI later if you need them. |
+| 6 | **CLI support facts to verify** | Each CLI's headless/JSON mode changes often. Phase 0 includes a one-day spike that verifies the exact flags per CLI (table in section 4) before adapters are written. Antigravity is primarily an IDE; whether it exposes a drivable CLI is unverified. Fallback for any CLI without a structured mode is the PTY adapter. |
+
+---
+
+## 2. Product in one page
+
+**Layout (three zones, all resizable):**
+
+```
+┌──────────────┬──────────────────────────────────┬───────────────────┐
+│ SIDEBAR      │ CHAT (or split: 2–4 chats)       │ SIDE PANE (tabs)  │
+│ + New chat   │  header: ☉ Saturn · Codex · proj │  Files │ Diff     │
+│ Search       │  ─────────────────────────────── │  Terminal         │
+│ ▾ Project A  │  messages, tool cards, diffs,    │  Browser          │
+│   ☉ Sun    ● │  approvals, plan/task list       │  Context          │
+│   ♄ Saturn ◐ │                                  │  Tasks            │
+│ ▾ Project B  │  ─────────────────────────────── │                   │
+│   ♂ Mars   ✓ │  composer: text, @files, /cmds,  │                   │
+│ Settings  ⬆  │  agent·model·mode pickers, send  │                   │
+└──────────────┴──────────────────────────────────┴───────────────────┘
+```
+
+- **Sidebar**: projects (folders) as groups; chats under each with a planet name, agent icon and live status dot (running, waiting for you, done, error). Pin, rename, archive, drag to split view. Update badge at the bottom.
+- **Chat**: streaming markdown, collapsible tool-call cards (command, file edit with inline diff, web fetch), approval prompts (Allow once / Always / Deny), a pinned task list, thinking sections collapsed by default.
+- **Composer**: multi-line, `@` file mentions, `/` commands, image paste, agent picker, model picker, permission mode picker (Ask / Auto-edit / Plan / Full auto), stop button, queue-while-running.
+- **Terminal pane**: real shell tabs per project. Also a "raw CLI" mode: open any agent's own TUI directly in a terminal tab, so everything can be done by chat *or* terminal.
+- **Browser pane**: built-in Chromium tabs with address bar; agents can drive it (navigate, click, type, read, screenshot) and you watch it happen and can take over.
+- **Files pane**: project tree, file viewer, and a "Changed in this chat" list with per-file diff, accept/revert.
+- **Context pane**: context-window meter (used / limit, split by system, files, conversation, tools), token and cost totals, files currently in context, a Compact button, MCP servers and tools active, session/loop status.
+- **Split view**: up to 4 chats visible at once; a "Mission Control" grid shows every running chat with last line of activity and pending approvals.
+
+**Chat names**: auto-assigned from a pool in order — Sun, Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, Neptune, Pluto, then moons and stars (Luna, Titan, Europa, Io, Ganymede, Callisto, Triton, Sirius, Vega, Orion, Rigel, Altair, Polaris…). Unique among active chats; reused only after archive; user can rename.
+
+---
+
+## 2a. The OS shell (what you see when the app opens)
+
+Bhippi OS opens full-window into a **desktop**, not a chat. Projects open as Claude-style workspaces on top of it.
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│  Bhippi   Projects  Window          ◐ 3 running   ☁ 24°   Sun 9:41   │  menu bar
+│                                                                      │
+│   ░░░░░░░░░░░░░ live wallpaper (looping video) ░░░░░░░░░░░░░░░░░░░   │
+│                                                                      │
+│   ┌─ Now working on ───────┐  ┌─ ARR ─────────┐  ┌─ Weather ──────┐  │
+│   │ ♄ Saturn · api-server  │  │ $48,200       │  │ 24° Clear      │  │
+│   │   running · 12 min     │  │ ▲ 6% · goal   │  │ H 29°  L 18°   │  │
+│   │ ♂ Mars · needs you     │  │ ████████░ 80% │  │ Rain at 6 PM   │  │
+│   └────────────────────────┘  └───────────────┘  └────────────────┘  │
+│   ┌─ Today ────────────────┐  ┌─ Recent projects ─────────────────┐  │
+│   │ 7 chats · 4 done       │  │ api-server   web-app   landing    │  │
+│   │ 1.2M tokens · $3.10    │  │ + New project                     │  │
+│   └────────────────────────┘  └───────────────────────────────────┘  │
+│                                                                      │
+│              ╭──────────────────────────────────────╮                │
+│              │ ⌂   ▣ api-server ●  ▣ web-app   ⚙   │   dock         │
+│              ╰──────────────────────────────────────╯                │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+- **Look**: macOS-style, built from our own components: translucent menu bar and dock (blur), rounded windows with soft shadows, traffic-light style window controls, spring animations. No Apple logos, icons, fonts or wallpapers are bundled.
+- **Live wallpaper**: a looping, muted video behind the desktop (decoded natively and painted as the bottom layer). You choose the file in Settings → Desktop (mp4/webm); a still image and a plain color are fallbacks. It pauses when the window is hidden, when a project window covers it, and on battery, so it costs nothing while you work.
+- **Widgets** (drag to arrange, each can be hidden):
+  - *Now working on*: every running or waiting chat across all projects, with status and a click-through.
+  - *ARR*: current value, change, and progress to a goal. Needs a data source (see open questions): manual entry, or a connector such as Stripe that computes it from subscriptions.
+  - *Weather*: current conditions and today's forecast from Open-Meteo (free, no key). Location is a city you set in Settings; it is not auto-detected.
+  - *Today*: chats run, finished, tokens and cost across all agents.
+  - *Recent projects*: open, continue last chat, or create new.
+- **Dock**: Home, one icon per open project (dot when an agent is running, badge when it needs you), Settings.
+- **Projects as windows**: opening a project animates a window over the desktop that contains the Claude-style workspace from section 2 (sidebar, chat, side panes). It can be maximized (default), tiled side by side with another project, or minimized to the dock.- **Projects root folder**: one setting (Settings → General → Projects folder). New projects are created as sub-folders there; any other folder can still be added as a project.
+
+## 2b. The Orchestrator and voice (double-tap Ctrl)
+
+**The Orchestrator** is one always-available main agent that sits above every project.
+
+- **Summon**: double-tap Ctrl anywhere in the app. A small floating bubble appears at the bottom centre (dictation-pill style), the mic opens, and you speak. Double-tap again or press Esc to dismiss. A global version (works while another app is focused) needs a low-level keyboard hook; it is an opt-in setting because such hooks see all key presses.
+- **Flow**: your speech is transcribed live into a small chat panel above the bubble → sent automatically when you stop speaking (or on Enter; you can also just type) → the Orchestrator acts → it replies in text and speaks the reply. Speaking while it talks interrupts it.
+- **Model switcher**: the Bhippi logo at the top of the panel opens a picker for the Orchestrator's agent, model and account.
+- **What it can do** (through the same local MCP tools as section 4.7, plus app-level ones):
+  - `project_create(name, template?)`: makes a folder under the Projects root, runs `git init`, registers it, opens it.
+  - `project_list`, `project_open`, `project_continue` (reopens the last active chat of a project and resumes it).
+  - `chat_spawn`, `chat_send`, `chat_status`, `chat_result`, `handoff_create`: start work in any project with any agent/model, check on it, pass work along.
+  - `app_state`: what is running, what is waiting for approval, today's usage; `app_navigate`: show a project, a chat, the desktop, settings.
+  - Example: "make a new app called invoice tracker and start building the backend with Codex" → creates the folder, opens the project, spawns a Codex chat with a brief, and tells you it has started.
+- **Guard rails**: it works only inside the Projects root and registered projects; deleting anything, pushing to git, and full-auto mode always ask first; spoken confirmation ("yes, do it") is accepted only for the question it just asked.
+
+**Voice pipeline**
+
+| Stage | Default (local, no key) | Optional (cloud, faster) |
+|-------|-------------------------|--------------------------|
+| Voice activity / end-of-speech | Silero VAD in the app | same |
+| Speech → text | whisper.cpp (small/turbo model, GPU if available) | Deepgram streaming (your key in Settings → Voice; lowest latency, live partial words) |
+| Text → speech | Kokoro or Piper (local neural voices, streamed sentence by sentence) | Deepgram Aura or another provider if you add a key |
+
+- Local models are downloaded on first use (a few hundred MB), not shipped in the installer.
+- Target: first transcribed words within 300 ms and first spoken word of the reply within about 1 s of the model starting to answer. Fully local speed depends on this PC's GPU; the exact local models are chosen by a latency test on this machine at the start of the voice phase.
+- "Runs locally" covers the voice models and the app. The agent models themselves (Claude, Codex, etc.) are still cloud services reached through their CLIs.
+- Settings → Voice: mic and speaker choice, engine per stage, Deepgram key (keychain), voice and speed, auto-send delay, speak replies on/off, push-to-talk vs hands-free.
+
+## 2c. Clean desktop, browser, apps, wake word, computer use
+
+**Visual rule: very clean.** The desktop is the live wallpaper plus a few quiet widgets and the dock. No notes, no sticky panels, no dense dashboards, no clutter. Widgets are small, translucent, and hideable; with all of them hidden the desktop is just wallpaper, clock and dock. Every screen follows the same rule: generous spacing, few borders, one accent color, nothing on screen that is not needed right now.
+
+**Browser as a real app**
+- A full browser window opened from the dock (tabs, address bar, back/forward, downloads, history), not only a side pane inside projects. The same engine serves both.
+- Chromium-based: it runs on WebView2, which is Microsoft's embedded Chromium (the Edge engine). Cookies and logins persist in a Bhippi-owned profile folder, so signing in once stays signed in across restarts.
+- **Google sign-in risk**: Google often refuses logins from embedded browsers ("This browser or app may not be secure"). This is tested first in the browser phase. If WebView2 is refused, the fallback is to drive a real Chrome or Edge with a dedicated Bhippi profile over the DevTools protocol, shown as a managed window instead of an embedded one.
+- Agents use this same browser for anything web-related (research, testing your app, filling forms), in a tab you can watch and take over, with the safety rules in section 4.6. Tabs opened by an agent are labelled with the chat's planet name.
+
+**Apps in the dock**
+- Settings → Desktop → Apps: add any installed Windows program (pick from the Start menu list or browse to an `.exe`/shortcut). Its real icon appears in the dock and in a launcher grid.
+- Clicking it launches the program and Bhippi tracks its window (running dot in the dock, click to focus, close from the dock).
+- "Opens inside Bhippi": true embedding of another program's window is only possible for some programs (classic desktop apps); Store apps, elevated apps and many GPU apps refuse it. The plan is best-effort framing: Bhippi places and sizes the app's window over its own work area and keeps it there while Bhippi is in front, so it feels inside; apps that cannot be handled this way simply open as normal windows.
+
+**Wake word and voice modes** (Settings → Voice, all off by default)
+- **Wake word**: say "Chamunda" to open the Orchestrator and start listening, like double-tap Ctrl; say "Chamunda end" to stop. Detection runs fully on this PC with a small always-on model trained for that word (openWakeWord-style, through ONNX Runtime); audio is discarded unless the wake word fires. A mic indicator is always visible while it is on.
+- **Dictation**: say "start typing" (or use a shortcut) and your speech is typed into whatever app has focus, inside or outside Bhippi; "stop typing" ends it.
+- A custom wake word needs recorded samples of you saying it for good accuracy; false triggers and misses are tuned with a sensitivity slider.
+
+**Computer use** (Settings → Computer use, off by default)
+- When on, the Orchestrator can operate the PC itself for tasks that have no better route: it takes screenshots, moves the mouse, clicks and types, using a model that supports computer control. Preferred order stays: project tools → built-in browser → computer use last.
+- Guard rails: a visible border and banner while it is in control; pressing Esc three times or saying "Chamunda end" stops it instantly; it never types passwords, payment details or one-time codes; purchases, sending messages, deleting files and system settings always ask first; an allow-list of apps it may touch.
+- Windows blocks simulated input into elevated (administrator) windows and the secure desktop; those stay manual.
+
+## 3. Tech stack
+
+| Layer | Choice | Why |
+|-------|--------|-----|
+| Language | **Rust** (stable, MSVC target), one Cargo workspace | Your requirement; one language end to end |
+| UI toolkit | **GPUI** (the GPU-accelerated Rust UI framework behind the Zed editor) + the `gpui-component` widget library | The only Rust toolkit proven on exactly this kind of app: Zed is a Rust desktop app with chat panels, terminals, diffs and agent sessions. Gives smooth animation, rounded translucent surfaces and virtualized lists. Alternatives considered: Iced (less polished text and animation), egui (fast to build but not pixel-precise) |
+| Async | Tokio for processes, sockets and timers; GPUI's executor for UI | Standard |
+| Agent protocol | `agent-client-protocol` Rust crate (ACP is maintained by the Zed team, Rust-first) | Covers most CLIs with one adapter |
+| Terminal | `portable-pty` (ConPTY) + `alacritty_terminal` for emulation, drawn by a GPUI element | Same approach Zed uses |
+| Markdown / code | `pulldown-cmark` + `syntect` or tree-sitter highlighting, rendered to GPUI text | Rich chat without a web view |
+| Diff | `similar` crate + a custom side-by-side / inline diff element | |
+| Storage | SQLite via `rusqlite` (bundled); secrets in Windows Credential Manager via `keyring` | Durable history, safe keys |
+| Built-in browser | `wry` (WebView2) hosted as a child surface inside the Browser pane, controlled over the Chrome DevTools Protocol | Displays websites only |
+| Video wallpaper | Windows Media Foundation decoding (`windows` crate) into GPU textures painted behind the desktop | No bundled ffmpeg; mp4/H.264 supported out of the box |
+| Voice | `cpal` (mic/speaker), Silero VAD and Kokoro/Piper TTS through `ort` (ONNX Runtime), `whisper-rs` (whisper.cpp), Deepgram over `tokio-tungstenite` | All native Rust bindings, runs locally |
+| Global hotkey | `windows` crate low-level keyboard hook for double-tap Ctrl | |
+| HTTP | `reqwest` (weather, GitHub Releases, Deepgram) | |
+| MCP server | `rmcp` (official Rust MCP SDK) on localhost | Browser, handoff and orchestrator tools |
+| Updates | Own updater: GitHub Releases API with your token → download → SHA-256 check → swap on restart | Small, no framework needed |
+| Installer | Inno Setup or WiX (via `cargo-packager`), single `.exe` around 30–50 MB | |
+| Tests | `cargo test` (unit + integration with a scripted fake agent), GPUI test harness for views, a `--smoke` flag that boots the app, exercises it and saves a screenshot | CI without real API keys |
+
+**What 100% Rust costs, honestly:** GPUI has far fewer ready-made widgets than the web. Rich chat rendering, the diff view, settings forms, drag-to-arrange widgets and the video wallpaper are each hand-built. In-app background blur (frosted glass behind the dock and menu bar over a moving video) is not something GPUI offers today; the plan uses a pre-blurred copy of the wallpaper frame under those surfaces, or solid translucent tints if that proves too slow. GPUI's API also changes between releases, so the version is pinned. Expect roughly double the UI time of the web approach.
+
+---
+
+## 4. Internal architecture
+
+### 4.1 Processes
+
+One native process, `bhippi.exe`, with two halves that talk over channels:
+
+```
+UI thread (GPUI)
+   ├─ Desktop shell: wallpaper, widgets, dock, menu bar, window frames
+   ├─ Project workspace: sidebar, chat, composer, side panes
+   └─ Orchestrator bubble + voice panel
+        ▲ state snapshots / events        │ commands
+        │ (bounded channels)              ▼
+Core runtime (Tokio, background threads)
+   ├─ SessionManager ── one AgentSession task per chat
+   ├─ Adapters ── spawn and drive each CLI as a child process
+   ├─ AccountRouter ── profiles, limits, auto-switch
+   ├─ PtyManager ── ConPTY terminals
+   ├─ GitService ── worktrees, diff, status
+   ├─ HandoffService + Orchestrator tools
+   ├─ VoiceEngine ── mic, VAD, STT, TTS
+   ├─ BrowserHost ── WebView2 tabs + DevTools control
+   ├─ Updater
+   └─ Bhippi MCP server (127.0.0.1) ── tools exposed to agents
+SQLite (single writer in the core; UI reads through the core)
+```
+
+The UI thread never blocks on a CLI, the disk or the network: it only renders the latest state and sends commands. Each CLI runs as its own child process, so a crashing or flooding agent cannot take the window down.
+
+### 4.2 Repo layout
+
+```
+Cargo.toml                 workspace
+crates/bhippi-protocol/    normalized events, commands, records (serde)
+crates/bhippi-store/       SQLite schema, migrations, queries
+crates/bhippi-core/        sessions, account router, scheduler, handoff, git
+crates/bhippi-adapters/    claude, codex, acp, pty
+crates/bhippi-mcp/         local MCP server: browser, handoff, orchestrator tools
+crates/bhippi-voice/       audio I/O, VAD, STT, TTS engines
+crates/bhippi-browser/     WebView2 host + DevTools protocol client
+crates/bhippi-ui/          design tokens, components, views
+crates/bhippi-fake-agent/  scripted ACP agent for tests
+app/                       the `bhippi` binary: wiring, updater, smoke mode
+.github/workflows/         ci.yml  release.yml
+```
+
+### 4.3 The adapter layer (the core of the product)
+
+Every CLI is wrapped by an adapter that implements one interface and emits one normalized event stream. The UI never knows which CLI it is talking to.
+
+```rust
+#[async_trait]
+pub trait AgentAdapter: Send + Sync {
+    fn id(&self) -> &str;                              // "claude" | "codex" | ...
+    async fn detect(&self) -> Option<Install>;         // path, version, logged in?
+    fn capabilities(&self) -> Capabilities;            // models, modes, images, resume, mcp, usage, plan
+    async fn start(&self, opts: StartOptions) -> Result<SessionHandle>;
+}
+
+pub struct SessionHandle {
+    pub commands: mpsc::Sender<SessionCommand>,        // Send, Approve, Interrupt, SetModel, SetMode, Dispose
+    pub events: mpsc::Receiver<AgentEvent>,
+}
+
+pub enum AgentEvent {
+    MessageDelta { .. }, MessageDone { .. }, ThinkingDelta { .. },
+    ToolStart { .. }, ToolUpdate { .. }, ToolEnd { .. },   // kind: Bash | Edit | Read | Search | Web | Mcp | Other
+    ApprovalRequest { .. },
+    PlanUpdate { .. },                                     // task list
+    FileChanged { .. },
+    Usage { .. },                                          // tokens in/out, cache, cost, context used/limit
+    Status(ChatStatus),                                    // Idle | Running | Waiting | Error | Done
+    AccountExhausted { reason, resets_at },
+    Error { message, fatal },
+}
+```
+
+**Adapters, as confirmed by the Phase 0 research** (full detail and sources in [docs/cli-spike.md](docs/cli-spike.md); the research read vendor docs, so exact field names still need a check against each CLI's `--help` when its adapter is written):
+
+| Adapter | Used for | Transport |
+|---------|----------|-----------|
+| `claude` | Claude Code | The Agent SDK is TypeScript/Python only, so the Rust adapter drives the `claude` binary directly in its stream-JSON mode (`claude -p --input-format stream-json --output-format stream-json`), which carries permissions, resume, usage and MCP config. Fallback: the `claude-agent-acp` adapter executable through the generic ACP adapter |
+| `codex` | OpenAI Codex CLI | `codex app-server` (JSON-RPC over stdio, marked experimental); reports token usage, rate limits and reset times |
+| `acp` (generic) | OpenCode (`opencode acp`), Antigravity (`agy acp`), Grok Build (`grok agent stdio`), Kimi Code (`kimi acp`), legacy Gemini CLI (`gemini --acp`), and any other CLI speaking **Agent Client Protocol** v1 | JSON-RPC over stdio via `@agentclientprotocol/sdk`. One adapter, many agents; adding a new ACP agent is a config entry (command + args), no code |
+| `pty` (fallback) | Aider and anything without a structured mode; also the "raw CLI" terminal view for every agent | Runs the CLI's own TUI inside a terminal tab. No tool cards or approvals, but works with every CLI |
+
+Findings that change the plan:
+- **Gemini CLI was retired for consumer accounts (June 2026)**; Antigravity's `agy` CLI replaces it and is not IDE-only.
+- **Antigravity's FAQ says wrapping `agy` in third-party apps is unsupported on consumer plans** (policy risk), and piped output was reported broken on Windows. Treated as best-effort.
+- **Kimi CLI is archived**; Kimi Code CLI (`kimi`) replaces it. **Grok's official CLI is Grok Build** (`grok`), in beta.
+- **OpenCode**: no documented native Windows install was found; may need WSL.
+- **Account profiles**: a config-directory variable is confirmed for Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`), Kimi (`KIMI_CODE_HOME`) and Gemini (`GEMINI_CLI_HOME`). None is documented for Grok, Antigravity or OpenCode, so multi-account for those is limited to API keys until proven otherwise.
+- **Limit signals for auto-switch**: documented for Claude and Codex (with reset times). Not documented for OpenCode, Antigravity, Grok or Kimi, so auto-switch starts on Claude and Codex and stays manual for the rest until tested live.
+
+**Custom agents**: Settings → Agents → Add lets the user register any command as ACP or PTY type. This is how "and others" stays true without new releases.
+
+**Detection**: on launch and on demand, each adapter looks up its binary on PATH (plus common npm/pnpm/scoop/homebrew locations), reads the version and login state, and Settings shows Installed / Not installed (with install command) / Needs login (with a button that opens the CLI's login in a terminal tab). Bhippi uses each CLI's own login; it does not handle or store their credentials.
+
+### 4.3a Multiple accounts per provider, with automatic switching
+
+**What it does**: add as many accounts as you want for each provider (Anthropic, OpenAI, Google, xAI, Moonshot, and any custom agent). When the account a chat is using runs out (usage limit, rate limit, quota, or expired login), the chat moves to the next available account on its own and carries on.
+
+**Account model**: `accounts(id, provider, label, kind, profile_dir, priority, enabled, status, exhausted_until, last_used_at)`
+- `kind = subscription` — a CLI login (Claude Pro/Max, ChatGPT plan, etc.). Each account gets its own isolated profile folder under `%APPDATA%/BhippiOS/profiles/<provider>/<account>/`, and the CLI is launched pointing at it through that CLI's config-directory environment variable (for example `CLAUDE_CONFIG_DIR`, `CODEX_HOME`; the exact variable per CLI is confirmed in the Phase 0 spike). "Add account" opens that CLI's normal login in a terminal tab inside the fresh profile, so Bhippi never sees the password.
+- `kind = api_key` — a key stored in the OS keychain and injected as an environment variable when the CLI starts.
+
+**Switching logic (AccountRouter in the Agent Host)**
+1. Each adapter maps its CLI's "limit reached" signals (structured error events, HTTP 429/quota errors, known limit messages, auth failures) to one normalized event: `account.exhausted { reason, resetsAt? }`.
+2. The router marks that account exhausted until `resetsAt` (or a default cool-down when the CLI gives no reset time) and picks the next enabled account for the same provider by the chosen strategy: **Priority order** (default), **Round robin**, or **Least recently used**.
+3. The chat's CLI process is restarted under the new profile. It resumes the native session where the CLI allows it across accounts; otherwise the app replays an automatic handoff brief (same mechanism as section 4.7) so the work continues from where it stopped. The interrupted turn is re-sent once.
+4. The chat shows a small inline note: "Switched from Anthropic · Personal to Anthropic · Work (usage limit, resets 6:00 PM)". The chat header always shows which account is active.
+5. If every account for that provider is exhausted, the chat pauses with the earliest reset time and offers: wait and auto-resume, or hand off to another provider's agent. Optional setting: fall back to another provider automatically.
+6. Exhausted accounts return to the pool on their own when the reset time passes.
+
+**Settings → Accounts** (new section, between Agents and Models & Keys): per provider, a reorderable list of accounts with label, type, status (Active / Available / Exhausted until … / Needs login), usage where the CLI reports it, enable switch, Re-login, Remove; plus global options: Auto-switch on/off, strategy, cross-provider fallback on/off, notify on switch.
+
+**Caveats**
+- Which signals each CLI emits when a limit is hit, and whether a session can resume under a different account, are unverified and go into the Phase 0 spike. Where a CLI gives no clear signal, auto-switch for it stays off and switching is manual.
+- Providers' terms differ on holding several accounts and rotating between them to get past plan limits; some consumer plans prohibit it and can suspend accounts. API keys and separately paid plans you are entitled to use are the safe case. Check each provider's terms for the accounts you add.
+
+### 4.4 Sessions, concurrency, isolation
+
+- One OS process (or connection) per chat. Many chats run simultaneously; a scheduler caps concurrent *running* turns (default 6, configurable) and queues the rest.
+- **Workspace mode per chat**: `Shared folder` (default for a single chat in a project) or `Git worktree` (auto-suggested when a second writing chat starts in the same project, so two agents never overwrite each other). Worktree chats get a branch `bhippi/<planet>-<slug>`, with Merge / Open PR / Discard actions.
+- Every event is appended to SQLite (`events` table) as it arrives; the UI is a projection of that log. Restarting the app restores every chat, and adapters that support resume reattach to their native session id.
+- Crash handling: a dead CLI process marks the chat `error` with a Restart button that resumes from the stored native session id or, failing that, replays a summary.
+
+### 4.5 Data model (SQLite)
+
+`projects(id, name, path, default_agent, settings_json)`
+`chats(id, project_id, planet_name, title, agent_id, model, mode, workspace_mode, worktree_path, branch, native_session_id, status, parent_chat_id, pinned, archived, created_at, updated_at)`
+`events(id, chat_id, seq, type, payload_json, ts)`
+`handoffs(id, from_chat_id, to_chat_id, brief_md, files_json, status, created_at)`
+`usage(chat_id, turn, input_tokens, output_tokens, cache_tokens, cost_usd, context_used, context_limit)`
+`settings(key, value_json)` · `agents(id, type, command, args_json, env_json, enabled)`
+
+### 4.6 Built-in browser
+
+- Each browser tab is a WebView2 instance (via `wry`) placed as a child surface over the Browser pane's rectangle, with its own user-data folder, separate from your real browser. It is the only web view in the app and never renders the app's own UI. Because it is a native child surface, GPUI popovers cannot draw on top of it; menus near it are positioned to avoid overlap.
+- Agents control it through the **Bhippi MCP server**, which the core injects into every adapter that supports MCP. Tools: `browser_navigate`, `browser_read_text`, `browser_snapshot` (accessibility tree with element refs), `browser_click`, `browser_type`, `browser_screenshot`, `browser_console`, `browser_network`, `browser_tabs`. Implemented over WebView2's Chrome DevTools Protocol interface.
+- Each chat owns its own tabs; the pane shows a "Saturn is using this tab" banner with a Take over button.
+- Safety: per-site allow prompts on first visit by an agent, downloads always ask, no access to `file://` or app-internal URLs, page content is treated as data for the agent and never as user instructions.
+- Dev-server preview: detect `localhost` URLs printed in a terminal and offer "Open in browser pane".
+
+### 4.7 Handoff between chats
+
+A handoff passes work from one chat to another (same or different agent, same or different project).
+
+1. Trigger: `/handoff` in the composer, the Handoff button in the chat header, or the agent itself calling the MCP tool `handoff_create`.
+2. The source chat's agent is asked to write a **brief** in a fixed template: goal, what is done, what is left, key files, decisions made, how to verify. The app attaches changed-file list and diff summary automatically.
+3. User picks the target: a new chat (choose agent, model, project, workspace mode) or an existing chat. The brief is editable before sending.
+4. Target chat receives the brief as its first message, shown as a Handoff card linking back to the source. The source shows "Handed off to ♂ Mars".
+5. When the target finishes a turn, an optional short report is posted back to the source chat.
+
+**Orchestrator mode (Phase 5)**: a lead chat gets extra MCP tools — `chat_spawn(agent, model, brief)`, `chat_send`, `chat_status`, `chat_result` — so one agent (for example Fable as lead) can fan work out to cheaper models and other CLIs and collect results. Guard rails: max child chats, per-run cost budget, every spawn visible in the sidebar under its parent.
+
+### 4.8 Context pane data
+
+Fed by `usage` and `tool` events: context used vs limit as a segmented bar, per-turn tokens and cost, session total, cache hit rate, list of files read/edited, active MCP servers and tool count, current mode, running loops or background tasks, and a Compact action where the adapter supports it. Adapters that do not report usage show "not reported by this CLI" instead of guessed numbers.
+
+### 4.9 Security
+
+- The app's own UI is native Rust, so there is no script-injection surface in it. The browser pane's WebView2 gets no bridge into the app: no host objects, no custom protocols, no IPC handler.
+- API keys and tokens only in Windows Credential Manager (`keyring`); never in SQLite or logs.
+- Permission modes map to each CLI's native approval system; "Full auto" requires an explicit per-project opt-in.
+- Bhippi MCP server binds to `127.0.0.1` with a per-launch random token.
+- Updates verified by signature (section 6).
+
+---
+
+## 5. Design system (external look and feel)
+
+- **Tone**: simple, sober, clean. Warm off-white / near-black backgrounds, one accent color (Bhippi's own), generous spacing, no gradients or glow.
+- **Tokens** (a Rust `Theme` struct, light and dark): bg, bg_raised, border, text, text_muted, accent, success, warn, danger; 4px spacing scale; radii 6/10/14; one sans family for UI, one serif option for assistant prose, one mono for code.
+- **Components** (each built once in the `bhippi-ui` crate as GPUI elements, with hover, focus, disabled, loading states): Button (primary / secondary / ghost / danger, 3 sizes), IconButton, Input, Textarea, Select, Switch, Tabs, Tooltip, Dialog, Popover, Command palette (Ctrl+K), Toast, Sidebar item, Chat bubble, Tool card, Diff block, Approval card, Task list, Status dot, Meter, Split handle.
+- **Behavior details**: streaming text without layout jump, sticky scroll-to-bottom with "new messages" pill, keyboard-first (Ctrl+N new chat, Ctrl+1..9 switch, Ctrl+\ split, Ctrl+` terminal, Ctrl+B browser, Esc stop), every pane remembers its size per project, light/dark/system themes.
+- **Accessibility**: full keyboard navigation, visible focus rings, 4.5:1 contrast, reduced-motion support.
+
+### Settings (left-nav layout, searchable)
+
+1. **General** — theme, font size, language, launch on startup, default project folder, send key
+2. **Agents** — per CLI: detected path and version, login status, default model, default mode, extra args, env vars; Add custom agent (ACP or PTY)
+2a. **Accounts** — unlimited accounts per provider, drag to set priority, status and reset times, auto-switch toggle and strategy, cross-provider fallback (section 4.3a)
+3. **Models & Keys** — default model per agent; API keys are managed as accounts
+4. **Chats** — naming theme (planets default), default workspace mode, concurrency limit, auto-archive
+5. **Permissions** — default mode, per-project allow rules, full-auto opt-in
+6. **Terminal** — shell, font, scrollback, cursor
+7. **Browser** — homepage, allowed sites, clear data, downloads folder
+8. **Git** — worktree location, branch prefix, GitHub sign-in (device flow)
+9. **MCP servers** — add/remove servers shared with all agents that support MCP
+10. **Notifications** — chat finished, approval needed, update available
+11. **Keyboard** — rebindable shortcuts
+12. **Updates** — current version, channel (Stable / Beta), auto-download toggle, Check now, release notes
+13. **Desktop** — wallpaper video/image, widget visibility and layout, weather city, ARR source and goal, Projects folder
+14. **Voice & Orchestrator** — double-tap Ctrl (in-app / global), mic and speaker, speech-to-text engine, Deepgram key, voice and speed, speak replies, default orchestrator model
+15. **About** — version, licenses, logs folder, export diagnostics
+
+---
+
+## 6. Updates and releases
+
+**How users get updates**
+
+0. One-time setup: create a fine-grained GitHub token limited to the `BhippiOS` repo with **Contents: Read-only**, and paste it in Settings → Updates. It is saved in the OS keychain and sent only to GitHub's API. If it expires or is missing, Settings shows "Update check failed: token needed" instead of failing silently. Every PC you install the app on needs this token once.
+1. On launch and every 4 hours, the built-in Rust updater asks the GitHub Releases API for the private repo (`memegyanfactory-gif/BhippiOS`) using that token, and compares the latest release tag with its own version.
+2. If a newer version exists it downloads in the background (toggle in Settings).
+3. A toast and the sidebar badge show "Update v1.2.0 ready — Restart to update", with a link to release notes.
+4. The update installs on restart, or silently on next quit. The app never restarts on its own while any chat is running.
+5. Channels: `latest` (stable) and `beta` (pre-releases).
+6. After updating, a "What's new" dialog shows the release notes once.
+
+**How releases are made**
+
+- Conventional commits; `cargo xtask release` bumps the version and pushes a `vX.Y.Z` tag.
+- `release.yml` (GitHub Actions, runs inside the private repo with its built-in token) runs `cargo build --release`, packages the Windows installer (x64), and uploads it plus a `SHA256SUMS` file to a GitHub Release in the same private repo. Private-repo Actions minutes are limited on the free plan (Windows runners count double, and Rust release builds are slow), so releases build only on tags; a local `cargo xtask release` fallback builds and uploads from this PC.
+- `ci.yml` on every push: `cargo fmt --check`, `cargo clippy`, `cargo test`, smoke run.
+- The updater verifies each download against the SHA-256 hash published with the release, downloads next to the running exe, and swaps on restart (a running Windows exe can be renamed but not overwritten, so the old one is renamed, the new one moved in, and the old one deleted on next start). With an unsigned build there is no publisher-signature check, which is acceptable because the only source is your own private repo.
+
+**Repo setup (Phase 0)**: `git init`, set `origin` to the BhippiOS URL, `main` protected, releases from tags only. Pushing is done by you or with your explicit go-ahead each time.
+
+---
+
+## 7. Phases and acceptance criteria
+
+| Phase | Scope | Done when |
+|-------|-------|-----------|
+| **0. Foundation** (1 wk) | Rust toolchain; Cargo workspace; GPUI window; protocol and store crates; design tokens and first components; smoke mode; CI; repo connected. *CLI research is already done (docs/cli-spike.md).* | `cargo run` opens the app; `cargo test` and the smoke run pass; a project and planet-named chats persist across restarts |
+| **1. Single chat, one agent** (2–2.5 wk) | Core runtime, generic `acp` adapter + fake agent, `claude` adapter, chat view (streaming markdown, code blocks, tool cards, approvals, task list), composer | A full coding task runs in one chat with approvals; history survives restart; integration tests pass on the fake agent |
+| **2. Many chats, many projects** (1.5 wk) | Sidebar, planet naming, status dots, split view, Mission Control, scheduler, worktree mode | 4 chats across 2 projects run at once without UI lag; two writers in one repo are isolated |
+| **3. OS shell** (2 wk) | Desktop, menu bar, dock, project window frames and animations, widgets (Now working on, Today, Recent, Weather, ARR), video wallpaper, Projects root folder | App opens to the desktop with the wallpaper playing; widgets show live data; opening a project animates into the workspace; wallpaper pauses when covered |
+| **4. More agents and accounts** (1.5 wk) | `codex` adapter; ACP configs for OpenCode, Antigravity, Grok, Kimi; `pty` fallback; detection; multi-account profiles + AccountRouter auto-switch | Each installed CLI starts from the New Chat picker; with two Claude or Codex accounts, a simulated limit on the first moves the chat to the second and the task continues |
+| **5. Panes** (2.5 wk) | Terminal tabs + raw CLI mode, Files tree + diff + accept/revert, Context pane, built-in browser + MCP browser tools | An agent opens a page, reads it, clicks and screenshots while you watch; context meter matches CLI-reported usage |
+| **6. Orchestrator and voice** (2.5 wk) | Handoff flow, orchestrator tools, double-tap Ctrl bubble, mic + VAD, local and Deepgram speech-to-text, local text-to-speech, model switcher, budgets | Double-tap Ctrl, say "create a new project called X and start the backend with Codex": the folder appears, a chat starts, and the reply is spoken; a Claude chat hands a task to a Codex chat and gets its report |
+| **6a. Browser app, apps dock, wake word, computer use** (2.5 wk) | Full browser window with persistent profile and Google sign-in test; add-app flow, dock icons, window tracking and framing; "Chamunda" wake word and dictation; computer-use tools with guard rails | Google login survives a restart (or the Chrome/Edge fallback is in place); a Windows app launches from the dock; "Chamunda" opens the Orchestrator and "Chamunda end" closes it; with computer use on, it completes a simple task in another app and stops instantly on triple Esc |
+| **7. Settings, updates, release** (1.5 wk) | All settings pages, updater with token field, release workflow, Windows installer, "What's new" | Installing v0.9.0 then publishing v0.9.1 produces the update notification and a successful update |
+| **8. Polish** (1.5 wk) | Command palette, shortcuts, notifications, empty/error states, performance pass (10k-message chat, 8 live chats, wallpaper on), accessibility pass, docs | No dropped frames while streaming in 4 panes |
+
+Total: roughly 19–21 weeks of focused work to v1.0 (about double the web-UI estimate, because every widget is hand-built in Rust). A usable build with real chats across projects exists after Phase 2 (about 5 weeks).
+
+---
+
+## 8. Team plan (this session as lead)
+
+| Role | Model | Work |
+|------|-------|------|
+| **Lead / architect** (this session) | Fable 5.2 | Owns `bhippi-protocol`, `bhippi-core`, the adapter trait, UI architecture and state flow, orchestrator design, security review, integration of every phase, final verification in the running app |
+| **Feature engineers** | Opus 5.5 | One crate each: adapters (codex, acp, claude), browser host + MCP tools, voice engine, git worktree service, updater + release pipeline, video wallpaper |
+| **UI and tests** | Sonnet 5.5 | `bhippi-ui` components, settings pages, sidebar, widgets, Files/Context panes, fake-agent scripts, integration tests |
+
+Working rules: the lead writes the protocol types first, so parallel workers code against a fixed contract; each worker owns one crate (no two writers on the same files); every piece returns to the lead for review and is run in the real app before a phase is marked done; nothing is pushed to GitHub without your go-ahead.
+
+---
+
+## 9. Main risks
+
+| Risk | Mitigation |
+|------|------------|
+| GPUI is young: API changes between releases, thin documentation, few ready-made widgets | Pin the exact version; isolate toolkit code in `bhippi-ui`; Phase 0 proves window, text, lists, input and images before anything else is built on it. If GPUI cannot do something essential on Windows, Iced is the fallback and only `bhippi-ui` is rewritten |
+| Frosted-glass blur over a moving video is not available in GPUI | Pre-blurred wallpaper frame under dock and menu bar, or translucent tint |
+| Video decoding and upload each frame costs GPU/CPU | Cap wallpaper at 30 fps and 1080p, pause when covered, hidden or on battery |
+| Native WebView2 surface cannot be overlapped by app UI | Lay out menus and popovers away from the browser pane; hide the surface while a modal is open |
+| Local voice speed depends on this PC's GPU | Latency test picks the models; Deepgram is the fast path when a key is present |
+| A global keyboard hook sees every key press | In-app double-tap by default; global hook is opt-in and only inspects the Ctrl key |
+| CLI output formats change between versions | Adapters pin a tested version range, warn on unknown versions, and fall back to PTY mode |
+| Vendor terms (Antigravity wrapping on consumer plans; multi-account rotation) | Flagged in Settings next to the affected agent/account; your choice to enable |
+| Windows PTY quirks (ConPTY, path quoting, PowerShell vs cmd) | Windows is the only target; dedicated integration tests |
+| Two agents editing the same files | Worktree mode auto-suggested; shared-folder conflict detection on file-change events |
+| Runaway cost in orchestrator mode | Concurrency cap, per-run budget, child limit, visible spend in Context pane |
+| Update token expires or leaks | Fine-grained, read-only, single-repo token in Credential Manager; clear error in Settings; rotate from GitHub at any time |
+| Web page content steering an agent | Site allow prompts, page text delivered to agents as tool data, downloads always ask |
+| Rust compile times slow iteration | Split crates, incremental dev builds, `cargo check` during development, release builds only for packaging |
+
+---
+
+## 10. Open questions for you
+
+1. **ARR widget**: where does the number come from? Typed in manually, or read from a service (Stripe, a spreadsheet, something else)?
+2. **Projects root folder**: which folder should new projects be created in? (Your voice note was unclear on the path.)
+3. **Weather city**: which city should the weather widget show?
+4. **Wallpaper**: do you have a video file you want as the default?
+
+## 11. Status
+
+- Done: plan; CLI research (docs/cli-spike.md); Git, Rust and C++ build tools installed.
+- Done (Phase 0, Rust): Cargo workspace; `bhippi-protocol` (events, records, planet names); `bhippi-store` (SQLite, migrations, event log); `bhippi` app with a GPUI window showing the project workspace shell (projects, planet-named chats, add/remove/archive, light/dark theme); 13 unit tests; `--smoke` run; CI workflow.
+- Abandoned: the Electron scaffold built first was removed when the all-Rust decision was made.
+- Not done yet in Phase 0: pushing to GitHub (needs your sign-in and go-ahead); the `bhippi-ui` component crate is still inside `app/` and gets split out at the start of Phase 1.
+- Next: Phase 1 (core runtime, ACP adapter with fake agent, chat view).

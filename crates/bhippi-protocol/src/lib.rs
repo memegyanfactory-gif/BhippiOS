@@ -1,0 +1,12 @@
+//! Types shared by the core runtime, the adapters and the UI.
+//!
+//! The UI never sees CLI-specific shapes: every adapter translates its CLI's
+//! output into [`AgentEvent`], and the UI is a projection of that stream.
+
+mod events;
+mod planets;
+mod records;
+
+pub use events::*;
+pub use planets::*;
+pub use records::*;
