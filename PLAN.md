@@ -456,9 +456,10 @@ Answered:
 - **Weather**: default city is Delhi, India. An "Use my current location" switch (Settings → Desktop → Weather) detects the location through Windows Location Services, which asks for Windows permission once; if permission is off or detection fails it falls back to the chosen city. IP-based lookup is not used, because it sends your address to a third party and is often wrong.
 - **Wallpapers**: no files of your own; presets are sourced from free-licence video libraries (see `assets/wallpapers/LICENSES.md`). YouTube is not used as a source: downloading from it breaks its terms and almost everything there is copyrighted.
 
+- **Projects root folder**: `D:\Projects`. A new project named X is created at `D:\Projects\X` (next to the app's own source folder, never inside it). Changeable in Settings → General → Projects folder.
+
 Still open:
-1. **Projects root folder**: you said new projects go "inside Bhippi OS in D: Projects". `D:\Projects\Bhippi OS` is the app's own source code and git repository, so putting other projects inside it would mix them into the app's repo. Proposed default: `D:\Projects\<project name>` (next to the app's folder), changeable in Settings. To be confirmed.
-2. **Watchfiwn ARR source**: which system holds the subscriptions (payment provider or your own database)?
+1. **Watchfiwn ARR source**: which system holds the subscriptions (payment provider or your own database)?
 
 ## 11. Status
 
