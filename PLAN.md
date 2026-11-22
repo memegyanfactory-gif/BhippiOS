@@ -120,6 +120,14 @@ Bhippi OS opens full-window into a **desktop**, not a chat. Projects open as Cla
 
 **Visual rule: very clean.** The desktop is the live wallpaper plus a few quiet widgets and the dock. No notes, no sticky panels, no dense dashboards, no clutter. Widgets are small, translucent, and hideable; with all of them hidden the desktop is just wallpaper, clock and dock. Every screen follows the same rule: generous spacing, few borders, one accent color, nothing on screen that is not needed right now.
 
+**Wallpapers**
+- **First launch looks like macOS**: full-screen live wallpaper, slim translucent menu bar on top, centred dock at the bottom, nothing else until you add widgets.
+- **Presets**: 10–15 live wallpapers, all 4K (3840×2160), seamless loops of 10–30 seconds, in a mix of styles including anime-style scenes, plus about 10 still images in 4K. One is selected by default.
+- **Your own**: Settings → Desktop → Wallpaper has three tabs: *Live presets*, *Still presets*, *Custom*. Custom accepts any video (mp4/webm/mov; non-looping videos simply restart) or any single image (jpg/png/webp), with fit options (fill, fit, centre) and a dim slider so widgets stay readable. The picker shows thumbnails and a live preview before applying.
+- **Where presets come from**: wallpapers taken from actual anime shows or from artists' pages are copyrighted and are not bundled. Presets are sourced only from files whose license allows it (CC0 or equivalent free-use libraries, checked per file and recorded in `assets/wallpapers/LICENSES.md`) or made for Bhippi. Anything else you like, you add yourself through Custom for your own use.
+- **Delivery**: fifteen 4K loops are roughly 1–2 GB, so they are not inside the installer. The app ships with one live and three still wallpapers; the rest download on demand from the private repo's releases the first time you pick them (same token as updates), and are cached under the data folder.
+- **Performance**: 4K video is decoded on the GPU (Windows Media Foundation hardware decoding, H.264 so no extra codec is needed) at up to 30 fps; it pauses when a project window covers the desktop, when Bhippi is minimized, and on battery. A "Reduce wallpaper quality" switch plays a 1080p version on weaker hardware. This replaces the earlier 1080p cap.
+
 **Browser as a real app**
 - A full browser window opened from the dock (tabs, address bar, back/forward, downloads, history), not only a side pane inside projects. The same engine serves both.
 - Chromium-based: it runs on WebView2, which is Microsoft's embedded Chromium (the Edge engine). Cookies and logins persist in a Bhippi-owned profile folder, so signing in once stays signed in across restarts.
@@ -443,10 +451,14 @@ Working rules: the lead writes the protocol types first, so parallel workers cod
 
 ## 10. Open questions for you
 
-1. **ARR widget**: where does the number come from? Typed in manually, or read from a service (Stripe, a spreadsheet, something else)?
-2. **Projects root folder**: which folder should new projects be created in? (Your voice note was unclear on the path.)
-3. **Weather city**: which city should the weather widget show?
-4. **Wallpaper**: do you have a video file you want as the default?
+Answered:
+- **ARR widget**: shows Watchfiwn's ARR first. The connection details come later; until then the widget takes a manually entered number. It is built as a list of **revenue sources** (one per app or site), each with its own connector, so more apps can be added over time and the widget shows the per-source numbers and the total.
+- **Weather**: default city is Delhi, India. An "Use my current location" switch (Settings → Desktop → Weather) detects the location through Windows Location Services, which asks for Windows permission once; if permission is off or detection fails it falls back to the chosen city. IP-based lookup is not used, because it sends your address to a third party and is often wrong.
+- **Wallpapers**: no files of your own; presets are sourced from free-licence video libraries (see `assets/wallpapers/LICENSES.md`). YouTube is not used as a source: downloading from it breaks its terms and almost everything there is copyrighted.
+
+Still open:
+1. **Projects root folder**: you said new projects go "inside Bhippi OS in D: Projects". `D:\Projects\Bhippi OS` is the app's own source code and git repository, so putting other projects inside it would mix them into the app's repo. Proposed default: `D:\Projects\<project name>` (next to the app's folder), changeable in Settings. To be confirmed.
+2. **Watchfiwn ARR source**: which system holds the subscriptions (payment provider or your own database)?
 
 ## 11. Status
 

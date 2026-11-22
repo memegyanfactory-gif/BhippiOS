@@ -5,3 +5,7 @@ target/
 .smoke/
 Thumbs.db
 .DS_Store
+
+# Wallpaper media is large; it ships through releases, not git.
+assets/wallpapers/live/
+assets/wallpapers/still/
