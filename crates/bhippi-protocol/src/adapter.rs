@@ -80,7 +80,10 @@ pub enum SessionCommand {
     /// Start a turn. The adapter answers with events ending in `Status(Idle | Done | Error)`.
     Send(UserInput),
     /// Answer an `ApprovalRequest`.
-    Approve { approval_id: String, decision: ApprovalDecision },
+    Approve {
+        approval_id: String,
+        decision: ApprovalDecision,
+    },
     /// Stop the current turn; the session stays usable.
     Interrupt,
     SetModel(String),
@@ -101,6 +104,9 @@ pub struct SessionHandle {
 pub enum AdapterError {
     #[error("{0} is not installed")]
     NotInstalled(String),
+    /// The CLI is installed but its account is not signed in (or the sign-in expired).
+    #[error("the agent needs you to sign in: {0}")]
+    AuthRequired(String),
     #[error("could not start the agent: {0}")]
     Spawn(String),
     #[error("the agent did not follow its protocol: {0}")]

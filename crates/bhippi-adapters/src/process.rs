@@ -1,0 +1,195 @@
+//! Finding and launching CLI programs, with the Windows details handled:
+//! `PATHEXT` lookup (npm installs `.cmd` shims), no console window, and
+//! killing the whole process tree a shim starts.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use tokio::process::{Child, Command};
+
+/// Resolves `program` (a bare name or a path) to an executable file.
+///
+/// On Windows a bare `opencode` finds `opencode.cmd` or `opencode.exe` the
+/// way `cmd.exe` would, and never the extension-less shell script npm also
+/// installs next to them.
+pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH");
+    let pathext = std::env::var_os("PATHEXT");
+    find_program_in(program, path.as_deref(), pathext.as_deref())
+}
+
+pub(crate) fn find_program_in(
+    program: &str,
+    path_var: Option<&OsStr>,
+    pathext: Option<&OsStr>,
+) -> Option<PathBuf> {
+    if program.trim().is_empty() {
+        return None;
+    }
+    let exts = executable_extensions(pathext);
+    let candidate = Path::new(program);
+    if candidate.is_absolute() || candidate.components().count() > 1 {
+        return with_extensions(candidate, &exts);
+    }
+    std::env::split_paths(path_var?)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .find_map(|dir| with_extensions(&dir.join(program), &exts))
+}
+
+fn executable_extensions(pathext: Option<&OsStr>) -> Vec<String> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let raw = pathext.and_then(OsStr::to_str).unwrap_or(".COM;.EXE;.BAT;.CMD");
+    raw.split(';')
+        .map(str::trim)
+        .filter(|ext| ext.len() > 1 && ext.starts_with('.'))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn with_extensions(base: &Path, exts: &[String]) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return is_executable(base).then(|| base.to_path_buf());
+    }
+    let named_with_ext = base
+        .extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| exts.iter().any(|known| known[1..].eq_ignore_ascii_case(ext)));
+    if named_with_ext && base.is_file() {
+        return Some(base.to_path_buf());
+    }
+    exts.iter().find_map(|ext| {
+        let mut name = base.as_os_str().to_owned();
+        // PATHEXT is upper case; files on disk almost never are.
+        name.push(ext.to_ascii_lowercase());
+        let path = PathBuf::from(name);
+        path.is_file().then_some(path)
+    })
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
+}
+
+/// A command that never opens a console window on Windows.
+///
+/// `std` (and so Tokio) runs `.cmd`/`.bat` paths through `cmd.exe` with safe
+/// argument quoting, so a resolved shim path can be spawned directly.
+pub(crate) fn command(program: &Path) -> Command {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Waits up to `grace` for the child to exit on its own (its stdin should
+/// already be closed), then kills it and, on Windows, everything it started.
+pub(crate) async fn terminate(child: &mut Child, grace: Duration) {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    if tokio::time::timeout(grace, child.wait()).await.is_ok() {
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        // A `.cmd` shim is `cmd.exe` running `node`: killing only `cmd.exe`
+        // would leave the agent running.
+        let taskkill = std::env::var_os("SystemRoot")
+            .map(|root| PathBuf::from(root).join("System32").join("taskkill.exe"))
+            .unwrap_or_else(|| PathBuf::from("taskkill.exe"));
+        let mut kill = command(&taskkill);
+        kill.args(["/T", "/F", "/PID", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let _ = tokio::time::timeout(Duration::from_secs(5), kill.status()).await;
+    }
+    let _ = child.kill().await;
+}
+
+/// Runs `program args` and returns the first non-empty output line, or `None`
+/// on failure or timeout.
+pub(crate) async fn first_output_line(
+    program: &Path,
+    args: &[String],
+    timeout: Duration,
+) -> Option<String> {
+    let mut cmd = command(program);
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(timeout, cmd.output()).await.ok()?.ok()?;
+    let first_line = |bytes: &[u8]| {
+        String::from_utf8_lossy(bytes)
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_owned)
+    };
+    first_line(&output.stdout).or_else(|| first_line(&output.stderr))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(windows)]
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("bhippi-adapters-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn empty_and_missing_programs_are_not_found() {
+        assert_eq!(find_program_in("", None, None), None);
+        assert_eq!(find_program("bhippi-surely-not-installed-anywhere"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pathext_finds_cmd_shims_and_skips_extensionless_scripts() {
+        let dir = scratch_dir("pathext");
+        std::fs::write(dir.join("tool"), "#!/bin/sh").expect("write");
+        std::fs::write(dir.join("tool.CMD"), "@echo off").expect("write");
+        let path = std::env::join_paths([dir.clone()]).expect("join");
+        let found = find_program_in("tool", Some(&path), Some(OsStr::new(".EXE;.CMD")));
+        assert_eq!(found, Some(dir.join("tool.cmd")));
+        // A name that already has an executable extension is taken as is.
+        let found = find_program_in("tool.cmd", Some(&path), Some(OsStr::new(".EXE;.CMD")));
+        assert_eq!(found.map(|p| p.is_file()), Some(true));
+        // Without the extension in PATHEXT nothing matches.
+        assert_eq!(find_program_in("tool", Some(&path), Some(OsStr::new(".EXE"))), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explicit_paths_get_extensions_too() {
+        let dir = scratch_dir("explicit");
+        std::fs::write(dir.join("agent.exe"), "").expect("write");
+        let base = dir.join("agent");
+        let found = find_program_in(&base.to_string_lossy(), None, None);
+        assert_eq!(found, Some(dir.join("agent.exe")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

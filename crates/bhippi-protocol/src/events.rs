@@ -143,6 +143,7 @@ pub enum AgentEvent {
     },
     ToolUpdate {
         tool_call_id: String,
+        /// The tool's whole output so far. It replaces what was shown before; it is not an increment.
         output: String,
     },
     ToolEnd {

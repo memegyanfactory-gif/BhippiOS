@@ -1,0 +1,656 @@
+//! `AcpAdapter` against the real `bhippi-fake-agent` binary over stdio.
+//!
+//! The fake agent is built once per test run with `cargo build -p
+//! bhippi-fake-agent`; its path comes from cargo's JSON messages, so this
+//! works with any target dir and on any OS.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use bhippi_adapters::{AcpAdapter, AcpAgentConfig};
+use bhippi_protocol::{
+    AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason,
+    FileChange, McpServerRef, PermissionMode, PlanItemStatus, SessionCommand, SessionHandle,
+    StartOptions, ToolKind, UserInput,
+};
+
+const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn fake_agent() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(build_fake_agent)
+}
+
+fn build_fake_agent() -> PathBuf {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let output = Command::new(cargo)
+        .args(["build", "-p", "bhippi-fake-agent", "--message-format=json"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()
+        .expect("run cargo build for the fake agent");
+    assert!(output.status.success(), "building bhippi-fake-agent failed");
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|m| {
+            m["reason"] == "compiler-artifact" && m["target"]["name"] == "bhippi-fake-agent"
+        })
+        .find_map(|m| m["executable"].as_str().map(PathBuf::from))
+        .expect("cargo reported no bhippi-fake-agent executable")
+}
+
+fn config(args: &[&str]) -> AcpAgentConfig {
+    AcpAgentConfig::new("fake", "Fake Agent", fake_agent().to_string_lossy(), args.iter().copied())
+}
+
+fn adapter() -> AcpAdapter {
+    AcpAdapter::new(config(&[]))
+}
+
+fn cwd() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+async fn timed<F: Future>(future: F) -> F::Output {
+    tokio::time::timeout(TEST_TIMEOUT, future).await.expect("test timed out")
+}
+
+async fn start(adapter: &AcpAdapter, opts: StartOptions) -> SessionHandle {
+    let handle = adapter.start(opts).await.expect("start the fake agent");
+    match handle.events.recv().await {
+        Ok(AgentEvent::SessionReady { .. }) => handle,
+        other => panic!("expected SessionReady first, got {other:?}"),
+    }
+}
+
+/// Events up to and including the first one matching `stop`.
+async fn until(handle: &SessionHandle, stop: impl Fn(&AgentEvent) -> bool) -> Vec<AgentEvent> {
+    let mut events = Vec::new();
+    loop {
+        let event = handle.events.recv().await.expect("event channel closed early");
+        let done = stop(&event);
+        events.push(event);
+        if done {
+            return events;
+        }
+    }
+}
+
+fn is_turn_end(event: &AgentEvent) -> bool {
+    matches!(event, AgentEvent::Status { status: ChatStatus::Idle | ChatStatus::Error })
+}
+
+/// Sends a prompt and returns the turn's events, ending with `Status(Idle | Error)`.
+async fn turn(handle: &SessionHandle, text: &str) -> Vec<AgentEvent> {
+    handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.expect("send");
+    until(handle, is_turn_end).await
+}
+
+/// Every event until the adapter closes the channel.
+async fn drain(handle: &SessionHandle) -> Vec<AgentEvent> {
+    let mut events = Vec::new();
+    while let Ok(event) = handle.events.recv().await {
+        events.push(event);
+    }
+    events
+}
+
+fn deltas(events: &[AgentEvent]) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::MessageDelta { message_id, text } => {
+                Some((message_id.clone(), text.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn done_texts(events: &[AgentEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::MessageDone { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn errors(events: &[AgentEvent]) -> Vec<(String, bool)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Error { message, fatal } => Some((message.clone(), *fatal)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn status(status: ChatStatus) -> AgentEvent {
+    AgentEvent::Status { status }
+}
+
+fn position(events: &[AgentEvent], pred: impl Fn(&AgentEvent) -> bool) -> usize {
+    events.iter().position(pred).unwrap_or_else(|| panic!("event not found in {events:#?}"))
+}
+
+#[tokio::test]
+async fn happy_path_streams_and_message_done_equals_the_deltas() {
+    let adapter = adapter();
+    timed(async {
+        let handle = adapter.start(StartOptions::new(cwd())).await.expect("start");
+        assert_eq!(
+            handle.events.recv().await.expect("ready"),
+            AgentEvent::SessionReady { native_session_id: Some("fake-session-1".into()) }
+        );
+        let events = turn(&handle, "hello").await;
+        assert_eq!(events.first(), Some(&status(ChatStatus::Running)));
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+
+        let deltas = deltas(&events);
+        assert!(deltas.len() >= 4, "expected several chunks: {deltas:?}");
+        let message_id = deltas[0].0.clone();
+        assert!(deltas.iter().all(|(id, _)| *id == message_id));
+        let streamed: String = deltas.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(streamed, "Hello from the **fake** agent (turn 1).\n\n- one\n- two\n");
+
+        let done = position(&events, |e| matches!(e, AgentEvent::MessageDone { .. }));
+        assert_eq!(
+            events[done],
+            AgentEvent::MessageDone { message_id: message_id.clone(), text: streamed }
+        );
+        let last_delta =
+            events.iter().rposition(|e| matches!(e, AgentEvent::MessageDelta { .. })).unwrap_or(0);
+        assert!(done > last_delta, "MessageDone must follow the deltas");
+
+        let thinking: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::ThinkingDelta { message_id: id, text } => Some((id, text)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(thinking.len(), 1);
+        assert_eq!(thinking[0].1, "Thinking about turn 1.");
+        assert_ne!(*thinking[0].0, message_id);
+        assert!(errors(&events).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn two_turns_in_one_session() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let first = turn(&handle, "hello").await;
+        let second = turn(&handle, "hello again").await;
+        assert!(done_texts(&first)[0].contains("(turn 1)"));
+        assert!(done_texts(&second)[0].contains("(turn 2)"));
+        assert_ne!(deltas(&first)[0].0, deltas(&second)[0].0, "each message gets its own id");
+        assert_eq!(second.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sends_during_a_turn_are_queued() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        for text in ["one", "two"] {
+            handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.expect("send");
+        }
+        let first = until(&handle, is_turn_end).await;
+        let second = until(&handle, is_turn_end).await;
+        assert!(done_texts(&first)[0].contains("(turn 1)"));
+        assert!(done_texts(&second)[0].contains("(turn 2)"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn tool_calls_map_to_start_update_end() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let events = turn(&handle, "use a tool").await;
+
+        let start = position(&events, |e| matches!(e, AgentEvent::ToolStart { tool_call_id, .. } if tool_call_id == "call_1"));
+        let AgentEvent::ToolStart { kind, title, input, .. } = &events[start] else { unreachable!() };
+        assert_eq!(*kind, ToolKind::Read);
+        assert_eq!(title, "Read README.md");
+        assert!(input.as_deref().is_some_and(|i| i.contains("README.md")), "{input:?}");
+
+        let update = position(&events, |e| matches!(e, AgentEvent::ToolUpdate { tool_call_id, .. } if tool_call_id == "call_1"));
+        assert_eq!(
+            events[update],
+            AgentEvent::ToolUpdate { tool_call_id: "call_1".into(), output: "# Readme".into() }
+        );
+        let end = position(&events, |e| matches!(e, AgentEvent::ToolEnd { tool_call_id, .. } if tool_call_id == "call_1"));
+        assert_eq!(
+            events[end],
+            AgentEvent::ToolEnd {
+                tool_call_id: "call_1".into(),
+                ok: true,
+                output: Some("# Readme\nhello".into())
+            }
+        );
+        assert!(start < update && update < end);
+
+        let bash = position(&events, |e| matches!(e, AgentEvent::ToolStart { tool_call_id, .. } if tool_call_id == "call_2"));
+        assert!(matches!(&events[bash], AgentEvent::ToolStart { kind: ToolKind::Bash, .. }));
+        let failed = position(&events, |e| matches!(e, AgentEvent::ToolEnd { tool_call_id, .. } if tool_call_id == "call_2"));
+        let AgentEvent::ToolEnd { ok, output, .. } = &events[failed] else { unreachable!() };
+        assert!(!ok);
+        assert!(output.as_deref().is_some_and(|o| o.contains("exitCode")), "{output:?}");
+
+        assert_eq!(done_texts(&events), ["The file has a title."]);
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn plan_updates() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let events = turn(&handle, "make a plan").await;
+        let plan = position(&events, |e| matches!(e, AgentEvent::PlanUpdate { .. }));
+        let AgentEvent::PlanUpdate { items } = &events[plan] else { unreachable!() };
+        let summary: Vec<_> = items.iter().map(|i| (i.content.as_str(), i.status)).collect();
+        assert_eq!(
+            summary,
+            [
+                ("Read the code", PlanItemStatus::Completed),
+                ("Write the fix", PlanItemStatus::InProgress),
+                ("Run the tests", PlanItemStatus::Pending),
+            ]
+        );
+        assert_eq!(done_texts(&events), ["Here is my plan."]);
+    })
+    .await;
+}
+
+/// Runs the permission scenario up to the approval request; returns its id.
+async fn ask_permission(handle: &SessionHandle) -> String {
+    handle
+        .commands
+        .send(SessionCommand::Send(UserInput::text("permission please")))
+        .await
+        .expect("send");
+    let events = until(handle, |e| matches!(e, AgentEvent::ApprovalRequest { .. })).await;
+    let Some(AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail }) =
+        events.last()
+    else {
+        unreachable!()
+    };
+    assert_eq!(tool_call_id.as_deref(), Some("perm_1"));
+    assert_eq!(*kind, ToolKind::Edit);
+    assert_eq!(title, "Edit README.md");
+    assert_eq!(*detail, None);
+    assert_eq!(handle.events.recv().await.expect("status"), status(ChatStatus::Waiting));
+    approval_id.clone()
+}
+
+async fn approve(handle: &SessionHandle, approval_id: String, decision: ApprovalDecision) {
+    handle.commands.send(SessionCommand::Approve { approval_id, decision }).await.expect("approve");
+}
+
+#[tokio::test]
+async fn permission_allow_once_and_always() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        for (decision, reply) in [
+            (ApprovalDecision::AllowOnce, "Permission granted (allow)."),
+            (ApprovalDecision::AllowAlways, "Permission granted (always)."),
+        ] {
+            let approval_id = ask_permission(&handle).await;
+            approve(&handle, approval_id, decision).await;
+            let events = until(&handle, is_turn_end).await;
+            assert_eq!(events.first(), Some(&status(ChatStatus::Running)));
+            assert!(events.contains(&AgentEvent::ToolEnd {
+                tool_call_id: "perm_1".into(),
+                ok: true,
+                output: Some(format!(
+                    "--- {0}/README.md\n+++ {0}/README.md\n-old\n+new",
+                    cwd().display()
+                )),
+            }));
+            assert!(events.iter().any(|e| matches!(
+                e,
+                AgentEvent::FileChanged { path, change: FileChange::Modified } if path.ends_with("README.md")
+            )));
+            assert_eq!(done_texts(&events), [reply]);
+            assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn permission_deny() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let approval_id = ask_permission(&handle).await;
+        // Unknown approval ids are ignored.
+        approve(&handle, "nope".into(), ApprovalDecision::AllowOnce).await;
+        approve(&handle, approval_id, ApprovalDecision::Deny).await;
+        let events = until(&handle, is_turn_end).await;
+        assert!(events.contains(&AgentEvent::ToolEnd {
+            tool_call_id: "perm_1".into(),
+            ok: false,
+            output: None
+        }));
+        assert_eq!(done_texts(&events), ["Permission denied."]);
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn full_auto_mode_answers_permission_requests_itself() {
+    let adapter = adapter();
+    timed(async {
+        let opts = StartOptions { mode: PermissionMode::FullAuto, ..StartOptions::new(cwd()) };
+        let handle = start(&adapter, opts).await;
+        let events = turn(&handle, "permission please").await;
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::ApprovalRequest { .. })));
+        assert_eq!(done_texts(&events), ["Permission granted (allow)."]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn interrupt_mid_turn_then_a_second_turn_works() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("go slow"))).await.expect("send");
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        handle.commands.send(SessionCommand::Interrupt).await.expect("interrupt");
+        let events = until(&handle, is_turn_end).await;
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let partial = done_texts(&events);
+        assert_eq!(partial.len(), 1);
+        assert!(partial[0].starts_with("tick 0 "));
+        assert!(!partial[0].contains("tick 39"), "the turn was not cancelled: {partial:?}");
+
+        let next = turn(&handle, "hello").await;
+        assert!(done_texts(&next)[0].contains("(turn 2)"));
+        assert_eq!(next.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn interrupt_while_waiting_for_permission_cancels_it() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let approval_id = ask_permission(&handle).await;
+        handle.commands.send(SessionCommand::Interrupt).await.expect("interrupt");
+        let events = until(&handle, is_turn_end).await;
+        assert_eq!(events.first(), Some(&status(ChatStatus::Running)));
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+        assert!(done_texts(&events).is_empty());
+        // Answering after the cancel is a no-op.
+        approve(&handle, approval_id, ApprovalDecision::AllowOnce).await;
+        let next = turn(&handle, "hello").await;
+        assert!(done_texts(&next)[0].contains("(turn 2)"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn crash_is_fatal_and_closes_the_channel() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle
+            .commands
+            .send(SessionCommand::Send(UserInput::text("crash now")))
+            .await
+            .expect("send");
+        let events = drain(&handle).await;
+        assert_eq!(done_texts(&events), ["About to crash"]);
+        let errors = errors(&events);
+        assert_eq!(errors.len(), 1, "{events:?}");
+        let (message, fatal) = &errors[0];
+        assert!(fatal);
+        assert!(message.contains("simulated crash in turn 1"), "{message}");
+        assert!(message.contains("exit code 3"), "{message}");
+        assert_eq!(
+            &events[events.len() - 2..],
+            [
+                AgentEvent::Error { message: message.clone(), fatal: true },
+                status(ChatStatus::Error)
+            ]
+        );
+        assert!(handle.events.is_closed());
+        assert!(handle.commands.send(SessionCommand::Interrupt).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn garbage_lines_are_tolerated() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let events = turn(&handle, "garbage please").await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        assert!(done_texts(&events)[0].starts_with("Hello from the **fake** agent"));
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn auth_error_reports_account_exhausted_and_the_session_survives() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let events = turn(&handle, "auth").await;
+        let errors = errors(&events);
+        assert_eq!(errors.len(), 1);
+        assert!(!errors[0].1);
+        assert!(errors[0].0.contains("Authentication required"), "{errors:?}");
+        assert!(events.contains(&AgentEvent::AccountExhausted {
+            reason: ExhaustedReason::AuthExpired,
+            resets_at: None
+        }));
+        assert_eq!(events.last(), Some(&status(ChatStatus::Error)));
+
+        let next = turn(&handle, "hello").await;
+        assert_eq!(next.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn usage_is_reported_when_the_agent_sends_it() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let events = turn(&handle, "usage").await;
+        let usage: Vec<_> =
+            events.iter().filter(|e| matches!(e, AgentEvent::Usage { .. })).collect();
+        assert_eq!(
+            usage,
+            [
+                &AgentEvent::Usage {
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_tokens: None,
+                    cost_usd: Some(0.25),
+                    context_used: Some(1200),
+                    context_limit: Some(200_000),
+                },
+                &AgentEvent::Usage {
+                    input_tokens: Some(100),
+                    output_tokens: Some(50),
+                    cache_tokens: Some(20),
+                    cost_usd: None,
+                    context_used: None,
+                    context_limit: None,
+                },
+            ]
+        );
+        // The default reply carries no usage, and none is invented.
+        let plain = turn(&handle, "hello").await;
+        assert!(!plain.iter().any(|e| matches!(e, AgentEvent::Usage { .. })));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn start_options_reach_the_agent() {
+    let adapter = adapter();
+    timed(async {
+        let cwd = cwd();
+        let file = cwd.join("Cargo.toml");
+        let opts = StartOptions {
+            model: Some("fake-large".into()),
+            mode: PermissionMode::AutoEdit,
+            mcp_servers: vec![McpServerRef {
+                name: "bhippi".into(),
+                url: "http://127.0.0.1:1234/mcp".into(),
+                headers: vec![("Authorization".into(), "Bearer x".into())],
+            }],
+            env: vec![("FAKE_AGENT_ECHO".into(), "hi there".into())],
+            ..StartOptions::new(&cwd)
+        };
+        let handle = start(&adapter, opts).await;
+        handle
+            .commands
+            .send(SessionCommand::Send(UserInput { text: "info".into(), files: vec![file] }))
+            .await
+            .expect("send");
+        let events = until(&handle, is_turn_end).await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let text = done_texts(&events).join("");
+        let cwd_text = cwd.display().to_string();
+        assert!(text.contains(&format!("session_cwd={cwd_text}\n")), "{text}");
+        assert!(text.contains(&format!("process_cwd={cwd_text}\n")), "{text}");
+        assert!(text.contains("env=hi there\n"), "{text}");
+        assert!(text.contains("mcp=http:bhippi:http://127.0.0.1:1234/mcp:1\n"), "{text}");
+        assert!(text.contains("mode=acceptEdits\n"), "{text}");
+        assert!(text.contains("model=fake-large\n"), "{text}");
+        assert!(text.contains("files=file:///"), "{text}");
+        assert!(text.ends_with("Cargo.toml"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn resume_loads_the_session_without_replaying_history() {
+    let adapter = adapter();
+    timed(async {
+        let opts =
+            StartOptions { resume_id: Some("old-session".into()), ..StartOptions::new(cwd()) };
+        let handle = adapter.start(opts).await.expect("start");
+        assert_eq!(
+            handle.events.recv().await.expect("ready"),
+            AgentEvent::SessionReady { native_session_id: Some("old-session".into()) }
+        );
+        let events = turn(&handle, "hello").await;
+        assert_eq!(events.first(), Some(&status(ChatStatus::Running)), "{events:?}");
+        assert!(!done_texts(&events).iter().any(|t| t.contains("old answer")));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dispose_kills_the_agent_and_closes_the_channel() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Dispose).await.expect("dispose");
+        assert!(drain(&handle).await.is_empty());
+
+        // Dropping every command sender does the same, even mid-turn.
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("slow"))).await.expect("send");
+        let SessionHandle { commands, events } = handle;
+        drop(commands);
+        while events.recv().await.is_ok() {}
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn missing_program_is_not_installed() {
+    let adapter = AcpAdapter::new(AcpAgentConfig::new(
+        "missing",
+        "Missing CLI",
+        "bhippi-no-such-cli-anywhere",
+        ["acp"],
+    ));
+    timed(async {
+        assert_eq!(adapter.detect().await, None);
+        let result = adapter.start(StartOptions::new(cwd())).await;
+        assert_eq!(result.err(), Some(AdapterError::NotInstalled("Missing CLI".into())));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn detect_reports_path_and_version() {
+    let adapter = adapter();
+    timed(async {
+        let install = adapter.detect().await.expect("detected");
+        assert_eq!(install.path, fake_agent());
+        assert_eq!(
+            install.version,
+            Some(format!("bhippi-fake-agent {}", env!("CARGO_PKG_VERSION")))
+        );
+        assert_eq!(install.logged_in, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn startup_failures_are_protocol_errors() {
+    let exits = AcpAdapter::new(config(&["--exit-immediately"]));
+    let silent =
+        AcpAdapter::new(config(&["--silent"])).with_startup_timeout(Duration::from_millis(500));
+    timed(async {
+        match exits.start(StartOptions::new(cwd())).await {
+            Err(AdapterError::Protocol(message)) => {
+                assert!(message.contains("initialize"), "{message}");
+                assert!(message.contains("refusing to start"), "{message}");
+            }
+            other => panic!("expected a protocol error, got {other:?}"),
+        }
+        match silent.start(StartOptions::new(cwd())).await {
+            Err(AdapterError::Protocol(message)) => {
+                assert!(message.contains("no answer to `initialize`"), "{message}");
+            }
+            other => panic!("expected a protocol error, got {other:?}"),
+        }
+    })
+    .await;
+}
+
+#[test]
+fn builtin_agents_match_the_spike() {
+    let agents = bhippi_adapters::builtin_acp_agents();
+    let commands: Vec<_> =
+        agents.iter().map(|a| format!("{} {}", a.command, a.args.join(" "))).collect();
+    assert_eq!(
+        commands,
+        ["opencode acp", "agy acp", "grok agent stdio", "kimi acp", "gemini --acp"]
+    );
+    assert!(agents.iter().all(|a| a.version_args == ["--version"]));
+}

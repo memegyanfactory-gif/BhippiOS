@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
-    AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, SessionCommand, SessionHandle,
-    StartOptions, UserInput,
+    AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason,
+    SessionCommand, SessionHandle, StartOptions, UserInput,
 };
 use bhippi_store::Store;
 
@@ -176,7 +176,19 @@ impl Inner {
         let resume_id = lock(&self.store).native_session_id(&target.chat_id).unwrap_or(None);
         let mut opts = StartOptions::new(target.cwd.clone());
         opts.resume_id = resume_id;
-        adapter.start(opts).await.map_err(|err| err.to_string())
+        adapter.start(opts).await.map_err(|err| {
+            if matches!(err, AdapterError::AuthRequired(_)) {
+                // The same signal a mid-session sign-out gives, so account switching sees both.
+                self.record(
+                    &target.chat_id,
+                    AgentEvent::AccountExhausted {
+                        reason: ExhaustedReason::AuthExpired,
+                        resets_at: None,
+                    },
+                );
+            }
+            err.to_string()
+        })
     }
 }
 

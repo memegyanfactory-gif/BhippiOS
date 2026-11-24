@@ -1,0 +1,868 @@
+//! One live ACP session: the stdio transport, the startup handshake and the
+//! task that turns [`SessionCommand`]s into requests and agent messages into
+//! [`AgentEvent`]s.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use bhippi_protocol::{
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PermissionMode, SessionCommand,
+    StartOptions, ToolKind, UserInput,
+};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::Instant;
+
+use super::map::{self, PermissionChoice};
+use super::wire::{self, AUTH_REQUIRED, Incoming, METHOD_NOT_FOUND, RpcError};
+use crate::process;
+
+/// How many stderr lines are kept for error messages.
+const STDERR_LINES: usize = 20;
+/// How long a cancelled turn may take to confirm before we stop waiting.
+const CANCEL_GRACE: Duration = Duration::from_secs(10);
+/// How long the agent gets to exit after its stdin closes before it is killed.
+const EXIT_GRACE: Duration = Duration::from_secs(1);
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Transport
+// ---------------------------------------------------------------------------
+
+/// Line-based JSON-RPC over a child's stdio, read and written by helper tasks.
+pub(crate) struct Transport {
+    /// Dropping this closes the child's stdin.
+    out: Option<mpsc::UnboundedSender<String>>,
+    /// Ends (yields `None`) when the child's stdout closes.
+    incoming: mpsc::UnboundedReceiver<Incoming>,
+    stderr: Arc<Mutex<VecDeque<String>>>,
+    stderr_task: Option<JoinHandle<()>>,
+    child: Child,
+    next_id: u64,
+}
+
+#[derive(Debug)]
+pub(crate) enum CallError {
+    Rpc(RpcError),
+    Closed,
+    Timeout,
+}
+
+impl Transport {
+    pub(crate) fn new(mut child: Child) -> Result<Self, String> {
+        let stdin = child.stdin.take().ok_or("the agent's stdin is not piped")?;
+        let stdout = child.stdout.take().ok_or("the agent's stdout is not piped")?;
+        let (out_tx, out_rx) = mpsc::unbounded_channel();
+        tokio::spawn(write_lines(stdin, out_rx));
+        let (in_tx, in_rx) = mpsc::unbounded_channel();
+        tokio::spawn(read_messages(stdout, in_tx));
+        let stderr = Arc::new(Mutex::new(VecDeque::new()));
+        let stderr_task =
+            child.stderr.take().map(|pipe| tokio::spawn(collect_stderr(pipe, stderr.clone())));
+        Ok(Self { out: Some(out_tx), incoming: in_rx, stderr, stderr_task, child, next_id: 0 })
+    }
+
+    fn send(&self, line: String) {
+        if let Some(out) = &self.out {
+            // Fails only once the writer gave up; the closed stdout reports that.
+            let _ = out.send(line);
+        }
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(wire::request(id, method, params));
+        id
+    }
+
+    fn notify(&self, method: &str, params: Value) {
+        self.send(wire::notification(method, params));
+    }
+
+    fn reply(&self, id: &Value, result: Value) {
+        self.send(wire::response(id, result));
+    }
+
+    /// Answers an agent request we do not serve, so the agent never hangs.
+    fn reply_unsupported(&self, id: &Value, method: &str) {
+        if method == "session/request_permission" {
+            self.reply(id, map::cancelled_outcome());
+        } else {
+            self.send(wire::error_response(
+                id,
+                METHOD_NOT_FOUND,
+                &format!("Method not found: {method}"),
+            ));
+        }
+    }
+
+    /// Sends a request and waits for its response, answering anything the
+    /// agent asks meanwhile. Notifications are dropped (startup only).
+    pub(crate) async fn call(
+        &mut self,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+    ) -> Result<Value, CallError> {
+        let id = self.request(method, params);
+        loop {
+            let message = match tokio::time::timeout_at(deadline, self.incoming.recv()).await {
+                Err(_) => return Err(CallError::Timeout),
+                Ok(None) => return Err(CallError::Closed),
+                Ok(Some(message)) => message,
+            };
+            match message {
+                Incoming::Response { id: got, result } if got == id => {
+                    return result.map_err(CallError::Rpc);
+                }
+                Incoming::Request { id, method, .. } => self.reply_unsupported(&id, &method),
+                _ => {}
+            }
+        }
+    }
+
+    /// The last stderr lines, waiting briefly for the pipe to drain first.
+    pub(crate) async fn stderr_tail(&mut self) -> String {
+        if let Some(task) = self.stderr_task.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(500), task).await;
+        }
+        let lines = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
+
+    /// Closes stdin, gives the agent a moment to exit, then kills it.
+    pub(crate) async fn shutdown(&mut self) {
+        self.out = None;
+        process::terminate(&mut self.child, EXIT_GRACE).await;
+    }
+}
+
+async fn write_lines(mut stdin: ChildStdin, mut lines: mpsc::UnboundedReceiver<String>) {
+    while let Some(mut line) = lines.recv().await {
+        line.push('\n');
+        if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn read_messages(stdout: impl AsyncRead + Unpin, tx: mpsc::UnboundedSender<Incoming>) {
+    let mut reader = BufReader::new(stdout);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                // Malformed lines are skipped: one bad line must not end a session.
+                if let Some(message) = wire::parse_line(&String::from_utf8_lossy(&buf))
+                    && tx.send(message).is_err()
+                {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+async fn collect_stderr(stderr: impl AsyncRead + Unpin, tail: Arc<Mutex<VecDeque<String>>>) {
+    let mut reader = BufReader::new(stderr);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                let line = String::from_utf8_lossy(&buf).trim_end().to_owned();
+                if line.is_empty() {
+                    continue;
+                }
+                let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
+                if tail.len() == STDERR_LINES {
+                    tail.pop_front();
+                }
+                tail.push_back(line);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Handshake
+// ---------------------------------------------------------------------------
+
+/// What `initialize` + `session/new|load` told us.
+pub(crate) struct Setup {
+    pub session_id: String,
+    model_config: Option<String>,
+    modes: Vec<(String, String)>,
+    /// Problems worth telling the user about once the session is up.
+    warnings: Vec<String>,
+}
+
+/// Present in a handshake failure message when the agent answered with the
+/// auth-required code, so `start` can report it as `AdapterError::AuthRequired`.
+pub(crate) const AUTH_REQUIRED_MARKER: &str = "authentication required";
+
+fn describe(method: &str, error: CallError, timeout: Duration) -> String {
+    match error {
+        CallError::Rpc(e) if e.code == AUTH_REQUIRED => {
+            format!("`{method}` failed: {AUTH_REQUIRED_MARKER} ({e})")
+        }
+        CallError::Rpc(e) => format!("`{method}` failed: {e}"),
+        CallError::Closed => format!("the agent exited during `{method}`"),
+        CallError::Timeout => {
+            format!("no answer to `{method}` within {} s", timeout.as_secs_f32())
+        }
+    }
+}
+
+pub(crate) async fn handshake(
+    t: &mut Transport,
+    opts: &StartOptions,
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<Setup, String> {
+    let deadline = Instant::now() + timeout;
+    let init = t
+        .call(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false
+                },
+                "clientInfo": {
+                    "name": "bhippi-os",
+                    "title": "Bhippi OS",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }),
+            deadline,
+        )
+        .await
+        .map_err(|e| describe("initialize", e, timeout))?;
+    if init.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
+        return Err(format!(
+            "the agent speaks ACP protocol version {}, only version 1 is supported",
+            init.get("protocolVersion").unwrap_or(&Value::Null)
+        ));
+    }
+    let caps = init.get("agentCapabilities").unwrap_or(&Value::Null);
+    let can_load = caps.get("loadSession").and_then(Value::as_bool).unwrap_or(false);
+    let can_resume = caps.pointer("/sessionCapabilities/resume").is_some_and(Value::is_object);
+    let http_mcp = caps.pointer("/mcpCapabilities/http").and_then(Value::as_bool).unwrap_or(false);
+
+    let mut warnings = Vec::new();
+    if !opts.mcp_servers.is_empty() && !http_mcp {
+        warnings.push(format!(
+            "the agent cannot connect to HTTP MCP servers; {} server(s) were not attached",
+            opts.mcp_servers.len()
+        ));
+    }
+    let mcp = map::mcp_servers(&opts.mcp_servers, http_mcp);
+    let cwd = cwd.to_string_lossy();
+
+    if let Some(resume_id) = &opts.resume_id {
+        let method = if can_load {
+            Some("session/load")
+        } else if can_resume {
+            Some("session/resume")
+        } else {
+            None
+        };
+        match method {
+            Some(method) => {
+                let params = json!({ "sessionId": resume_id, "cwd": cwd, "mcpServers": mcp });
+                match t.call(method, params, deadline).await {
+                    Ok(result) => {
+                        return Ok(Setup {
+                            session_id: resume_id.clone(),
+                            model_config: map::model_config_id(&result),
+                            modes: map::session_modes(&result),
+                            warnings,
+                        });
+                    }
+                    Err(CallError::Rpc(e)) if e.code != AUTH_REQUIRED => warnings.push(format!(
+                        "could not resume session {resume_id} ({e}); started a new one"
+                    )),
+                    Err(e) => return Err(describe(method, e, timeout)),
+                }
+            }
+            None => warnings.push(format!(
+                "the agent cannot resume sessions; started a new one instead of {resume_id}"
+            )),
+        }
+    }
+
+    let result = t
+        .call("session/new", json!({ "cwd": cwd, "mcpServers": mcp }), deadline)
+        .await
+        .map_err(|e| describe("session/new", e, timeout))?;
+    let session_id = result
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or("`session/new` returned no sessionId")?
+        .to_owned();
+    Ok(Setup {
+        session_id,
+        model_config: map::model_config_id(&result),
+        modes: map::session_modes(&result),
+        warnings,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Session task
+// ---------------------------------------------------------------------------
+
+enum Call {
+    Prompt,
+    /// A settings change; the text completes "could not …" in an error.
+    Setting(&'static str),
+}
+
+enum TurnEnd {
+    Answered(Result<Value, RpcError>),
+    /// Cancelled, and the agent never confirmed within the grace period.
+    Abandoned,
+}
+
+#[derive(Default)]
+struct Turn {
+    request: u64,
+    messages: Vec<Segment>,
+    current: Option<usize>,
+    thinking: Option<Segment>,
+    cancel_deadline: Option<Instant>,
+}
+
+struct Segment {
+    id: String,
+    acp_id: Option<String>,
+    text: String,
+}
+
+impl Segment {
+    fn new(acp_id: Option<&str>) -> Self {
+        Self { id: new_id(), acp_id: acp_id.map(str::to_owned), text: String::new() }
+    }
+
+    /// Whether a chunk with `acp_id` continues this segment.
+    fn continues(&mut self, acp_id: Option<&str>) -> bool {
+        match (acp_id, self.acp_id.as_deref()) {
+            (None, _) => true,
+            (Some(a), Some(b)) => a == b,
+            (Some(a), None) => {
+                self.acp_id = Some(a.to_owned());
+                true
+            }
+        }
+    }
+}
+
+impl Turn {
+    /// The assistant message a chunk belongs to: a new one after a tool call
+    /// or when the agent's `messageId` changes.
+    fn message(&mut self, acp_id: Option<&str>) -> &mut Segment {
+        let index = match self.current {
+            Some(i) if self.messages[i].continues(acp_id) => i,
+            _ => {
+                self.messages.push(Segment::new(acp_id));
+                self.messages.len() - 1
+            }
+        };
+        self.current = Some(index);
+        &mut self.messages[index]
+    }
+
+    fn thought(&mut self, acp_id: Option<&str>) -> &mut Segment {
+        let keep = self.thinking.as_mut().is_some_and(|t| t.continues(acp_id));
+        if !keep {
+            self.thinking = Some(Segment::new(acp_id));
+        }
+        self.thinking.get_or_insert_with(|| Segment::new(acp_id))
+    }
+
+    /// A tool call separates the text before it from the text after it.
+    fn break_text(&mut self) {
+        self.current = None;
+        self.thinking = None;
+    }
+}
+
+struct ToolInfo {
+    kind: ToolKind,
+    title: String,
+}
+
+struct PendingApproval {
+    approval_id: String,
+    rpc_id: Value,
+    options: Vec<PermissionChoice>,
+}
+
+pub(crate) struct Session {
+    t: Transport,
+    name: String,
+    commands: async_channel::Receiver<SessionCommand>,
+    events: async_channel::Sender<AgentEvent>,
+    session_id: String,
+    model_config: Option<String>,
+    modes: Vec<(String, String)>,
+    mode: PermissionMode,
+    turn: Option<Turn>,
+    queued: VecDeque<UserInput>,
+    approvals: Vec<PendingApproval>,
+    calls: HashMap<u64, Call>,
+    tools: HashMap<String, ToolInfo>,
+    /// Tool calls started and not yet ended, in start order.
+    open_tools: Vec<String>,
+}
+
+impl Session {
+    pub(crate) fn new(
+        t: Transport,
+        setup: Setup,
+        name: String,
+        commands: async_channel::Receiver<SessionCommand>,
+        events: async_channel::Sender<AgentEvent>,
+    ) -> Self {
+        let session = Self {
+            t,
+            name,
+            commands,
+            events,
+            session_id: setup.session_id,
+            model_config: setup.model_config,
+            modes: setup.modes,
+            mode: PermissionMode::Ask,
+            turn: None,
+            queued: VecDeque::new(),
+            approvals: Vec::new(),
+            calls: HashMap::new(),
+            tools: HashMap::new(),
+            open_tools: Vec::new(),
+        };
+        for warning in setup.warnings {
+            session.warn(warning);
+        }
+        session
+    }
+
+    /// Applies the model and mode the session was started with.
+    pub(crate) fn apply_options(&mut self, opts: &StartOptions) {
+        if let Some(model) = &opts.model {
+            self.set_model(model);
+        }
+        if opts.mode != PermissionMode::Ask {
+            self.set_mode(opts.mode);
+        }
+    }
+
+    fn emit(&self, event: AgentEvent) {
+        // Unbounded: fails only when nobody listens any more.
+        let _ = self.events.try_send(event);
+    }
+
+    fn status(&self, status: ChatStatus) {
+        self.emit(AgentEvent::Status { status });
+    }
+
+    fn warn(&self, message: impl Into<String>) {
+        self.emit(AgentEvent::Error { message: message.into(), fatal: false });
+    }
+
+    pub(crate) async fn run(mut self) {
+        loop {
+            let cancel_deadline = self.turn.as_ref().and_then(|t| t.cancel_deadline);
+            tokio::select! {
+                biased;
+                message = self.t.incoming.recv() => match message {
+                    Some(message) => self.on_message(message),
+                    None => {
+                        self.on_agent_gone().await;
+                        break;
+                    }
+                },
+                command = self.commands.recv() => match command {
+                    Ok(SessionCommand::Dispose) | Err(_) => break,
+                    Ok(command) => self.on_command(command),
+                },
+                () = sleep_until(cancel_deadline) => self.finish_turn(TurnEnd::Abandoned),
+            }
+        }
+        self.commands.close();
+        self.t.shutdown().await;
+        // Dropping `self.events` closes the event channel now that the CLI is gone.
+    }
+
+    // -- agent → client -----------------------------------------------------
+
+    fn on_message(&mut self, message: Incoming) {
+        match message {
+            Incoming::Response { id, result } => match self.calls.remove(&id) {
+                Some(Call::Prompt) => {
+                    if self.turn.as_ref().is_some_and(|t| t.request == id) {
+                        self.finish_turn(TurnEnd::Answered(result));
+                    }
+                }
+                Some(Call::Setting(what)) => {
+                    if let Err(e) = result {
+                        self.warn(format!("{} could not {what}: {e}", self.name));
+                    }
+                }
+                None => {}
+            },
+            Incoming::Notification { method, params } => {
+                let ours = params
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .is_none_or(|id| id == self.session_id);
+                if method == "session/update"
+                    && ours
+                    && let Some(update) = params.get("update")
+                {
+                    self.on_update(update);
+                }
+            }
+            Incoming::Request { id, method, params } => {
+                if method == "session/request_permission" {
+                    self.on_permission(id, &params);
+                } else {
+                    self.t.reply_unsupported(&id, &method);
+                }
+            }
+        }
+    }
+
+    fn on_update(&mut self, update: &Value) {
+        let Some(kind) = update.get("sessionUpdate").and_then(Value::as_str) else { return };
+        let acp_id = update.get("messageId").and_then(Value::as_str);
+        match kind {
+            "agent_message_chunk" | "agent_thought_chunk" => {
+                let Some(text) = update.get("content").and_then(map::block_text) else { return };
+                // Chunks outside a turn (late after a cancel) have no message to join.
+                let Some(turn) = self.turn.as_mut() else { return };
+                if text.is_empty() {
+                    return;
+                }
+                let event = if kind == "agent_message_chunk" {
+                    let message = turn.message(acp_id);
+                    message.text.push_str(&text);
+                    AgentEvent::MessageDelta { message_id: message.id.clone(), text }
+                } else {
+                    let thought = turn.thought(acp_id);
+                    AgentEvent::ThinkingDelta { message_id: thought.id.clone(), text }
+                };
+                self.emit(event);
+            }
+            "tool_call" => self.on_tool(update, true),
+            "tool_call_update" => self.on_tool(update, false),
+            "plan" => {
+                let items = map::plan_items(update.get("entries").unwrap_or(&Value::Null));
+                self.emit(AgentEvent::PlanUpdate { items });
+            }
+            "usage_update" => {
+                if let Some(event) = map::usage_from_update(update) {
+                    self.emit(event);
+                }
+            }
+            // user_message_chunk (history replay), modes, commands, ... carry
+            // nothing the event stream models yet.
+            _ => {}
+        }
+    }
+
+    fn on_tool(&mut self, update: &Value, is_new: bool) {
+        let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return };
+        let kind = update.get("kind").and_then(Value::as_str);
+        let title = update.get("title").and_then(Value::as_str);
+        let open = self.open_tools.iter().any(|t| t == id);
+        let known = self.tools.contains_key(id);
+
+        if is_new || !known {
+            // A start, or an update for a call we never saw start.
+            if let Some(turn) = self.turn.as_mut() {
+                turn.break_text();
+            }
+            let info =
+                ToolInfo { kind: map::tool_kind(kind), title: title.unwrap_or("Tool").to_owned() };
+            if !open {
+                self.emit(AgentEvent::ToolStart {
+                    tool_call_id: id.to_owned(),
+                    kind: info.kind,
+                    title: info.title.clone(),
+                    input: map::compact_json(update.get("rawInput")),
+                });
+                self.open_tools.push(id.to_owned());
+            }
+            self.tools.insert(id.to_owned(), info);
+        } else {
+            if !open {
+                return; // Updates after the end change nothing we show.
+            }
+            if let Some(info) = self.tools.get_mut(id) {
+                if let Some(kind) = kind {
+                    info.kind = map::tool_kind(Some(kind));
+                }
+                if let Some(title) = title {
+                    info.title = title.to_owned();
+                }
+            }
+        }
+
+        let content = update.get("content").filter(|c| !c.is_null());
+        let rendered = content.and_then(map::tool_content_text);
+        match update.get("status").and_then(Value::as_str) {
+            Some(status @ ("completed" | "failed")) => {
+                let ok = status == "completed";
+                let output = rendered.or_else(|| map::compact_json(update.get("rawOutput")));
+                self.open_tools.retain(|t| t != id);
+                self.emit(AgentEvent::ToolEnd { tool_call_id: id.to_owned(), ok, output });
+                if ok {
+                    for (path, change) in content.map(map::diff_changes).unwrap_or_default() {
+                        self.emit(AgentEvent::FileChanged { path, change });
+                    }
+                }
+            }
+            _ => {
+                if let Some(output) = rendered {
+                    self.emit(AgentEvent::ToolUpdate { tool_call_id: id.to_owned(), output });
+                }
+            }
+        }
+    }
+
+    fn on_permission(&mut self, rpc_id: Value, params: &Value) {
+        let tool_call = params.get("toolCall").unwrap_or(&Value::Null);
+        let tool_call_id = tool_call.get("toolCallId").and_then(Value::as_str).map(str::to_owned);
+        let known = tool_call_id.as_ref().and_then(|id| self.tools.get(id));
+        let kind = match tool_call.get("kind").and_then(Value::as_str) {
+            Some(kind) => map::tool_kind(Some(kind)),
+            None => known.map_or(ToolKind::Other, |t| t.kind),
+        };
+        let title = tool_call
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| known.map(|t| t.title.clone()))
+            .unwrap_or_else(|| "Permission requested".to_owned());
+        let detail = tool_call
+            .get("content")
+            .and_then(map::tool_content_text)
+            .or_else(|| map::compact_json(tool_call.get("rawInput")));
+        let options = map::permission_options(params.get("options").unwrap_or(&Value::Null));
+
+        let automatic = match self.mode {
+            PermissionMode::FullAuto => Some(ApprovalDecision::AllowOnce),
+            PermissionMode::AutoEdit if kind == ToolKind::Edit => Some(ApprovalDecision::AllowOnce),
+            _ => None,
+        };
+        if let Some(decision) = automatic
+            && let Some(option) = map::pick_option(&options, decision)
+        {
+            self.t.reply(&rpc_id, map::selected_outcome(&option.option_id));
+            return;
+        }
+
+        let approval_id = new_id();
+        self.approvals.push(PendingApproval { approval_id: approval_id.clone(), rpc_id, options });
+        self.emit(AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail });
+        self.status(ChatStatus::Waiting);
+    }
+
+    /// The agent's stdout closed: it exited or crashed.
+    async fn on_agent_gone(&mut self) {
+        let exit = tokio::time::timeout(Duration::from_secs(2), self.t.child.wait()).await;
+        let code = exit.ok().and_then(Result::ok).and_then(|status| status.code());
+        let stderr = self.t.stderr_tail().await;
+        if let Some(turn) = self.turn.take() {
+            // Keep what was streamed before the crash.
+            self.finish_messages(turn);
+        }
+        let mut message = format!("{} exited unexpectedly", self.name);
+        if let Some(code) = code {
+            message.push_str(&format!(" (exit code {code})"));
+        }
+        if !stderr.is_empty() {
+            message.push_str(":\n");
+            message.push_str(&stderr);
+        }
+        self.emit(AgentEvent::Error { message, fatal: true });
+        self.status(ChatStatus::Error);
+    }
+
+    // -- client → agent -----------------------------------------------------
+
+    fn on_command(&mut self, command: SessionCommand) {
+        match command {
+            SessionCommand::Send(input) => {
+                if self.turn.is_some() {
+                    self.queued.push_back(input);
+                } else {
+                    self.start_turn(input);
+                }
+            }
+            SessionCommand::Approve { approval_id, decision } => {
+                let Some(index) = self.approvals.iter().position(|a| a.approval_id == approval_id)
+                else {
+                    return;
+                };
+                let approval = self.approvals.remove(index);
+                let outcome = match map::pick_option(&approval.options, decision) {
+                    Some(option) => map::selected_outcome(&option.option_id),
+                    None => map::cancelled_outcome(),
+                };
+                self.t.reply(&approval.rpc_id, outcome);
+                if self.approvals.is_empty() && self.turn.is_some() {
+                    self.status(ChatStatus::Running);
+                }
+            }
+            SessionCommand::Interrupt => {
+                self.queued.clear();
+                self.cancel_turn();
+            }
+            SessionCommand::SetModel(model) => self.set_model(&model),
+            SessionCommand::SetMode(mode) => self.set_mode(mode),
+            SessionCommand::Dispose => {} // Handled by `run`.
+        }
+    }
+
+    fn start_turn(&mut self, input: UserInput) {
+        let mut prompt = Vec::new();
+        if !input.text.is_empty() || input.files.is_empty() {
+            prompt.push(json!({ "type": "text", "text": input.text }));
+        }
+        for file in &input.files {
+            let name = file
+                .file_name()
+                .map_or_else(|| file.to_string_lossy(), |n| n.to_string_lossy())
+                .into_owned();
+            prompt
+                .push(json!({ "type": "resource_link", "uri": map::file_uri(file), "name": name }));
+        }
+        let request = self
+            .t
+            .request("session/prompt", json!({ "sessionId": self.session_id, "prompt": prompt }));
+        self.calls.insert(request, Call::Prompt);
+        self.turn = Some(Turn { request, ..Turn::default() });
+        self.status(ChatStatus::Running);
+    }
+
+    fn cancel_turn(&mut self) {
+        let Some(turn) = self.turn.as_mut() else { return };
+        if turn.cancel_deadline.is_some() {
+            return;
+        }
+        turn.cancel_deadline = Some(Instant::now() + CANCEL_GRACE);
+        self.t.notify("session/cancel", json!({ "sessionId": self.session_id }));
+        // ACP: the client must answer every pending permission request as cancelled.
+        let was_waiting = !self.approvals.is_empty();
+        for approval in std::mem::take(&mut self.approvals) {
+            self.t.reply(&approval.rpc_id, map::cancelled_outcome());
+        }
+        if was_waiting {
+            self.status(ChatStatus::Running);
+        }
+    }
+
+    fn finish_messages(&mut self, turn: Turn) {
+        for message in turn.messages {
+            if !message.text.is_empty() {
+                self.emit(AgentEvent::MessageDone { message_id: message.id, text: message.text });
+            }
+        }
+    }
+
+    fn finish_turn(&mut self, end: TurnEnd) {
+        let Some(turn) = self.turn.take() else { return };
+        self.calls.remove(&turn.request);
+        let cancelled = turn.cancel_deadline.is_some();
+        for approval in std::mem::take(&mut self.approvals) {
+            self.t.reply(&approval.rpc_id, map::cancelled_outcome());
+        }
+        self.finish_messages(turn);
+        for tool_call_id in std::mem::take(&mut self.open_tools) {
+            self.emit(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
+        }
+        match end {
+            TurnEnd::Answered(Ok(result)) => {
+                if let Some(usage) = map::usage_from_prompt(&result) {
+                    self.emit(usage);
+                }
+                let stop = match result.get("stopReason").and_then(Value::as_str) {
+                    Some("max_tokens") => Some("reached its output token limit"),
+                    Some("max_turn_requests") => Some("reached its request limit for one turn"),
+                    Some("refusal") => Some("refused to continue"),
+                    _ => None,
+                };
+                if let Some(why) = stop {
+                    self.warn(format!("{} stopped: it {why}.", self.name));
+                }
+                self.status(ChatStatus::Idle);
+            }
+            // Some agents answer a cancelled prompt with an error.
+            TurnEnd::Answered(Err(_)) | TurnEnd::Abandoned if cancelled => {
+                self.status(ChatStatus::Idle);
+            }
+            TurnEnd::Answered(Err(e)) => {
+                self.warn(format!("{}: {e}", self.name));
+                if e.code == AUTH_REQUIRED {
+                    self.emit(AgentEvent::AccountExhausted {
+                        reason: ExhaustedReason::AuthExpired,
+                        resets_at: None,
+                    });
+                }
+                self.status(ChatStatus::Error);
+            }
+            TurnEnd::Abandoned => self.status(ChatStatus::Idle),
+        }
+        if let Some(next) = self.queued.pop_front() {
+            self.start_turn(next);
+        }
+    }
+
+    fn set_model(&mut self, model: &str) {
+        match &self.model_config {
+            Some(config_id) => {
+                let id = self.t.request(
+                    "session/set_config_option",
+                    json!({ "sessionId": self.session_id, "configId": config_id, "value": model }),
+                );
+                self.calls.insert(id, Call::Setting("switch the model"));
+            }
+            None => self.warn(format!("{} does not offer model selection over ACP", self.name)),
+        }
+    }
+
+    /// Our mode also drives client-side auto-approval, so it applies even when
+    /// the agent has no matching mode of its own.
+    fn set_mode(&mut self, mode: PermissionMode) {
+        self.mode = mode;
+        if let Some(mode_id) = map::find_mode(&self.modes, mode) {
+            let id = self.t.request(
+                "session/set_mode",
+                json!({ "sessionId": self.session_id, "modeId": mode_id }),
+            );
+            self.calls.insert(id, Call::Setting("change the mode"));
+        }
+    }
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
