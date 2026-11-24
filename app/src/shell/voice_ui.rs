@@ -1,0 +1,566 @@
+//! Voice in the shell: starting the voice service, its events (bubble
+//! updates, wake word, dictation, the mic indicator), Settings › Voice, the
+//! menu bar's mic indicator and the pill's waveform.
+
+use std::sync::PoisonError;
+
+use bhippi_core::{KeyringSecrets, SecretStore};
+use bhippi_ui::TextInput;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_voice::service::ServiceConfig;
+use bhippi_voice::settings::{DEEPGRAM_SECRET, MAX_SILENCE_MS, MIN_SILENCE_MS};
+use bhippi_voice::{Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, FontWeight, SharedString, Window, div,
+    prelude::*, px, rgba,
+};
+
+use super::settings::{button, heading, note, setting_row, toggle};
+use super::voice::{FakeVoice, ServiceVoice, VoiceUpdate};
+use super::{Shell, glass};
+
+/// Bars in the pill's waveform.
+pub const WAVE_BARS: usize = 28;
+
+/// Voice state kept by the shell.
+#[derive(Default)]
+pub struct VoiceState {
+    pub service: Option<VoiceService>,
+    pub settings: VoiceSettings,
+    /// The mic is open (wake word, dictation or the bubble).
+    pub mic_live: bool,
+    /// Typing into other apps is on.
+    pub dictating: bool,
+    /// A Deepgram key is saved in Credential Manager.
+    pub deepgram_saved: bool,
+    /// The default microphone's name, read once when Settings › Voice opens.
+    pub mic_name: Option<Option<String>>,
+    pub key_input: Option<Entity<TextInput>>,
+}
+
+impl Shell {
+    /// Starts the voice thread (not in the smoke run). With everything off,
+    /// as on a fresh install, it never opens the mic.
+    pub fn start_voice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.load_voice_settings();
+        let key = KeyringSecrets.get(DEEPGRAM_SECRET).ok().flatten();
+        self.voice.deepgram_saved = key.is_some();
+        let service = VoiceService::start(ServiceConfig { settings, deepgram_key: key });
+        let events = service.events();
+        self.orchestrator.voice =
+            Box::new(ServiceVoice::new(service.clone(), self.voice_engine_name()));
+        self.voice.service = Some(service);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let handled = this.update_in(cx, |this, window, cx| {
+                    this.on_voice_event(event, window, cx);
+                    cx.notify();
+                });
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn load_voice_settings(&mut self) -> VoiceSettings {
+        let settings =
+            VoiceSettings::load(&self.store.lock().unwrap_or_else(PoisonError::into_inner));
+        self.voice.settings = settings.clone();
+        settings
+    }
+
+    fn voice_engine_name(&self) -> &'static str {
+        match self.voice.settings.engine {
+            Engine::Windows => "Windows",
+            Engine::Deepgram => "Deepgram",
+        }
+    }
+
+    /// Re-reads Settings › Voice and hands it to the voice thread.
+    fn apply_voice_settings(&mut self) {
+        let settings = self.load_voice_settings();
+        let Some(service) = self.voice.service.clone() else { return };
+        let key = KeyringSecrets.get(DEEPGRAM_SECRET).ok().flatten();
+        self.voice.deepgram_saved = key.is_some();
+        service.set_config(ServiceConfig { settings, deepgram_key: key });
+        self.orchestrator.voice = Box::new(ServiceVoice::new(service, self.voice_engine_name()));
+    }
+
+    fn on_voice_event(&mut self, event: VoiceEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            VoiceEvent::Bubble(update) => self.on_voice_update(update, cx),
+            VoiceEvent::MicLive(live) => self.voice.mic_live = live,
+            VoiceEvent::Dictation(on) => self.voice.dictating = on,
+            VoiceEvent::Wake(WakeEvent::Open) => {
+                // Bring Bhippi forward (Windows may only flash it in the taskbar).
+                window.activate_window();
+                if !self.orchestrator.open {
+                    self.open_orchestrator(window, cx);
+                }
+                self.orchestrator.listening = true;
+            }
+            VoiceEvent::Wake(WakeEvent::End) => {
+                if let Some(service) = &self.voice.service {
+                    service.stop_speaking();
+                }
+                if self.orchestrator.listening {
+                    self.orchestrator.voice.stop(false);
+                }
+                if self.orchestrator.open {
+                    self.close_orchestrator(cx);
+                }
+            }
+            VoiceEvent::Notice(text) => {
+                if self.orchestrator.open {
+                    self.orchestrator.notice = Some(text.into());
+                } else {
+                    self.error = Some(text.into());
+                }
+            }
+        }
+    }
+
+    /// An update for the bubble, from the service or a [`super::voice::VoiceInput`]'s poll.
+    pub(super) fn on_voice_update(&mut self, update: VoiceUpdate, cx: &mut Context<Self>) {
+        let state = &mut self.orchestrator;
+        match update {
+            VoiceUpdate::Listening => {
+                state.listening = true;
+                state.transcribing = false;
+                state.notice = None;
+                state.levels.clear();
+            }
+            VoiceUpdate::Level(level) => {
+                state.levels.push_back(level);
+                while state.levels.len() > WAVE_BARS {
+                    state.levels.pop_front();
+                }
+            }
+            VoiceUpdate::Transcribing => state.transcribing = true,
+            VoiceUpdate::Partial(text) => {
+                if let Some(view) = &state.view {
+                    view.update(cx, |v, cx| v.input().update(cx, |i, cx| i.set_text(text, cx)));
+                }
+            }
+            VoiceUpdate::Final(text) => {
+                state.listening = false;
+                state.transcribing = false;
+                if let Some(view) = state.view.clone().filter(|_| state.open) {
+                    view.update(cx, |v, cx| {
+                        v.input().update(cx, |i, cx| {
+                            i.set_text(text, cx);
+                            i.submit(cx);
+                        })
+                    });
+                }
+            }
+            VoiceUpdate::Stopped => {
+                state.listening = false;
+                state.transcribing = false;
+            }
+            VoiceUpdate::Notice(text) => state.notice = Some(text.into()),
+            VoiceUpdate::Unavailable(why) => {
+                state.listening = false;
+                state.transcribing = false;
+                state.notice = Some(why.into());
+            }
+        }
+        cx.notify();
+    }
+
+    /// The bubble's mic: start, or stop and send what was said.
+    pub(super) fn press_mic(&mut self, cx: &mut Context<Self>) {
+        if self.orchestrator.listening {
+            self.orchestrator.voice.stop(true);
+            // The fake voice has no service to say so.
+            if self.voice.service.is_none() {
+                self.on_voice_update(VoiceUpdate::Stopped, cx);
+            }
+        } else if let Some(update) = self.orchestrator.voice.start() {
+            self.on_voice_update(update, cx);
+        } else {
+            // The service answers shortly; show listening right away.
+            self.orchestrator.notice = None;
+        }
+        cx.notify();
+    }
+
+    /// The smoke run's listening bubble: a made-up level stream, no mic.
+    pub fn demo_voice(&mut self, cx: &mut Context<Self>) {
+        self.orchestrator.voice = Box::new(FakeVoice::default());
+        // Shows the menu bar's indicator as it would look; no mic is open.
+        self.voice.mic_live = true;
+        self.press_mic(cx);
+    }
+
+    pub fn scroll_settings_to_bottom(&mut self) {
+        self.settings.scroll.scroll_to_bottom();
+    }
+
+    pub fn mic_live(&self) -> bool {
+        self.voice.mic_live
+    }
+
+    pub fn voice_running(&self) -> bool {
+        self.voice.service.is_some()
+    }
+
+    /// Reads the newest finished Orchestrator reply aloud once, when Speak
+    /// replies is on and the run is not working.
+    pub(super) fn speak_new_reply(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = &self.orchestrator.view else { return };
+        let latest = view.read(cx).transcript().items().iter().rev().find_map(|item| match item {
+            bhippi_ui::transcript::TranscriptItem::Assistant(m) if m.done => {
+                Some((m.message_id.clone(), m.text.clone()))
+            }
+            _ => None,
+        });
+        let Some((id, text)) = latest else { return };
+        if self.orchestrator.spoken.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        let busy = self.orchestrator.chat_id.as_deref().is_some_and(|chat| {
+            self.workspace.read(cx).hub().chat(chat).is_ok_and(|c| {
+                matches!(
+                    c.status,
+                    bhippi_protocol::ChatStatus::Running | bhippi_protocol::ChatStatus::Queued
+                )
+            })
+        });
+        if busy {
+            return;
+        }
+        self.orchestrator.spoken = Some(id);
+        if self.voice.settings.speak_replies
+            && let Some(service) = &self.voice.service
+        {
+            service.speak(&text);
+        }
+    }
+
+    /// Marks every reply so far as already heard (a run just loaded).
+    pub(super) fn mark_replies_heard(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = &self.orchestrator.view else { return };
+        self.orchestrator.spoken =
+            view.read(cx).transcript().items().iter().rev().find_map(|item| match item {
+                bhippi_ui::transcript::TranscriptItem::Assistant(m) => Some(m.message_id.clone()),
+                _ => None,
+            });
+    }
+
+    /// The menu bar's mic indicator, while the mic is open or typing is on.
+    pub(super) fn render_mic_indicator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (live, typing) = (self.voice.mic_live, self.voice.dictating);
+        if !live && !typing {
+            return None;
+        }
+        let label = if typing {
+            "Typing · say \u{201c}stop typing\u{201d}".to_string()
+        } else if self.orchestrator.listening {
+            "Listening".to_string()
+        } else if self.voice.settings.wake {
+            "Mic on · \u{201c}Chamunda\u{201d}".to_string()
+        } else {
+            "Mic on".to_string()
+        };
+        let color = if typing { rgba(0x5aa9ffff) } else { rgba(0xff6259ff) };
+        Some(
+            div()
+                .id("menu-mic")
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .px_2()
+                .py_0p5()
+                .rounded(px(5.))
+                .bg(rgba(0xffffff14))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgba(0xffffff24)))
+                .child(div().size(px(7.)).rounded_full().bg(color))
+                .child(icon(Icon::Mic).size(px(13.)).text_color(glass::text()))
+                .child(div().text_size(px(12.)).child(label))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_settings(super::settings::Section::Voice, cx)
+                }))
+                .into_any_element(),
+        )
+    }
+
+    /// The pill's live level: bars, newest on the right.
+    pub(super) fn render_waveform(&self) -> impl IntoElement {
+        let levels = &self.orchestrator.levels;
+        let dim = self.orchestrator.transcribing;
+        let mut bars = div().flex().items_center().gap(px(2.)).h(px(24.));
+        for i in 0..WAVE_BARS {
+            // Older bars first; missing history is flat.
+            let missing = WAVE_BARS - levels.len().min(WAVE_BARS);
+            let level = if i < missing { 0. } else { levels[i - missing] };
+            let height = 3. + level * 19.;
+            bars = bars.child(div().w(px(3.)).h(px(height)).rounded(px(1.5)).bg(if dim {
+                rgba(0xffffff59)
+            } else {
+                rgba(0xffffffe6)
+            }));
+        }
+        bars
+    }
+
+    /// Settings › Voice.
+    pub(super) fn render_voice_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let _ = window;
+        let s = self.voice.settings.clone();
+        if self.voice.mic_name.is_none() && self.voice.service.is_some() {
+            // Reads the device list only; nothing is opened.
+            self.voice.mic_name = Some(bhippi_voice::capture::default_device_name());
+        }
+        let save = |change: fn(&mut VoiceSettings)| {
+            move |this: &mut Shell,
+                  _: &gpui::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<Shell>| {
+                let store = this.store.clone();
+                let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut settings = VoiceSettings::load(&store);
+                change(&mut settings);
+                let saved = settings.save(&store);
+                drop(store);
+                if let Err(err) = saved {
+                    this.error = Some(format!("Could not save: {err}").into());
+                }
+                this.apply_voice_settings();
+                cx.notify();
+            }
+        };
+
+        let engines = Engine::ALL.into_iter().fold(div().flex().gap_1(), |row, engine| {
+            row.child(
+                button(SharedString::from(format!("voice-engine-{}", engine.id())), engine.label())
+                    .when(s.engine == engine, |b| b.bg(rgba(0xffffff33)))
+                    .on_click(cx.listener(match engine {
+                        Engine::Windows => save(|s| s.engine = Engine::Windows),
+                        Engine::Deepgram => save(|s| s.engine = Engine::Deepgram),
+                    })),
+            )
+        });
+
+        let key_control = match &self.voice.key_input {
+            Some(input) => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(260.))
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.))
+                        .bg(rgba(0xffffff14))
+                        .border_1()
+                        .border_color(glass::edge())
+                        .child(input.clone()),
+                )
+                .child(button("voice-key-cancel", "Cancel").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.voice.key_input = None;
+                        cx.notify();
+                    },
+                )))
+                .into_any_element(),
+            None => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_color(glass::muted()).child(if self.voice.deepgram_saved {
+                    "Saved in Windows Credential Manager"
+                } else {
+                    "Not set"
+                }))
+                .child(
+                    button(
+                        "voice-key-set",
+                        if self.voice.deepgram_saved { "Replace…" } else { "Add key…" },
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.edit_deepgram_key(window, cx)),
+                    ),
+                )
+                .when(self.voice.deepgram_saved, |row| {
+                    row.child(button("voice-key-remove", "Remove").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            if let Err(err) = KeyringSecrets.delete(DEEPGRAM_SECRET) {
+                                this.error =
+                                    Some(format!("Could not remove the key: {err}").into());
+                            }
+                            this.apply_voice_settings();
+                            cx.notify();
+                        },
+                    )))
+                })
+                .into_any_element(),
+        };
+
+        let silence = s.silence_ms;
+        let sensitivity = s.wake_sensitivity;
+        let slider = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(button("wake-less", "−").on_click(cx.listener(save(|s| {
+                s.wake_sensitivity = ((s.wake_sensitivity - 0.1) * 10.).round() / 10.;
+                s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
+            }))))
+            .child(div().w(px(120.)).h(px(6.)).rounded_full().bg(rgba(0xffffff1f)).child(
+                div().h_full().w(px(120. * sensitivity)).rounded_full().bg(rgba(0x34c759ff)),
+            ))
+            .child(button("wake-more", "+").on_click(cx.listener(save(|s| {
+                s.wake_sensitivity = ((s.wake_sensitivity + 0.1) * 10.).round() / 10.;
+                s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
+            }))))
+            .child(div().w(px(64.)).text_size(px(12.)).text_color(glass::muted()).child(
+                match sensitivity {
+                    v if v < 0.34 => "Strict",
+                    v if v < 0.67 => "Balanced",
+                    _ => "Loose",
+                },
+            ));
+
+        let mic = match self.voice.mic_name.clone().flatten() {
+            Some(name) => format!("Uses the Windows default microphone: {name}."),
+            None if self.voice.service.is_none() => {
+                "Voice is not running in this session.".to_string()
+            }
+            None => "No microphone found.".to_string(),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(heading("Voice"))
+            .child(note(&format!(
+                "Everything here is off until you turn it on. Audio stays in memory and is \
+                 dropped once it is turned into text (with Deepgram it is sent to Deepgram \
+                 for that). {mic} Windows shows its own mic icon in the taskbar whenever \
+                 the mic is open."
+            )))
+            .child(setting_row(
+                "Voice input",
+                "The Orchestrator's mic button records you and sends what you say when you pause.",
+                toggle("voice-input", s.input).on_click(cx.listener(save(|s| s.input = !s.input))),
+            ))
+            .child(setting_row(
+                "Listen when the Orchestrator opens",
+                "Double-tap Ctrl and start talking; no need to press the mic.",
+                toggle("voice-listen-on-open", s.listen_on_open)
+                    .on_click(cx.listener(save(|s| s.listen_on_open = !s.listen_on_open))),
+            ))
+            .child(setting_row(
+                "Speak replies",
+                "Reads the Orchestrator's replies aloud with a Windows voice. Talking interrupts it.",
+                toggle("voice-speak", s.speak_replies)
+                    .on_click(cx.listener(save(|s| s.speak_replies = !s.speak_replies))),
+            ))
+            .child(setting_row(
+                "Send after a pause of",
+                "How long you stay quiet before the message is sent.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(button("silence-down", "−").on_click(cx.listener(save(|s| {
+                        s.silence_ms = s.silence_ms.saturating_sub(100).max(MIN_SILENCE_MS)
+                    }))))
+                    .child(
+                        div()
+                            .w(px(56.))
+                            .flex()
+                            .justify_center()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{:.1} s", silence as f32 / 1000.)),
+                    )
+                    .child(button("silence-up", "+").on_click(cx.listener(save(|s| {
+                        s.silence_ms = (s.silence_ms + 100).min(MAX_SILENCE_MS)
+                    })))),
+            ))
+            .child(setting_row(
+                "Speech recognition",
+                "Windows: built in, offline, no download; less accurate. Deepgram: more \
+                 accurate, needs your API key, and sends audio to Deepgram.",
+                engines,
+            ))
+            .child(setting_row(
+                "Deepgram API key",
+                "Kept in Windows Credential Manager, never in Bhippi's files.",
+                key_control,
+            ))
+            .child(subheading("Wake word"))
+            .child(setting_row(
+                "\u{201c}Chamunda\u{201d}",
+                "Say \u{201c}Chamunda\u{201d} to open the Orchestrator and listen, \u{201c}Chamunda \
+                 end\u{201d} to stop. Keeps the mic open; what you say is dropped unless it is the \
+                 wake word.",
+                toggle("voice-wake", s.wake).on_click(cx.listener(save(|s| s.wake = !s.wake))),
+            ))
+            .child(setting_row(
+                "Sensitivity",
+                "Looser wakes on rougher matches (more false wakes); stricter misses more.",
+                slider,
+            ))
+            .child(subheading("Dictation"))
+            .child(setting_row(
+                "\u{201c}Start typing\u{201d}",
+                "Say \u{201c}start typing\u{201d} and your speech is typed into the app in front; \
+                 \u{201c}stop typing\u{201d} ends it. Keeps the mic open.",
+                toggle("voice-dictation", s.dictation)
+                    .on_click(cx.listener(save(|s| s.dictation = !s.dictation))),
+            ))
+            .child(setting_row(
+                "Shortcut Ctrl+Shift+Space",
+                "Starts and stops typing from any app.",
+                toggle("voice-shortcut", s.dictation_shortcut)
+                    .on_click(cx.listener(save(|s| s.dictation_shortcut = !s.dictation_shortcut))),
+            ))
+            .into_any_element()
+    }
+
+    fn edit_deepgram_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Paste your Deepgram API key, then Enter", cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        cx.subscribe_in(&input, window, |this, _, event, _, cx| {
+            if let bhippi_ui::TextInputEvent::Submit(key) = event {
+                let key = key.trim().to_string();
+                if !key.is_empty()
+                    && let Err(err) = KeyringSecrets.set(DEEPGRAM_SECRET, &key)
+                {
+                    this.error = Some(format!("Could not save the key: {err}").into());
+                }
+                this.voice.key_input = None;
+                this.apply_voice_settings();
+                cx.notify();
+            }
+        })
+        .detach();
+        input.update(cx, |input, _| input.focus(window));
+        self.voice.key_input = Some(input);
+        cx.notify();
+    }
+}
+
+fn subheading(text: &'static str) -> impl IntoElement {
+    div()
+        .mt_2()
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(glass::text())
+        .child(text)
+}

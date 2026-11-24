@@ -13,6 +13,7 @@ members = [
     "crates/bhippi-terminal",
     "crates/bhippi-browser",
     "crates/bhippi-mcp",
+    "crates/bhippi-voice",
     "app",
 ]
 
@@ -34,6 +35,7 @@ bhippi-services = { path = "crates/bhippi-services" }
 bhippi-terminal = { path = "crates/bhippi-terminal" }
 bhippi-browser = { path = "crates/bhippi-browser" }
 bhippi-mcp = { path = "crates/bhippi-mcp" }
+bhippi-voice = { path = "crates/bhippi-voice" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

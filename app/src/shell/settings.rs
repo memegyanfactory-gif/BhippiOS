@@ -3,7 +3,8 @@
 use bhippi_ui::TextInput;
 use bhippi_ui::logos::provider_logo;
 use gpui::{
-    AnyElement, Context, Entity, FontWeight, SharedString, Window, div, img, prelude::*, px, rgba,
+    AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString, Window, div, img,
+    prelude::*, px, rgba,
 };
 
 use super::{Shell, glass};
@@ -14,16 +15,18 @@ pub enum Section {
     Agents,
     Accounts,
     Orchestrator,
+    Voice,
     Desktop,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
         Self::Orchestrator,
+        Self::Voice,
         Self::Desktop,
         Self::About,
     ];
@@ -34,6 +37,7 @@ impl Section {
             Self::Agents => "Agents",
             Self::Accounts => "Accounts",
             Self::Orchestrator => "Orchestrator",
+            Self::Voice => "Voice",
             Self::Desktop => "Desktop",
             Self::About => "About",
         }
@@ -45,11 +49,18 @@ pub struct SettingsState {
     pub section: Section,
     pub city_input: Option<Entity<TextInput>>,
     pub new_account: Option<super::accounts::NewAccount>,
+    /// The section body's scroll position.
+    pub scroll: ScrollHandle,
 }
 
 impl Default for SettingsState {
     fn default() -> Self {
-        Self { section: Section::General, city_input: None, new_account: None }
+        Self {
+            section: Section::General,
+            city_input: None,
+            new_account: None,
+            scroll: ScrollHandle::new(),
+        }
     }
 }
 
@@ -63,6 +74,7 @@ impl Shell {
     pub fn open_settings(&mut self, section: Section, cx: &mut Context<Self>) {
         self.settings_open = true;
         self.settings.section = section;
+        self.settings.scroll.set_offset(gpui::Point::default());
         self.window_open = false;
         self.picker_open = false;
         self.sync_video(cx);
@@ -72,6 +84,7 @@ impl Shell {
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
         self.settings.city_input = None;
+        self.voice.key_input = None;
         cx.notify();
     }
 
@@ -102,6 +115,7 @@ impl Shell {
                     .child(section.label())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.section = section;
+                        this.settings.scroll.set_offset(gpui::Point::default());
                         this.settings.city_input = None;
                         cx.notify();
                     })),
@@ -113,6 +127,7 @@ impl Shell {
             Section::Agents => self.render_agents(cx),
             Section::Accounts => self.render_accounts(window, cx),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
+            Section::Voice => self.render_voice_settings(window, cx),
             Section::Desktop => self.render_desktop_settings(window, cx),
             Section::About => self.render_about(),
         };
@@ -162,9 +177,18 @@ impl Shell {
             .border_color(glass::edge())
             .shadow_2xl()
             .child(title_bar)
-            .child(div().flex().flex_1().min_h_0().child(nav).child(
-                div().id("settings-body").flex_1().min_w_0().overflow_y_scroll().p_6().child(body),
-            ))
+            .child(
+                div().flex().flex_1().min_h_0().child(nav).child(
+                    div()
+                        .id("settings-body")
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.settings.scroll)
+                        .p_6()
+                        .child(body),
+                ),
+            )
             .into_any_element()
     }
 
@@ -492,10 +516,11 @@ pub(super) fn setting_row(
                 .flex()
                 .flex_col()
                 .flex_1()
+                .min_w_0()
                 .child(div().font_weight(FontWeight::MEDIUM).child(title))
                 .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail)),
         )
-        .child(control)
+        .child(div().flex_none().child(control))
 }
 
 pub(super) fn button(

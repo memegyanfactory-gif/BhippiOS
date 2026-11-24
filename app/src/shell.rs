@@ -13,6 +13,7 @@ mod motion;
 pub mod orchestrator;
 pub mod settings;
 pub mod voice;
+mod voice_ui;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -163,6 +164,8 @@ pub struct Shell {
     error: Option<SharedString>,
     /// The Orchestrator bubble (double-tap Ctrl).
     orchestrator: orchestrator::OrchestratorState,
+    /// Voice: the mic, wake word and dictation (Settings › Voice).
+    voice: voice_ui::VoiceState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -271,6 +274,7 @@ impl Shell {
             weather_state: None,
             error: None,
             orchestrator: orchestrator::OrchestratorState::default(),
+            voice: voice_ui::VoiceState::default(),
             _subscriptions: subscriptions,
         };
         this.load_settings();
@@ -809,6 +813,7 @@ impl Shell {
                 cx.listener(|this, _, _, cx| this.open_settings(settings::Section::General, cx)),
             ))
             .child(div().flex_1())
+            .children(self.render_mic_indicator(cx))
             .when(running > 0, |bar| {
                 bar.child(div().text_color(glass::muted()).child(format!("â— {running} running")))
             })

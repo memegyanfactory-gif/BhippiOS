@@ -6,6 +6,7 @@
 //! Closing the bubble never stops anything: the lead agent and the chats it
 //! started keep running, and reopening shows the same run.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use bhippi_core::orchestrator::OrchestratorSettings;
@@ -22,7 +23,7 @@ use gpui::{
 
 use super::double_tap::{DoubleTap, Input};
 use super::motion::Presence;
-use super::voice::{NoVoice, VoiceInput, VoiceUpdate};
+use super::voice::{NoVoice, VoiceInput};
 use super::{Shell, art, glass};
 
 /// Panel size, in pixels.
@@ -43,6 +44,14 @@ pub(crate) struct OrchestratorState {
     /// Double-tap Ctrl is on (Settings › Orchestrator), cached.
     pub double_ctrl: bool,
     pub voice: Box<dyn VoiceInput>,
+    /// The mic is listening for the bubble.
+    pub listening: bool,
+    /// What was said is being turned into text.
+    pub transcribing: bool,
+    /// Recent input levels for the pill's waveform, oldest first.
+    pub levels: VecDeque<f32>,
+    /// The newest reply already read aloud (or there before the run loaded).
+    pub spoken: Option<String>,
     /// A short notice under the pill (voice not available, an error).
     pub notice: Option<SharedString>,
     _view_events: Option<Subscription>,
@@ -60,6 +69,10 @@ impl Default for OrchestratorState {
             double_tap: DoubleTap::default(),
             double_ctrl: true,
             voice: Box::new(NoVoice),
+            listening: false,
+            transcribing: false,
+            levels: VecDeque::new(),
+            spoken: None,
             notice: None,
             _view_events: None,
         }
@@ -165,6 +178,11 @@ impl Shell {
         if let Some(view) = &self.orchestrator.view {
             view.update(cx, |view, cx| view.focus_input(window, cx));
         }
+        // Settings › Voice: start talking right away.
+        let voice = &self.voice.settings;
+        if voice.input && voice.listen_on_open && !self.orchestrator.listening {
+            self.press_mic(cx);
+        }
         cx.notify();
     }
 
@@ -181,7 +199,11 @@ impl Shell {
     /// Hides the bubble; the run goes on.
     pub fn close_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.orchestrator.open = false;
-        self.orchestrator.voice.stop();
+        if self.orchestrator.listening {
+            self.orchestrator.voice.stop(false);
+            self.orchestrator.listening = false;
+            self.orchestrator.transcribing = false;
+        }
         self.orchestrator.double_tap.reset();
         cx.notify();
     }
@@ -261,6 +283,7 @@ impl Shell {
         self.orchestrator.view = Some(view);
         self.orchestrator._view_events = Some(subscription);
         self.push_orchestrator_choice(cx);
+        self.mark_replies_heard(cx);
         if let Some(view) = &self.orchestrator.view {
             view.update(cx, |view, cx| view.focus_input(window, cx));
         }
@@ -365,25 +388,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn press_mic(&mut self, cx: &mut Context<Self>) {
-        let voice = &mut self.orchestrator.voice;
-        if voice.is_listening() {
-            voice.stop();
-            self.orchestrator.notice = None;
-        } else {
-            match voice.start() {
-                VoiceUpdate::Unavailable(why) => {
-                    let engine = voice.name().to_string();
-                    self.orchestrator.notice = Some(format!("Voice ({engine}): {why}").into());
-                }
-                VoiceUpdate::Partial(_) | VoiceUpdate::Final(_) | VoiceUpdate::Stopped => {
-                    self.orchestrator.notice = None
-                }
-            }
-        }
-        cx.notify();
-    }
-
     /// The bubble: the chat panel (when expanded) over the pill.
     pub(super) fn render_orchestrator(
         &mut self,
@@ -391,6 +395,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let now = Instant::now();
+        self.speak_new_reply(cx);
+        // Updates from a polled voice (the smoke run's fake one).
+        while let Some(update) = self.orchestrator.voice.poll() {
+            self.on_voice_update(update, cx);
+        }
         if !self.orchestrator.fx.is_visible(now) {
             return None;
         }
@@ -509,33 +518,13 @@ impl Shell {
                 .child(body)
         });
 
-        // Dictation from the voice engine, when one is listening.
-        while let Some(update) = self.orchestrator.voice.poll() {
-            match update {
-                VoiceUpdate::Partial(text) => {
-                    if let Some(view) = &self.orchestrator.view {
-                        view.update(cx, |v, cx| v.input().update(cx, |i, cx| i.set_text(text, cx)));
-                    }
-                }
-                VoiceUpdate::Final(text) => {
-                    if let Some(view) = &self.orchestrator.view {
-                        view.update(cx, |v, cx| {
-                            v.input().update(cx, |i, cx| {
-                                i.set_text(text, cx);
-                                i.submit(cx);
-                            })
-                        });
-                    }
-                }
-                VoiceUpdate::Stopped => self.orchestrator.notice = None,
-                VoiceUpdate::Unavailable(why) => self.orchestrator.notice = Some(why.into()),
-            }
-        }
-        let mic_on = self.orchestrator.voice.is_listening();
+        let mic_on = self.orchestrator.listening;
         if mic_on {
             window.request_animation_frame();
         }
-        let mic_ready = self.orchestrator.voice.is_available();
+        let mic_ready = self.voice.settings.input || self.voice.service.is_none();
+        let listening_label =
+            if self.orchestrator.transcribing { "Transcribing…" } else { "Listening…" };
         let pill = div()
             .id("orchestrator-pill")
             .occlude()
@@ -567,11 +556,21 @@ impl Shell {
                     .justify_center()
                     .child(img(art::mark()).size(px(16.))),
             )
-            .child(div().size(px(7.)).rounded_full().bg(dot).when(working, |d| d.opacity(0.85)))
-            .child(div().font_weight(FontWeight::MEDIUM).child(status_text))
-            .child(div().text_color(glass::faint()).child("·"))
-            .children(logo)
-            .child(div().text_color(glass::muted()).child(agent_name))
+            .when(!mic_on, |pill| {
+                pill.child(
+                    div().size(px(7.)).rounded_full().bg(dot).when(working, |d| d.opacity(0.85)),
+                )
+                .child(div().font_weight(FontWeight::MEDIUM).child(status_text))
+                .child(div().text_color(glass::faint()).child("·"))
+                .children(logo)
+                .child(div().text_color(glass::muted()).child(agent_name))
+            })
+            .when(mic_on, |pill| {
+                pill.child(div().w(px(2.)))
+                    .child(self.render_waveform())
+                    .child(div().w(px(4.)))
+                    .child(div().text_color(glass::muted()).child(listening_label))
+            })
             .child(div().w(px(6.)))
             .child(
                 div()
@@ -584,7 +583,11 @@ impl Shell {
                     .bg(if mic_on { rgba(0xf06060ff) } else { rgba(0xffffff14) })
                     .when(!mic_ready, |b| b.opacity(0.7))
                     .hover(|s| s.bg(rgba(0xffffff26)))
-                    .child(icon(Icon::Mic).size(px(15.)).text_color(glass::text()))
+                    .child(
+                        icon(if mic_on { Icon::Stop } else { Icon::Mic })
+                            .size(px(15.))
+                            .text_color(glass::text()),
+                    )
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.press_mic(cx);
@@ -603,10 +606,13 @@ impl Shell {
                 .text_color(glass::muted())
                 .child(text)
         });
-        let hint = div()
-            .text_size(px(11.))
-            .text_color(glass::faint())
-            .child("Double-tap Ctrl or Esc to close · work keeps running");
+        let hint_text: SharedString = if mic_on {
+            let engine = self.orchestrator.voice.name();
+            format!("Pause to send · press the mic to send now · {engine} speech").into()
+        } else {
+            "Double-tap Ctrl or Esc to close · work keeps running".into()
+        };
+        let hint = div().text_size(px(11.)).text_color(glass::faint()).child(hint_text);
 
         Some(
             div()

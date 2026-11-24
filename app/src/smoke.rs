@@ -14,6 +14,9 @@
 //!   `orchestrator`: the Orchestrator bubble over the desktop, after one
 //!   exchange with the demo agent; `handoff`: the Hand off dialog on Sun;
 //!   `handoff-card`: the chat a handoff started ("Continued from Sun").
+//!   `settings-voice`: Settings › Voice (`settings-voice-wake`: its wake
+//!   word and dictation part); `voice-listening`: the bubble
+//!   listening, with a made-up level stream (the mic is never opened).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -156,6 +159,17 @@ pub fn run(
                 "settings-agents" => shell.open_settings(Section::Agents, cx),
                 "settings-desktop" => shell.open_settings(Section::Desktop, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),
+                "settings-voice" => shell.open_settings(Section::Voice, cx),
+                "settings-voice-wake" => {
+                    shell.open_settings(Section::Voice, cx);
+                    shell.scroll_settings_to_bottom();
+                }
+                "voice-listening" => {
+                    // A made-up level stream; the mic is never opened.
+                    shell.close_window(cx);
+                    shell.open_orchestrator(window, cx);
+                    shell.demo_voice(cx);
+                }
                 "settings-accounts" => {
                     // One extra sign-in for Claude, inside the throwaway data folder.
                     let root = data_dir.join("profiles");
@@ -558,6 +572,25 @@ async fn check(
         live = Some(!behind_window);
     }
 
+    // Voice is never started in the smoke run, so the mic stays closed; and on a
+    // fresh install every voice feature is off.
+    let (voice_running, mic_live) = window
+        .update(cx, |shell, _, _| (shell.voice_running(), shell.mic_live()))
+        .unwrap_or((true, true));
+    let voice_settings =
+        bhippi_voice::VoiceSettings::load(&store.lock().unwrap_or_else(PoisonError::into_inner));
+    let defaults_off = voice_settings == bhippi_voice::VoiceSettings::default()
+        && !voice_settings.input
+        && !voice_settings.always_listening();
+    if voice_running || mic_live || !defaults_off {
+        failures.push(format!(
+            "voice: running {voice_running}, mic live {mic_live}, defaults off {defaults_off}"
+        ));
+    }
+    let voice = serde_json::json!({
+        "running": voice_running, "micLive": mic_live, "defaultsOff": defaults_off,
+    });
+
     let ok = failures.is_empty();
     let report = serde_json::json!({
         "today": today.ok().map(|t| format!("{} chats, {} messages, {} tokens", t.chats, t.messages, t.tokens)),
@@ -573,6 +606,7 @@ async fn check(
         "browser": browser,
         "handoff": handoff,
         "orchestrator": orchestrator,
+        "voice": voice,
         "replies": replies,
         "failures": failures,
     });

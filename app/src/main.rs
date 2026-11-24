@@ -187,6 +187,10 @@ fn main() -> Result<()> {
                 let mut shell =
                     Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx);
                 shell.set_mcp(mcp);
+                // The smoke run never starts voice, so it never opens the mic.
+                if !smoke_run {
+                    shell.start_voice(window, cx);
+                }
                 shell
             })
         });

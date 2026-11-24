@@ -1,0 +1,86 @@
+//! Voice for Bhippi OS.
+//!
+//! - [`capture`]: the microphone through `cpal`, downmixed and resampled to
+//!   16 kHz mono f32 frames of [`FRAME`] samples.
+//! - [`vad`]: an energy-based voice activity detector that cuts the stream
+//!   into speech segments (pure, tested with synthetic frames).
+//! - [`stt`]: speech-to-text engines behind one trait: Windows' built-in
+//!   recognizer (default, offline) and Deepgram (with the user's key).
+//! - [`wake`]: the "Chamunda" / "Chamunda end" fuzzy matcher.
+//! - [`dictation`]: "start typing" / "stop typing" and what gets typed.
+//! - [`pipeline`]: the modes (Orchestrator utterance, dictation, always-on
+//!   listening) as a pure state machine over frames and an engine.
+//! - [`service`]: the thread that owns the mic and runs the pipeline.
+//! - [`tts`], [`typing`], [`hotkey`]: Windows speech synthesis, typing into
+//!   the focused app (SendInput) and the dictation shortcut.
+//! - [`settings`]: Settings › Voice, saved in the store's settings table.
+//!
+//! Audio never leaves memory: segments are transcribed and dropped. Only the
+//! Deepgram engine sends audio anywhere (to Deepgram, with the user's key).
+
+pub mod capture;
+pub mod deepgram;
+pub mod dictation;
+pub mod hotkey;
+pub mod pipeline;
+pub mod resample;
+pub mod service;
+pub mod settings;
+pub mod stt;
+pub mod tts;
+pub mod typing;
+pub mod vad;
+pub mod wake;
+pub mod wav;
+#[cfg(windows)]
+mod windows_stt;
+
+pub use dictation::{Dictation, DictationAction};
+pub use pipeline::{Output, Pipeline, PipelineConfig};
+pub use service::{VoiceEvent, VoiceService};
+pub use settings::{Engine, VoiceSettings};
+pub use stt::SpeechToText;
+pub use vad::{Vad, VadEvent, level_from_rms};
+pub use wake::{WAKE_WORD, WakeEvent, WakeMatcher};
+
+/// Everything after capture runs at this rate.
+pub const SAMPLE_RATE: u32 = 16_000;
+/// One frame: 20 ms at 16 kHz.
+pub const FRAME: usize = 320;
+
+/// What the Orchestrator bubble hears from a voice engine.
+#[derive(Debug, Clone, PartialEq)]
+pub enum VoiceUpdate {
+    /// The mic is open for the bubble.
+    Listening,
+    /// Input level, 0–1, about 50 times a second while listening.
+    Level(f32),
+    /// Speech ended; the engine is turning it into text.
+    Transcribing,
+    /// Words heard so far, replaced as recognition improves.
+    Partial(String),
+    /// The user stopped speaking: send this text.
+    Final(String),
+    /// Listening stopped (by the user, the engine, or nothing was heard).
+    Stopped,
+    /// A short message for under the pill ("Didn't hear anything").
+    Notice(String),
+    /// Why voice cannot be used right now.
+    Unavailable(String),
+}
+
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub enum VoiceError {
+    #[error("no microphone was found")]
+    NoMicrophone,
+    #[error("the microphone could not be opened: {0}")]
+    Microphone(String),
+    #[error("speech recognition failed: {0}")]
+    Recognition(String),
+    #[error("{0}")]
+    Unavailable(String),
+    #[error("Deepgram: {0}")]
+    Deepgram(String),
+    #[error("speech synthesis failed: {0}")]
+    Synthesis(String),
+}

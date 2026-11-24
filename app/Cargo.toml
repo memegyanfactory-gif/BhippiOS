@@ -18,6 +18,7 @@ bhippi-adapters.workspace = true
 bhippi-ui.workspace = true
 bhippi-browser.workspace = true
 bhippi-mcp.workspace = true
+bhippi-voice.workspace = true
 raw-window-handle = "0.6"
 anyhow.workspace = true
 async-channel.workspace = true
