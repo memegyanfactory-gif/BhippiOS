@@ -6,8 +6,8 @@
 //! says "inferred".
 
 use bhippi_protocol::{
-    AgentEvent, ExhaustedReason, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, ToolKind,
-    UserInput,
+    AgentEvent, ExhaustedReason, McpServerRef, ModelInfo, PermissionMode, PlanItem, PlanItemStatus,
+    ToolKind, UserInput,
 };
 use serde_json::{Map, Value, json};
 
@@ -352,6 +352,41 @@ pub(crate) fn account_signed_in(account: &Value) -> bool {
         || present("email")
 }
 
+/// The `models` of the `initialize` response. Verified shape (2.1.331):
+/// `[{value, displayName, description, resolvedModel?, supportsEffort?,
+/// supportedEffortLevels?: ["low", ...], ...}]`. The CLI's own default is the
+/// entry whose `value` is `"default"` (it has no explicit default flag).
+pub(crate) fn models(response: &Value) -> Vec<ModelInfo> {
+    let Some(models) = response.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out: Vec<ModelInfo> = Vec::new();
+    for model in models {
+        let text = |k: &str| model.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+        let Some(id) = text("value") else { continue };
+        if out.iter().any(|m| m.id == id) {
+            continue;
+        }
+        let efforts = if model.get("supportsEffort").and_then(Value::as_bool) == Some(false) {
+            Vec::new()
+        } else {
+            model
+                .get("supportedEffortLevels")
+                .and_then(Value::as_array)
+                .map(|levels| levels.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                .unwrap_or_default()
+        };
+        out.push(ModelInfo {
+            id: id.to_owned(),
+            display_name: text("displayName").unwrap_or(id).to_owned(),
+            description: text("description").map(str::to_owned),
+            is_default: id == "default",
+            reasoning_efforts: efforts,
+        });
+    }
+    out
+}
+
 /// `--mcp-config` JSON for our (HTTP) servers; `None` when there are none.
 pub(crate) fn mcp_config(servers: &[McpServerRef]) -> Option<String> {
     if servers.is_empty() {
@@ -654,6 +689,49 @@ mod tests {
         ));
         assert!(account_signed_in(&json!({ "apiKeySource": "ANTHROPIC_API_KEY" })));
         assert!(account_signed_in(&json!({ "apiProvider": "bedrock" })));
+    }
+
+    #[test]
+    fn models_from_the_initialize_response() {
+        // Entries as captured from 2.1.331 (signed in), trimmed.
+        let response = json!({ "models": [
+            { "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+              "description": "Opus 5.5 · Best for everyday, complex tasks", "supportsEffort": true,
+              "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"],
+              "supportsAdaptiveThinking": true, "supportsFastMode": true },
+            { "value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet 5.5",
+              "description": "Efficient for routine tasks", "supportsEffort": true,
+              "supportedEffortLevels": ["low", "medium", "high", "xhigh", "max"] },
+            { "value": "claude-haiku-4-5-20251001", "resolvedModel": "claude-haiku-4-5-20251001",
+              "displayName": "Haiku 4.5", "description": "Fastest for quick answers", "supportsThinkingOff": true },
+            { "value": "odd", "supportsEffort": false, "supportedEffortLevels": ["low"] },
+            { "value": "sonnet", "displayName": "duplicate" },
+            { "displayName": "no value" }
+        ]});
+        let models = models(&response);
+        assert_eq!(
+            models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            ["default", "sonnet", "claude-haiku-4-5-20251001", "odd"]
+        );
+        assert_eq!(
+            models[0],
+            ModelInfo {
+                id: "default".into(),
+                display_name: "Default (recommended)".into(),
+                description: Some("Opus 5.5 · Best for everyday, complex tasks".into()),
+                is_default: true,
+                reasoning_efforts: ["low", "medium", "high", "xhigh", "max"]
+                    .map(String::from)
+                    .to_vec(),
+            }
+        );
+        assert!(!models[1].is_default);
+        assert_eq!(models[1].display_name, "Sonnet 5.5");
+        assert!(models[2].reasoning_efforts.is_empty());
+        assert_eq!(models[3].display_name, "odd");
+        assert_eq!(models[3].description, None);
+        assert!(models[3].reasoning_efforts.is_empty());
+        assert!(super::models(&json!({ "commands": [] })).is_empty());
     }
 
     #[test]

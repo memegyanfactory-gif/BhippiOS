@@ -21,6 +21,10 @@
 //!   `config.toml` is written).
 //! - `SetModel` / `SetMode` are sent with the next `turn/start`, as overrides
 //!   that Codex keeps for later turns; a running turn keeps its settings.
+//! - `StartOptions::reasoning_effort` is sent as `effort` with every
+//!   `turn/start` (a free string in the schema; 0.172.0's models advertise
+//!   low, medium, high, xhigh, max and, for most, ultra).
+//! - `models()` runs `initialize` + `model/list` only (it works signed out).
 //! - Usage is reported once per turn (the growth of the thread total);
 //!   Codex reports no cost.
 
@@ -34,7 +38,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bhippi_protocol::{
-    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, SessionHandle, StartOptions,
+    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, ModelInfo, SessionHandle,
+    StartOptions,
 };
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -186,28 +191,7 @@ impl AgentAdapter for CodexAdapter {
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
-        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
-        let cwd: PathBuf = std::path::absolute(&opts.cwd)
-            .map_err(|e| AdapterError::Spawn(format!("bad working directory: {e}")))?;
-        if !cwd.is_dir() {
-            return Err(AdapterError::Spawn(format!(
-                "working directory {} does not exist",
-                cwd.display()
-            )));
-        }
-
-        let mut cmd = process::command(&program);
-        cmd.args(self.arguments())
-            .envs(opts.env.iter().map(|(k, v)| (k, v)))
-            .current_dir(&cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let child =
-            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
-        let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
-
+        let (mut transport, cwd) = self.spawn(&opts.cwd, &opts.env)?;
         let deadline = Instant::now() + self.startup_timeout;
         let params = map::thread_params(
             &cwd.to_string_lossy(),
@@ -219,46 +203,130 @@ impl AgentAdapter for CodexAdapter {
         let result = startup(&mut transport, params, opts.resume_id.is_some(), deadline).await;
         let thread_id = match result {
             Ok(thread_id) => thread_id,
-            Err(failure) => {
-                transport.shutdown().await;
-                let stderr = transport.stderr_tail().await;
-                return Err(match failure {
-                    Startup::SignedOut => AdapterError::AuthRequired(format!(
-                        "{NAME} is not signed in for this profile (run `codex login`)"
-                    )),
-                    Startup::Failed(stage, error) => {
-                        let message = match error {
-                            StartError::Closed => format!("{NAME} exited during startup"),
-                            StartError::Timeout => format!(
-                                "no answer to `{stage}` within {} s",
-                                self.startup_timeout.as_secs_f32()
-                            ),
-                            StartError::Refused(e) => format!("`{stage}` failed: {e}"),
-                        };
-                        let auth = map::auth_hint(&message);
-                        let message = if stderr.is_empty() {
-                            message
-                        } else {
-                            format!("{message}:\n{stderr}")
-                        };
-                        if auth {
-                            AdapterError::AuthRequired(message)
-                        } else {
-                            AdapterError::Protocol(message)
-                        }
-                    }
-                });
-            }
+            Err(failure) => return Err(fail(transport, failure, self.startup_timeout).await),
         };
 
         let (commands_tx, commands_rx) = async_channel::unbounded();
         let (events_tx, events_rx) = async_channel::unbounded();
         let _ = events_tx
             .try_send(AgentEvent::SessionReady { native_session_id: Some(thread_id.clone()) });
-        let session = Session::new(transport, NAME.to_owned(), thread_id, commands_rx, events_tx);
+        let session = Session::new(
+            transport,
+            NAME.to_owned(),
+            thread_id,
+            opts.reasoning_effort.clone(),
+            commands_rx,
+            events_tx,
+        );
         tokio::spawn(session.run());
         Ok(SessionHandle { commands: commands_tx, events: events_rx })
     }
+
+    /// Runs `codex app-server` (same `env` as `start`, in the temp folder),
+    /// does the `initialize` handshake and pages through `model/list`, then
+    /// shuts it down. No thread or turn is started. Verified: 0.172.0 lists
+    /// its models with no account signed in, so sign-in is not checked here.
+    async fn models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
+        let (mut transport, _) = self.spawn(&process::neutral_dir(), env)?;
+        let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
+        let result = list_models(&mut transport, Instant::now() + timeout).await;
+        match result {
+            Ok(models) => {
+                transport.shutdown().await;
+                Ok(models)
+            }
+            Err(failure) => Err(fail(transport, failure, timeout).await),
+        }
+    }
+}
+
+impl CodexAdapter {
+    /// Launches `codex app-server` in `cwd`; returns the transport and the
+    /// absolute `cwd`.
+    fn spawn(
+        &self,
+        cwd: &Path,
+        env: &[(String, String)],
+    ) -> Result<(Transport, PathBuf), AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let cwd: PathBuf = std::path::absolute(cwd)
+            .map_err(|e| AdapterError::Spawn(format!("bad working directory: {e}")))?;
+        if !cwd.is_dir() {
+            return Err(AdapterError::Spawn(format!(
+                "working directory {} does not exist",
+                cwd.display()
+            )));
+        }
+        let mut cmd = process::command(&program);
+        cmd.args(self.arguments())
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .current_dir(&cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child =
+            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let transport = Transport::new(child).map_err(AdapterError::Spawn)?;
+        Ok((transport, cwd))
+    }
+}
+
+/// Shuts the server down and turns a startup failure into an error.
+async fn fail(mut transport: Transport, failure: Startup, timeout: Duration) -> AdapterError {
+    transport.shutdown().await;
+    let stderr = transport.stderr_tail().await;
+    match failure {
+        Startup::SignedOut => AdapterError::AuthRequired(format!(
+            "{NAME} is not signed in for this profile (run `codex login`)"
+        )),
+        Startup::Failed(stage, error) => {
+            let message = match error {
+                StartError::Closed => format!("{NAME} exited during startup"),
+                StartError::Timeout => {
+                    format!("no answer to `{stage}` within {} s", timeout.as_secs_f32())
+                }
+                StartError::Refused(e) => format!("`{stage}` failed: {e}"),
+            };
+            let auth = map::auth_hint(&message);
+            let message = if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
+            if auth { AdapterError::AuthRequired(message) } else { AdapterError::Protocol(message) }
+        }
+    }
+}
+
+/// Most `model/list` pages followed; a guard against a cursor that never ends.
+const MAX_MODEL_PAGES: usize = 20;
+
+/// The handshake, then every page of `model/list` (hidden models excluded).
+async fn list_models(t: &mut Transport, deadline: Instant) -> Result<Vec<ModelInfo>, Startup> {
+    t.call("initialize", map::initialize_params(), deadline)
+        .await
+        .map_err(|e| Startup::Failed("initialize", e))?;
+    t.initialized();
+    let mut models: Vec<ModelInfo> = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_MODEL_PAGES {
+        let mut params = json!({ "includeHidden": false });
+        if let Some(cursor) = &cursor {
+            params["cursor"] = Value::String(cursor.clone());
+        }
+        let page = t
+            .call("model/list", params, deadline)
+            .await
+            .map_err(|e| Startup::Failed("model/list", e))?;
+        let (found, next) = map::model_page(&page);
+        for model in found {
+            if !models.iter().any(|m| m.id == model.id) {
+                models.push(model);
+            }
+        }
+        match next {
+            Some(next) if cursor.as_deref() != Some(next.as_str()) => cursor = Some(next),
+            _ => break,
+        }
+    }
+    Ok(models)
 }
 
 enum Startup {

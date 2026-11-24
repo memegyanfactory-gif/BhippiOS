@@ -1,6 +1,7 @@
 //! `ClaudeAdapter` against the real, signed-in `claude` CLI.
 //!
-//! These spend a little of the signed-in account's usage, so they are ignored
+//! These spend a little of the signed-in account's usage (except
+//! `models_lists_the_real_models`, which sends no prompt), so they are ignored
 //! by default. Run them on purpose:
 //!
 //! ```text
@@ -100,6 +101,28 @@ async fn detect_reports_the_installed_cli() {
     let install = ClaudeAdapter::new().detect().await.expect("claude should be detected");
     println!("  {install:?}");
     assert!(install.version.is_some());
+}
+
+/// Sends only `initialize` (no prompt, no usage spent).
+#[tokio::test]
+#[ignore = "needs the real Claude CLI"]
+async fn models_lists_the_real_models() {
+    let started = std::time::Instant::now();
+    let models = ClaudeAdapter::new().models(&[]).await.expect("models");
+    println!("  {} models in {:?}", models.len(), started.elapsed());
+    for m in &models {
+        println!(
+            "  {}{} | {} | {} | {:?}",
+            m.id,
+            if m.is_default { " (default)" } else { "" },
+            m.display_name,
+            m.description.as_deref().unwrap_or("-"),
+            m.reasoning_efforts
+        );
+    }
+    assert!(!models.is_empty());
+    assert_eq!(models.iter().filter(|m| m.is_default).count(), 1);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20));
 }
 
 #[tokio::test]

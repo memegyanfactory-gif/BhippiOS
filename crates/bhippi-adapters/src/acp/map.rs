@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, FileChange, McpServerRef, PermissionMode, PlanItem,
+    AgentEvent, ApprovalDecision, FileChange, McpServerRef, ModelInfo, PermissionMode, PlanItem,
     PlanItemStatus, ToolKind,
 };
 use serde_json::{Value, json};
@@ -261,13 +261,69 @@ pub(crate) fn session_modes(result: &Value) -> Vec<(String, String)> {
 
 /// The id of the session config option in the `model` category, if any.
 pub(crate) fn model_config_id(result: &Value) -> Option<String> {
+    config_id(result, "model")
+}
+
+/// The id of the session config option in the `thought_level` category (the
+/// schema's reasoning-level selector), if any.
+pub(crate) fn effort_config_id(result: &Value) -> Option<String> {
+    config_id(result, "thought_level")
+}
+
+fn config_id(result: &Value, category: &str) -> Option<String> {
     result
         .get("configOptions")?
         .as_array()?
         .iter()
-        .find(|o| o.get("category").and_then(Value::as_str) == Some("model"))
+        .find(|o| o.get("category").and_then(Value::as_str) == Some(category))
         .and_then(|o| o.get("id").and_then(Value::as_str))
         .map(str::to_owned)
+}
+
+/// The choices of the `model`-category select option in a session setup
+/// response (`configOptions[]`, schema v1 `SessionConfigOption`): flat
+/// `options: [{value, name, description?}]` or grouped `options: [{group,
+/// name, options: [...]}]`. The `currentValue` of a fresh session is the
+/// agent's default. Reasoning levels are a separate, session-wide
+/// `thought_level` option in ACP, not per model, so they are left empty.
+pub(crate) fn models(result: &Value) -> Vec<ModelInfo> {
+    let Some(option) = result.get("configOptions").and_then(Value::as_array).and_then(|options| {
+        options.iter().find(|o| {
+            o.get("category").and_then(Value::as_str) == Some("model")
+                && o.get("type").and_then(Value::as_str) == Some("select")
+        })
+    }) else {
+        return Vec::new();
+    };
+    let current = option.get("currentValue").and_then(Value::as_str);
+    let choices = option.get("options").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let flat = choices.iter().flat_map(|choice| match choice.get("options") {
+        // A group: its own options.
+        Some(Value::Array(inner)) if choice.get("group").is_some() => inner.iter().collect(),
+        _ => vec![choice],
+    });
+    let mut out: Vec<ModelInfo> = Vec::new();
+    for choice in flat {
+        let Some(id) = choice.get("value").and_then(Value::as_str).filter(|v| !v.is_empty()) else {
+            continue;
+        };
+        if out.iter().any(|m| m.id == id) {
+            continue;
+        }
+        let name = choice.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
+        out.push(ModelInfo {
+            id: id.to_owned(),
+            display_name: name.unwrap_or(id).to_owned(),
+            description: choice
+                .get("description")
+                .and_then(Value::as_str)
+                .filter(|d| !d.is_empty())
+                .map(str::to_owned),
+            is_default: current == Some(id),
+            reasoning_efforts: Vec::new(),
+        });
+    }
+    out
 }
 
 /// Agents name their modes freely; match ours by common ids and names.
@@ -354,6 +410,73 @@ mod tests {
             Some("bypassPermissions")
         );
         assert_eq!(find_mode(&modes, PermissionMode::Plan), None);
+    }
+
+    #[test]
+    fn models_come_from_the_model_config_option() {
+        // Schema v1 `NewSessionResponse` with a flat and a grouped select.
+        let flat = json!({
+            "sessionId": "s",
+            "configOptions": [
+                { "id": "effort", "name": "Thinking", "category": "thought_level", "type": "select",
+                  "currentValue": "high", "options": [{ "value": "high", "name": "High" }] },
+                { "id": "model", "name": "Model", "category": "model", "type": "select",
+                  "currentValue": "b",
+                  "options": [
+                    { "value": "a", "name": "Model A", "description": "Fast" },
+                    { "value": "b", "name": "Model B" },
+                    { "value": "c", "name": "" },
+                    { "name": "no value" }
+                  ] }
+            ]
+        });
+        assert_eq!(
+            models(&flat),
+            [
+                ModelInfo {
+                    id: "a".into(),
+                    display_name: "Model A".into(),
+                    description: Some("Fast".into()),
+                    is_default: false,
+                    reasoning_efforts: vec![],
+                },
+                ModelInfo {
+                    id: "b".into(),
+                    display_name: "Model B".into(),
+                    description: None,
+                    is_default: true,
+                    reasoning_efforts: vec![],
+                },
+                ModelInfo {
+                    id: "c".into(),
+                    display_name: "c".into(),
+                    description: None,
+                    is_default: false,
+                    reasoning_efforts: vec![],
+                },
+            ]
+        );
+        let grouped = json!({
+            "sessionId": "s",
+            "configOptions": [{ "id": "m", "name": "Model", "category": "model", "type": "select",
+                "currentValue": "y",
+                "options": [
+                    { "group": "one", "name": "One", "options": [{ "value": "x", "name": "X" }] },
+                    { "group": "two", "name": "Two", "options": [{ "value": "y", "name": "Y" }, { "value": "x", "name": "X again" }] }
+                ] }]
+        });
+        assert_eq!(effort_config_id(&flat).as_deref(), Some("effort"));
+        assert_eq!(model_config_id(&flat).as_deref(), Some("model"));
+        assert_eq!(effort_config_id(&grouped), None);
+        let got = models(&grouped);
+        assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["x", "y"]);
+        assert!(got[1].is_default && !got[0].is_default);
+        assert!(models(&json!({ "sessionId": "s" })).is_empty());
+        assert!(
+            models(&json!({ "configOptions": [{ "id": "m", "name": "M", "category": "model",
+                "type": "boolean", "currentValue": true }] }))
+            .is_empty()
+        );
     }
 
     #[test]

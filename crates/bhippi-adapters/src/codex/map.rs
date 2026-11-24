@@ -8,7 +8,8 @@
 //! says "inferred".
 
 use bhippi_protocol::{
-    ExhaustedReason, FileChange, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, UserInput,
+    ExhaustedReason, FileChange, McpServerRef, ModelInfo, PermissionMode, PlanItem, PlanItemStatus,
+    UserInput,
 };
 use serde_json::{Map, Value, json};
 
@@ -25,6 +26,53 @@ pub(crate) fn initialize_params() -> Value {
         // Stable API only: no experimental methods or `humanCommand` approvals.
         "capabilities": { "experimentalApi": false, "requestAttestation": false }
     })
+}
+
+/// One page of `model/list` (`ModelListResponse`: `data: Model[]`,
+/// `nextCursor?`). Verified `Model` fields: `id`, `model` (the slug
+/// `thread/start` / `turn/start` take; equal to `id` in every entry 0.172.0
+/// returned), `displayName`, `description`, `hidden`, `isDefault`,
+/// `supportedReasoningEfforts: [{reasoningEffort, description}]`. Hidden
+/// models are skipped (they are only listed with `includeHidden`).
+pub(crate) fn model_page(response: &Value) -> (Vec<ModelInfo>, Option<String>) {
+    let models = response
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|data| {
+            data.iter()
+                .filter(|m| m.get("hidden").and_then(Value::as_bool) != Some(true))
+                .filter_map(|m| {
+                    let text = |k: &str| m.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+                    let id = text("model").or_else(|| text("id"))?;
+                    Some(ModelInfo {
+                        id: id.to_owned(),
+                        display_name: text("displayName").unwrap_or(id).to_owned(),
+                        description: text("description").map(str::to_owned),
+                        is_default: m.get("isDefault").and_then(Value::as_bool).unwrap_or(false),
+                        reasoning_efforts: m
+                            .get("supportedReasoningEfforts")
+                            .and_then(Value::as_array)
+                            .map(|efforts| {
+                                efforts
+                                    .iter()
+                                    .filter_map(|e| {
+                                        e.get("reasoningEffort").and_then(Value::as_str)
+                                    })
+                                    .map(str::to_owned)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let next = response
+        .get("nextCursor")
+        .and_then(Value::as_str)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned);
+    (models, next)
 }
 
 /// `AskForApproval` and `SandboxMode` (both verified enums) for a mode.
@@ -123,6 +171,7 @@ pub(crate) fn turn_params(
     input: &UserInput,
     model: Option<&str>,
     mode: Option<PermissionMode>,
+    effort: Option<&str>,
 ) -> Value {
     let mut params = json!({
         "threadId": thread_id,
@@ -130,6 +179,11 @@ pub(crate) fn turn_params(
     });
     if let Some(model) = model {
         params["model"] = Value::String(model.to_owned());
+    }
+    // `ReasoningEffort` is a non-empty string the model advertises (verified
+    // schema; 0.172.0 lists low, medium, high, xhigh, max, ultra).
+    if let Some(effort) = effort.filter(|e| !e.is_empty()) {
+        params["effort"] = Value::String(effort.to_owned());
     }
     if let Some(mode) = mode {
         params["approvalPolicy"] = Value::String(approval_and_sandbox(mode).0.to_owned());
@@ -405,6 +459,56 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_list_pages() {
+        // Shaped like the 0.172.0 answer (signed out), trimmed.
+        let efforts = |levels: &[&str]| -> Value {
+            levels
+                .iter()
+                .map(|l| json!({ "reasoningEffort": l, "description": format!("{l} effort") }))
+                .collect()
+        };
+        let page = json!({
+            "data": [
+                { "id": "gpt-6.2-sol", "model": "gpt-6.2-sol", "displayName": "GPT-6.2-Sol",
+                  "description": "Fast, go-to model for coding and everyday work.", "hidden": false,
+                  "isDefault": true, "defaultReasoningEffort": "low",
+                  "supportedReasoningEfforts": efforts(&["low", "medium", "high"]),
+                  "inputModalities": ["text", "image"], "upgrade": null },
+                { "id": "preset-x", "model": "gpt-x", "displayName": "", "description": "",
+                  "hidden": false, "isDefault": false, "defaultReasoningEffort": "medium",
+                  "supportedReasoningEfforts": [] },
+                { "id": "secret", "model": "secret", "displayName": "Secret", "description": "d",
+                  "hidden": true, "isDefault": false, "defaultReasoningEffort": "low",
+                  "supportedReasoningEfforts": [] }
+            ],
+            "nextCursor": "page-2"
+        });
+        let (models, next) = model_page(&page);
+        assert_eq!(next.as_deref(), Some("page-2"));
+        assert_eq!(
+            models,
+            [
+                ModelInfo {
+                    id: "gpt-6.2-sol".into(),
+                    display_name: "GPT-6.2-Sol".into(),
+                    description: Some("Fast, go-to model for coding and everyday work.".into()),
+                    is_default: true,
+                    reasoning_efforts: vec!["low".into(), "medium".into(), "high".into()],
+                },
+                ModelInfo {
+                    id: "gpt-x".into(),
+                    display_name: "gpt-x".into(),
+                    description: None,
+                    is_default: false,
+                    reasoning_efforts: vec![],
+                },
+            ]
+        );
+        assert_eq!(model_page(&json!({ "data": [], "nextCursor": null })), (vec![], None));
+        assert_eq!(model_page(&json!({})), (vec![], None));
+    }
+
+    #[test]
     fn modes_map_to_verified_enum_values() {
         assert_eq!(approval_and_sandbox(PermissionMode::Ask), ("untrusted", "workspace-write"));
         assert_eq!(
@@ -446,13 +550,19 @@ mod tests {
             })
         );
 
-        let turn = turn_params("t-1", &UserInput::text("hi"), None, None);
+        let turn = turn_params("t-1", &UserInput::text("hi"), None, None, None);
         assert_eq!(
             turn,
             json!({ "threadId": "t-1", "input": [{ "type": "text", "text": "hi", "text_elements": [] }] })
         );
-        let turn =
-            turn_params("t-1", &UserInput::text("hi"), Some("o3"), Some(PermissionMode::FullAuto));
+        let turn = turn_params(
+            "t-1",
+            &UserInput::text("hi"),
+            Some("o3"),
+            Some(PermissionMode::FullAuto),
+            Some("xhigh"),
+        );
+        assert_eq!(turn["effort"], "xhigh");
         assert_eq!(turn["model"], "o3");
         assert_eq!(turn["approvalPolicy"], "never");
         assert_eq!(turn["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));

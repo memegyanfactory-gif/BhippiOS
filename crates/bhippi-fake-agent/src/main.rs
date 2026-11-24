@@ -19,6 +19,15 @@
 //! Flags: `--version` prints a version; `--exit-immediately` exits with code 2
 //! before reading anything; `--silent` reads stdin but never answers.
 //!
+//! `session/new` offers three models in a `model` config option (a group
+//! "Fast" with `fake-small` and a group "Smart" with `fake-large` and
+//! `fake-huge`; `fake-small` is current) and a `thought_level` option `effort`
+//! (low, medium, high; `info` echoes it). `FAKE_ACP_NO_MODELS=1` leaves the
+//! option out; `FAKE_ACP_AUTH=1` refuses `session/new` with -32000.
+//!
+//! In every mode, `FAKE_AGENT_LOG=<file>` appends `start <args>` at launch and
+//! `prompt <mode>` for every turn.
+//!
 //! With `claude-stream` as the first argument it emulates Claude Code's
 //! stream-JSON mode instead (see `claude.rs`); with `codex-app-server` it
 //! emulates `codex app-server` (see `codex.rs`).
@@ -35,6 +44,7 @@ use serde_json::{Value, json};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    log(&format!("start {}", args.join(" ")));
     let has = |flag: &str| args.iter().any(|a| a == flag);
     if has("--version") {
         println!("bhippi-fake-agent {}", env!("CARGO_PKG_VERSION"));
@@ -62,8 +72,23 @@ fn main() {
         mcp: Vec::new(),
         mode: "default".into(),
         model: "fake-small".into(),
+        effort: "medium".into(),
     };
     agent.run();
+}
+
+/// Appends `line` to the file named by `FAKE_AGENT_LOG`, if set, so tests can
+/// check what a run did (e.g. that listing models sent no prompt).
+fn log(line: &str) {
+    let Some(path) = std::env::var_os("FAKE_AGENT_LOG").filter(|p| !p.is_empty()) else { return };
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+/// Records that a prompt (a turn) reached the agent in `mode`.
+pub(crate) fn log_prompt(mode: &str) {
+    log(&format!("prompt {mode}"));
 }
 
 /// Reads stdin on a thread so turns can wait for `session/cancel` with a timeout.
@@ -93,6 +118,7 @@ struct Agent {
     mcp: Vec<String>,
     mode: String,
     model: String,
+    effort: String,
 }
 
 impl Agent {
@@ -129,9 +155,43 @@ impl Agent {
                 }),
             ),
             ("session/new", Some(id)) => {
+                if std::env::var("FAKE_ACP_AUTH").is_ok_and(|v| v == "1") {
+                    self.respond_error(&id, -32000, "Authentication required");
+                    return;
+                }
                 self.sessions += 1;
                 self.remember_setup(&params);
                 let session_id = format!("fake-session-{}", self.sessions);
+                let mut config_options = vec![json!({
+                    "id": "effort",
+                    "name": "Thinking",
+                    "category": "thought_level",
+                    "type": "select",
+                    "currentValue": "medium",
+                    "options": [
+                        { "value": "low", "name": "Low" },
+                        { "value": "medium", "name": "Medium" },
+                        { "value": "high", "name": "High" }
+                    ]
+                })];
+                if !std::env::var("FAKE_ACP_NO_MODELS").is_ok_and(|v| v == "1") {
+                    config_options.push(json!({
+                        "id": "model",
+                        "name": "Model",
+                        "category": "model",
+                        "type": "select",
+                        "currentValue": "fake-small",
+                        "options": [
+                            { "group": "fast", "name": "Fast", "options": [
+                                { "value": "fake-small", "name": "Small", "description": "Quick and cheap" }
+                            ] },
+                            { "group": "smart", "name": "Smart", "options": [
+                                { "value": "fake-large", "name": "Large" },
+                                { "value": "fake-huge", "name": "Huge", "description": "Slow and thorough" }
+                            ] }
+                        ]
+                    }));
+                }
                 let result = json!({
                     "sessionId": session_id,
                     "modes": {
@@ -143,17 +203,7 @@ impl Agent {
                             { "id": "bypassPermissions", "name": "Bypass permissions" }
                         ]
                     },
-                    "configOptions": [{
-                        "id": "model",
-                        "name": "Model",
-                        "category": "model",
-                        "type": "select",
-                        "currentValue": "fake-small",
-                        "options": [
-                            { "value": "fake-small", "name": "Small" },
-                            { "value": "fake-large", "name": "Large" }
-                        ]
-                    }]
+                    "configOptions": config_options
                 });
                 self.respond(&id, result);
             }
@@ -179,6 +229,9 @@ impl Agent {
             ("session/set_config_option", Some(id)) => {
                 if params["configId"] == "model" {
                     self.model = params["value"].as_str().unwrap_or_default().to_owned();
+                    self.respond(&id, json!({ "configOptions": [] }));
+                } else if params["configId"] == "effort" {
+                    self.effort = params["value"].as_str().unwrap_or_default().to_owned();
                     self.respond(&id, json!({ "configOptions": [] }));
                 } else {
                     self.respond_error(&id, -32602, "unknown config option");
@@ -210,6 +263,7 @@ impl Agent {
     }
 
     fn prompt(&mut self, id: &Value, params: &Value) {
+        log_prompt("acp");
         self.turns += 1;
         let turn = self.turns;
         let session = params["sessionId"].as_str().unwrap_or_default().to_owned();
@@ -288,13 +342,14 @@ impl Agent {
                 std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
             let env = std::env::var("FAKE_AGENT_ECHO").unwrap_or_default();
             let reply = format!(
-                "session_cwd={}\nprocess_cwd={}\nenv={}\nmcp={}\nmode={}\nmodel={}\nfiles={}",
+                "session_cwd={}\nprocess_cwd={}\nenv={}\nmcp={}\nmode={}\nmodel={}\neffort={}\nfiles={}",
                 self.cwd,
                 process_cwd,
                 env,
                 self.mcp.join(","),
                 self.mode,
                 self.model,
+                self.effort,
                 files.join(",")
             );
             self.chunk(&session, &reply);

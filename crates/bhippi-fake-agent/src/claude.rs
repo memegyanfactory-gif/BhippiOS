@@ -24,7 +24,10 @@
 //! | `info`       | replies with cwd, env, flags, MCP config and the prompt text      |
 //! | otherwise    | streamed thinking and a markdown reply                            |
 //!
-//! `FAKE_CLAUDE_LOGGED_OUT=1` makes `initialize` report no account.
+//! `FAKE_CLAUDE_LOGGED_OUT=1` makes `initialize` report no account (and the
+//! short generic model list the real CLI then gives); `FAKE_CLAUDE_NO_MODELS=1`
+//! makes it list no models. `initialize` otherwise lists three models: a
+//! `default` entry, `opus` (both with effort levels) and `fake-haiku-1`.
 
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -35,6 +38,7 @@ use serde_json::{Value, json};
 
 struct Flags {
     model: String,
+    effort: String,
     mode: String,
     resume: Option<String>,
     session_id: Option<String>,
@@ -61,6 +65,7 @@ fn parse_flags(args: &[String]) -> Flags {
         .unwrap_or_default();
     Flags {
         model: value("--model").unwrap_or_else(|| "fake-claude".into()),
+        effort: value("--effort").unwrap_or_default(),
         mode: value("--permission-mode").unwrap_or_else(|| "default".into()),
         resume: value("--resume"),
         session_id: value("--session-id"),
@@ -133,11 +138,13 @@ impl Claude {
                 } else {
                     json!({ "tokenSource": "claude.ai", "subscriptionType": "max", "apiProvider": "firstParty" })
                 };
+                let no_models = std::env::var("FAKE_CLAUDE_NO_MODELS").is_ok_and(|v| v == "1");
+                let models = if no_models { json!([]) } else { models(logged_out) };
                 self.success(
                     id,
                     json!({
                         "commands": [], "agents": [], "output_style": "default",
-                        "models": [{ "value": "default", "displayName": "Default" }],
+                        "models": models,
                         "account": account, "pid": std::process::id(),
                         "claude_code_version": "2.1.331-fake",
                         "current_permission_mode": self.flags.mode,
@@ -165,6 +172,7 @@ impl Claude {
     }
 
     fn turn(&mut self, message: &Value) {
+        crate::log_prompt("claude");
         self.turns += 1;
         let turn = self.turns;
         let text = match &message["message"]["content"] {
@@ -282,11 +290,12 @@ impl Claude {
             })));
         } else if text.contains("info") {
             let reply = format!(
-                "cwd={}\nenv={}\nconfig_dir={}\nmodel={}\nmode={}\nresume={}\nsession={}\nmcp={}\nargs={}\nprompt={}",
+                "cwd={}\nenv={}\nconfig_dir={}\nmodel={}\neffort={}\nmode={}\nresume={}\nsession={}\nmcp={}\nargs={}\nprompt={}",
                 cwd(),
                 std::env::var("FAKE_AGENT_ECHO").unwrap_or_default(),
                 std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
                 self.flags.model,
+                self.flags.effort,
                 self.flags.mode,
                 self.flags.resume.clone().unwrap_or_default(),
                 self.session,
@@ -527,4 +536,26 @@ impl Claude {
 
 fn cwd() -> String {
     std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()
+}
+
+/// The `models` of `initialize`, shaped like 2.1.331's: signed in, a longer
+/// list with effort levels; signed out, the CLI's generic aliases.
+fn models(logged_out: bool) -> Value {
+    let efforts = json!(["low", "medium", "high", "xhigh", "max"]);
+    if logged_out {
+        return json!([
+            { "value": "default", "displayName": "Default (recommended)", "description": "Fake default" },
+            { "value": "sonnet", "displayName": "Sonnet", "description": "Fake sonnet" }
+        ]);
+    }
+    json!([
+        { "value": "default", "resolvedModel": "fake-opus-9", "displayName": "Default (recommended)",
+          "description": "Fake Opus 9 · Best for everyday tasks", "supportsEffort": true,
+          "supportedEffortLevels": efforts, "supportsAdaptiveThinking": true },
+        { "value": "opus", "resolvedModel": "fake-opus-9", "displayName": "Opus 9",
+          "description": "Best for everyday tasks", "supportsEffort": true,
+          "supportedEffortLevels": efforts },
+        { "value": "fake-haiku-1", "resolvedModel": "fake-haiku-1", "displayName": "Haiku 1",
+          "description": "Fastest for quick answers", "supportsThinkingOff": true }
+    ])
 }

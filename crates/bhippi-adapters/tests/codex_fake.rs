@@ -746,3 +746,78 @@ async fn startup_failures_are_protocol_errors() {
     })
     .await;
 }
+
+// -- models() ---------------------------------------------------------------
+
+/// A fresh log file for `FAKE_AGENT_LOG`, and the env that points at it.
+fn agent_log(name: &str) -> (PathBuf, Vec<(String, String)>) {
+    let path = std::env::temp_dir().join(format!("bhippi-codex-log-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let env = vec![("FAKE_AGENT_LOG".to_owned(), path.to_string_lossy().into_owned())];
+    (path, env)
+}
+
+#[tokio::test]
+async fn models_lists_every_page_and_starts_no_thread_or_turn() {
+    let (log, env) = agent_log("pages");
+    let models = timed(adapter().models(&env)).await.expect("models");
+    let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["fake-codex", "fake-codex-mini", "fake-codex-max"], "hidden one excluded");
+    assert_eq!(models.iter().filter(|m| m.is_default).count(), 1);
+    assert!(models[0].is_default);
+    assert_eq!(models[0].display_name, "Fake Codex");
+    assert_eq!(models[0].description.as_deref(), Some("Fake Codex, a fake model."));
+    assert_eq!(models[0].reasoning_efforts, ["low", "medium", "high"]);
+    assert_eq!(models[2].reasoning_efforts, ["high", "xhigh"]);
+
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(log.lines().any(|l| l == "start codex-app-server app-server"), "{log}");
+    assert!(
+        !log.lines().any(|l| l.starts_with("prompt ")),
+        "models() must not start a thread or a turn: {log}"
+    );
+}
+
+#[tokio::test]
+async fn models_are_listed_while_signed_out() {
+    let env = vec![("FAKE_CODEX_LOGGED_OUT".to_owned(), "1".to_owned())];
+    let models = timed(adapter().models(&env)).await.expect("models");
+    assert_eq!(models.len(), 3);
+}
+
+#[tokio::test]
+async fn models_refused_for_auth_is_auth_required() {
+    let env = vec![("FAKE_CODEX_MODELS_REFUSED".to_owned(), "1".to_owned())];
+    match timed(adapter().models(&env)).await {
+        Err(AdapterError::AuthRequired(message)) => assert!(message.contains("model/list")),
+        other => panic!("expected AuthRequired, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn models_from_a_missing_or_broken_cli() {
+    let missing =
+        CodexAdapter::with_command("bhippi-surely-not-installed-anywhere", Vec::<String>::new());
+    assert!(matches!(timed(missing.models(&[])).await, Err(AdapterError::NotInstalled(_))));
+    let broken = CodexAdapter::with_command(fake_agent().to_string_lossy(), ["--exit-immediately"]);
+    assert!(matches!(timed(broken.models(&[])).await, Err(AdapterError::Protocol(_))));
+}
+
+#[tokio::test]
+async fn reasoning_effort_is_sent_with_every_turn() {
+    timed(async {
+        let opts =
+            StartOptions { reasoning_effort: Some("high".into()), ..StartOptions::new(cwd()) };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "effort=high"), "{text}");
+        // Still set on the next turn.
+        let text = done_texts(&turn(&handle, "info again").await).join("\n");
+        assert!(text.lines().any(|l| l == "effort=high"), "{text}");
+
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "effort="), "no effort unless asked: {text}");
+    })
+    .await;
+}

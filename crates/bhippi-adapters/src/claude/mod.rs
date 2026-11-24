@@ -18,6 +18,11 @@
 //!   starts in `FullAuto`; a session started in another mode cannot be
 //!   switched into bypass and must be restarted for it.
 //! - `SetModel` and `SetMode` apply to the live session (control requests).
+//! - `StartOptions::reasoning_effort` becomes `--effort <level>` (2.1.331:
+//!   low, medium, high, xhigh, max). The CLI can also change it live with an
+//!   `apply_flag_settings` control request carrying `settings.effortLevel`
+//!   (found in the binary, not exercised: there is no command for it yet).
+//! - `models()` sends only `initialize` and reads its `models`; no prompt.
 //! - Sign-in is per config dir: pass `CLAUDE_CONFIG_DIR` in
 //!   [`StartOptions::env`] to pick an account profile.
 //! - Subagent output (`parent_tool_use_id` set) is not shown; the subagent's
@@ -33,8 +38,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bhippi_protocol::{
-    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, PermissionMode, SessionHandle,
-    StartOptions,
+    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, ModelInfo, PermissionMode,
+    SessionHandle, StartOptions,
 };
 use serde_json::Value;
 use tokio::time::Instant;
@@ -111,6 +116,11 @@ impl ClaudeAdapter {
         }
         if let Some(model) = &opts.model {
             args.extend(["--model".to_owned(), model.clone()]);
+        }
+        // Verified in 2.1.331's `--help`: `--effort <level>` (low, medium,
+        // high, xhigh, max). Per-model levels come from `models()`.
+        if let Some(effort) = opts.reasoning_effort.as_ref().filter(|e| !e.is_empty()) {
+            args.extend(["--effort".to_owned(), effort.clone()]);
         }
         // `default` is not among the flag's choices; Ask is the CLI's default.
         if opts.mode != PermissionMode::Ask {
@@ -210,59 +220,15 @@ impl AgentAdapter for ClaudeAdapter {
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
-        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
-        let cwd: PathBuf = std::path::absolute(&opts.cwd)
-            .map_err(|e| AdapterError::Spawn(format!("bad working directory: {e}")))?;
-        if !cwd.is_dir() {
-            return Err(AdapterError::Spawn(format!(
-                "working directory {} does not exist",
-                cwd.display()
-            )));
-        }
-
         let session_id = opts.resume_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let mut cmd = process::command(&program);
-        cmd.args(self.arguments(&opts, &session_id))
-            .envs(opts.env.iter().map(|(k, v)| (k, v)))
-            .current_dir(&cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let child =
-            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
-        let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
-
-        let deadline = Instant::now() + self.startup_timeout;
-        let failure = match transport.initialize(deadline).await {
-            Ok(response) => match response.get("account") {
-                Some(account) if !map::account_signed_in(account) => Some(Err(format!(
-                    "{NAME} is not signed in for this profile (run `claude` and use /login)"
-                ))),
-                _ => None,
-            },
-            Err(StartError::Closed) => Some(Ok(format!("{NAME} exited during startup"))),
-            Err(StartError::Timeout) => Some(Ok(format!(
-                "no answer to `initialize` within {} s",
-                self.startup_timeout.as_secs_f32()
-            ))),
-            Err(StartError::Refused(e)) => Some(Ok(format!("`initialize` failed: {e}"))),
-        };
-        if let Some(failure) = failure {
+        let args = self.arguments(&opts, &session_id);
+        let (mut transport, response) =
+            self.launch(&opts.cwd, &opts.env, args, self.startup_timeout).await?;
+        if let Some(account) = response.get("account")
+            && !map::account_signed_in(account)
+        {
             transport.shutdown().await;
-            let stderr = transport.stderr_tail().await;
-            return Err(match failure {
-                Err(auth) => AdapterError::AuthRequired(auth),
-                Ok(message) => {
-                    let message =
-                        if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
-                    if auth_hint(&message) {
-                        AdapterError::AuthRequired(message)
-                    } else {
-                        AdapterError::Protocol(message)
-                    }
-                }
-            });
+            return Err(signed_out());
         }
 
         let (commands_tx, commands_rx) = async_channel::unbounded();
@@ -272,6 +238,85 @@ impl AgentAdapter for ClaudeAdapter {
         let session = Session::new(transport, NAME.to_owned(), session_id, commands_rx, events_tx);
         tokio::spawn(session.run());
         Ok(SessionHandle { commands: commands_tx, events: events_rx })
+    }
+
+    /// Starts the CLI as `start` does (same flags and `env`, plus
+    /// `--no-session-persistence`, in the temp folder), sends only
+    /// `initialize`, reads its `models` and shuts the CLI down. No prompt is
+    /// sent. A signed-out CLI still lists its generic models (verified), which
+    /// are returned; only an empty list from a signed-out CLI is `AuthRequired`.
+    async fn models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
+        let cwd = process::neutral_dir();
+        let opts = StartOptions { env: env.to_vec(), ..StartOptions::new(&cwd) };
+        let mut args = self.arguments(&opts, &uuid::Uuid::new_v4().to_string());
+        args.push("--no-session-persistence".to_owned());
+        let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
+        let (mut transport, response) = self.launch(&cwd, env, args, timeout).await?;
+        transport.shutdown().await;
+        let models = map::models(&response);
+        let logged_out =
+            response.get("account").is_some_and(|account| !map::account_signed_in(account));
+        if models.is_empty() && logged_out {
+            return Err(signed_out());
+        }
+        Ok(models)
+    }
+}
+
+fn signed_out() -> AdapterError {
+    AdapterError::AuthRequired(format!(
+        "{NAME} is not signed in for this profile (run `claude` and use /login)"
+    ))
+}
+
+impl ClaudeAdapter {
+    /// Launches the CLI in `cwd` with `args` and waits for its `initialize`
+    /// answer. On failure the CLI is already shut down.
+    async fn launch(
+        &self,
+        cwd: &Path,
+        env: &[(String, String)],
+        args: Vec<String>,
+        timeout: Duration,
+    ) -> Result<(Transport, Value), AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let cwd: PathBuf = std::path::absolute(cwd)
+            .map_err(|e| AdapterError::Spawn(format!("bad working directory: {e}")))?;
+        if !cwd.is_dir() {
+            return Err(AdapterError::Spawn(format!(
+                "working directory {} does not exist",
+                cwd.display()
+            )));
+        }
+
+        let mut cmd = process::command(&program);
+        cmd.args(args)
+            .envs(env.iter().map(|(k, v)| (k, v)))
+            .current_dir(&cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child =
+            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
+
+        let message = match transport.initialize(Instant::now() + timeout).await {
+            Ok(response) => return Ok((transport, response)),
+            Err(StartError::Closed) => format!("{NAME} exited during startup"),
+            Err(StartError::Timeout) => {
+                format!("no answer to `initialize` within {} s", timeout.as_secs_f32())
+            }
+            Err(StartError::Refused(e)) => format!("`initialize` failed: {e}"),
+        };
+        transport.shutdown().await;
+        let stderr = transport.stderr_tail().await;
+        let message = if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
+        Err(if auth_hint(&message) {
+            AdapterError::AuthRequired(message)
+        } else {
+            AdapterError::Protocol(message)
+        })
     }
 }
 
@@ -295,6 +340,7 @@ mod tests {
 
         let opts = StartOptions {
             model: Some("sonnet".into()),
+            reasoning_effort: Some("high".into()),
             mode: PermissionMode::FullAuto,
             resume_id: Some("abc".into()),
             mcp_servers: vec![McpServerRef {
@@ -310,7 +356,7 @@ mod tests {
         let tail = args[9..].join(" ");
         assert_eq!(
             tail,
-            "--resume abc --model sonnet --permission-mode bypassPermissions \
+            "--resume abc --model sonnet --effort high --permission-mode bypassPermissions \
              --allow-dangerously-skip-permissions --mcp-config \
              {\"mcpServers\":{\"bhippi\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:9/mcp\"}}}"
         );

@@ -654,3 +654,84 @@ fn builtin_agents_match_the_spike() {
     );
     assert!(agents.iter().all(|a| a.version_args == ["--version"]));
 }
+
+// -- models() ---------------------------------------------------------------
+
+/// A fresh log file for `FAKE_AGENT_LOG`, and the env that points at it.
+fn agent_log(name: &str) -> (PathBuf, Vec<(String, String)>) {
+    let path = std::env::temp_dir().join(format!("bhippi-acp-log-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let env = vec![("FAKE_AGENT_LOG".to_owned(), path.to_string_lossy().into_owned())];
+    (path, env)
+}
+
+#[tokio::test]
+async fn models_come_from_the_session_model_option_and_no_prompt_is_sent() {
+    let (log, env) = agent_log("models");
+    let models = timed(adapter().models(&env)).await.expect("models");
+    let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["fake-small", "fake-large", "fake-huge"]);
+    let defaults: Vec<_> = models.iter().filter(|m| m.is_default).map(|m| m.id.as_str()).collect();
+    assert_eq!(defaults, ["fake-small"]);
+    assert_eq!(models[0].display_name, "Small");
+    assert_eq!(models[0].description.as_deref(), Some("Quick and cheap"));
+    assert_eq!(models[1].description, None);
+    assert!(models.iter().all(|m| m.reasoning_efforts.is_empty()));
+
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(log.lines().any(|l| l.starts_with("start")), "{log}");
+    assert!(
+        !log.lines().any(|l| l.starts_with("prompt ")),
+        "models() must not send a prompt: {log}"
+    );
+}
+
+#[tokio::test]
+async fn models_without_a_model_option_is_empty() {
+    let env = vec![("FAKE_ACP_NO_MODELS".to_owned(), "1".to_owned())];
+    assert_eq!(timed(adapter().models(&env)).await, Ok(Vec::new()));
+}
+
+#[tokio::test]
+async fn models_needing_sign_in_is_auth_required() {
+    let env = vec![("FAKE_ACP_AUTH".to_owned(), "1".to_owned())];
+    assert!(matches!(timed(adapter().models(&env)).await, Err(AdapterError::AuthRequired(_))));
+}
+
+#[tokio::test]
+async fn models_time_out_and_report_missing_agents() {
+    let silent =
+        AcpAdapter::new(config(&["--silent"])).with_startup_timeout(Duration::from_secs(1));
+    let started = std::time::Instant::now();
+    match timed(silent.models(&[])).await {
+        Err(AdapterError::Protocol(message)) => {
+            assert!(message.contains("initialize"), "{message}")
+        }
+        other => panic!("expected a timeout, got {other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(10), "took {:?}", started.elapsed());
+
+    let missing = AcpAdapter::new(AcpAgentConfig::new(
+        "none",
+        "Nobody",
+        "bhippi-surely-not-installed-anywhere",
+        Vec::<String>::new(),
+    ));
+    assert!(matches!(timed(missing.models(&[])).await, Err(AdapterError::NotInstalled(_))));
+}
+
+#[tokio::test]
+async fn reasoning_effort_sets_the_thought_level_option() {
+    timed(async {
+        let opts =
+            StartOptions { reasoning_effort: Some("high".into()), ..StartOptions::new(cwd()) };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "effort=high"), "{text}");
+
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "effort=medium"), "agent default kept: {text}");
+    })
+    .await;
+}

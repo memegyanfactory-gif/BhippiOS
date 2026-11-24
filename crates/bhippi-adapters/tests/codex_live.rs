@@ -1,6 +1,6 @@
 //! `CodexAdapter` against the real `codex` CLI.
 //!
-//! All but `signed_out_profile_is_auth_required` spend a little of the
+//! All but `signed_out_profile_is_auth_required` and `models_lists_the_real_models` spend a little of the
 //! signed-in account's usage, so they are ignored by default. Run them on
 //! purpose, after `codex login`:
 //!
@@ -100,6 +100,29 @@ async fn detect_reports_the_installed_cli() {
     let install = CodexAdapter::new().detect().await.expect("codex should be detected");
     println!("  {install:?}");
     assert!(install.version.is_some_and(|v| v.starts_with("codex-cli")));
+}
+
+/// `initialize` + `model/list` only: no thread, no turn, no usage spent.
+/// Works signed out (verified with 0.172.0).
+#[tokio::test]
+#[ignore = "needs the real Codex CLI"]
+async fn models_lists_the_real_models() {
+    let started = std::time::Instant::now();
+    let models = CodexAdapter::new().models(&[]).await.expect("models");
+    println!("  {} models in {:?}", models.len(), started.elapsed());
+    for m in &models {
+        println!(
+            "  {}{} | {} | {} | {:?}",
+            m.id,
+            if m.is_default { " (default)" } else { "" },
+            m.display_name,
+            m.description.as_deref().unwrap_or("-"),
+            m.reasoning_efforts
+        );
+    }
+    assert!(!models.is_empty());
+    assert_eq!(models.iter().filter(|m| m.is_default).count(), 1);
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 /// Uses no account: an empty `CODEX_HOME` must be refused at startup.

@@ -12,6 +12,11 @@
 //!   for them get a JSON-RPC "method not found" error.
 //! - `PermissionMode::FullAuto` (and `AutoEdit`, for edit tools) answer
 //!   permission requests without asking, on top of any agent mode.
+//! - `StartOptions::reasoning_effort` is set through the session's
+//!   `thought_level` config option (`session/set_config_option`); agents
+//!   without one ignore it.
+//! - `models()` creates a session (no prompt) to read its `model` config
+//!   option; ACP has no other way to list models.
 //! - Our MCP servers are HTTP; agents that do not advertise
 //!   `mcpCapabilities.http` get none, with a non-fatal `Error` saying so.
 
@@ -19,17 +24,18 @@ mod map;
 mod session;
 pub(crate) mod wire;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bhippi_protocol::{
-    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, SessionHandle, StartOptions,
+    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, ModelInfo, SessionHandle,
+    StartOptions,
 };
 
 use crate::process;
-use session::{Session, Transport};
+use session::{Session, Setup, Transport};
 
 /// How long `initialize` plus `session/new` may take together.
 pub const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -102,6 +108,53 @@ impl AcpAdapter {
     pub fn config(&self) -> &AcpAgentConfig {
         &self.config
     }
+
+    /// Launches the agent in `cwd` and runs `initialize` + `session/new` (or
+    /// `session/load`). On failure the agent is already shut down.
+    async fn set_up(
+        &self,
+        opts: &StartOptions,
+        cwd: &Path,
+        timeout: Duration,
+    ) -> Result<(Transport, Setup), AdapterError> {
+        let name = &self.config.display_name;
+        let program = process::find_program(&self.config.command)
+            .ok_or_else(|| AdapterError::NotInstalled(name.clone()))?;
+        if !cwd.is_dir() {
+            return Err(AdapterError::Spawn(format!(
+                "working directory {} does not exist",
+                cwd.display()
+            )));
+        }
+
+        let mut cmd = process::command(&program);
+        cmd.args(&self.config.args)
+            .envs(self.config.env.iter().map(|(k, v)| (k, v)))
+            .envs(opts.env.iter().map(|(k, v)| (k, v)))
+            .current_dir(cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child =
+            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
+
+        match session::handshake(&mut transport, opts, cwd, timeout).await {
+            Ok(setup) => Ok((transport, setup)),
+            Err(message) => {
+                transport.shutdown().await;
+                let stderr = transport.stderr_tail().await;
+                let message =
+                    if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
+                Err(if message.contains(session::AUTH_REQUIRED_MARKER) {
+                    AdapterError::AuthRequired(message)
+                } else {
+                    AdapterError::Protocol(message)
+                })
+            }
+        }
+    }
 }
 
 #[async_trait]
@@ -132,45 +185,9 @@ impl AgentAdapter for AcpAdapter {
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
         let name = self.config.display_name.clone();
-        let program = process::find_program(&self.config.command)
-            .ok_or_else(|| AdapterError::NotInstalled(name.clone()))?;
         let cwd: PathBuf = std::path::absolute(&opts.cwd)
             .map_err(|e| AdapterError::Spawn(format!("bad working directory: {e}")))?;
-        if !cwd.is_dir() {
-            return Err(AdapterError::Spawn(format!(
-                "working directory {} does not exist",
-                cwd.display()
-            )));
-        }
-
-        let mut cmd = process::command(&program);
-        cmd.args(&self.config.args)
-            .envs(self.config.env.iter().map(|(k, v)| (k, v)))
-            .envs(opts.env.iter().map(|(k, v)| (k, v)))
-            .current_dir(&cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        let child =
-            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
-        let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
-
-        let setup =
-            match session::handshake(&mut transport, &opts, &cwd, self.startup_timeout).await {
-                Ok(setup) => setup,
-                Err(message) => {
-                    transport.shutdown().await;
-                    let stderr = transport.stderr_tail().await;
-                    let message =
-                        if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
-                    return Err(if message.contains(session::AUTH_REQUIRED_MARKER) {
-                        AdapterError::AuthRequired(message)
-                    } else {
-                        AdapterError::Protocol(message)
-                    });
-                }
-            };
+        let (transport, setup) = self.set_up(&opts, &cwd, self.startup_timeout).await?;
 
         let (commands_tx, commands_rx) = async_channel::unbounded();
         let (events_tx, events_rx) = async_channel::unbounded();
@@ -181,5 +198,19 @@ impl AgentAdapter for AcpAdapter {
         session.apply_options(&opts);
         tokio::spawn(session.run());
         Ok(SessionHandle { commands: commands_tx, events: events_rx })
+    }
+
+    /// ACP has no request that only lists models: they come with a session,
+    /// as the `model` config option of `session/new`. So this creates a
+    /// session (in the temp folder, with no MCP servers), reads the option and
+    /// shuts the agent down; no prompt is sent. Agents without that option
+    /// give an empty list.
+    async fn models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
+        let cwd = process::neutral_dir();
+        let opts = StartOptions { env: env.to_vec(), ..StartOptions::new(&cwd) };
+        let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
+        let (mut transport, setup) = self.set_up(&opts, &cwd, timeout).await?;
+        transport.shutdown().await;
+        Ok(setup.models)
     }
 }

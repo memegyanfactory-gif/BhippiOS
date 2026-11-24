@@ -681,3 +681,78 @@ async fn startup_failures_are_protocol_errors() {
     })
     .await;
 }
+
+// -- models() ---------------------------------------------------------------
+
+/// A fresh log file for `FAKE_AGENT_LOG`, and the env that points at it.
+fn agent_log(name: &str) -> (PathBuf, Vec<(String, String)>) {
+    let path =
+        std::env::temp_dir().join(format!("bhippi-claude-log-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let env = vec![("FAKE_AGENT_LOG".to_owned(), path.to_string_lossy().into_owned())];
+    (path, env)
+}
+
+#[tokio::test]
+async fn models_come_from_initialize_and_no_prompt_is_sent() {
+    let (log, env) = agent_log("init");
+    let models = timed(adapter().models(&env)).await.expect("models");
+    let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["default", "opus", "fake-haiku-1"]);
+    let defaults: Vec<_> = models.iter().filter(|m| m.is_default).map(|m| m.id.as_str()).collect();
+    assert_eq!(defaults, ["default"]);
+    assert_eq!(models[0].display_name, "Default (recommended)");
+    assert_eq!(models[0].description.as_deref(), Some("Fake Opus 9 · Best for everyday tasks"));
+    assert_eq!(models[1].reasoning_efforts, ["low", "medium", "high", "xhigh", "max"]);
+    assert!(models[2].reasoning_efforts.is_empty());
+
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    let start = log.lines().find(|l| l.starts_with("start ")).unwrap_or_default();
+    assert!(start.contains("--no-session-persistence"), "{start}");
+    assert!(start.contains("--input-format stream-json"), "same flags as start: {start}");
+    assert!(
+        !log.lines().any(|l| l.starts_with("prompt ")),
+        "models() must not send a prompt: {log}"
+    );
+}
+
+#[tokio::test]
+async fn models_signed_out_still_lists_what_the_cli_offers() {
+    let env = vec![("FAKE_CLAUDE_LOGGED_OUT".to_owned(), "1".to_owned())];
+    let models = timed(adapter().models(&env)).await.expect("models");
+    assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["default", "sonnet"]);
+
+    let env = vec![
+        ("FAKE_CLAUDE_LOGGED_OUT".to_owned(), "1".to_owned()),
+        ("FAKE_CLAUDE_NO_MODELS".to_owned(), "1".to_owned()),
+    ];
+    assert!(matches!(timed(adapter().models(&env)).await, Err(AdapterError::AuthRequired(_))));
+}
+
+#[tokio::test]
+async fn models_from_a_missing_or_broken_cli() {
+    let missing =
+        ClaudeAdapter::with_command("bhippi-surely-not-installed-anywhere", Vec::<String>::new());
+    assert!(matches!(timed(missing.models(&[])).await, Err(AdapterError::NotInstalled(_))));
+    let broken =
+        ClaudeAdapter::with_command(fake_agent().to_string_lossy(), ["--exit-immediately"]);
+    assert!(matches!(timed(broken.models(&[])).await, Err(AdapterError::Protocol(_))));
+}
+
+#[tokio::test]
+async fn reasoning_effort_is_passed_as_the_effort_flag() {
+    timed(async {
+        let opts =
+            StartOptions { reasoning_effort: Some("xhigh".into()), ..StartOptions::new(cwd()) };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.contains("effort=xhigh"), "{text}");
+        assert!(text.contains("--effort xhigh"), "{text}");
+
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "effort="), "no flag without an effort: {text}");
+        assert!(!text.contains("--effort"), "{text}");
+    })
+    .await;
+}

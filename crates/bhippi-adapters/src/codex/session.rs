@@ -168,6 +168,8 @@ pub(crate) struct Session {
     /// `SetModel` / `SetMode`, sent with the next `turn/start`.
     next_model: Option<String>,
     next_mode: Option<PermissionMode>,
+    /// `StartOptions::reasoning_effort`, sent with every `turn/start`.
+    effort: Option<String>,
 }
 
 impl Session {
@@ -175,6 +177,7 @@ impl Session {
         t: Transport,
         name: String,
         thread_id: String,
+        effort: Option<String>,
         commands: async_channel::Receiver<SessionCommand>,
         events: async_channel::Sender<AgentEvent>,
     ) -> Self {
@@ -193,6 +196,7 @@ impl Session {
             calls: HashMap::new(),
             next_model: None,
             next_mode: None,
+            effort,
         }
     }
 
@@ -460,6 +464,7 @@ impl Session {
             input,
             self.next_model.take().as_deref(),
             self.next_mode.take(),
+            self.effort.as_deref(),
         );
         let id = self.t.request("turn/start", params);
         self.calls.insert(id, Call::TurnStart);

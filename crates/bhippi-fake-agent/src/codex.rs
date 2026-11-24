@@ -28,7 +28,13 @@
 //! | `info`       | replies with cwd, env, settings, MCP config and the prompt text      |
 //! | otherwise    | streamed reasoning summary and a markdown reply                      |
 //!
-//! `FAKE_CODEX_LOGGED_OUT=1` makes `account/read` report no account.
+//! `FAKE_CODEX_LOGGED_OUT=1` makes `account/read` report no account
+//! (`model/list` still answers, as the real server does signed out).
+//!
+//! `model/list` answers in two pages: `fake-codex` (default) and
+//! `fake-codex-mini`, then `fake-codex-max` (plus a hidden model with
+//! `includeHidden`). `FAKE_CODEX_MODELS_REFUSED=1` makes it fail with
+//! "401 Unauthorized".
 
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -47,6 +53,7 @@ pub(crate) fn run(args: &[String]) {
         resumed: String::new(),
         cwd: String::new(),
         model: "fake-codex".into(),
+        effort: String::new(),
         approval: "on-request".into(),
         sandbox: "workspace-write".into(),
         mcp: Vec::new(),
@@ -86,6 +93,8 @@ struct Codex {
     resumed: String,
     cwd: String,
     model: String,
+    /// The last `turn/start` `effort` (kept for later turns, as Codex does).
+    effort: String,
     approval: String,
     sandbox: String,
     mcp: Vec<String>,
@@ -147,8 +156,23 @@ impl Codex {
                     "rateLimitResetCredits": null, "accountId": null, "rateLimitUpsell": null
                 }),
             ),
-            "thread/start" | "thread/resume" => self.thread(&id, method, params),
-            "turn/start" => self.turn(&id, params),
+            "model/list" => {
+                if std::env::var("FAKE_CODEX_MODELS_REFUSED").is_ok_and(|v| v == "1") {
+                    self.error(&id, -32600, "401 Unauthorized: sign in to list models");
+                } else {
+                    let hidden = params["includeHidden"].as_bool().unwrap_or(false);
+                    let page = model_page(params["cursor"].as_str(), hidden);
+                    self.respond(&id, page);
+                }
+            }
+            "thread/start" | "thread/resume" => {
+                crate::log_prompt("codex-thread");
+                self.thread(&id, method, params);
+            }
+            "turn/start" => {
+                crate::log_prompt("codex");
+                self.turn(&id, params);
+            }
             "turn/interrupt" => self.error(&id, -32600, "no active turn to interrupt"),
             other => {
                 self.error(&id, -32600, &format!("Invalid request: unknown variant `{other}`"))
@@ -215,6 +239,9 @@ impl Codex {
         let turn_id = format!("turn-{turn}");
         if let Some(model) = params["model"].as_str() {
             self.model = model.to_owned();
+        }
+        if let Some(effort) = params["effort"].as_str() {
+            self.effort = effort.to_owned();
         }
         if let Some(approval) = params["approvalPolicy"].as_str() {
             self.approval = approval.to_owned();
@@ -367,12 +394,13 @@ impl Codex {
             Outcome::Completed
         } else if text.contains("info") {
             let reply = format!(
-                "cwd={}\nprocess_cwd={}\nenv={}\ncodex_home={}\nmodel={}\napproval={}\nsandbox={}\nresume={}\nthread={}\nmcp={}\nargs={}\nprompt={}",
+                "cwd={}\nprocess_cwd={}\nenv={}\ncodex_home={}\nmodel={}\neffort={}\napproval={}\nsandbox={}\nresume={}\nthread={}\nmcp={}\nargs={}\nprompt={}",
                 self.cwd,
                 cwd(),
                 std::env::var("FAKE_AGENT_ECHO").unwrap_or_default(),
                 std::env::var("CODEX_HOME").unwrap_or_default(),
                 self.model,
+                self.effort,
                 self.approval,
                 self.sandbox,
                 self.resumed,
@@ -653,4 +681,40 @@ fn limits(used: u32, resets_at: i64, reached: Option<&str>) -> Value {
 
 fn cwd() -> String {
     std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()
+}
+
+/// One `model/list` page (`ModelListResponse` of 0.172.0): two pages, the
+/// second with a hidden model that is only listed with `includeHidden`.
+fn model_page(cursor: Option<&str>, include_hidden: bool) -> Value {
+    let model = |id: &str, name: &str, default: bool, hidden: bool, efforts: &[&str]| {
+        let efforts: Vec<Value> = efforts
+            .iter()
+            .map(|e| json!({ "reasoningEffort": e, "description": format!("{e} effort") }))
+            .collect();
+        json!({
+            "id": id, "model": id, "upgrade": null, "upgradeInfo": null, "availabilityNux": null,
+            "displayName": name, "description": format!("{name}, a fake model."),
+            "modelSpecialty": null, "hidden": hidden, "supportedReasoningEfforts": efforts,
+            "defaultReasoningEffort": "medium", "inputModalities": ["text", "image"],
+            "supportsPersonality": false, "additionalSpeedTiers": [], "serviceTiers": [],
+            "defaultServiceTier": null, "availableAccessPrograms": null, "isDefault": default
+        })
+    };
+    match cursor {
+        None => json!({
+            "data": [
+                model("fake-codex", "Fake Codex", true, false, &["low", "medium", "high"]),
+                model("fake-codex-mini", "Fake Codex Mini", false, false, &["low", "medium"]),
+            ],
+            "nextCursor": "page-2"
+        }),
+        Some(_) => {
+            let mut data =
+                vec![model("fake-codex-max", "Fake Codex Max", false, false, &["high", "xhigh"])];
+            if include_hidden {
+                data.push(model("fake-codex-secret", "Secret", false, true, &[]));
+            }
+            json!({ "data": data, "nextCursor": null })
+        }
+    }
 }

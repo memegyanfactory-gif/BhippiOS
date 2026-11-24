@@ -17,6 +17,16 @@ use tokio::task::JoinHandle;
 /// How many stderr lines are kept for error messages.
 pub(crate) const STDERR_LINES: usize = 20;
 
+/// The longest a `models()` exchange may take (shutting the CLI down after it
+/// adds a few seconds at most, so the whole call stays under 20 s).
+pub(crate) const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The working directory for a short `models()` run: no project is involved,
+/// so the CLI starts somewhere neutral.
+pub(crate) fn neutral_dir() -> PathBuf {
+    std::env::temp_dir()
+}
+
 /// Resolves `program` (a bare name or a path) to an executable file.
 ///
 /// On Windows a bare `opencode` finds `opencode.cmd` or `opencode.exe` the

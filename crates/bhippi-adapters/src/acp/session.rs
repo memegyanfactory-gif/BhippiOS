@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PermissionMode, SessionCommand,
-    StartOptions, ToolKind, UserInput,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, ModelInfo, PermissionMode,
+    SessionCommand, StartOptions, ToolKind, UserInput,
 };
 use serde_json::{Value, json};
 use tokio::process::Child;
@@ -147,7 +147,10 @@ impl Transport {
 pub(crate) struct Setup {
     pub session_id: String,
     model_config: Option<String>,
+    effort_config: Option<String>,
     modes: Vec<(String, String)>,
+    /// The models the agent offered for this session.
+    pub models: Vec<ModelInfo>,
     /// Problems worth telling the user about once the session is up.
     warnings: Vec<String>,
 }
@@ -232,7 +235,9 @@ pub(crate) async fn handshake(
                         return Ok(Setup {
                             session_id: resume_id.clone(),
                             model_config: map::model_config_id(&result),
+                            effort_config: map::effort_config_id(&result),
                             modes: map::session_modes(&result),
+                            models: map::models(&result),
                             warnings,
                         });
                     }
@@ -260,7 +265,9 @@ pub(crate) async fn handshake(
     Ok(Setup {
         session_id,
         model_config: map::model_config_id(&result),
+        effort_config: map::effort_config_id(&result),
         modes: map::session_modes(&result),
+        models: map::models(&result),
         warnings,
     })
 }
@@ -362,6 +369,7 @@ pub(crate) struct Session {
     events: async_channel::Sender<AgentEvent>,
     session_id: String,
     model_config: Option<String>,
+    effort_config: Option<String>,
     modes: Vec<(String, String)>,
     mode: PermissionMode,
     turn: Option<Turn>,
@@ -388,6 +396,7 @@ impl Session {
             events,
             session_id: setup.session_id,
             model_config: setup.model_config,
+            effort_config: setup.effort_config,
             modes: setup.modes,
             mode: PermissionMode::Ask,
             turn: None,
@@ -407,6 +416,17 @@ impl Session {
     pub(crate) fn apply_options(&mut self, opts: &StartOptions) {
         if let Some(model) = &opts.model {
             self.set_model(model);
+        }
+        // After the model, whose change may reset it. Agents without a
+        // `thought_level` option cannot take an effort: the value is ignored.
+        if let Some(effort) = opts.reasoning_effort.as_ref().filter(|e| !e.is_empty())
+            && let Some(config_id) = &self.effort_config
+        {
+            let id = self.t.request(
+                "session/set_config_option",
+                json!({ "sessionId": self.session_id, "configId": config_id, "value": effort }),
+            );
+            self.calls.insert(id, Call::Setting("set the reasoning effort"));
         }
         if opts.mode != PermissionMode::Ask {
             self.set_mode(opts.mode);
