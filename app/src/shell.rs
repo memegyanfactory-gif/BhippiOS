@@ -1,8 +1,10 @@
 //! The OS shell: what you see when the app opens. A wallpaper, a slim menu
 //! bar, a few quiet widgets and a dock; projects open as a window on top.
 
+mod accounts;
 mod desktop;
 mod dock;
+pub mod settings;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -39,6 +41,7 @@ pub const DEFAULT_PROJECTS_ROOT: &str = r"D:\Projects";
 /// Shown until the user picks one: calm and readable behind white text.
 const DEFAULT_STILL: &str = "wallpapers/still/07-sunset-cloudscape.jpg";
 /// The live wallpaper a fresh install starts with.
+const WALLPAPER_FPS: u32 = 24;
 const DEFAULT_LIVE: &str = "wallpapers/live/01-misty-lake-trees.mp4";
 /// Picker thumbnail size, in pixels.
 const THUMB: (u32, u32) = (264, 168);
@@ -86,6 +89,11 @@ pub struct Shell {
     maximized: bool,
     /// The wallpaper picker under the menu bar is open.
     picker_open: bool,
+    /// The Bhippi window is the active window.
+    app_active: bool,
+    /// The Settings window is on screen.
+    settings_open: bool,
+    settings: settings::SettingsState,
     assets: Option<PathBuf>,
     wallpaper: Option<PathBuf>,
     /// The playing video when the wallpaper is a video.
@@ -110,12 +118,20 @@ impl Shell {
         store: SharedStore,
         workspace: Entity<Workspace>,
         assets: Option<PathBuf>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let subscriptions = vec![cx.observe(&workspace, |this, _, cx| {
-            this.refresh_today();
-            cx.notify();
-        })];
+        let subscriptions = vec![
+            // Nobody is looking at the wallpaper while another app is in front.
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.app_active = window.is_window_active();
+                this.sync_video(cx);
+            }),
+            cx.observe(&workspace, |this, _, cx| {
+                this.refresh_today();
+                cx.notify();
+            }),
+        ];
 
         // The clock in the menu bar and the widgets' numbers move on their own.
         cx.spawn(async move |this, cx| {
@@ -141,6 +157,9 @@ impl Shell {
             opened: 0,
             maximized: false,
             picker_open: false,
+            app_active: true,
+            settings_open: false,
+            settings: settings::SettingsState::default(),
             assets,
             wallpaper: None,
             video: None,
@@ -264,7 +283,9 @@ impl Shell {
         let Some(path) = self.wallpaper.clone().filter(|p| is_video_path(p)) else { return };
         let fallback = self.assets.as_ref().map(|a| a.join(DEFAULT_STILL));
         let video = cx.new(|cx| {
-            let video = VideoWallpaper::new(path, PlayerOptions::default(), cx);
+            // 24 fps looks as smooth for slow scenery and costs the GPU less than 30.
+            let options = PlayerOptions { max_fps: WALLPAPER_FPS, ..PlayerOptions::default() };
+            let video = VideoWallpaper::new(path, options, cx);
             match fallback {
                 Some(still) if still.is_file() => video.with_fallback(still),
                 _ => video,
@@ -284,7 +305,7 @@ impl Shell {
     /// The desktop is mostly hidden while the projects window is open, so the
     /// video pauses then and costs nothing.
     fn desktop_visible(&self) -> bool {
-        !self.window_open
+        self.app_active && !self.window_open && !self.settings_open
     }
 
     fn sync_video(&mut self, cx: &mut Context<Self>) {
@@ -297,6 +318,51 @@ impl Shell {
     /// Whether a video wallpaper is playing right now.
     pub fn video_playing(&self, cx: &gpui::App) -> bool {
         self.video.as_ref().is_some_and(|v| v.read(cx).is_visible() && v.read(cx).error().is_none())
+    }
+
+    /// Changes the weather city and/or whether to use the device location,
+    /// saves them, and fetches the weather again.
+    pub fn set_weather(
+        &mut self,
+        city: Option<String>,
+        use_device: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut config = self.weather.config();
+        if let Some(city) = city {
+            self.save_setting(WEATHER_CITY_KEY, &city);
+            config.city = city;
+        }
+        if let Some(device) = use_device {
+            self.save_setting(WEATHER_DEVICE_KEY, if device { "true" } else { "false" });
+            config.use_device_location = device;
+        }
+        self.weather.set_config(config);
+        self.refresh_weather_now(cx);
+        cx.notify();
+    }
+
+    fn refresh_weather_now(&mut self, cx: &mut Context<Self>) {
+        if std::env::var_os("BHIPPI_OFFLINE").is_some() {
+            return;
+        }
+        let service = self.weather.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { service.refresh() }).await;
+            this.update(cx, |this, cx| {
+                this.weather_state = Some(result.map_err(|e| e.to_string()));
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Where new projects are created, saved for next time.
+    pub fn save_projects_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        self.save_setting(PROJECTS_ROOT_KEY, &root.to_string_lossy());
+        self.projects_root = root;
+        cx.notify();
     }
 
     pub fn set_arr(&mut self, value: &str, cx: &mut Context<Self>) {
@@ -338,6 +404,7 @@ impl Shell {
     }
 
     pub fn open_window(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = false;
         if !self.window_open {
             self.window_open = true;
             self.opened += 1;
@@ -464,6 +531,8 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings_window =
+            if self.settings_open { Some(self.render_settings(window, cx)) } else { None };
         let theme = active_theme(window, cx);
         let backdrop = match (&self.video, &self.wallpaper) {
             (Some(video), _) => div().absolute().inset_0().child(video.clone()).into_any_element(),
@@ -492,6 +561,7 @@ impl Render for Shell {
             .when(self.window_open, |root| root.child(self.render_project_window(cx)))
             .child(self.render_dock(cx))
             .when(self.picker_open, |root| root.child(self.render_picker(cx)))
+            .children(settings_window)
             .children(self.render_error(cx))
     }
 }
@@ -536,6 +606,9 @@ impl Shell {
                     cx.notify();
                 },
             )))
+            .child(menu_item("menu-settings", "Settings").on_click(
+                cx.listener(|this, _, _, cx| this.open_settings(settings::Section::General, cx)),
+            ))
             .child(div().flex_1())
             .when(running > 0, |bar| {
                 bar.child(div().text_color(glass::muted()).child(format!("◐ {running} running")))

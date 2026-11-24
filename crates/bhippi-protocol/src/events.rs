@@ -130,6 +130,33 @@ pub enum ExhaustedReason {
     AuthExpired,
 }
 
+impl ExhaustedReason {
+    pub const ALL: [Self; 4] = [Self::UsageLimit, Self::RateLimit, Self::Quota, Self::AuthExpired];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UsageLimit => "usage-limit",
+            Self::RateLimit => "rate-limit",
+            Self::Quota => "quota",
+            Self::AuthExpired => "auth-expired",
+        }
+    }
+
+    /// `None` for values this version does not know.
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::UsageLimit => "usage limit",
+            Self::RateLimit => "rate limit",
+            Self::Quota => "quota used up",
+            Self::AuthExpired => "sign-in expired",
+        }
+    }
+}
+
 /// The normalized event stream every adapter emits.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
@@ -215,6 +242,31 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resets_at: Option<i64>,
     },
+    /// Written by the core, never by an adapter: the chat's account ran out
+    /// (`reason`) and the turn continues on another account of the same
+    /// agent. `from` and `to` are the accounts' labels.
+    AccountSwitched {
+        from: String,
+        to: String,
+        reason: ExhaustedReason,
+        /// Unix seconds when `from` is expected to be usable again, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<i64>,
+    },
+    /// Written by the core: every account of the chat's agent is used up, so
+    /// the turn cannot run. With `resets_at` the chat waits (status `Queued`)
+    /// and resumes by itself at that time (Unix seconds, the earliest reset);
+    /// without it the user has to act (sign in, enable or add an account) and
+    /// the chat is in `Error`.
+    NoAccountAvailable {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<i64>,
+    },
+    /// Written by the core: a chat that waited for an account to reset
+    /// continues its turn on `account` (a label).
+    AccountResumed {
+        account: String,
+    },
     Error {
         message: String,
         #[serde(default)]
@@ -240,6 +292,9 @@ impl AgentEvent {
             Self::Usage { .. } => "usage",
             Self::Status { .. } => "status",
             Self::AccountExhausted { .. } => "account-exhausted",
+            Self::AccountSwitched { .. } => "account-switched",
+            Self::NoAccountAvailable { .. } => "no-account-available",
+            Self::AccountResumed { .. } => "account-resumed",
             Self::Error { .. } => "error",
         }
     }
@@ -264,6 +319,14 @@ mod tests {
                 reason: ExhaustedReason::UsageLimit,
                 resets_at: Some(1),
             },
+            AgentEvent::AccountSwitched {
+                from: "Personal".into(),
+                to: "Work".into(),
+                reason: ExhaustedReason::RateLimit,
+                resets_at: Some(2),
+            },
+            AgentEvent::NoAccountAvailable { resets_at: None },
+            AgentEvent::AccountResumed { account: "Work".into() },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];
         for event in events {
@@ -272,6 +335,16 @@ mod tests {
             let back: AgentEvent = serde_json::from_value(json).unwrap();
             assert_eq!(back, event);
         }
+    }
+
+    #[test]
+    fn exhausted_reason_round_trips_through_storage_strings() {
+        for reason in ExhaustedReason::ALL {
+            assert_eq!(ExhaustedReason::parse(reason.as_str()), Some(reason));
+            let json = serde_json::to_value(reason).unwrap();
+            assert_eq!(json, reason.as_str());
+        }
+        assert_eq!(ExhaustedReason::parse("nope"), None);
     }
 
     #[test]

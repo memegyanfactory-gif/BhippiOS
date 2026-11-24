@@ -44,6 +44,13 @@ impl Shell {
             .child(
                 tile("dock-mission", "▦", rgba(0x3a3a40ff), "Mission Control", false, false)
                     .on_click(cx.listener(|this, _, _, cx| this.open_mission_control(cx))),
+            )
+            .child(
+                tile("dock-settings", "⚙", rgba(0x3a3a40ff), "Settings", false, false).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.open_settings(super::settings::Section::General, cx)
+                    }),
+                ),
             );
 
         if !projects.is_empty() {

@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use bhippi_protocol::WorkspaceMode;
-use bhippi_protocol::{AgentEvent, Chat, ChatStatus, PermissionMode, Project, next_planet_name};
+pub use bhippi_protocol::{Account, AccountKind, SwitchStrategy};
+use bhippi_protocol::{
+    AgentEvent, Chat, ChatStatus, ExhaustedReason, PermissionMode, Project, next_planet_name,
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +23,10 @@ pub enum StoreError {
     UnknownChat(String),
     #[error("path is not valid Unicode: {}", .0.display())]
     NonUnicodePath(PathBuf),
+    #[error("unknown account: {0}")]
+    UnknownAccount(String),
+    #[error("agent {0} already has a default account")]
+    DuplicateDefault(String),
 }
 
 /// Where a chat's agent works, as stored.
@@ -78,7 +85,46 @@ const MIGRATIONS: &[&str] = &[
 ",
     // 2: reasoning effort per chat.
     "ALTER TABLE chats ADD COLUMN effort TEXT;",
+    // 3: several accounts per agent. `chats.account_id` (from 1) names the
+    // account the chat last ran on, whose profile holds its native session.
+    // API keys live in the OS credential store, never here.
+    "
+    CREATE TABLE accounts (
+        id                TEXT PRIMARY KEY,
+        agent_id          TEXT NOT NULL,
+        label             TEXT NOT NULL,
+        kind              TEXT NOT NULL CHECK (kind IN ('default', 'profile', 'api_key')),
+        profile_dir       TEXT,
+        priority          INTEGER NOT NULL,
+        enabled           INTEGER NOT NULL DEFAULT 1,
+        exhausted_until   INTEGER,
+        exhausted_reason  TEXT,
+        needs_login       INTEGER NOT NULL DEFAULT 0,
+        last_used_at      INTEGER,
+        created_at        INTEGER NOT NULL
+    );
+    CREATE INDEX accounts_by_agent ON accounts(agent_id, priority);
+    CREATE UNIQUE INDEX accounts_one_default ON accounts(agent_id) WHERE kind = 'default';
+",
 ];
+
+const ACCOUNT_COLUMNS: &str = "id, agent_id, label, kind, profile_dir, priority, enabled, exhausted_until, exhausted_reason, needs_login, last_used_at, created_at";
+
+/// Settings keys for account switching.
+const AUTO_SWITCH_KEY: &str = "accounts.auto_switch";
+const STRATEGY_KEY: &str = "accounts.strategy";
+
+/// What [`Store::add_account`] needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAccount {
+    /// `None` makes a fresh id. Profiles pass the id their folder is named after.
+    pub id: Option<String>,
+    pub agent_id: String,
+    pub label: String,
+    pub kind: AccountKind,
+    pub profile_dir: Option<PathBuf>,
+    pub needs_login: bool,
+}
 
 const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch, model, effort, mode";
 
@@ -436,6 +482,279 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// The chat's events stored before sequence number `before_seq`, in order.
+    pub fn events_before(&self, chat_id: &str, before_seq: i64) -> Result<Vec<AgentEvent>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload FROM events WHERE chat_id = ?1 AND seq < ?2 ORDER BY seq")?;
+        let rows = stmt.query_map(params![chat_id, before_seq], |r| r.get::<_, String>(0))?;
+        let mut events = Vec::new();
+        for payload in rows {
+            if let Ok(event) = serde_json::from_str(&payload?) {
+                events.push(event);
+            }
+        }
+        Ok(events)
+    }
+}
+
+/// Accounts: several sign-ins per agent, and the settings for switching between them.
+impl Store {
+    /// The agent's accounts in the user's order; every agent's when `agent_id` is `None`.
+    pub fn list_accounts(&self, agent_id: Option<&str>) -> Result<Vec<Account>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ACCOUNT_COLUMNS} FROM accounts WHERE ?1 IS NULL OR agent_id = ?1
+             ORDER BY agent_id, priority, created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([agent_id], account_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn account(&self, id: &str) -> Result<Option<Account>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ACCOUNT_COLUMNS} FROM accounts WHERE id = ?1"),
+                [id],
+                account_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Adds the account at the end of its agent's order. The first extra
+    /// account of an agent also adds a `Default` account (labelled
+    /// `default_label`) ahead of it, so the CLI's normal sign-in keeps taking
+    /// part in the order.
+    pub fn add_account(&mut self, new: NewAccount, default_label: &str) -> Result<Account> {
+        let tx = self.conn.transaction()?;
+        let has_default: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE agent_id = ?1 AND kind = 'default')",
+            [&new.agent_id],
+            |r| r.get(0),
+        )?;
+        if new.kind == AccountKind::Default && has_default {
+            return Err(StoreError::DuplicateDefault(new.agent_id));
+        }
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM accounts WHERE agent_id = ?1",
+            [&new.agent_id],
+            |r| r.get(0),
+        )?;
+        if count == 0 && new.kind != AccountKind::Default {
+            insert_account(
+                &tx,
+                &NewAccount {
+                    id: None,
+                    agent_id: new.agent_id.clone(),
+                    label: default_label.to_string(),
+                    kind: AccountKind::Default,
+                    profile_dir: None,
+                    needs_login: false,
+                },
+            )?;
+        }
+        let id = insert_account(&tx, &new)?;
+        tx.commit()?;
+        self.account(&id)?.ok_or(StoreError::UnknownAccount(id))
+    }
+
+    pub fn rename_account(&self, id: &str, label: &str) -> Result<()> {
+        self.update_account(id, "UPDATE accounts SET label = ?2 WHERE id = ?1", label)
+    }
+
+    /// Removes the account. Chats that last ran on it forget it; when it was
+    /// a profile their native session lived in its folder, so that is
+    /// forgotten too. Its key and folder are the caller's to clean up.
+    pub fn remove_account(&mut self, id: &str) -> Result<Account> {
+        let account = self.account(id)?.ok_or_else(|| StoreError::UnknownAccount(id.into()))?;
+        let tx = self.conn.transaction()?;
+        if account.kind == AccountKind::Profile {
+            tx.execute(
+                "UPDATE chats SET account_id = NULL, native_session_id = NULL WHERE account_id = ?1",
+                [id],
+            )?;
+        } else {
+            tx.execute("UPDATE chats SET account_id = NULL WHERE account_id = ?1", [id])?;
+        }
+        tx.execute("DELETE FROM accounts WHERE id = ?1", [id])?;
+        tx.commit()?;
+        Ok(account)
+    }
+
+    /// Puts the agent's accounts in the given order. Accounts left out keep
+    /// their relative order after the listed ones; unknown ids are ignored.
+    pub fn reorder_accounts(&mut self, agent_id: &str, ordered_ids: &[String]) -> Result<()> {
+        let current = self.list_accounts(Some(agent_id))?;
+        let mut order: Vec<&str> = ordered_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| current.iter().any(|a| a.id == *id))
+            .collect();
+        order.dedup();
+        for account in &current {
+            if !order.contains(&account.id.as_str()) {
+                order.push(&account.id);
+            }
+        }
+        let tx = self.conn.transaction()?;
+        for (priority, id) in order.iter().enumerate() {
+            tx.execute(
+                "UPDATE accounts SET priority = ?1 WHERE id = ?2",
+                params![priority as i64, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_account_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        self.update_account(id, "UPDATE accounts SET enabled = ?2 WHERE id = ?1", enabled)
+    }
+
+    /// Marks the account used up. `AuthExpired` sets `needs_login` (which
+    /// time never clears); any other reason holds it until `until` (Unix s).
+    pub fn mark_account_exhausted(
+        &self,
+        id: &str,
+        reason: ExhaustedReason,
+        until: Option<i64>,
+    ) -> Result<()> {
+        let changed = if reason == ExhaustedReason::AuthExpired {
+            self.conn.execute(
+                "UPDATE accounts SET needs_login = 1, exhausted_reason = ?2 WHERE id = ?1",
+                params![id, reason.as_str()],
+            )?
+        } else {
+            self.conn.execute(
+                "UPDATE accounts SET exhausted_until = ?2, exhausted_reason = ?3 WHERE id = ?1",
+                params![id, until, reason.as_str()],
+            )?
+        };
+        if changed == 0 {
+            return Err(StoreError::UnknownAccount(id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Clears the exhaustion and the sign-in flag: the account is usable again.
+    pub fn clear_account_exhausted(&self, id: &str) -> Result<()> {
+        self.update_account(
+            id,
+            "UPDATE accounts SET exhausted_until = NULL, exhausted_reason = NULL, needs_login = ?2
+             WHERE id = ?1",
+            false,
+        )
+    }
+
+    pub fn set_account_needs_login(&self, id: &str, needs_login: bool) -> Result<()> {
+        self.update_account(id, "UPDATE accounts SET needs_login = ?2 WHERE id = ?1", needs_login)
+    }
+
+    /// Records a turn on the account at `now_millis`, always later than any
+    /// earlier use of any account, so the order of use is strict.
+    pub fn touch_account(&self, id: &str, now_millis: i64) -> Result<()> {
+        self.update_account(
+            id,
+            "UPDATE accounts SET last_used_at =
+                MAX(?2, COALESCE((SELECT MAX(last_used_at) FROM accounts), 0) + 1)
+             WHERE id = ?1",
+            now_millis,
+        )
+    }
+
+    /// The account the chat last ran on.
+    pub fn chat_account_id(&self, chat_id: &str) -> Result<Option<String>> {
+        let id = self
+            .conn
+            .query_row("SELECT account_id FROM chats WHERE id = ?1", [chat_id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?;
+        Ok(id.flatten())
+    }
+
+    pub fn set_chat_account(&self, chat_id: &str, account_id: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET account_id = ?1 WHERE id = ?2",
+            params![account_id, chat_id],
+        )?;
+        Ok(())
+    }
+
+    /// Whether a chat moves to another account by itself when its account runs out. Default on.
+    pub fn auto_switch(&self) -> Result<bool> {
+        Ok(self.get_setting(AUTO_SWITCH_KEY)?.is_none_or(|v| v != "false"))
+    }
+
+    pub fn set_auto_switch(&self, on: bool) -> Result<()> {
+        self.set_setting(AUTO_SWITCH_KEY, if on { "true" } else { "false" })
+    }
+
+    /// Default `Priority`.
+    pub fn switch_strategy(&self) -> Result<SwitchStrategy> {
+        Ok(self.get_setting(STRATEGY_KEY)?.map(|v| SwitchStrategy::parse(&v)).unwrap_or_default())
+    }
+
+    pub fn set_switch_strategy(&self, strategy: SwitchStrategy) -> Result<()> {
+        self.set_setting(STRATEGY_KEY, strategy.as_str())
+    }
+
+    fn update_account(&self, id: &str, sql: &str, value: impl rusqlite::ToSql) -> Result<()> {
+        if self.conn.execute(sql, params![id, value])? == 0 {
+            return Err(StoreError::UnknownAccount(id.to_string()));
+        }
+        Ok(())
+    }
+}
+
+fn insert_account(tx: &rusqlite::Transaction<'_>, new: &NewAccount) -> Result<String> {
+    let id = new.id.clone().unwrap_or_else(new_id);
+    let profile_dir = match &new.profile_dir {
+        Some(dir) => {
+            Some(dir.to_str().ok_or_else(|| StoreError::NonUnicodePath(dir.clone()))?.to_string())
+        }
+        None => None,
+    };
+    let priority: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(priority) + 1, 0) FROM accounts WHERE agent_id = ?1",
+        [&new.agent_id],
+        |r| r.get(0),
+    )?;
+    tx.execute(
+        "INSERT INTO accounts (id, agent_id, label, kind, profile_dir, priority, enabled, needs_login, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8)",
+        params![
+            id,
+            new.agent_id,
+            new.label,
+            new.kind.as_str(),
+            profile_dir,
+            priority,
+            new.needs_login,
+            now_millis()
+        ],
+    )?;
+    Ok(id)
+}
+
+fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
+    let kind: String = row.get(3)?;
+    Ok(Account {
+        id: row.get(0)?,
+        agent_id: row.get(1)?,
+        label: row.get(2)?,
+        // The CHECK constraint allows only known kinds.
+        kind: AccountKind::parse(&kind).unwrap_or(AccountKind::Default),
+        profile_dir: row.get::<_, Option<String>>(4)?.map(PathBuf::from),
+        priority: row.get(5)?,
+        enabled: row.get(6)?,
+        exhausted_until: row.get(7)?,
+        exhausted_reason: row.get::<_, Option<String>>(8)?.and_then(|r| ExhaustedReason::parse(&r)),
+        needs_login: row.get(9)?,
+        last_used_at: row.get(10)?,
+        created_at: row.get(11)?,
+    })
 }
 
 fn project_from_row(row: &Row<'_>) -> rusqlite::Result<Project> {
@@ -662,6 +981,160 @@ mod tests {
         store.archive_chat(&a.id).unwrap();
         assert_eq!(store.count_active_chats_in_project(&project.id).unwrap(), 1);
         assert_eq!(store.count_active_chats_in_project(&other.id).unwrap(), 1);
+    }
+
+    fn new_account(agent: &str, label: &str, kind: AccountKind) -> NewAccount {
+        NewAccount {
+            id: None,
+            agent_id: agent.into(),
+            label: label.into(),
+            kind,
+            profile_dir: (kind == AccountKind::Profile)
+                .then(|| PathBuf::from(format!(r"C:\profiles\{agent}\{label}"))),
+            needs_login: kind == AccountKind::Profile,
+        }
+    }
+
+    #[test]
+    fn migration_3_adds_accounts_to_an_existing_database() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (index, sql) in MIGRATIONS[..2].iter().enumerate() {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(sql).unwrap();
+            tx.pragma_update(None, "user_version", index + 1).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at) VALUES ('p', 'demo', 'D:\\demo', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chats (id, project_id, planet_name, agent_id, created_at, updated_at)
+             VALUES ('c', 'p', 'Sun', 'claude', 0, 0)",
+            [],
+        )
+        .unwrap();
+
+        let store = Store::init(conn).unwrap();
+        let version: usize = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, MIGRATIONS.len());
+        assert!(store.list_accounts(None).unwrap().is_empty());
+        assert_eq!(store.list_chats().unwrap()[0].planet_name, "Sun");
+        assert_eq!(store.chat_account_id("c").unwrap(), None);
+        // Defaults for the switching settings.
+        assert!(store.auto_switch().unwrap());
+        assert_eq!(store.switch_strategy().unwrap(), SwitchStrategy::Priority);
+    }
+
+    #[test]
+    fn the_first_extra_account_brings_a_default_one_and_order_is_kept() {
+        let mut store = Store::open_in_memory().unwrap();
+        let work = store
+            .add_account(new_account("claude", "Work", AccountKind::Profile), "Default")
+            .unwrap();
+        let listed = store.list_accounts(Some("claude")).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!((listed[0].kind, listed[0].label.as_str()), (AccountKind::Default, "Default"));
+        assert_eq!(listed[1], work);
+        assert_eq!(work.priority, 1);
+        assert!(work.needs_login);
+        assert!(work.enabled);
+        assert_eq!(work.profile_dir.as_deref(), Some(Path::new(r"C:\profiles\claude\Work")));
+
+        let key = store
+            .add_account(new_account("claude", "Key", AccountKind::ApiKey), "Default")
+            .unwrap();
+        assert_eq!(key.priority, 2);
+        assert_eq!(store.list_accounts(Some("claude")).unwrap().len(), 3);
+        // Other agents are untouched, and only one default per agent.
+        assert!(store.list_accounts(Some("codex")).unwrap().is_empty());
+        assert!(matches!(
+            store.add_account(new_account("claude", "Again", AccountKind::Default), "Default"),
+            Err(StoreError::DuplicateDefault(_))
+        ));
+
+        let default_id = listed[0].id.clone();
+        store.reorder_accounts("claude", &[key.id.clone(), work.id.clone()]).unwrap();
+        let order: Vec<_> =
+            store.list_accounts(Some("claude")).unwrap().into_iter().map(|a| a.id).collect();
+        assert_eq!(order, [key.id.clone(), work.id.clone(), default_id.clone()]);
+
+        store.rename_account(&work.id, "Office").unwrap();
+        store.set_account_enabled(&key.id, false).unwrap();
+        let key_now = store.account(&key.id).unwrap().unwrap();
+        assert!(!key_now.enabled);
+        assert!(!key_now.is_usable(0));
+        assert_eq!(store.account(&work.id).unwrap().unwrap().label, "Office");
+        assert!(matches!(store.rename_account("nope", "x"), Err(StoreError::UnknownAccount(_))));
+    }
+
+    #[test]
+    fn exhaustion_needs_login_use_and_removal() {
+        let (mut store, project) = store_with_project();
+        let a =
+            store.add_account(new_account("codex", "A", AccountKind::Profile), "Default").unwrap();
+        let b =
+            store.add_account(new_account("codex", "B", AccountKind::ApiKey), "Default").unwrap();
+
+        store.mark_account_exhausted(&b.id, ExhaustedReason::UsageLimit, Some(100)).unwrap();
+        let b_now = store.account(&b.id).unwrap().unwrap();
+        assert_eq!(b_now.exhausted_until, Some(100));
+        assert_eq!(b_now.exhausted_reason, Some(ExhaustedReason::UsageLimit));
+        assert!(!b_now.is_usable(99));
+        assert!(b_now.is_usable(100), "usable again once the reset time passes");
+
+        // An expired sign-in is not cleared by time.
+        store.mark_account_exhausted(&a.id, ExhaustedReason::AuthExpired, Some(5)).unwrap();
+        let a_now = store.account(&a.id).unwrap().unwrap();
+        assert!(a_now.needs_login);
+        assert_eq!(a_now.exhausted_until, None);
+        assert!(!a_now.is_usable(i64::MAX - 1));
+        store.clear_account_exhausted(&a.id).unwrap();
+        store.clear_account_exhausted(&b.id).unwrap();
+        assert!(store.account(&a.id).unwrap().unwrap().is_usable(0));
+        assert_eq!(store.account(&b.id).unwrap().unwrap().exhausted_until, None);
+
+        store.touch_account(&a.id, 50).unwrap();
+        store.touch_account(&b.id, 50).unwrap();
+        let (ta, tb) = (
+            store.account(&a.id).unwrap().unwrap().last_used_at.unwrap(),
+            store.account(&b.id).unwrap().unwrap().last_used_at.unwrap(),
+        );
+        assert!(tb > ta, "uses are strictly ordered even within one millisecond");
+
+        let chat = store.create_chat(&project.id, "codex").unwrap();
+        store.set_chat_account(&chat.id, Some(&a.id)).unwrap();
+        store.set_native_session_id(&chat.id, Some("thread-1")).unwrap();
+        assert_eq!(store.chat_account_id(&chat.id).unwrap().as_deref(), Some(a.id.as_str()));
+        // Removing a profile forgets the chat's session that lived in its folder.
+        let removed = store.remove_account(&a.id).unwrap();
+        assert_eq!(removed.id, a.id);
+        assert_eq!(store.chat_account_id(&chat.id).unwrap(), None);
+        assert_eq!(store.native_session_id(&chat.id).unwrap(), None);
+        assert_eq!(store.list_accounts(Some("codex")).unwrap().len(), 2);
+        assert!(matches!(store.remove_account(&a.id), Err(StoreError::UnknownAccount(_))));
+    }
+
+    #[test]
+    fn switching_settings_persist_and_events_before_a_seq() {
+        let (mut store, project) = store_with_project();
+        store.set_auto_switch(false).unwrap();
+        store.set_switch_strategy(SwitchStrategy::LeastRecentlyUsed).unwrap();
+        assert!(!store.auto_switch().unwrap());
+        assert_eq!(store.switch_strategy().unwrap(), SwitchStrategy::LeastRecentlyUsed);
+
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        for text in ["a", "b", "c"] {
+            store
+                .append_event(
+                    &chat.id,
+                    &AgentEvent::UserMessage { message_id: text.into(), text: text.into() },
+                )
+                .unwrap();
+        }
+        let before: Vec<_> = store.events_before(&chat.id, 3).unwrap();
+        assert_eq!(before.len(), 2);
     }
 
     #[test]

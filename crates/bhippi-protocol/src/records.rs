@@ -70,3 +70,108 @@ impl Chat {
         self.title.as_deref().unwrap_or(&self.planet_name)
     }
 }
+
+/// How an account signs its agent's CLI in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountKind {
+    /// The CLI's normal sign-in: no environment override at all.
+    Default,
+    /// An isolated config folder (`profile_dir`) selected through the CLI's
+    /// config-directory variable; signed in once in a terminal.
+    Profile,
+    /// An API key held in the OS credential store (never in the database),
+    /// passed to the CLI through its API-key variable.
+    ApiKey,
+}
+
+impl AccountKind {
+    pub const ALL: [Self; 3] = [Self::Default, Self::Profile, Self::ApiKey];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Profile => "profile",
+            Self::ApiKey => "api_key",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.as_str() == s)
+    }
+}
+
+/// One way of signing an agent in. An agent with no accounts uses its CLI's
+/// normal sign-in, exactly as if accounts did not exist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    pub id: String,
+    pub agent_id: String,
+    pub label: String,
+    pub kind: AccountKind,
+    /// The isolated config folder, for `Profile` accounts.
+    pub profile_dir: Option<std::path::PathBuf>,
+    /// The user's order within the agent; lower comes first.
+    pub priority: i64,
+    pub enabled: bool,
+    /// Unix seconds until which the account is used up.
+    pub exhausted_until: Option<i64>,
+    pub exhausted_reason: Option<crate::ExhaustedReason>,
+    /// The sign-in is missing or expired. Cleared only by a successful start
+    /// or by the user, never by time.
+    pub needs_login: bool,
+    /// Unix milliseconds of the last turn that ran on it.
+    pub last_used_at: Option<i64>,
+    /// Unix milliseconds.
+    pub created_at: i64,
+}
+
+impl Account {
+    /// Whether the account is exhausted at `now` (Unix seconds).
+    pub fn is_exhausted(&self, now: i64) -> bool {
+        self.exhausted_until.is_some_and(|until| until > now)
+    }
+
+    /// Whether a turn may run on it now: enabled, signed in and not exhausted.
+    pub fn is_usable(&self, now: i64) -> bool {
+        self.enabled && !self.needs_login && !self.is_exhausted(now)
+    }
+}
+
+/// How the next account is chosen when a chat needs one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SwitchStrategy {
+    /// The first usable account in the user's order.
+    #[default]
+    Priority,
+    /// The usable account after the one used most recently, in the user's order.
+    RoundRobin,
+    /// The usable account that has gone longest without a turn.
+    LeastRecentlyUsed,
+}
+
+impl SwitchStrategy {
+    pub const ALL: [Self; 3] = [Self::Priority, Self::RoundRobin, Self::LeastRecentlyUsed];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Priority => "priority",
+            Self::RoundRobin => "round-robin",
+            Self::LeastRecentlyUsed => "least-recently-used",
+        }
+    }
+
+    /// Unknown values fall back to `Priority`.
+    pub fn parse(s: &str) -> Self {
+        Self::ALL.into_iter().find(|v| v.as_str() == s).unwrap_or_default()
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Priority => "Priority order",
+            Self::RoundRobin => "Round robin",
+            Self::LeastRecentlyUsed => "Least recently used",
+        }
+    }
+}

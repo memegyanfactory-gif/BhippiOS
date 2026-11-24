@@ -128,7 +128,7 @@ fn main() -> Result<()> {
             let workspace = cx.new(|cx| {
                 Workspace::new(store, core, updates, default_agent, worktrees_root, window, cx)
             });
-            cx.new(|cx| Shell::new(shell_store, workspace, assets, cx))
+            cx.new(|cx| Shell::new(shell_store, workspace, assets, window, cx))
         });
         let window = match opened {
             Ok(window) => window,

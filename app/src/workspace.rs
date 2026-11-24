@@ -1,7 +1,8 @@
 //! The main window: sidebar, one to four chat panes, the side pane, and the
 //! Mission Control overview of every chat.
 
-mod agents;
+pub mod accounts_ui;
+pub mod agents;
 mod overview;
 mod side_pane;
 mod sidebar;
@@ -27,6 +28,7 @@ use gpui::{
 /// The scripted agent that ships next to the app; needs no account.
 pub const DEMO_AGENT: &str = "demo";
 const DEFAULT_AGENT_KEY: &str = "default_agent";
+const MAX_RUNNING_KEY: &str = "max_running";
 /// How many chats can be open side by side.
 pub const MAX_PANES: usize = 4;
 
@@ -172,8 +174,14 @@ impl Workspace {
             this.default_agent = saved;
             this.agent_chosen = true;
         }
+        if let Some(Some(n)) = this.with_store(|store| store.get_setting(MAX_RUNNING_KEY))
+            && let Ok(n) = n.parse::<usize>()
+        {
+            this.core.set_max_running(n);
+        }
         this.reload(window, cx);
         this.start_update_checks(cx);
+        this.watch_accounts(cx);
         this
     }
 
@@ -216,6 +224,26 @@ impl Workspace {
 
     pub fn chats(&self) -> &[Chat] {
         &self.chats
+    }
+
+    /// Every known agent, in the order the app lists them.
+    pub fn agents(&self) -> &[AgentInfo] {
+        &self.agents
+    }
+
+    /// Models and update state for an agent, once known.
+    pub fn agent_extras(&self, agent_id: &str) -> Option<&agents::AgentExtras> {
+        self.extras.get(agent_id)
+    }
+
+    /// How many chat turns may run at once.
+    pub fn max_running(&self) -> usize {
+        self.core.max_running()
+    }
+
+    pub fn set_max_running(&mut self, n: usize) {
+        self.core.set_max_running(n);
+        self.with_store(|store| store.set_setting(MAX_RUNNING_KEY, &n.to_string()));
     }
 
     pub fn projects(&self) -> &[Project] {
@@ -386,7 +414,13 @@ impl Workspace {
             let Some((chat, project)) = self.chat_and_project(&pane.chat_id) else { continue };
             let name = chat.display_name().to_string();
             let project_name = project.name.clone();
-            let agent = self.agent_name(&chat.agent_id);
+            let mut agent = self.agent_name(&chat.agent_id);
+            // Name the account too once there is more than one to tell apart.
+            if self.core.accounts(&chat.agent_id).len() > 1
+                && let Some(account) = self.core.chat_account(&chat.id)
+            {
+                agent = format!("{agent} · {}", account.account.label);
+            }
             let branch = chat.branch.clone().map(SharedString::from);
             let focused = split && ix == self.focused;
             pane.view.update(cx, |view, cx| {

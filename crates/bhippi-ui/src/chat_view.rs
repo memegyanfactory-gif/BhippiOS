@@ -22,8 +22,8 @@ use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{FONT_SERIF, FONT_UI, Theme, active_theme, mono_family, mono_font};
 use crate::transcript::{
-    AccountNotice, Approval, ApprovalState, ErrorNotice, ToolCall, ToolState, Transcript,
-    TranscriptItem,
+    AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, ToolCall, ToolState,
+    Transcript, TranscriptItem,
 };
 
 const KEY_CONTEXT: &str = "BhippiChatView";
@@ -708,6 +708,9 @@ impl ChatView {
             TranscriptItem::AccountNotice(notice) => {
                 account_notice(notice, &theme).into_any_element()
             }
+            TranscriptItem::AccountChange(change) => {
+                account_change(change, &theme).into_any_element()
+            }
         };
 
         div()
@@ -1033,6 +1036,49 @@ fn account_notice(notice_data: &AccountNotice, theme: &Theme) -> impl IntoElemen
     notice("i", message, theme.warn, theme.warn_soft)
 }
 
+fn reason_text(reason: ExhaustedReason) -> &'static str {
+    match reason {
+        ExhaustedReason::UsageLimit => "usage limit",
+        ExhaustedReason::RateLimit => "rate limit",
+        ExhaustedReason::Quota => "quota",
+        ExhaustedReason::AuthExpired => "sign-in expired",
+    }
+}
+
+fn account_change(change: &AccountChange, theme: &Theme) -> impl IntoElement {
+    match change {
+        AccountChange::Switched { from, to, reason, resets_at } => {
+            let when = resets_at
+                .map(|t| format!(" {from}: {}.", lowercase_first(&resets_in(t))))
+                .unwrap_or_default();
+            let message = format!(
+                "Switched from {from} to {to} ({}). The conversation continues on {to}.{when}",
+                reason_text(*reason)
+            );
+            notice("⇄", message, theme.accent, theme.bg_hover)
+        }
+        AccountChange::NoneAvailable { resets_at: Some(t) } => notice(
+            "i",
+            format!(
+                "Every account is at its limit. This chat waits and continues by itself ({}).",
+                lowercase_first(&resets_in(*t))
+            ),
+            theme.warn,
+            theme.warn_soft,
+        ),
+        AccountChange::NoneAvailable { resets_at: None } => notice(
+            "!",
+            "No account can run this chat. Sign in again, or enable or add an account in Settings."
+                .to_string(),
+            theme.danger,
+            theme.danger_soft,
+        ),
+        AccountChange::Resumed { account } => {
+            notice("✓", format!("Continuing on {account}."), theme.success, theme.bg_hover)
+        }
+    }
+}
+
 fn notice(
     glyph: &'static str,
     message: String,
@@ -1068,6 +1114,11 @@ fn notice(
                 .child(glyph),
         )
         .child(div().flex_1().min_w_0().child(message))
+}
+
+fn lowercase_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_lowercase().chain(chars).collect()).unwrap_or_default()
 }
 
 fn resets_in(resets_at: i64) -> String {

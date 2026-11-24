@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bhippi_protocol::{AdapterError, Capabilities, Install, ToolKind};
+use bhippi_store::NewAccount;
 
 use super::*;
 
@@ -65,8 +66,14 @@ impl Holds {
 }
 
 struct ScriptedAdapter {
+    id: &'static str,
     script: Script,
     fail_start: bool,
+    /// Per account (keyed by the first env value, "" for the default
+    /// sign-in): every message on it runs out with this reason and reset time.
+    limits: Limits,
+    /// Accounts (same keys) whose start fails for want of a sign-in.
+    signed_out: Arc<Mutex<Vec<String>>>,
     starts: Arc<Mutex<Vec<StartOptions>>>,
     holds: Arc<Holds>,
     /// Every message text the agent received, in order.
@@ -78,8 +85,11 @@ struct ScriptedAdapter {
 impl ScriptedAdapter {
     fn new(script: Script) -> Self {
         Self {
+            id: "scripted",
             script,
             fail_start: false,
+            limits: Arc::default(),
+            signed_out: Arc::default(),
             starts: Arc::default(),
             holds: Arc::default(),
             received: Arc::default(),
@@ -91,7 +101,7 @@ impl ScriptedAdapter {
 #[async_trait]
 impl AgentAdapter for ScriptedAdapter {
     fn id(&self) -> &str {
-        "scripted"
+        self.id
     }
     fn display_name(&self) -> &str {
         "Scripted"
@@ -107,6 +117,12 @@ impl AgentAdapter for ScriptedAdapter {
         if self.fail_start {
             return Err(AdapterError::NotInstalled("scripted".into()));
         }
+        let account_key = opts.env.first().map(|(_, v)| v.clone()).unwrap_or_default();
+        if lock(&self.signed_out).contains(&account_key) {
+            lock(&self.starts).push(opts);
+            return Err(AdapterError::AuthRequired("not logged in".into()));
+        }
+        let limits = self.limits.clone();
         let session_number = {
             let mut starts = lock(&self.starts);
             starts.push(opts);
@@ -137,6 +153,16 @@ impl AgentAdapter for ScriptedAdapter {
                     }
                 };
                 lock(&received).push(input.text.clone());
+                let limit = lock(&limits).get(&account_key).copied();
+                if let Some((reason, resets_at)) = limit {
+                    // As the real adapters do: a warning, the signal, then the turn fails.
+                    let _ = events.send(status(ChatStatus::Running)).await;
+                    let message = "limit reached".to_string();
+                    let _ = events.send(AgentEvent::Error { message, fatal: false }).await;
+                    let _ = events.send(AgentEvent::AccountExhausted { reason, resets_at }).await;
+                    let _ = events.send(status(ChatStatus::Error)).await;
+                    continue;
+                }
                 let ask = script == Script::AskFirst
                     || (script == Script::Hold && input.text.starts_with("ask"));
                 let mut release = None;
@@ -883,4 +909,580 @@ fn switching_agent_starts_fresh_without_resuming() {
     h.send("two");
     h.collect_until(|e| matches!(e, AgentEvent::Status { status: ChatStatus::Error }));
     assert_eq!(lock(&h.store).native_session_id(&h.target.chat_id).unwrap(), None);
+}
+
+// ----- Accounts -----
+
+/// Wall-clock time that only moves when a test says so.
+struct ManualClock {
+    millis: tokio::sync::watch::Sender<i64>,
+}
+
+impl ManualClock {
+    fn new(secs: i64) -> Self {
+        Self { millis: tokio::sync::watch::Sender::new(secs * 1000) }
+    }
+
+    fn set_secs(&self, secs: i64) {
+        self.millis.send_replace(secs * 1000);
+    }
+}
+
+impl Clock for ManualClock {
+    fn now_millis(&self) -> i64 {
+        *self.millis.borrow()
+    }
+
+    fn sleep_until(&self, unix_secs: i64) -> accounts::BoxFuture {
+        let mut rx = self.millis.subscribe();
+        Box::pin(async move {
+            loop {
+                if *rx.borrow_and_update() >= unix_secs * 1000 {
+                    return;
+                }
+                if rx.changed().await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            }
+        })
+    }
+}
+
+#[derive(Default)]
+struct MemorySecrets(Mutex<HashMap<String, String>>);
+
+impl SecretStore for MemorySecrets {
+    fn set(&self, id: &str, secret: &str) -> Result<(), AccountError> {
+        lock(&self.0).insert(id.into(), secret.into());
+        Ok(())
+    }
+    fn get(&self, id: &str) -> Result<Option<String>, AccountError> {
+        Ok(lock(&self.0).get(id).cloned())
+    }
+    fn delete(&self, id: &str) -> Result<(), AccountError> {
+        lock(&self.0).remove(id);
+        Ok(())
+    }
+}
+
+const T0: i64 = 1_800_000_000;
+
+type Limits = Arc<Mutex<HashMap<String, (ExhaustedReason, Option<i64>)>>>;
+
+/// Chats on a `Reply` agent with id "claude" (so profiles and API keys are
+/// supported), a manual clock at [`T0`] and in-memory secrets.
+struct Acc {
+    core: Core,
+    store: SharedStore,
+    clock: Arc<ManualClock>,
+    secrets: Arc<MemorySecrets>,
+    starts: Arc<Mutex<Vec<StartOptions>>>,
+    received: Arc<Mutex<Vec<String>>>,
+    limits: Limits,
+    signed_out: Arc<Mutex<Vec<String>>>,
+    chats: Vec<ChatTarget>,
+    updates: Receiver<CoreUpdate>,
+    log: std::cell::RefCell<Vec<CoreUpdate>>,
+    cursors: std::cell::RefCell<Vec<usize>>,
+}
+
+fn acc_harness(chats: usize) -> Acc {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.id = "claude";
+    let (starts, received, limits, signed_out) = (
+        adapter.starts.clone(),
+        adapter.received.clone(),
+        adapter.limits.clone(),
+        adapter.signed_out.clone(),
+    );
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chats: Vec<_> = (0..chats)
+        .map(|_| ChatTarget {
+            chat_id: store.create_chat(&project.id, "claude").unwrap().id,
+            agent_id: "claude".into(),
+            cwd: project.path.clone().into(),
+            settings: ChatSettings::default(),
+        })
+        .collect();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let clock = Arc::new(ManualClock::new(T0));
+    let secrets = Arc::new(MemorySecrets::default());
+    let options = CoreOptions {
+        clock: clock.clone(),
+        secrets: secrets.clone(),
+        default_cooldown_secs: DEFAULT_COOLDOWN_SECS,
+    };
+    let (core, updates) =
+        Core::with_options(store.clone(), vec![Arc::new(adapter)], options).unwrap();
+    let cursors = std::cell::RefCell::new(vec![0; chats.len()]);
+    Acc {
+        core,
+        store,
+        clock,
+        secrets,
+        starts,
+        received,
+        limits,
+        signed_out,
+        chats,
+        updates,
+        log: Default::default(),
+        cursors,
+    }
+}
+
+fn profile_dir(label: &str) -> String {
+    format!(r"C:\profiles\{label}")
+}
+
+fn profile_env(label: &str) -> Vec<(String, String)> {
+    vec![("CLAUDE_CONFIG_DIR".to_string(), profile_dir(label))]
+}
+
+fn switched(events: &[AgentEvent]) -> Vec<&AgentEvent> {
+    events.iter().filter(|e| matches!(e, AgentEvent::AccountSwitched { .. })).collect()
+}
+
+/// Polls `updates` for the next account update; panics after 5 s.
+fn next_account_update(updates: &Receiver<String>) -> String {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(agent) = updates.try_recv() {
+            return agent;
+        }
+        assert!(std::time::Instant::now() < deadline, "no account update arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+impl Acc {
+    /// Adds a signed-in profile account (the first also adds the default one).
+    fn add_profile(&self, label: &str) -> Account {
+        let new = NewAccount {
+            id: None,
+            agent_id: "claude".into(),
+            label: label.into(),
+            kind: AccountKind::Profile,
+            profile_dir: Some(PathBuf::from(profile_dir(label))),
+            needs_login: false,
+        };
+        lock(&self.store).add_account(new, DEFAULT_ACCOUNT_LABEL).unwrap()
+    }
+
+    fn account(&self, label: &str) -> Account {
+        let all = lock(&self.store).list_accounts(Some("claude")).unwrap();
+        all.into_iter().find(|a| a.label == label).unwrap()
+    }
+
+    fn limit(&self, key: &str, reason: ExhaustedReason, resets_at: Option<i64>) {
+        lock(&self.limits).insert(key.into(), (reason, resets_at));
+    }
+
+    fn send(&self, chat: usize, text: &str) {
+        self.core.send_message(self.chats[chat].clone(), text.into());
+    }
+
+    /// The chat's next event that matches `done`; panics after 5 s.
+    fn wait(&self, chat: usize, done: impl Fn(&AgentEvent) -> bool) -> AgentEvent {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            {
+                let log = self.log.borrow();
+                let mut cursors = self.cursors.borrow_mut();
+                while cursors[chat] < log.len() {
+                    let update = &log[cursors[chat]];
+                    cursors[chat] += 1;
+                    if update.chat_id == self.chats[chat].chat_id && done(&update.event) {
+                        return update.event.clone();
+                    }
+                }
+            }
+            match self.updates.try_recv() {
+                Ok(update) => self.log.borrow_mut().push(update),
+                Err(_) => {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "chat {chat} timed out; saw {:#?}",
+                        self.log.borrow()
+                    );
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }
+
+    fn wait_status(&self, chat: usize, status: ChatStatus) {
+        self.wait(chat, is_status(status));
+    }
+
+    fn events(&self, chat: usize) -> Vec<AgentEvent> {
+        lock(&self.store).list_events(&self.chats[chat].chat_id).unwrap()
+    }
+
+    fn start_env(&self, n: usize) -> Vec<(String, String)> {
+        lock(&self.starts)[n].env.clone()
+    }
+
+    fn chat_account(&self, chat: usize) -> Option<String> {
+        self.core.chat_account(&self.chats[chat].chat_id).map(|s| s.account.label)
+    }
+}
+
+#[test]
+fn a_used_up_account_moves_the_turn_to_the_next_with_a_continuation_first() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    h.send(0, "one");
+    h.wait_status(0, ChatStatus::Idle);
+    assert!(h.start_env(0).is_empty(), "the default account adds no environment");
+    assert_eq!(h.chat_account(0).as_deref(), Some(DEFAULT_ACCOUNT_LABEL));
+
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 600));
+    h.send(0, "two");
+    let notice = h.wait(0, |e| matches!(e, AgentEvent::AccountSwitched { .. }));
+    assert_eq!(
+        notice,
+        AgentEvent::AccountSwitched {
+            from: DEFAULT_ACCOUNT_LABEL.into(),
+            to: "A".into(),
+            reason: ExhaustedReason::UsageLimit,
+            resets_at: Some(T0 + 600),
+        }
+    );
+    h.wait_status(0, ChatStatus::Idle);
+
+    let starts = lock(&h.starts).clone();
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1].env, profile_env("A"));
+    assert_eq!(starts[1].resume_id, None, "another profile cannot resume the old session");
+
+    let received = lock(&h.received).clone();
+    assert_eq!(received.len(), 3);
+    assert_eq!(received[..2], ["one", "two"]);
+    let continued = &received[2];
+    assert!(continued.starts_with("[Continuing a conversation started under another account]"));
+    let one = continued.find("one").unwrap();
+    let reply = continued.find("Hello, one").unwrap();
+    let two = continued.rfind("two").unwrap();
+    assert!(one < reply && reply < two, "history first, then the request");
+    assert!(continued.ends_with("two"));
+
+    assert_eq!(h.account(DEFAULT_ACCOUNT_LABEL).exhausted_until, Some(T0 + 600));
+    assert_eq!(h.chat_account(0).as_deref(), Some("A"));
+    let stored = h.events(0);
+    assert_eq!(switched(&stored).len(), 1);
+    let exhausted = stored.iter().position(|e| matches!(e, AgentEvent::AccountExhausted { .. }));
+    let notice = stored.iter().position(|e| matches!(e, AgentEvent::AccountSwitched { .. }));
+    assert!(exhausted < notice);
+    assert_eq!(lock(&h.store).list_chats().unwrap()[0].status, ChatStatus::Idle);
+}
+
+#[test]
+fn strategies_choose_accounts_for_new_chats() {
+    let d = DEFAULT_ACCOUNT_LABEL;
+    let cases = [
+        (SwitchStrategy::Priority, [d, d, d, d]),
+        (SwitchStrategy::RoundRobin, ["B", d, "A", "B"]),
+        (SwitchStrategy::LeastRecentlyUsed, [d, "B", "A", d]),
+    ];
+    for (strategy, expected) in cases {
+        let h = acc_harness(4);
+        let a = h.add_profile("A");
+        let b = h.add_profile("B");
+        // B was used long ago, A more recently, the default never.
+        lock(&h.store).touch_account(&b.id, 1).unwrap();
+        lock(&h.store).touch_account(&a.id, 2).unwrap();
+        h.core.set_switch_strategy(strategy).unwrap();
+        assert_eq!(h.core.switch_strategy(), strategy);
+        for chat in 0..4 {
+            h.send(chat, "x");
+            h.wait_status(chat, ChatStatus::Idle);
+        }
+        let used: Vec<_> = (0..4).map(|chat| h.chat_account(chat).unwrap()).collect();
+        assert_eq!(used, expected, "{strategy:?}");
+        for (n, label) in expected.iter().enumerate() {
+            let want = if *label == d { Vec::new() } else { profile_env(label) };
+            assert_eq!(h.start_env(n), want, "{strategy:?} start {n}");
+        }
+    }
+}
+
+#[test]
+fn with_every_account_used_up_the_chat_waits_and_resumes_after_the_reset() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 100));
+    h.limit(&profile_dir("A"), ExhaustedReason::RateLimit, Some(T0 + 50));
+    h.send(0, "go");
+
+    assert_eq!(
+        h.wait(0, |e| matches!(e, AgentEvent::NoAccountAvailable { .. })),
+        AgentEvent::NoAccountAvailable { resets_at: Some(T0 + 50) }
+    );
+    h.wait_status(0, ChatStatus::Queued);
+    assert_eq!(lock(&h.store).list_chats().unwrap()[0].status, ChatStatus::Queued);
+    assert_eq!(h.core.running_turns(), 0, "a waiting chat holds no slot");
+    let states: Vec<_> = h.core.accounts("claude").into_iter().map(|s| s.state).collect();
+    assert!(states.iter().all(|s| matches!(s, AccountState::Exhausted { .. })), "{states:?}");
+
+    // The reset passes: no user action needed.
+    lock(&h.limits).clear();
+    h.clock.set_secs(T0 + 50);
+    assert_eq!(
+        h.wait(0, |e| matches!(e, AgentEvent::AccountResumed { .. })),
+        AgentEvent::AccountResumed { account: "A".into() }
+    );
+    h.wait_status(0, ChatStatus::Idle);
+
+    assert_eq!(*lock(&h.received), ["go", "go", "go"], "the same profile resumes: no continuation");
+    let starts = lock(&h.starts).clone();
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[2].env, profile_env("A"));
+    assert_eq!(starts[2].resume_id.as_deref(), Some("native-2"));
+    let accounts = h.core.accounts("claude");
+    assert!(
+        matches!(accounts[0].state, AccountState::Exhausted { until, .. } if until == T0 + 100)
+    );
+    assert_eq!(accounts[1].state, AccountState::Ready);
+}
+
+#[test]
+fn interrupt_cancels_a_wait_and_no_reset_time_means_error() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 100));
+    h.limit(&profile_dir("A"), ExhaustedReason::AuthExpired, None);
+    h.send(0, "go");
+    h.wait_status(0, ChatStatus::Queued);
+    // Waiting for the default account's reset; the user gives up.
+    h.core.interrupt(&h.chats[0].chat_id);
+    h.wait_status(0, ChatStatus::Idle);
+    h.clock.set_secs(T0 + 100);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(lock(&h.received).len(), 2, "an interrupted wait does not resume");
+
+    // Now every account needs a sign-in: no reset time, so an error.
+    h.limit("", ExhaustedReason::AuthExpired, None);
+    h.send(0, "again");
+    assert_eq!(
+        h.wait(0, |e| matches!(e, AgentEvent::NoAccountAvailable { .. })),
+        AgentEvent::NoAccountAvailable { resets_at: None }
+    );
+    h.wait(0, |e| matches!(e, AgentEvent::Error { fatal: true, .. }));
+    h.wait_status(0, ChatStatus::Error);
+}
+
+#[test]
+fn an_expired_sign_in_marks_the_account_and_time_does_not_clear_it() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    lock(&h.signed_out).push(String::new());
+    h.send(0, "hi");
+    h.wait_status(0, ChatStatus::Idle);
+
+    let events = h.events(0);
+    assert!(events.contains(&AgentEvent::AccountExhausted {
+        reason: ExhaustedReason::AuthExpired,
+        resets_at: None
+    }));
+    assert_eq!(
+        switched(&events),
+        [&AgentEvent::AccountSwitched {
+            from: DEFAULT_ACCOUNT_LABEL.into(),
+            to: "A".into(),
+            reason: ExhaustedReason::AuthExpired,
+            resets_at: None,
+        }]
+    );
+    let default = h.account(DEFAULT_ACCOUNT_LABEL);
+    assert!(default.needs_login);
+    h.clock.set_secs(T0 + 365 * 24 * 3600);
+    assert_eq!(h.core.accounts("claude")[0].state, AccountState::NeedsLogin);
+    h.core.mark_account_signed_in(&default.id).unwrap();
+    assert_eq!(h.core.accounts("claude")[0].state, AccountState::Ready);
+}
+
+#[test]
+fn disabled_and_signed_out_accounts_are_skipped() {
+    let h = acc_harness(1);
+    let a = h.add_profile("A");
+    let b = h.add_profile("B");
+    let c = h.add_profile("C");
+    let default = h.account(DEFAULT_ACCOUNT_LABEL);
+    h.core.set_account_enabled(&default.id, false).unwrap();
+    h.core.set_account_enabled(&a.id, false).unwrap();
+    lock(&h.store).set_account_needs_login(&b.id, true).unwrap();
+    assert_eq!(h.core.accounts("claude")[0].state, AccountState::Disabled);
+
+    h.send(0, "hi");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(h.start_env(0), profile_env("C"));
+
+    // A chat on an account that gets disabled moves at its next turn.
+    h.core.set_account_enabled(&a.id, true).unwrap();
+    h.core.set_account_enabled(&c.id, false).unwrap();
+    h.send(0, "next");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(h.start_env(1), profile_env("A"));
+}
+
+#[test]
+fn with_auto_switch_off_the_chat_stays_and_shows_the_error() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    h.core.set_auto_switch(false).unwrap();
+    assert!(!h.core.auto_switch());
+    h.limit("", ExhaustedReason::UsageLimit, None);
+    h.send(0, "hi");
+    h.wait(0, |e| matches!(e, AgentEvent::Error { fatal: false, .. }));
+    h.wait_status(0, ChatStatus::Error);
+
+    h.send(0, "again");
+    h.wait(0, |e| matches!(e, AgentEvent::AccountExhausted { .. }));
+    h.wait_status(0, ChatStatus::Error);
+    assert_eq!(lock(&h.starts).len(), 1, "no new session on another account");
+    assert_eq!(*lock(&h.received), ["hi", "again"]);
+    assert!(switched(&h.events(0)).is_empty());
+    // The default cool-down applies, since no reset time was given.
+    assert_eq!(h.account(DEFAULT_ACCOUNT_LABEL).exhausted_until, Some(T0 + DEFAULT_COOLDOWN_SECS));
+}
+
+#[test]
+fn an_agent_without_accounts_behaves_as_before() {
+    let h = acc_harness(1);
+    h.send(0, "one");
+    h.wait_status(0, ChatStatus::Idle);
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 60));
+    h.send(0, "two");
+    h.wait_status(0, ChatStatus::Error);
+
+    assert!(h.start_env(0).is_empty());
+    assert_eq!(lock(&h.starts).len(), 1);
+    assert!(lock(&h.store).list_accounts(None).unwrap().is_empty());
+    assert_eq!(h.chat_account(0), None);
+    let events = h.events(0);
+    let names = type_names(&events);
+    assert!(names.contains(&"account-exhausted"));
+    for absent in ["account-switched", "no-account-available", "account-resumed"] {
+        assert!(!names.contains(&absent));
+    }
+}
+
+#[test]
+fn an_api_key_reaches_only_the_agent_environment() {
+    const KEY: &str = "sk-ant-TEST-never-stored-0042";
+    let h = acc_harness(2);
+    let account = h.core.add_api_key_account("claude", "Key", &format!("  {KEY} ")).unwrap();
+    assert_eq!(account.kind, AccountKind::ApiKey);
+    assert_eq!(lock(&h.secrets.0).get(&account.id).map(String::as_str), Some(KEY));
+
+    h.limit("", ExhaustedReason::RateLimit, None);
+    h.send(0, "hi");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(h.start_env(1), [("ANTHROPIC_API_KEY".to_string(), KEY.to_string())]);
+    // Default and API-key accounts share the CLI's folder, so the session resumes.
+    assert_eq!(lock(&h.starts)[1].resume_id.as_deref(), Some("native-1"));
+    assert_eq!(*lock(&h.received), ["hi", "hi"]);
+
+    // A missing key fails the account as signed out, without leaking anything.
+    lock(&h.secrets.0).remove(&account.id);
+    h.core.set_account_enabled(&h.account(DEFAULT_ACCOUNT_LABEL).id, false).unwrap();
+    h.send(1, "other");
+    h.wait(1, |e| matches!(e, AgentEvent::NoAccountAvailable { .. }));
+    h.wait_status(1, ChatStatus::Error);
+    assert!(h.account("Key").needs_login);
+    lock(&h.secrets.0).insert(account.id.clone(), KEY.into());
+
+    let store = lock(&h.store);
+    let mut dump = String::new();
+    for chat in &h.chats {
+        dump.push_str(&format!("{:?}", store.list_events(&chat.chat_id).unwrap()));
+    }
+    dump.push_str(&format!("{:?}", store.list_accounts(None).unwrap()));
+    dump.push_str(&format!("{:?}", store.list_chats().unwrap()));
+    for key in ["accounts.auto_switch", "accounts.strategy"] {
+        dump.push_str(&format!("{:?}", store.get_setting(key).unwrap()));
+    }
+    drop(store);
+    while let Ok(update) = h.updates.try_recv() {
+        h.log.borrow_mut().push(update);
+    }
+    dump.push_str(&format!("{:?}", h.log.borrow()));
+    dump.push_str(&format!("{:?}", h.core.accounts("claude")));
+    assert!(dump.contains("Key") && dump.contains("Error"), "the dump covers accounts and errors");
+    assert!(!dump.contains("TEST-never"), "the key leaked into stored data or updates");
+
+    h.core.remove_account(&account.id).unwrap();
+    assert!(lock(&h.secrets.0).get(&account.id).is_none(), "removing deletes the key");
+}
+
+#[test]
+fn the_account_api_manages_profiles_settings_and_announces_changes() {
+    let h = acc_harness(0);
+    let updates = h.core.account_updates();
+    let root = std::env::temp_dir().join(format!("bhippi-accounts-{}", uuid::Uuid::new_v4()));
+
+    let work = h.core.create_profile_account("codex", "Work", &root).unwrap();
+    let dir = root.join("codex").join(&work.id);
+    assert_eq!(work.profile_dir.as_deref(), Some(dir.as_path()));
+    let config = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    assert!(config.contains("cli_auth_credentials_store = \"file\""));
+    let listed = h.core.accounts("codex");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].account.kind, AccountKind::Default);
+    assert_eq!(listed[1].state, AccountState::NeedsLogin);
+    assert_eq!(next_account_update(&updates), "codex");
+
+    let sign_in = h.core.sign_in_command(&work.id).unwrap();
+    assert_eq!(sign_in.program, "codex");
+    assert_eq!(sign_in.args, ["login"]);
+    assert_eq!(sign_in.env, [("CODEX_HOME".to_string(), dir.to_string_lossy().into_owned())]);
+    assert!(matches!(
+        h.core.add_api_key_account("codex", "Key", "sk"),
+        Err(AccountError::Unsupported { .. })
+    ));
+    assert!(matches!(
+        h.core.create_profile_account("antigravity", "x", &root),
+        Err(AccountError::Unsupported { .. })
+    ));
+    assert!(matches!(h.core.add_api_key_account("claude", "k", "  "), Err(AccountError::EmptyKey)));
+    assert_eq!(h.core.account_support("grok").kinds(), [AccountKind::Default, AccountKind::ApiKey]);
+
+    h.core.rename_account(&work.id, "Office").unwrap();
+    h.core.mark_account_signed_in(&work.id).unwrap();
+    let default_id = listed[0].account.id.clone();
+    h.core.reorder_accounts("codex", &[work.id.clone(), default_id]).unwrap();
+    let order: Vec<_> =
+        h.core.accounts("codex").into_iter().map(|s| (s.account.label, s.state)).collect();
+    assert_eq!(
+        order,
+        [
+            ("Office".to_string(), AccountState::Ready),
+            (DEFAULT_ACCOUNT_LABEL.to_string(), AccountState::Ready)
+        ]
+    );
+    assert!(h.core.auto_switch());
+    assert_eq!(h.core.switch_strategy(), SwitchStrategy::Priority);
+
+    // An exhausted account comes back by itself, and the UI hears of it.
+    lock(&h.store)
+        .mark_account_exhausted(&work.id, ExhaustedReason::UsageLimit, Some(T0 + 30))
+        .unwrap();
+    h.core.set_account_enabled(&work.id, true).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    while updates.try_recv().is_ok() {}
+    assert!(matches!(
+        h.core.accounts("codex")[0].state,
+        AccountState::Exhausted { until, .. } if until == T0 + 30
+    ));
+    h.clock.set_secs(T0 + 30);
+    assert_eq!(next_account_update(&updates), "codex");
+    assert_eq!(h.core.accounts("codex")[0].state, AccountState::Ready);
+
+    let removed = h.core.remove_account(&work.id).unwrap();
+    assert_eq!(removed.id, work.id);
+    assert_eq!(h.core.accounts("codex").len(), 1);
+    assert!(matches!(h.core.rename_account(&work.id, "x"), Err(AccountError::UnknownAccount(_))));
+    let _ = std::fs::remove_dir_all(&root);
 }

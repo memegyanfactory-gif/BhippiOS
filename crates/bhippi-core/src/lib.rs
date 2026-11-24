@@ -7,21 +7,45 @@
 //!
 //! A shared scheduler caps how many turns run at once (see
 //! [`Core::set_max_running`]); chats beyond the cap are `Queued`.
+//!
+//! # Accounts
+//!
+//! An agent may have several accounts (see [`accounts`]). An agent with none
+//! runs on its CLI's own sign-in exactly as before. Otherwise every turn runs
+//! on an account: the chat's own while it is usable, else one picked by the
+//! switching strategy, passed to the CLI through `StartOptions::env`. When
+//! the agent reports `AccountExhausted` mid-turn (or a start fails for want of
+//! a sign-in) the account is marked, and with auto-switch on the turn moves to
+//! the next usable account: an `AccountSwitched` notice is recorded, a new
+//! session starts there and gets the interrupted request again. A different
+//! profile cannot resume the old native session, so that session gets the
+//! recent history first, framed as a continuation (in the same message,
+//! ahead of the request). When no account is usable the chat records
+//! `NoAccountAvailable`: with a known reset time it waits as `Queued` and
+//! resumes by itself at that time (recording `AccountResumed`); without one
+//! it ends in `Error`.
 
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
-    AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, Install,
-    ModelInfo, PermissionMode, SessionCommand, SessionHandle, StartOptions, UserInput,
+    Account, AccountKind, AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus,
+    ExhaustedReason, Install, ModelInfo, PermissionMode, SessionCommand, SessionHandle,
+    StartOptions, SwitchStrategy, UserInput,
 };
-use bhippi_store::Store;
+use bhippi_store::{NewAccount, Store};
 
+pub mod accounts;
 mod scheduler;
 mod worktree;
 
+pub use accounts::{
+    AccountError, AccountState, AccountStatus, AccountSupport, Clock, DEFAULT_COOLDOWN_SECS,
+    KeyringSecrets, SecretStore, SignInCommand, SignInSpec, SystemClock, account_env,
+    account_support, continuation_message,
+};
 pub use scheduler::DEFAULT_MAX_RUNNING;
 use scheduler::{Request, Scheduler};
 pub use worktree::{
@@ -82,6 +106,30 @@ enum ChatCommand {
     Close,
 }
 
+/// What the core runs with besides the store and the adapters.
+pub struct CoreOptions {
+    /// Wall-clock time for exhaustion and reset times.
+    pub clock: Arc<dyn Clock>,
+    /// Where API keys of `api_key` accounts live.
+    pub secrets: Arc<dyn SecretStore>,
+    /// How long an account is held back when its CLI gives no reset time (seconds).
+    pub default_cooldown_secs: i64,
+}
+
+impl Default for CoreOptions {
+    fn default() -> Self {
+        Self {
+            clock: Arc::new(SystemClock),
+            secrets: Arc::new(KeyringSecrets),
+            default_cooldown_secs: DEFAULT_COOLDOWN_SECS,
+        }
+    }
+}
+
+/// The label of the account an agent's CLI signs in with by itself, added
+/// when the agent gets its first extra account.
+pub const DEFAULT_ACCOUNT_LABEL: &str = "Default sign-in";
+
 struct Inner {
     store: SharedStore,
     adapters: HashMap<String, Arc<dyn AgentAdapter>>,
@@ -90,6 +138,13 @@ struct Inner {
     updates: Sender<CoreUpdate>,
     chats: Mutex<HashMap<String, Sender<ChatCommand>>>,
     scheduler: Mutex<Scheduler>,
+    clock: Arc<dyn Clock>,
+    secrets: Arc<dyn SecretStore>,
+    cooldown_secs: i64,
+    /// Agent ids whose accounts changed, for the UI.
+    account_updates: (Sender<String>, Receiver<String>),
+    /// Wakes the task that announces accounts coming back after a reset.
+    accounts_changed: tokio::sync::Notify,
 }
 
 pub struct Core {
@@ -98,10 +153,19 @@ pub struct Core {
 }
 
 impl Core {
-    /// Returns the core and the stream of updates for the UI.
+    /// Returns the core and the stream of updates for the UI. Uses the system
+    /// clock and Windows Credential Manager for API keys.
     pub fn new(
         store: SharedStore,
         adapters: Vec<Arc<dyn AgentAdapter>>,
+    ) -> std::io::Result<(Self, Receiver<CoreUpdate>)> {
+        Self::with_options(store, adapters, CoreOptions::default())
+    }
+
+    pub fn with_options(
+        store: SharedStore,
+        adapters: Vec<Arc<dyn AgentAdapter>>,
+        options: CoreOptions,
     ) -> std::io::Result<(Self, Receiver<CoreUpdate>)> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -124,7 +188,13 @@ impl Core {
             updates,
             chats: Mutex::new(HashMap::new()),
             scheduler: Mutex::new(Scheduler::new(DEFAULT_MAX_RUNNING)),
+            clock: options.clock,
+            secrets: options.secrets,
+            cooldown_secs: options.default_cooldown_secs.max(1),
+            account_updates: async_channel::bounded(256),
+            accounts_changed: tokio::sync::Notify::new(),
         });
+        runtime.spawn(announce_resets(inner.clone()));
         Ok((Self { runtime, inner }, updates_rx))
     }
 
@@ -226,6 +296,226 @@ impl Core {
         }
     }
 
+    // ----- Accounts -----
+
+    /// What kinds of account the agent's CLI supports, its variables and sign-in command.
+    pub fn account_support(&self, agent_id: &str) -> AccountSupport {
+        account_support(agent_id)
+    }
+
+    /// The agent's accounts in the user's order, with their live state. Empty
+    /// when the agent uses only its CLI's own sign-in.
+    pub fn accounts(&self, agent_id: &str) -> Vec<AccountStatus> {
+        let now = self.inner.clock.now_secs();
+        let accounts =
+            lock(&self.inner.store).list_accounts(Some(agent_id)).unwrap_or_else(|err| {
+                eprintln!("could not read accounts: {err}");
+                Vec::new()
+            });
+        accounts
+            .into_iter()
+            .map(|account| AccountStatus { state: AccountState::of(&account, now), account })
+            .collect()
+    }
+
+    /// The account the chat last ran on (the one its header shows).
+    pub fn chat_account(&self, chat_id: &str) -> Option<AccountStatus> {
+        let now = self.inner.clock.now_secs();
+        let store = lock(&self.inner.store);
+        let id = store.chat_account_id(chat_id).ok().flatten()?;
+        let account = store.account(&id).ok().flatten()?;
+        Some(AccountStatus { state: AccountState::of(&account, now), account })
+    }
+
+    /// Adds a profile account: makes `<profiles_root>/<agent>/<account id>`
+    /// and records it as needing a sign-in. Run [`Core::sign_in_command`] in
+    /// a terminal, then call [`Core::mark_account_signed_in`].
+    pub fn create_profile_account(
+        &self,
+        agent_id: &str,
+        label: &str,
+        profiles_root: &Path,
+    ) -> Result<Account, AccountError> {
+        self.require_support(agent_id, AccountKind::Profile)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let dir = accounts::create_profile_dir(profiles_root, agent_id, &id)?;
+        let new = NewAccount {
+            id: Some(id),
+            agent_id: agent_id.to_string(),
+            label: label.to_string(),
+            kind: AccountKind::Profile,
+            profile_dir: Some(dir.clone()),
+            needs_login: true,
+        };
+        let added = lock(&self.inner.store).add_account(new, DEFAULT_ACCOUNT_LABEL);
+        match added {
+            Ok(account) => {
+                self.inner.accounts_changed(agent_id);
+                Ok(account)
+            }
+            Err(err) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(err.into())
+            }
+        }
+    }
+
+    /// Adds an API-key account. The key goes to the OS credential store only.
+    pub fn add_api_key_account(
+        &self,
+        agent_id: &str,
+        label: &str,
+        api_key: &str,
+    ) -> Result<Account, AccountError> {
+        self.require_support(agent_id, AccountKind::ApiKey)?;
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(AccountError::EmptyKey);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        self.inner.secrets.set(&id, api_key)?;
+        let new = NewAccount {
+            id: Some(id.clone()),
+            agent_id: agent_id.to_string(),
+            label: label.to_string(),
+            kind: AccountKind::ApiKey,
+            profile_dir: None,
+            needs_login: false,
+        };
+        let added = lock(&self.inner.store).add_account(new, DEFAULT_ACCOUNT_LABEL);
+        match added {
+            Ok(account) => {
+                self.inner.accounts_changed(agent_id);
+                Ok(account)
+            }
+            Err(err) => {
+                let _ = self.inner.secrets.delete(&id);
+                Err(err.into())
+            }
+        }
+    }
+
+    /// Replaces an API-key account's key, and makes it usable again.
+    pub fn set_api_key(&self, account_id: &str, api_key: &str) -> Result<(), AccountError> {
+        let account = self.account(account_id)?;
+        if account.kind != AccountKind::ApiKey {
+            return Err(AccountError::Unsupported {
+                agent_id: account.agent_id,
+                kind: AccountKind::ApiKey,
+            });
+        }
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return Err(AccountError::EmptyKey);
+        }
+        self.inner.secrets.set(account_id, api_key)?;
+        lock(&self.inner.store).clear_account_exhausted(account_id)?;
+        self.inner.accounts_changed(&account.agent_id);
+        Ok(())
+    }
+
+    pub fn rename_account(&self, account_id: &str, label: &str) -> Result<(), AccountError> {
+        let account = self.account(account_id)?;
+        lock(&self.inner.store).rename_account(account_id, label)?;
+        self.inner.accounts_changed(&account.agent_id);
+        Ok(())
+    }
+
+    /// Removes the account and its stored API key. A profile's folder is left
+    /// on disk (it holds the CLI's own sign-in and sessions); the returned
+    /// account says where it is.
+    pub fn remove_account(&self, account_id: &str) -> Result<Account, AccountError> {
+        let account = self.account(account_id)?;
+        if account.kind == AccountKind::ApiKey {
+            self.inner.secrets.delete(account_id)?;
+        }
+        let removed = lock(&self.inner.store).remove_account(account_id)?;
+        self.inner.accounts_changed(&account.agent_id);
+        Ok(removed)
+    }
+
+    /// Puts the agent's accounts in this order (first is tried first).
+    pub fn reorder_accounts(
+        &self,
+        agent_id: &str,
+        ordered_ids: &[String],
+    ) -> Result<(), AccountError> {
+        lock(&self.inner.store).reorder_accounts(agent_id, ordered_ids)?;
+        self.inner.accounts_changed(agent_id);
+        Ok(())
+    }
+
+    /// A disabled account is never picked; a chat on it moves at its next turn.
+    pub fn set_account_enabled(&self, account_id: &str, enabled: bool) -> Result<(), AccountError> {
+        let account = self.account(account_id)?;
+        lock(&self.inner.store).set_account_enabled(account_id, enabled)?;
+        self.inner.accounts_changed(&account.agent_id);
+        Ok(())
+    }
+
+    /// The user signed the account in (e.g. the sign-in terminal closed):
+    /// clears "needs sign-in". A start that fails for want of a sign-in sets it again.
+    pub fn mark_account_signed_in(&self, account_id: &str) -> Result<(), AccountError> {
+        let account = self.account(account_id)?;
+        lock(&self.inner.store).set_account_needs_login(account_id, false)?;
+        self.inner.accounts_changed(&account.agent_id);
+        Ok(())
+    }
+
+    /// Makes the account usable now: clears its exhaustion and "needs sign-in".
+    pub fn reset_account(&self, account_id: &str) -> Result<(), AccountError> {
+        let account = self.account(account_id)?;
+        lock(&self.inner.store).clear_account_exhausted(account_id)?;
+        self.inner.accounts_changed(&account.agent_id);
+        Ok(())
+    }
+
+    /// The command that signs the account in, to run in a terminal tab with
+    /// its `env` added (the profile's config-directory variable).
+    pub fn sign_in_command(&self, account_id: &str) -> Result<SignInCommand, AccountError> {
+        accounts::sign_in_command(&self.account(account_id)?)
+    }
+
+    /// Whether chats move to another account by themselves. Default on.
+    pub fn auto_switch(&self) -> bool {
+        lock(&self.inner.store).auto_switch().unwrap_or(true)
+    }
+
+    pub fn set_auto_switch(&self, on: bool) -> Result<(), AccountError> {
+        lock(&self.inner.store).set_auto_switch(on)?;
+        Ok(())
+    }
+
+    pub fn switch_strategy(&self) -> SwitchStrategy {
+        lock(&self.inner.store).switch_strategy().unwrap_or_default()
+    }
+
+    pub fn set_switch_strategy(&self, strategy: SwitchStrategy) -> Result<(), AccountError> {
+        lock(&self.inner.store).set_switch_strategy(strategy)?;
+        Ok(())
+    }
+
+    /// Agent ids whose accounts changed: added, edited, exhausted, signed out,
+    /// or back after their reset time. Re-read [`Core::accounts`] on each.
+    /// One receiver is shared, so only one consumer should read it.
+    pub fn account_updates(&self) -> Receiver<String> {
+        self.inner.account_updates.1.clone()
+    }
+
+    fn account(&self, account_id: &str) -> Result<Account, AccountError> {
+        lock(&self.inner.store)
+            .account(account_id)?
+            .ok_or_else(|| AccountError::UnknownAccount(account_id.to_string()))
+    }
+
+    fn require_support(&self, agent_id: &str, kind: AccountKind) -> Result<(), AccountError> {
+        if account_support(agent_id).supports(kind) {
+            Ok(())
+        } else {
+            Err(AccountError::Unsupported { agent_id: agent_id.to_string(), kind })
+        }
+    }
+
     fn command(&self, target: ChatTarget, command: ChatCommand) {
         let mut chats = lock(&self.inner.chats);
         let sender = chats.entry(target.chat_id.clone()).or_insert_with(|| {
@@ -271,8 +561,9 @@ impl Inner {
         })
     }
 
-    /// Persists the event, applies its side effects, and forwards it to the UI.
-    fn record(&self, chat_id: &str, event: AgentEvent) {
+    /// Persists the event, applies its side effects, and forwards it to the
+    /// UI. Returns the stored sequence number.
+    fn record(&self, chat_id: &str, event: AgentEvent) -> Option<i64> {
         let mut seq = None;
         {
             let mut store = lock(&self.store);
@@ -295,6 +586,7 @@ impl Inner {
             }
         }
         let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq });
+        seq
     }
 
     fn status(&self, chat_id: &str, status: ChatStatus) {
@@ -306,30 +598,179 @@ impl Inner {
         self.status(chat_id, ChatStatus::Error);
     }
 
-    async fn start_session(&self, target: &ChatTarget) -> Result<SessionHandle, String> {
-        let adapter = self
-            .adapters
-            .get(&target.agent_id)
-            .ok_or_else(|| format!("No agent named \"{}\" is set up.", target.agent_id))?;
+    /// Starts a session with `env` added to the CLI's environment. A missing
+    /// sign-in is reported as `auth`, for account switching.
+    async fn start_session(
+        &self,
+        target: &ChatTarget,
+        env: Vec<(String, String)>,
+    ) -> Result<SessionHandle, StartError> {
+        let adapter = self.adapters.get(&target.agent_id).ok_or_else(|| StartError {
+            message: format!("No agent named \"{}\" is set up.", target.agent_id),
+            auth: false,
+        })?;
         let resume_id = lock(&self.store).native_session_id(&target.chat_id).unwrap_or(None);
         let mut opts = StartOptions::new(target.cwd.clone());
         opts.resume_id = resume_id;
         opts.model = target.settings.model.clone();
         opts.reasoning_effort = target.settings.effort.clone();
         opts.mode = target.settings.mode;
-        adapter.start(opts).await.map_err(|err| {
-            if matches!(err, AdapterError::AuthRequired(_)) {
-                // The same signal a mid-session sign-out gives, so account switching sees both.
-                self.record(
-                    &target.chat_id,
-                    AgentEvent::AccountExhausted {
-                        reason: ExhaustedReason::AuthExpired,
-                        resets_at: None,
-                    },
-                );
-            }
-            err.to_string()
+        opts.env = env;
+        adapter.start(opts).await.map_err(|err| StartError {
+            auth: matches!(err, AdapterError::AuthRequired(_)),
+            message: err.to_string(),
         })
+    }
+
+    /// Tells the UI the agent's accounts changed and re-arms the reset watcher.
+    fn accounts_changed(&self, agent_id: &str) {
+        let _ = self.account_updates.0.try_send(agent_id.to_string());
+        self.accounts_changed.notify_one();
+    }
+
+    fn auto_switch(&self) -> bool {
+        lock(&self.store).auto_switch().unwrap_or(true)
+    }
+
+    /// Which account the chat's next turn runs on. `exclude`: accounts that
+    /// already failed this turn.
+    fn route(&self, chat_id: &str, agent_id: &str, exclude: &[String]) -> Route {
+        let store = lock(&self.store);
+        let all = match store.list_accounts(Some(agent_id)) {
+            Ok(all) => all,
+            Err(err) => {
+                eprintln!("could not read accounts, using the default sign-in: {err}");
+                return Route::Unmanaged;
+            }
+        };
+        if all.is_empty() {
+            return Route::Unmanaged;
+        }
+        let now = self.clock.now_secs();
+        let auto = store.auto_switch().unwrap_or(true);
+        let strategy = store.switch_strategy().unwrap_or_default();
+        let current = store.chat_account_id(chat_id).ok().flatten();
+        let current = current.and_then(|id| all.iter().find(|a| a.id == id));
+        let usable: Vec<&Account> =
+            all.iter().filter(|a| a.is_usable(now) && !exclude.contains(&a.id)).collect();
+
+        if let Some(current) = current {
+            if usable.iter().any(|a| a.id == current.id) {
+                return Route::Use(current.clone());
+            }
+            // Without auto-switch a chat stays on its account; its CLI reports why it fails.
+            if !auto && current.enabled {
+                return Route::Use(current.clone());
+            }
+        }
+        if let Some(account) = accounts::pick(strategy, &usable, &all) {
+            return Route::Use(account.clone());
+        }
+        if !auto && let Some(account) = all.iter().find(|a| a.enabled) {
+            return Route::Use(account.clone());
+        }
+        let earliest = all
+            .iter()
+            .filter(|a| a.enabled && !a.needs_login)
+            .filter_map(|a| a.exhausted_until)
+            .filter(|until| *until > now)
+            .min();
+        Route::NoneAvailable(earliest)
+    }
+
+    /// Marks the account used up and returns until when (Unix seconds; `None`
+    /// for an expired sign-in, which waits for the user instead).
+    fn mark_exhausted(
+        &self,
+        account: &Account,
+        reason: ExhaustedReason,
+        resets_at: Option<i64>,
+    ) -> Option<i64> {
+        let now = self.clock.now_secs();
+        let until = (reason != ExhaustedReason::AuthExpired)
+            .then(|| resets_at.filter(|t| *t > now).unwrap_or(now + self.cooldown_secs));
+        if let Err(err) = lock(&self.store).mark_account_exhausted(&account.id, reason, until) {
+            eprintln!("could not mark account {} as used up: {err}", account.label);
+        }
+        self.accounts_changed(&account.agent_id);
+        until
+    }
+
+    /// Whether a session on `account` can resume the chat's native session:
+    /// only when it keeps its sessions in the same folder as the account the
+    /// chat last ran on.
+    fn can_resume_on(&self, chat_id: &str, account: Option<&Account>) -> bool {
+        let store = lock(&self.store);
+        let previous_home = match store.chat_account_id(chat_id).ok().flatten() {
+            None => Some(None),
+            Some(id) => store
+                .account(&id)
+                .ok()
+                .flatten()
+                .map(|a| accounts::session_home(Some(&a)).map(Path::to_path_buf)),
+        };
+        previous_home == Some(accounts::session_home(account).map(Path::to_path_buf))
+    }
+
+    /// A session started on `account`: the chat now runs on it.
+    fn ran_on(&self, chat_id: &str, account: &Account) {
+        let store = lock(&self.store);
+        let mut changed = false;
+        if let Err(err) = store.set_chat_account(chat_id, Some(&account.id)) {
+            eprintln!("could not record the chat's account: {err}");
+        }
+        if account.needs_login && store.set_account_needs_login(&account.id, false).is_ok() {
+            changed = true;
+        }
+        drop(store);
+        if changed {
+            self.accounts_changed(&account.agent_id);
+        }
+    }
+}
+
+struct StartError {
+    message: String,
+    /// The CLI is not signed in (or the account's key is missing).
+    auth: bool,
+}
+
+/// Which account a turn runs on.
+enum Route {
+    /// The agent has no accounts: its CLI's own sign-in, as always.
+    Unmanaged,
+    Use(Account),
+    /// Nothing usable; the earliest time one becomes usable again, if known.
+    NoneAvailable(Option<i64>),
+}
+
+/// Announces accounts coming back after their reset time, so the UI can show
+/// them as ready without polling.
+async fn announce_resets(inner: Arc<Inner>) {
+    loop {
+        let now = inner.clock.now_secs();
+        let all = lock(&inner.store).list_accounts(None).unwrap_or_default();
+        let next = all.iter().filter_map(|a| a.exhausted_until).filter(|until| *until > now).min();
+        let sleep: accounts::BoxFuture = match next {
+            Some(at) => inner.clock.sleep_until(at),
+            None => Box::pin(std::future::pending()),
+        };
+        tokio::select! {
+            () = sleep => {
+                let then = now;
+                let now = inner.clock.now_secs();
+                let mut agents: Vec<&str> = all
+                    .iter()
+                    .filter(|a| a.exhausted_until.is_some_and(|u| u > then && u <= now))
+                    .map(|a| a.agent_id.as_str())
+                    .collect();
+                agents.dedup();
+                for agent in agents {
+                    let _ = inner.account_updates.0.try_send(agent.to_string());
+                }
+            }
+            () = inner.accounts_changed.notified() => {}
+        }
     }
 }
 
@@ -340,6 +781,30 @@ async fn next_event(session: &Option<SessionHandle>) -> Option<AgentEvent> {
     }
 }
 
+/// A message already recorded but not yet handed to the agent.
+struct Pending {
+    text: String,
+    target: ChatTarget,
+    /// The stored sequence number of its `UserMessage`, which bounds the
+    /// history a continuation carries.
+    seq: Option<i64>,
+}
+
+/// The message of the turn in flight (or waiting for an account).
+struct Turn {
+    text: String,
+    seq: Option<i64>,
+    /// Accounts that failed this turn, never tried again for it.
+    tried: Vec<String>,
+}
+
+/// Why a turn moved off an account.
+struct Switch {
+    from: Account,
+    reason: ExhaustedReason,
+    resets_at: Option<i64>,
+}
+
 /// One chat's state, owned by its actor task.
 struct ChatActor {
     inner: Arc<Inner>,
@@ -347,15 +812,22 @@ struct ChatActor {
     session: Option<SessionHandle>,
     /// What the live session was started with or last switched to.
     session_target: Option<ChatTarget>,
-    /// Messages already recorded but not yet handed to the agent, oldest first,
-    /// each with the target it was sent with.
-    pending: VecDeque<(String, ChatTarget)>,
+    /// The account the live session runs on; `None` for an agent without accounts.
+    account: Option<Account>,
+    /// Messages already recorded but not yet handed to the agent, oldest first.
+    pending: VecDeque<Pending>,
+    /// The turn being run, from handing it over (or choosing its account) until it ends.
+    turn: Option<Turn>,
     /// A turn is in flight (and holds a slot), from handing over a message until it ends.
     in_turn: bool,
     /// The ticket of the slot this chat is queued for.
     ticket: Option<u64>,
     /// The scheduler's way to hand this chat a slot.
     grants: Sender<u64>,
+    /// Every account is used up; the chat resumes by itself at this time (Unix seconds).
+    waiting_until: Option<i64>,
+    /// The next turn ends a wait for an account, which it announces.
+    resuming: bool,
 }
 
 impl ChatActor {
@@ -368,20 +840,24 @@ impl ChatActor {
     }
 
     async fn on_send(&mut self, text: String, target: ChatTarget) {
-        self.inner.record(
+        let seq = self.inner.record(
             self.chat_id(),
             AgentEvent::UserMessage {
                 message_id: uuid::Uuid::new_v4().to_string(),
                 text: text.clone(),
             },
         );
-        self.pending.push_back((text, target));
+        self.pending.push_back(Pending { text, target, seq });
         self.pump().await;
     }
 
     /// Starts the next pending message if nothing else is in the way.
     async fn pump(&mut self) {
-        while !self.in_turn && self.ticket.is_none() && !self.pending.is_empty() {
+        while !self.in_turn
+            && self.ticket.is_none()
+            && self.waiting_until.is_none()
+            && !self.pending.is_empty()
+        {
             let request = lock(&self.inner.scheduler).request(&self.target.chat_id, &self.grants);
             match request {
                 Request::Granted => self.start_turn().await,
@@ -409,33 +885,175 @@ impl ChatActor {
 
     /// Hands the oldest pending message to the agent. The caller holds a slot.
     async fn start_turn(&mut self) {
-        let Some((text, target)) = self.pending.pop_front() else {
+        let Some(next) = self.pending.pop_front() else {
             self.release();
             return;
         };
-        self.switch_to(&target).await;
-        if self.session.is_none() {
-            self.inner.status(self.chat_id(), ChatStatus::Running);
-            match self.inner.start_session(&self.target).await {
-                Ok(handle) => {
-                    self.session = Some(handle);
-                    self.session_target = Some(self.target.clone());
+        self.switch_to(&next.target).await;
+        self.turn = Some(Turn { text: next.text, seq: next.seq, tried: Vec::new() });
+        self.run_turn(None).await;
+    }
+
+    /// Runs `self.turn` on the right account: picks it, (re)starts the
+    /// session there when needed, and hands the message over. `switched`:
+    /// the account the turn just ran out on, announced once the next is known.
+    async fn run_turn(&mut self, mut switched: Option<Switch>) {
+        loop {
+            let Some(turn) = &self.turn else {
+                self.release();
+                return;
+            };
+            let account = match self.inner.route(self.chat_id(), &self.target.agent_id, &turn.tried)
+            {
+                Route::Unmanaged => None,
+                Route::Use(account) => Some(account),
+                Route::NoneAvailable(resets_at) => return self.wait_for_account(resets_at),
+            };
+            let label = account.as_ref().map_or(DEFAULT_ACCOUNT_LABEL, |a| a.label.as_str());
+            if let Some(switch) = switched.take() {
+                let event = AgentEvent::AccountSwitched {
+                    from: switch.from.label,
+                    to: label.to_string(),
+                    reason: switch.reason,
+                    resets_at: switch.resets_at,
+                };
+                self.inner.record(self.chat_id(), event);
+            }
+            if std::mem::take(&mut self.resuming) {
+                let event = AgentEvent::AccountResumed { account: label.to_string() };
+                self.inner.record(self.chat_id(), event);
+            }
+
+            // A live session on another account cannot serve this turn.
+            let account_id = account.as_ref().map(|a| a.id.as_str());
+            if self.session.is_some() && self.account.as_ref().map(|a| a.id.as_str()) != account_id
+            {
+                self.end_session().await;
+            }
+
+            let mut continuation = false;
+            if self.session.is_none() {
+                self.inner.status(self.chat_id(), ChatStatus::Running);
+                if !self.inner.can_resume_on(self.chat_id(), account.as_ref()) {
+                    // The native session lives under another account's profile.
+                    let store = lock(&self.inner.store);
+                    continuation = store.native_session_id(self.chat_id()).ok().flatten().is_some();
+                    let _ = store.set_native_session_id(self.chat_id(), None);
                 }
-                Err(message) => return self.turn_failed(message),
+                let env = match &account {
+                    None => Ok(Vec::new()),
+                    Some(account) => accounts::account_env_with(account, &*self.inner.secrets)
+                        .map_err(|err| StartError {
+                            auth: matches!(err, AccountError::MissingKey(_)),
+                            message: err.to_string(),
+                        }),
+                };
+                let started = match env {
+                    Ok(env) => self.inner.start_session(&self.target, env).await,
+                    Err(err) => Err(err),
+                };
+                match started {
+                    Ok(handle) => {
+                        self.session = Some(handle);
+                        self.session_target = Some(self.target.clone());
+                        if let Some(account) = &account {
+                            self.inner.ran_on(self.chat_id(), account);
+                        }
+                        self.account = account.clone();
+                    }
+                    Err(StartError { message, auth }) => {
+                        if auth {
+                            // The same signal a mid-session sign-out gives.
+                            let reason = ExhaustedReason::AuthExpired;
+                            self.inner.record(
+                                self.chat_id(),
+                                AgentEvent::AccountExhausted { reason, resets_at: None },
+                            );
+                            if let Some(account) = account {
+                                self.inner.mark_exhausted(&account, reason, None);
+                                if self.inner.auto_switch() {
+                                    if let Some(turn) = &mut self.turn {
+                                        turn.tried.push(account.id.clone());
+                                    }
+                                    switched =
+                                        Some(Switch { from: account, reason, resets_at: None });
+                                    continue;
+                                }
+                            }
+                        }
+                        return self.turn_failed(message);
+                    }
+                }
             }
+
+            if let Some(account) = &account
+                && let Err(err) = lock(&self.inner.store)
+                    .touch_account(&account.id, self.inner.clock.now_millis())
+            {
+                eprintln!("could not record the account's use: {err}");
+            }
+            let Some(turn) = &self.turn else { return };
+            let text = if continuation {
+                let history = match turn.seq {
+                    Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
+                    None => lock(&self.inner.store).list_events(self.chat_id()),
+                };
+                continuation_message(&history.unwrap_or_default(), &turn.text)
+            } else {
+                turn.text.clone()
+            };
+            let sent = match &self.session {
+                Some(handle) => {
+                    handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.is_ok()
+                }
+                None => false,
+            };
+            if sent {
+                self.in_turn = true;
+            } else {
+                self.session = None;
+                self.turn_failed("The agent stopped before it could take the message.".into());
+            }
+            return;
         }
-        let sent = match &self.session {
-            Some(handle) => {
-                handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.is_ok()
-            }
-            None => false,
+    }
+
+    /// No account can run the turn. With a reset time the chat waits for it
+    /// (as `Queued`, without a slot) and keeps the turn; otherwise it fails.
+    fn wait_for_account(&mut self, resets_at: Option<i64>) {
+        self.inner.record(self.chat_id(), AgentEvent::NoAccountAvailable { resets_at });
+        let Some(at) = resets_at else {
+            let name = self
+                .inner
+                .adapters
+                .get(&self.target.agent_id)
+                .map_or(self.target.agent_id.as_str(), |a| a.display_name());
+            return self.turn_failed(format!(
+                "No {name} account can run this: sign in again, enable an account or add one."
+            ));
         };
-        if sent {
-            self.in_turn = true;
-        } else {
-            self.session = None;
-            self.turn_failed("The agent stopped before it could take the message.".into());
+        if let Some(turn) = self.turn.take() {
+            let target = self.target.clone();
+            self.pending.push_front(Pending { text: turn.text, target, seq: turn.seq });
         }
+        self.in_turn = false;
+        self.waiting_until = Some(at);
+        self.release();
+        self.inner.status(self.chat_id(), ChatStatus::Queued);
+    }
+
+    /// The earliest reset time has come: try the waiting turn again.
+    async fn on_wait_over(&mut self) {
+        self.waiting_until = None;
+        self.resuming = !self.pending.is_empty();
+        self.pump().await;
+    }
+
+    async fn end_session(&mut self) {
+        if let Some(handle) = self.session.take() {
+            let _ = handle.commands.send(SessionCommand::Dispose).await;
+        }
+        self.session_target = None;
     }
 
     /// Brings the live session in line with the target a message was sent
@@ -446,7 +1064,9 @@ impl ChatActor {
         let agent_changed = target.agent_id != self.target.agent_id;
         self.target = target.clone();
         if agent_changed {
-            let _ = lock(&self.inner.store).set_native_session_id(&target.chat_id, None);
+            let store = lock(&self.inner.store);
+            let _ = store.set_native_session_id(&target.chat_id, None);
+            let _ = store.set_chat_account(&target.chat_id, None);
         }
         let (Some(handle), Some(current)) = (&self.session, &self.session_target) else {
             return;
@@ -475,6 +1095,7 @@ impl ChatActor {
     /// fail each of them in turn. They stay visible in the chat's history.
     fn turn_failed(&mut self, message: String) {
         self.in_turn = false;
+        self.turn = None;
         self.pending.clear();
         self.release();
         self.inner.fail(self.chat_id(), message);
@@ -482,7 +1103,10 @@ impl ChatActor {
 
     async fn on_interrupt(&mut self) {
         self.pending.clear();
-        if self.ticket.take().is_some() {
+        if self.waiting_until.take().is_some() {
+            self.resuming = false;
+            self.inner.status(self.chat_id(), ChatStatus::Idle);
+        } else if self.ticket.take().is_some() {
             lock(&self.inner.scheduler).forget(&self.target.chat_id);
             self.inner.status(self.chat_id(), ChatStatus::Idle);
         } else if self.in_turn
@@ -490,6 +1114,23 @@ impl ChatActor {
         {
             let _ = handle.commands.send(SessionCommand::Interrupt).await;
         }
+    }
+
+    /// The account the turn runs on ran out mid-turn: mark it, and with
+    /// auto-switch move the turn to the next account.
+    async fn on_exhausted(&mut self, reason: ExhaustedReason, resets_at: Option<i64>) {
+        let Some(account) = self.account.clone() else { return };
+        let until = self.inner.mark_exhausted(&account, reason, resets_at);
+        if !self.in_turn || self.turn.is_none() || !self.inner.auto_switch() {
+            // The agent ends the turn with an error by itself.
+            return;
+        }
+        self.end_session().await;
+        self.in_turn = false;
+        if let Some(turn) = &mut self.turn {
+            turn.tried.push(account.id.clone());
+        }
+        self.run_turn(Some(Switch { from: account, reason, resets_at: until })).await;
     }
 
     async fn on_event(&mut self, event: Option<AgentEvent>) {
@@ -502,6 +1143,7 @@ impl ChatActor {
                     ) =>
             {
                 self.in_turn = false;
+                self.turn = None;
                 if status == ChatStatus::Error {
                     self.pending.clear();
                 }
@@ -510,7 +1152,14 @@ impl ChatActor {
                 self.inner.status(self.chat_id(), status);
                 self.pump().await;
             }
-            Some(event) => self.inner.record(self.chat_id(), event),
+            Some(AgentEvent::AccountExhausted { reason, resets_at }) => {
+                self.inner
+                    .record(self.chat_id(), AgentEvent::AccountExhausted { reason, resets_at });
+                self.on_exhausted(reason, resets_at).await;
+            }
+            Some(event) => {
+                self.inner.record(self.chat_id(), event);
+            }
             None => {
                 // The adapter closed the stream: the CLI process is gone.
                 self.session = None;
@@ -539,13 +1188,21 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         target,
         session: None,
         session_target: None,
+        account: None,
         pending: VecDeque::new(),
+        turn: None,
         in_turn: false,
         ticket: None,
         grants,
+        waiting_until: None,
+        resuming: false,
     };
 
     loop {
+        let wait: accounts::BoxFuture = match actor.waiting_until {
+            Some(at) => actor.inner.clock.sleep_until(at),
+            None => Box::pin(std::future::pending()),
+        };
         tokio::select! {
             command = commands.recv() => match command {
                 Err(_) | Ok(ChatCommand::Close) => break,
@@ -560,6 +1217,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
             // The actor holds a sender, so this channel never closes while it runs.
             Ok(ticket) = grants_rx.recv() => actor.on_grant(ticket).await,
             event = next_event(&actor.session) => actor.on_event(event).await,
+            () = wait => actor.on_wait_over().await,
         }
     }
 

@@ -1,0 +1,4 @@
+# Keep builds light: this PC's power supply cannot take all 32 threads at full
+# load together with the GPU (it shut down once under that combination).
+[build]
+jobs = 6

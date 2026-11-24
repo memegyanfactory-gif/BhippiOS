@@ -19,6 +19,7 @@ use bhippi_protocol::{AgentEvent, ChatStatus, WorkspaceMode};
 use gpui::{App, AsyncApp, Context, Window, WindowHandle};
 
 use crate::shell::Shell;
+use crate::shell::settings::Section;
 use crate::workspace::{DEMO_AGENT, MAX_PANES, OpenMode, Workspace};
 
 /// The smoke run's result, read by `main` after the app quits. 2 means it never finished.
@@ -69,6 +70,16 @@ pub fn run(
             let _ = window.update(cx, |shell, _, cx| match show.as_str() {
                 "desktop" => shell.close_window(cx),
                 "picker" => shell.open_wallpaper_picker(cx),
+                "settings-general" => shell.open_settings(Section::General, cx),
+                "settings-agents" => shell.open_settings(Section::Agents, cx),
+                "settings-desktop" => shell.open_settings(Section::Desktop, cx),
+                "settings-accounts" => {
+                    // One extra sign-in for Claude, inside the throwaway data folder.
+                    let root = data_dir.join("profiles");
+                    let core = shell.workspace().read(cx).core();
+                    let _ = core.create_profile_account("claude", "Work", &root);
+                    shell.open_settings(Section::Accounts, cx)
+                }
                 _ => shell.open_window(cx),
             });
         }

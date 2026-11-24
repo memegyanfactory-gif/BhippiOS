@@ -23,6 +23,8 @@ pub enum TranscriptItem {
     Plan(Vec<PlanItem>),
     Error(ErrorNotice),
     AccountNotice(AccountNotice),
+    /// The core moved the chat to another account, or is waiting for one.
+    AccountChange(AccountChange),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +88,24 @@ pub struct Approval {
 pub struct ErrorNotice {
     pub message: String,
     pub fatal: bool,
+}
+
+/// What happened to the chat's account, written by the core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountChange {
+    Switched {
+        from: String,
+        to: String,
+        reason: ExhaustedReason,
+        resets_at: Option<i64>,
+    },
+    /// Every account is used up; with a reset time the chat resumes by itself then.
+    NoneAvailable {
+        resets_at: Option<i64>,
+    },
+    Resumed {
+        account: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -303,6 +323,25 @@ impl Transcript {
                     resets_at: *resets_at,
                 }),
             )),
+            AgentEvent::AccountSwitched { from, to, reason, resets_at } => Some(self.push(
+                None,
+                TranscriptItem::AccountChange(AccountChange::Switched {
+                    from: from.clone(),
+                    to: to.clone(),
+                    reason: *reason,
+                    resets_at: *resets_at,
+                }),
+            )),
+            AgentEvent::NoAccountAvailable { resets_at } => Some(self.push(
+                None,
+                TranscriptItem::AccountChange(AccountChange::NoneAvailable {
+                    resets_at: *resets_at,
+                }),
+            )),
+            AgentEvent::AccountResumed { account } => Some(self.push(
+                None,
+                TranscriptItem::AccountChange(AccountChange::Resumed { account: account.clone() }),
+            )),
             AgentEvent::Error { message, fatal } => Some(self.push(
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
@@ -519,7 +558,9 @@ impl Transcript {
                     self.plan_ix = Some(ix);
                     continue;
                 }
-                TranscriptItem::Error(_) | TranscriptItem::AccountNotice(_) => continue,
+                TranscriptItem::Error(_)
+                | TranscriptItem::AccountNotice(_)
+                | TranscriptItem::AccountChange(_) => continue,
             };
             self.index.insert(key, ix);
         }
@@ -987,5 +1028,33 @@ mod tests {
             }
             assert_eq!(t, Transcript::from_events(&rotated));
         }
+    }
+
+    #[test]
+    fn account_changes_become_notices() {
+        let events = [
+            AgentEvent::AccountSwitched {
+                from: "Personal".into(),
+                to: "Work".into(),
+                reason: ExhaustedReason::UsageLimit,
+                resets_at: Some(5),
+            },
+            AgentEvent::NoAccountAvailable { resets_at: None },
+            AgentEvent::AccountResumed { account: "Work".into() },
+        ];
+        let t = Transcript::from_events(&events);
+        assert_eq!(t.items().len(), 3);
+        assert!(matches!(
+            &t.items()[0],
+            TranscriptItem::AccountChange(AccountChange::Switched { to, .. }) if to == "Work"
+        ));
+        assert!(matches!(
+            t.items()[1],
+            TranscriptItem::AccountChange(AccountChange::NoneAvailable { resets_at: None })
+        ));
+        assert!(matches!(
+            &t.items()[2],
+            TranscriptItem::AccountChange(AccountChange::Resumed { account }) if account == "Work"
+        ));
     }
 }
