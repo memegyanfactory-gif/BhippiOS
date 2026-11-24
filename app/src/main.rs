@@ -1,4 +1,4 @@
-// A release build is a GUI app: no console window behind it.
+﻿// A release build is a GUI app: no console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod shell;
@@ -102,22 +102,43 @@ fn main() -> Result<()> {
         Core::new(store.clone(), adapters).context("could not start the session runtime")?;
 
     let (smoke_run, smoke_dir) = (launch.smoke, launch.data_dir.clone());
-    Application::new().with_assets(bhippi_ui::icons::Assets).run(move |cx: &mut App| {
+    Application::new().with_assets(shell::art::AppAssets).run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         workspace::init(cx);
         bhippi_terminal::init(cx);
+        shell::menu::init(cx);
 
-        let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Bhippi OS".into()),
-                appears_transparent: false,
-                traffic_light_position: None,
-            }),
-            window_min_size: Some(size(px(900.), px(560.))),
-            app_id: Some("BhippiOS".into()),
-            ..Default::default()
+        let options = if launch.smoke {
+            // The smoke run keeps a fixed-size framed window, so its screenshots compare.
+            let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Bhippi OS".into()),
+                    appears_transparent: false,
+                    traffic_light_position: None,
+                }),
+                window_min_size: Some(size(px(900.), px(560.))),
+                app_id: Some("BhippiOS".into()),
+                ..Default::default()
+            }
+        } else {
+            // Borderless and full screen on the monitor Windows opens apps on:
+            // no title bar and no window buttons. The Bhippi menu, Ctrl+Q and
+            // Alt+F4 quit; Ctrl+H minimises.
+            let display = cx.primary_display();
+            let bounds = display
+                .as_ref()
+                .map(|d| d.bounds())
+                .unwrap_or_else(|| Bounds::centered(None, size(px(1360.), px(860.)), cx));
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Fullscreen(bounds)),
+                titlebar: None,
+                display_id: display.map(|d| d.id()),
+                is_resizable: false,
+                app_id: Some("BhippiOS".into()),
+                ..Default::default()
+            }
         };
 
         let worktrees_root = launch.data_dir.join("worktrees");
@@ -129,7 +150,7 @@ fn main() -> Result<()> {
             let workspace = cx.new(|cx| {
                 Workspace::new(store, core, updates, default_agent, worktrees_root, window, cx)
             });
-            cx.new(|cx| Shell::new(shell_store, workspace, assets, window, cx))
+            cx.new(|cx| Shell::new(shell_store, workspace, assets, !smoke_run, window, cx))
         });
         let window = match opened {
             Ok(window) => window,

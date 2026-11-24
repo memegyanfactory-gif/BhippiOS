@@ -2,14 +2,18 @@
 //! bar, a few quiet widgets and a dock; projects open as a window on top.
 
 mod accounts;
+pub mod art;
 mod desktop;
 mod dock;
+mod intro;
+pub mod menu;
+mod motion;
 pub mod settings;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bhippi_core::SharedStore;
 use bhippi_media::{
@@ -23,11 +27,12 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{FONT_UI, Theme, active_theme};
 use chrono::{Local, TimeZone};
 use gpui::{
-    Animation, AnimationExt, Context, Entity, FontWeight, ObjectFit, RenderImage, Rgba,
-    SharedString, StyledImage, Subscription, Window, div, ease_out_quint, img, prelude::*, px,
-    rgba,
+    AnyElement, Context, Entity, FocusHandle, FontWeight, MouseButton, ObjectFit, RenderImage,
+    Rgba, SharedString, StyledImage, Subscription, Window, div, img, prelude::*, px, rgba,
 };
 
+use self::dock::{DockKey, DockState};
+use self::motion::{Presence, lerp};
 use crate::workspace::{PaneTab, Workspace};
 
 const WALLPAPER_KEY: &str = "wallpaper";
@@ -84,14 +89,36 @@ pub struct TodayStats {
     pub cost_usd: f64,
 }
 
+/// How the projects window comes and goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum WindowMotion {
+    /// Scales from 96% and fades, in place.
+    Scale,
+    /// Grows out of (or shrinks into) the dock icon centred here.
+    Dock(f32, f32),
+}
+
 pub struct Shell {
     store: SharedStore,
     workspace: Entity<Workspace>,
     /// The projects window is on screen.
     window_open: bool,
-    /// Bumped on every open so the opening animation plays again.
-    opened: usize,
     maximized: bool,
+    /// The startup intro's start, while it plays.
+    intro: Option<Instant>,
+    /// Takes the keyboard during the intro so any key skips it.
+    focus: FocusHandle,
+    /// The menu bar's "Bhippi" menu is open.
+    menu_open: bool,
+    menu_closed_at: Option<Instant>,
+    dock: DockState,
+    /// How the next open or close of the projects window should move.
+    pending_motion: Option<WindowMotion>,
+    window_motion: WindowMotion,
+    window_fx: Presence,
+    picker_fx: Presence,
+    settings_fx: Presence,
+    menu_fx: Presence,
     /// The wallpaper picker under the menu bar is open.
     picker_open: bool,
     /// The Bhippi window is the active window.
@@ -123,6 +150,7 @@ impl Shell {
         store: SharedStore,
         workspace: Entity<Workspace>,
         assets: Option<PathBuf>,
+        show_intro: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -157,12 +185,29 @@ impl Shell {
 
         // The workspace's bottom corners sit just inside the window's 1 px frame.
         workspace.update(cx, |w, cx| w.set_frame_radius(WINDOW_RADIUS - 1., cx));
+        // The taskbar's name for the borderless window.
+        window.set_window_title("Bhippi OS");
+        let focus = cx.focus_handle();
+        if show_intro {
+            window.focus(&focus);
+        }
+        let ms = Duration::from_millis;
         let mut this = Self {
             store,
             workspace,
             window_open: false,
-            opened: 0,
             maximized: false,
+            intro: show_intro.then(Instant::now),
+            focus,
+            menu_open: false,
+            menu_closed_at: None,
+            dock: DockState::default(),
+            pending_motion: None,
+            window_motion: WindowMotion::Scale,
+            window_fx: Presence::new(false, ms(300), ms(260)),
+            picker_fx: Presence::new(false, ms(200), ms(160)),
+            settings_fx: Presence::new(false, ms(240), ms(180)),
+            menu_fx: Presence::new(false, ms(150), ms(120)),
             picker_open: false,
             app_active: true,
             settings_open: false,
@@ -417,10 +462,7 @@ impl Shell {
 
     pub fn open_window(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
-        if !self.window_open {
-            self.window_open = true;
-            self.opened += 1;
-        }
+        self.window_open = true;
         self.sync_video(cx);
         cx.notify();
     }
@@ -433,7 +475,12 @@ impl Shell {
         cx.notify();
     }
 
+    /// Minimises the projects window into its dock icon.
     pub fn close_window(&mut self, cx: &mut Context<Self>) {
+        if self.window_open {
+            self.pending_motion =
+                self.dock.icon_centre(&DockKey::Projects).map(|(x, y)| WindowMotion::Dock(x, y));
+        }
         self.window_open = false;
         self.sync_video(cx);
         cx.notify();
@@ -543,8 +590,55 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings_window =
-            if self.settings_open { Some(self.render_settings(window, cx)) } else { None };
+        let now = Instant::now();
+        self.sync_motion(now);
+        let fx = [&self.window_fx, &self.picker_fx, &self.settings_fx, &self.menu_fx];
+        if fx.iter().any(|p| p.is_animating(now)) {
+            window.request_animation_frame();
+        }
+        let settings = self.settings_fx.value(now);
+        let settings_window = if self.settings_fx.is_visible(now) {
+            // Fades in while rising a few pixels.
+            Some(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .top(px((1. - settings) * 8.))
+                    .opacity(settings)
+                    .child(self.render_settings(window, cx)),
+            )
+        } else {
+            None
+        };
+        let picker = self.picker_fx.value(now);
+        let picker_panel = self.picker_fx.is_visible(now).then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .top(px((picker - 1.) * 4.))
+                .opacity(picker)
+                .child(self.render_picker(cx))
+        });
+        let menu = self.menu_fx.value(now);
+        let menu_panel = self.menu_fx.is_visible(now).then(|| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px((menu - 1.) * 4.))
+                .opacity(menu)
+                .child(self.render_bhippi_menu(cx))
+        });
+        let project_window = self
+            .window_fx
+            .is_visible(now)
+            .then(|| self.render_project_window(window, self.window_fx.value(now), cx));
+        let dock = self.render_dock(window, cx);
+        let intro = self.render_intro(window, cx);
         let theme = active_theme(window, cx);
         let backdrop = match (&self.video, &self.wallpaper) {
             (Some(video), _) => div().absolute().inset_0().child(video.clone()).into_any_element(),
@@ -568,13 +662,29 @@ impl Render for Shell {
             .child(backdrop)
             // A light veil keeps white text readable on bright wallpapers.
             .child(div().absolute().inset_0().bg(rgba(0x00000026)))
-            .child(self.render_menu_bar(cx))
             .when(!self.window_open, |root| root.child(self.render_widgets(window, cx)))
-            .when(self.window_open, |root| root.child(self.render_project_window(&theme, cx)))
-            .child(self.render_dock(cx))
-            .when(self.picker_open, |root| root.child(self.render_picker(cx)))
+            .children(project_window)
+            .child(dock)
+            .child(self.render_menu_bar(cx))
+            .children(picker_panel)
             .children(settings_window)
+            .children(menu_panel)
             .children(self.render_error(cx))
+            .children(intro)
+    }
+}
+
+impl Shell {
+    /// Starts the show/hide transitions for whatever changed since the last frame.
+    fn sync_motion(&mut self, now: Instant) {
+        if self.window_fx.is_shown() != self.window_open {
+            self.window_motion = self.pending_motion.unwrap_or(WindowMotion::Scale);
+            self.window_fx.set(self.window_open, now);
+        }
+        self.pending_motion = None;
+        self.picker_fx.set(self.picker_open, now);
+        self.settings_fx.set(self.settings_open, now);
+        self.menu_fx.set(self.menu_open, now);
     }
 }
 
@@ -602,7 +712,26 @@ impl Shell {
             .border_b_1()
             .border_color(glass::edge())
             .text_size(px(13.))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Bhippi"))
+            .child(
+                div()
+                    .id("menu-bhippi")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .ml(px(-6.))
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(5.))
+                    .cursor_pointer()
+                    .when(self.menu_open, |item| item.bg(rgba(0xffffff2e)))
+                    .hover(|s| s.bg(rgba(0xffffff1f)))
+                    .child(img(art::mark()).size(px(16.)))
+                    .child(div().font_weight(FontWeight::BOLD).child("Bhippi"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.toggle_bhippi_menu(cx)),
+                    ),
+            )
             .child(
                 menu_item("menu-projects", "Projects")
                     .on_click(cx.listener(|this, _, _, cx| this.open_window(cx))),
@@ -623,10 +752,12 @@ impl Shell {
             ))
             .child(div().flex_1())
             .when(running > 0, |bar| {
-                bar.child(div().text_color(glass::muted()).child(format!("◐ {running} running")))
+                bar.child(div().text_color(glass::muted()).child(format!("â— {running} running")))
             })
             .when(waiting > 0, |bar| {
-                bar.child(div().text_color(rgba(0xffcf70ff)).child(format!("● {waiting} need you")))
+                bar.child(
+                    div().text_color(rgba(0xffcf70ff)).child(format!("â— {waiting} need you")),
+                )
             })
             .when_some(self.menu_weather(), |bar, text| {
                 bar.child(div().text_color(glass::muted()).child(text))
@@ -644,16 +775,48 @@ impl Shell {
     /// The project window: a title bar over the workspace, in a rounded
     /// frame with a 1 px border and a soft shadow. Everything inside sits
     /// flush; only the corners that touch the frame are rounded.
-    fn render_project_window(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    ///
+    /// `shown` (0â€“1) is how far it has come in: it scales up from 96% as it
+    /// fades in, or grows out of / shrinks into its dock icon.
+    fn render_project_window(
+        &self,
+        window: &mut Window,
+        shown: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = active_theme(window, cx);
+        let theme = &theme;
         let (top, side, bottom) = if self.maximized { (30., 0., 0.) } else { (46., 28., 92.) };
         let radius = if self.maximized { 0. } else { WINDOW_RADIUS };
+        let viewport = window.viewport_size();
+        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+        let (x, y, w, h) = (side, top, vw - 2. * side, vh - top - bottom);
+        let ((x, y, w, h), opacity) = match self.window_motion {
+            WindowMotion::Scale => {
+                let s = lerp(0.96, 1., shown);
+                ((x + w * (1. - s) / 2., y + h * (1. - s) / 2., w * s, h * s), shown)
+            }
+            WindowMotion::Dock(cx_, cy_) => {
+                let icon = dock::ICON;
+                let rect = (
+                    lerp(cx_ - icon / 2., x, shown),
+                    lerp(cy_ - icon / 2., y, shown),
+                    lerp(icon, w, shown),
+                    lerp(icon, h, shown),
+                );
+                (rect, (shown * 1.6).min(1.))
+            }
+        };
+        let moving = shown < 1.;
 
         div()
             .absolute()
-            .top(px(top))
-            .left(px(side))
-            .right(px(side))
-            .bottom(px(bottom))
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
+            .opacity(opacity)
+            .when(moving, |frame| frame.overflow_hidden())
             .flex()
             .flex_col()
             .rounded(px(radius))
@@ -662,14 +825,10 @@ impl Shell {
             .shadow_2xl()
             .child(self.render_title_bar(theme, (radius - 1.).max(0.), cx))
             .child(div().flex_1().min_h_0().child(self.workspace.clone()))
-            .with_animation(
-                ("project-window", self.opened),
-                Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
-                |window, t| window.opacity(t).mt(px((1. - t) * 24.)),
-            )
+            .into_any_element()
     }
 
-    /// ≡ ⊟ ‹ › [chats | grid]  Title ⌄  ……  ◔ ›_ ⊕ 🗀 ⋯  – ☐ ×
+    /// â‰¡ âŠŸ â€¹ â€º [chats | grid]  Title âŒ„  â€¦â€¦  â—” â€º_ âŠ• ðŸ—€ â‹¯  â€“ â˜ Ã—
     fn render_title_bar(
         &self,
         theme: &Theme,
@@ -966,7 +1125,7 @@ impl Shell {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(0xffffff14)))
-                    .child("Choose your own video or image…")
+                    .child("Choose your own video or imageâ€¦")
                     .on_click(cx.listener(|this, _, _, cx| this.pick_wallpaper_file(cx))),
             )
     }
@@ -991,7 +1150,7 @@ impl Shell {
     fn menu_weather(&self) -> Option<String> {
         let report = self.weather_state.as_ref()?.as_ref().ok()?;
         Some(format!(
-            "{} {:.0}°",
+            "{} {:.0}Â°",
             desktop::icon_glyph(report.weather.icon, report.weather.is_day),
             report.weather.temperature_c
         ))
@@ -1009,7 +1168,7 @@ fn menu_item(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div>
         .child(label)
 }
 
-/// A 32×28 title-bar icon button; `active` gives it the subtle filled square.
+/// A 32Ã—28 title-bar icon button; `active` gives it the subtle filled square.
 fn bar_button(
     id: &'static str,
     glyph: Icon,
