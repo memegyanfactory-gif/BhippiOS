@@ -7,6 +7,7 @@ members = [
     "crates/bhippi-adapters",
     "crates/bhippi-fake-agent",
     "crates/bhippi-ui",
+    "crates/bhippi-git",
     "app",
 ]
 
@@ -22,6 +23,7 @@ bhippi-store = { path = "crates/bhippi-store" }
 bhippi-core = { path = "crates/bhippi-core" }
 bhippi-adapters = { path = "crates/bhippi-adapters" }
 bhippi-ui = { path = "crates/bhippi-ui" }
+bhippi-git = { path = "crates/bhippi-git" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
