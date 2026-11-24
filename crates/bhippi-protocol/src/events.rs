@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum ChatStatus {
     #[default]
     Idle,
+    /// A message was sent but the turn is waiting for a free slot (too many chats running).
+    Queued,
     Running,
     /// Blocked on the user: an approval or a question.
     Waiting,
@@ -16,6 +18,7 @@ impl ChatStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Idle => "idle",
+            Self::Queued => "queued",
             Self::Running => "running",
             Self::Waiting => "waiting",
             Self::Error => "error",
@@ -26,6 +29,7 @@ impl ChatStatus {
     /// Unknown values read back from storage fall back to `Idle`.
     pub fn parse(s: &str) -> Self {
         match s {
+            "queued" => Self::Queued,
             "running" => Self::Running,
             "waiting" => Self::Waiting,
             "error" => Self::Error,
@@ -37,6 +41,7 @@ impl ChatStatus {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Idle => "Idle",
+            Self::Queued => "Queued",
             Self::Running => "Running",
             Self::Waiting => "Waiting for you",
             Self::Error => "Error",
@@ -255,6 +260,7 @@ mod tests {
     fn chat_status_round_trips_through_storage_strings() {
         for status in [
             ChatStatus::Idle,
+            ChatStatus::Queued,
             ChatStatus::Running,
             ChatStatus::Waiting,
             ChatStatus::Error,

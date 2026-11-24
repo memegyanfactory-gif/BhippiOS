@@ -231,11 +231,11 @@ impl Store {
         Ok(())
     }
 
-    /// No agent survives an app restart, so chats left "running" or "waiting"
+    /// No agent survives an app restart, so chats left "queued", "running" or "waiting"
     /// by the previous run go back to idle. Returns how many were reset.
     pub fn reset_active_statuses(&self) -> Result<usize> {
         Ok(self.conn.execute(
-            "UPDATE chats SET status = 'idle' WHERE status IN ('running', 'waiting')",
+            "UPDATE chats SET status = 'idle' WHERE status IN ('queued', 'running', 'waiting')",
             [],
         )?)
     }

@@ -289,7 +289,7 @@ impl Transcript {
             AgentEvent::Status { status } => {
                 self.status = *status;
                 match status {
-                    ChatStatus::Waiting => None,
+                    ChatStatus::Waiting | ChatStatus::Queued => None,
                     ChatStatus::Idle
                     | ChatStatus::Running
                     | ChatStatus::Done

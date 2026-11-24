@@ -295,7 +295,10 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
             event = next_event(&session) => match event {
                 Some(event) => {
                     if let AgentEvent::Status { status } = &event {
-                        busy = matches!(status, ChatStatus::Running | ChatStatus::Waiting);
+                        busy = matches!(
+                            status,
+                            ChatStatus::Queued | ChatStatus::Running | ChatStatus::Waiting
+                        );
                     }
                     inner.record(chat_id, event);
                 }

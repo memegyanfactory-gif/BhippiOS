@@ -176,7 +176,9 @@ impl ChatView {
 
     fn send(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         let text = text.trim();
-        if text.is_empty() || self.transcript.status() == ChatStatus::Running {
+        if text.is_empty()
+            || matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued)
+        {
             return;
         }
         cx.emit(ChatViewEvent::Send(text.to_string()));
@@ -186,7 +188,7 @@ impl ChatView {
     }
 
     fn stop(&mut self, _: &Stop, _: &mut Window, cx: &mut Context<Self>) {
-        if self.transcript.status() == ChatStatus::Running {
+        if matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued) {
             cx.emit(ChatViewEvent::Interrupt);
         } else {
             cx.propagate();
@@ -381,7 +383,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let status = self.transcript.status();
-        let running = status == ChatStatus::Running;
+        let running = matches!(status, ChatStatus::Running | ChatStatus::Queued);
         let input = self.input.read(cx);
         let has_text = !input.text().trim().is_empty();
         let focused = input.focus_handle(cx).is_focused(window);
@@ -441,6 +443,7 @@ impl ChatView {
     fn status_line(&self) -> String {
         let mut parts = Vec::new();
         match self.transcript.status() {
+            ChatStatus::Queued => parts.push("Queued, waiting for a free slot".to_string()),
             ChatStatus::Running => parts.push("Working…".to_string()),
             ChatStatus::Waiting => parts.push("Waiting for you".to_string()),
             _ => {}
@@ -1028,6 +1031,7 @@ fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement {
 fn status_color(status: ChatStatus, theme: &Theme) -> gpui::Rgba {
     match status {
         ChatStatus::Idle => theme.text_faint,
+        ChatStatus::Queued => theme.text_muted,
         ChatStatus::Running => theme.accent,
         ChatStatus::Waiting => theme.warn,
         ChatStatus::Error => theme.danger,

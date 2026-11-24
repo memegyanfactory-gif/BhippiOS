@@ -782,6 +782,7 @@ impl Workspace {
 fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement {
     let color = match status {
         ChatStatus::Idle => theme.text_faint,
+        ChatStatus::Queued => theme.text_muted,
         ChatStatus::Running => theme.accent,
         ChatStatus::Waiting => theme.warn,
         ChatStatus::Error => theme.danger,
