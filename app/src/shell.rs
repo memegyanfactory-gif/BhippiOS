@@ -838,7 +838,8 @@ impl Shell {
         let workspace = self.workspace.read(cx);
         let overview = workspace.is_overview();
         let sidebar_open = workspace.is_sidebar_open();
-        let side_tab = workspace.side_tab();
+        let shown: Vec<PaneTab> =
+            PaneTab::ALL.into_iter().filter(|t| workspace.is_side_shown(*t)).collect();
         let title = if overview {
             "Mission Control".to_string()
         } else {
@@ -871,7 +872,7 @@ impl Shell {
             );
 
         let pane_toggle = |tab: PaneTab, glyph: Icon, cx: &mut Context<Self>| {
-            bar_button(tab.label(), glyph, side_tab == Some(tab), theme).on_click(cx.listener(
+            bar_button(tab.label(), glyph, shown.contains(&tab), theme).on_click(cx.listener(
                 move |this, _, window, cx| {
                     this.workspace.update(cx, |w, cx| w.toggle_side_tab(tab, window, cx));
                 },
@@ -942,8 +943,9 @@ impl Shell {
                     .items_center()
                     .gap(px(2.))
                     .pr_2()
-                    .child(pane_toggle(PaneTab::Context, Icon::Gauge, cx))
+                    .child(pane_toggle(PaneTab::Session, Icon::PanelRight, cx))
                     .child(pane_toggle(PaneTab::Terminal, Icon::Terminal, cx))
+                    .child(pane_toggle(PaneTab::Diff, Icon::Diff, cx))
                     .child(pane_toggle(PaneTab::Browser, Icon::Globe, cx))
                     .child(pane_toggle(PaneTab::Files, Icon::Folder, cx))
                     .child(bar_button("more", Icon::Ellipsis, false, theme)),

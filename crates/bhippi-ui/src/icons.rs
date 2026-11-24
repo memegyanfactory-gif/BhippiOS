@@ -53,10 +53,15 @@ pub enum Icon {
     Switch,
     Branch,
     Trash,
+    List,
+    Refresh,
+    FoldVertical,
+    UnfoldVertical,
+    FileCode,
 }
 
 impl Icon {
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 44] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -96,6 +101,11 @@ impl Icon {
         Self::Switch,
         Self::Branch,
         Self::Trash,
+        Self::List,
+        Self::Refresh,
+        Self::FoldVertical,
+        Self::UnfoldVertical,
+        Self::FileCode,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -140,6 +150,11 @@ impl Icon {
             Self::Switch => "switch",
             Self::Branch => "branch",
             Self::Trash => "trash",
+            Self::List => "list",
+            Self::Refresh => "refresh",
+            Self::FoldVertical => "fold-vertical",
+            Self::UnfoldVertical => "unfold-vertical",
+            Self::FileCode => "file-code",
         }
     }
 
@@ -231,6 +246,17 @@ impl Icon {
             }
             Self::Trash => {
                 r#"<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#
+            }
+            Self::List => {
+                r#"<path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/>"#
+            }
+            Self::Refresh => {
+                r#"<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>"#
+            }
+            Self::FoldVertical => r#"<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>"#,
+            Self::UnfoldVertical => r#"<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>"#,
+            Self::FileCode => {
+                r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }
         }
     }

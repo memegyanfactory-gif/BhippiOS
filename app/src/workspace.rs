@@ -3,9 +3,13 @@
 
 pub mod accounts_ui;
 pub mod agents;
-mod context_pane;
+mod changes;
+mod diff_model;
+mod diff_pane;
+mod file_tree;
 mod files;
 mod overview;
+mod session_pane;
 mod side_pane;
 mod sidebar;
 mod terminal_pane;
@@ -48,26 +52,62 @@ pub fn init(cx: &mut gpui::App) {
     ]);
 }
 
-/// The tools the side pane shows.
+/// The panes the side column can show; up to two stack top and bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneTab {
+    /// The session overview: environment, context, changes, background tasks.
+    Session,
+    Diff,
     Files,
     Terminal,
     Browser,
-    Context,
 }
 
 impl PaneTab {
-    pub const ALL: [Self; 4] = [Self::Files, Self::Terminal, Self::Browser, Self::Context];
+    pub const ALL: [Self; 5] =
+        [Self::Session, Self::Diff, Self::Files, Self::Terminal, Self::Browser];
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Session => "Session",
+            Self::Diff => "Diff",
             Self::Files => "Files",
             Self::Terminal => "Terminal",
             Self::Browser => "Browser",
-            Self::Context => "Context",
         }
     }
+
+    pub const fn icon(self) -> bhippi_ui::icons::Icon {
+        use bhippi_ui::icons::Icon;
+        match self {
+            Self::Session => Icon::PanelRight,
+            Self::Diff => Icon::Diff,
+            Self::Files => Icon::Folder,
+            Self::Terminal => Icon::Terminal,
+            Self::Browser => Icon::Globe,
+        }
+    }
+
+    /// The smoke run's and tests' name for a pane ("session", "diff", …).
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name)).or(match name {
+            "context" | "overview" => Some(Self::Session),
+            _ => None,
+        })
+    }
+}
+
+/// The side column after showing `tab`: kept as is when already there,
+/// added below a single pane, or replacing the bottom one of two.
+fn stack_with(side: &[PaneTab], tab: PaneTab) -> Vec<PaneTab> {
+    let mut side = side.to_vec();
+    if !side.contains(&tab) {
+        if side.len() >= 2 {
+            side.truncate(1);
+        }
+        side.push(tab);
+    }
+    side
 }
 
 /// How to open a chat that is not already on screen.
@@ -119,8 +159,18 @@ pub struct Workspace {
     /// Mission Control instead of the panes.
     overview: bool,
     activity: HashMap<String, Activity>,
-    pane_tab: PaneTab,
-    files: files::FilesState,
+    /// The side column's panes, top to bottom (at most two).
+    side: Vec<PaneTab>,
+    /// Share of the side column's height the top pane takes when two are stacked.
+    side_split: f32,
+    /// The side column's width once the user dragged it.
+    side_width: Option<f32>,
+    changes: changes::ChangesState,
+    browser: files::BrowserState,
+    /// Session overview sections the user folded away.
+    session_closed: HashSet<session_pane::Section>,
+    /// The Diff pane's scroll position, so its file list can jump to a file.
+    diff_scroll: gpui::ScrollHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
     /// Project whose removal is awaiting confirmation.
@@ -128,8 +178,6 @@ pub struct Workspace {
     error: Option<SharedString>,
     /// The sidebar is shown (the title bar's toggle hides it).
     sidebar_open: bool,
-    /// The side pane is shown (when there is room for it).
-    side_open: bool,
     /// Projects whose chat list is folded away.
     collapsed: HashSet<String>,
     /// The sidebar's chat filter, while open.
@@ -187,13 +235,17 @@ impl Workspace {
             focused: 0,
             overview: false,
             activity: HashMap::new(),
-            pane_tab: PaneTab::Files,
-            files: files::FilesState::default(),
+            side: vec![PaneTab::Session],
+            side_split: 0.5,
+            side_width: None,
+            changes: changes::ChangesState::default(),
+            browser: files::BrowserState::default(),
+            session_closed: HashSet::new(),
+            diff_scroll: gpui::ScrollHandle::new(),
             terminals: None,
             confirm_remove: None,
             error: None,
             sidebar_open: true,
-            side_open: true,
             collapsed: HashSet::new(),
             search: None,
             chat_menu: None,
@@ -237,12 +289,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows one chat alone with a side-pane tab ("files", "terminal",
-    /// "context"), for screenshots and tests.
+    /// Shows one chat alone with the side column showing `tabs`, top to
+    /// bottom, joined by `+` ("diff+terminal"), for screenshots and tests.
     pub fn show_alone_with_tab(
         &mut self,
         chat_id: &str,
-        tab: &str,
+        tabs: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -251,50 +303,48 @@ impl Workspace {
             let other = usize::from(self.focused == 0);
             self.close_pane(other, window, cx);
         }
-        let tab = match tab {
-            "terminal" => PaneTab::Terminal,
-            "context" => PaneTab::Context,
-            "browser" => PaneTab::Browser,
-            _ => PaneTab::Files,
-        };
-        self.show_side_tab(tab, window, cx);
+        self.side.clear();
+        for tab in tabs.split('+').filter_map(PaneTab::parse).take(2) {
+            self.show_side_tab(tab, window, cx);
+        }
     }
 
-    /// Opens the side pane on `tab`.
+    /// Shows `tab` in the side column: below a single pane, or in place of
+    /// the bottom one of two. Already shown panes stay where they are.
     pub fn show_side_tab(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.pane_tab = tab;
-        self.side_open = true;
+        self.overview = false;
+        self.side = stack_with(&self.side, tab);
         match tab {
-            PaneTab::Files => self.refresh_files(cx),
             PaneTab::Terminal => self.ensure_terminals(window, cx),
+            PaneTab::Files => self.refresh_browser(cx),
             _ => {}
+        }
+        if tab != PaneTab::Browser {
+            self.refresh_changes(cx);
         }
         self.refresh_pane_headers(cx);
         cx.notify();
     }
 
-    /// The title bar's pane toggle: opens `tab`, or closes the side pane
-    /// when `tab` is already showing.
+    /// The title bar's pane toggle: shows `tab`, or closes it when it is
+    /// already on screen.
     pub fn toggle_side_tab(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
-        if self.side_tab() == Some(tab) {
-            self.side_open = false;
+        if self.is_side_shown(tab) {
+            self.side.retain(|t| *t != tab);
             self.refresh_pane_headers(cx);
             cx.notify();
         } else {
-            if self.overview {
-                self.overview = false;
-            }
             self.show_side_tab(tab, window, cx);
         }
     }
 
-    /// The side pane's tab, when the side pane is on screen.
-    pub fn side_tab(&self) -> Option<PaneTab> {
-        self.side_pane_shown().then_some(self.pane_tab)
+    /// Whether `tab` is on screen in the side column.
+    pub fn is_side_shown(&self, tab: PaneTab) -> bool {
+        self.side_pane_shown() && self.side.contains(&tab)
     }
 
     fn side_pane_shown(&self) -> bool {
-        self.side_open && self.panes.len() <= 1 && !self.overview
+        !self.side.is_empty() && self.panes.len() <= 1 && !self.overview
     }
 
     pub fn is_sidebar_open(&self) -> bool {
@@ -525,7 +575,7 @@ impl Workspace {
         if changed {
             self.refresh_pane_headers(cx);
         }
-        self.refresh_files(cx);
+        self.refresh_changes(cx);
         let view = self.panes[ix].view.clone();
         view.update(cx, |view, cx| view.focus_input(window, cx));
         cx.notify();
@@ -901,7 +951,7 @@ impl Workspace {
                     | AgentEvent::Status { status: bhippi_protocol::ChatStatus::Idle }
             )
         {
-            self.refresh_files(cx);
+            self.refresh_changes(cx);
         }
         // The first message locks the chat to its agent in the picker.
         if matches!(update.event, AgentEvent::UserMessage { .. }) {
@@ -985,6 +1035,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
         let radius = px(self.frame_radius);
+        if self.is_side_shown(PaneTab::Files) {
+            self.ensure_file_filter(cx);
+        }
 
         div()
             .key_context("Workspace")
@@ -1006,7 +1059,9 @@ impl Render for Workspace {
                 self.render_panes(&theme)
             })
             // Room for the chats matters more than the side pane when several are open.
-            .when(self.side_pane_shown(), |root| root.child(self.render_side_pane(&theme, cx)))
+            .when(self.side_pane_shown(), |root| {
+                root.child(self.render_side_pane(&theme, window, cx))
+            })
             .children(self.render_error(&theme, cx))
     }
 }
@@ -1096,5 +1151,24 @@ mod tests {
             None
         );
         assert_eq!(activity_line(&done(&"x".repeat(500))).map(|l| l.len()), Some(140));
+    }
+
+    #[test]
+    fn side_panes_stack_two_high() {
+        use PaneTab::*;
+        assert_eq!(stack_with(&[], Diff), [Diff]);
+        assert_eq!(stack_with(&[Diff], Terminal), [Diff, Terminal]);
+        // Already shown: nothing moves.
+        assert_eq!(stack_with(&[Diff, Terminal], Diff), [Diff, Terminal]);
+        // A third replaces the bottom one.
+        assert_eq!(stack_with(&[Diff, Terminal], Files), [Diff, Files]);
+    }
+
+    #[test]
+    fn pane_names_parse() {
+        assert_eq!(PaneTab::parse("diff"), Some(PaneTab::Diff));
+        assert_eq!(PaneTab::parse("Terminal"), Some(PaneTab::Terminal));
+        assert_eq!(PaneTab::parse("context"), Some(PaneTab::Session));
+        assert_eq!(PaneTab::parse("nope"), None);
     }
 }

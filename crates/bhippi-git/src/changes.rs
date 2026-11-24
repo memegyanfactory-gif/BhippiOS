@@ -79,12 +79,24 @@ pub fn changed_files(dir: &Path) -> Result<Vec<FileChange>> {
 /// A unified diff of one file against the last commit. An untracked file is
 /// shown as entirely added. Empty when the file has no changes.
 pub fn file_diff(dir: &Path, file: &FileChange) -> Result<String> {
+    diff_with_context(dir, file, 3)
+}
+
+/// Like [`file_diff`], but with the whole file as context, so a viewer can
+/// fold unchanged runs itself and unfold them without asking git again.
+pub fn full_file_diff(dir: &Path, file: &FileChange) -> Result<String> {
+    diff_with_context(dir, file, 1_000_000)
+}
+
+fn diff_with_context(dir: &Path, file: &FileChange, context: u32) -> Result<String> {
+    let unified = format!("--unified={context}");
     match file.change {
         Change::Untracked => {
             // `--no-index` exits 1 when the files differ, which is the normal case here.
             let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
-            let (out, shown) =
-                run(dir, ["diff", "--no-color", "--no-index", "--", null, file.path.as_str()])?;
+            let args =
+                ["diff", "--no-color", unified.as_str(), "--no-index", "--", null, &file.path];
+            let (out, shown) = run(dir, args)?;
             match out.code {
                 Some(0 | 1) => Ok(out.stdout),
                 _ => Err(GitError::Failed { args: shown, code: out.code, stderr: out.stderr }),
@@ -93,9 +105,25 @@ pub fn file_diff(dir: &Path, file: &FileChange) -> Result<String> {
         _ => {
             let has_head = crate::has_commits(dir)?;
             let base = if has_head { "HEAD" } else { "--cached" };
-            git(dir, ["diff", "--no-color", base, "--", file.path.as_str()])
+            git(dir, ["diff", "--no-color", unified.as_str(), base, "--", file.path.as_str()])
         }
     }
+}
+
+/// Every file under `dir` that git would show: tracked files plus untracked
+/// ones that are not ignored, relative to `dir` with `/` separators, sorted.
+/// Tracked files deleted from disk are left out.
+pub fn list_files(dir: &Path) -> Result<Vec<String>> {
+    let out = git(dir, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "."])?;
+    let mut files: Vec<String> = out
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .filter(|p| dir.join(native_path(p)).exists())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
 }
 
 /// Throws away the changes to one file: tracked files go back to the last

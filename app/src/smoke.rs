@@ -7,7 +7,9 @@
 //!   agent spends the signed-in account's usage, so only one chat talks then.
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
-//!   `overview` or `agents`.
+//!   `overview`, `agents`, or a side pane on Mercury's worktree:
+//!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, or two
+//!   stacked, e.g. `pane-diff+terminal`.
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -44,8 +46,9 @@ pub fn run(
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
                     "agents" => workspace.open_agent_menu(),
-                    "pane-files" | "pane-terminal" | "pane-context" => {
+                    pane if pane.starts_with("pane-") => {
                         // Mercury works in its own worktree; give it something to show.
+                        // `pane-diff+terminal` stacks two panes.
                         let mercury = workspace
                             .chats()
                             .iter()
@@ -53,14 +56,24 @@ pub fn run(
                             .map(|c| c.id.clone());
                         if let Some(id) = mercury {
                             if let Some(dir) = workspace.chat_folder(&id) {
-                                let _ = std::fs::write(
-                                    dir.join("README.md"),
-                                    "demo\nedited by the agent\n",
-                                );
+                                let mut readme = readme_lines();
+                                readme[2] = "Line 3, edited by the agent.".into();
+                                readme.insert(3, "A line the agent added.".into());
+                                readme[24] = "Line 24, also edited.".into();
+                                let _ =
+                                    std::fs::write(dir.join("README.md"), readme.join("\n") + "\n");
                                 let _ = std::fs::write(dir.join("notes.txt"), "a new file\n");
+                                let _ = std::fs::create_dir_all(dir.join("src"));
+                                let _ = std::fs::write(
+                                    dir.join("src").join("main.rs"),
+                                    "fn main() {\n    println!(\"hello\");\n}\n",
+                                );
                             }
-                            let tab = show.trim_start_matches("pane-").to_string();
-                            workspace.show_alone_with_tab(&id, &tab, window, cx);
+                            let tabs = show.trim_start_matches("pane-").to_string();
+                            workspace.show_alone_with_tab(&id, &tabs, window, cx);
+                            if tabs == "files" {
+                                workspace.open_file("README.md", cx);
+                            }
                         }
                     }
                     "models" | "modes" | "claude" => {
@@ -403,13 +416,17 @@ async fn check(
     (report, ok)
 }
 
+/// The test repo's README: enough lines that a two-line edit leaves
+/// unchanged runs to fold in the Diff pane.
+fn readme_lines() -> Vec<String> {
+    let mut lines = vec!["# Demo".to_string(), String::new()];
+    lines.extend((3..=30).map(|n| format!("Line {n} of the demo readme.")));
+    lines
+}
+
 /// A git repo with one commit, using a throwaway identity local to the repo.
 fn init_repo(dir: &std::path::Path) -> std::io::Result<()> {
-    std::fs::write(
-        dir.join("README.md"),
-        "demo
-",
-    )?;
+    std::fs::write(dir.join("README.md"), readme_lines().join("\n") + "\n")?;
     let git = |args: &[&str]| -> std::io::Result<()> {
         let status = std::process::Command::new("git")
             .args(["-c", "user.name=Bhippi Smoke", "-c", "user.email=smoke@bhippi.invalid"])

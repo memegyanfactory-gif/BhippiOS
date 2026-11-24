@@ -231,7 +231,9 @@ pub fn current_branch(path: &Path) -> Result<Option<String>> {
 }
 
 mod changes;
-pub use changes::{Change, FileChange, changed_files, file_diff, revert_file};
+pub use changes::{
+    Change, FileChange, changed_files, file_diff, full_file_diff, list_files, revert_file,
+};
 
 #[cfg(test)]
 mod tests;

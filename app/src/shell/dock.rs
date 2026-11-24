@@ -306,7 +306,6 @@ impl Shell {
         let workspace = self.workspace.read(cx);
         let window = self.window_open;
         let overview = workspace.is_overview();
-        let side = workspace.side_tab();
         let waiting_total =
             workspace.chats().iter().filter(|c| c.status == ChatStatus::Waiting).count();
         let builtin = |key: DockKey, label: &'static str, open: bool, badge: usize| Item {
@@ -320,8 +319,18 @@ impl Shell {
             builtin(DockKey::Mission, "Mission Control", window && overview, 0),
             builtin(DockKey::Chats, "Chats", window && !overview, waiting_total),
             builtin(DockKey::Projects, "Projects", window, 0),
-            builtin(DockKey::Terminal, "Terminal", window && side == Some(PaneTab::Terminal), 0),
-            builtin(DockKey::Browser, "Browser", window && side == Some(PaneTab::Browser), 0),
+            builtin(
+                DockKey::Terminal,
+                "Terminal",
+                window && workspace.is_side_shown(PaneTab::Terminal),
+                0,
+            ),
+            builtin(
+                DockKey::Browser,
+                "Browser",
+                window && workspace.is_side_shown(PaneTab::Browser),
+                0,
+            ),
             builtin(DockKey::Settings, "Settings", self.settings_open, 0),
         ];
         let projects = workspace.projects();
@@ -389,7 +398,7 @@ impl Shell {
             DockKey::Terminal | DockKey::Browser => {
                 let tab =
                     if *key == DockKey::Terminal { PaneTab::Terminal } else { PaneTab::Browser };
-                let showing = was_open && self.workspace.read(cx).side_tab() == Some(tab);
+                let showing = was_open && self.workspace.read(cx).is_side_shown(tab);
                 self.pending_motion = from;
                 self.workspace.update(cx, |w, cx| {
                     w.set_overview(false, cx);

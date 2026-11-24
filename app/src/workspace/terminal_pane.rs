@@ -78,44 +78,42 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn render_terminal(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The Terminal pane's header button: the agent's CLI in a new tab (the
+    /// terminal's own tab strip has "+" for a shell).
+    pub(super) fn terminal_header_actions(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let agent = self
             .focused_chat_id()
             .and_then(|id| self.chat_and_project(&id).map(|(c, _)| c.agent_id.clone()))
             .filter(|id| agent_command(id).is_some());
-        let hover = theme.bg_hover;
-        let action = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .px_2()
-                .py_0p5()
-                .rounded(px(5.))
-                .text_size(px(12.))
-                .text_color(theme.text_muted)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child(label)
-        };
-        let mut bar = div()
+        let hover = theme.bg_active;
+        div()
             .flex()
-            .flex_none()
             .items_center()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(
-                action("term-shell", "+ Shell".into())
-                    .on_click(cx.listener(|this, _, window, cx| this.new_shell(window, cx))),
-            );
-        if let Some(agent) = agent {
-            bar = bar.child(
-                action("term-agent", format!("Open {} CLI", self.agent_name(&agent)))
-                    .on_click(cx.listener(|this, _, window, cx| this.open_agent_cli(window, cx))),
-            );
-        }
-        let body = match &self.terminals {
+            .gap(px(2.))
+            .children(agent.map(|agent| {
+                div()
+                    .id("term-agent")
+                    .flex()
+                    .items_center()
+                    .h(px(24.))
+                    .px_2()
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(format!("{} CLI", self.agent_name(&agent)))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_agent_cli(window, cx)))
+            }))
+            .into_any_element()
+    }
+
+    pub(super) fn render_terminal(&self, theme: &Theme) -> AnyElement {
+        match &self.terminals {
             Some(tabs) => div().flex_1().min_h_0().child(tabs.clone()).into_any_element(),
             None => div()
                 .p_4()
@@ -123,7 +121,6 @@ impl Workspace {
                 .text_color(theme.text_muted)
                 .child("Starting…")
                 .into_any_element(),
-        };
-        div().flex().flex_col().flex_1().min_h_0().child(bar).child(body).into_any_element()
+        }
     }
 }

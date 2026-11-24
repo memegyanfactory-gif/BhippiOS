@@ -1,97 +1,228 @@
-//! The side pane (Files, Terminal, Browser, Context) and the error toast.
+//! The right-hand side column: one or two tool panes (Session, Diff, Files,
+//! Terminal, Browser) stacked top and bottom with a drag handle between
+//! them, a drag handle on its left edge for its width, and the error toast.
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::Theme;
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{
+    AnyElement, AppContext as _, Context, CursorStyle, DragMoveEvent, FontWeight, Window, div,
+    prelude::*, px, relative,
+};
 
-use super::sidebar::icon_button;
+use super::sidebar::{bhippi_ui_tooltip, icon_button};
 use super::{PaneTab, Workspace};
 
+/// Narrowest and widest the side column can be dragged.
+const MIN_WIDTH: f32 = 260.;
+const MAX_WIDTH: f32 = 960.;
+/// Room the chat column keeps when the side column is dragged wider.
+const CHAT_MIN_WIDTH: f32 = 360.;
+/// Height of each pane's header strip.
+const HEADER_H: f32 = 40.;
+
+/// Dragging the handle between two stacked panes.
+#[derive(Debug, Clone, Copy)]
+pub struct SplitDrag;
+
+/// Dragging the side column's left edge.
+#[derive(Debug, Clone, Copy)]
+pub struct WidthDrag;
+
+/// What follows the mouse while dragging a handle: nothing.
+struct NoGhost;
+
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
 impl Workspace {
+    /// The side column's width: the user's, else 300 px for the session
+    /// overview alone and 540 px when a tool pane is shown.
+    pub(super) fn side_width(&self) -> f32 {
+        self.side_width.unwrap_or_else(|| {
+            if self.side.iter().all(|t| *t == PaneTab::Session) { 300. } else { 540. }
+        })
+    }
+
     pub(super) fn render_side_pane(
         &self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut tabs = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .h(px(44.))
-            .pl_2()
-            .pr_1p5()
-            .border_b_1()
-            .border_color(theme.border);
+        let width = self.side_width();
+        let mut stack = div().flex().flex_col().size_full().on_drag_move(cx.listener(
+            |this, event: &DragMoveEvent<SplitDrag>, _, cx| {
+                let bounds = event.bounds;
+                let height = f32::from(bounds.size.height);
+                if height > 0. {
+                    let y = f32::from(event.event.position.y - bounds.top());
+                    this.side_split = (y / height).clamp(0.15, 0.85);
+                    cx.notify();
+                }
+            },
+        ));
 
-        for tab in PaneTab::ALL {
-            let selected = self.pane_tab == tab;
-            let hover_bg = theme.bg_hover;
-            tabs = tabs.child(
-                div()
-                    .id(tab.label())
-                    .flex()
-                    .items_center()
-                    .h(px(28.))
-                    .px_2p5()
-                    .rounded(px(6.))
-                    .text_size(px(13.))
-                    .cursor_pointer()
-                    .when(selected, |s| s.bg(theme.bg_active))
-                    .when(!selected, |s| {
-                        s.text_color(theme.text_muted).hover(move |s| s.bg(hover_bg))
-                    })
-                    .child(tab.label())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show_side_tab(tab, window, cx);
-                    })),
-            );
+        let count = self.side.len();
+        for (ix, tab) in self.side.clone().into_iter().enumerate() {
+            let pane = self.render_tool_pane(tab, ix, count, theme, window, cx);
+            if ix == 0 && count > 1 {
+                stack = stack
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_none()
+                            .w_full()
+                            .h(relative(self.side_split))
+                            .min_h_0()
+                            .overflow_hidden()
+                            .child(pane),
+                    )
+                    .child(split_handle(theme));
+            } else {
+                stack = stack.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .w_full()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .child(pane),
+                );
+            }
         }
-        tabs = tabs.child(div().flex_1()).child(
-            icon_button("close-side-pane", Icon::Close, theme).on_click(cx.listener(
-                |this, _, window, cx| {
-                    let tab = this.pane_tab;
-                    this.toggle_side_tab(tab, window, cx);
-                },
-            )),
-        );
 
+        let max_width = (f32::from(window.viewport_size().width)
+            - CHAT_MIN_WIDTH
+            - if self.sidebar_open { super::sidebar::SIDEBAR_WIDTH } else { 0. })
+        .max(MIN_WIDTH);
+        let focus_ring = theme.focus_ring;
         div()
+            .relative()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(if self.pane_tab == PaneTab::Terminal { 520. } else { 340. }))
+            .w(px(width.min(max_width)))
             .h_full()
             .bg(theme.panel)
             .rounded_br(px(self.frame_radius))
             .border_l_1()
             .border_color(theme.border)
-            .child(tabs)
+            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<WidthDrag>, _, cx| {
+                let width = f32::from(event.bounds.right() - event.event.position.x);
+                this.side_width = Some(width.clamp(MIN_WIDTH, MAX_WIDTH.min(max_width)));
+                cx.notify();
+            }))
+            .child(stack)
             .child(
-                div().flex().flex_col().flex_1().min_h_0().child(match self.pane_tab {
-                    PaneTab::Files => self.render_files(theme, cx),
-                    PaneTab::Context => self.render_context(theme, cx),
-                    PaneTab::Terminal => self.render_terminal(theme, cx),
-                    PaneTab::Browser => div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .gap_2()
-                        .p_6()
-                        .child(icon(Icon::Globe).size(px(28.)).text_color(theme.text_faint))
-                        .child(div().text_size(px(14.)).child("Browse with your agents"))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(theme.text_muted)
-                                .text_center()
-                                .child("The browser pane is being built."),
-                        )
-                        .into_any_element(),
-                }),
+                div()
+                    .id("side-width-handle")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-3.))
+                    .w(px(6.))
+                    .cursor(CursorStyle::ResizeColumn)
+                    .hover(move |s| s.bg(gpui::Rgba { a: 0.5, ..focus_ring }))
+                    .on_drag(WidthDrag, |_, _, _, cx| cx.new(|_| NoGhost)),
             )
+    }
+
+    /// One pane: a header strip (its title as a tab, its own buttons, swap
+    /// and close) over its content.
+    fn render_tool_pane(
+        &self,
+        tab: PaneTab,
+        ix: usize,
+        count: usize,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (glyph, title) = match tab {
+            PaneTab::Diff => (Icon::Branch, self.diff_title()),
+            other => (other.icon(), other.label().to_string()),
+        };
+        let actions = match tab {
+            PaneTab::Diff => Some(self.diff_header_actions(theme, cx)),
+            PaneTab::Files => Some(self.files_header_actions(theme, cx)),
+            PaneTab::Terminal => Some(self.terminal_header_actions(theme, cx)),
+            _ => None,
+        };
+
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(px(HEADER_H))
+            .pl_2()
+            .pr_1p5()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(28.))
+                    .px_2p5()
+                    .rounded(px(6.))
+                    .bg(theme.bg_active)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon(glyph).size(px(14.)).text_color(theme.text_muted))
+                    .child(div().min_w_0().truncate().child(title)),
+            )
+            .child(div().flex_1())
+            .children(actions)
+            .when(count > 1, |h| {
+                h.child(
+                    icon_button(format!("side-swap-{ix}"), Icon::Switch, theme)
+                        .tooltip(bhippi_ui_tooltip(
+                            if ix == 0 { "Move to bottom" } else { "Move to top" },
+                            theme,
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.side.reverse();
+                            this.side_split = 1. - this.side_split;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(
+                icon_button(format!("side-close-{ix}"), Icon::Close, theme)
+                    .tooltip(bhippi_ui_tooltip("Close", theme))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_side_tab(tab, window, cx);
+                    })),
+            );
+
+        let body = match tab {
+            PaneTab::Session => self.render_session(theme, window, cx),
+            PaneTab::Diff => self.render_diff(theme, cx),
+            PaneTab::Files => self.render_files(theme, window, cx),
+            PaneTab::Terminal => self.render_terminal(theme),
+            PaneTab::Browser => super::diff_pane::empty_state(
+                Icon::Globe,
+                "Browse with your agents",
+                "The browser pane is being built.",
+                theme,
+            ),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+            .into_any_element()
     }
 
     pub(super) fn render_error(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -129,4 +260,21 @@ impl Workspace {
                 .into_any_element(),
         )
     }
+}
+
+/// The 1 px line between stacked panes, with a taller invisible grip.
+fn split_handle(theme: &Theme) -> impl IntoElement {
+    let focus_ring = theme.focus_ring;
+    div().relative().flex_none().h(px(1.)).w_full().bg(theme.border).child(
+        div()
+            .id("side-split-handle")
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(-3.))
+            .h(px(7.))
+            .cursor(CursorStyle::ResizeRow)
+            .hover(move |s| s.bg(gpui::Rgba { a: 0.5, ..focus_ring }))
+            .on_drag(SplitDrag, |_, _, _, cx| cx.new(|_| NoGhost)),
+    )
 }

@@ -199,6 +199,18 @@ fn lists_diffs_and_reverts_changes() {
     let diff = file_diff(&repo, readme).unwrap();
     assert!(diff.contains("+world"), "{diff}");
     assert!(file_diff(&repo, &files[1]).unwrap().contains("+fresh"));
+    assert!(full_file_diff(&repo, &files[1]).unwrap().contains("+fresh"));
+
+    // Every file git would show, including new ones, relative to the folder.
+    std::fs::write(repo.join(".gitignore"), "ignored.log\n").unwrap();
+    std::fs::write(repo.join("ignored.log"), "x\n").unwrap();
+    assert_eq!(
+        list_files(&repo).unwrap(),
+        [".gitignore", "README.md", "new.txt", "src/lib.rs"].map(String::from)
+    );
+    assert_eq!(list_files(&repo.join("src")).unwrap(), ["lib.rs".to_string()]);
+    std::fs::remove_file(repo.join(".gitignore")).unwrap();
+    std::fs::remove_file(repo.join("ignored.log")).unwrap();
 
     // Paths are relative to the folder asked about.
     let in_src = changed_files(&repo.join("src")).unwrap();
