@@ -1,0 +1,9 @@
+[package]
+name = "bhippi-terminal"
+description = "Terminal panes for Bhippi OS: ConPTY shells and a GPUI terminal view."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

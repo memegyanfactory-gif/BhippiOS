@@ -523,6 +523,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-browser"
+version = "0.1.0"
+
+[[package]]
 name = "bhippi-core"
 version = "0.1.0"
 dependencies = [
@@ -550,6 +554,10 @@ version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "bhippi-mcp"
+version = "0.1.0"
 
 [[package]]
 name = "bhippi-media"
@@ -595,6 +603,10 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
 ]
+
+[[package]]
+name = "bhippi-terminal"
+version = "0.1.0"
 
 [[package]]
 name = "bhippi-ui"

@@ -1,0 +1,9 @@
+[package]
+name = "bhippi-browser"
+description = "The built-in browser: WebView2 tabs hosted in a GPUI pane, controlled over DevTools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
