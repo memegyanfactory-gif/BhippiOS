@@ -25,6 +25,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - run: cargo build -p bhippi
-      # Boots the real window, drives the view and store once, exits non-zero on failure.
-      - run: cargo run -p bhippi -- --smoke
+      # The smoke run needs the demo agent next to the app, so build both.
+      - run: cargo build -p bhippi -p bhippi-fake-agent
+      # Boots the real window and holds a conversation with the demo agent; exits non-zero on failure.
+      - run: ./target/debug/bhippi.exe --smoke

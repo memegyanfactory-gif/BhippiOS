@@ -1,0 +1,13 @@
+[package]
+name = "bhippi-ui"
+description = "Design tokens, components and chat views built on GPUI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-protocol.workspace = true
+gpui.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
+unicode-segmentation = "1.12"

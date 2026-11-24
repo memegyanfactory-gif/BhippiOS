@@ -465,6 +465,9 @@ Still open:
 
 - Done: plan; CLI research (docs/cli-spike.md); Git, Rust and C++ build tools installed.
 - Done (Phase 0, Rust): Cargo workspace; `bhippi-protocol` (events, records, planet names); `bhippi-store` (SQLite, migrations, event log); `bhippi` app with a GPUI window showing the project workspace shell (projects, planet-named chats, add/remove/archive, light/dark theme); 13 unit tests; `--smoke` run; CI workflow.
+- Done (Phase 1, first slice): adapter contract in `bhippi-protocol`; `bhippi-core` session runtime (one actor per chat, events saved before they reach the UI, status and native session id tracked, failed starts and mid-turn deaths reported); `bhippi-adapters` generic ACP adapter with built-in configs for OpenCode, Antigravity, Grok Build, Kimi Code and Gemini; `bhippi-fake-agent` scripted demo agent; `bhippi-ui` (theme, transcript model, markdown, multi-line text input, chat view with tool cards, approvals, task list); the app window wired to all of it. 97 tests; the smoke run holds a real conversation with the demo agent.
+- Wallpaper pack downloaded (14 live 4K, 10 stills; sources in `assets/wallpapers/LICENSES.md`); no anime-style clips found on free libraries.
 - Abandoned: the Electron scaffold built first was removed when the all-Rust decision was made.
-- Not done yet in Phase 0: pushing to GitHub (needs your sign-in and go-ahead); the `bhippi-ui` component crate is still inside `app/` and gets split out at the start of Phase 1.
-- Next: Phase 1 (core runtime, ACP adapter with fake agent, chat view).
+- Not done yet in Phase 1: the dedicated Claude Code adapter; an agent picker (new chats use the demo agent when it is present, otherwise OpenCode); none of the real CLIs has been run through the ACP adapter on this PC, only the demo agent; typing, clicking and IME in the composer were exercised by code paths and demo flags, not by hand; the cursor does not blink and the message list has no scrollbar.
+- Not done at all: pushing to GitHub (needs your sign-in and go-ahead).
+- Next: Claude Code adapter, agent picker and detection, then Phase 2 (many chats at once, split view).

@@ -1,0 +1,23 @@
+//! Design tokens, components and chat views built on GPUI.
+//!
+//! - [`theme`]: colors and fonts.
+//! - [`transcript`]: folds the agent event stream into renderable items (pure Rust).
+//! - [`markdown`]: markdown parsing (pure) and rendering to GPUI elements.
+//! - [`text_input`]: a multi-line composer input.
+//! - [`chat_view`]: the chat column: header, transcript, composer.
+
+pub mod chat_view;
+pub mod markdown;
+pub mod text_input;
+pub mod theme;
+pub mod transcript;
+
+pub use chat_view::{ChatView, ChatViewEvent};
+pub use text_input::{TextInput, TextInputEvent};
+pub use transcript::{Transcript, TranscriptItem};
+
+/// Registers the key bindings for every component in this crate.
+pub fn init(cx: &mut gpui::App) {
+    text_input::init(cx);
+    chat_view::init(cx);
+}

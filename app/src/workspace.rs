@@ -1,13 +1,16 @@
-use bhippi_protocol::{Chat, ChatStatus, Project};
+use std::path::PathBuf;
+use std::sync::PoisonError;
+
+use async_channel::Receiver;
+use bhippi_core::{ChatTarget, Core, CoreUpdate, SharedStore};
+use bhippi_protocol::{AgentEvent, Chat, ChatStatus, Project};
 use bhippi_store::Store;
+use bhippi_ui::theme::{FONT_SERIF, FONT_UI, Theme, active_theme};
+use bhippi_ui::{ChatView, ChatViewEvent};
 use gpui::{
-    AnyElement, Context, FontWeight, PathPromptOptions, Rgba, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, Context, Entity, FontWeight, PathPromptOptions, Rgba, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
-
-use crate::theme::{FONT_SERIF, FONT_UI, Theme};
-
-const DEFAULT_AGENT: &str = "claude";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaneTab {
@@ -32,7 +35,12 @@ impl PaneTab {
 
 /// The project workspace: sidebar, chat area, side pane.
 pub struct Workspace {
-    store: Store,
+    store: SharedStore,
+    core: Core,
+    /// Agent given to new chats.
+    default_agent: String,
+    /// Shows whichever chat is active; reloaded from the store on every switch.
+    chat_view: Entity<ChatView>,
     projects: Vec<Project>,
     chats: Vec<Chat>,
     active_chat: Option<String>,
@@ -40,25 +48,49 @@ pub struct Workspace {
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl Workspace {
-    pub fn new(store: Store) -> Self {
+    pub fn new(
+        store: SharedStore,
+        core: Core,
+        updates: Receiver<CoreUpdate>,
+        default_agent: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let chat_view = cx.new(|cx| ChatView::new(window, cx));
+        let subscription = cx.subscribe(&chat_view, |this, _, event: &ChatViewEvent, cx| {
+            this.on_chat_view_event(event, cx);
+        });
+
+        // Everything the agents do arrives here, already saved by the core.
+        cx.spawn(async move |this, cx| {
+            while let Ok(update) = updates.recv().await {
+                if this.update(cx, |this, cx| this.on_core_update(update, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         let mut this = Self {
             store,
+            core,
+            default_agent,
+            chat_view,
             projects: Vec::new(),
             chats: Vec::new(),
             active_chat: None,
             pane_tab: PaneTab::Files,
             confirm_remove: None,
             error: None,
+            _subscriptions: vec![subscription],
         };
         this.reload();
+        this.show_active_chat(cx);
         this
-    }
-
-    pub fn projects(&self) -> &[Project] {
-        &self.projects
     }
 
     pub fn chats(&self) -> &[Chat] {
@@ -69,8 +101,16 @@ impl Workspace {
         self.error.as_ref().map(|message| message.as_ref())
     }
 
-    /// Records a failed action so the UI shows it instead of dropping it.
-    fn attempt<T>(&mut self, result: bhippi_store::Result<T>) -> Option<T> {
+    pub fn chat_view(&self) -> &Entity<ChatView> {
+        &self.chat_view
+    }
+
+    /// Runs a store call; a failure is shown in the UI instead of being dropped.
+    fn with_store<T>(
+        &mut self,
+        call: impl FnOnce(&mut Store) -> bhippi_store::Result<T>,
+    ) -> Option<T> {
+        let result = call(&mut self.store.lock().unwrap_or_else(PoisonError::into_inner));
         match result {
             Ok(value) => Some(value),
             Err(err) => {
@@ -81,12 +121,10 @@ impl Workspace {
     }
 
     fn reload(&mut self) {
-        let projects = self.store.list_projects();
-        if let Some(projects) = self.attempt(projects) {
+        if let Some(projects) = self.with_store(|store| store.list_projects()) {
             self.projects = projects;
         }
-        let chats = self.store.list_chats();
-        if let Some(chats) = self.attempt(chats) {
+        if let Some(chats) = self.with_store(|store| store.list_chats()) {
             self.chats = chats;
         }
         let still_there =
@@ -96,34 +134,113 @@ impl Workspace {
         }
     }
 
+    fn active(&self) -> Option<(&Chat, &Project)> {
+        let chat = self.chats.iter().find(|c| Some(&c.id) == self.active_chat.as_ref())?;
+        let project = self.projects.iter().find(|p| p.id == chat.project_id)?;
+        Some((chat, project))
+    }
+
+    /// Points the chat view at the active chat and loads its saved history.
+    fn show_active_chat(&mut self, cx: &mut Context<Self>) {
+        let Some((chat, project)) = self.active() else {
+            self.chat_view.update(cx, |view, cx| view.clear(cx));
+            return;
+        };
+        let (chat_id, name, project_name, agent) = (
+            chat.id.clone(),
+            chat.display_name().to_string(),
+            project.name.clone(),
+            chat.agent_id.clone(),
+        );
+        let events = self.with_store(|store| store.list_events(&chat_id)).unwrap_or_default();
+        self.chat_view.update(cx, |view, cx| {
+            view.set_header(name, project_name, agent, cx);
+            view.load(events, cx);
+        });
+    }
+
     pub fn add_project(&mut self, path: &str) -> Option<Project> {
-        let result = self.store.add_project(path);
-        let project = self.attempt(result);
+        let project = self.with_store(|store| store.add_project(path));
         self.reload();
         project
     }
 
-    pub fn create_chat(&mut self, project_id: &str) -> Option<Chat> {
-        let result = self.store.create_chat(project_id, DEFAULT_AGENT);
-        let chat = self.attempt(result);
+    pub fn create_chat(&mut self, project_id: &str, cx: &mut Context<Self>) -> Option<Chat> {
+        let agent = self.default_agent.clone();
+        let chat = self.with_store(|store| store.create_chat(project_id, &agent));
         self.reload();
         if let Some(chat) = &chat {
             self.active_chat = Some(chat.id.clone());
         }
+        self.show_active_chat(cx);
         chat
     }
 
-    pub fn archive_chat(&mut self, chat_id: &str) {
-        let result = self.store.archive_chat(chat_id);
-        self.attempt(result);
-        self.reload();
+    fn select_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if self.active_chat.as_deref() != Some(chat_id) {
+            self.active_chat = Some(chat_id.to_string());
+            self.show_active_chat(cx);
+        }
     }
 
-    pub fn remove_project(&mut self, project_id: &str) {
-        let result = self.store.remove_project(project_id);
-        self.attempt(result);
+    pub fn archive_chat(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.core.close_chat(chat_id);
+        self.with_store(|store| store.archive_chat(chat_id));
+        self.reload();
+        self.show_active_chat(cx);
+    }
+
+    pub fn remove_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        for chat in self.chats.iter().filter(|c| c.project_id == project_id) {
+            self.core.close_chat(&chat.id);
+        }
+        self.with_store(|store| store.remove_project(project_id));
         self.confirm_remove = None;
         self.reload();
+        self.show_active_chat(cx);
+    }
+
+    /// Sends the text to the active chat's agent. False when no chat is active.
+    pub fn send_message(&mut self, text: String) -> bool {
+        let Some((chat, project)) = self.active() else { return false };
+        let target = ChatTarget {
+            chat_id: chat.id.clone(),
+            agent_id: chat.agent_id.clone(),
+            cwd: PathBuf::from(&project.path),
+        };
+        self.core.send_message(target, text);
+        true
+    }
+
+    fn on_chat_view_event(&mut self, event: &ChatViewEvent, cx: &mut Context<Self>) {
+        match event {
+            ChatViewEvent::Send(text) => {
+                self.send_message(text.clone());
+            }
+            ChatViewEvent::Approve { approval_id, decision } => {
+                if let Some(chat_id) = &self.active_chat {
+                    self.core.approve(chat_id, approval_id.clone(), *decision);
+                }
+            }
+            ChatViewEvent::Interrupt => {
+                if let Some(chat_id) = &self.active_chat {
+                    self.core.interrupt(chat_id);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_core_update(&mut self, update: CoreUpdate, cx: &mut Context<Self>) {
+        if let AgentEvent::Status { status } = &update.event
+            && let Some(chat) = self.chats.iter_mut().find(|c| c.id == update.chat_id)
+        {
+            chat.status = *status;
+        }
+        if self.active_chat.as_deref() == Some(update.chat_id.as_str()) {
+            self.chat_view.update(cx, |view, cx| view.push(&update.event, cx));
+        }
+        cx.notify();
     }
 
     fn prompt_add_project(&mut self, cx: &mut Context<Self>) {
@@ -148,7 +265,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::for_appearance(window.appearance());
+        let theme = active_theme(window, cx);
 
         div()
             .relative()
@@ -276,7 +393,7 @@ impl Workspace {
             )
             .child(icon_button(format!("new-chat-{}", project.id), "+", theme).on_click(
                 cx.listener(move |this, _, _, cx| {
-                    this.create_chat(&id_for_new);
+                    this.create_chat(&id_for_new, cx);
                     cx.notify();
                 }),
             ));
@@ -346,7 +463,7 @@ impl Workspace {
                             theme,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.remove_project(&project_id);
+                            this.remove_project(&project_id, cx);
                             cx.notify();
                         })),
                     ),
@@ -380,7 +497,7 @@ impl Workspace {
             .when(active, |s| s.bg(theme.bg_active))
             .when(!active, |s| s.hover(move |s| s.bg(hover_bg)))
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.active_chat = Some(id_for_select.clone());
+                this.select_chat(&id_for_select, cx);
                 cx.notify();
             }))
             .child(status_dot(chat.status, theme))
@@ -392,91 +509,29 @@ impl Workspace {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         // The row's own click handler must not also select the chat being archived.
                         cx.stop_propagation();
-                        this.archive_chat(&id_for_archive);
+                        this.archive_chat(&id_for_archive, cx);
                         cx.notify();
                     })),
             )
     }
 
-    fn render_chat_area(&self, theme: &Theme) -> impl IntoElement {
-        let chat = self.active_chat.as_ref().and_then(|id| self.chats.iter().find(|c| &c.id == id));
-        let project = chat.and_then(|c| self.projects.iter().find(|p| p.id == c.project_id));
-
-        let header = match chat {
-            Some(chat) => div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(status_dot(chat.status, theme))
-                .child(div().font_weight(FontWeight::MEDIUM).child(chat.display_name().to_string()))
-                .child(div().text_color(theme.text_faint).child("·"))
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(theme.text_muted)
-                        .child(project.map(|p| p.name.clone()).unwrap_or_default()),
-                ),
-            None => div().text_size(px(13.)).text_color(theme.text_muted).child("No chat selected"),
-        };
-
-        let (title, hint) = match chat {
-            Some(chat) => (
-                chat.planet_name.clone(),
-                "Agents are not connected yet. Chatting arrives in Phase 1.",
-            ),
-            None => (
-                "Welcome to Bhippi OS".to_string(),
-                "Add a project, then press + next to it to open a chat.",
-            ),
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
+    fn render_chat_area(&self, theme: &Theme) -> AnyElement {
+        let column = div().flex().flex_col().flex_1().min_w_0().h_full();
+        if self.active().is_some() {
+            return column.child(self.chat_view.clone()).into_any_element();
+        }
+        column
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_6()
+            .child(div().font_family(FONT_SERIF).text_size(px(24.)).child("Welcome to Bhippi OS"))
             .child(
                 div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .h(px(48.))
-                    .px_5()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(header),
+                    .text_color(theme.text_muted)
+                    .child("Add a project, then press + next to it to open a chat."),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .px_6()
-                    .child(div().font_family(FONT_SERIF).text_size(px(24.)).child(title))
-                    .child(div().text_color(theme.text_muted).child(hint)),
-            )
-            .child(
-                div().flex_none().px_6().pb_5().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .mx_auto()
-                        .max_w(px(768.))
-                        .h(px(52.))
-                        .px_4()
-                        .rounded(px(14.))
-                        .bg(theme.bg_raised)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_color(theme.text_faint)
-                        .child("Message an agent (available in Phase 1)"),
-                ),
-            )
+            .into_any_element()
     }
 
     fn render_side_pane(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {

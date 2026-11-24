@@ -1,13 +1,16 @@
 // A release build is a GUI app: no console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod theme;
 mod workspace;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
+use bhippi_adapters::{AcpAdapter, AcpAgentConfig, builtin_acp_agents};
+use bhippi_core::{Core, SharedStore};
+use bhippi_protocol::{AgentAdapter, AgentEvent, ChatStatus};
 use bhippi_store::Store;
 use gpui::{
     App, AppContext as _, Application, Bounds, TitlebarOptions, WindowBounds, WindowHandle,
@@ -16,8 +19,13 @@ use gpui::{
 
 use crate::workspace::Workspace;
 
-/// `--smoke`: boot against a throwaway data folder, drive the real view and
-/// store once, print a `SMOKE {json}` report, and exit non-zero on failure.
+/// The scripted agent that ships next to the app for trying things out and
+/// for the smoke run. It needs no account and no network.
+const DEMO_AGENT: &str = "demo";
+
+/// `--smoke`: boot against a throwaway data folder, hold a real conversation
+/// with the demo agent through the same path the UI uses, print a
+/// `SMOKE {json}` report, and exit non-zero on failure.
 struct Launch {
     data_dir: PathBuf,
     smoke: bool,
@@ -38,12 +46,48 @@ fn parse_launch() -> Result<Launch> {
     Ok(Launch { data_dir, smoke })
 }
 
+/// The demo agent's executable, when it sits next to this one.
+fn demo_agent_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.join(format!("bhippi-fake-agent{}", std::env::consts::EXE_SUFFIX));
+    path.is_file().then_some(path)
+}
+
+/// Every adapter the app knows, and the agent new chats get by default.
+fn adapters() -> (Vec<Arc<dyn AgentAdapter>>, String) {
+    let mut adapters: Vec<Arc<dyn AgentAdapter>> = builtin_acp_agents()
+        .into_iter()
+        .map(|config| Arc::new(AcpAdapter::new(config)) as Arc<dyn AgentAdapter>)
+        .collect();
+
+    // Until the agent picker exists, new chats use the demo agent when it is present.
+    let mut default_agent = "opencode".to_string();
+    if let Some(path) = demo_agent_path() {
+        let config = AcpAgentConfig::new(
+            DEMO_AGENT,
+            "Demo agent",
+            path.to_string_lossy(),
+            Vec::<String>::new(),
+        );
+        adapters.push(Arc::new(AcpAdapter::new(config)));
+        default_agent = DEMO_AGENT.to_string();
+    }
+    (adapters, default_agent)
+}
+
 fn main() -> Result<()> {
     let launch = parse_launch()?;
     let store =
         Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
+    let store: SharedStore = Arc::new(Mutex::new(store));
+
+    let (adapters, default_agent) = adapters();
+    let (core, updates) =
+        Core::new(store.clone(), adapters).context("could not start the session runtime")?;
 
     Application::new().run(move |cx: &mut App| {
+        bhippi_ui::init(cx);
+
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -57,7 +101,12 @@ fn main() -> Result<()> {
             ..Default::default()
         };
 
-        let window = match cx.open_window(options, |_, cx| cx.new(|_| Workspace::new(store))) {
+        let smoke_store = store.clone();
+        let smoke_agent = default_agent.clone();
+        let opened = cx.open_window(options, |window, cx| {
+            cx.new(|cx| Workspace::new(store, core, updates, default_agent, window, cx))
+        });
+        let window = match opened {
             Ok(window) => window,
             Err(err) => {
                 eprintln!("could not open the window: {err:#}");
@@ -75,72 +124,150 @@ fn main() -> Result<()> {
         cx.activate(true);
 
         if launch.smoke {
-            run_smoke(window, launch.data_dir.clone(), cx);
+            run_smoke(window, smoke_store, smoke_agent, launch.data_dir.clone(), cx);
         }
     });
     Ok(())
 }
 
-fn run_smoke(window: WindowHandle<Workspace>, data_dir: PathBuf, cx: &mut App) {
+fn run_smoke(
+    window: WindowHandle<Workspace>,
+    store: SharedStore,
+    default_agent: String,
+    data_dir: PathBuf,
+    cx: &mut App,
+) {
     cx.spawn(async move |cx| {
+        let executor = cx.background_executor().clone();
+        let timer = move |ms| executor.timer(Duration::from_millis(ms));
         // Let the first frame land so a rendering panic would surface before the checks.
-        cx.background_executor().timer(Duration::from_millis(400)).await;
+        timer(400).await;
+
+        let mut failures: Vec<String> = Vec::new();
+        if default_agent != DEMO_AGENT {
+            failures.push("the demo agent executable is not next to the app".into());
+        }
 
         let project_dir = data_dir.join("Demo Project");
         let _ = std::fs::create_dir_all(&project_dir);
 
-        let outcome = window.update(cx, |workspace, _, cx| {
-            let mut failures: Vec<String> = Vec::new();
-
+        // Set up a project and two chats, then send a message the way the composer does.
+        let setup = window.update(cx, |workspace, _, cx| {
             let project = workspace.add_project(&project_dir.to_string_lossy());
             let project_id = project.as_ref().map(|p| p.id.clone()).unwrap_or_default();
-            let first = workspace.create_chat(&project_id).map(|c| c.planet_name);
-            let second = workspace.create_chat(&project_id);
-            let second_name = second.as_ref().map(|c| c.planet_name.clone());
-
-            if project.as_ref().map(|p| p.name.as_str()) != Some("Demo Project") {
-                failures.push(format!("unexpected project: {project:?}"));
-            }
-            if (first.as_deref(), second_name.as_deref()) != (Some("Sun"), Some("Mercury")) {
-                failures.push(format!("unexpected chat names: {first:?}, {second_name:?}"));
-            }
-            if workspace.projects().len() != 1 || workspace.chats().len() != 2 {
-                failures.push("view state does not match the store".into());
-            }
+            let first = workspace.create_chat(&project_id, cx).map(|c| c.planet_name);
+            let second = workspace.create_chat(&project_id, cx);
+            let names = (first, second.as_ref().map(|c| c.planet_name.clone()));
 
             // A failed action must surface as a visible error, not vanish.
-            if workspace.create_chat("no-such-project").is_some() || workspace.error().is_none() {
-                failures.push("creating a chat in an unknown project did not report an error".into());
-            }
+            let bad = workspace.create_chat("no-such-project", cx).is_some();
+            let shown_error = workspace.error().map(str::to_string);
 
+            // The failed attempt must not have moved the selection off the second chat.
+            let sent = workspace.send_message("hello from the smoke run".into());
             cx.notify();
+            (project.map(|p| p.name), names, bad, shown_error, sent, second.map(|c| c.id))
+        });
+        let Ok((project, names, bad, shown_error, sent, chat_id)) = setup else {
+            println!("SMOKE {}", serde_json::json!({ "failures": ["window closed during setup"] }));
+            std::process::exit(1);
+        };
+        let chat_id = chat_id.unwrap_or_default();
+
+        if project.as_deref() != Some("Demo Project") {
+            failures.push(format!("unexpected project: {project:?}"));
+        }
+        if (names.0.as_deref(), names.1.as_deref()) != (Some("Sun"), Some("Mercury")) {
+            failures.push(format!("unexpected chat names: {names:?}"));
+        }
+        if bad || shown_error.is_none() {
+            failures.push("creating a chat in an unknown project did not report an error".into());
+        }
+        if !sent {
+            failures.push("the message could not be sent: no active chat".into());
+        }
+
+        // Wait for the agent's reply to come back through core -> store -> view.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut view_state = (0usize, ChatStatus::Idle, ChatStatus::Idle);
+        let mut saved: Vec<AgentEvent>;
+        loop {
+            timer(100).await;
+            saved = store
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .list_events(&chat_id)
+                .unwrap_or_default();
+            let read = window.update(cx, |workspace, _, cx| {
+                let transcript = workspace.chat_view().read(cx).transcript();
+                let sidebar = workspace
+                    .chats()
+                    .iter()
+                    .find(|c| c.id == chat_id)
+                    .map(|c| c.status)
+                    .unwrap_or_default();
+                (transcript.len(), transcript.status(), sidebar)
+            });
+            if let Ok(state) = read {
+                view_state = state;
+            }
+            let replied = saved.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. }));
+            let settled = matches!(saved.last(), Some(AgentEvent::Status { status }) if *status != ChatStatus::Running);
+            if (replied && settled) || Instant::now() > deadline {
+                break;
+            }
+        }
+
+        let reply = saved.iter().find_map(|e| match e {
+            AgentEvent::MessageDone { text, .. } => Some(text.clone()),
+            _ => None,
+        });
+        let saved_types: Vec<&str> = saved.iter().map(AgentEvent::type_name).collect();
+        if reply.as_deref().is_none_or(str::is_empty) {
+            failures.push(format!("no reply from the agent; saved events: {saved_types:?}"));
+        }
+        if !matches!(saved.first(), Some(AgentEvent::UserMessage { text, .. }) if text == "hello from the smoke run")
+        {
+            failures.push("the user's message was not saved first".into());
+        }
+        if saved.iter().any(|e| matches!(e, AgentEvent::MessageDelta { .. } | AgentEvent::Error { .. })) {
+            failures.push(format!("unexpected saved events: {saved_types:?}"));
+        }
+        let (items, view_status, sidebar_status) = view_state;
+        if items < 2 {
+            failures.push(format!("the chat view shows {items} items, expected the message and a reply"));
+        }
+        if view_status != ChatStatus::Idle || sidebar_status != ChatStatus::Idle {
+            failures.push(format!(
+                "status did not settle: view {view_status:?}, sidebar {sidebar_status:?}"
+            ));
+        }
+
+        let ok = failures.is_empty();
+        println!(
+            "SMOKE {}",
             serde_json::json!({
                 "version": env!("CARGO_PKG_VERSION"),
-                "project": project.map(|p| p.name),
-                "chats": workspace.chats().iter().map(|c| c.planet_name.clone()).collect::<Vec<_>>(),
-                "shownError": workspace.error(),
+                "project": project,
+                "chats": [names.0, names.1],
+                "shownError": shown_error,
+                "agent": default_agent,
+                "savedEvents": saved_types,
+                "reply": reply,
+                "viewItems": items,
                 "failures": failures,
             })
-        });
-
-        let ok = match &outcome {
-            Ok(report) => {
-                println!("SMOKE {report}");
-                report["failures"].as_array().is_some_and(|f| f.is_empty())
-            }
-            Err(err) => {
-                println!("SMOKE {}", serde_json::json!({ "failures": [format!("window closed: {err:#}")] }));
-                false
-            }
-        };
+        );
 
         // Keep the populated window up briefly so a screenshot can be taken.
-        let hold = std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        cx.background_executor().timer(Duration::from_millis(hold)).await;
+        let hold =
+            std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        timer(hold).await;
 
         // The database lives in the throwaway folder; close the window first so it is released.
         let _ = window.update(cx, |_, window, _| window.remove_window());
-        cx.background_executor().timer(Duration::from_millis(100)).await;
+        timer(100).await;
+        drop(store);
         let _ = std::fs::remove_dir_all(&data_dir);
         std::process::exit(if ok { 0 } else { 1 });
     })

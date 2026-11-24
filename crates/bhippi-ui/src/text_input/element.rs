@@ -1,0 +1,371 @@
+//! The custom element that shapes, paints and hit-tests the input's text.
+
+use std::ops::Range;
+
+use gpui::{
+    App, AvailableSpace, Bounds, ContentMask, Element, ElementId, ElementInputHandler, Entity,
+    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, PaintQuad, Pixels, Point,
+    Size, Style, TextAlign, TextRun, UnderlineStyle, Window, WrappedLine, fill, point, px,
+    relative, size,
+};
+
+use super::TextInput;
+use crate::theme::Theme;
+
+/// The text as last laid out, for hit-testing between frames.
+pub(super) struct InputLayout {
+    lines: Vec<WrappedLine>,
+    /// Byte offset where each logical line starts.
+    starts: Vec<usize>,
+    pub line_height: Pixels,
+    /// The visible viewport, in window coordinates.
+    pub bounds: Bounds<Pixels>,
+    pub scroll_top: Pixels,
+    /// The lines are the placeholder, not the content.
+    pub is_placeholder: bool,
+}
+
+impl InputLayout {
+    fn new(lines: Vec<WrappedLine>, line_height: Pixels, is_placeholder: bool) -> Self {
+        let mut starts = Vec::with_capacity(lines.len());
+        let mut start = 0;
+        for line in &lines {
+            starts.push(start);
+            start += line.len() + 1;
+        }
+        Self {
+            lines,
+            starts,
+            line_height,
+            bounds: Bounds::default(),
+            scroll_top: px(0.),
+            is_placeholder,
+        }
+    }
+
+    fn rows(line: &WrappedLine) -> usize {
+        line.wrap_boundaries().len() + 1
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.lines.iter().map(Self::rows).sum::<usize>().max(1)
+    }
+
+    pub fn content_height(&self) -> Pixels {
+        self.line_height * self.row_count() as f32
+    }
+
+    /// Window position of the content's top-left corner, after scrolling.
+    pub fn content_origin(&self) -> Point<Pixels> {
+        self.bounds.origin - point(px(0.), self.scroll_top)
+    }
+
+    /// Position of `index`, relative to the content's top-left corner.
+    pub fn position_for_index(&self, index: usize) -> Point<Pixels> {
+        let mut y = px(0.);
+        for (line, start) in self.lines.iter().zip(&self.starts) {
+            let end = start + line.len();
+            if index <= end {
+                let local = index.saturating_sub(*start);
+                let position = line
+                    .position_for_index(local, self.line_height)
+                    .unwrap_or_else(|| point(px(0.), px(0.)));
+                return point(position.x, y + position.y);
+            }
+            y += self.line_height * Self::rows(line) as f32;
+        }
+        // Past the end: the end of the last line.
+        match (self.lines.last(), self.starts.last()) {
+            (Some(line), Some(_)) => {
+                let y = y - self.line_height * Self::rows(line) as f32;
+                let position = line
+                    .position_for_index(line.len(), self.line_height)
+                    .unwrap_or_else(|| point(px(0.), px(0.)));
+                point(position.x, y + position.y)
+            }
+            _ => point(px(0.), px(0.)),
+        }
+    }
+
+    /// The byte index nearest `position`, relative to the content's top-left corner.
+    pub fn index_for_position(&self, position: Point<Pixels>) -> usize {
+        if self.is_placeholder {
+            return 0;
+        }
+        let mut y = px(0.);
+        let last = self.lines.len().saturating_sub(1);
+        for (ix, (line, start)) in self.lines.iter().zip(&self.starts).enumerate() {
+            let height = self.line_height * Self::rows(line) as f32;
+            if position.y < y + height || ix == last {
+                let local_y = (position.y - y).max(px(0.)).min(height - px(1.));
+                let local = point(position.x.max(px(0.)), local_y);
+                let index = match line.closest_index_for_position(local, self.line_height) {
+                    Ok(index) | Err(index) => index,
+                };
+                return start + index.min(line.len());
+            }
+            y += height;
+        }
+        0
+    }
+
+    /// Window bounds of `range` on its first row (for IME candidate windows).
+    pub fn bounds_for_range(&self, range: Range<usize>) -> Bounds<Pixels> {
+        let origin = self.content_origin();
+        let start = self.position_for_index(range.start);
+        let end = self.position_for_index(range.end);
+        let right = if end.y == start.y { end.x } else { start.x + px(1.) };
+        Bounds::from_corners(
+            origin + start,
+            origin + point(right.max(start.x + px(1.)), start.y + self.line_height),
+        )
+    }
+
+    /// Selection highlight rectangles in window coordinates.
+    fn selection_quads(&self, range: &Range<usize>, color: Hsla) -> Vec<PaintQuad> {
+        if range.is_empty() || self.is_placeholder {
+            return Vec::new();
+        }
+        let origin = self.content_origin();
+        let width = self.bounds.size.width;
+        let line_height = self.line_height;
+        let start = self.position_for_index(range.start);
+        let end = self.position_for_index(range.end);
+        let rect = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+            fill(
+                Bounds::from_corners(origin + point(left, top), origin + point(right, bottom)),
+                color,
+            )
+        };
+        if start.y == end.y {
+            return vec![rect(start.x, start.y, end.x, start.y + line_height)];
+        }
+        let mut quads = vec![rect(start.x, start.y, width, start.y + line_height)];
+        if end.y > start.y + line_height {
+            quads.push(rect(px(0.), start.y + line_height, width, end.y));
+        }
+        quads.push(rect(px(0.), end.y, end.x.max(px(4.)), end.y + line_height));
+        quads
+    }
+}
+
+pub(super) struct TextElement {
+    input: Entity<TextInput>,
+    text_color: Hsla,
+    placeholder_color: Hsla,
+    selection_color: Hsla,
+    cursor_color: Hsla,
+}
+
+impl TextElement {
+    pub fn new(input: Entity<TextInput>, theme: &Theme, disabled: bool) -> Self {
+        Self {
+            input,
+            text_color: if disabled { theme.text_faint.into() } else { theme.text.into() },
+            placeholder_color: theme.text_faint.into(),
+            selection_color: theme.selection.into(),
+            cursor_color: theme.accent.into(),
+        }
+    }
+
+    /// The display text and its style runs (the placeholder when empty).
+    fn display(&self, window: &Window, cx: &App) -> (String, Vec<TextRun>, bool) {
+        let input = self.input.read(cx);
+        let style = window.text_style();
+        let is_placeholder = input.content.is_empty();
+        let (text, color) = if is_placeholder {
+            (input.placeholder.to_string(), self.placeholder_color)
+        } else {
+            (input.content.clone(), self.text_color)
+        };
+        let base = TextRun { color, ..style.to_run(text.len()) };
+        let runs = match input.marked_range.as_ref().filter(|_| !is_placeholder) {
+            Some(marked) if marked.end <= text.len() => [
+                TextRun { len: marked.start, ..base.clone() },
+                TextRun {
+                    len: marked.end - marked.start,
+                    underline: Some(UnderlineStyle {
+                        color: Some(color),
+                        thickness: px(1.),
+                        wavy: false,
+                    }),
+                    ..base.clone()
+                },
+                TextRun { len: text.len() - marked.end, ..base },
+            ]
+            .into_iter()
+            .filter(|run| run.len > 0)
+            .collect(),
+            _ => vec![base],
+        };
+        (text, runs, is_placeholder)
+    }
+
+    fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> InputLayout {
+        let (text, runs, is_placeholder) = self.display(window, cx);
+        let font_size = window.text_style().font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let lines = window
+            .text_system()
+            .shape_text(text.into(), font_size, &runs, width, None)
+            .map(|lines| lines.into_iter().collect())
+            .unwrap_or_default();
+        InputLayout::new(lines, line_height, is_placeholder)
+    }
+}
+
+pub(super) struct PrepaintState {
+    layout: InputLayout,
+    selections: Vec<PaintQuad>,
+    cursor: Option<PaintQuad>,
+}
+
+impl IntoElement for TextElement {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for TextElement {
+    type RequestLayoutState = ();
+    type PrepaintState = PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        _: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        let element = Self {
+            input: self.input.clone(),
+            text_color: self.text_color,
+            placeholder_color: self.placeholder_color,
+            selection_color: self.selection_color,
+            cursor_color: self.cursor_color,
+        };
+        let layout_id =
+            window.request_measured_layout(style, move |known, available, window, cx| {
+                let width = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) => Some(width),
+                    _ => None,
+                });
+                let layout = element.shape(width, window, cx);
+                let max_lines = element.input.read(cx).max_lines;
+                let rows = layout.row_count().clamp(1, max_lines);
+                size(width.unwrap_or_default(), layout.line_height * rows as f32)
+            });
+        (layout_id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        let mut layout = self.shape(Some(bounds.size.width), window, cx);
+        layout.bounds = bounds;
+
+        let input = self.input.read(cx);
+        let cursor = input.cursor_offset();
+        let selected = input.selected_range.clone();
+        let line_height = layout.line_height;
+        let max_scroll = (layout.content_height() - bounds.size.height).max(px(0.));
+        let mut scroll_top = input.scroll_top;
+        if input.scroll_to_cursor {
+            let cursor_y = layout.position_for_index(cursor).y;
+            if cursor_y < scroll_top {
+                scroll_top = cursor_y;
+            } else if cursor_y + line_height > scroll_top + bounds.size.height {
+                scroll_top = cursor_y + line_height - bounds.size.height;
+            }
+        }
+        scroll_top = scroll_top.max(px(0.)).min(max_scroll);
+        layout.scroll_top = scroll_top;
+        self.input.update(cx, |input, _| {
+            input.scroll_top = scroll_top;
+            input.scroll_to_cursor = false;
+        });
+
+        let selections = layout.selection_quads(&selected, self.selection_color);
+        let cursor = selected.is_empty().then(|| {
+            let position = layout.content_origin() + layout.position_for_index(cursor);
+            fill(
+                Bounds::new(position, Size { width: px(1.5), height: line_height }),
+                self.cursor_color,
+            )
+        });
+        PrepaintState { layout, selections, cursor }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let (focus_handle, disabled) = {
+            let input = self.input.read(cx);
+            (input.focus_handle.clone(), input.disabled)
+        };
+        window.handle_input(
+            &focus_handle,
+            ElementInputHandler::new(bounds, self.input.clone()),
+            cx,
+        );
+
+        let layout = &prepaint.layout;
+        let origin = layout.content_origin();
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for quad in prepaint.selections.drain(..) {
+                window.paint_quad(quad);
+            }
+            let mut y = origin.y;
+            for line in &layout.lines {
+                line.paint(
+                    point(origin.x, y),
+                    layout.line_height,
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                )
+                .ok();
+                y += layout.line_height * InputLayout::rows(line) as f32;
+            }
+            if focus_handle.is_focused(window)
+                && !disabled
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
+
+        let line_height = layout.line_height;
+        let layout = std::mem::replace(
+            &mut prepaint.layout,
+            InputLayout::new(Vec::new(), line_height, true),
+        );
+        self.input.update(cx, |input, _| input.last_layout = Some(layout));
+    }
+}

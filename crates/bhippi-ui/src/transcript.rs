@@ -1,0 +1,991 @@
+//! Folds the [`AgentEvent`] stream into the items a chat view renders.
+//!
+//! Pure data: no GPUI. Any event order is accepted without panicking, and the
+//! fold is deterministic, so replaying stored history always gives the same
+//! transcript. Deltas are not persisted, which is why a `MessageDone` with no
+//! prior deltas creates its message.
+
+use std::collections::HashMap;
+
+use bhippi_protocol::{
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PlanItem, ToolKind,
+};
+
+/// One renderable row of the transcript.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TranscriptItem {
+    User(UserMessage),
+    Assistant(AssistantMessage),
+    Thinking(ThinkingBlock),
+    Tool(ToolCall),
+    Approval(Approval),
+    /// A snapshot of the agent's plan; updated in place within one turn.
+    Plan(Vec<PlanItem>),
+    Error(ErrorNotice),
+    AccountNotice(AccountNotice),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserMessage {
+    pub message_id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantMessage {
+    pub message_id: String,
+    pub text: String,
+    /// `MessageDone` arrived; the text is final.
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThinkingBlock {
+    pub message_id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolState {
+    Running,
+    Ok,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub tool_call_id: String,
+    pub kind: ToolKind,
+    /// Empty when the call was only seen through an update or end event.
+    pub title: String,
+    pub input: Option<String>,
+    pub output: String,
+    pub state: ToolState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalState {
+    Pending,
+    /// The user answered from this UI.
+    Decided(ApprovalDecision),
+    /// Later events show the agent moved on; the answer is not known here.
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    pub approval_id: String,
+    pub tool_call_id: Option<String>,
+    pub kind: ToolKind,
+    pub title: String,
+    pub detail: Option<String>,
+    pub state: ApprovalState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorNotice {
+    pub message: String,
+    pub fatal: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountNotice {
+    pub reason: ExhaustedReason,
+    /// Unix seconds.
+    pub resets_at: Option<i64>,
+}
+
+/// Latest known usage. Each field keeps its last reported value, since
+/// adapters only report what their CLI reports.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Usage {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_tokens: Option<u64>,
+    pub cost_usd: Option<f64>,
+    pub context_used: Option<u64>,
+    pub context_limit: Option<u64>,
+}
+
+impl Usage {
+    /// Input plus output tokens, when either is known.
+    pub fn total_tokens(&self) -> Option<u64> {
+        match (self.input_tokens, self.output_tokens) {
+            (None, None) => None,
+            (input, output) => Some(input.unwrap_or(0).saturating_add(output.unwrap_or(0))),
+        }
+    }
+
+    /// Fraction of the context window in use, in `0.0..=1.0`.
+    pub fn context_fraction(&self) -> Option<f64> {
+        let used = self.context_used?;
+        let limit = self.context_limit.filter(|limit| *limit > 0)?;
+        Some((used as f64 / limit as f64).clamp(0.0, 1.0))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Key {
+    User(String),
+    Assistant(String),
+    Thinking(String),
+    Tool(String),
+    Approval(String),
+}
+
+/// The folded state of one chat.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Transcript {
+    items: Vec<TranscriptItem>,
+    status: ChatStatus,
+    usage: Option<Usage>,
+    plan: Vec<PlanItem>,
+    index: HashMap<Key, usize>,
+    last_user_ix: Option<usize>,
+    plan_ix: Option<usize>,
+}
+
+impl Transcript {
+    pub fn from_events<'a>(events: impl IntoIterator<Item = &'a AgentEvent>) -> Self {
+        let mut transcript = Self::default();
+        for event in events {
+            transcript.apply(event);
+        }
+        transcript
+    }
+
+    pub fn items(&self) -> &[TranscriptItem] {
+        &self.items
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    pub fn status(&self) -> ChatStatus {
+        self.status
+    }
+
+    pub fn usage(&self) -> Option<&Usage> {
+        self.usage.as_ref()
+    }
+
+    /// The most recent plan, empty when the agent has not reported one.
+    pub fn plan(&self) -> &[PlanItem] {
+        &self.plan
+    }
+
+    /// The most recent approval still waiting for the user.
+    pub fn pending_approval(&self) -> Option<&Approval> {
+        self.items.iter().rev().find_map(|item| match item {
+            TranscriptItem::Approval(approval) if approval.state == ApprovalState::Pending => {
+                Some(approval)
+            }
+            _ => None,
+        })
+    }
+
+    /// Records the user's answer to a pending approval. Returns the index of
+    /// the changed item, or `None` when the id is unknown or already resolved.
+    pub fn resolve_approval(
+        &mut self,
+        approval_id: &str,
+        decision: ApprovalDecision,
+    ) -> Option<usize> {
+        let ix = self.find(&Key::Approval(approval_id.to_string()))?;
+        match self.items.get_mut(ix) {
+            Some(TranscriptItem::Approval(approval))
+                if approval.state == ApprovalState::Pending =>
+            {
+                approval.state = ApprovalState::Decided(decision);
+                Some(ix)
+            }
+            _ => None,
+        }
+    }
+
+    /// Folds one event in. Returns the lowest item index that changed or was
+    /// inserted (items after it may have changed too), or `None` when no item
+    /// changed (status and usage updates, for instance).
+    pub fn apply(&mut self, event: &AgentEvent) -> Option<usize> {
+        match event {
+            AgentEvent::UserMessage { message_id, text } => self.user_message(message_id, text),
+            AgentEvent::SessionReady { .. } | AgentEvent::FileChanged { .. } => None,
+            AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
+            AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
+            AgentEvent::ThinkingDelta { message_id, text } => self.thinking_delta(message_id, text),
+            AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
+                self.tool_start(tool_call_id, *kind, title, input.as_deref())
+            }
+            AgentEvent::ToolUpdate { tool_call_id, output } => {
+                // `output` is the whole output so far, not an increment.
+                let existed = self.find(&Key::Tool(tool_call_id.clone())).is_some();
+                let ix = self.tool_or_placeholder(tool_call_id);
+                let mut changed = !existed;
+                if let Some(TranscriptItem::Tool(tool)) = self.items.get_mut(ix)
+                    && tool.output != *output
+                {
+                    tool.output.clone_from(output);
+                    changed = true;
+                }
+                min_ix(changed.then_some(ix), self.resolve_approvals_for_tool(tool_call_id))
+            }
+            AgentEvent::ToolEnd { tool_call_id, ok, output } => {
+                let ix = self.tool_or_placeholder(tool_call_id);
+                if let Some(TranscriptItem::Tool(tool)) = self.items.get_mut(ix) {
+                    tool.state = if *ok { ToolState::Ok } else { ToolState::Failed };
+                    if let Some(output) = output.as_ref().filter(|output| !output.is_empty()) {
+                        tool.output.clone_from(output);
+                    }
+                }
+                min_ix(Some(ix), self.resolve_approvals_for_tool(tool_call_id))
+            }
+            AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail } => {
+                let key = Key::Approval(approval_id.clone());
+                if let Some(ix) = self.find(&key) {
+                    if let Some(TranscriptItem::Approval(approval)) = self.items.get_mut(ix) {
+                        approval.tool_call_id.clone_from(tool_call_id);
+                        approval.kind = *kind;
+                        approval.title.clone_from(title);
+                        approval.detail.clone_from(detail);
+                    }
+                    Some(ix)
+                } else {
+                    Some(self.push(
+                        Some(key),
+                        TranscriptItem::Approval(Approval {
+                            approval_id: approval_id.clone(),
+                            tool_call_id: tool_call_id.clone(),
+                            kind: *kind,
+                            title: title.clone(),
+                            detail: detail.clone(),
+                            state: ApprovalState::Pending,
+                        }),
+                    ))
+                }
+            }
+            AgentEvent::PlanUpdate { items } => self.plan_update(items),
+            AgentEvent::Usage {
+                input_tokens,
+                output_tokens,
+                cache_tokens,
+                cost_usd,
+                context_used,
+                context_limit,
+            } => {
+                let usage = self.usage.get_or_insert_with(Usage::default);
+                merge(&mut usage.input_tokens, *input_tokens);
+                merge(&mut usage.output_tokens, *output_tokens);
+                merge(&mut usage.cache_tokens, *cache_tokens);
+                merge(&mut usage.cost_usd, *cost_usd);
+                merge(&mut usage.context_used, *context_used);
+                merge(&mut usage.context_limit, *context_limit);
+                None
+            }
+            AgentEvent::Status { status } => {
+                self.status = *status;
+                match status {
+                    ChatStatus::Waiting => None,
+                    ChatStatus::Idle
+                    | ChatStatus::Running
+                    | ChatStatus::Done
+                    | ChatStatus::Error => self.resolve_pending_where(|_| true),
+                }
+            }
+            AgentEvent::AccountExhausted { reason, resets_at } => Some(self.push(
+                None,
+                TranscriptItem::AccountNotice(AccountNotice {
+                    reason: *reason,
+                    resets_at: *resets_at,
+                }),
+            )),
+            AgentEvent::Error { message, fatal } => Some(self.push(
+                None,
+                TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
+            )),
+        }
+    }
+
+    fn user_message(&mut self, message_id: &str, text: &str) -> Option<usize> {
+        let key = Key::User(message_id.to_string());
+        if let Some(ix) = self.find(&key) {
+            if let Some(TranscriptItem::User(message)) = self.items.get_mut(ix) {
+                message.text = text.to_string();
+            }
+            return Some(ix);
+        }
+        let item = TranscriptItem::User(UserMessage {
+            message_id: message_id.to_string(),
+            text: text.to_string(),
+        });
+        let ix = self.push(Some(key), item);
+        self.last_user_ix = Some(ix);
+        Some(ix)
+    }
+
+    fn message_delta(&mut self, message_id: &str, text: &str) -> Option<usize> {
+        if text.is_empty() {
+            return None;
+        }
+        let key = Key::Assistant(message_id.to_string());
+        if let Some(ix) = self.find(&key) {
+            return match self.items.get_mut(ix) {
+                // A delta after Done would duplicate text the final message already has.
+                Some(TranscriptItem::Assistant(message)) if !message.done => {
+                    message.text.push_str(text);
+                    Some(ix)
+                }
+                _ => None,
+            };
+        }
+        let item = TranscriptItem::Assistant(AssistantMessage {
+            message_id: message_id.to_string(),
+            text: text.to_string(),
+            done: false,
+        });
+        Some(self.push(Some(key), item))
+    }
+
+    fn message_done(&mut self, message_id: &str, text: &str) -> Option<usize> {
+        let key = Key::Assistant(message_id.to_string());
+        if let Some(ix) = self.find(&key) {
+            if let Some(TranscriptItem::Assistant(message)) = self.items.get_mut(ix) {
+                if message.done && message.text == text {
+                    return None;
+                }
+                message.text = text.to_string();
+                message.done = true;
+            }
+            return Some(ix);
+        }
+        let item = TranscriptItem::Assistant(AssistantMessage {
+            message_id: message_id.to_string(),
+            text: text.to_string(),
+            done: true,
+        });
+        Some(self.push(Some(key), item))
+    }
+
+    fn thinking_delta(&mut self, message_id: &str, text: &str) -> Option<usize> {
+        if text.is_empty() {
+            return None;
+        }
+        let key = Key::Thinking(message_id.to_string());
+        if let Some(ix) = self.find(&key) {
+            if let Some(TranscriptItem::Thinking(block)) = self.items.get_mut(ix) {
+                block.text.push_str(text);
+            }
+            return Some(ix);
+        }
+        let item = TranscriptItem::Thinking(ThinkingBlock {
+            message_id: message_id.to_string(),
+            text: text.to_string(),
+        });
+        // Thinking belongs before the text it led to, even if it arrives late.
+        if let Some(message_ix) = self.find(&Key::Assistant(message_id.to_string())) {
+            self.items.insert(message_ix, item);
+            self.reindex();
+            return Some(message_ix);
+        }
+        Some(self.push(Some(key), item))
+    }
+
+    fn tool_start(
+        &mut self,
+        tool_call_id: &str,
+        kind: ToolKind,
+        title: &str,
+        input: Option<&str>,
+    ) -> Option<usize> {
+        let key = Key::Tool(tool_call_id.to_string());
+        if let Some(ix) = self.find(&key) {
+            if let Some(TranscriptItem::Tool(tool)) = self.items.get_mut(ix) {
+                tool.kind = kind;
+                tool.title = title.to_string();
+                if input.is_some() {
+                    tool.input = input.map(str::to_string);
+                }
+            }
+            return Some(ix);
+        }
+        let item = TranscriptItem::Tool(ToolCall {
+            tool_call_id: tool_call_id.to_string(),
+            kind,
+            title: title.to_string(),
+            input: input.map(str::to_string),
+            output: String::new(),
+            state: ToolState::Running,
+        });
+        Some(self.push(Some(key), item))
+    }
+
+    /// The tool card for `tool_call_id`, created as a placeholder when its
+    /// start was never seen.
+    fn tool_or_placeholder(&mut self, tool_call_id: &str) -> usize {
+        let key = Key::Tool(tool_call_id.to_string());
+        if let Some(ix) = self.find(&key) {
+            return ix;
+        }
+        let item = TranscriptItem::Tool(ToolCall {
+            tool_call_id: tool_call_id.to_string(),
+            kind: ToolKind::Other,
+            title: String::new(),
+            input: None,
+            output: String::new(),
+            state: ToolState::Running,
+        });
+        self.push(Some(key), item)
+    }
+
+    fn plan_update(&mut self, items: &[PlanItem]) -> Option<usize> {
+        self.plan = items.to_vec();
+        let in_this_turn = match (self.plan_ix, self.last_user_ix) {
+            (Some(plan_ix), Some(user_ix)) => plan_ix > user_ix,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        match self.plan_ix {
+            Some(ix) if in_this_turn => {
+                if let Some(TranscriptItem::Plan(plan)) = self.items.get_mut(ix) {
+                    if plan.as_slice() == items {
+                        return None;
+                    }
+                    *plan = items.to_vec();
+                }
+                Some(ix)
+            }
+            _ if items.is_empty() => None,
+            _ => {
+                let ix = self.push(None, TranscriptItem::Plan(items.to_vec()));
+                self.plan_ix = Some(ix);
+                Some(ix)
+            }
+        }
+    }
+
+    fn resolve_approvals_for_tool(&mut self, tool_call_id: &str) -> Option<usize> {
+        self.resolve_pending_where(|approval| {
+            approval.tool_call_id.as_deref() == Some(tool_call_id)
+        })
+    }
+
+    fn resolve_pending_where(&mut self, matches: impl Fn(&Approval) -> bool) -> Option<usize> {
+        let mut lowest = None;
+        for (ix, item) in self.items.iter_mut().enumerate() {
+            if let TranscriptItem::Approval(approval) = item
+                && approval.state == ApprovalState::Pending
+                && matches(approval)
+            {
+                approval.state = ApprovalState::Resolved;
+                lowest = min_ix(lowest, Some(ix));
+            }
+        }
+        lowest
+    }
+
+    fn find(&self, key: &Key) -> Option<usize> {
+        self.index.get(key).copied()
+    }
+
+    fn push(&mut self, key: Option<Key>, item: TranscriptItem) -> usize {
+        let ix = self.items.len();
+        self.items.push(item);
+        if let Some(key) = key {
+            self.index.insert(key, ix);
+        }
+        ix
+    }
+
+    /// Rebuilds the lookup tables after an insertion shifted indices.
+    fn reindex(&mut self) {
+        self.index.clear();
+        self.last_user_ix = None;
+        self.plan_ix = None;
+        for (ix, item) in self.items.iter().enumerate() {
+            let key = match item {
+                TranscriptItem::User(message) => {
+                    self.last_user_ix = Some(ix);
+                    Key::User(message.message_id.clone())
+                }
+                TranscriptItem::Assistant(message) => Key::Assistant(message.message_id.clone()),
+                TranscriptItem::Thinking(block) => Key::Thinking(block.message_id.clone()),
+                TranscriptItem::Tool(tool) => Key::Tool(tool.tool_call_id.clone()),
+                TranscriptItem::Approval(approval) => Key::Approval(approval.approval_id.clone()),
+                TranscriptItem::Plan(_) => {
+                    self.plan_ix = Some(ix);
+                    continue;
+                }
+                TranscriptItem::Error(_) | TranscriptItem::AccountNotice(_) => continue,
+            };
+            self.index.insert(key, ix);
+        }
+    }
+}
+
+fn merge<T>(slot: &mut Option<T>, value: Option<T>) {
+    if value.is_some() {
+        *slot = value;
+    }
+}
+
+fn min_ix(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::PlanItemStatus;
+
+    use super::*;
+
+    fn user(id: &str, text: &str) -> AgentEvent {
+        AgentEvent::UserMessage { message_id: id.into(), text: text.into() }
+    }
+    fn delta(id: &str, text: &str) -> AgentEvent {
+        AgentEvent::MessageDelta { message_id: id.into(), text: text.into() }
+    }
+    fn done(id: &str, text: &str) -> AgentEvent {
+        AgentEvent::MessageDone { message_id: id.into(), text: text.into() }
+    }
+    fn thinking(id: &str, text: &str) -> AgentEvent {
+        AgentEvent::ThinkingDelta { message_id: id.into(), text: text.into() }
+    }
+    fn tool_start(id: &str, title: &str) -> AgentEvent {
+        AgentEvent::ToolStart {
+            tool_call_id: id.into(),
+            kind: ToolKind::Bash,
+            title: title.into(),
+            input: Some("ls -la".into()),
+        }
+    }
+    fn tool_update(id: &str, output: &str) -> AgentEvent {
+        AgentEvent::ToolUpdate { tool_call_id: id.into(), output: output.into() }
+    }
+    fn tool_end(id: &str, ok: bool, output: Option<&str>) -> AgentEvent {
+        AgentEvent::ToolEnd { tool_call_id: id.into(), ok, output: output.map(Into::into) }
+    }
+    fn approval(id: &str, tool: Option<&str>) -> AgentEvent {
+        AgentEvent::ApprovalRequest {
+            approval_id: id.into(),
+            tool_call_id: tool.map(Into::into),
+            kind: ToolKind::Edit,
+            title: "Edit main.rs".into(),
+            detail: None,
+        }
+    }
+    fn status(status: ChatStatus) -> AgentEvent {
+        AgentEvent::Status { status }
+    }
+    fn plan(items: &[(&str, PlanItemStatus)]) -> AgentEvent {
+        AgentEvent::PlanUpdate {
+            items: items
+                .iter()
+                .map(|(content, status)| PlanItem { content: (*content).into(), status: *status })
+                .collect(),
+        }
+    }
+
+    fn assistant_texts(transcript: &Transcript) -> Vec<(&str, &str, bool)> {
+        transcript
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                TranscriptItem::Assistant(m) => {
+                    Some((m.message_id.as_str(), m.text.as_str(), m.done))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn approval_state(transcript: &Transcript, id: &str) -> Option<ApprovalState> {
+        transcript.items().iter().find_map(|item| match item {
+            TranscriptItem::Approval(a) if a.approval_id == id => Some(a.state),
+            _ => None,
+        })
+    }
+
+    fn tool<'a>(transcript: &'a Transcript, id: &str) -> Option<&'a ToolCall> {
+        transcript.items().iter().find_map(|item| match item {
+            TranscriptItem::Tool(t) if t.tool_call_id == id => Some(t),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn empty_transcript_has_defaults() {
+        let transcript = Transcript::default();
+        assert!(transcript.is_empty());
+        assert_eq!(transcript.status(), ChatStatus::Idle);
+        assert!(transcript.usage().is_none());
+        assert!(transcript.plan().is_empty());
+        assert!(transcript.pending_approval().is_none());
+    }
+
+    #[test]
+    fn deltas_accumulate_into_one_message() {
+        let t = Transcript::from_events(&[user("u1", "hi"), delta("m1", "Hel"), delta("m1", "lo")]);
+        assert_eq!(t.len(), 2);
+        assert_eq!(
+            t.items()[0],
+            TranscriptItem::User(UserMessage { message_id: "u1".into(), text: "hi".into() })
+        );
+        assert_eq!(assistant_texts(&t), vec![("m1", "Hello", false)]);
+    }
+
+    #[test]
+    fn done_replaces_streamed_text() {
+        let t = Transcript::from_events(&[delta("m1", "draft"), done("m1", "final")]);
+        assert_eq!(assistant_texts(&t), vec![("m1", "final", true)]);
+    }
+
+    #[test]
+    fn live_deltas_then_done_equal_loading_done_alone() {
+        let live = Transcript::from_events(&[
+            user("u1", "q"),
+            status(ChatStatus::Running),
+            thinking("m1", "hmm"),
+            delta("m1", "a"),
+            delta("m1", "b"),
+            done("m1", "ab"),
+            status(ChatStatus::Done),
+        ]);
+        let history = Transcript::from_events(&[
+            user("u1", "q"),
+            status(ChatStatus::Running),
+            thinking("m1", "hmm"),
+            done("m1", "ab"),
+            status(ChatStatus::Done),
+        ]);
+        assert_eq!(live.items(), history.items());
+        assert_eq!(live, history);
+    }
+
+    #[test]
+    fn replaying_history_twice_is_identical() {
+        let history = vec![
+            user("u1", "fix it"),
+            status(ChatStatus::Running),
+            done("m1", "On it."),
+            tool_start("t1", "cargo test"),
+            tool_end("t1", true, Some("ok")),
+            approval("a1", Some("t2")),
+            status(ChatStatus::Waiting),
+            plan(&[("one", PlanItemStatus::Completed)]),
+            AgentEvent::Error { message: "boom".into(), fatal: false },
+            status(ChatStatus::Done),
+        ];
+        let first = Transcript::from_events(&history);
+        let second = Transcript::from_events(&history);
+        assert_eq!(first, second);
+
+        let mut stepwise = Transcript::default();
+        for event in &history {
+            stepwise.apply(event);
+        }
+        assert_eq!(first, stepwise);
+    }
+
+    #[test]
+    fn interleaved_messages_stay_separate() {
+        let t = Transcript::from_events(&[
+            delta("a", "1"),
+            delta("b", "x"),
+            delta("a", "2"),
+            delta("b", "y"),
+            done("b", "xy!"),
+            delta("a", "3"),
+        ]);
+        assert_eq!(assistant_texts(&t), vec![("a", "123", false), ("b", "xy!", true)]);
+    }
+
+    #[test]
+    fn empty_deltas_create_nothing() {
+        let mut t = Transcript::default();
+        assert_eq!(t.apply(&delta("m1", "")), None);
+        assert_eq!(t.apply(&thinking("m1", "")), None);
+        assert!(t.is_empty());
+        t.apply(&delta("m1", "x"));
+        assert_eq!(t.apply(&delta("m1", "")), None);
+        assert_eq!(assistant_texts(&t), vec![("m1", "x", false)]);
+    }
+
+    #[test]
+    fn duplicate_done_keeps_one_message() {
+        let mut t = Transcript::from_events(&[done("m1", "hello")]);
+        assert_eq!(t.apply(&done("m1", "hello")), None);
+        assert_eq!(t.apply(&done("m1", "hello again")), Some(0));
+        assert_eq!(assistant_texts(&t), vec![("m1", "hello again", true)]);
+    }
+
+    #[test]
+    fn delta_after_done_is_ignored() {
+        let mut t = Transcript::from_events(&[done("m1", "final")]);
+        assert_eq!(t.apply(&delta("m1", " extra")), None);
+        assert_eq!(assistant_texts(&t), vec![("m1", "final", true)]);
+    }
+
+    #[test]
+    fn thinking_comes_before_its_message_even_when_late() {
+        let early =
+            Transcript::from_events(&[thinking("m1", "a"), thinking("m1", "b"), delta("m1", "x")]);
+        assert!(matches!(&early.items()[0], TranscriptItem::Thinking(b) if b.text == "ab"));
+        assert!(matches!(&early.items()[1], TranscriptItem::Assistant(_)));
+
+        let mut late = Transcript::from_events(&[user("u", "q"), delta("m1", "x")]);
+        assert_eq!(late.apply(&thinking("m1", "why")), Some(1));
+        assert!(matches!(&late.items()[1], TranscriptItem::Thinking(b) if b.text == "why"));
+        assert!(matches!(&late.items()[2], TranscriptItem::Assistant(_)));
+        // Lookups still work after the insertion shifted indices.
+        late.apply(&delta("m1", "y"));
+        late.apply(&thinking("m1", "!"));
+        assert_eq!(assistant_texts(&late), vec![("m1", "xy", false)]);
+        assert!(matches!(&late.items()[1], TranscriptItem::Thinking(b) if b.text == "why!"));
+        assert_eq!(late.len(), 3);
+    }
+
+    #[test]
+    fn tool_lifecycle() {
+        // Each update carries the whole output so far and replaces the previous one.
+        let mut t = Transcript::from_events(&[
+            tool_start("t1", "List files"),
+            tool_update("t1", "a\n"),
+            tool_update("t1", "a\nb\n"),
+        ]);
+        let call = tool(&t, "t1").expect("tool card");
+        assert_eq!(call.state, ToolState::Running);
+        assert_eq!(call.output, "a\nb\n");
+        assert_eq!(call.input.as_deref(), Some("ls -la"));
+        assert_eq!(t.apply(&tool_update("t1", "a\nb\n")), None, "unchanged output");
+        assert_eq!(t.apply(&tool_update("t1", "")), Some(0));
+        assert_eq!(tool(&t, "t1").map(|c| c.output.as_str()), Some(""));
+
+        let t = Transcript::from_events(&[
+            tool_start("t1", "List files"),
+            tool_update("t1", "partial"),
+            tool_end("t1", false, Some("exit 1")),
+        ]);
+        let call = tool(&t, "t1").expect("tool card");
+        assert_eq!(call.state, ToolState::Failed);
+        assert_eq!(call.output, "exit 1");
+
+        let t = Transcript::from_events(&[
+            tool_start("t1", "x"),
+            tool_update("t1", "kept"),
+            tool_end("t1", true, None),
+        ]);
+        assert_eq!(
+            tool(&t, "t1").map(|c| (c.state, c.output.as_str())),
+            Some((ToolState::Ok, "kept"))
+        );
+    }
+
+    #[test]
+    fn tool_end_or_update_without_start_is_tolerated() {
+        let t = Transcript::from_events(&[tool_end("ghost", true, Some("done"))]);
+        let call = tool(&t, "ghost").expect("placeholder card");
+        assert_eq!(call.state, ToolState::Ok);
+        assert_eq!(call.kind, ToolKind::Other);
+        assert!(call.title.is_empty());
+
+        let t = Transcript::from_events(&[
+            tool_update("ghost", "out"),
+            tool_start("ghost", "late title"),
+        ]);
+        assert_eq!(t.len(), 1);
+        let call = tool(&t, "ghost").expect("card");
+        assert_eq!(call.title, "late title");
+        assert_eq!(call.output, "out");
+    }
+
+    #[test]
+    fn approval_resolves_on_tool_events() {
+        let mut t = Transcript::from_events(&[approval("a1", Some("t1"))]);
+        assert_eq!(t.pending_approval().map(|a| a.approval_id.as_str()), Some("a1"));
+        t.apply(&tool_update("other", "x"));
+        assert_eq!(approval_state(&t, "a1"), Some(ApprovalState::Pending));
+        t.apply(&tool_end("t1", true, None));
+        assert_eq!(approval_state(&t, "a1"), Some(ApprovalState::Resolved));
+        assert!(t.pending_approval().is_none());
+    }
+
+    #[test]
+    fn approval_resolves_on_later_status_but_not_waiting() {
+        let mut t = Transcript::from_events(&[approval("a1", None), status(ChatStatus::Waiting)]);
+        assert_eq!(approval_state(&t, "a1"), Some(ApprovalState::Pending));
+        assert_eq!(t.apply(&status(ChatStatus::Running)), Some(0));
+        assert_eq!(approval_state(&t, "a1"), Some(ApprovalState::Resolved));
+        assert_eq!(t.status(), ChatStatus::Running);
+
+        for end in [ChatStatus::Idle, ChatStatus::Done, ChatStatus::Error] {
+            let t = Transcript::from_events(&[approval("a1", None), status(end)]);
+            assert_eq!(approval_state(&t, "a1"), Some(ApprovalState::Resolved));
+        }
+    }
+
+    #[test]
+    fn approval_resolves_from_the_ui() {
+        let mut t = Transcript::from_events(&[approval("a1", None)]);
+        assert_eq!(t.resolve_approval("nope", ApprovalDecision::Deny), None);
+        assert_eq!(t.resolve_approval("a1", ApprovalDecision::AllowAlways), Some(0));
+        assert_eq!(
+            approval_state(&t, "a1"),
+            Some(ApprovalState::Decided(ApprovalDecision::AllowAlways))
+        );
+        // A later status does not overwrite the recorded decision.
+        t.apply(&status(ChatStatus::Running));
+        assert_eq!(
+            approval_state(&t, "a1"),
+            Some(ApprovalState::Decided(ApprovalDecision::AllowAlways))
+        );
+        assert_eq!(t.resolve_approval("a1", ApprovalDecision::Deny), None);
+    }
+
+    #[test]
+    fn plan_updates_in_place_within_a_turn() {
+        let mut t = Transcript::from_events(&[
+            user("u1", "go"),
+            plan(&[("a", PlanItemStatus::InProgress), ("b", PlanItemStatus::Pending)]),
+            done("m1", "working"),
+            plan(&[("a", PlanItemStatus::Completed), ("b", PlanItemStatus::InProgress)]),
+        ]);
+        assert_eq!(t.len(), 3);
+        assert!(
+            matches!(&t.items()[1], TranscriptItem::Plan(items) if items[0].status == PlanItemStatus::Completed)
+        );
+        assert_eq!(t.plan().len(), 2);
+
+        t.apply(&user("u2", "more"));
+        t.apply(&plan(&[("c", PlanItemStatus::Pending)]));
+        assert_eq!(t.len(), 5);
+        assert!(matches!(&t.items()[4], TranscriptItem::Plan(items) if items[0].content == "c"));
+        assert_eq!(t.plan()[0].content, "c");
+    }
+
+    #[test]
+    fn usage_merges_reported_fields() {
+        let t = Transcript::from_events(&[
+            AgentEvent::Usage {
+                input_tokens: Some(100),
+                output_tokens: Some(20),
+                cache_tokens: None,
+                cost_usd: None,
+                context_used: Some(5_000),
+                context_limit: Some(200_000),
+            },
+            AgentEvent::Usage {
+                input_tokens: Some(150),
+                output_tokens: None,
+                cache_tokens: None,
+                cost_usd: Some(0.01),
+                context_used: None,
+                context_limit: None,
+            },
+        ]);
+        let usage = t.usage().copied().expect("usage");
+        assert_eq!(usage.input_tokens, Some(150));
+        assert_eq!(usage.output_tokens, Some(20));
+        assert_eq!(usage.total_tokens(), Some(170));
+        assert_eq!(usage.cost_usd, Some(0.01));
+        assert_eq!(usage.context_fraction(), Some(0.025));
+        assert_eq!(
+            Usage { context_used: Some(1), context_limit: Some(0), ..Usage::default() }
+                .context_fraction(),
+            None
+        );
+    }
+
+    #[test]
+    fn notices_are_items() {
+        let t = Transcript::from_events(&[
+            AgentEvent::Error { message: "bad".into(), fatal: true },
+            AgentEvent::AccountExhausted { reason: ExhaustedReason::RateLimit, resets_at: Some(9) },
+            AgentEvent::SessionReady { native_session_id: None },
+            AgentEvent::FileChanged {
+                path: "x".into(),
+                change: bhippi_protocol::FileChange::Created,
+            },
+        ]);
+        assert_eq!(t.len(), 2);
+        assert_eq!(
+            t.items()[0],
+            TranscriptItem::Error(ErrorNotice { message: "bad".into(), fatal: true })
+        );
+        assert_eq!(
+            t.items()[1],
+            TranscriptItem::AccountNotice(AccountNotice {
+                reason: ExhaustedReason::RateLimit,
+                resets_at: Some(9)
+            })
+        );
+    }
+
+    #[test]
+    fn sign_in_needed_shows_notice_then_fatal_error() {
+        let t = Transcript::from_events(&[
+            user("u1", "hi"),
+            AgentEvent::SessionReady { native_session_id: Some("s".into()) },
+            status(ChatStatus::Running),
+            AgentEvent::AccountExhausted { reason: ExhaustedReason::AuthExpired, resets_at: None },
+            AgentEvent::Error { message: "sign in again".into(), fatal: true },
+            status(ChatStatus::Error),
+        ]);
+        assert_eq!(t.len(), 3);
+        assert!(matches!(
+            t.items()[1],
+            TranscriptItem::AccountNotice(AccountNotice {
+                reason: ExhaustedReason::AuthExpired,
+                resets_at: None
+            })
+        ));
+        assert!(matches!(&t.items()[2], TranscriptItem::Error(e) if e.fatal));
+        assert_eq!(t.status(), ChatStatus::Error);
+    }
+
+    #[test]
+    fn apply_reports_the_lowest_changed_index() {
+        let mut t = Transcript::default();
+        assert_eq!(t.apply(&user("u", "q")), Some(0));
+        assert_eq!(t.apply(&status(ChatStatus::Running)), None);
+        assert_eq!(t.apply(&approval("a1", None)), Some(1));
+        assert_eq!(t.apply(&delta("m", "x")), Some(2));
+        assert_eq!(t.apply(&delta("m", "y")), Some(2));
+        assert_eq!(t.apply(&status(ChatStatus::Done)), Some(1));
+    }
+
+    #[test]
+    fn arbitrary_orders_do_not_panic() {
+        let events = vec![
+            tool_end("t", false, None),
+            done("m", ""),
+            delta("m", "late"),
+            thinking("m", "x"),
+            approval("a", Some("t")),
+            approval("a", None),
+            status(ChatStatus::Error),
+            plan(&[]),
+            user("u", ""),
+            user("u", "edited"),
+            plan(&[]),
+            tool_start("t", "again"),
+            tool_update("t", "more"),
+        ];
+        // Every prefix and every rotation folds without panicking.
+        for start in 0..events.len() {
+            let rotated: Vec<_> = events[start..].iter().chain(&events[..start]).cloned().collect();
+            let mut t = Transcript::default();
+            for event in &rotated {
+                t.apply(event);
+            }
+            assert_eq!(t, Transcript::from_events(&rotated));
+        }
+    }
+}

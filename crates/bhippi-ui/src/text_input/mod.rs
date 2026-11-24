@@ -1,0 +1,696 @@
+//! A multi-line text input for the chat composer.
+//!
+//! Based on GPUI's `examples/input.rs`, extended to wrap, grow from one line
+//! to [`TextInput::set_max_lines`] lines and then scroll. Enter submits,
+//! Shift+Enter inserts a newline. Text arrives through the platform input
+//! handler, so IME composition works.
+
+mod element;
+pub mod movement;
+
+use std::ops::Range;
+
+use gpui::{
+    App, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, ScrollWheelEvent, SharedString, UTF16Selection, Window, actions, div, point, prelude::*,
+    px,
+};
+
+use self::element::{InputLayout, TextElement};
+use crate::theme::{FONT_UI, active_theme};
+
+const KEY_CONTEXT: &str = "BhippiTextInput";
+
+actions!(
+    bhippi_text_input,
+    [
+        Backspace,
+        Delete,
+        DeleteWordLeft,
+        DeleteWordRight,
+        Left,
+        Right,
+        Up,
+        Down,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        Home,
+        End,
+        SelectHome,
+        SelectEnd,
+        MoveToStart,
+        MoveToEnd,
+        SelectAll,
+        Copy,
+        Cut,
+        Paste,
+        Confirm,
+        InsertNewline,
+        ShowCharacterPalette,
+    ]
+);
+
+/// Registers the input's key bindings. Call once at startup.
+pub fn init(cx: &mut App) {
+    let context = Some(KEY_CONTEXT);
+    let word = if cfg!(target_os = "macos") { "alt" } else { "ctrl" };
+    cx.bind_keys([
+        KeyBinding::new("backspace", Backspace, context),
+        KeyBinding::new("shift-backspace", Backspace, context),
+        KeyBinding::new("delete", Delete, context),
+        KeyBinding::new(&format!("{word}-backspace"), DeleteWordLeft, context),
+        KeyBinding::new(&format!("{word}-delete"), DeleteWordRight, context),
+        KeyBinding::new("left", Left, context),
+        KeyBinding::new("right", Right, context),
+        KeyBinding::new("up", Up, context),
+        KeyBinding::new("down", Down, context),
+        KeyBinding::new("shift-left", SelectLeft, context),
+        KeyBinding::new("shift-right", SelectRight, context),
+        KeyBinding::new("shift-up", SelectUp, context),
+        KeyBinding::new("shift-down", SelectDown, context),
+        KeyBinding::new(&format!("{word}-left"), WordLeft, context),
+        KeyBinding::new(&format!("{word}-right"), WordRight, context),
+        KeyBinding::new(&format!("{word}-shift-left"), SelectWordLeft, context),
+        KeyBinding::new(&format!("{word}-shift-right"), SelectWordRight, context),
+        KeyBinding::new("home", Home, context),
+        KeyBinding::new("end", End, context),
+        KeyBinding::new("shift-home", SelectHome, context),
+        KeyBinding::new("shift-end", SelectEnd, context),
+        KeyBinding::new("ctrl-home", MoveToStart, context),
+        KeyBinding::new("ctrl-end", MoveToEnd, context),
+        KeyBinding::new("secondary-a", SelectAll, context),
+        KeyBinding::new("secondary-c", Copy, context),
+        KeyBinding::new("secondary-x", Cut, context),
+        KeyBinding::new("secondary-v", Paste, context),
+        KeyBinding::new("shift-delete", Cut, context),
+        KeyBinding::new("ctrl-insert", Copy, context),
+        KeyBinding::new("shift-insert", Paste, context),
+        KeyBinding::new("enter", Confirm, context),
+        KeyBinding::new("shift-enter", InsertNewline, context),
+        KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
+    ]);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextInputEvent {
+    /// Enter was pressed. Carries the full text; the input is not cleared.
+    Submit(String),
+    /// The text changed through user input.
+    Changed,
+}
+
+pub struct TextInput {
+    focus_handle: FocusHandle,
+    content: String,
+    placeholder: SharedString,
+    selected_range: Range<usize>,
+    selection_reversed: bool,
+    marked_range: Option<Range<usize>>,
+    disabled: bool,
+    is_selecting: bool,
+    max_lines: usize,
+    /// Pixels scrolled past the top once the text exceeds `max_lines`.
+    scroll_top: Pixels,
+    /// Bring the cursor into view at the next layout.
+    scroll_to_cursor: bool,
+    /// Horizontal position kept across Up/Down moves.
+    goal_x: Option<Pixels>,
+    last_layout: Option<InputLayout>,
+}
+
+impl EventEmitter<TextInputEvent> for TextInput {}
+
+impl Focusable for TextInput {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl TextInput {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            content: String::new(),
+            placeholder: SharedString::default(),
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            disabled: false,
+            is_selecting: false,
+            max_lines: 8,
+            scroll_top: px(0.),
+            scroll_to_cursor: false,
+            goal_x: None,
+            last_layout: None,
+        }
+    }
+
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
+    /// Replaces the text and puts the cursor at the end. Does not emit `Changed`.
+    pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
+        self.content = movement::normalize_newlines(&text.into());
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.goal_x = None;
+        self.scroll_to_cursor = true;
+        cx.notify();
+    }
+
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.set_text(String::new(), cx);
+        self.scroll_top = px(0.);
+    }
+
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
+    /// A disabled input shows its text but ignores edits and Enter.
+    pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
+        self.disabled = disabled;
+        cx.notify();
+    }
+
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+
+    /// Lines shown before the input starts scrolling (default 8).
+    pub fn set_max_lines(&mut self, max_lines: usize, cx: &mut Context<Self>) {
+        self.max_lines = max_lines.max(1);
+        cx.notify();
+    }
+
+    pub fn focus(&self, window: &mut Window) {
+        window.focus(&self.focus_handle);
+    }
+
+    /// Emits `Submit` as if Enter was pressed (unless disabled).
+    pub fn submit(&mut self, cx: &mut Context<Self>) {
+        if !self.disabled {
+            cx.emit(TextInputEvent::Submit(self.content.clone()));
+        }
+    }
+
+    fn cursor_offset(&self) -> usize {
+        if self.selection_reversed { self.selected_range.start } else { self.selected_range.end }
+    }
+
+    fn move_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = movement::clamp(&self.content, offset);
+        self.selected_range = offset..offset;
+        self.selection_reversed = false;
+        self.after_move(cx);
+    }
+
+    fn select_to(&mut self, offset: usize, cx: &mut Context<Self>) {
+        let offset = movement::clamp(&self.content, offset);
+        if self.selection_reversed {
+            self.selected_range.start = offset;
+        } else {
+            self.selected_range.end = offset;
+        }
+        if self.selected_range.end < self.selected_range.start {
+            self.selection_reversed = !self.selection_reversed;
+            self.selected_range = self.selected_range.end..self.selected_range.start;
+        }
+        self.after_move(cx);
+    }
+
+    fn after_move(&mut self, cx: &mut Context<Self>) {
+        self.scroll_to_cursor = true;
+        cx.notify();
+    }
+
+    fn left(&mut self, _: &Left, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        if self.selected_range.is_empty() {
+            self.move_to(movement::prev_grapheme(&self.content, self.cursor_offset()), cx);
+        } else {
+            self.move_to(self.selected_range.start, cx);
+        }
+    }
+
+    fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        if self.selected_range.is_empty() {
+            self.move_to(movement::next_grapheme(&self.content, self.cursor_offset()), cx);
+        } else {
+            self.move_to(self.selected_range.end, cx);
+        }
+    }
+
+    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.select_to(movement::prev_grapheme(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.select_to(movement::next_grapheme(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.move_to(movement::prev_word(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.move_to(movement::next_word(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.select_to(movement::prev_word(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.select_to(movement::next_word(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.move_to(movement::line_start(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.move_to(movement::line_end(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.select_to(movement::line_start(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.select_to(movement::line_end(&self.content, self.cursor_offset()), cx);
+    }
+
+    fn move_to_start(&mut self, _: &MoveToStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.move_to(0, cx);
+    }
+
+    fn move_to_end(&mut self, _: &MoveToEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.goal_x = None;
+        self.move_to(self.content.len(), cx);
+    }
+
+    fn up(&mut self, _: &Up, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical_target(-1);
+        self.move_to(target, cx);
+    }
+
+    fn down(&mut self, _: &Down, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical_target(1);
+        self.move_to(target, cx);
+    }
+
+    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical_target(-1);
+        self.select_to(target, cx);
+    }
+
+    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.vertical_target(1);
+        self.select_to(target, cx);
+    }
+
+    /// The offset one visual row up (`-1`) or down (`1`), keeping the goal column.
+    fn vertical_target(&mut self, direction: i32) -> usize {
+        let cursor = self.cursor_offset();
+        let Some(layout) = self.last_layout.as_ref().filter(|layout| !layout.is_placeholder) else {
+            return if direction < 0 { 0 } else { self.content.len() };
+        };
+        let position = layout.position_for_index(cursor);
+        let x = *self.goal_x.get_or_insert(position.x);
+        let line_height = layout.line_height;
+        let y = position.y + line_height * (direction as f32) + line_height / 2.;
+        if y < px(0.) {
+            return 0;
+        }
+        if y >= layout.content_height() {
+            return self.content.len();
+        }
+        layout.index_for_position(point(x, y))
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(movement::prev_grapheme(&self.content, self.cursor_offset()), cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            self.select_to(movement::next_grapheme(&self.content, self.cursor_offset()), cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_left(
+        &mut self,
+        _: &DeleteWordLeft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            self.select_to(movement::prev_word(&self.content, self.cursor_offset()), cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn delete_word_right(
+        &mut self,
+        _: &DeleteWordRight,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            self.select_to(movement::next_word(&self.content, self.cursor_offset()), cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(selected) = self.content.get(self.selected_range.clone())
+            && !selected.is_empty()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(selected.to_string()));
+        }
+    }
+
+    fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disabled {
+            return;
+        }
+        self.copy(&Copy, window, cx);
+        if !self.selected_range.is_empty() {
+            self.replace_text_in_range(None, "", window, cx);
+        }
+    }
+
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            let text = movement::normalize_newlines(&text);
+            self.replace_text_in_range(None, &text, window, cx);
+        }
+    }
+
+    fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {
+        self.submit(cx);
+    }
+
+    fn insert_newline(&mut self, _: &InsertNewline, window: &mut Window, cx: &mut Context<Self>) {
+        self.replace_text_in_range(None, "\n", window, cx);
+    }
+
+    fn show_character_palette(
+        &mut self,
+        _: &ShowCharacterPalette,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        window.show_character_palette();
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle);
+        self.goal_x = None;
+        let offset = self.index_for_mouse_position(event.position);
+        if event.click_count >= 3 {
+            let start = movement::line_start(&self.content, offset);
+            self.move_to(start, cx);
+            self.select_to(movement::line_end(&self.content, offset), cx);
+            return;
+        }
+        if event.click_count == 2 {
+            let range = movement::word_range(&self.content, offset);
+            self.move_to(range.start, cx);
+            self.select_to(range.end, cx);
+            return;
+        }
+        self.is_selecting = true;
+        if event.modifiers.shift {
+            self.select_to(offset, cx);
+        } else {
+            self.move_to(offset, cx);
+        }
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.is_selecting = false;
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.is_selecting {
+            self.select_to(self.index_for_mouse_position(event.position), cx);
+        }
+    }
+
+    fn on_scroll_wheel(
+        &mut self,
+        event: &ScrollWheelEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(layout) = self.last_layout.as_ref() else { return };
+        let max_scroll = (layout.content_height() - layout.bounds.size.height).max(px(0.));
+        if max_scroll <= px(0.) {
+            return;
+        }
+        let delta = event.delta.pixel_delta(layout.line_height);
+        self.scroll_top = (self.scroll_top - delta.y).max(px(0.)).min(max_scroll);
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn index_for_mouse_position(&self, position: Point<Pixels>) -> usize {
+        match self.last_layout.as_ref() {
+            Some(layout) if !layout.is_placeholder => {
+                layout.index_for_position(position - layout.content_origin())
+            }
+            _ => 0,
+        }
+    }
+
+    fn replace(&mut self, range: Range<usize>, new_text: &str) -> Range<usize> {
+        let start = movement::clamp(&self.content, range.start);
+        let end = movement::clamp(&self.content, range.end.max(start));
+        self.content.replace_range(start..end, new_text);
+        start..start + new_text.len()
+    }
+}
+
+impl EntityInputHandler for TextInput {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        actual_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let start = movement::offset_from_utf16(&self.content, range_utf16.start);
+        let end = movement::offset_from_utf16(&self.content, range_utf16.end).max(start);
+        actual_range.replace(
+            movement::offset_to_utf16(&self.content, start)
+                ..movement::offset_to_utf16(&self.content, end),
+        );
+        self.content.get(start..end).map(str::to_string)
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.range_to_utf16(&self.selected_range),
+            reversed: self.selection_reversed,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked_range.as_ref().map(|range| self.range_to_utf16(range))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.marked_range = None;
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        let range = range_utf16
+            .as_ref()
+            .map(|range| self.range_from_utf16(range))
+            .or(self.marked_range.clone())
+            .unwrap_or(self.selected_range.clone());
+        let new_text = movement::normalize_newlines(new_text);
+        let inserted = self.replace(range, &new_text);
+        self.selected_range = inserted.end..inserted.end;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.goal_x = None;
+        self.scroll_to_cursor = true;
+        cx.emit(TextInputEvent::Changed);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        let range = range_utf16
+            .as_ref()
+            .map(|range| self.range_from_utf16(range))
+            .or(self.marked_range.clone())
+            .unwrap_or(self.selected_range.clone());
+        let inserted = self.replace(range, new_text);
+        self.marked_range = (!new_text.is_empty()).then(|| inserted.clone());
+        self.selected_range = new_selected_range_utf16
+            .as_ref()
+            .map(|selected| {
+                let selected_start = movement::offset_from_utf16(new_text, selected.start);
+                let selected_end = movement::offset_from_utf16(new_text, selected.end);
+                inserted.start + selected_start..inserted.start + selected_end.max(selected_start)
+            })
+            .unwrap_or(inserted.end..inserted.end);
+        self.selection_reversed = false;
+        self.scroll_to_cursor = true;
+        cx.emit(TextInputEvent::Changed);
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _element_bounds: gpui::Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<gpui::Bounds<Pixels>> {
+        let layout = self.last_layout.as_ref()?;
+        let range = self.range_from_utf16(&range_utf16);
+        Some(layout.bounds_for_range(range))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let layout = self.last_layout.as_ref()?;
+        let index = layout.index_for_position(point - layout.content_origin());
+        Some(movement::offset_to_utf16(&self.content, index))
+    }
+}
+
+impl TextInput {
+    fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        movement::offset_to_utf16(&self.content, range.start)
+            ..movement::offset_to_utf16(&self.content, range.end)
+    }
+
+    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        movement::offset_from_utf16(&self.content, range.start)
+            ..movement::offset_from_utf16(&self.content, range.end)
+    }
+}
+
+impl Render for TextInput {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(window, cx);
+        div()
+            .key_context(KEY_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .w_full()
+            .cursor(if self.disabled { CursorStyle::Arrow } else { CursorStyle::IBeam })
+            .font_family(FONT_UI)
+            .text_size(px(14.5))
+            .line_height(px(22.))
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::left))
+            .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::home))
+            .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::move_to_start))
+            .on_action(cx.listener(Self::move_to_end))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::insert_newline))
+            .on_action(cx.listener(Self::show_character_palette))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .child(TextElement::new(cx.entity(), &theme, self.disabled))
+    }
+}
