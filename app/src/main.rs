@@ -98,6 +98,7 @@ fn main() -> Result<()> {
     let (core, updates) =
         Core::new(store.clone(), adapters).context("could not start the session runtime")?;
 
+    let (smoke_run, smoke_dir) = (launch.smoke, launch.data_dir.clone());
     Application::new().run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         workspace::init(cx);
@@ -147,5 +148,10 @@ fn main() -> Result<()> {
             smoke::run(window, smoke_store, smoke_agent, launch.data_dir.clone(), cx);
         }
     });
+    if smoke_run {
+        // Everything the run opened is closed by now; the data folder was a throwaway.
+        let _ = std::fs::remove_dir_all(&smoke_dir);
+        std::process::exit(smoke::EXIT_CODE.load(std::sync::atomic::Ordering::SeqCst));
+    }
     Ok(())
 }

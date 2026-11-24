@@ -4,19 +4,25 @@
 mod desktop;
 mod dock;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use bhippi_core::SharedStore;
+use bhippi_media::{
+    IMAGE_EXTENSIONS, PlayerOptions, VIDEO_EXTENSIONS, VideoWallpaper, WallpaperEvent,
+    is_video_path, thumbnail, to_render_image,
+};
 use bhippi_protocol::{AgentEvent, ChatStatus};
 use bhippi_services::{REFRESH_INTERVAL, WeatherConfig, WeatherReport, WeatherService};
 use bhippi_ui::TextInput;
 use bhippi_ui::theme::{FONT_UI, active_theme};
 use chrono::{Local, TimeZone};
 use gpui::{
-    Animation, AnimationExt, Context, Entity, FontWeight, ObjectFit, Rgba, SharedString,
-    StyledImage, Subscription, Window, div, ease_out_quint, img, prelude::*, px, rgba,
+    Animation, AnimationExt, Context, Entity, FontWeight, ObjectFit, RenderImage, Rgba,
+    SharedString, StyledImage, Subscription, Window, div, ease_out_quint, img, prelude::*, px,
+    rgba,
 };
 
 use crate::workspace::Workspace;
@@ -32,6 +38,10 @@ pub const DEFAULT_CITY: &str = "Delhi, India";
 pub const DEFAULT_PROJECTS_ROOT: &str = r"D:\Projects";
 /// Shown until the user picks one: calm and readable behind white text.
 const DEFAULT_STILL: &str = "wallpapers/still/07-sunset-cloudscape.jpg";
+/// The live wallpaper a fresh install starts with.
+const DEFAULT_LIVE: &str = "wallpapers/live/01-misty-lake-trees.mp4";
+/// Picker thumbnail size, in pixels.
+const THUMB: (u32, u32) = (264, 168);
 
 /// Translucent surfaces over the wallpaper. Fixed, not themed: the wallpaper
 /// decides the backdrop, so these stay dark glass with light text.
@@ -78,6 +88,11 @@ pub struct Shell {
     picker_open: bool,
     assets: Option<PathBuf>,
     wallpaper: Option<PathBuf>,
+    /// The playing video when the wallpaper is a video.
+    video: Option<Entity<VideoWallpaper>>,
+    /// Picker thumbnails, made once in the background.
+    thumbs: HashMap<PathBuf, Arc<RenderImage>>,
+    thumbs_started: bool,
     projects_root: PathBuf,
     arr: Option<String>,
     arr_input: Option<Entity<TextInput>>,
@@ -128,6 +143,9 @@ impl Shell {
             picker_open: false,
             assets,
             wallpaper: None,
+            video: None,
+            thumbs: HashMap::new(),
+            thumbs_started: false,
             projects_root: PathBuf::from(DEFAULT_PROJECTS_ROOT),
             arr: None,
             arr_input: None,
@@ -142,6 +160,7 @@ impl Shell {
             _subscriptions: subscriptions,
         };
         this.load_settings();
+        this.apply_wallpaper(cx);
         this.refresh_today();
         this.start_weather(cx);
         this
@@ -224,17 +243,60 @@ impl Shell {
         });
         let saved = self.setting(WALLPAPER_KEY).map(PathBuf::from).filter(|p| p.is_file());
         self.wallpaper = saved.or_else(|| {
-            let default = self.assets.as_ref()?.join(DEFAULT_STILL);
-            default.is_file().then_some(default)
+            let assets = self.assets.as_ref()?;
+            [DEFAULT_LIVE, DEFAULT_STILL].iter().map(|p| assets.join(p)).find(|p| p.is_file())
         });
     }
 
-    /// Sets the wallpaper to an image file and remembers it.
+    /// Sets the wallpaper to an image or a video file and remembers it.
     pub fn set_wallpaper(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.save_setting(WALLPAPER_KEY, &path.to_string_lossy());
         self.wallpaper = Some(path);
         self.picker_open = false;
+        self.apply_wallpaper(cx);
         cx.notify();
+    }
+
+    /// Starts a video player for a video wallpaper (stopping any previous one),
+    /// with a preset still to fall back on if the video cannot play.
+    fn apply_wallpaper(&mut self, cx: &mut Context<Self>) {
+        self.video = None;
+        let Some(path) = self.wallpaper.clone().filter(|p| is_video_path(p)) else { return };
+        let fallback = self.assets.as_ref().map(|a| a.join(DEFAULT_STILL));
+        let video = cx.new(|cx| {
+            let video = VideoWallpaper::new(path, PlayerOptions::default(), cx);
+            match fallback {
+                Some(still) if still.is_file() => video.with_fallback(still),
+                _ => video,
+            }
+        });
+        let shown = self.desktop_visible();
+        video.update(cx, |v, _| v.set_visible(shown));
+        cx.subscribe(&video, |this, _, event: &WallpaperEvent, cx| {
+            let WallpaperEvent::VideoFailed(message) = event;
+            this.error = Some(format!("The live wallpaper could not play: {message}").into());
+            cx.notify();
+        })
+        .detach();
+        self.video = Some(video);
+    }
+
+    /// The desktop is mostly hidden while the projects window is open, so the
+    /// video pauses then and costs nothing.
+    fn desktop_visible(&self) -> bool {
+        !self.window_open
+    }
+
+    fn sync_video(&mut self, cx: &mut Context<Self>) {
+        let shown = self.desktop_visible();
+        if let Some(video) = &self.video {
+            video.update(cx, |v, _| v.set_visible(shown));
+        }
+    }
+
+    /// Whether a video wallpaper is playing right now.
+    pub fn video_playing(&self, cx: &gpui::App) -> bool {
+        self.video.as_ref().is_some_and(|v| v.read(cx).is_visible() && v.read(cx).error().is_none())
     }
 
     pub fn set_arr(&mut self, value: &str, cx: &mut Context<Self>) {
@@ -280,17 +342,21 @@ impl Shell {
             self.window_open = true;
             self.opened += 1;
         }
+        self.sync_video(cx);
         cx.notify();
     }
 
     pub fn open_wallpaper_picker(&mut self, cx: &mut Context<Self>) {
         self.window_open = false;
         self.picker_open = true;
+        self.sync_video(cx);
+        self.load_thumbnails(cx);
         cx.notify();
     }
 
     pub fn close_window(&mut self, cx: &mut Context<Self>) {
         self.window_open = false;
+        self.sync_video(cx);
         cx.notify();
     }
 
@@ -399,14 +465,15 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
-        let backdrop = match &self.wallpaper {
-            Some(path) => img(path.clone())
+        let backdrop = match (&self.video, &self.wallpaper) {
+            (Some(video), _) => div().absolute().inset_0().child(video.clone()).into_any_element(),
+            (None, Some(path)) => img(path.clone())
                 .absolute()
                 .inset_0()
                 .size_full()
                 .object_fit(ObjectFit::Cover)
                 .into_any_element(),
-            None => div().absolute().inset_0().bg(rgba(0x1c2430ff)).into_any_element(),
+            (None, None) => div().absolute().inset_0().bg(rgba(0x1c2430ff)).into_any_element(),
         };
 
         div()
@@ -465,6 +532,7 @@ impl Shell {
             .child(menu_item("menu-wallpaper", "Wallpaper").on_click(cx.listener(
                 |this, _, _, cx| {
                     this.picker_open = !this.picker_open;
+                    this.load_thumbnails(cx);
                     cx.notify();
                 },
             )))
@@ -570,76 +638,138 @@ impl Shell {
 }
 
 impl Shell {
-    /// Preset still images and the user's own file.
-    fn render_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let stills: Vec<PathBuf> = self
+    /// The preset files of one kind (`live` or `still`), sorted by name.
+    fn presets(&self, kind: &str) -> Vec<PathBuf> {
+        let Some(dir) = self
             .assets
             .as_ref()
-            .and_then(|a| std::fs::read_dir(a.join("wallpapers").join("still")).ok())
-            .map(|dir| {
-                let mut files: Vec<PathBuf> = dir
-                    .filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .filter(|p| p.extension().is_some_and(|x| x == "jpg" || x == "png"))
-                    .collect();
-                files.sort();
-                files
+            .and_then(|a| std::fs::read_dir(a.join("wallpapers").join(kind)).ok())
+        else {
+            return Vec::new();
+        };
+        let mut files: Vec<PathBuf> = dir
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| {
+                let ext = p.extension().and_then(|x| x.to_str()).unwrap_or_default().to_lowercase();
+                VIDEO_EXTENSIONS.contains(&ext.as_str()) || IMAGE_EXTENSIONS.contains(&ext.as_str())
             })
-            .unwrap_or_default();
+            .collect();
+        files.sort();
+        files
+    }
 
-        let mut grid = div().flex().flex_wrap().gap_2();
-        for (ix, path) in stills.into_iter().enumerate() {
-            let selected = self.wallpaper.as_deref() == Some(path.as_path());
-            let chosen = path.clone();
-            grid = grid.child(
-                div()
-                    .id(("still", ix))
-                    .w(px(132.))
-                    .h(px(84.))
-                    .rounded(px(8.))
-                    .overflow_hidden()
-                    .border_2()
-                    .border_color(if selected { glass::text() } else { rgba(0x00000000) })
-                    .cursor_pointer()
-                    .child(img(path).size_full().object_fit(ObjectFit::Cover))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.set_wallpaper(chosen.clone(), cx)),
-                    ),
-            );
+    /// Makes the picker's thumbnails once, one at a time off the UI thread.
+    /// Video thumbnails need a decoder each, so they appear as they are ready.
+    fn load_thumbnails(&mut self, cx: &mut Context<Self>) {
+        if self.thumbs_started {
+            return;
         }
+        self.thumbs_started = true;
+        let paths: Vec<PathBuf> =
+            self.presets("live").into_iter().chain(self.presets("still")).collect();
+        cx.spawn(async move |this, cx| {
+            for path in paths {
+                let source = path.clone();
+                let made = cx
+                    .background_spawn(
+                        async move { thumbnail(&source, THUMB).ok().map(to_render_image) },
+                    )
+                    .await;
+                let Some(image) = made else { continue };
+                let alive = this.update(cx, |this, cx| {
+                    this.thumbs.insert(path, image);
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Live and still presets, and the user's own file.
+    fn render_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let section = |title: &'static str, files: Vec<PathBuf>, cx: &mut Context<Self>| {
+            let mut grid = div().flex().flex_wrap().gap_2();
+            for path in files {
+                let selected = self.wallpaper.as_deref() == Some(path.as_path());
+                let live = is_video_path(&path);
+                let chosen = path.clone();
+                let picture = match self.thumbs.get(&path) {
+                    Some(thumb) => img(thumb.clone()).size_full().into_any_element(),
+                    None => div().size_full().bg(rgba(0xffffff0f)).into_any_element(),
+                };
+                grid = grid.child(
+                    div()
+                        .id(SharedString::from(format!("wp-{}", path.display())))
+                        .relative()
+                        .w(px(132.))
+                        .h(px(84.))
+                        .rounded(px(8.))
+                        .overflow_hidden()
+                        .border_2()
+                        .border_color(if selected { glass::text() } else { rgba(0x00000000) })
+                        .cursor_pointer()
+                        .child(picture)
+                        .when(live, |tile| {
+                            tile.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(4.))
+                                    .left(px(4.))
+                                    .px_1()
+                                    .rounded(px(4.))
+                                    .bg(rgba(0x000000a0))
+                                    .text_size(px(10.))
+                                    .child("LIVE"),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_wallpaper(chosen.clone(), cx)
+                        })),
+                );
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().text_size(px(11.)).text_color(glass::muted()).child(title))
+                .child(grid)
+        };
+        let live = section("LIVE", self.presets("live"), cx);
+        let still = section("STILL", self.presets("still"), cx);
 
         div()
             .id("wallpaper-picker")
             .absolute()
             .top(px(38.))
             .right(px(16.))
+            .bottom(px(100.))
             .w(px(604.))
             .flex()
             .flex_col()
-            .gap_3()
+            .gap_4()
             .p_4()
+            .overflow_y_scroll()
             .rounded(px(14.))
             .bg(rgba(0x16161af2))
             .border_1()
             .border_color(glass::edge())
             .shadow_2xl()
-            .child(div().text_size(px(11.)).text_color(glass::muted()).child("STILL"))
-            .child(grid)
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(glass::faint())
-                    .child("Live wallpapers and your own video arrive with the video player."),
-            )
+            .child(live)
+            .child(still)
             .child(
                 div()
                     .id("wallpaper-file")
+                    .flex_none()
                     .px_2()
                     .py_1()
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(0xffffff14)))
-                    .child("Choose an image…")
+                    .child("Choose your own video or image…")
                     .on_click(cx.listener(|this, _, _, cx| this.pick_wallpaper_file(cx))),
             )
     }

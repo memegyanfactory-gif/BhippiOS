@@ -11,6 +11,7 @@
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
 use bhippi_core::SharedStore;
@@ -19,6 +20,9 @@ use gpui::{App, AsyncApp, Context, Window, WindowHandle};
 
 use crate::shell::Shell;
 use crate::workspace::{DEMO_AGENT, MAX_PANES, OpenMode, Workspace};
+
+/// The smoke run's result, read by `main` after the app quits. 2 means it never finished.
+pub static EXIT_CODE: AtomicI32 = AtomicI32::new(2);
 
 pub fn run(
     window: WindowHandle<Shell>,
@@ -51,12 +55,10 @@ pub fn run(
         }
         cx.background_executor().timer(Duration::from_millis(hold)).await;
 
-        // The database lives in the throwaway folder; close the window first so it is released.
-        let _ = window.update(cx, |_, window, _| window.remove_window());
-        cx.background_executor().timer(Duration::from_millis(100)).await;
+        // Closing the last window quits the app; `main` then cleans up and exits with this code.
+        EXIT_CODE.store(if ok { 0 } else { 1 }, Ordering::SeqCst);
         drop(store);
-        let _ = std::fs::remove_dir_all(&data_dir);
-        std::process::exit(if ok { 0 } else { 1 });
+        let _ = window.update(cx, |_, window, _| window.remove_window());
     })
     .detach();
 }
@@ -304,14 +306,38 @@ async fn check(
         .update(cx, |shell, _, _| shell.wallpaper().map(|p| p.display().to_string()))
         .ok()
         .flatten();
-    if wallpaper.is_none() {
-        failures.push("no wallpaper: the assets folder was not found".into());
+    // The preset media is not in git, so CI has none; with it, the default is a live video
+    // that plays on the desktop and pauses behind the projects window.
+    let has_presets = wallpaper.is_some();
+    let mut live = None;
+    if has_presets && wallpaper.as_deref().is_some_and(|p| p.ends_with(".mp4")) {
+        let on_desktop = window
+            .update(cx, |shell, _, cx| {
+                shell.close_window(cx);
+                shell.video_playing(cx)
+            })
+            .unwrap_or(false);
+        let behind_window = window
+            .update(cx, |shell, _, cx| {
+                shell.open_window(cx);
+                let playing = shell.video_playing(cx);
+                shell.close_window(cx);
+                playing
+            })
+            .unwrap_or(true);
+        if !on_desktop || behind_window {
+            failures.push(format!(
+                "live wallpaper: playing on the desktop {on_desktop}, behind the window {behind_window}"
+            ));
+        }
+        live = Some(on_desktop && !behind_window);
     }
 
     let ok = failures.is_empty();
     let report = serde_json::json!({
         "today": today.ok().map(|t| format!("{} chats, {} messages, {} tokens", t.chats, t.messages, t.tokens)),
         "wallpaper": wallpaper,
+        "livePausesBehindWindow": live,
         "version": env!("CARGO_PKG_VERSION"),
         "agent": agent,
         "projects": projects,

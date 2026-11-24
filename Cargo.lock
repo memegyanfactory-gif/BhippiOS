@@ -500,6 +500,7 @@ dependencies = [
  "bhippi-adapters",
  "bhippi-core",
  "bhippi-git",
+ "bhippi-media",
  "bhippi-protocol",
  "bhippi-services",
  "bhippi-store",
