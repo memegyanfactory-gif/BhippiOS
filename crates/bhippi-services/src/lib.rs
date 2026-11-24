@@ -1,7 +1,9 @@
-//! Network and system services for the Bhippi OS desktop: weather and location.
+//! Network and system services for the Bhippi OS desktop: weather, location, and
+//! agent CLI update checks.
 //!
 //! All functions are blocking; call them from a background thread.
 
+mod cli_updates;
 mod error;
 mod forecast;
 mod geocode;
@@ -10,6 +12,10 @@ mod location;
 mod service;
 mod wmo;
 
+pub use cli_updates::{
+    CLI_SOURCES, CliSource, UpdateStatus, check_update, cli_source, compare_versions,
+    latest_npm_version, parse_version, update_with_npm,
+};
 pub use error::{LocationError, ServiceError};
 pub use forecast::{NextChange, Weather, forecast};
 pub use geocode::{Place, geocode};

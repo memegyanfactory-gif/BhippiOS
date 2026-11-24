@@ -28,6 +28,19 @@ pub struct Capabilities {
     pub plan: bool,
 }
 
+/// A model an agent offers, as its CLI reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelInfo {
+    /// What to pass back as `StartOptions::model` / `SetModel`.
+    pub id: String,
+    pub display_name: String,
+    pub description: Option<String>,
+    /// The CLI's own default when no model is chosen.
+    pub is_default: bool,
+    /// Reasoning effort levels the model accepts (e.g. "low", "medium", "high"), if any.
+    pub reasoning_efforts: Vec<String>,
+}
+
 /// An MCP server the session should connect to (ours runs on localhost).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServerRef {
@@ -128,4 +141,13 @@ pub trait AgentAdapter: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     async fn detect(&self) -> Option<Install>;
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError>;
+
+    /// The models this agent offers, asked from the CLI itself where it can say
+    /// (this may start the CLI briefly, but never sends a prompt). `env` selects
+    /// an account profile, like `StartOptions::env`. Agents that cannot list
+    /// their models return an empty list; the user can still type a model id.
+    async fn models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
+        let _ = env;
+        Ok(Vec::new())
+    }
 }

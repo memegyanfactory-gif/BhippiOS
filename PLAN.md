@@ -458,6 +458,10 @@ Answered:
 
 - **Projects root folder**: `D:\Projects`. A new project named X is created at `D:\Projects\X` (next to the app's own source folder, never inside it). Changeable in Settings → General → Projects folder.
 
+- **Agents are bring-your-own**: Bhippi supports every listed CLI but needs none of them. Each user signs in to whichever CLIs and plans they already have (Claude, Codex, Antigravity, Grok, Kimi, OpenCode…); nothing requires buying a subscription. Agents that are not installed or not signed in are shown as such, with an install or sign-in action, and never block the rest of the app. The owner currently uses Claude only; Codex is supported but not signed in.
+- **CLI updates**: Bhippi checks each installed CLI's version against its published latest version on start and every few hours, shows "Update available" next to that agent, and can run the CLI's own update with one click. It never updates a CLI on its own.
+- **Composer model picker** (modelled on T3 Code's chat panel, see `docs/t3code-notes.md`): the chat box has a provider + model selector; each provider lists its own models; picking a model applies to that chat.
+
 Still open:
 1. **Watchfiwn ARR source**: which system holds the subscriptions (payment provider or your own database)?
 
