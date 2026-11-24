@@ -1,0 +1,135 @@
+# Design reference: the Claude desktop app (Code tab), dark theme
+
+Written from the owner's screenshots of the Claude desktop app (2026-11-25).
+Bhippi's project window should look and behave like this, with Bhippi's own
+name and marks (no Anthropic logo). Measurements are approximate, read from
+1872×1080 screenshots at 100% scale.
+
+## Overall
+
+- Neutral dark greys, no warm tint. Window background ≈ `#1f1f1f`; sidebar
+  ≈ `#1a1a1a`; panels ≈ `#1e1e1e`; raised surfaces (user bubble, composer,
+  cards) ≈ `#2a2a2a`; hover ≈ `#2c2c2c`; selected row ≈ `#333333`.
+- Hairline dividers ≈ `#2e2e2e`, 1 px.
+- Text: primary ≈ `#e8e8e8`; secondary ≈ `#a0a0a0`; faint ≈ `#7a7a7a`.
+- Accents: diff green ≈ `#4ec9a0`/`#57d68d` for `+N`, red ≈ `#f06060` for `−N`;
+  yellow/orange progress ≈ `#f5b400`; blue focus ring ≈ `#3b82f6`; modified
+  files in amber ≈ `#d7a35b`, new files green.
+- One sans-serif family everywhere (Segoe UI on Windows), including the
+  assistant's prose: no serif text. Body 15 px with ~1.55 line height; UI
+  labels 13–14 px; small meta 12 px. Code and paths in a monospace (Cascadia).
+- Icons are thin 1.5 px line icons (Lucide style), 16 px, secondary colour.
+
+## Title bar (≈ 44 px)
+
+- Left: menu (≡), sidebar toggle, back ‹, forward ›; then a pair of mode
+  icons in a pill (one selected).
+- Centre-left: the chat title in 14 px semibold with a ⌄ chevron.
+- Right: pane toggles as icons — task list, terminal (›_), changes (±),
+  browser (globe), files (folder), more (⋯); the active ones get a subtle
+  filled square background. Then window controls.
+
+## Sidebar (≈ 288 px)
+
+- Top actions, each a 34 px row with icon + label, no box: "+ New",
+  "Search", then app sections.
+- Group headings: project name in 13 px secondary with a ⌄ chevron
+  ("BhippiOS ⌄"), 20 px top margin. On hover the heading shows, at its right,
+  a filter icon (three lines narrowing) and a "+" for a new chat in that project.
+  Each chat row in the group also shows a "⋯" on hover.
+- Chat rows: 34 px, 13–14 px text, truncated with "…"; selected row has the
+  raised background with 8 px radius and a "⋯" button on the right; an
+  unread/running chat shows a small blue dot at the right.
+- Bottom: account row (avatar circle + "Name · Org" + ⌄).
+
+## Conversation column
+
+- Centered column ≈ 640 px wide with generous side padding.
+- Assistant text: plain paragraphs, no bubble, no avatar.
+- Tool activity: a single muted line per group, e.g.
+  "Ran 3 commands, edited **tests.rs** +3 −1 ›" — verbs in secondary colour,
+  file names in primary medium weight, `+3` green and `−1` red, a › chevron
+  to expand. Image attachments show as small rounded thumbnails at the right
+  of the line.
+- User message: right-aligned bubble, raised background, 12 px radius,
+  ≈ 12×16 px padding, max ≈ 70% of the column; a "Send now" link under a
+  queued one.
+- Task list: a bordered card (1 px divider colour, 10 px radius) with
+  rows of 16 px circle checkboxes (spinner when in progress) and 14 px text;
+  done items struck or dimmed.
+- Working indicator: small orange dots animation + "6m 17s · 130.1K tokens ›"
+  in secondary text.
+
+## Composer
+
+- A rounded box (≈ 14 px radius, raised background, 1 px border) pinned at
+  the bottom of the column, ≈ 52 px tall when empty: "+" at the left,
+  placeholder "Ctrl+Enter to queue" / "Reply…", at the right a square stop
+  button while running (send arrow otherwise) and a microphone.
+- Attachments appear as a horizontal strip of thumbnails inside the box,
+  above the text line.
+- Under the box, centered, small text controls: model ("Opus 5.5"), effort
+  ("Medium"), permission mode ("Bypass permissions"), and a small progress
+  ring.
+
+## Right panel: session overview (≈ 300 px)
+
+Sections separated by hairlines, each with a 13 px heading:
+- **Environment**: "This computer" with a Save link; folder "BhippiOS ·
+  D:\Projects"; branch "main".
+- **Context ›** with a percentage and a small horizontal bar (yellow when
+  high).
+- **Connectors ›** "2 connected".
+- **Changes**: ± icon, "+3949 −17" in green/red, a "Create PR ⌄" button.
+- **Background tasks**: rows with a terminal icon, the task name, a timer,
+  a small stop square; "27 finished · 1 failed" (failed in red).
+
+## Tool panes (right side, can stack vertically)
+
+Each pane has a tab strip (≈ 44 px): tabs with × close, a "+" to add; on the
+right ⋯, a "move/expand" icon, maximize, and ×. Panes can sit side by side
+or one above the other (Move to: left / right / top / bottom; Expand
+Ctrl+Shift+\; Open in new window).
+
+- **Terminal**: plain monospace on the panel background; tabs named
+  "Terminal 3", "Codex install".
+- **Diff**: header "main → working tree ⌄", search, list toggle, ⋯, expand, ×.
+  Per file: a collapsible header row (⌄ icon, file icon, path) with
+  "+163 −6" and actions (○, ↗, ⋯); "^ 41 unmodified lines" fold rows; two
+  line-number columns (old, new) in faint text; added lines with a dark
+  green background and a 3 px bright green bar at the left edge; syntax
+  colours on content. A right-hand file list (≈ 240 px) shows each changed
+  file with a code icon, name in primary (new files in green), folder in
+  secondary, and "+N" / "+N −M" right-aligned. ⋯ menu: Show files, File list
+  position, Find in changes, Collapse/Expand all files, Side by side, Word
+  wrap, Hide whitespace changes, Refresh.
+- **Files**: tab "Files" with expand and ×; a toolbar (collapse-all, list
+  toggle, ⋯); a filter box "Filter, or ? to search in files" with a blue
+  focus ring; a tree with › chevrons, folder names, file icons by type;
+  changed folders and files in amber with a dot or "M" on the right. The
+  left area shows the open file with line numbers and syntax colours
+  (wrapping), or an empty state: folder icon, "Open files appear here",
+  "Pick a file in the tree, or click a file path in the conversation."
+  Open files appear as tabs ("Cargo.lock ×") above.
+- **Browser**: tab strip ("New tab", +) and controls; a navigation row
+  (‹ › ↻) with a full-width "Type a URL" field; empty state centered: globe
+  icon, "Browse with Claude" (in Bhippi: "Browse with your agents"), "Type a
+  URL or ask the agent to open a site. It can read, click, and type.",
+  "Preview your app instead? Detect dev server".
+
+## What this means for Bhippi
+
+1. Switch the theme to these neutral greys and drop the serif for prose.
+2. Restyle the chat column: plain assistant text, grouped one-line tool
+   activity with diff counts and expand chevrons, Claude-style user bubble,
+   task card with circle checkboxes, working indicator with elapsed time and
+   tokens.
+3. Composer as described, with the model / effort / mode controls moved under
+   the box as small text buttons.
+4. Title bar for the project window with the chat title and pane toggle
+   icons.
+5. Sidebar with "+ New", "Search", project groups with chevrons, rounded
+   selected rows with ⋯, a dot for running chats.
+6. Right panel: a session overview (Environment, Context, Changes, Background
+   tasks) plus tool panes (Terminal, Diff, Files, Browser) that can stack
+   top/bottom and be expanded.
