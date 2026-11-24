@@ -84,6 +84,7 @@ fn model(id: &str, name: &str, description: &str, default: bool, efforts: &[&str
         display_name: name.into(),
         description: (!description.is_empty()).then(|| description.into()),
         is_default: default,
+        default_effort: None,
         reasoning_efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
     }
 }

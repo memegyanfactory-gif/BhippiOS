@@ -183,6 +183,7 @@ impl Shell {
                             .on_click(cx.listener(|this, _, _, cx| this.pick_projects_root(cx))),
                     ),
             ))
+            .child(self.render_default_mode(cx))
             .child(setting_row(
                 "Chats running at once",
                 "Messages beyond this wait as Queued and start in order.",
@@ -503,4 +504,28 @@ pub(super) fn toggle(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
         .flex()
         .when(on, |d| d.justify_end())
         .child(div().size(px(18.)).rounded_full().bg(rgba(0xffffffff)))
+}
+
+impl Shell {
+    /// "Default mode for new chats": the five permission modes as buttons.
+    fn render_default_mode(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.workspace.read(cx).default_mode();
+        let mut choices = div().flex().gap_1();
+        for (mode, label, _) in bhippi_ui::composer::MODES {
+            choices = choices.child(
+                button(SharedString::from(format!("default-mode-{}", mode.as_str())), label)
+                    .when(mode == current, |b| b.bg(rgba(0xffffff33)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.workspace.update(cx, |w, _| w.set_default_mode(mode));
+                        cx.notify();
+                    })),
+            );
+        }
+        let detail = if current == bhippi_protocol::PermissionMode::FullAuto {
+            "Bypass permissions: agents run commands and change or delete files without asking."
+        } else {
+            "Each chat can still change its own mode under the composer."
+        };
+        setting_row("Default mode for new chats", detail, choices)
+    }
 }

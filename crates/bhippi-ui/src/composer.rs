@@ -54,11 +54,9 @@ pub struct ComposerChoice {
 pub const LOCKED_HINT: &str = "Start a new chat to switch providers";
 
 /// The permission modes in menu order, with a label and a one-line explanation.
-///
-/// TODO(protocol): an "Auto" mode ("The agent decides when to ask", marked
-/// Recommended) goes first once `PermissionMode` has it; the menu numbers
-/// rows from this list, so it will become 1 and the others shift by one.
-pub const MODES: [(PermissionMode, &str, &str); 4] = [
+/// The first entry is the recommended one.
+pub const MODES: [(PermissionMode, &str, &str); 5] = [
+    (PermissionMode::Auto, "Auto", "The agent decides when to ask"),
     (PermissionMode::Ask, "Manual", "Always ask before making changes"),
     (PermissionMode::AutoEdit, "Accept edits", "Automatically accept all file edits"),
     (PermissionMode::Plan, "Plan", "Create a plan before making changes"),
@@ -152,9 +150,7 @@ pub struct ChipSummary {
     pub provider_name: SharedString,
     /// The model's name with its version (see [`model_label`]).
     pub model: String,
-    /// The chosen effort, only when the model offers efforts.
-    // TODO(protocol): when the chat has no explicit effort, show the model's
-    // default effort here once `ModelInfo` carries it.
+    /// The chosen effort (or the model's default), only when the model offers efforts.
     pub effort: Option<String>,
     pub unavailable: bool,
 }
@@ -574,7 +570,12 @@ impl PickerState {
         Some(ChipSummary {
             provider_name: provider.map_or_else(|| choice.agent_id.clone(), |p| p.name.clone()),
             model,
-            effort: choice.effort.clone().filter(|_| has_efforts),
+            // The chosen effort, else the model's own default when the CLI reports one.
+            effort: choice
+                .effort
+                .clone()
+                .or_else(|| info.and_then(|i| i.default_effort.clone()))
+                .filter(|_| has_efforts),
             unavailable: !provider.is_some_and(|p| p.status.is_ready()),
         })
     }
@@ -590,6 +591,7 @@ mod tests {
             display_name: name.into(),
             description: None,
             is_default: default,
+            default_effort: None,
             reasoning_efforts: efforts.iter().map(|e| e.to_string()).collect(),
         }
     }
@@ -841,6 +843,7 @@ mod tests {
             display_name: name.into(),
             description: description.map(Into::into),
             is_default: false,
+            default_effort: None,
             reasoning_efforts: Vec::new(),
         };
         assert_eq!(model_label(&info("Opus 4.1", Some("Older"))), "Opus 4.1");
@@ -869,6 +872,8 @@ mod tests {
         assert_eq!(mode_label(PermissionMode::FullAuto), "Bypass permissions");
         assert_eq!(mode_label(PermissionMode::Ask), "Manual");
         assert_eq!(mode_label(PermissionMode::AutoEdit), "Accept edits");
-        assert_eq!(mode_index(PermissionMode::Plan), 2);
+        assert_eq!(mode_label(PermissionMode::Auto), "Auto");
+        assert_eq!(mode_index(PermissionMode::Auto), 0);
+        assert_eq!(mode_index(PermissionMode::Plan), 3);
     }
 }

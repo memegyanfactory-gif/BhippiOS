@@ -65,19 +65,24 @@ pub enum ToolKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PermissionMode {
+    /// Always asks before changes. The safest mode and the fallback.
     #[default]
     Ask,
+    /// The agent decides when to ask (Claude Code's "auto").
+    Auto,
     AutoEdit,
     Plan,
     FullAuto,
 }
 
 impl PermissionMode {
-    pub const ALL: [Self; 4] = [Self::Ask, Self::AutoEdit, Self::Plan, Self::FullAuto];
+    /// In menu order.
+    pub const ALL: [Self; 5] = [Self::Auto, Self::Ask, Self::AutoEdit, Self::Plan, Self::FullAuto];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ask => "ask",
+            Self::Auto => "auto",
             Self::AutoEdit => "auto-edit",
             Self::Plan => "plan",
             Self::FullAuto => "full-auto",

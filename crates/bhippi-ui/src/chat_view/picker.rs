@@ -940,9 +940,27 @@ impl ChatView {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(13.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(*label),
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .text_size(px(13.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(*label),
+                                    )
+                                    // The first mode is the recommended one.
+                                    .when(ix == 0, |row| {
+                                        row.child(
+                                            div()
+                                                .px_1p5()
+                                                .rounded(px(4.))
+                                                .bg(hover)
+                                                .text_size(px(11.))
+                                                .text_color(theme.text_muted)
+                                                .child("Recommended"),
+                                        )
+                                    }),
                             )
                             .child(
                                 div()

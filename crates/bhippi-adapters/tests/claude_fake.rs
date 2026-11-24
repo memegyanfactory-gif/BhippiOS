@@ -614,7 +614,7 @@ async fn model_and_mode_change_mid_session() {
         assert!(text.contains("mode=plan\n"), "{text}");
         handle.commands.send(SessionCommand::SetMode(PermissionMode::Ask)).await.expect("mode");
         let text = done_texts(&turn(&handle, "info").await).join("");
-        assert!(text.contains("mode=default\n"), "{text}");
+        assert!(text.contains("mode=manual\n"), "{text}");
     })
     .await;
 }

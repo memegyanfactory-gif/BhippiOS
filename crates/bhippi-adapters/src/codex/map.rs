@@ -49,6 +49,7 @@ pub(crate) fn model_page(response: &Value) -> (Vec<ModelInfo>, Option<String>) {
                         display_name: text("displayName").unwrap_or(id).to_owned(),
                         description: text("description").map(str::to_owned),
                         is_default: m.get("isDefault").and_then(Value::as_bool).unwrap_or(false),
+                        default_effort: text("defaultReasoningEffort").map(str::to_owned),
                         reasoning_efforts: m
                             .get("supportedReasoningEfforts")
                             .and_then(Value::as_array)
@@ -93,6 +94,8 @@ pub(crate) fn model_page(response: &Value) -> (Vec<ModelInfo>, Option<String>) {
 pub(crate) fn approval_and_sandbox(mode: PermissionMode) -> (&'static str, &'static str) {
     match mode {
         PermissionMode::Ask => ("untrusted", "workspace-write"),
+        // Codex asks when its own judgement says so.
+        PermissionMode::Auto => ("on-request", "workspace-write"),
         PermissionMode::AutoEdit => ("on-request", "workspace-write"),
         PermissionMode::Plan => ("on-request", "read-only"),
         PermissionMode::FullAuto => ("never", "danger-full-access"),
@@ -493,6 +496,7 @@ mod tests {
                     display_name: "GPT-6.2-Sol".into(),
                     description: Some("Fast, go-to model for coding and everyday work.".into()),
                     is_default: true,
+                    default_effort: Some("low".into()),
                     reasoning_efforts: vec!["low".into(), "medium".into(), "high".into()],
                 },
                 ModelInfo {
@@ -500,6 +504,7 @@ mod tests {
                     display_name: "gpt-x".into(),
                     description: None,
                     is_default: false,
+                    default_effort: Some("medium".into()),
                     reasoning_efforts: vec![],
                 },
             ]

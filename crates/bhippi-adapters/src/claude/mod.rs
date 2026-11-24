@@ -122,13 +122,11 @@ impl ClaudeAdapter {
         if let Some(effort) = opts.reasoning_effort.as_ref().filter(|e| !e.is_empty()) {
             args.extend(["--effort".to_owned(), effort.clone()]);
         }
-        // `default` is not among the flag's choices; Ask is the CLI's default.
-        if opts.mode != PermissionMode::Ask {
-            args.extend([
-                "--permission-mode".to_owned(),
-                map::permission_mode_name(opts.mode).to_owned(),
-            ]);
-        }
+        // Always explicit: the CLI's own default has changed between versions.
+        args.extend([
+            "--permission-mode".to_owned(),
+            map::permission_mode_name(opts.mode).to_owned(),
+        ]);
         // The CLI refuses bypass mode without this flag. It is passed only when the
         // session starts in full-auto, so no other session can be switched into it.
         if opts.mode == PermissionMode::FullAuto {
@@ -335,7 +333,7 @@ mod tests {
             args.join(" "),
             "-p --input-format stream-json --output-format stream-json --verbose \
              --include-partial-messages --permission-prompt-tool=stdio \
-             --session-id 11111111-2222-3333-4444-555555555555"
+             --session-id 11111111-2222-3333-4444-555555555555 --permission-mode manual"
         );
 
         let opts = StartOptions {

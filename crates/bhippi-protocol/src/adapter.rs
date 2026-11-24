@@ -39,6 +39,9 @@ pub struct ModelInfo {
     pub is_default: bool,
     /// Reasoning effort levels the model accepts (e.g. "low", "medium", "high"), if any.
     pub reasoning_efforts: Vec<String>,
+    /// The effort the model uses when none is chosen, when the CLI says
+    /// (Codex does; Claude Code 2.1.331 does not).
+    pub default_effort: Option<String>,
 }
 
 /// An MCP server the session should connect to (ours runs on localhost).

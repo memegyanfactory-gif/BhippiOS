@@ -12,11 +12,12 @@ use bhippi_protocol::{
 use serde_json::{Map, Value, json};
 
 /// Value for `--permission-mode` at launch and for the `set_permission_mode`
-/// control request. The CLI flag does not list `default` among its choices,
-/// so for [`PermissionMode::Ask`] the flag is left out at launch.
+/// control request. Choices verified in 2.1.331's `--help`: acceptEdits, auto,
+/// bypassPermissions, manual, dontAsk, plan.
 pub(crate) fn permission_mode_name(mode: PermissionMode) -> &'static str {
     match mode {
-        PermissionMode::Ask => "default",
+        PermissionMode::Ask => "manual",
+        PermissionMode::Auto => "auto",
         PermissionMode::AutoEdit => "acceptEdits",
         PermissionMode::Plan => "plan",
         PermissionMode::FullAuto => "bypassPermissions",
@@ -381,6 +382,7 @@ pub(crate) fn models(response: &Value) -> Vec<ModelInfo> {
             display_name: text("displayName").unwrap_or(id).to_owned(),
             description: text("description").map(str::to_owned),
             is_default: id == "default",
+            default_effort: None,
             reasoning_efforts: efforts,
         });
     }
@@ -720,6 +722,7 @@ mod tests {
                 display_name: "Default (recommended)".into(),
                 description: Some("Opus 5.5 · Best for everyday, complex tasks".into()),
                 is_default: true,
+                default_effort: None,
                 reasoning_efforts: ["low", "medium", "high", "xhigh", "max"]
                     .map(String::from)
                     .to_vec(),

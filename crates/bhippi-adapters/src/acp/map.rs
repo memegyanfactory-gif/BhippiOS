@@ -320,6 +320,7 @@ pub(crate) fn models(result: &Value) -> Vec<ModelInfo> {
                 .filter(|d| !d.is_empty())
                 .map(str::to_owned),
             is_default: current == Some(id),
+            default_effort: None,
             reasoning_efforts: Vec::new(),
         });
     }
@@ -329,7 +330,8 @@ pub(crate) fn models(result: &Value) -> Vec<ModelInfo> {
 /// Agents name their modes freely; match ours by common ids and names.
 pub(crate) fn find_mode(modes: &[(String, String)], mode: PermissionMode) -> Option<String> {
     let wanted: &[&str] = match mode {
-        PermissionMode::Ask => &["default", "ask", "normal"],
+        PermissionMode::Ask => &["default", "ask", "normal", "manual"],
+        PermissionMode::Auto => &["auto", "agent", "smart"],
         PermissionMode::AutoEdit => &["acceptedits", "autoedit", "autoedits"],
         PermissionMode::Plan => &["plan"],
         PermissionMode::FullAuto => {
@@ -438,6 +440,7 @@ mod tests {
                     display_name: "Model A".into(),
                     description: Some("Fast".into()),
                     is_default: false,
+                    default_effort: None,
                     reasoning_efforts: vec![],
                 },
                 ModelInfo {
@@ -445,6 +448,7 @@ mod tests {
                     display_name: "Model B".into(),
                     description: None,
                     is_default: true,
+                    default_effort: None,
                     reasoning_efforts: vec![],
                 },
                 ModelInfo {
@@ -452,6 +456,7 @@ mod tests {
                     display_name: "c".into(),
                     description: None,
                     is_default: false,
+                    default_effort: None,
                     reasoning_efforts: vec![],
                 },
             ]

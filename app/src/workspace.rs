@@ -34,6 +34,7 @@ use gpui::{
 pub const DEMO_AGENT: &str = "demo";
 const DEFAULT_AGENT_KEY: &str = "default_agent";
 const MAX_RUNNING_KEY: &str = "max_running";
+const DEFAULT_MODE_KEY: &str = "default_mode";
 /// How many chats can be open side by side.
 pub const MAX_PANES: usize = 4;
 
@@ -356,6 +357,21 @@ impl Workspace {
     }
 
     /// How many chat turns may run at once.
+    /// The permission mode new chats start in (Auto unless the user chose another).
+    pub fn default_mode(&self) -> PermissionMode {
+        self.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_setting(DEFAULT_MODE_KEY)
+            .ok()
+            .flatten()
+            .map_or(PermissionMode::Auto, |s| PermissionMode::parse(&s))
+    }
+
+    pub fn set_default_mode(&mut self, mode: PermissionMode) {
+        self.with_store(|store| store.set_setting(DEFAULT_MODE_KEY, mode.as_str()));
+    }
+
     pub fn max_running(&self) -> usize {
         self.core.max_running()
     }
@@ -687,7 +703,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<Chat> {
         let agent = self.default_agent.clone();
-        let chat = self.with_store(|store| store.create_chat(project_id, &agent));
+        let permission = self.default_mode();
+        let chat = self.with_store(|store| {
+            let mut chat = store.create_chat(project_id, &agent)?;
+            store.set_chat_settings(&chat.id, &agent, None, None, permission)?;
+            chat.mode = permission;
+            Ok(chat)
+        });
         self.reload(window, cx);
         if let Some(chat) = &chat {
             self.isolate_if_shared(chat, cx);
