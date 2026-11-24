@@ -818,12 +818,16 @@ mod tests {
 
     #[test]
     fn palette_follows_theme_brightness() {
-        let dark = palette_for(&Theme::dark());
+        let byte = |c: f32| (c * 255.0).round() as u8;
+        let (dark_theme, light_theme) = (Theme::dark(), Theme::light());
+        let dark = palette_for(&dark_theme);
         assert_eq!(dark.ansi, Palette::dark().ansi);
-        assert_eq!(dark.background, Rgb { r: 0x17, g: 0x16, b: 0x15 });
-        let light = palette_for(&Theme::light());
+        let bg = dark_theme.code_bg;
+        assert_eq!(dark.background, Rgb { r: byte(bg.r), g: byte(bg.g), b: byte(bg.b) });
+        let light = palette_for(&light_theme);
         assert_eq!(light.ansi, Palette::light().ansi);
-        assert_eq!(light.foreground, Rgb { r: 0x1f, g: 0x1e, b: 0x1b });
+        let fg = light_theme.text;
+        assert_eq!(light.foreground, Rgb { r: byte(fg.r), g: byte(fg.g), b: byte(fg.b) });
     }
 
     #[test]
