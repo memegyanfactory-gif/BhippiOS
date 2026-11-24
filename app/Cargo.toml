@@ -11,9 +11,11 @@ bhippi-protocol.workspace = true
 bhippi-store.workspace = true
 bhippi-core.workspace = true
 bhippi-git.workspace = true
+bhippi-services.workspace = true
 bhippi-adapters.workspace = true
 bhippi-ui.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 serde_json.workspace = true
 gpui.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

@@ -15,12 +15,13 @@ use std::time::{Duration, Instant};
 
 use bhippi_core::SharedStore;
 use bhippi_protocol::{AgentEvent, ChatStatus, WorkspaceMode};
-use gpui::{App, AsyncApp, WindowHandle};
+use gpui::{App, AsyncApp, Context, Window, WindowHandle};
 
+use crate::shell::Shell;
 use crate::workspace::{DEMO_AGENT, MAX_PANES, OpenMode, Workspace};
 
 pub fn run(
-    window: WindowHandle<Workspace>,
+    window: WindowHandle<Shell>,
     store: SharedStore,
     default_agent: String,
     data_dir: PathBuf,
@@ -34,13 +35,18 @@ pub fn run(
             std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if hold > 0 {
             let show = std::env::var("BHIPPI_SMOKE_SHOW").unwrap_or_default();
-            let _ = window.update(cx, |workspace, _, cx| {
+            let _ = ws(window, cx, |workspace, _, cx| {
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
                     "agents" => workspace.open_agent_menu(),
                     _ => {}
                 }
                 cx.notify();
+            });
+            let _ = window.update(cx, |shell, _, cx| match show.as_str() {
+                "desktop" => shell.close_window(cx),
+                "picker" => shell.open_wallpaper_picker(cx),
+                _ => shell.open_window(cx),
             });
         }
         cx.background_executor().timer(Duration::from_millis(hold)).await;
@@ -56,7 +62,7 @@ pub fn run(
 }
 
 async fn check(
-    window: WindowHandle<Workspace>,
+    window: WindowHandle<Shell>,
     store: &SharedStore,
     default_agent: &str,
     data_dir: &std::path::Path,
@@ -85,7 +91,7 @@ async fn check(
 
     // Two projects, two chats each, all four on screen.
     let chat_agent = agent.clone();
-    let setup = window.update(cx, |workspace, window, cx| {
+    let setup = ws(window, cx, |workspace, window, cx| {
         workspace.set_default_agent(&chat_agent);
         let mut names = Vec::new();
         let mut chat_ids = Vec::new();
@@ -136,7 +142,7 @@ async fn check(
         failures.push(format!("only {sent} of {} messages could be sent", talkers.len()));
     }
 
-    let panes = window.update(cx, |workspace, _, _| workspace.open_chats()).ok();
+    let panes = ws(window, cx, |workspace, _, _| workspace.open_chats()).ok();
     let (open, focused) = panes.unwrap_or_default();
     if open.len() != MAX_PANES.min(chat_ids.len()) || open.iter().any(|id| !chat_ids.contains(id)) {
         failures.push(format!("expected all four chats on screen, got {} panes", open.len()));
@@ -147,20 +153,19 @@ async fn check(
 
     // The second chat in the git project works in its own worktree; the first shares the folder.
     let deadline = Instant::now() + Duration::from_secs(30);
-    while window.update(cx, |w, _, _| chat_ids.iter().any(|id| w.is_preparing(id))).unwrap_or(false)
+    while ws(window, cx, |w, _, _| chat_ids.iter().any(|id| w.is_preparing(id))).unwrap_or(false)
         && Instant::now() < deadline
     {
         timer(100).await;
     }
-    let isolation = window
-        .update(cx, |w, _, _| {
-            chat_ids
-                .iter()
-                .filter_map(|id| w.chats().iter().find(|c| &c.id == id))
-                .map(|c| (c.workspace, c.branch.clone()))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let isolation = ws(window, cx, |w, _, _| {
+        chat_ids
+            .iter()
+            .filter_map(|id| w.chats().iter().find(|c| &c.id == id))
+            .map(|c| (c.workspace, c.branch.clone()))
+            .collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
     let expected = [
         (WorkspaceMode::Shared, None),
         (WorkspaceMode::Worktree, Some("bhippi/mercury".to_string())),
@@ -192,7 +197,7 @@ async fn check(
                 .unwrap_or_else(PoisonError::into_inner)
                 .list_events(chat_id)
                 .unwrap_or_default();
-            let read = window.update(cx, |workspace, _, cx| {
+            let read = ws(window, cx, |workspace, _, cx| {
                 let view = workspace.chat_view(chat_id).map(|v| v.read(cx).transcript());
                 let sidebar = workspace.chats().iter().find(|c| &c.id == chat_id).map(|c| c.status);
                 (
@@ -250,14 +255,13 @@ async fn check(
     }
 
     // Mission Control must render with every chat, then hand back to the panes.
-    let shown = window
-        .update(cx, |workspace, _, cx| {
-            workspace.set_overview(true, cx);
-            cx.notify();
-        })
-        .is_ok();
+    let shown = ws(window, cx, |workspace, _, cx| {
+        workspace.set_overview(true, cx);
+        cx.notify();
+    })
+    .is_ok();
     timer(300).await;
-    let back = window.update(cx, |workspace, _, cx| {
+    let back = ws(window, cx, |workspace, _, cx| {
         workspace.set_overview(false, cx);
         cx.notify();
         workspace.open_chats().0.len()
@@ -266,8 +270,48 @@ async fn check(
         failures.push("Mission Control did not open and close cleanly".into());
     }
 
+    // The desktop: Today counts what just happened; a new project gets a folder and a repo.
+    let today = window.update(cx, |shell, _, cx| {
+        shell.close_window(cx);
+        shell.today().clone()
+    });
+    match &today {
+        Ok(t) if t.messages >= talkers.len() && t.chats >= talkers.len() => {}
+        other => {
+            failures.push(format!("Today shows {other:?}, expected {} messages", talkers.len()))
+        }
+    }
+    let projects_root = data_dir.join("projects");
+    let created = window.update(cx, |shell, window, cx| {
+        shell.set_projects_root(projects_root.clone());
+        let made = shell.create_project("Fresh App", window, cx);
+        let bad = shell.create_project("bad:name", window, cx);
+        (made, bad.is_err(), shell.is_window_open())
+    });
+    let fresh = projects_root.join("Fresh App");
+    match &created {
+        Ok((Ok(path), true, true)) if *path == fresh && fresh.join(".git").is_dir() => {}
+        other => failures.push(format!("creating a project failed: {other:?}")),
+    }
+    let fresh_chat = ws(window, cx, |w, _, _| {
+        let project = w.projects().iter().find(|p| p.name == "Fresh App").map(|p| p.id.clone());
+        project.is_some_and(|id| w.chats().iter().any(|c| c.project_id == id))
+    });
+    if fresh_chat.ok() != Some(true) {
+        failures.push("the new project did not get a first chat".into());
+    }
+    let wallpaper = window
+        .update(cx, |shell, _, _| shell.wallpaper().map(|p| p.display().to_string()))
+        .ok()
+        .flatten();
+    if wallpaper.is_none() {
+        failures.push("no wallpaper: the assets folder was not found".into());
+    }
+
     let ok = failures.is_empty();
     let report = serde_json::json!({
+        "today": today.ok().map(|t| format!("{} chats, {} messages, {} tokens", t.chats, t.messages, t.tokens)),
+        "wallpaper": wallpaper,
         "version": env!("CARGO_PKG_VERSION"),
         "agent": agent,
         "projects": projects,
@@ -306,4 +350,16 @@ fn init_repo(dir: &std::path::Path) -> std::io::Result<()> {
     git(&["init", "-q", "-b", "main"])?;
     git(&["add", "README.md"])?;
     git(&["commit", "-q", "-m", "init"])
+}
+
+/// Runs `f` on the workspace inside the shell's window.
+fn ws<R>(
+    window: WindowHandle<Shell>,
+    cx: &mut AsyncApp,
+    f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,
+) -> anyhow::Result<R> {
+    window.update(cx, |shell, window, cx| {
+        let workspace = shell.workspace().clone();
+        workspace.update(cx, |w, cx| f(w, window, cx))
+    })
 }

@@ -1,6 +1,7 @@
 // A release build is a GUI app: no console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod shell;
 mod smoke;
 mod workspace;
 
@@ -17,6 +18,7 @@ use gpui::{
     size,
 };
 
+use crate::shell::Shell;
 use crate::workspace::{DEMO_AGENT, Workspace};
 
 /// `--smoke`: boot against a throwaway data folder, hold a real conversation
@@ -40,6 +42,19 @@ fn parse_launch() -> Result<Launch> {
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
     Ok(Launch { data_dir, smoke })
+}
+
+/// The folder holding `wallpapers/`: `BHIPPI_ASSETS`, else `assets` next to the
+/// executable or in one of its parent folders (which finds the repo's copy in development).
+fn find_assets() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BHIPPI_ASSETS") {
+        return Some(PathBuf::from(dir));
+    }
+    let exe = std::env::current_exe().ok()?;
+    exe.ancestors()
+        .skip(1)
+        .map(|dir| dir.join("assets"))
+        .find(|dir| dir.join("wallpapers").is_dir())
 }
 
 /// The demo agent's executable, when it sits next to this one.
@@ -103,10 +118,13 @@ fn main() -> Result<()> {
         let worktrees_root = launch.data_dir.join("worktrees");
         let smoke_store = store.clone();
         let smoke_agent = default_agent.clone();
+        let shell_store = store.clone();
+        let assets = find_assets();
         let opened = cx.open_window(options, |window, cx| {
-            cx.new(|cx| {
+            let workspace = cx.new(|cx| {
                 Workspace::new(store, core, updates, default_agent, worktrees_root, window, cx)
-            })
+            });
+            cx.new(|cx| Shell::new(shell_store, workspace, assets, cx))
         });
         let window = match opened {
             Ok(window) => window,

@@ -212,6 +212,27 @@ impl Workspace {
         &self.chats
     }
 
+    pub fn projects(&self) -> &[Project] {
+        &self.projects
+    }
+
+    /// Shows a project: its most recently used chat, or a new chat if it has none.
+    pub fn open_project(&mut self, project_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let latest = self
+            .chats
+            .iter()
+            .filter(|c| c.project_id == project_id)
+            .max_by_key(|c| c.updated_at)
+            .map(|c| c.id.clone());
+        match latest {
+            Some(chat_id) => self.open_chat(&chat_id, OpenMode::Replace, window, cx),
+            None => {
+                self.create_chat(project_id, OpenMode::Replace, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
     pub fn error(&self) -> Option<&str> {
         self.error.as_ref().map(|message| message.as_ref())
     }

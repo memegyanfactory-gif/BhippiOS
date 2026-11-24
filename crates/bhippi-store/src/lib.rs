@@ -344,6 +344,31 @@ impl Store {
         Ok(seq)
     }
 
+    /// Events of the given types stored at or after `since_millis` (Unix ms),
+    /// across all chats, oldest first, with their chat id. Undecodable rows are skipped.
+    pub fn events_since(
+        &self,
+        since_millis: i64,
+        types: &[&str],
+    ) -> Result<Vec<(String, AgentEvent)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT chat_id, type, payload FROM events WHERE ts >= ?1 ORDER BY ts, chat_id, seq",
+        )?;
+        let rows = stmt.query_map([since_millis], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (chat_id, kind, payload) = row?;
+            if types.contains(&kind.as_str())
+                && let Ok(event) = serde_json::from_str(&payload)
+            {
+                events.push((chat_id, event));
+            }
+        }
+        Ok(events)
+    }
+
     /// The sequence number of the chat's newest stored event, 0 when it has none.
     pub fn last_event_seq(&self, chat_id: &str) -> Result<i64> {
         Ok(self.conn.query_row(
@@ -486,6 +511,16 @@ mod tests {
         assert_eq!(store.last_event_seq(&a.id).unwrap(), 2);
         assert_eq!(store.last_event_seq(&b.id).unwrap(), 1);
         assert_eq!(store.last_event_seq("no-such-chat").unwrap(), 0);
+
+        let done: Vec<_> = store.events_since(0, &["message-done"]).unwrap();
+        assert_eq!(
+            done,
+            vec![(
+                a.id.clone(),
+                AgentEvent::MessageDone { message_id: "m1".into(), text: "Hello".into() }
+            )]
+        );
+        assert!(store.events_since(i64::MAX, &["message-done"]).unwrap().is_empty());
     }
 
     #[test]

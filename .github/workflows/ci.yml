@@ -29,3 +29,5 @@ jobs:
       - run: cargo build -p bhippi -p bhippi-fake-agent
       # Boots the real window and holds a conversation with the demo agent; exits non-zero on failure.
       - run: ./target/debug/bhippi.exe --smoke
+        env:
+          BHIPPI_OFFLINE: "1"
