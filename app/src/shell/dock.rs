@@ -328,7 +328,7 @@ impl Shell {
             builtin(
                 DockKey::Browser,
                 "Browser",
-                window && workspace.is_side_shown(PaneTab::Browser),
+                self.browser_open || (window && workspace.is_side_shown(PaneTab::Browser)),
                 0,
             ),
             builtin(DockKey::Settings, "Settings", self.settings_open, 0),
@@ -378,6 +378,7 @@ impl Shell {
         let opens = match key {
             DockKey::Home => {
                 self.close_window(cx);
+                self.close_browser(cx);
                 self.close_settings(cx);
                 self.picker_open = false;
                 false
@@ -395,17 +396,22 @@ impl Shell {
                 self.open_window(cx);
                 !was_open
             }
-            DockKey::Terminal | DockKey::Browser => {
-                let tab =
-                    if *key == DockKey::Terminal { PaneTab::Terminal } else { PaneTab::Browser };
-                let showing = was_open && self.workspace.read(cx).is_side_shown(tab);
+            DockKey::Terminal => {
+                let showing = was_open && self.workspace.read(cx).is_side_shown(PaneTab::Terminal);
                 self.pending_motion = from;
                 self.workspace.update(cx, |w, cx| {
                     w.set_overview(false, cx);
-                    w.show_side_tab(tab, window, cx);
+                    w.show_side_tab(PaneTab::Terminal, window, cx);
                 });
                 self.open_window(cx);
                 !showing
+            }
+            // The full browser window, on the same tabs as the Browser pane.
+            DockKey::Browser => {
+                let opens = !self.browser_open;
+                self.pending_motion = from;
+                self.open_browser(cx);
+                opens
             }
             DockKey::Settings => {
                 let opens = !self.settings_open;

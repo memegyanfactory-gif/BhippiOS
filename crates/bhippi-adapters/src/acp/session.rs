@@ -210,10 +210,10 @@ pub(crate) async fn handshake(
     let http_mcp = caps.pointer("/mcpCapabilities/http").and_then(Value::as_bool).unwrap_or(false);
 
     let mut warnings = Vec::new();
-    if !opts.mcp_servers.is_empty() && !http_mcp {
+    let unattached = opts.mcp_servers.iter().filter(|s| s.stdio.is_none()).count();
+    if unattached > 0 && !http_mcp {
         warnings.push(format!(
-            "the agent cannot connect to HTTP MCP servers; {} server(s) were not attached",
-            opts.mcp_servers.len()
+            "the agent cannot connect to HTTP MCP servers; {unattached} server(s) were not attached"
         ));
     }
     let mcp = map::mcp_servers(&opts.mcp_servers, http_mcp);

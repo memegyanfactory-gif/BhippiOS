@@ -7,3 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+bhippi-browser.workspace = true
+bhippi-protocol.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

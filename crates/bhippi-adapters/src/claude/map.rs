@@ -771,6 +771,7 @@ mod tests {
             name: "bhippi".into(),
             url: "http://127.0.0.1:1/mcp".into(),
             headers: vec![("Authorization".into(), "Bearer x".into())],
+            stdio: None,
         }])
         .unwrap_or_default();
         let value: Value = serde_json::from_str(&config).unwrap_or_default();

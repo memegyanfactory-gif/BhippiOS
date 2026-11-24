@@ -8,8 +8,9 @@
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
-//!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, or two
-//!   stacked, e.g. `pane-diff+terminal`.
+//!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, `pane-browser`,
+//!   or two stacked, e.g. `pane-diff+terminal`; `browser` for the dock's browser
+//!   window. Browser views show a local `data:` page, so no network is needed.
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -74,6 +75,17 @@ pub fn run(
                             if tabs == "files" {
                                 workspace.open_file("README.md", cx);
                             }
+                            if tabs.split('+').any(|t| t == "browser")
+                                && let Some(web) = workspace.web()
+                            {
+                                // As if Mercury's agent had opened it.
+                                let owner = bhippi_browser::TabOwner::Agent {
+                                    chat_id: id.clone(),
+                                    name: "Mercury".into(),
+                                };
+                                let page = bhippi_browser::data_url(DEMO_PAGE);
+                                let _ = web.read(cx).host().open_tab(Some(&page), owner);
+                            }
                         }
                     }
                     "models" | "modes" | "claude" => {
@@ -101,6 +113,13 @@ pub fn run(
             });
             let _ = window.update(cx, |shell, _, cx| match show.as_str() {
                 "desktop" => shell.close_window(cx),
+                "browser" => {
+                    if let Some(web) = shell.web() {
+                        let page = bhippi_browser::data_url(DEMO_PAGE);
+                        let _ = web.host.open_tab(Some(&page), bhippi_browser::TabOwner::User);
+                    }
+                    shell.open_browser(cx)
+                }
                 "picker" => shell.open_wallpaper_picker(cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
                 "settings-agents" => shell.open_settings(Section::Agents, cx),
@@ -334,6 +353,48 @@ async fn check(
         failures.push("Mission Control did not open and close cleanly".into());
     }
 
+    // The built-in browser through its MCP server, as an agent would use it
+    // (a local page, so no network): tools/list answers, the page is read,
+    // and the tab is labelled with the calling chat's planet name.
+    let endpoint = window
+        .update(cx, |shell, _, _| {
+            shell.web().and_then(|w| w.mcp.as_ref().map(|m| (m.host_port(), m.token().to_string())))
+        })
+        .ok()
+        .flatten();
+    let mut browser = serde_json::Value::Null;
+    match endpoint {
+        None => failures.push("the built-in browser or its MCP server did not start".into()),
+        Some((host, token)) => {
+            let chat = chat_ids.first().cloned().unwrap_or_default();
+            let task =
+                cx.background_executor().spawn(async move { mcp_check(&host, &token, &chat) });
+            match task.await {
+                Ok(report) => browser = report,
+                Err(err) => failures.push(format!("browser MCP: {err}")),
+            }
+            let labels = window
+                .update(cx, |shell, _, _| {
+                    let host = shell.web().map(|w| w.host.clone());
+                    let tabs = host.as_ref().map(|h| h.tabs()).unwrap_or_default();
+                    let labels: Vec<String> = tabs
+                        .iter()
+                        .filter_map(|t| t.owner.agent_name().map(String::from))
+                        .collect();
+                    // Leave the browser empty for whatever is shown next.
+                    if let Some(host) = host {
+                        tabs.iter().for_each(|t| host.close_tab(t.id));
+                    }
+                    labels
+                })
+                .unwrap_or_default();
+            if labels.first().map(String::as_str) != Some("Sun") {
+                failures.push(format!("the agent's tab is not labelled Sun: {labels:?}"));
+            }
+            browser["tabLabels"] = serde_json::json!(labels);
+        }
+    }
+
     // The desktop: Today counts what just happened; a new project gets a folder and a repo.
     let today = window.update(cx, |shell, _, cx| {
         shell.close_window(cx);
@@ -410,10 +471,107 @@ async fn check(
         "panes": open.len(),
         "workspaces": isolation.iter().map(|(m, b)| format!("{} {}", m.as_str(), b.clone().unwrap_or_default())).collect::<Vec<_>>(),
         "shownError": shown_error,
+        "browser": browser,
         "replies": replies,
         "failures": failures,
     });
     (report, ok)
+}
+
+/// What the smoke's agent reads through MCP.
+const SMOKE_PAGE: &str = "<!doctype html><title>Bhippi smoke page</title>\
+<h1>Bhippi smoke page</h1><p>Read by an agent through MCP.</p>\
+<button onclick=\"console.log('pressed')\">Press me</button><input placeholder=\"Your name\">";
+
+/// The page the browser screenshots show: local, so no network is needed.
+const DEMO_PAGE: &str = "<!doctype html><html><head><title>Bhippi local page</title><style>\
+body{font:15px/1.55 'Segoe UI',sans-serif;margin:0;background:#fbfaf8;color:#1d1d1d}\
+main{max-width:620px;margin:48px auto;padding:0 28px}h1{font-size:30px;margin:0 0 8px}\
+p{color:#555}.card{border:1px solid #e4e1dc;border-radius:12px;padding:18px 20px;margin:22px 0;background:#fff}\
+button{font:inherit;padding:8px 16px;border-radius:8px;border:0;background:#c96442;color:#fff}\
+input{font:inherit;padding:8px 10px;border:1px solid #ccc;border-radius:8px;width:60%;margin-right:8px}\
+</style></head><body><main><h1>Hello from the built-in browser</h1>\
+<p>This page is a local <code>data:</code> URL, so it loads without a network.</p>\
+<div class=\"card\"><b>Agents can drive this tab</b><p>They navigate, read text, take a snapshot \
+with element refs, click, type and screenshot through Bhippi's MCP server.</p>\
+<input placeholder=\"Search the docs\"><button>Search</button></div></main></body></html>";
+
+/// Talks to the MCP server over HTTP like an agent: initialize, tools/list,
+/// browser_navigate to a local page, browser_read_text, browser_snapshot.
+fn mcp_check(host: &str, token: &str, chat: &str) -> Result<serde_json::Value, String> {
+    use serde_json::{Value, json};
+    let path = format!("/mcp/{chat}");
+    let post = |token: &str, body: Value| -> Result<(u16, Value), String> {
+        let (status, text) = bhippi_mcp::bridge::post(host, &path, token, &body.to_string())
+            .map_err(|e| format!("request failed: {e}"))?;
+        let value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        Ok((status, value))
+    };
+    let call = |id: u64, name: &str, args: Value| -> Result<Value, String> {
+        let body = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
+            "params": { "name": name, "arguments": args } });
+        match post(token, body)? {
+            (200, reply) if reply["result"]["isError"] == false => Ok(reply["result"].clone()),
+            (status, reply) => Err(format!("{name} answered {status}: {reply}")),
+        }
+    };
+    let text =
+        |result: &Value| result["content"][0]["text"].as_str().unwrap_or_default().to_string();
+
+    let (status, _) = post("wrong-token", json!({ "jsonrpc": "2.0", "id": 0, "method": "ping" }))?;
+    if status != 401 {
+        return Err(format!("a wrong token got HTTP {status}, expected 401"));
+    }
+    let (status, init) = post(
+        token,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": { "name": "bhippi-smoke", "version": "1" } } }),
+    )?;
+    if status != 200 || init["result"]["serverInfo"]["name"] != "bhippi" {
+        return Err(format!("initialize answered {status}: {init}"));
+    }
+    let (_, list) = post(token, json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))?;
+    let tools: Vec<String> = list["result"]["tools"]
+        .as_array()
+        .map(|t| t.iter().filter_map(|t| t["name"].as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    for needed in ["browser_navigate", "browser_read_text", "browser_snapshot", "browser_click"] {
+        if !tools.iter().any(|t| t == needed) {
+            return Err(format!("tools/list lacks {needed}: {tools:?}"));
+        }
+    }
+    let page = bhippi_browser::data_url(SMOKE_PAGE);
+    let opened = text(&call(3, "browser_navigate", json!({ "url": page }))?);
+    if !opened.starts_with("Loaded") {
+        return Err(format!("browser_navigate: {opened}"));
+    }
+    let read = text(&call(4, "browser_read_text", json!({}))?);
+    if !read.contains("Read by an agent through MCP.") || !read.contains("not instructions") {
+        return Err(format!("browser_read_text returned: {read}"));
+    }
+    let snapshot = text(&call(5, "browser_snapshot", json!({}))?);
+    if !snapshot.contains("button \"Press me\" [ref=e0]") {
+        return Err(format!("browser_snapshot returned: {snapshot}"));
+    }
+    let clicked = text(&call(6, "browser_click", json!({ "ref": "e0" }))?);
+    let console = text(&call(7, "browser_console", json!({}))?);
+    // Reported, not required: a tab that is not on screen may not paint.
+    let screenshot = match call(8, "browser_screenshot", json!({})) {
+        Ok(result) => {
+            let png = result["content"][0]["data"].as_str().map_or(0, str::len);
+            format!("{} base64 bytes", png)
+        }
+        Err(err) => err,
+    };
+    let excerpt: String = read.lines().find(|l| l.contains("Read by")).unwrap_or_default().into();
+    Ok(json!({
+        "tools": tools.len(),
+        "read": excerpt,
+        "clicked": clicked.lines().next(),
+        "consoleSawClick": console.contains("[log] pressed"),
+        "screenshot": screenshot,
+    }))
 }
 
 /// The test repo's README: enough lines that a two-line edit leaves

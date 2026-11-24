@@ -1,1 +1,26 @@
-//! Bhippi's local MCP server: browser, handoff and orchestration tools for agents.
+//! Bhippi's local MCP server. It speaks the MCP streamable-HTTP transport
+//! (JSON responses, no server-sent streams) on `127.0.0.1` with a random
+//! per-run bearer token, and offers the built-in browser to agents.
+//!
+//! - [`rpc`]: JSON-RPC / MCP message handling, independent of transport.
+//! - [`tools`]: the browser tools over [`tools::BrowserOps`] (implemented by
+//!   [`bhippi_browser::BrowserHost`]).
+//! - [`http`]: the HTTP server; each chat gets its own path
+//!   (`/mcp/<chat id>`) so tools know which chat is calling.
+//! - [`bridge`]: a stdio-to-HTTP bridge for agents that only start stdio
+//!   MCP servers (`bhippi --mcp-bridge <url>`, token in `BHIPPI_MCP_TOKEN`).
+
+pub mod bridge;
+pub mod http;
+pub mod rpc;
+mod scripts;
+pub mod tools;
+
+pub use http::McpServer;
+pub use rpc::{Caller, ToolOutput, ToolSet};
+pub use tools::{BrowserOps, BrowserTools};
+
+/// The name agents see the server under (tools show as `mcp__bhippi__…`).
+pub const SERVER_NAME: &str = "bhippi";
+/// The environment variable the stdio bridge reads its token from.
+pub const TOKEN_ENV: &str = "BHIPPI_MCP_TOKEN";

@@ -177,10 +177,29 @@ pub(crate) fn usage_from_prompt(result: &Value) -> Option<AgentEvent> {
 }
 
 /// `mcpServers` for `session/new` / `session/load`. Our servers are HTTP, which
-/// an agent accepts only when it advertises `mcpCapabilities.http`.
+/// an agent accepts only when it advertises `mcpCapabilities.http`; otherwise
+/// a server's stdio bridge is passed instead (every ACP agent takes stdio).
 pub(crate) fn mcp_servers(servers: &[McpServerRef], http_supported: bool) -> Value {
     if !http_supported {
-        return json!([]);
+        return Value::Array(
+            servers
+                .iter()
+                .filter_map(|server| {
+                    let stdio = server.stdio.as_ref()?;
+                    let env: Vec<Value> = stdio
+                        .env
+                        .iter()
+                        .map(|(name, value)| json!({ "name": name, "value": value }))
+                        .collect();
+                    Some(json!({
+                        "name": server.name,
+                        "command": stdio.command,
+                        "args": stdio.args,
+                        "env": env,
+                    }))
+                })
+                .collect(),
+        );
     }
     Value::Array(
         servers
@@ -372,6 +391,33 @@ pub(crate) fn file_uri(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_servers_fall_back_to_stdio() {
+        let servers = [McpServerRef {
+            name: "bhippi".into(),
+            url: "http://127.0.0.1:9/mcp/c".into(),
+            headers: vec![("Authorization".into(), "Bearer t".into())],
+            stdio: Some(bhippi_protocol::StdioServer {
+                command: "bhippi.exe".into(),
+                args: vec!["--mcp-bridge".into(), "http://127.0.0.1:9/mcp/c".into()],
+                env: vec![("BHIPPI_MCP_TOKEN".into(), "t".into())],
+            }),
+        }];
+        assert_eq!(
+            mcp_servers(&servers, true),
+            json!([{ "type": "http", "name": "bhippi", "url": "http://127.0.0.1:9/mcp/c",
+                "headers": [{ "name": "Authorization", "value": "Bearer t" }] }])
+        );
+        assert_eq!(
+            mcp_servers(&servers, false),
+            json!([{ "name": "bhippi", "command": "bhippi.exe",
+                "args": ["--mcp-bridge", "http://127.0.0.1:9/mcp/c"],
+                "env": [{ "name": "BHIPPI_MCP_TOKEN", "value": "t" }] }])
+        );
+        let http_only = [McpServerRef { stdio: None, ..servers[0].clone() }];
+        assert_eq!(mcp_servers(&http_only, false), json!([]));
+    }
 
     #[test]
     fn maps_tool_kinds() {

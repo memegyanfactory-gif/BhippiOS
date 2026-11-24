@@ -50,6 +50,17 @@ pub struct McpServerRef {
     pub name: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
+    /// The same server as a stdio command, for agents that cannot connect to
+    /// HTTP servers (a bridge that forwards to `url`).
+    pub stdio: Option<StdioServer>,
+}
+
+/// A stdio MCP server: a command the agent starts itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StdioServer {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

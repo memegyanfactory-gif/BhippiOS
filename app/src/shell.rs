@@ -3,6 +3,7 @@
 
 mod accounts;
 pub mod art;
+mod browser_window;
 mod desktop;
 mod dock;
 mod intro;
@@ -33,6 +34,7 @@ use gpui::{
 
 use self::dock::{DockKey, DockState};
 use self::motion::{Presence, lerp};
+use crate::browser::{BrowserView, WebServices};
 use crate::workspace::{PaneTab, Workspace};
 
 const WALLPAPER_KEY: &str = "wallpaper";
@@ -103,6 +105,12 @@ pub struct Shell {
     workspace: Entity<Workspace>,
     /// The projects window is on screen.
     window_open: bool,
+    /// The full browser window (from the dock) is on screen.
+    browser_open: bool,
+    browser_fx: Presence,
+    /// The browser engine and MCP server, when WebView2 started.
+    web: Option<WebServices>,
+    browser_view: Option<Entity<BrowserView>>,
     maximized: bool,
     /// The startup intro's start, while it plays.
     intro: Option<Instant>,
@@ -150,6 +158,7 @@ impl Shell {
         store: SharedStore,
         workspace: Entity<Workspace>,
         assets: Option<PathBuf>,
+        web: Option<WebServices>,
         show_intro: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -183,6 +192,15 @@ impl Shell {
         })
         .detach();
 
+        // One browser view serves the Browser pane and the dock's browser window.
+        let browser_view = web.as_ref().map(|web| {
+            let host = web.host.clone();
+            cx.new(|cx| BrowserView::new(host, window, cx))
+        });
+        if let Some(view) = &browser_view {
+            let view = view.clone();
+            workspace.update(cx, |w, _| w.set_web(view));
+        }
         // The workspace's bottom corners sit just inside the window's 1 px frame.
         workspace.update(cx, |w, cx| w.set_frame_radius(WINDOW_RADIUS - 1., cx));
         // The taskbar's name for the borderless window.
@@ -196,6 +214,10 @@ impl Shell {
             store,
             workspace,
             window_open: false,
+            browser_open: false,
+            browser_fx: Presence::new(false, ms(300), ms(260)),
+            web,
+            browser_view,
             maximized: false,
             intro: show_intro.then(Instant::now),
             focus,
@@ -357,7 +379,7 @@ impl Shell {
     /// The desktop is mostly hidden while the projects window is open, so the
     /// video pauses then and costs nothing.
     fn desktop_visible(&self) -> bool {
-        self.app_active && !self.window_open && !self.settings_open
+        self.app_active && !self.window_open && !self.browser_open && !self.settings_open
     }
 
     fn sync_video(&mut self, cx: &mut Context<Self>) {
@@ -462,6 +484,7 @@ impl Shell {
 
     pub fn open_window(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
+        self.browser_open = false;
         self.window_open = true;
         self.sync_video(cx);
         cx.notify();
@@ -592,7 +615,8 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.sync_motion(now);
-        let fx = [&self.window_fx, &self.picker_fx, &self.settings_fx, &self.menu_fx];
+        let fx =
+            [&self.window_fx, &self.browser_fx, &self.picker_fx, &self.settings_fx, &self.menu_fx];
         if fx.iter().any(|p| p.is_animating(now)) {
             window.request_animation_frame();
         }
@@ -637,6 +661,11 @@ impl Render for Shell {
             .window_fx
             .is_visible(now)
             .then(|| self.render_project_window(window, self.window_fx.value(now), cx));
+        let browser_window = self
+            .browser_fx
+            .is_visible(now)
+            .then(|| self.render_browser_window(window, self.browser_fx.value(now), cx));
+        self.place_browser(now, cx);
         let dock = self.render_dock(window, cx);
         let intro = self.render_intro(window, cx);
         let theme = active_theme(window, cx);
@@ -662,8 +691,17 @@ impl Render for Shell {
             .child(backdrop)
             // A light veil keeps white text readable on bright wallpapers.
             .child(div().absolute().inset_0().bg(rgba(0x00000026)))
-            .when(!self.window_open, |root| root.child(self.render_widgets(window, cx)))
+            // A click on the app's own UI takes keyboard focus back from a web page.
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+                if let Some(web) = &this.web {
+                    bhippi_browser::reclaim_focus(web.hwnd);
+                }
+            }))
+            .when(!self.window_open && !self.browser_open, |root| {
+                root.child(self.render_widgets(window, cx))
+            })
             .children(project_window)
+            .children(browser_window)
             .child(dock)
             .child(self.render_menu_bar(cx))
             .children(picker_panel)
@@ -682,6 +720,7 @@ impl Shell {
             self.window_fx.set(self.window_open, now);
         }
         self.pending_motion = None;
+        self.browser_fx.set(self.browser_open, now);
         self.picker_fx.set(self.picker_open, now);
         self.settings_fx.set(self.settings_open, now);
         self.menu_fx.set(self.menu_open, now);

@@ -32,8 +32,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
     Account, AccountKind, AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus,
-    ExhaustedReason, Install, ModelInfo, PermissionMode, SessionCommand, SessionHandle,
-    StartOptions, SwitchStrategy, UserInput,
+    ExhaustedReason, Install, McpServerRef, ModelInfo, PermissionMode, SessionCommand,
+    SessionHandle, StartOptions, SwitchStrategy, UserInput,
 };
 use bhippi_store::{NewAccount, Store};
 
@@ -145,7 +145,12 @@ struct Inner {
     account_updates: (Sender<String>, Receiver<String>),
     /// Wakes the task that announces accounts coming back after a reset.
     accounts_changed: tokio::sync::Notify,
+    /// The MCP servers each chat's agent is given (the app's own server).
+    mcp: Mutex<Option<McpProvider>>,
 }
+
+/// Gives the MCP servers for a chat's session, by chat id.
+pub type McpProvider = Arc<dyn Fn(&str) -> Vec<McpServerRef> + Send + Sync>;
 
 pub struct Core {
     runtime: tokio::runtime::Runtime,
@@ -193,6 +198,7 @@ impl Core {
             cooldown_secs: options.default_cooldown_secs.max(1),
             account_updates: async_channel::bounded(256),
             accounts_changed: tokio::sync::Notify::new(),
+            mcp: Mutex::new(None),
         });
         runtime.spawn(announce_resets(inner.clone()));
         Ok((Self { runtime, inner }, updates_rx))
@@ -217,6 +223,12 @@ impl Core {
             let _ = tx.send(found).await;
         });
         rx
+    }
+
+    /// Sets what MCP servers new sessions get (asked per chat when a session
+    /// starts, so turning it off takes effect with the next session).
+    pub fn set_mcp_provider(&self, provider: Option<McpProvider>) {
+        *lock(&self.inner.mcp) = provider;
     }
 
     /// How many turns may run at once.
@@ -616,6 +628,10 @@ impl Inner {
         opts.reasoning_effort = target.settings.effort.clone();
         opts.mode = target.settings.mode;
         opts.env = env;
+        let mcp = lock(&self.mcp).clone();
+        if let Some(provider) = mcp {
+            opts.mcp_servers = provider(&target.chat_id);
+        }
         adapter.start(opts).await.map_err(|err| StartError {
             auth: matches!(err, AdapterError::AuthRequired(_)),
             message: err.to_string(),

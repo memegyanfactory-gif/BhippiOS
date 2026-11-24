@@ -151,6 +151,14 @@ impl Workspace {
             PaneTab::Diff => Some(self.diff_header_actions(theme, cx)),
             PaneTab::Files => Some(self.files_header_actions(theme, cx)),
             PaneTab::Terminal => Some(self.terminal_header_actions(theme, cx)),
+            PaneTab::Browser => self.web.clone().map(|web| {
+                icon_button("browser-pane-new-tab", Icon::Plus, theme)
+                    .tooltip(bhippi_ui_tooltip("New tab", theme))
+                    .on_click(move |_, window, cx| {
+                        web.update(cx, |web, cx| web.new_tab(None, window, cx));
+                    })
+                    .into_any_element()
+            }),
             _ => None,
         };
 
@@ -208,12 +216,15 @@ impl Workspace {
             PaneTab::Diff => self.render_diff(theme, cx),
             PaneTab::Files => self.render_files(theme, window, cx),
             PaneTab::Terminal => self.render_terminal(theme),
-            PaneTab::Browser => super::diff_pane::empty_state(
-                Icon::Globe,
-                "Browse with your agents",
-                "The browser pane is being built.",
-                theme,
-            ),
+            PaneTab::Browser => match &self.web {
+                Some(web) => web.clone().into_any_element(),
+                None => super::diff_pane::empty_state(
+                    Icon::Globe,
+                    "The browser is unavailable",
+                    "WebView2 could not start on this PC, so the built-in browser is off.",
+                    theme,
+                ),
+            },
         };
 
         div()
@@ -232,7 +243,9 @@ impl Workspace {
                 .absolute()
                 .bottom_4()
                 .left_0()
-                .right_0()
+                // Over the chats, clear of the side column: the browser's page
+                // is a native window that would hide a toast drawn under it.
+                .right(px(if self.side_pane_shown() { self.side_width() } else { 0. }))
                 .flex()
                 .justify_center()
                 .child(

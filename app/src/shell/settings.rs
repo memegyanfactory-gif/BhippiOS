@@ -184,6 +184,21 @@ impl Shell {
                     ),
             ))
             .child(self.render_default_mode(cx))
+            .child({
+                let key = crate::browser::AGENT_TOOLS_KEY;
+                let on = self.setting(key).is_none_or(|v| v != "off");
+                setting_row(
+                    "Browser tools for agents",
+                    "Agents can open, read, click and type in the built-in browser through \
+                     Bhippi's MCP server. Applies to agent sessions started after a change.",
+                    button("agent-browser-tools", if on { "On" } else { "Off" }).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.save_setting(key, if on { "off" } else { "on" });
+                            cx.notify();
+                        }),
+                    ),
+                )
+            })
             .child(setting_row(
                 "Chats running at once",
                 "Messages beyond this wait as Queued and start in order.",

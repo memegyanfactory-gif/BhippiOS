@@ -345,6 +345,7 @@ mod tests {
                 name: "bhippi".into(),
                 url: "http://127.0.0.1:9/mcp".into(),
                 headers: vec![],
+                stdio: None,
             }],
             ..StartOptions::new(".")
         };

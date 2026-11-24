@@ -527,6 +527,7 @@ async fn start_options_reach_the_agent() {
                 name: "bhippi".into(),
                 url: "http://127.0.0.1:1234/mcp".into(),
                 headers: vec![("Authorization".into(), "Bearer x".into())],
+                stdio: None,
             }],
             env: vec![("FAKE_AGENT_ECHO".into(), "hi there".into())],
             ..StartOptions::new(&cwd)

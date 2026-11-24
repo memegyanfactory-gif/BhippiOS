@@ -173,6 +173,8 @@ pub struct Workspace {
     diff_scroll: gpui::ScrollHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
+    /// The built-in browser, shared with the dock's browser window.
+    web: Option<Entity<crate::browser::BrowserView>>,
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
@@ -243,6 +245,7 @@ impl Workspace {
             session_closed: HashSet::new(),
             diff_scroll: gpui::ScrollHandle::new(),
             terminals: None,
+            web: None,
             confirm_remove: None,
             error: None,
             sidebar_open: true,
@@ -345,6 +348,15 @@ impl Workspace {
 
     fn side_pane_shown(&self) -> bool {
         !self.side.is_empty() && self.panes.len() <= 1 && !self.overview
+    }
+
+    /// Gives the Browser pane the browser view.
+    pub fn set_web(&mut self, web: Entity<crate::browser::BrowserView>) {
+        self.web = Some(web);
+    }
+
+    pub fn web(&self) -> Option<&Entity<crate::browser::BrowserView>> {
+        self.web.as_ref()
     }
 
     pub fn is_sidebar_open(&self) -> bool {

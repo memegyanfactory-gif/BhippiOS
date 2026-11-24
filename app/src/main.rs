@@ -1,6 +1,7 @@
-﻿// A release build is a GUI app: no console window behind it.
+// A release build is a GUI app: no console window behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod browser;
 mod shell;
 mod smoke;
 mod workspace;
@@ -91,7 +92,27 @@ fn adapters() -> (Vec<Arc<dyn AgentAdapter>>, String) {
     (adapters, default_agent)
 }
 
+/// `--mcp-bridge <url>`: run as a stdio MCP server forwarding to the app's
+/// HTTP server (started by agents that only speak stdio), then exit.
+fn run_mcp_bridge() -> Option<Result<()>> {
+    let args: Vec<String> = std::env::args().collect();
+    let at = args.iter().position(|a| a == "--mcp-bridge")?;
+    let url = args.get(at + 1).cloned().unwrap_or_default();
+    let token = std::env::var(bhippi_mcp::TOKEN_ENV).unwrap_or_default();
+    Some(bhippi_mcp::bridge::run(&url, &token).context("the MCP bridge stopped"))
+}
+
 fn main() -> Result<()> {
+    if let Some(result) = run_mcp_bridge() {
+        return result;
+    }
+    // The built-in browser's pages are native child windows. GPUI's default
+    // DirectComposition surface is drawn above child windows and would hide
+    // them, so the window uses a plain swap chain instead.
+    if std::env::var_os("GPUI_DISABLE_DIRECT_COMPOSITION").is_none() {
+        // SAFETY: nothing else runs yet; no other thread reads the environment.
+        unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
+    }
     let launch = parse_launch()?;
     let store =
         Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
@@ -146,11 +167,14 @@ fn main() -> Result<()> {
         let smoke_agent = default_agent.clone();
         let shell_store = store.clone();
         let assets = find_assets();
+        let data_dir = launch.data_dir.clone();
         let opened = cx.open_window(options, |window, cx| {
+            // The browser's tabs are child windows of this window.
+            let web = browser::start(&data_dir, browser::window_hwnd(window), store.clone(), &core);
             let workspace = cx.new(|cx| {
                 Workspace::new(store, core, updates, default_agent, worktrees_root, window, cx)
             });
-            cx.new(|cx| Shell::new(shell_store, workspace, assets, !smoke_run, window, cx))
+            cx.new(|cx| Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx))
         });
         let window = match opened {
             Ok(window) => window,

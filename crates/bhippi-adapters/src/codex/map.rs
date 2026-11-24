@@ -534,6 +534,7 @@ mod tests {
             name: "bhippi".into(),
             url: "http://127.0.0.1:9/mcp".into(),
             headers: vec![("Authorization".into(), "Bearer x".into())],
+            stdio: None,
         }];
         let start = thread_params("C:\\p", Some("gpt-5"), PermissionMode::Ask, &servers, None);
         assert_eq!(

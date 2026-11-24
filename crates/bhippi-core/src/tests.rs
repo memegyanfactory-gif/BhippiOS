@@ -337,6 +337,28 @@ fn a_turn_reaches_the_ui_in_order_and_is_persisted_without_deltas() {
 }
 
 #[test]
+fn sessions_get_the_chats_mcp_servers() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.core.set_mcp_provider(Some(Arc::new(|chat_id: &str| {
+        vec![bhippi_protocol::McpServerRef {
+            name: "bhippi".into(),
+            url: format!("http://127.0.0.1:9/mcp/{chat_id}"),
+            headers: Vec::new(),
+            stdio: None,
+        }]
+    })));
+    h.send("hi");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let starts = lock(&h.starts);
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].mcp_servers.len(), 1);
+    assert_eq!(
+        starts[0].mcp_servers[0].url,
+        format!("http://127.0.0.1:9/mcp/{}", h.target.chat_id)
+    );
+}
+
+#[test]
 fn two_messages_use_one_session_and_stay_in_order() {
     let h = harness(ScriptedAdapter::new(Script::Reply));
     h.send("one");
