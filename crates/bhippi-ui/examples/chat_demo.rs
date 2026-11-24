@@ -508,6 +508,7 @@ fn subscribe(
                 player.stop();
                 view.update(cx, |view, cx| view.push(&status(ChatStatus::Idle), cx));
             }
+            ChatViewEvent::Close | ChatViewEvent::Activated => {}
         }
     })
     .detach();

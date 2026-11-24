@@ -10,13 +10,13 @@ use bhippi_protocol::{
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyBinding, ListAlignment, ListOffset, ListState, SharedString, Stateful, Subscription, Window,
-    actions, div, font, list, prelude::*, px, relative,
+    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, SharedString, Stateful,
+    Subscription, Window, actions, div, font, list, prelude::*, px, relative,
 };
 
 use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
 use crate::text_input::{TextInput, TextInputEvent};
-use crate::theme::{FONT_SERIF, FONT_UI, Theme, active_theme, mono_font};
+use crate::theme::{FONT_SERIF, FONT_UI, Theme, active_theme, mono_family, mono_font};
 use crate::transcript::{
     AccountNotice, Approval, ApprovalState, ErrorNotice, ToolCall, ToolState, Transcript,
     TranscriptItem,
@@ -46,6 +46,10 @@ pub enum ChatViewEvent {
     },
     /// The user pressed Stop (or Escape) while the agent was running.
     Interrupt,
+    /// The pane's close button was pressed (only shown when the view is closable).
+    Close,
+    /// The user clicked inside the view; the host may focus its pane.
+    Activated,
 }
 
 struct CachedMarkdown {
@@ -58,6 +62,12 @@ pub struct ChatView {
     chat_name: SharedString,
     project_name: SharedString,
     agent_name: SharedString,
+    /// Git branch of the chat's worktree, shown as a chip in the header.
+    branch: Option<SharedString>,
+    /// Shows a close button in the header (for split panes).
+    closable: bool,
+    /// Marks the view as the focused pane with an accent line.
+    highlighted: bool,
     input: Entity<TextInput>,
     list_state: ListState,
     /// Keep the newest content in view; cleared when the user scrolls up.
@@ -102,6 +112,9 @@ impl ChatView {
             chat_name: SharedString::default(),
             project_name: SharedString::default(),
             agent_name: SharedString::default(),
+            branch: None,
+            closable: false,
+            highlighted: false,
             input,
             list_state,
             following: true,
@@ -123,6 +136,22 @@ impl ChatView {
         self.project_name = project_name.into();
         self.agent_name = agent_name.into();
         cx.notify();
+    }
+
+    /// Pane chrome for split layouts: a close button and a focus highlight.
+    pub fn set_pane_chrome(&mut self, closable: bool, highlighted: bool, cx: &mut Context<Self>) {
+        if (self.closable, self.highlighted) != (closable, highlighted) {
+            self.closable = closable;
+            self.highlighted = highlighted;
+            cx.notify();
+        }
+    }
+
+    pub fn set_branch(&mut self, branch: Option<SharedString>, cx: &mut Context<Self>) {
+        if self.branch != branch {
+            self.branch = branch;
+            cx.notify();
+        }
     }
 
     /// Replaces the transcript, e.g. when switching chats.
@@ -287,6 +316,10 @@ impl Render for ChatView {
         div()
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(Self::stop))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|_, _, _, cx| cx.emit(ChatViewEvent::Activated)),
+            )
             .flex()
             .flex_col()
             .size_full()
@@ -295,7 +328,7 @@ impl Render for ChatView {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .child(self.render_header(&theme))
+            .child(self.render_header(&theme, cx))
             .child(body)
             .child(self.render_composer(&theme, window, cx))
     }
@@ -303,7 +336,7 @@ impl Render for ChatView {
 
 // Header, empty state and composer.
 impl ChatView {
-    fn render_header(&self, theme: &Theme) -> impl IntoElement {
+    fn render_header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.transcript.status();
         let name =
             if self.chat_name.is_empty() { "New chat".into() } else { self.chat_name.clone() };
@@ -316,6 +349,7 @@ impl ChatView {
             .px_5()
             .border_b_1()
             .border_color(theme.border)
+            .when(self.highlighted, |header| header.border_t_2().border_color(theme.accent))
             .child(status_dot(status, theme))
             .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
             .when(!self.project_name.is_empty(), |header| {
@@ -326,6 +360,21 @@ impl ChatView {
                         .text_size(px(13.))
                         .text_color(theme.text_muted)
                         .child(self.project_name.clone()),
+                )
+            })
+            .when_some(self.branch.clone(), |header, branch| {
+                header.child(
+                    div()
+                        .flex_none()
+                        .max_w(px(180.))
+                        .truncate()
+                        .px_1p5()
+                        .rounded(px(4.))
+                        .bg(theme.bg_hover)
+                        .font_family(mono_family(cx))
+                        .text_size(px(11.))
+                        .text_color(theme.text_muted)
+                        .child(branch),
                 )
             })
             .child(div().flex_1())
@@ -352,6 +401,27 @@ impl ChatView {
                         .text_size(px(12.))
                         .text_color(theme.text_muted)
                         .child(self.agent_name.clone()),
+                )
+            })
+            .when(self.closable, |header| {
+                let hover_bg = theme.bg_active;
+                header.child(
+                    div()
+                        .id("close-pane")
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(24.))
+                        .rounded(px(6.))
+                        .text_color(theme.text_muted)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover_bg))
+                        .child("×")
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(ChatViewEvent::Close);
+                        })),
                 )
             })
     }

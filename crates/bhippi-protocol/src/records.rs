@@ -22,10 +22,42 @@ pub struct Chat {
     pub title: Option<String>,
     pub agent_id: String,
     pub status: ChatStatus,
+    /// Whether the chat works in the project folder or in its own git worktree.
+    pub workspace: WorkspaceMode,
+    /// The worktree's branch, e.g. `bhippi/sun`. `None` for shared chats.
+    pub branch: Option<String>,
     pub pinned: bool,
     pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
+}
+
+/// Where a chat's agent edits files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorkspaceMode {
+    /// The project folder itself, shared with every other shared chat.
+    #[default]
+    Shared,
+    /// A git worktree on its own branch, so parallel agents never overwrite each other.
+    Worktree,
+}
+
+impl WorkspaceMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Shared => "shared",
+            Self::Worktree => "worktree",
+        }
+    }
+
+    /// Unknown values read back from storage fall back to `Shared`.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "worktree" => Self::Worktree,
+            _ => Self::Shared,
+        }
+    }
 }
 
 impl Chat {

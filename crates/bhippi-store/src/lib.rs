@@ -1,9 +1,10 @@
 //! SQLite persistence. One [`Store`] owns the connection; the core runtime is
 //! its only writer.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use bhippi_protocol::WorkspaceMode;
 use bhippi_protocol::{AgentEvent, Chat, ChatStatus, Project, next_planet_name};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -15,6 +16,19 @@ pub enum StoreError {
     Encode(#[from] serde_json::Error),
     #[error("unknown project: {0}")]
     UnknownProject(String),
+    #[error("unknown chat: {0}")]
+    UnknownChat(String),
+    #[error("path is not valid Unicode: {}", .0.display())]
+    NonUnicodePath(PathBuf),
+}
+
+/// Where a chat's agent works, as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatWorkspace {
+    pub mode: WorkspaceMode,
+    /// The worktree's top folder; `None` for shared chats.
+    pub worktree_path: Option<PathBuf>,
+    pub branch: Option<String>,
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -62,7 +76,7 @@ const MIGRATIONS: &[&str] = &["
     ) WITHOUT ROWID;
 "];
 
-const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at";
+const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch";
 
 pub struct Store {
     conn: Connection,
@@ -174,6 +188,8 @@ impl Store {
             title: None,
             agent_id: agent_id.to_string(),
             status: ChatStatus::Idle,
+            workspace: WorkspaceMode::Shared,
+            branch: None,
             pinned: false,
             archived: false,
             created_at: now,
@@ -249,6 +265,68 @@ impl Store {
         Ok(())
     }
 
+    /// Records that the chat now works in its own git worktree on `branch`.
+    pub fn set_chat_worktree(
+        &self,
+        chat_id: &str,
+        worktree_path: &Path,
+        branch: &str,
+    ) -> Result<()> {
+        let path = worktree_path
+            .to_str()
+            .ok_or_else(|| StoreError::NonUnicodePath(worktree_path.to_path_buf()))?;
+        let changed = self.conn.execute(
+            "UPDATE chats SET workspace_mode = ?1, worktree_path = ?2, branch = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![WorkspaceMode::Worktree.as_str(), path, branch, now_millis(), chat_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownChat(chat_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Puts the chat back in the shared project folder (after its worktree was removed).
+    pub fn clear_chat_worktree(&self, chat_id: &str) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE chats SET workspace_mode = ?1, worktree_path = NULL, branch = NULL, updated_at = ?2
+             WHERE id = ?3",
+            params![WorkspaceMode::Shared.as_str(), now_millis(), chat_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownChat(chat_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// The chat's workspace, archived or not.
+    pub fn chat_workspace(&self, chat_id: &str) -> Result<ChatWorkspace> {
+        self.conn
+            .query_row(
+                "SELECT workspace_mode, worktree_path, branch FROM chats WHERE id = ?1",
+                [chat_id],
+                |r| {
+                    Ok(ChatWorkspace {
+                        mode: WorkspaceMode::parse(&r.get::<_, String>(0)?),
+                        worktree_path: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
+                        branch: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?
+            .ok_or_else(|| StoreError::UnknownChat(chat_id.to_string()))
+    }
+
+    /// How many chats in the project are not archived.
+    pub fn count_active_chats_in_project(&self, project_id: &str) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM chats WHERE project_id = ?1 AND archived = 0",
+            [project_id],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
     /// Appends to the chat's event log and returns the event's sequence number.
     pub fn append_event(&mut self, chat_id: &str, event: &AgentEvent) -> Result<i64> {
         let payload = serde_json::to_string(event)?;
@@ -264,6 +342,15 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(seq)
+    }
+
+    /// The sequence number of the chat's newest stored event, 0 when it has none.
+    pub fn last_event_seq(&self, chat_id: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE chat_id = ?1",
+            [chat_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// The chat's events in order. A row that no longer decodes (written by a
@@ -314,6 +401,8 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         archived: row.get(7)?,
         created_at: row.get(8)?,
         updated_at: row.get(9)?,
+        workspace: WorkspaceMode::parse(&row.get::<_, String>(10)?),
+        branch: row.get(11)?,
     })
 }
 
@@ -394,6 +483,9 @@ mod tests {
 
         assert_eq!(store.list_events(&a.id).unwrap(), vec![first.clone(), second]);
         assert_eq!(store.list_events(&b.id).unwrap(), vec![first]);
+        assert_eq!(store.last_event_seq(&a.id).unwrap(), 2);
+        assert_eq!(store.last_event_seq(&b.id).unwrap(), 1);
+        assert_eq!(store.last_event_seq("no-such-chat").unwrap(), 0);
     }
 
     #[test]
@@ -430,6 +522,51 @@ mod tests {
 
         let statuses: Vec<_> = store.list_chats().unwrap().into_iter().map(|c| c.status).collect();
         assert_eq!(statuses, [ChatStatus::Idle, ChatStatus::Done]);
+    }
+
+    #[test]
+    fn a_chat_records_its_worktree_and_lists_it() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        assert_eq!((chat.workspace, chat.branch.as_deref()), (WorkspaceMode::Shared, None));
+        assert_eq!(
+            store.chat_workspace(&chat.id).unwrap(),
+            ChatWorkspace { mode: WorkspaceMode::Shared, worktree_path: None, branch: None }
+        );
+
+        let path = PathBuf::from(r"C:\wt\demo-app-1234\sun");
+        store.set_chat_worktree(&chat.id, &path, "bhippi/sun").unwrap();
+        let ws = store.chat_workspace(&chat.id).unwrap();
+        assert_eq!(ws.mode, WorkspaceMode::Worktree);
+        assert_eq!(ws.worktree_path.as_deref(), Some(path.as_path()));
+        assert_eq!(ws.branch.as_deref(), Some("bhippi/sun"));
+        let listed = store.list_chats().unwrap().remove(0);
+        assert_eq!(listed.workspace, WorkspaceMode::Worktree);
+        assert_eq!(listed.branch.as_deref(), Some("bhippi/sun"));
+
+        store.clear_chat_worktree(&chat.id).unwrap();
+        assert_eq!(store.chat_workspace(&chat.id).unwrap().mode, WorkspaceMode::Shared);
+        assert_eq!(store.list_chats().unwrap()[0].branch, None);
+
+        assert!(matches!(store.chat_workspace("nope"), Err(StoreError::UnknownChat(_))));
+        assert!(matches!(
+            store.set_chat_worktree("nope", &path, "b"),
+            Err(StoreError::UnknownChat(_))
+        ));
+    }
+
+    #[test]
+    fn active_chats_are_counted_per_project() {
+        let (mut store, project) = store_with_project();
+        let other = store.add_project(r"D:\Projects\other").unwrap();
+        assert_eq!(store.count_active_chats_in_project(&project.id).unwrap(), 0);
+        let a = store.create_chat(&project.id, "claude").unwrap();
+        store.create_chat(&project.id, "claude").unwrap();
+        store.create_chat(&other.id, "claude").unwrap();
+        assert_eq!(store.count_active_chats_in_project(&project.id).unwrap(), 2);
+        store.archive_chat(&a.id).unwrap();
+        assert_eq!(store.count_active_chats_in_project(&project.id).unwrap(), 1);
+        assert_eq!(store.count_active_chats_in_project(&other.id).unwrap(), 1);
     }
 
     #[test]

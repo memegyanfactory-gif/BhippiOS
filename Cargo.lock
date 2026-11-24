@@ -484,6 +484,7 @@ dependencies = [
  "async-channel 2.5.0",
  "bhippi-adapters",
  "bhippi-core",
+ "bhippi-git",
  "bhippi-protocol",
  "bhippi-store",
  "bhippi-ui",
@@ -509,8 +510,10 @@ version = "0.1.0"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
+ "bhippi-git",
  "bhippi-protocol",
  "bhippi-store",
+ "thiserror 2.0.21",
  "tokio",
  "uuid",
 ]

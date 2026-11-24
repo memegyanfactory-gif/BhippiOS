@@ -4,8 +4,11 @@
 //! the chat's adapter session, so everything that happens to a chat (user
 //! messages, agent events, approvals) is handled in order. Every event is
 //! written to the store before it is forwarded to the UI.
+//!
+//! A shared scheduler caps how many turns run at once (see
+//! [`Core::set_max_running`]); chats beyond the cap are `Queued`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -16,6 +19,16 @@ use bhippi_protocol::{
 };
 use bhippi_store::Store;
 
+mod scheduler;
+mod worktree;
+
+pub use scheduler::DEFAULT_MAX_RUNNING;
+use scheduler::{Request, Scheduler};
+pub use worktree::{
+    ChatWorktree, WorktreeError, chat_cwd, pick_name, prepare_worktree, project_worktrees_dir,
+    remove_chat_worktree, slug,
+};
+
 /// The store is shared with the UI thread, which reads lists and history from it.
 pub type SharedStore = Arc<Mutex<Store>>;
 
@@ -24,6 +37,10 @@ pub type SharedStore = Arc<Mutex<Store>>;
 pub struct CoreUpdate {
     pub chat_id: String,
     pub event: AgentEvent,
+    /// The event's sequence number in the chat's stored log, so a view that
+    /// loaded history from the store can skip updates it already has. `None`
+    /// for events that are not stored (`MessageDelta`) or failed to store.
+    pub seq: Option<i64>,
 }
 
 /// An agent the app can talk to, and where its CLI was found.
@@ -40,7 +57,8 @@ pub struct AgentInfo {
 pub struct ChatTarget {
     pub chat_id: String,
     pub agent_id: String,
-    /// The project folder the agent works in.
+    /// The folder the agent works in: the project folder, or the chat's worktree
+    /// (see [`chat_cwd`]).
     pub cwd: PathBuf,
 }
 
@@ -58,6 +76,7 @@ struct Inner {
     agent_order: Vec<String>,
     updates: Sender<CoreUpdate>,
     chats: Mutex<HashMap<String, Sender<ChatCommand>>>,
+    scheduler: Mutex<Scheduler>,
 }
 
 pub struct Core {
@@ -91,6 +110,7 @@ impl Core {
             agent_order,
             updates,
             chats: Mutex::new(HashMap::new()),
+            scheduler: Mutex::new(Scheduler::new(DEFAULT_MAX_RUNNING)),
         });
         Ok((Self { runtime, inner }, updates_rx))
     }
@@ -116,7 +136,42 @@ impl Core {
         rx
     }
 
+    /// How many turns may run at once.
+    pub fn max_running(&self) -> usize {
+        lock(&self.inner.scheduler).max()
+    }
+
+    /// Changes how many turns may run at once (0 is treated as 1). Raising it
+    /// starts queued turns right away; lowering it never stops a running turn,
+    /// it only holds queued ones back until enough turns finish.
+    ///
+    /// A turn holds a slot from the moment its message is handed to the agent
+    /// (including starting the agent's process) until the turn ends with
+    /// `Idle`, `Done` or `Error`, or the session ends. A turn that is `Waiting`
+    /// for the user's approval **keeps** its slot: the agent's process is still
+    /// mid-turn and resumes the moment the user answers, so releasing the slot
+    /// would let more than the limit run at once, and an approved turn would
+    /// then have to wait in the queue behind chats that started later. An idle
+    /// session's process may stay alive without a slot.
+    pub fn set_max_running(&self, n: usize) {
+        lock(&self.inner.scheduler).set_max(n);
+    }
+
+    /// How many turns hold a slot right now.
+    pub fn running_turns(&self) -> usize {
+        lock(&self.inner.scheduler).running()
+    }
+
+    /// How many chats are waiting for a slot.
+    pub fn queued_chats(&self) -> usize {
+        lock(&self.inner.scheduler).queued()
+    }
+
     /// Sends the user's message to the chat's agent, starting the agent if needed.
+    ///
+    /// The message waits (and the chat shows `Queued`) when every slot is taken,
+    /// and a message sent while the chat is queued or mid-turn waits behind that
+    /// turn, so the agent always gets a chat's messages one turn at a time, in order.
     pub fn send_message(&self, target: ChatTarget, text: String) {
         self.command(target, ChatCommand::Send(text));
     }
@@ -125,15 +180,19 @@ impl Core {
         self.command_existing(chat_id, ChatCommand::Approve { approval_id, decision });
     }
 
-    /// Stops the current turn. The chat stays usable.
+    /// Stops the current turn and drops the chat's messages that have not
+    /// reached the agent yet. A queued chat leaves the queue and goes back to
+    /// `Idle` without starting its agent. The chat stays usable.
     pub fn interrupt(&self, chat_id: &str) {
         self.command_existing(chat_id, ChatCommand::Interrupt);
     }
 
-    /// Ends the chat's agent session, e.g. when the chat is archived.
+    /// Ends the chat's agent session, e.g. when the chat is archived. A queued
+    /// chat leaves the queue. Its worktree, if any, is left alone.
     pub fn close_chat(&self, chat_id: &str) {
         let sender = lock(&self.inner.chats).remove(chat_id);
         if let Some(sender) = sender {
+            lock(&self.inner.scheduler).dequeue(chat_id);
             let _ = sender.try_send(ChatCommand::Close);
         }
     }
@@ -166,7 +225,7 @@ impl Drop for Core {
 
 /// A poisoned lock only means another thread panicked mid-call; the data
 /// (a map, or SQLite's own transactional state) is still sound.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -185,13 +244,15 @@ impl Inner {
 
     /// Persists the event, applies its side effects, and forwards it to the UI.
     fn record(&self, chat_id: &str, event: AgentEvent) {
+        let mut seq = None;
         {
             let mut store = lock(&self.store);
             // `MessageDone` carries the full text, so streaming deltas are not kept.
-            if !matches!(event, AgentEvent::MessageDelta { .. })
-                && let Err(err) = store.append_event(chat_id, &event)
-            {
-                eprintln!("could not save event for chat {chat_id}: {err}");
+            if !matches!(event, AgentEvent::MessageDelta { .. }) {
+                match store.append_event(chat_id, &event) {
+                    Ok(n) => seq = Some(n),
+                    Err(err) => eprintln!("could not save event for chat {chat_id}: {err}"),
+                }
             }
             let side_effect = match &event {
                 AgentEvent::Status { status } => store.set_chat_status(chat_id, *status),
@@ -204,12 +265,16 @@ impl Inner {
                 eprintln!("could not update chat {chat_id}: {err}");
             }
         }
-        let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event });
+        let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq });
+    }
+
+    fn status(&self, chat_id: &str, status: ChatStatus) {
+        self.record(chat_id, AgentEvent::Status { status });
     }
 
     fn fail(&self, chat_id: &str, message: String) {
         self.record(chat_id, AgentEvent::Error { message, fatal: true });
-        self.record(chat_id, AgentEvent::Status { status: ChatStatus::Error });
+        self.status(chat_id, ChatStatus::Error);
     }
 
     async fn start_session(&self, target: &ChatTarget) -> Result<SessionHandle, String> {
@@ -243,80 +308,188 @@ async fn next_event(session: &Option<SessionHandle>) -> Option<AgentEvent> {
     }
 }
 
+/// One chat's state, owned by its actor task.
+struct ChatActor {
+    inner: Arc<Inner>,
+    target: ChatTarget,
+    session: Option<SessionHandle>,
+    /// Messages already recorded but not yet handed to the agent, oldest first.
+    pending: VecDeque<String>,
+    /// A turn is in flight (and holds a slot), from handing over a message until it ends.
+    in_turn: bool,
+    /// The ticket of the slot this chat is queued for.
+    ticket: Option<u64>,
+    /// The scheduler's way to hand this chat a slot.
+    grants: Sender<u64>,
+}
+
+impl ChatActor {
+    fn chat_id(&self) -> &str {
+        &self.target.chat_id
+    }
+
+    fn release(&self) {
+        lock(&self.inner.scheduler).release(self.chat_id());
+    }
+
+    async fn on_send(&mut self, text: String) {
+        self.inner.record(
+            self.chat_id(),
+            AgentEvent::UserMessage {
+                message_id: uuid::Uuid::new_v4().to_string(),
+                text: text.clone(),
+            },
+        );
+        self.pending.push_back(text);
+        self.pump().await;
+    }
+
+    /// Starts the next pending message if nothing else is in the way.
+    async fn pump(&mut self) {
+        while !self.in_turn && self.ticket.is_none() && !self.pending.is_empty() {
+            let request = lock(&self.inner.scheduler).request(&self.target.chat_id, &self.grants);
+            match request {
+                Request::Granted => self.start_turn().await,
+                Request::Queued(ticket) => {
+                    self.ticket = Some(ticket);
+                    self.inner.status(self.chat_id(), ChatStatus::Queued);
+                }
+            }
+        }
+    }
+
+    async fn on_grant(&mut self, ticket: u64) {
+        // A grant for a request the chat has since withdrawn was already given back.
+        if self.ticket != Some(ticket) {
+            return;
+        }
+        self.ticket = None;
+        if self.pending.is_empty() {
+            self.release();
+        } else {
+            self.start_turn().await;
+        }
+        self.pump().await;
+    }
+
+    /// Hands the oldest pending message to the agent. The caller holds a slot.
+    async fn start_turn(&mut self) {
+        let Some(text) = self.pending.pop_front() else {
+            self.release();
+            return;
+        };
+        if self.session.is_none() {
+            self.inner.status(self.chat_id(), ChatStatus::Running);
+            match self.inner.start_session(&self.target).await {
+                Ok(handle) => self.session = Some(handle),
+                Err(message) => return self.turn_failed(message),
+            }
+        }
+        let sent = match &self.session {
+            Some(handle) => {
+                handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.is_ok()
+            }
+            None => false,
+        };
+        if sent {
+            self.in_turn = true;
+        } else {
+            self.session = None;
+            self.turn_failed("The agent stopped before it could take the message.".into());
+        }
+    }
+
+    /// Frees the slot and drops what was waiting: a broken agent would only
+    /// fail each of them in turn. They stay visible in the chat's history.
+    fn turn_failed(&mut self, message: String) {
+        self.in_turn = false;
+        self.pending.clear();
+        self.release();
+        self.inner.fail(self.chat_id(), message);
+    }
+
+    async fn on_interrupt(&mut self) {
+        self.pending.clear();
+        if self.ticket.take().is_some() {
+            lock(&self.inner.scheduler).forget(&self.target.chat_id);
+            self.inner.status(self.chat_id(), ChatStatus::Idle);
+        } else if self.in_turn
+            && let Some(handle) = &self.session
+        {
+            let _ = handle.commands.send(SessionCommand::Interrupt).await;
+        }
+    }
+
+    async fn on_event(&mut self, event: Option<AgentEvent>) {
+        match event {
+            Some(AgentEvent::Status { status })
+                if self.in_turn
+                    && matches!(
+                        status,
+                        ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error
+                    ) =>
+            {
+                self.in_turn = false;
+                if status == ChatStatus::Error {
+                    self.pending.clear();
+                }
+                // Before recording, so whoever sees the turn end also sees the slot free.
+                self.release();
+                self.inner.status(self.chat_id(), status);
+                self.pump().await;
+            }
+            Some(event) => self.inner.record(self.chat_id(), event),
+            None => {
+                // The adapter closed the stream: the CLI process is gone.
+                self.session = None;
+                if self.in_turn {
+                    self.turn_failed("The agent stopped unexpectedly.".into());
+                }
+                // A clean exit between turns: the next message starts a new process.
+                self.pump().await;
+            }
+        }
+    }
+
+    async fn shutdown(self) {
+        if let Some(handle) = &self.session {
+            let _ = handle.commands.send(SessionCommand::Dispose).await;
+        }
+        lock(&self.inner.scheduler).forget(&self.target.chat_id);
+    }
+}
+
 async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<ChatCommand>) {
-    let chat_id = target.chat_id.as_str();
-    let mut session: Option<SessionHandle> = None;
-    // Whether a turn is in flight, so a session that ends silently mid-turn is reported.
-    let mut busy = false;
+    let (grants, grants_rx) = async_channel::unbounded();
+    let mut actor = ChatActor {
+        inner,
+        target,
+        session: None,
+        pending: VecDeque::new(),
+        in_turn: false,
+        ticket: None,
+        grants,
+    };
 
     loop {
         tokio::select! {
             command = commands.recv() => match command {
                 Err(_) | Ok(ChatCommand::Close) => break,
-                Ok(ChatCommand::Send(text)) => {
-                    inner.record(chat_id, AgentEvent::UserMessage {
-                        message_id: uuid::Uuid::new_v4().to_string(),
-                        text: text.clone(),
-                    });
-                    if session.is_none() {
-                        inner.record(chat_id, AgentEvent::Status { status: ChatStatus::Running });
-                        match inner.start_session(&target).await {
-                            Ok(handle) => session = Some(handle),
-                            Err(message) => {
-                                inner.fail(chat_id, message);
-                                continue;
-                            }
-                        }
-                    }
-                    let sent = match &session {
-                        Some(handle) => {
-                            handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.is_ok()
-                        }
-                        None => false,
-                    };
-                    if sent {
-                        busy = true;
-                    } else {
-                        session = None;
-                        inner.fail(chat_id, "The agent stopped before it could take the message.".into());
-                    }
-                }
+                Ok(ChatCommand::Send(text)) => actor.on_send(text).await,
                 Ok(ChatCommand::Approve { approval_id, decision }) => {
-                    if let Some(handle) = &session {
+                    if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::Approve { approval_id, decision }).await;
                     }
                 }
-                Ok(ChatCommand::Interrupt) => {
-                    if let Some(handle) = &session {
-                        let _ = handle.commands.send(SessionCommand::Interrupt).await;
-                    }
-                }
+                Ok(ChatCommand::Interrupt) => actor.on_interrupt().await,
             },
-            event = next_event(&session) => match event {
-                Some(event) => {
-                    if let AgentEvent::Status { status } = &event {
-                        busy = matches!(
-                            status,
-                            ChatStatus::Queued | ChatStatus::Running | ChatStatus::Waiting
-                        );
-                    }
-                    inner.record(chat_id, event);
-                }
-                None => {
-                    // The adapter closed the stream: the CLI process is gone.
-                    session = None;
-                    if busy {
-                        busy = false;
-                        inner.fail(chat_id, "The agent stopped unexpectedly.".into());
-                    }
-                }
-            },
+            // The actor holds a sender, so this channel never closes while it runs.
+            Ok(ticket) = grants_rx.recv() => actor.on_grant(ticket).await,
+            event = next_event(&actor.session) => actor.on_event(event).await,
         }
     }
 
-    if let Some(handle) = session {
-        let _ = handle.commands.send(SessionCommand::Dispose).await;
-    }
+    actor.shutdown().await;
 }
 
 #[cfg(test)]
