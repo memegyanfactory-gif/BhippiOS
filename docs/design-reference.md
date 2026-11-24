@@ -133,3 +133,60 @@ Ctrl+Shift+\; Open in new window).
 6. Right panel: a session overview (Environment, Context, Changes, Background
    tasks) plus tool panes (Terminal, Diff, Files, Browser) that can stack
    top/bottom and be expanded.
+
+# The OS layer (desktop, dock, startup): macOS feel
+
+Requested by the owner on 2026-11-25. Follows the motion and layout ideas of
+Apple's Human Interface Guidelines, but uses Bhippi's own artwork: Apple's
+icons, SF Symbols and fonts are licensed for Apple platforms only and are not
+bundled.
+
+## Window
+
+- Bhippi opens borderless and full screen on the current monitor: no Windows
+  title bar, no minimize / maximize / close buttons.
+- The menu bar's "Bhippi" item opens a menu: About Bhippi, Settings…,
+  Hide Bhippi (minimizes the window; Ctrl+H), Quit Bhippi (Ctrl+Q). Alt+F4
+  also quits. This is the only way out, so it must always work.
+
+## Startup intro (≈ 1.5 s)
+
+- Black screen. The Bhippi mark (`crates/bhippi-ui/assets/brand/bhippi-mark.svg`)
+  fades in from 92% to 100% scale with a soft glow, the ring sweeps once, the
+  word "Bhippi" fades in under it, then everything fades out as the desktop
+  fades in behind (cross-fade ≈ 300 ms). Ease-out curves, no linear motion.
+- Skippable with any key or click; skipped automatically in `--smoke` runs.
+
+## Dock
+
+- A translucent rounded shelf (radius ≈ 22 px, 1 px light edge, soft shadow)
+  centred at the bottom, 12 px above the screen edge.
+- Icons are 52 px squircles (`crates/bhippi-ui/assets/dock/*.svg`): Home,
+  Mission Control, Chats, Projects, Terminal, Browser, Settings, then a
+  divider and one icon per open project.
+- Magnification: icons scale with the pointer's horizontal distance (a smooth
+  cosine falloff over about 3 icon widths, up to ≈ 1.6×), growing upwards
+  from the shelf, with neighbours making room so nothing overlaps; the shelf
+  widens with them. The scale follows the pointer smoothly (eased, ~60 fps),
+  and relaxes back when the pointer leaves.
+- A name label in a small dark rounded bubble appears above the hovered icon.
+- A small dot under items that are open or running; an amber badge when a
+  chat waits for the user.
+- Opening something bounces its icon (two decaying bounces, ≈ 0.8 s).
+- Pressing an icon darkens it slightly while held.
+
+## Project icons
+
+- If the project folder has its own icon (`icon.png`, `logo.svg`/`.png`,
+  `favicon.ico`/`.png` at the root or in `public/`, `assets/`, `static/`),
+  use it inside the squircle. Otherwise a folder-style squircle in a colour
+  picked from the project name, with the project's initial set in white.
+
+## Motion everywhere
+
+- Use eased animations (ease-out for entering, ease-in for leaving) of
+  150–300 ms: windows scale from 0.96 and fade in; menus and popovers fade
+  and slide 4 px; the projects window minimises into its dock icon (scale
+  and move towards the icon) and restores from it.
+- Nothing jumps: list insertions fade in, the wallpaper picker and settings
+  fade, hovering changes colour over ~120 ms.
