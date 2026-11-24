@@ -19,7 +19,8 @@ use bhippi_media::{
 use bhippi_protocol::{AgentEvent, ChatStatus};
 use bhippi_services::{REFRESH_INTERVAL, WeatherConfig, WeatherReport, WeatherService};
 use bhippi_ui::TextInput;
-use bhippi_ui::theme::{FONT_UI, active_theme};
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{FONT_UI, Theme, active_theme};
 use chrono::{Local, TimeZone};
 use gpui::{
     Animation, AnimationExt, Context, Entity, FontWeight, ObjectFit, RenderImage, Rgba,
@@ -27,7 +28,7 @@ use gpui::{
     rgba,
 };
 
-use crate::workspace::Workspace;
+use crate::workspace::{PaneTab, Workspace};
 
 const WALLPAPER_KEY: &str = "wallpaper";
 const ARR_KEY: &str = "arr.watchfiwn";
@@ -45,6 +46,10 @@ const WALLPAPER_FPS: u32 = 24;
 const DEFAULT_LIVE: &str = "wallpapers/live/01-misty-lake-trees.mp4";
 /// Picker thumbnail size, in pixels.
 const THUMB: (u32, u32) = (264, 168);
+/// Corner radius of the floating project window (Windows 11 style).
+const WINDOW_RADIUS: f32 = 8.;
+/// Height of the project window's title bar.
+const TITLE_BAR_HEIGHT: f32 = 44.;
 
 /// Translucent surfaces over the wallpaper. Fixed, not themed: the wallpaper
 /// decides the backdrop, so these stay dark glass with light text.
@@ -150,6 +155,8 @@ impl Shell {
         })
         .detach();
 
+        // The workspace's bottom corners sit just inside the window's 1 px frame.
+        workspace.update(cx, |w, cx| w.set_frame_radius(WINDOW_RADIUS - 1., cx));
         let mut this = Self {
             store,
             workspace,
@@ -563,7 +570,7 @@ impl Render for Shell {
             .child(div().absolute().inset_0().bg(rgba(0x00000026)))
             .child(self.render_menu_bar(cx))
             .when(!self.window_open, |root| root.child(self.render_widgets(window, cx)))
-            .when(self.window_open, |root| root.child(self.render_project_window(cx)))
+            .when(self.window_open, |root| root.child(self.render_project_window(&theme, cx)))
             .child(self.render_dock(cx))
             .when(self.picker_open, |root| root.child(self.render_picker(cx)))
             .children(settings_window)
@@ -627,43 +634,19 @@ impl Shell {
             .child(div().child(now))
     }
 
-    fn render_project_window(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn set_maximized(&mut self, maximized: bool, cx: &mut Context<Self>) {
+        self.maximized = maximized;
+        let radius = if maximized { 0. } else { WINDOW_RADIUS - 1. };
+        self.workspace.update(cx, |w, cx| w.set_frame_radius(radius, cx));
+        cx.notify();
+    }
+
+    /// The project window: a title bar over the workspace, in a rounded
+    /// frame with a 1 px border and a soft shadow. Everything inside sits
+    /// flush; only the corners that touch the frame are rounded.
+    fn render_project_window(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (top, side, bottom) = if self.maximized { (30., 0., 0.) } else { (46., 28., 92.) };
-        let radius = if self.maximized { 0. } else { 12. };
-        let title_bar = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_2()
-            .h(px(34.))
-            .px_3()
-            .bg(rgba(0x232326ff))
-            .border_b_1()
-            .border_color(rgba(0xffffff12))
-            .child(
-                traffic_light("win-close", rgba(0xff5f57ff))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_window(cx))),
-            )
-            .child(
-                traffic_light("win-hide", rgba(0xfebc2eff))
-                    .on_click(cx.listener(|this, _, _, cx| this.close_window(cx))),
-            )
-            .child(traffic_light("win-zoom", rgba(0x28c840ff)).on_click(cx.listener(
-                |this, _, _, cx| {
-                    this.maximized = !this.maximized;
-                    cx.notify();
-                },
-            )))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .text_color(glass::muted())
-                    .child("Projects"),
-            )
-            .child(div().w(px(52.)));
+        let radius = if self.maximized { 0. } else { WINDOW_RADIUS };
 
         div()
             .absolute()
@@ -674,16 +657,152 @@ impl Shell {
             .flex()
             .flex_col()
             .rounded(px(radius))
-            .overflow_hidden()
-            .border_1()
-            .border_color(glass::edge())
+            .bg(theme.bg_sidebar)
+            .when(!self.maximized, |frame| frame.border_1().border_color(theme.window_border))
             .shadow_2xl()
-            .child(title_bar)
+            .child(self.render_title_bar(theme, (radius - 1.).max(0.), cx))
             .child(div().flex_1().min_h_0().child(self.workspace.clone()))
             .with_animation(
                 ("project-window", self.opened),
                 Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
                 |window, t| window.opacity(t).mt(px((1. - t) * 24.)),
+            )
+    }
+
+    /// ≡ ⊟ ‹ › [chats | grid]  Title ⌄  ……  ◔ ›_ ⊕ 🗀 ⋯  – ☐ ×
+    fn render_title_bar(
+        &self,
+        theme: &Theme,
+        radius: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let workspace = self.workspace.read(cx);
+        let overview = workspace.is_overview();
+        let sidebar_open = workspace.is_sidebar_open();
+        let side_tab = workspace.side_tab();
+        let title = if overview {
+            "Mission Control".to_string()
+        } else {
+            workspace.focused_chat_title().unwrap_or_else(|| "Bhippi OS".to_string())
+        };
+
+        let mode_pill = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(px(8.))
+            .bg(theme.bg_hover)
+            .child(
+                bar_button("mode-chats", Icon::Message, !overview, theme)
+                    .w(px(30.))
+                    .h(px(24.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace.update(cx, |w, cx| w.set_overview(false, cx));
+                    })),
+            )
+            .child(
+                bar_button("mode-overview", Icon::Grid, overview, theme)
+                    .w(px(30.))
+                    .h(px(24.))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace.update(cx, |w, cx| w.set_overview(true, cx));
+                    })),
+            );
+
+        let pane_toggle = |tab: PaneTab, glyph: Icon, cx: &mut Context<Self>| {
+            bar_button(tab.label(), glyph, side_tab == Some(tab), theme).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.workspace.update(cx, |w, cx| w.toggle_side_tab(tab, window, cx));
+                },
+            ))
+        };
+
+        let maximize_glyph = if self.maximized { Icon::Restore } else { Icon::Maximize };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(TITLE_BAR_HEIGHT))
+            .pl_2()
+            .bg(theme.bg_sidebar)
+            .rounded_t(px(radius))
+            .border_b_1()
+            .border_color(theme.border)
+            .text_color(theme.text)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(bar_button("menu", Icon::Menu, false, theme).on_click(cx.listener(
+                        |this, _, _, cx| this.open_settings(settings::Section::General, cx),
+                    )))
+                    .child(
+                        bar_button("toggle-sidebar", Icon::PanelLeft, false, theme)
+                            .when(!sidebar_open, |b| b.bg(theme.bg_active))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.workspace.update(cx, |w, cx| w.toggle_sidebar(cx));
+                            })),
+                    )
+                    .child(bar_button("back", Icon::ChevronLeft, false, theme).opacity(0.5))
+                    .child(bar_button("forward", Icon::ChevronRight, false, theme).opacity(0.5))
+                    .child(div().w(px(6.)))
+                    .child(mode_pill),
+            )
+            .child(
+                div()
+                    .id("chat-title")
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap_1()
+                    .ml_3()
+                    .h(px(28.))
+                    .px_2()
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.bg_hover))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .child(icon(Icon::ChevronDown).size(px(14.)).text_color(theme.text_faint)),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(2.))
+                    .pr_2()
+                    .child(pane_toggle(PaneTab::Context, Icon::Gauge, cx))
+                    .child(pane_toggle(PaneTab::Terminal, Icon::Terminal, cx))
+                    .child(pane_toggle(PaneTab::Browser, Icon::Globe, cx))
+                    .child(pane_toggle(PaneTab::Files, Icon::Folder, cx))
+                    .child(bar_button("more", Icon::Ellipsis, false, theme)),
+            )
+            .child(
+                window_control("win-hide", Icon::Minimize, false, theme)
+                    .on_click(cx.listener(|this, _, _, cx| this.close_window(cx))),
+            )
+            .child(window_control("win-zoom", maximize_glyph, false, theme).on_click(cx.listener(
+                |this, _, _, cx| {
+                    let maximized = !this.maximized;
+                    this.set_maximized(maximized, cx);
+                },
+            )))
+            .child(
+                window_control("win-close", Icon::Close, true, theme)
+                    .when(!self.maximized, |b| b.rounded_tr(px(radius)))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_window(cx))),
             )
     }
 
@@ -705,7 +824,7 @@ impl Shell {
                     .text_size(px(13.))
                     .cursor_pointer()
                     .child(div().text_color(rgba(0xff8a80ff)).child(message))
-                    .child(div().text_color(glass::faint()).child("×"))
+                    .child(icon(Icon::Close).size(px(14.)).text_color(glass::faint()))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.error = None;
                         cx.notify();
@@ -890,6 +1009,58 @@ fn menu_item(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div>
         .child(label)
 }
 
-fn traffic_light(id: &'static str, color: Rgba) -> gpui::Stateful<gpui::Div> {
-    div().id(id).size(px(12.)).rounded_full().bg(color).cursor_pointer().hover(|s| s.opacity(0.8))
+/// A 32×28 title-bar icon button; `active` gives it the subtle filled square.
+fn bar_button(
+    id: &'static str,
+    glyph: Icon,
+    active: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let (hover_bg, hover_text) = (theme.bg_hover, theme.text);
+    div()
+        .id(id)
+        .group(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(32.))
+        .h(px(28.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(active, |b| b.bg(theme.bg_active))
+        .when(!active, |b| b.hover(move |s| s.bg(hover_bg)))
+        .child(
+            icon(glyph)
+                .text_color(if active { theme.text } else { theme.text_muted })
+                .group_hover(id, move |s| s.text_color(hover_text)),
+        )
+}
+
+/// Minimize / maximize / close, Windows 11 style: 46 px wide, full height.
+fn window_control(
+    id: &'static str,
+    glyph: Icon,
+    close: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover_bg: Rgba = if close { rgba(0xc42b1cff) } else { theme.bg_hover };
+    let hover_text: Rgba = if close { rgba(0xffffffff) } else { theme.text };
+    div()
+        .id(id)
+        .group(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(46.))
+        .h_full()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .child(
+            icon(glyph)
+                .size(px(15.))
+                .text_color(theme.text_muted)
+                .group_hover(id, move |s| s.text_color(hover_text)),
+        )
 }

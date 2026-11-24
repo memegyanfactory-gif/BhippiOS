@@ -97,9 +97,15 @@ fn fake_providers() -> Vec<ProviderOption> {
             status: ProviderStatus::Ready,
             update: None,
             models: vec![
-                model("opus", "Opus", "Most capable, for complex work", false, &efforts),
-                model("sonnet", "Sonnet", "Fast and capable, for everyday tasks", true, &efforts),
-                model("haiku", "Haiku", "Fastest, for quick answers", false, &[]),
+                model("opus", "Opus", "Opus 5.5 · Most capable, for complex work", false, &efforts),
+                model(
+                    "sonnet",
+                    "Sonnet",
+                    "Sonnet 4.5 · Fast and capable, for everyday tasks",
+                    true,
+                    &efforts,
+                ),
+                model("haiku", "Haiku", "Haiku 4.5 · Fastest, for quick answers", false, &[]),
                 model(
                     "opus[1m]",
                     "Opus (1M context)",
@@ -278,6 +284,17 @@ fn opening_script(fast: bool) -> Vec<Step> {
                     .into(),
             ),
         }),
+        step(t(150), AgentEvent::ToolStart {
+            tool_call_id: "t1b".into(),
+            kind: ToolKind::Search,
+            title: "rg \"fn send\" crates/net".into(),
+            input: Some("rg \"fn send\" crates/net".into()),
+        }),
+        step(t(250), AgentEvent::ToolEnd {
+            tool_call_id: "t1b".into(),
+            ok: true,
+            output: Some("crates/net/src/client.rs:8:    pub async fn send(".into()),
+        }),
         step(t(200), plan([
             PlanItemStatus::Completed,
             PlanItemStatus::InProgress,
@@ -371,7 +388,10 @@ fn resume_script(decision: ApprovalDecision, fast: bool) -> Vec<Step> {
             AgentEvent::ToolEnd {
                 tool_call_id: "t3".into(),
                 ok: true,
-                output: Some("Applied 1 edit (+4 −1)".into()),
+                output: Some(
+                    "--- a/crates/net/src/client.rs\n+++ b/crates/net/src/client.rs\n@@ -12,3 +12,6 @@ impl Client {\n-        self.http.execute(req.into()).await.map_err(Error::from)\n+        with_retry(|| async {\n+            self.http.execute(req.try_clone()?.into()).await.map_err(Error::from)\n+        }, self.retry)\n+        .await"
+                        .into(),
+                ),
             },
         ),
         step(
@@ -476,7 +496,7 @@ impl Player {
 
 fn main() {
     let args = parse_args();
-    Application::new().run(move |cx: &mut App| {
+    Application::new().with_assets(bhippi_ui::icons::Assets).run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         match args.theme.as_deref() {
             Some("light") => set_theme_override(Some(Theme::light()), cx),

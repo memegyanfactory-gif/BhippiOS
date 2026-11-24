@@ -1,5 +1,6 @@
 //! The side pane (Files, Terminal, Browser, Context) and the error toast.
 
+use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::Theme;
 use gpui::{AnyElement, Context, div, prelude::*, px};
 
@@ -17,8 +18,9 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(48.))
-            .px_3()
+            .h(px(44.))
+            .pl_2()
+            .pr_1p5()
             .border_b_1()
             .border_color(theme.border);
 
@@ -41,17 +43,18 @@ impl Workspace {
                     })
                     .child(tab.label())
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pane_tab = tab;
-                        if tab == PaneTab::Files {
-                            this.refresh_files(cx);
-                        }
-                        if tab == PaneTab::Terminal {
-                            this.ensure_terminals(window, cx);
-                        }
-                        cx.notify();
+                        this.show_side_tab(tab, window, cx);
                     })),
             );
         }
+        tabs = tabs.child(div().flex_1()).child(
+            icon_button("close-side-pane", Icon::Close, theme).on_click(cx.listener(
+                |this, _, window, cx| {
+                    let tab = this.pane_tab;
+                    this.toggle_side_tab(tab, window, cx);
+                },
+            )),
+        );
 
         div()
             .flex()
@@ -59,6 +62,8 @@ impl Workspace {
             .flex_none()
             .w(px(if self.pane_tab == PaneTab::Terminal { 520. } else { 340. }))
             .h_full()
+            .bg(theme.panel)
+            .rounded_br(px(self.frame_radius))
             .border_l_1()
             .border_color(theme.border)
             .child(tabs)
@@ -67,15 +72,23 @@ impl Workspace {
                     PaneTab::Files => self.render_files(theme, cx),
                     PaneTab::Context => self.render_context(theme, cx),
                     PaneTab::Terminal => self.render_terminal(theme, cx),
-                    tab => div()
+                    PaneTab::Browser => div()
                         .flex()
+                        .flex_col()
                         .flex_1()
                         .items_center()
                         .justify_center()
+                        .gap_2()
                         .p_6()
-                        .text_size(px(13.))
-                        .text_color(theme.text_muted)
-                        .child(format!("{} pane is being built.", tab.label()))
+                        .child(icon(Icon::Globe).size(px(28.)).text_color(theme.text_faint))
+                        .child(div().text_size(px(14.)).child("Browse with your agents"))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(theme.text_muted)
+                                .text_center()
+                                .child("The browser pane is being built."),
+                        )
                         .into_any_element(),
                 }),
             )
@@ -96,7 +109,8 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .px_4()
+                        .pl_4()
+                        .pr_2()
                         .py_2()
                         .rounded(px(10.))
                         .bg(theme.bg_raised)
@@ -105,12 +119,12 @@ impl Workspace {
                         .shadow_lg()
                         .text_size(px(13.))
                         .child(div().text_color(theme.danger).child(message))
-                        .child(icon_button("dismiss-error", "×", theme).on_click(cx.listener(
-                            |this, _, _, cx| {
+                        .child(icon_button("dismiss-error", Icon::Close, theme).on_click(
+                            cx.listener(|this, _, _, cx| {
                                 this.error = None;
                                 cx.notify();
-                            },
-                        ))),
+                            }),
+                        )),
                 )
                 .into_any_element(),
         )

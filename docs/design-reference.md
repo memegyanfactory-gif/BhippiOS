@@ -20,6 +20,20 @@ name and marks (no Anthropic logo). Measurements are approximate, read from
   labels 13–14 px; small meta 12 px. Code and paths in a monospace (Cascadia).
 - Icons are thin 1.5 px line icons (Lucide style), 16 px, secondary colour.
 
+## Window frame
+
+- The project window floats over the (blurred) desktop with small, clean
+  rounded corners: ≈ 8 px radius like a Windows 11 window, a 1 px subtle
+  border ≈ `#3a3a3a` and a soft drop shadow.
+- Everything inside is flush to the frame: the title bar spans the full width
+  at the top with no separate rounded panels or gaps; the sidebar, chat
+  column and side panes are separated only by 1 px hairlines; inner panes
+  have square corners. Only small controls are rounded: selected sidebar row
+  ≈ 8 px, user bubble ≈ 12 px, composer ≈ 14 px, tab pills ≈ 6 px, URL field
+  ≈ 6 px.
+- Corner clipping is clean: no square background shows past the rounded
+  edge, and there is no 1 px gap where the title bar meets the border.
+
 ## Title bar (≈ 44 px)
 
 - Left: menu (≡), sidebar toggle, back ‹, forward ›; then a pair of mode
@@ -27,7 +41,8 @@ name and marks (no Anthropic logo). Measurements are approximate, read from
 - Centre-left: the chat title in 14 px semibold with a ⌄ chevron.
 - Right: pane toggles as icons — task list, terminal (›_), changes (±),
   browser (globe), files (folder), more (⋯); the active ones get a subtle
-  filled square background. Then window controls.
+  filled square background. Then the window controls (minimize, maximize,
+  close) at the top-right of the title bar; the pane toggles sit left of them.
 
 ## Sidebar (≈ 288 px)
 
@@ -68,9 +83,23 @@ name and marks (no Anthropic logo). Measurements are approximate, read from
   button while running (send arrow otherwise) and a microphone.
 - Attachments appear as a horizontal strip of thumbnails inside the box,
   above the text line.
-- Under the box, centered, small text controls: model ("Opus 5.5"), effort
-  ("Medium"), permission mode ("Bypass permissions"), and a small progress
-  ring.
+- Under the box, right-aligned, plain text buttons (no borders; hover
+  background ≈ `#2c2c2c`, 6 px radius):
+  - model and effort as ONE button, e.g. "Opus 5.5 Medium": the model name
+    (always with its version) in primary text, the effort after it in
+    secondary text, shown only when the model has efforts. It opens the
+    model picker (which has the effort column).
+  - the permission mode as its own button ("Bypass permissions", "Plan", …).
+    Its menu: a "Mode" heading, then rows with a bold name, a one-line
+    secondary description, a ✓ on the current one and its number right-
+    aligned; the number keys pick a row while the menu is open. Rows: "Auto"
+    (with a "Recommended" pill) — "The agent decides when to ask"; "Manual" —
+    "Always ask before making changes"; "Accept edits" — "Automatically
+    accept all file edits"; "Plan" — "Create a plan before making changes";
+    "Bypass permissions" — "Accepts all permissions".
+  - a small progress ring while a turn runs.
+- Open menus: raised dark background ≈ `#262626`, 10 px radius, 1 px border,
+  soft shadow.
 
 ## Right panel: session overview (≈ 300 px)
 

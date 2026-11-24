@@ -1,0 +1,447 @@
+//! Groups consecutive tool calls into one summary line, the way the
+//! conversation shows them: "Ran 3 commands, edited **tests.rs** +3 −1".
+//!
+//! Pure data: no GPUI.
+
+use bhippi_protocol::ToolKind;
+
+use crate::transcript::{ToolCall, ToolState, TranscriptItem};
+
+/// Edited files named one by one before the line switches to "edited N files".
+const MAX_NAMED_FILES: usize = 3;
+
+/// A run of consecutive tool items: `start..end` indexes into the transcript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolGroup {
+    pub start: usize,
+    pub end: usize,
+}
+
+impl ToolGroup {
+    pub fn len(&self) -> usize {
+        self.end - self.start
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.end == self.start
+    }
+}
+
+/// The group the item at `ix` belongs to, if it is a tool call.
+pub fn group_at(items: &[TranscriptItem], ix: usize) -> Option<ToolGroup> {
+    if !matches!(items.get(ix), Some(TranscriptItem::Tool(_))) {
+        return None;
+    }
+    let mut start = ix;
+    while start > 0 && matches!(items[start - 1], TranscriptItem::Tool(_)) {
+        start -= 1;
+    }
+    let mut end = ix + 1;
+    while matches!(items.get(end), Some(TranscriptItem::Tool(_))) {
+        end += 1;
+    }
+    Some(ToolGroup { start, end })
+}
+
+/// Every group, in order.
+pub fn tool_groups(items: &[TranscriptItem]) -> Vec<ToolGroup> {
+    let mut groups = Vec::new();
+    let mut ix = 0;
+    while ix < items.len() {
+        match group_at(items, ix) {
+            Some(group) => {
+                ix = group.end;
+                groups.push(group);
+            }
+            None => ix += 1,
+        }
+    }
+    groups
+}
+
+/// One piece of a summary line, styled by its kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Span {
+    /// A verb phrase, in the secondary colour ("Ran 3 commands").
+    Text(String),
+    /// A file name, in the primary colour and medium weight.
+    File(String),
+    /// Lines added, green.
+    Added(usize),
+    /// Lines removed, red.
+    Removed(usize),
+    /// How many calls failed, red.
+    Failed(usize),
+}
+
+/// What a group of tool calls did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolSummary {
+    pub commands: usize,
+    pub reads: usize,
+    pub searches: usize,
+    pub fetches: usize,
+    pub other: usize,
+    /// Edited files in first-seen order, with their line counts when known.
+    pub edits: Vec<FileEdit>,
+    pub failed: usize,
+    /// The last call has not finished.
+    pub running: bool,
+    /// The file name when exactly one file was read.
+    pub read_name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEdit {
+    pub name: String,
+    pub counts: Option<(usize, usize)>,
+}
+
+/// Counts what the calls did.
+pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSummary {
+    let mut summary = ToolSummary::default();
+    let mut read_names = Vec::new();
+    for tool in tools {
+        match tool.kind {
+            ToolKind::Bash => summary.commands += 1,
+            ToolKind::Read => {
+                summary.reads += 1;
+                read_names.push(file_name(&tool.title));
+            }
+            ToolKind::Search => summary.searches += 1,
+            ToolKind::Web => summary.fetches += 1,
+            ToolKind::Edit => {
+                let name = file_name(&tool.title);
+                let counts = diff_counts(&tool.output)
+                    .or_else(|| tool.input.as_deref().and_then(diff_counts));
+                match summary.edits.iter_mut().find(|edit| edit.name == name) {
+                    Some(edit) => {
+                        edit.counts = match (edit.counts, counts) {
+                            (Some((a, d)), Some((a2, d2))) => Some((a + a2, d + d2)),
+                            (known, None) | (None, known) => known,
+                        }
+                    }
+                    None => summary.edits.push(FileEdit { name, counts }),
+                }
+            }
+            ToolKind::Mcp | ToolKind::Other => summary.other += 1,
+        }
+        if tool.state == ToolState::Failed {
+            summary.failed += 1;
+        }
+        summary.running = tool.state == ToolState::Running;
+    }
+    if let [name] = read_names.as_slice()
+        && !name.is_empty()
+    {
+        summary.read_name = Some(name.clone());
+    }
+    summary
+}
+
+impl ToolSummary {
+    /// The line as styled pieces. The first verb is capitalized.
+    pub fn spans(&self) -> Vec<Span> {
+        let mut clauses: Vec<Vec<Span>> = Vec::new();
+        let plural = |n: usize, one: &str, many: &str| {
+            if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+        };
+        let done = !self.running;
+        let verb = |past: &'static str, present: &'static str| if done { past } else { present };
+        if self.commands > 0 {
+            clauses.push(vec![Span::Text(format!(
+                "{} {}",
+                verb("ran", "running"),
+                plural(self.commands, "command", "commands")
+            ))]);
+        }
+        if !self.edits.is_empty() {
+            let mut clause = Vec::new();
+            if self.edits.len() > MAX_NAMED_FILES {
+                clause.push(Span::Text(format!(
+                    "{} {} files",
+                    verb("edited", "editing"),
+                    self.edits.len()
+                )));
+                let known: Vec<_> = self.edits.iter().filter_map(|edit| edit.counts).collect();
+                if !known.is_empty() {
+                    let added = known.iter().map(|c| c.0).sum();
+                    let removed = known.iter().map(|c| c.1).sum();
+                    push_counts(&mut clause, (added, removed));
+                }
+            } else {
+                clause.push(Span::Text(verb("edited", "editing").to_string()));
+                for (ix, edit) in self.edits.iter().enumerate() {
+                    if ix > 0 {
+                        clause.push(Span::Text(",".into()));
+                    }
+                    clause.push(Span::File(edit.name.clone()));
+                    if let Some(counts) = edit.counts {
+                        push_counts(&mut clause, counts);
+                    }
+                }
+            }
+            clauses.push(clause);
+        }
+        if self.reads > 0 {
+            let read = verb("read", "reading");
+            clauses.push(match &self.read_name {
+                Some(name) => vec![Span::Text(read.to_string()), Span::File(name.clone())],
+                None => vec![Span::Text(format!("{read} {}", plural(self.reads, "file", "files")))],
+            });
+        }
+        if self.searches > 0 {
+            clauses.push(vec![Span::Text(format!(
+                "{} {}",
+                verb("searched for", "searching for"),
+                plural(self.searches, "pattern", "patterns")
+            ))]);
+        }
+        if self.fetches > 0 {
+            clauses.push(vec![Span::Text(format!(
+                "{} {}",
+                verb("fetched", "fetching"),
+                plural(self.fetches, "page", "pages")
+            ))]);
+        }
+        if self.other > 0 {
+            clauses.push(vec![Span::Text(format!(
+                "{} {}",
+                verb("used", "using"),
+                plural(self.other, "tool", "tools")
+            ))]);
+        }
+        let mut spans = Vec::new();
+        for (ix, clause) in clauses.into_iter().enumerate() {
+            if ix > 0
+                && let Some(Span::Text(text)) = spans.last_mut()
+            {
+                text.push(',');
+            } else if ix > 0 {
+                spans.push(Span::Text(",".into()));
+            }
+            spans.extend(clause);
+        }
+        if let Some(Span::Text(first)) = spans.first_mut() {
+            *first = capitalize(first);
+        }
+        if self.failed > 0 {
+            spans.push(Span::Failed(self.failed));
+        }
+        spans
+    }
+
+    /// The line as plain text, e.g. for tests and tooltips.
+    pub fn text(&self) -> String {
+        self.layout().0
+    }
+
+    /// The line as text plus the byte range each span occupies in it, for
+    /// drawing the spans in their own colours.
+    pub fn layout(&self) -> (String, Vec<(std::ops::Range<usize>, Span)>) {
+        let mut out = String::new();
+        let mut ranges = Vec::new();
+        for span in self.spans() {
+            let piece = match &span {
+                Span::Text(text) if text == "," => {
+                    out.push(',');
+                    continue;
+                }
+                Span::Text(text) => text.clone(),
+                Span::File(name) => name.clone(),
+                Span::Added(n) => format!("+{n}"),
+                Span::Removed(n) => format!("\u{2212}{n}"),
+                Span::Failed(n) => format!("· {n} failed"),
+            };
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            let start = out.len();
+            out.push_str(&piece);
+            ranges.push((start..out.len(), span));
+        }
+        (out, ranges)
+    }
+}
+
+fn push_counts(clause: &mut Vec<Span>, (added, removed): (usize, usize)) {
+    clause.push(Span::Added(added));
+    if removed > 0 {
+        clause.push(Span::Removed(removed));
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// The file name a tool title points at: the last path component, without a
+/// leading verb such as "Edit ".
+pub fn file_name(title: &str) -> String {
+    let title = title.trim();
+    let title = ["Edit ", "Write ", "Update ", "Read ", "Create "]
+        .iter()
+        .find_map(|verb| title.strip_prefix(verb))
+        .unwrap_or(title);
+    let path = title.split_whitespace().next().unwrap_or_default();
+    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+}
+
+/// `(added, removed)` lines when `text` is a unified diff; `None` otherwise.
+pub fn diff_counts(text: &str) -> Option<(usize, usize)> {
+    let is_diff = text.lines().any(|line| {
+        line.starts_with("@@") || line.starts_with("diff --git") || line.starts_with("+++ ")
+    });
+    if !is_diff {
+        return None;
+    }
+    let mut counts = (0, 0);
+    for line in text.lines() {
+        if line.starts_with("+++") || line.starts_with("---") {
+            continue;
+        }
+        if line.starts_with('+') {
+            counts.0 += 1;
+        } else if line.starts_with('-') {
+            counts.1 += 1;
+        }
+    }
+    Some(counts)
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::AgentEvent;
+
+    use super::*;
+    use crate::transcript::Transcript;
+
+    fn tool(kind: ToolKind, title: &str, output: &str, state: ToolState) -> ToolCall {
+        ToolCall {
+            tool_call_id: title.into(),
+            kind,
+            title: title.into(),
+            input: None,
+            output: output.into(),
+            state,
+        }
+    }
+
+    const DIFF: &str =
+        "--- a/tests.rs\n+++ b/tests.rs\n@@ -1,3 +1,5 @@\n fn a() {}\n-old\n+new\n+more\n+again\n";
+
+    #[test]
+    fn groups_cover_consecutive_tools_only() {
+        let start = |id: &str| AgentEvent::ToolStart {
+            tool_call_id: id.into(),
+            kind: ToolKind::Bash,
+            title: id.into(),
+            input: None,
+        };
+        let t = Transcript::from_events(&[
+            AgentEvent::UserMessage { message_id: "u".into(), text: "go".into() },
+            start("a"),
+            start("b"),
+            AgentEvent::MessageDone { message_id: "m".into(), text: "ok".into() },
+            start("c"),
+        ]);
+        let groups = tool_groups(t.items());
+        assert_eq!(groups, vec![ToolGroup { start: 1, end: 3 }, ToolGroup { start: 4, end: 5 }]);
+        assert_eq!(group_at(t.items(), 2), Some(ToolGroup { start: 1, end: 3 }));
+        assert_eq!(group_at(t.items(), 0), None);
+        assert_eq!(group_at(t.items(), 99), None);
+        assert_eq!(groups[0].len(), 2);
+    }
+
+    #[test]
+    fn commands_and_an_edit_with_a_diff() {
+        let tools = [
+            tool(ToolKind::Bash, "cargo test", "ok", ToolState::Ok),
+            tool(ToolKind::Bash, "cargo fmt", "", ToolState::Ok),
+            tool(ToolKind::Bash, "git status", "", ToolState::Ok),
+            tool(ToolKind::Edit, "Edit crates/x/src/tests.rs", DIFF, ToolState::Ok),
+        ];
+        let summary = summarize(&tools);
+        assert_eq!(summary.commands, 3);
+        assert_eq!(summary.edits, vec![FileEdit { name: "tests.rs".into(), counts: Some((3, 1)) }]);
+        assert_eq!(
+            summary.spans(),
+            vec![
+                Span::Text("Ran 3 commands,".into()),
+                Span::Text("edited".into()),
+                Span::File("tests.rs".into()),
+                Span::Added(3),
+                Span::Removed(1),
+            ]
+        );
+        assert_eq!(summary.text(), "Ran 3 commands, edited tests.rs +3 \u{2212}1");
+    }
+
+    #[test]
+    fn counts_are_omitted_without_a_diff() {
+        let tools = [tool(ToolKind::Edit, "src/main.rs", "Applied 1 edit", ToolState::Ok)];
+        assert_eq!(summarize(&tools).text(), "Edited main.rs");
+    }
+
+    #[test]
+    fn reads_searches_and_failures() {
+        let tools = [
+            tool(ToolKind::Read, "net/client.rs", "", ToolState::Ok),
+            tool(ToolKind::Search, "retry", "", ToolState::Ok),
+            tool(ToolKind::Search, "backoff", "", ToolState::Failed),
+            tool(ToolKind::Mcp, "lookup", "", ToolState::Ok),
+        ];
+        let summary = summarize(&tools);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(
+            summary.text(),
+            "Read client.rs, searched for 2 patterns, used 1 tool · 1 failed"
+        );
+
+        let two_reads = [
+            tool(ToolKind::Read, "a.rs", "", ToolState::Ok),
+            tool(ToolKind::Read, "b.rs", "", ToolState::Ok),
+        ];
+        assert_eq!(summarize(&two_reads).text(), "Read 2 files");
+    }
+
+    #[test]
+    fn running_groups_use_the_present_tense() {
+        let tools = [
+            tool(ToolKind::Bash, "a", "", ToolState::Ok),
+            tool(ToolKind::Bash, "b", "", ToolState::Running),
+        ];
+        let summary = summarize(&tools);
+        assert!(summary.running);
+        assert_eq!(summary.text(), "Running 2 commands");
+    }
+
+    #[test]
+    fn many_edited_files_are_counted_and_repeats_merge() {
+        let tools: Vec<ToolCall> = ["a.rs", "b.rs", "a.rs", "c.rs", "d.rs"]
+            .iter()
+            .map(|name| tool(ToolKind::Edit, name, DIFF, ToolState::Ok))
+            .collect();
+        let summary = summarize(&tools);
+        assert_eq!(summary.edits.len(), 4);
+        assert_eq!(summary.edits[0].counts, Some((6, 2)));
+        assert_eq!(summary.text(), "Edited 4 files +15 \u{2212}5");
+
+        let two: Vec<ToolCall> = ["x.rs", "y.rs"]
+            .iter()
+            .map(|name| tool(ToolKind::Edit, name, "", ToolState::Ok))
+            .collect();
+        assert_eq!(summarize(&two).text(), "Edited x.rs, y.rs");
+    }
+
+    #[test]
+    fn diff_detection_and_file_names() {
+        assert_eq!(diff_counts(DIFF), Some((3, 1)));
+        assert_eq!(diff_counts("- a list item\n+ not a diff"), None);
+        assert_eq!(diff_counts("@@ -1 +1 @@\n-a\n+b"), Some((1, 1)));
+        assert_eq!(file_name("Edit crates\\ui\\lib.rs"), "lib.rs");
+        assert_eq!(file_name("README.md"), "README.md");
+        assert_eq!(file_name(""), "");
+    }
+}

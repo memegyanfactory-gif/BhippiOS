@@ -1,115 +1,167 @@
-//! Sidebar: projects, chats, the agent picker.
+//! Sidebar: New / Search / Mission Control, projects with their chats, the
+//! agent picker (under New's chevron) and the version row.
 
 use bhippi_protocol::{Chat, ChatStatus, Project};
+use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::Theme;
-use gpui::{Context, FontWeight, Rgba, SharedString, div, prelude::*, px};
+use bhippi_ui::{TextInput, TextInputEvent};
+use gpui::{
+    Context, Corner, FontWeight, Rgba, SharedString, Window, anchored, deferred, div, point,
+    prelude::*, px,
+};
 
 use super::{OpenMode, Workspace};
 
+/// Width of the sidebar.
+pub(super) const SIDEBAR_WIDTH: f32 = 288.;
+
 impl Workspace {
     pub(super) fn render_sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut nav = div().id("project-nav").flex_1().min_h_0().overflow_y_scroll().px_2().pb_2();
+        let query = self.search_query(cx);
+        let mut nav = div().id("project-nav").flex_1().min_h_0().overflow_y_scroll().px_2().pb_3();
 
         if self.projects.is_empty() {
             nav = nav.child(
                 div()
-                    .px_2()
+                    .px_2p5()
                     .py_6()
                     .text_size(px(13.))
                     .text_color(theme.text_muted)
                     .child("Add a project folder to start your first chat."),
             );
         }
-        for project in &self.projects {
-            nav = nav.child(self.render_project(project, theme, cx));
+        for (ix, project) in self.projects.iter().enumerate() {
+            nav = nav.children(self.render_project(project, ix == 0, query.as_deref(), theme, cx));
         }
 
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(256.))
+            .w(px(SIDEBAR_WIDTH))
             .h_full()
             .bg(theme.bg_sidebar)
+            .rounded_bl(px(self.frame_radius))
             .border_r_1()
             .border_color(theme.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(48.))
-                    .px_4()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Bhippi OS"),
-            )
-            .child(
-                div().px_3().pb_2().child(
-                    div()
-                        .id("add-project")
-                        .flex()
-                        .items_center()
-                        .h(px(32.))
-                        .px_3()
-                        .rounded(px(6.))
-                        .bg(theme.bg_raised)
-                        .border_1()
-                        .border_color(theme.border)
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme.bg_hover))
-                        .child("Add project")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
-                        ),
-                ),
-            )
-            .child(self.render_overview_button(theme, cx))
-            .child(self.render_agent_picker(theme, cx))
+            .child(self.render_actions(theme, cx))
             .child(nav)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(44.))
-                    .px_3()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .text_size(px(12.))
-                    .text_color(theme.text_faint)
-                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-            )
+            .child(self.render_account_row(theme))
     }
 
-    /// Opens Mission Control: every chat across every project at a glance.
-    fn render_overview_button(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The lowercase search text, when the search box is open and not empty.
+    fn search_query(&self, cx: &gpui::App) -> Option<String> {
+        let text = self.search.as_ref()?.read(cx).text().trim().to_lowercase();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Opens (or closes) the chat-title filter above the projects.
+    pub(super) fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Search chats", cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        cx.subscribe(&input, |_, _, event: &TextInputEvent, cx| {
+            if *event == TextInputEvent::Changed {
+                cx.notify();
+            }
+        })
+        .detach();
+        input.update(cx, |input, _| input.focus(window));
+        self.search = Some(input);
+        cx.notify();
+    }
+
+    /// A new chat in the focused chat's project (or the first project).
+    pub fn new_chat_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self
+            .focused_chat_id()
+            .and_then(|id| self.chats.iter().find(|c| c.id == id).map(|c| c.project_id.clone()))
+            .or_else(|| self.projects.first().map(|p| p.id.clone()));
+        match project {
+            Some(project_id) => {
+                self.create_chat(&project_id, OpenMode::Replace, window, cx);
+            }
+            None => self.prompt_add_project(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn render_actions(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self
             .chats
             .iter()
             .filter(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued))
             .count();
         let waiting = self.chats.iter().filter(|c| c.status == ChatStatus::Waiting).count();
-        let hover_bg = theme.bg_hover;
-        let on = self.overview;
-        div().px_3().pb_1().child(
-            div()
-                .id("overview")
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(px(30.))
-                .px_2()
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .cursor_pointer()
-                .when(on, |s| s.bg(theme.bg_active))
-                .when(!on, |s| s.hover(move |s| s.bg(hover_bg)))
-                .child(div().flex_1().child("Mission Control"))
+        let overview_on = self.overview;
+
+        let agent_toggle = div()
+            .id("agent-picker")
+            .group("agent-picker")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(px(26.))
+            .pl_2()
+            .pr_1()
+            .rounded(px(6.))
+            .text_size(px(12.))
+            .text_color(theme.text_faint)
+            .cursor_pointer()
+            .hover(|s| s.bg(theme.bg_active))
+            .child(div().max_w(px(120.)).truncate().child(self.agent_name(&self.default_agent)))
+            .child(
+                icon(if self.agent_menu_open { Icon::ChevronUp } else { Icon::ChevronDown })
+                    .size(px(14.))
+                    .text_color(theme.text_faint),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.agent_menu_open = !this.agent_menu_open;
+                cx.notify();
+            }));
+
+        let new_row = action_row("new-chat", Icon::Plus, "New", false, theme)
+            .child(div().flex_1())
+            .child(agent_toggle)
+            .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
+
+        let search_row =
+            match &self.search {
+                Some(input) => div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .bg(theme.bg_hover)
+                    .child(icon(Icon::Search).text_color(theme.text_muted))
+                    .child(div().flex_1().min_w_0().text_size(px(14.)).child(input.clone()))
+                    .child(icon_button("close-search", Icon::Close, theme).size(px(22.)).on_click(
+                        cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
+                    ))
+                    .into_any_element(),
+                None => action_row("search", Icon::Search, "Search", false, theme)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+                    .into_any_element(),
+            };
+
+        let overview_row =
+            action_row("overview", Icon::Grid, "Mission Control", overview_on, theme)
+                .child(div().flex_1())
                 .when(busy > 0, |s| {
                     s.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(theme.accent)
                             .child(format!("{busy} running")),
                     )
@@ -117,162 +169,210 @@ impl Workspace {
                 .when(waiting > 0, |s| {
                     s.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(theme.warn)
                             .child(format!("{waiting} need you")),
                     )
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!on, cx))),
-        )
+                .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
+
+        let add_row = action_row("add-project", Icon::FolderPlus, "Add project", false, theme)
+            .on_click(cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)));
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .px_2()
+            .pt_2()
+            .child(new_row)
+            .when(self.agent_menu_open, |col| col.child(self.render_agent_menu(theme, cx)))
+            .child(search_row)
+            .child(overview_row)
+            .child(add_row)
     }
 
-    /// "New chats use: <agent>" with a drop-down of every known agent.
-    fn render_agent_picker(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Which agent new chats use.
+    fn render_agent_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let hover_bg = theme.bg_hover;
-        let mut picker = div().px_3().pb_2().child(
-            div()
-                .id("agent-picker")
-                .flex()
-                .items_center()
-                .gap_1()
-                .h(px(28.))
-                .px_2()
-                .rounded(px(6.))
-                .text_size(px(12.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .child(div().text_color(theme.text_faint).child("New chats use"))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(self.agent_name(&self.default_agent)),
-                )
-                .child(div().text_color(theme.text_faint).child(if self.agent_menu_open {
-                    "▴"
-                } else {
-                    "▾"
-                }))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.agent_menu_open = !this.agent_menu_open;
-                    cx.notify();
-                })),
-        );
-
-        if self.agent_menu_open {
-            let mut menu = div()
-                .mt_1()
-                .p_1()
-                .rounded(px(6.))
-                .bg(theme.bg_raised)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(12.));
-            for agent in &self.agents {
-                let installed = agent.install.is_some();
-                let selected = agent.id == self.default_agent;
-                let id = agent.id.clone();
-                let note = match &agent.install {
-                    Some(install) => install.version.clone().unwrap_or_default(),
-                    None => "not installed".to_string(),
-                };
-                menu = menu.child(
-                    div()
-                        .id(SharedString::from(format!("agent-{}", agent.id)))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(28.))
-                        .px_2()
-                        .rounded(px(4.))
-                        .when(selected, |s| s.bg(theme.bg_active))
-                        .when(installed, |s| {
-                            s.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.set_default_agent(&id);
-                                    cx.notify();
-                                },
-                            ))
-                        })
-                        .when(!installed, |s| s.text_color(theme.text_faint))
-                        .child(
-                            div().flex_1().min_w_0().truncate().child(agent.display_name.clone()),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .max_w(px(96.))
-                                .truncate()
-                                .text_color(theme.text_faint)
-                                .child(note),
-                        ),
-                );
-            }
-            picker = picker.child(menu);
+        let mut menu = div()
+            .mx_1()
+            .my_1()
+            .p_1()
+            .rounded(px(8.))
+            .bg(theme.bg_raised)
+            .border_1()
+            .border_color(theme.border)
+            .text_size(px(13.))
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_faint)
+                    .child("New chats use"),
+            );
+        for agent in &self.agents {
+            let installed = agent.install.is_some();
+            let selected = agent.id == self.default_agent;
+            let id = agent.id.clone();
+            let note = match &agent.install {
+                Some(install) => install.version.clone().unwrap_or_default(),
+                None => "not installed".to_string(),
+            };
+            menu = menu.child(
+                div()
+                    .id(SharedString::from(format!("agent-{}", agent.id)))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(30.))
+                    .px_2()
+                    .rounded(px(6.))
+                    .when(selected, |s| s.bg(theme.bg_active))
+                    .when(installed, |s| {
+                        s.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.set_default_agent(&id);
+                                cx.notify();
+                            },
+                        ))
+                    })
+                    .when(!installed, |s| s.text_color(theme.text_faint))
+                    .child(div().w(px(14.)).flex_none().when(selected, |s| {
+                        s.child(icon(Icon::Check).size(px(14.)).text_color(theme.accent))
+                    }))
+                    .child(div().flex_1().min_w_0().truncate().child(agent.display_name.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(96.))
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(theme.text_faint)
+                            .child(note),
+                    ),
+            );
         }
-        picker
+        menu
     }
 
     fn render_project(
         &self,
         project: &Project,
+        first: bool,
+        query: Option<&str>,
         theme: &Theme,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let chats: Vec<&Chat> = self.chats.iter().filter(|c| c.project_id == project.id).collect();
+    ) -> Option<impl IntoElement> {
+        let chats: Vec<&Chat> = self
+            .chats
+            .iter()
+            .filter(|c| c.project_id == project.id)
+            .filter(|c| query.is_none_or(|q| c.display_name().to_lowercase().contains(q)))
+            .collect();
+        if query.is_some() && chats.is_empty() {
+            return None;
+        }
+        let collapsed = query.is_none() && self.collapsed.contains(&project.id);
         let group: SharedString = format!("project-{}", project.id).into();
         let id_for_new = project.id.clone();
         let id_for_remove = project.id.clone();
+        let id_for_toggle = project.id.clone();
+        let hover_text = theme.text;
 
         let header = div()
+            .id(SharedString::from(format!("project-head-{}", project.id)))
             .group(group.clone())
             .flex()
             .items_center()
             .gap_1()
             .h(px(28.))
-            .px_2()
+            .pl(px(10.))
+            .pr_1()
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.collapsed.remove(&id_for_toggle) {
+                    this.collapsed.insert(id_for_toggle.clone());
+                }
+                cx.notify();
+            }))
             .child(
                 div()
+                    .flex()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
+                    .items_center()
+                    .gap_1()
+                    .text_size(px(13.))
                     .text_color(theme.text_muted)
-                    .child(project.name.to_uppercase()),
+                    .group_hover(group.clone(), move |s| s.text_color(hover_text))
+                    .child(div().min_w_0().truncate().child(project.name.clone()))
+                    .child(
+                        icon(if collapsed { Icon::ChevronRight } else { Icon::ChevronDown })
+                            .size(px(14.))
+                            .text_color(theme.text_faint),
+                    ),
             )
             .child(
-                icon_button(format!("remove-{}", project.id), "×", theme)
+                icon_button(format!("filter-{}", project.id), Icon::Filter, theme)
                     .invisible()
-                    .group_hover(group, |s| s.visible())
+                    .group_hover(group.clone(), |s| s.visible())
+                    .tooltip(bhippi_ui_tooltip("Filter chats", theme))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        if this.search.is_none() {
+                            this.toggle_search(window, cx);
+                        }
+                    })),
+            )
+            .child(
+                icon_button(format!("remove-{}", project.id), Icon::Close, theme)
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible())
+                    .tooltip(bhippi_ui_tooltip("Remove project", theme))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.confirm_remove = Some(id_for_remove.clone());
                         cx.notify();
                     })),
             )
-            .child(icon_button(format!("new-chat-{}", project.id), "+", theme).on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    let mode =
-                        if event.modifiers().control { OpenMode::Split } else { OpenMode::Replace };
-                    this.create_chat(&id_for_new, mode, window, cx);
-                    cx.notify();
-                }),
-            ));
+            .child(
+                icon_button(format!("new-chat-{}", project.id), Icon::Plus, theme)
+                    .invisible()
+                    .group_hover(group, |s| s.visible())
+                    .tooltip(bhippi_ui_tooltip("New chat (Ctrl+click: beside)", theme))
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        let mode = if event.modifiers().control {
+                            OpenMode::Split
+                        } else {
+                            OpenMode::Replace
+                        };
+                        this.create_chat(&id_for_new, mode, window, cx);
+                        cx.notify();
+                    })),
+            );
 
-        let mut section = div().mt_3().child(header);
+        let mut section = div().mt(px(if first { 16. } else { 20. })).child(header);
 
         if self.confirm_remove.as_deref() == Some(project.id.as_str()) {
             section =
                 section.child(self.render_remove_confirmation(project, chats.len(), theme, cx));
         }
+        if collapsed {
+            return Some(section);
+        }
         if chats.is_empty() {
             section = section.child(
                 div()
-                    .px_2()
-                    .py_1()
-                    .text_size(px(12.))
+                    .h(px(30.))
+                    .flex()
+                    .items_center()
+                    .px(px(10.))
+                    .text_size(px(13.))
                     .text_color(theme.text_faint)
                     .child("No chats yet"),
             );
@@ -280,7 +380,7 @@ impl Workspace {
         for chat in chats {
             section = section.child(self.render_chat_row(chat, theme, cx));
         }
-        section
+        Some(section)
     }
 
     fn render_remove_confirmation(
@@ -294,10 +394,10 @@ impl Workspace {
         let plural = if chat_count == 1 { "" } else { "s" };
 
         div()
-            .mx_2()
-            .mb_1()
+            .mx_1()
+            .my_1()
             .p_2()
-            .rounded(px(6.))
+            .rounded(px(8.))
             .bg(theme.bg_raised)
             .border_1()
             .border_color(theme.border)
@@ -341,12 +441,40 @@ impl Workspace {
     ) -> impl IntoElement {
         let (open, focused) = self.open_chats();
         let on_screen = open.contains(&chat.id);
-        let active = focused.as_deref() == Some(chat.id.as_str());
+        let active = focused.as_deref() == Some(chat.id.as_str()) && !self.overview;
+        let menu_open = self.chat_menu.as_deref() == Some(chat.id.as_str());
         let group: SharedString = format!("chat-{}", chat.id).into();
         let id_for_select = chat.id.clone();
-        let id_for_archive = chat.id.clone();
-        let id_for_split = chat.id.clone();
+        let id_for_menu = chat.id.clone();
         let hover_bg = theme.bg_hover;
+        let dot = match chat.status {
+            ChatStatus::Running | ChatStatus::Queued => Some(theme.accent),
+            ChatStatus::Waiting => Some(theme.warn),
+            ChatStatus::Error => Some(theme.danger),
+            ChatStatus::Idle | ChatStatus::Done => None,
+        };
+
+        let more = div()
+            .relative()
+            .flex_none()
+            .child(
+                icon_button(format!("chat-more-{}", chat.id), Icon::Ellipsis, theme)
+                    .size(px(24.))
+                    .when(!active && !menu_open, |b| {
+                        b.invisible().group_hover(group.clone(), |s| s.visible())
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.chat_menu = if this.chat_menu.as_deref() == Some(id_for_menu.as_str())
+                        {
+                            None
+                        } else {
+                            Some(id_for_menu.clone())
+                        };
+                        cx.notify();
+                    })),
+            )
+            .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx)));
 
         div()
             .id(SharedString::from(format!("chat-row-{}", chat.id)))
@@ -354,50 +482,145 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(32.))
-            .pl_2()
+            .h(px(34.))
+            .pl(px(10.))
             .pr_1()
-            .rounded(px(6.))
+            .rounded(px(8.))
             .cursor_pointer()
-            .text_size(px(13.))
+            .text_size(px(14.))
             .when(active, |s| s.bg(theme.bg_active))
             .when(on_screen && !active, |s| s.bg(theme.bg_hover))
-            .when(!on_screen, |s| s.hover(move |s| s.bg(hover_bg)))
+            .when(!active, |s| s.hover(move |s| s.bg(hover_bg)))
             // Click shows the chat; Ctrl+click opens it beside the others.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 let mode =
                     if event.modifiers().control { OpenMode::Split } else { OpenMode::Replace };
+                this.chat_menu = None;
                 this.open_chat(&id_for_select, mode, window, cx);
                 cx.notify();
             }))
-            .child(status_dot(chat.status, theme))
-            .child(div().flex_1().min_w_0().truncate().child(chat.display_name().to_string()))
-            .when(chat.status == ChatStatus::Waiting, |row| {
-                row.child(
-                    div().flex_none().text_size(px(11.)).text_color(theme.warn).child("needs you"),
-                )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!active, |t| t.text_color(theme.text_muted))
+                    .child(chat.display_name().to_string()),
+            )
+            .when_some(dot, |row, color| {
+                row.child(div().flex_none().size(px(7.)).rounded_full().bg(color))
             })
-            .child(
-                icon_button(format!("split-{}", chat.id), "⊞", theme)
-                    .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.open_chat(&id_for_split, OpenMode::Split, window, cx);
+            .child(more)
+    }
+
+    /// The "⋯" menu of a chat row.
+    fn render_chat_menu(
+        &self,
+        chat: &Chat,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let hover_bg = theme.bg_hover;
+        let item = |id: String, glyph: Icon, label: &'static str| {
+            div()
+                .id(SharedString::from(id))
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(30.))
+                .px_2()
+                .rounded(px(6.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .child(icon(glyph).text_color(theme.text_muted))
+                .child(label)
+        };
+        let (split_id, archive_id) = (chat.id.clone(), chat.id.clone());
+        deferred(
+            anchored().anchor(Corner::TopRight).offset(point(px(24.), px(26.))).child(
+                div()
+                    .id("chat-menu")
+                    .occlude()
+                    .w(px(180.))
+                    .p_1()
+                    .rounded(px(8.))
+                    .bg(theme.bg_raised)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .text_size(px(13.))
+                    .text_color(theme.text)
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.chat_menu = None;
                         cx.notify();
-                    })),
+                    }))
+                    .child(
+                        item(format!("split-{}", chat.id), Icon::Columns, "Open beside").on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.chat_menu = None;
+                                this.open_chat(&split_id, OpenMode::Split, window, cx);
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        item(format!("archive-{}", chat.id), Icon::Archive, "Archive").on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                // The row's own click handler must not also open the chat being archived.
+                                cx.stop_propagation();
+                                this.chat_menu = None;
+                                this.archive_chat(&archive_id, window, cx);
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+            ),
+        )
+        .with_priority(2)
+    }
+
+    /// The bottom row: Bhippi's mark, name and version.
+    fn render_account_row(&self, theme: &Theme) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(10.))
+            .h(px(52.))
+            .px(px(14.))
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.))
+                    .rounded_full()
+                    .bg(theme.bg_active)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("B"),
             )
             .child(
-                icon_button(format!("archive-{}", chat.id), "×", theme)
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        // The row's own click handler must not also open the chat being archived.
-                        cx.stop_propagation();
-                        this.archive_chat(&id_for_archive, window, cx);
-                        cx.notify();
-                    })),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_baseline()
+                    .gap_1()
+                    .text_size(px(13.))
+                    .child(div().flex_none().child("Bhippi OS"))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(theme.text_faint)
+                            .child(concat!("· v", env!("CARGO_PKG_VERSION"))),
+                    ),
             )
+            .child(icon(Icon::ChevronDown).size(px(14.)).text_color(theme.text_faint))
     }
 }
 
@@ -410,29 +633,60 @@ pub(super) fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement 
         ChatStatus::Error => theme.danger,
         ChatStatus::Done => theme.success,
     };
-    div().flex_none().size(px(8.)).rounded_full().bg(color)
+    div().flex_none().size(px(7.)).rounded_full().bg(color)
 }
 
-pub(super) fn icon_button(
-    id: impl Into<SharedString>,
-    glyph: &'static str,
+/// A 34 px sidebar action: icon and label, no box.
+fn action_row(
+    id: &'static str,
+    glyph: Icon,
+    label: &'static str,
+    selected: bool,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
+    let hover_bg = theme.bg_hover;
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .h(px(34.))
+        .px(px(10.))
+        .rounded(px(8.))
+        .text_size(px(14.))
+        .cursor_pointer()
+        .when(selected, |s| s.bg(theme.bg_active))
+        .when(!selected, |s| s.hover(move |s| s.bg(hover_bg)))
+        .child(icon(glyph).text_color(theme.text_muted))
+        .child(label)
+}
+
+/// A small square icon button (24 px) with a hover background.
+pub(super) fn icon_button(
+    id: impl Into<SharedString>,
+    glyph: Icon,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let id = id.into();
     let hover_bg = theme.bg_active;
     let hover_text = theme.text;
     div()
-        .id(id.into())
+        .id(id.clone())
+        .group(id.clone())
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size(px(24.))
         .rounded(px(6.))
-        .text_size(px(15.))
-        .text_color(theme.text_muted)
         .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg).text_color(hover_text))
-        .child(glyph)
+        .hover(move |s| s.bg(hover_bg))
+        .child(
+            icon(glyph)
+                .size(px(15.))
+                .text_color(theme.text_muted)
+                .group_hover(id, move |s| s.text_color(hover_text)),
+        )
 }
 
 fn small_button(
@@ -455,4 +709,35 @@ fn small_button(
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .child(label)
+}
+
+/// A one-line tooltip in the app's theme.
+pub(super) fn bhippi_ui_tooltip(
+    text: &'static str,
+    theme: &Theme,
+) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let theme = *theme;
+    move |_, cx| cx.new(|_| Tooltip { text, theme }).into()
+}
+
+struct Tooltip {
+    text: &'static str,
+    theme: Theme,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(self.theme.border)
+            .bg(self.theme.bg_raised)
+            .shadow_md()
+            .font_family(bhippi_ui::theme::FONT_UI)
+            .text_size(px(12.))
+            .text_color(self.theme.text)
+            .child(self.text)
+    }
 }

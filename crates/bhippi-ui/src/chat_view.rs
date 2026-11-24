@@ -5,22 +5,25 @@ mod picker;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bhippi_protocol::{
     AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PermissionMode, PlanItem,
     PlanItemStatus, ToolKind,
 };
 use gpui::{
-    AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, ScrollHandle, SharedString,
-    Stateful, Subscription, Window, actions, div, font, list, prelude::*, px, relative,
+    Animation, AnimationExt, AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle,
+    Focusable, FontWeight, HighlightStyle, Hsla, KeyBinding, ListAlignment, ListOffset, ListState,
+    MouseButton, Pixels, ScrollHandle, SharedString, Stateful, StyledText, Subscription, Task,
+    Transformation, Window, actions, div, font, list, percentage, prelude::*, px, relative,
 };
 
+use crate::activity::{self, Span, ToolSummary};
 use crate::composer::{ComposerChoice, PickerState, ProviderOption};
+use crate::icons::{Icon, icon};
 use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
 use crate::text_input::{TextInput, TextInputEvent};
-use crate::theme::{FONT_SERIF, FONT_UI, Theme, active_theme, mono_family, mono_font};
+use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font};
 use crate::transcript::{
     AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, ToolCall, ToolState,
     Transcript, TranscriptItem,
@@ -28,7 +31,7 @@ use crate::transcript::{
 
 const KEY_CONTEXT: &str = "BhippiChatView";
 /// Width of the readable column inside the chat area.
-const COLUMN_WIDTH: f32 = 760.;
+const COLUMN_WIDTH: f32 = 640.;
 /// Tool output beyond this many trailing lines is elided in expanded cards.
 const TOOL_OUTPUT_LINES: usize = 40;
 
@@ -64,7 +67,7 @@ pub enum ChatViewEvent {
         model: Option<String>,
         effort: Option<String>,
     },
-    /// The user picked a permission mode from the composer's mode chip.
+    /// The user picked a permission mode from the composer's mode control.
     ChooseMode(PermissionMode),
     /// Install, sign in to, or update this provider.
     OpenProviderSetup {
@@ -82,20 +85,33 @@ pub struct ChatView {
     chat_name: SharedString,
     project_name: SharedString,
     agent_name: SharedString,
-    /// Git branch of the chat's worktree, shown as a chip in the header.
+    /// Git branch of the chat's worktree, shown in the header.
     branch: Option<SharedString>,
     /// Shows a close button in the header (for split panes).
     closable: bool,
     /// Marks the view as the focused pane with an accent line.
     highlighted: bool,
+    /// The header row (title, project, branch). Hosts whose title bar
+    /// already names the chat hide it.
+    show_header: bool,
+    /// Bottom-left and bottom-right corner radii, so the background follows
+    /// a rounded window frame.
+    bottom_corners: (Pixels, Pixels),
     input: Entity<TextInput>,
     list_state: ListState,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
     user_scrolled: Rc<Cell<bool>>,
-    /// Expanded thinking blocks and tool cards, by item key.
+    /// Expanded thinking blocks, tool groups and tool cards, by key.
     expanded: HashSet<String>,
     markdown: HashMap<String, CachedMarkdown>,
+    /// When each thinking block started and, once over, how long it took.
+    /// Known only for blocks seen live.
+    thinking_times: HashMap<String, (Instant, Option<Duration>)>,
+    /// When the current turn started running.
+    run_started: Option<Instant>,
+    /// Redraws once a second while a turn runs, for the elapsed time.
+    ticker: Option<Task<()>>,
     /// Providers, the current choice and the open picker's selection.
     picker: PickerState,
     picker_open: bool,
@@ -123,7 +139,7 @@ impl ChatView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(cx);
-            input.set_placeholder("Reply to the agent…", cx);
+            input.set_placeholder("Reply…", cx);
             input
         });
         let search = cx.new(|cx| {
@@ -158,12 +174,17 @@ impl ChatView {
             branch: None,
             closable: false,
             highlighted: false,
+            show_header: true,
+            bottom_corners: (px(0.), px(0.)),
             input,
             list_state,
             following: true,
             user_scrolled,
             expanded: HashSet::new(),
             markdown: HashMap::new(),
+            thinking_times: HashMap::new(),
+            run_started: None,
+            ticker: None,
             picker: PickerState::default(),
             picker_open: false,
             mode_menu_open: false,
@@ -183,7 +204,7 @@ impl ChatView {
     }
 
     /// The provider, model, effort and permission mode the composer shows.
-    /// The model and mode chips appear once this is set.
+    /// The model and mode controls appear once this is set.
     pub fn set_choice(&mut self, choice: ComposerChoice, cx: &mut Context<Self>) {
         self.picker.set_choice(choice);
         cx.notify();
@@ -214,6 +235,23 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Shows or hides the header row. A host whose title bar already names
+    /// the chat hides it; split panes show it to tell the chats apart.
+    pub fn set_header_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.show_header != visible {
+            self.show_header = visible;
+            cx.notify();
+        }
+    }
+
+    /// Rounds the view's bottom corners to sit inside a rounded window frame.
+    pub fn set_bottom_corners(&mut self, left: Pixels, right: Pixels, cx: &mut Context<Self>) {
+        if self.bottom_corners != (left, right) {
+            self.bottom_corners = (left, right);
+            cx.notify();
+        }
+    }
+
     /// Pane chrome for split layouts: a close button and a focus highlight.
     pub fn set_pane_chrome(&mut self, closable: bool, highlighted: bool, cx: &mut Context<Self>) {
         if (self.closable, self.highlighted) != (closable, highlighted) {
@@ -237,19 +275,80 @@ impl ChatView {
         self.following = true;
         self.expanded.clear();
         self.markdown.clear();
+        self.thinking_times.clear();
+        self.run_started = None;
+        self.sync_ticker(cx);
         cx.notify();
     }
 
     /// Applies one live event.
     pub fn push(&mut self, event: &AgentEvent, cx: &mut Context<Self>) {
         let old_len = self.transcript.len();
-        if let Some(first) = self.transcript.apply(event) {
+        let mut first = self.track_thinking(event);
+        if let Some(changed) = self.transcript.apply(event) {
+            // A tool call changes its group's summary line, drawn at the group's start.
+            let changed = activity::group_at(self.transcript.items(), changed)
+                .map_or(changed, |group| group.start);
+            first = Some(first.map_or(changed, |ended| ended.min(changed)));
+        }
+        if let Some(first) = first {
             self.remeasure(first, old_len);
         }
         if matches!(event, AgentEvent::UserMessage { .. }) {
             self.following = true;
         }
+        if matches!(event, AgentEvent::Status { .. }) {
+            self.sync_ticker(cx);
+        }
         cx.notify();
+    }
+
+    /// Times thinking blocks: one starts with its first delta and ends with
+    /// the next event of another kind. Returns the index of a block that just
+    /// ended, whose line changes from "Thinking…" to "Thought for Ns".
+    fn track_thinking(&mut self, event: &AgentEvent) -> Option<usize> {
+        match event {
+            AgentEvent::ThinkingDelta { message_id, .. } => {
+                self.thinking_times.entry(message_id.clone()).or_insert((Instant::now(), None));
+                None
+            }
+            AgentEvent::Usage { .. } => None,
+            _ => {
+                let mut ended = Vec::new();
+                for (id, (start, took)) in &mut self.thinking_times {
+                    if took.is_none() {
+                        *took = Some(start.elapsed());
+                        ended.push(id.clone());
+                    }
+                }
+                if ended.is_empty() {
+                    return None;
+                }
+                self.transcript.items().iter().position(|item| {
+                    matches!(item, TranscriptItem::Thinking(b) if ended.contains(&b.message_id))
+                })
+            }
+        }
+    }
+
+    /// Starts or stops the once-a-second redraw that moves the elapsed time.
+    fn sync_ticker(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued) {
+            self.run_started.get_or_insert_with(Instant::now);
+            if self.ticker.is_none() {
+                self.ticker = Some(cx.spawn(async move |this, cx| {
+                    loop {
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            self.run_started = None;
+            self.ticker = None;
+        }
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -268,11 +367,17 @@ impl ChatView {
         window.focus(&self.input.focus_handle(cx));
     }
 
-    /// Expands (or collapses) every thinking block and tool card.
+    /// Expands (or collapses) every thinking block, tool group and tool card.
     pub fn set_all_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         self.expanded.clear();
         if expanded {
-            let keys: Vec<String> = self.transcript.items().iter().filter_map(expand_key).collect();
+            let items = self.transcript.items();
+            let mut keys: Vec<String> = items.iter().filter_map(expand_key).collect();
+            keys.extend(
+                activity::tool_groups(items)
+                    .into_iter()
+                    .filter_map(|group| group_key(items, group.start)),
+            );
             self.expanded.extend(keys);
         }
         self.list_state.reset(self.transcript.len());
@@ -365,6 +470,14 @@ fn expand_key(item: &TranscriptItem) -> Option<String> {
     }
 }
 
+/// The key that opens the tool group starting at `start`.
+fn group_key(items: &[TranscriptItem], start: usize) -> Option<String> {
+    match items.get(start) {
+        Some(TranscriptItem::Tool(tool)) => Some(format!("group:{}", tool.tool_call_id)),
+        _ => None,
+    }
+}
+
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
@@ -388,6 +501,7 @@ impl Render for ChatView {
             .min_h_0()
             .into_any_element()
         };
+        let (bottom_left, bottom_right) = self.bottom_corners;
 
         div()
             .key_context(KEY_CONTEXT)
@@ -404,104 +518,108 @@ impl Render for ChatView {
             .size_full()
             .min_w_0()
             .bg(theme.bg)
+            .rounded_bl(bottom_left)
+            .rounded_br(bottom_right)
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .child(self.render_header(&theme, cx))
+            .when(self.show_header, |view| view.child(self.render_header(&theme, cx)))
             .child(body)
+            .children(self.render_working(&theme))
             .child(self.render_composer(&theme, window, cx))
     }
 }
 
-// Header, empty state and composer.
+// Header, empty state, working line and composer.
 impl ChatView {
     fn render_header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.transcript.status();
         let name =
             if self.chat_name.is_empty() { "New chat".into() } else { self.chat_name.clone() };
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(48.))
-            .px_5()
+            .h(px(44.))
+            .pl_4()
+            .pr_2()
             .border_b_1()
             .border_color(theme.border)
-            .when(self.highlighted, |header| header.border_t_2().border_color(theme.accent))
-            .child(status_dot(status, theme))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
+            // The focused split pane: a 2 px accent line along the top.
+            .when(self.highlighted, |header| {
+                header.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme.accent))
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .max_w(px(260.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
             .when(!self.project_name.is_empty(), |header| {
-                header.child(div().text_color(theme.text_faint).child("·")).child(
+                header.child(
                     div()
                         .min_w_0()
                         .truncate()
                         .text_size(px(13.))
-                        .text_color(theme.text_muted)
+                        .text_color(theme.text_faint)
                         .child(self.project_name.clone()),
                 )
             })
             .when_some(self.branch.clone(), |header, branch| {
                 header.child(
                     div()
+                        .flex()
                         .flex_none()
+                        .items_center()
+                        .gap_1()
                         .max_w(px(180.))
-                        .truncate()
-                        .px_1p5()
-                        .rounded(px(4.))
-                        .bg(theme.bg_hover)
-                        .font_family(mono_family(cx))
-                        .text_size(px(11.))
-                        .text_color(theme.text_muted)
-                        .child(branch),
+                        .text_color(theme.text_faint)
+                        .child(icon(Icon::Branch).size(px(13.)).text_color(theme.text_faint))
+                        .child(
+                            div()
+                                .truncate()
+                                .font_family(mono_family(cx))
+                                .text_size(px(12.))
+                                .child(branch),
+                        ),
                 )
             })
             .child(div().flex_1())
             .when(status != ChatStatus::Idle, |header| {
                 header.child(
                     div()
+                        .flex()
                         .flex_none()
+                        .items_center()
+                        .gap_1p5()
                         .text_size(px(12.))
-                        .text_color(status_color(status, theme))
+                        .text_color(theme.text_muted)
+                        .child(status_dot(status, theme))
                         .child(status.label()),
                 )
             })
             .when(!self.agent_name.is_empty(), |header| {
                 header.child(
                     div()
-                        .flex()
                         .flex_none()
-                        .items_center()
-                        .h(px(22.))
-                        .px_2()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.border)
+                        .max_w(px(200.))
+                        .truncate()
                         .text_size(px(12.))
-                        .text_color(theme.text_muted)
+                        .text_color(theme.text_faint)
                         .child(self.agent_name.clone()),
                 )
             })
             .when(self.closable, |header| {
-                let hover_bg = theme.bg_active;
-                header.child(
-                    div()
-                        .id("close-pane")
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .size(px(24.))
-                        .rounded(px(6.))
-                        .text_color(theme.text_muted)
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(hover_bg))
-                        .child("×")
-                        .on_click(cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                            cx.emit(ChatViewEvent::Close);
-                        })),
-                )
+                header.child(icon_button("close-pane", Icon::Close, theme).on_click(cx.listener(
+                    |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(ChatViewEvent::Close);
+                    },
+                )))
             })
     }
 
@@ -517,12 +635,44 @@ impl ChatView {
             .justify_center()
             .gap_2()
             .px_6()
-            .child(div().font_family(FONT_SERIF).text_size(px(26.)).child(title))
+            .child(div().text_size(px(24.)).font_weight(FontWeight::MEDIUM).child(title))
             .child(
                 div()
+                    .text_size(px(14.))
                     .text_color(theme.text_muted)
                     .child("Send a message to start. Enter sends, Shift+Enter adds a line."),
             )
+    }
+
+    /// "• • •  6m 17s · 130.1K tokens ›" while a turn runs.
+    fn render_working(&self, theme: &Theme) -> Option<impl IntoElement> {
+        let text = match self.transcript.status() {
+            ChatStatus::Queued => "Queued · waiting for a free slot".to_string(),
+            ChatStatus::Running => {
+                let seconds = self.run_started.map_or(0, |t| t.elapsed().as_secs());
+                let mut parts = vec![elapsed_label(seconds)];
+                if let Some(tokens) = self.transcript.usage().and_then(|u| u.total_tokens()) {
+                    parts.push(format!("{} tokens", compact_number(tokens)));
+                }
+                parts.join(" · ")
+            }
+            _ => return None,
+        };
+        Some(
+            div().flex().flex_none().justify_center().w_full().px_6().pt_1().pb_2().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .w_full()
+                    .max_w(px(COLUMN_WIDTH))
+                    .text_size(px(13.))
+                    .text_color(theme.text_muted)
+                    .child(working_dots(theme))
+                    .child(text)
+                    .child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint)),
+            ),
+        )
     }
 
     fn render_composer(
@@ -531,96 +681,71 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let status = self.transcript.status();
-        let running = matches!(status, ChatStatus::Running | ChatStatus::Queued);
+        let running = matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued);
         let input = self.input.read(cx);
         let has_text = !input.text().trim().is_empty();
         let focused = input.focus_handle(cx).is_focused(window);
 
         let button = if running {
-            action_button("stop", "■", theme.text, theme.bg, true)
+            send_button("stop", Icon::Stop, theme, true)
                 .on_click(cx.listener(|this, _, window, cx| this.stop(&Stop, window, cx)))
         } else if has_text {
-            action_button("send", "↑", theme.accent, theme.bg, true).on_click(cx.listener(
+            send_button("send", Icon::ArrowUp, theme, true).on_click(cx.listener(
                 |this, _, window, cx| {
                     let text = this.input.read(cx).text().to_string();
                     this.send(&text, window, cx);
                 },
             ))
         } else {
-            action_button("send", "↑", theme.bg_hover, theme.text_faint, false)
+            send_button("send", Icon::ArrowUp, theme, false)
         };
 
-        let chips = self.render_chips(theme, cx);
+        let controls = self.render_chips(theme, cx);
         let popover = self.render_popover(theme, window, cx);
 
-        div().flex().flex_none().justify_center().w_full().px_6().pt_2().pb_5().child(
-            div()
-                .id("composer")
-                .relative()
-                .flex()
-                .flex_col()
-                .w_full()
-                .max_w(px(COLUMN_WIDTH))
-                .rounded(px(14.))
-                .bg(theme.bg_raised)
-                .border_1()
-                .border_color(if focused { theme.text_faint } else { theme.border })
-                .shadow_sm()
-                .cursor_text()
-                .on_click(cx.listener(|this, _, window, cx| this.focus_input(window, cx)))
-                .child(div().px_4().pt_3().child(self.input.clone()))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .pl_4()
-                        .pr_2()
-                        .pt_1()
-                        .pb_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(theme.text_faint)
-                                .child(self.status_line()),
-                        )
-                        .children(chips)
-                        .child(button),
-                )
-                .children(popover),
-        )
-    }
-
-    fn status_line(&self) -> String {
-        let mut parts = Vec::new();
-        match self.transcript.status() {
-            ChatStatus::Queued => parts.push("Queued, waiting for a free slot".to_string()),
-            ChatStatus::Running => parts.push("Working…".to_string()),
-            ChatStatus::Waiting => parts.push("Waiting for you".to_string()),
-            _ => {}
-        }
-        if let Some(usage) = self.transcript.usage() {
-            if let Some(tokens) = usage.total_tokens() {
-                parts.push(format!("{} tokens", compact_number(tokens)));
-            }
-            if let Some(fraction) = usage.context_fraction() {
-                parts.push(format!("{:.0}% of context", fraction * 100.));
-            } else if let Some(used) = usage.context_used {
-                parts.push(format!("{} context", compact_number(used)));
-            }
-            if let Some(cost) = usage.cost_usd {
-                parts.push(format!("${cost:.2}"));
-            }
-        }
-        if parts.is_empty() {
-            "Enter to send · Shift+Enter for a new line".to_string()
-        } else {
-            parts.join(" · ")
-        }
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .items_center()
+            .w_full()
+            .px_6()
+            .pt_1()
+            .pb_2()
+            .child(
+                div()
+                    .id("composer")
+                    .relative()
+                    .flex()
+                    .items_end()
+                    .gap_1()
+                    .w_full()
+                    .max_w(px(COLUMN_WIDTH))
+                    .min_h(px(52.))
+                    .p(px(9.))
+                    .rounded(px(14.))
+                    .bg(theme.bg_raised)
+                    .border_1()
+                    .border_color(if focused { theme.bg_active } else { theme.border })
+                    .cursor_text()
+                    .on_click(cx.listener(|this, _, window, cx| this.focus_input(window, cx)))
+                    .child(
+                        icon_button("attach", Icon::Plus, theme)
+                            .size(px(32.))
+                            .rounded(px(9.))
+                            .tooltip(picker::tooltip("Attach files (coming soon)")),
+                    )
+                    .child(div().flex_1().min_w_0().py(px(5.)).px_1().child(self.input.clone()))
+                    .child(
+                        icon_button("dictate", Icon::Mic, theme)
+                            .size(px(32.))
+                            .rounded(px(9.))
+                            .tooltip(picker::tooltip("Dictation (coming soon)")),
+                    )
+                    .child(button)
+                    .children(popover),
+            )
+            .children(controls)
     }
 }
 
@@ -634,9 +759,11 @@ impl ChatView {
     ) -> AnyElement {
         let theme = active_theme(window, cx);
         let len = self.transcript.len();
+        let running = self.transcript.status() == ChatStatus::Running;
         let Some(item) = self.transcript.items().get(ix) else {
             return div().into_any_element();
         };
+        let mut top = if ix == 0 { 28. } else { 16. };
         let content = match item {
             TranscriptItem::User(message) => {
                 if message.text.is_empty() {
@@ -653,21 +780,24 @@ impl ChatView {
                 let blocks = self.markdown_blocks(&key, &text);
                 let style = MarkdownStyle {
                     theme,
-                    font: font(FONT_SERIF),
+                    font: font(FONT_UI),
                     mono: mono_font(cx),
-                    font_size: px(15.5),
+                    font_size: px(15.),
                     code_font_size: px(13.),
-                    line_height: 1.6,
+                    line_height: 1.55,
                 };
                 render_markdown(&id, &blocks, &style).into_any_element()
             }
             TranscriptItem::Thinking(block) => {
                 let key = format!("thinking:{}", block.message_id);
                 let open = self.expanded.contains(&key);
-                let active = ix + 1 == len && self.transcript.status() == ChatStatus::Running;
+                let label = match self.thinking_times.get(&block.message_id) {
+                    Some((_, None)) if running => "Thinking…".to_string(),
+                    Some((_, Some(took))) => format!("Thought for {}s", took.as_secs().max(1)),
+                    _ => "Thinking".to_string(),
+                };
                 let text = block.text.clone();
-                disclosure(&format!("think-{}", block.message_id), open, &theme)
-                    .child(if active { "Thinking…" } else { "Thought process" })
+                disclosure(&format!("think-{}", block.message_id), &label, open, &theme)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)))
                     .map(|header| {
                         let mut column = div().flex().flex_col().child(header);
@@ -678,7 +808,7 @@ impl ChatView {
                                     .pl_3()
                                     .border_l_2()
                                     .border_color(theme.border)
-                                    .text_size(px(13.5))
+                                    .text_size(px(14.))
                                     .line_height(relative(1.55))
                                     .text_color(theme.text_muted)
                                     .child(text),
@@ -689,11 +819,45 @@ impl ChatView {
                     .into_any_element()
             }
             TranscriptItem::Tool(tool) => {
-                let key = format!("tool:{}", tool.tool_call_id);
-                let open = self.expanded.contains(&key);
+                let items = self.transcript.items();
+                let group = activity::group_at(items, ix)
+                    .unwrap_or(activity::ToolGroup { start: ix, end: ix + 1 });
+                let group_key = group_key(items, group.start).unwrap_or_default();
+                let group_open = self.expanded.contains(&group_key);
+                let card_key = format!("tool:{}", tool.tool_call_id);
+                let card_open = self.expanded.contains(&card_key);
                 let mono = mono_font(cx);
-                let on_click = cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx));
-                tool_card(tool, open, &theme, &mono, on_click).into_any_element()
+                let card = group_open.then(|| {
+                    let on_click =
+                        cx.listener(move |this, _, _, cx| this.toggle(&card_key, ix, cx));
+                    tool_card(tool, card_open, &theme, &mono, on_click)
+                });
+                if ix == group.start {
+                    let summary = activity::summarize(
+                        items[group.start..group.end].iter().filter_map(|item| match item {
+                            TranscriptItem::Tool(tool) => Some(tool),
+                            _ => None,
+                        }),
+                    );
+                    let line = tool_line(&summary, &group_key, group_open, &theme).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.toggle(&group_key, ix, cx);
+                        }),
+                    );
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(line)
+                        .children(card)
+                        .into_any_element()
+                } else {
+                    let Some(card) = card else {
+                        return div().into_any_element();
+                    };
+                    top = 6.;
+                    card.into_any_element()
+                }
             }
             TranscriptItem::Approval(approval) => {
                 approval_card(approval, &theme, cx).into_any_element()
@@ -702,7 +866,7 @@ impl ChatView {
                 if items.is_empty() {
                     return div().into_any_element();
                 }
-                plan_card(items, &theme).into_any_element()
+                plan_card(items, running, &theme).into_any_element()
             }
             TranscriptItem::Error(error) => error_notice(error, &theme).into_any_element(),
             TranscriptItem::AccountNotice(notice) => {
@@ -718,7 +882,7 @@ impl ChatView {
             .justify_center()
             .w_full()
             .px_6()
-            .pt(px(if ix == 0 { 28. } else { 16. }))
+            .pt(px(top))
             .when(ix + 1 == len, |row| row.pb(px(24.)))
             .child(div().w_full().max_w(px(COLUMN_WIDTH)).min_w_0().child(content))
             .into_any_element()
@@ -728,41 +892,79 @@ impl ChatView {
 fn user_bubble(text: &str, theme: &Theme) -> impl IntoElement {
     div().flex().justify_end().w_full().child(
         div()
-            .max_w(relative(0.82))
+            .max_w(relative(0.7))
             .px_4()
             .py(px(10.))
-            .rounded(px(16.))
+            .rounded(px(12.))
             .bg(theme.user_bubble)
-            .text_size(px(14.5))
+            .text_size(px(15.))
             .line_height(relative(1.55))
             .child(text.to_string()),
     )
 }
 
-/// A clickable row with a chevron, used by thinking blocks.
-fn disclosure(id: &str, open: bool, theme: &Theme) -> Stateful<Div> {
+/// A muted clickable line ending in a chevron, used by thinking blocks.
+fn disclosure(id: &str, label: &str, open: bool, theme: &Theme) -> Stateful<Div> {
     let hover = theme.text;
+    let group = SharedString::from(id.to_string());
     div()
-        .id(SharedString::from(id.to_string()))
+        .id(group.clone())
+        .group(group.clone())
         .flex()
         .items_center()
-        .gap_1p5()
-        .text_size(px(13.5))
+        .gap_1()
+        .text_size(px(14.))
         .text_color(theme.text_muted)
         .cursor_pointer()
         .hover(move |style| style.text_color(hover))
-        .child(chevron(open))
+        .child(label.to_string())
+        .child(chevron(open, theme.text_faint).group_hover(group, move |s| s.text_color(hover)))
 }
 
-fn chevron(open: bool) -> impl IntoElement {
+fn chevron(open: bool, color: gpui::Rgba) -> gpui::Svg {
+    icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)).text_color(color)
+}
+
+/// "Ran 3 commands, edited **tests.rs** +3 −1 ›": one line for a group of tool calls.
+fn tool_line(summary: &ToolSummary, id: &str, open: bool, theme: &Theme) -> Stateful<Div> {
+    let (text, ranges) = summary.layout();
+    let highlights: Vec<_> = ranges
+        .into_iter()
+        .filter_map(|(range, span)| {
+            let (color, weight) = match span {
+                Span::Text(_) => return None,
+                Span::File(_) => (theme.text, Some(FontWeight::MEDIUM)),
+                Span::Added(_) => (theme.diff_add, None),
+                Span::Removed(_) => (theme.diff_del, None),
+                Span::Failed(_) => (theme.danger, None),
+            };
+            Some((
+                range,
+                HighlightStyle {
+                    color: Some(color.into()),
+                    font_weight: weight,
+                    ..HighlightStyle::default()
+                },
+            ))
+        })
+        .collect();
+    let hover = theme.text;
+    let group = SharedString::from(format!("tools-{id}"));
     div()
+        .id(group.clone())
+        .group(group.clone())
         .flex()
-        .flex_none()
         .items_center()
-        .justify_center()
-        .w(px(14.))
-        .text_size(px(13.))
-        .child(if open { "▾" } else { "▸" })
+        .gap_1()
+        .min_w_0()
+        .text_size(px(14.))
+        .line_height(relative(1.55))
+        .text_color(theme.text_muted)
+        .cursor_pointer()
+        .hover(move |style| style.text_color(hover))
+        .when(summary.running, |line| line.child(spinner(id, theme.text_muted, true)))
+        .child(div().min_w_0().truncate().child(StyledText::new(text).with_highlights(highlights)))
+        .child(chevron(open, theme.text_faint).group_hover(group, move |s| s.text_color(hover)))
 }
 
 /// A tool card; clicking the header calls `on_click` (which toggles it open).
@@ -774,92 +976,92 @@ fn tool_card(
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let theme = *theme;
-    {
-        let title = if tool.title.is_empty() {
-            format!("{} call", kind_label(tool.kind))
-        } else {
-            tool.title.clone()
-        };
-        let (state_text, state_color): (&str, Hsla) = match tool.state {
-            ToolState::Running => ("Running…", theme.accent.into()),
-            ToolState::Ok => ("✓", theme.success.into()),
-            ToolState::Failed => ("✕ Failed", theme.danger.into()),
-        };
-        let hover = theme.bg_hover;
-        let header = div()
-            .id(SharedString::from(format!("tool-{}", tool.tool_call_id)))
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(px(38.))
-            .px_3()
-            .cursor_pointer()
-            .hover(move |style| style.bg(hover))
-            .on_click(on_click)
-            .child(kind_badge(tool.kind, &theme))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(13.5))
-                    .when(tool.kind == ToolKind::Bash, |title| {
-                        title.font(mono.clone()).text_size(px(12.5))
-                    })
-                    .child(title),
-            )
-            .child(div().flex_none().text_size(px(12.)).text_color(state_color).child(state_text))
-            .child(div().text_color(theme.text_faint).child(chevron(open)));
-
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.bg_raised)
-            .overflow_hidden()
-            .child(header);
-        if open {
-            let mut body = div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_3()
-                .py_2p5()
-                .border_t_1()
-                .border_color(theme.border);
-            if let Some(input) = tool.input.as_ref().filter(|input| !input.is_empty()) {
-                body = body
-                    .child(section_label("Input", &theme))
-                    .child(mono_block(input, mono, &theme));
-            }
-            let (output, elided) = tail_lines(&tool.output, TOOL_OUTPUT_LINES);
-            body = body.child(section_label("Output", &theme));
-            if elided > 0 {
-                body = body.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.text_faint)
-                        .child(format!("… {elided} earlier lines")),
-                );
-            }
-            body = body.child(if output.is_empty() {
-                div().text_size(px(12.5)).text_color(theme.text_faint).child(
-                    if tool.state == ToolState::Running {
-                        "Waiting for output…"
-                    } else {
-                        "No output"
-                    },
-                )
-            } else {
-                mono_block(output, mono, &theme)
-            });
-            card = card.child(body);
+    let title = if tool.title.is_empty() {
+        format!("{} call", kind_label(tool.kind))
+    } else {
+        tool.title.clone()
+    };
+    let state: AnyElement = match tool.state {
+        ToolState::Running => {
+            spinner(&tool.tool_call_id, theme.text_muted, true).into_any_element()
         }
-        card
+        ToolState::Ok => {
+            icon(Icon::Check).size(px(14.)).text_color(theme.success).into_any_element()
+        }
+        ToolState::Failed => div()
+            .flex_none()
+            .text_size(px(12.))
+            .text_color(theme.danger)
+            .child("Failed")
+            .into_any_element(),
+    };
+    let hover = theme.bg_hover;
+    let header = div()
+        .id(SharedString::from(format!("tool-{}", tool.tool_call_id)))
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(36.))
+        .px_3()
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_click(on_click)
+        .child(icon(kind_icon(tool.kind)).size(px(14.)).text_color(theme.text_faint))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(13.))
+                .when(tool.kind == ToolKind::Bash, |title| {
+                    title.font(mono.clone()).text_size(px(12.5))
+                })
+                .child(title),
+        )
+        .child(state)
+        .child(chevron(open, theme.text_faint));
+
+    let mut card = div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.panel)
+        .overflow_hidden()
+        .child(header);
+    if open {
+        let mut body =
+            div().flex().flex_col().gap_2().px_3().py_2p5().border_t_1().border_color(theme.border);
+        if let Some(input) = tool.input.as_ref().filter(|input| !input.is_empty()) {
+            body =
+                body.child(section_label("Input", &theme)).child(mono_block(input, mono, &theme));
+        }
+        let (output, elided) = tail_lines(&tool.output, TOOL_OUTPUT_LINES);
+        body = body.child(section_label("Output", &theme));
+        if elided > 0 {
+            body = body.child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_faint)
+                    .child(format!("… {elided} earlier lines")),
+            );
+        }
+        body = body.child(if output.is_empty() {
+            div().text_size(px(12.5)).text_color(theme.text_faint).child(
+                if tool.state == ToolState::Running {
+                    "Waiting for output…"
+                } else {
+                    "No output"
+                },
+            )
+        } else {
+            mono_block(output, mono, &theme)
+        });
+        card = card.child(body);
     }
+    card
 }
 
 fn approval_card(
@@ -950,76 +1152,79 @@ fn approval_card(
     }
 }
 
-fn plan_card(items: &[PlanItem], theme: &Theme) -> impl IntoElement {
-    let completed = items.iter().filter(|item| item.status == PlanItemStatus::Completed).count();
+/// The task list: a bordered card of circle checkboxes.
+fn plan_card(items: &[PlanItem], running: bool, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
+        .gap(px(8.))
         .w_full()
-        .px_4()
-        .py_3()
+        .px(px(14.))
+        .py(px(12.))
         .rounded(px(10.))
         .border_1()
         .border_color(theme.border)
-        .bg(theme.bg_raised)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pb_1()
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child("Plan"))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(theme.text_faint)
-                        .child(format!("{completed} of {} done", items.len())),
-                ),
-        )
-        .children(items.iter().map(|item| {
-            let text = div().flex_1().min_w_0().text_size(px(13.5)).line_height(relative(1.45));
+        .children(items.iter().enumerate().map(|(ix, item)| {
+            let text = div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.45));
             let text = match item.status {
-                PlanItemStatus::Completed => text.text_color(theme.text_muted).line_through(),
+                PlanItemStatus::Completed => text.text_color(theme.text_faint).line_through(),
                 PlanItemStatus::InProgress => text.font_weight(FontWeight::MEDIUM),
-                PlanItemStatus::Pending => text,
+                PlanItemStatus::Pending => text.text_color(theme.text_muted),
+            };
+            let check = match item.status {
+                PlanItemStatus::Completed => {
+                    icon(Icon::CircleCheck).text_color(theme.text_muted).into_any_element()
+                }
+                PlanItemStatus::InProgress => {
+                    spinner(&format!("plan-{ix}"), theme.progress, running).into_any_element()
+                }
+                PlanItemStatus::Pending => {
+                    icon(Icon::Circle).text_color(theme.text_faint).into_any_element()
+                }
             };
             div()
                 .flex()
                 .items_start()
-                .gap_2()
-                .child(plan_check(item.status, theme))
+                .gap(px(10.))
+                .child(div().flex_none().pt(px(2.)).child(check))
                 .child(text.child(item.content.clone()))
         }))
 }
 
-fn plan_check(status: PlanItemStatus, theme: &Theme) -> impl IntoElement {
-    let check = div()
-        .mt(px(2.5))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(15.))
-        .rounded_full()
-        .border_1()
-        .text_size(px(9.))
-        .line_height(px(15.));
-    match status {
-        PlanItemStatus::Completed => {
-            check.bg(theme.accent).border_color(theme.accent).text_color(theme.bg).child("✓")
-        }
-        PlanItemStatus::InProgress => check
-            .border_color(theme.accent)
-            .child(div().size(px(7.)).rounded_full().bg(theme.accent)),
-        PlanItemStatus::Pending => check.border_color(theme.text_faint),
+/// A 16 px spinner; it turns only while `spinning` (animation costs frames).
+pub(super) fn spinner(id: &str, color: gpui::Rgba, spinning: bool) -> AnyElement {
+    let base = icon(Icon::Loader).text_color(color);
+    if !spinning {
+        return base.into_any_element();
     }
+    base.with_animation(
+        SharedString::from(format!("spin-{id}")),
+        Animation::new(Duration::from_millis(900)).repeat(),
+        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+    )
+    .into_any_element()
+}
+
+/// Three small dots pulsing one after another.
+fn working_dots(theme: &Theme) -> impl IntoElement {
+    let color = theme.progress;
+    div().flex().flex_none().items_center().gap(px(3.)).children((0..3usize).map(move |ix| {
+        div().size(px(5.)).rounded_full().bg(color).with_animation(
+            ("working-dot", ix),
+            Animation::new(Duration::from_millis(1200)).repeat(),
+            move |dot, t| {
+                let phase = (t - ix as f32 * 0.18).rem_euclid(1.);
+                let lift = (phase * std::f32::consts::TAU).sin().max(0.);
+                dot.opacity(0.3 + 0.7 * lift)
+            },
+        )
+    }))
 }
 
 fn error_notice(error: &ErrorNotice, theme: &Theme) -> impl IntoElement {
     let message =
         if error.fatal { format!("Fatal: {}", error.message) } else { error.message.clone() };
-    notice("!", message, theme.danger, theme.danger_soft)
+    notice(Icon::AlertCircle, message, theme.danger, theme.danger_soft)
 }
 
 fn account_notice(notice_data: &AccountNotice, theme: &Theme) -> impl IntoElement {
@@ -1033,7 +1238,7 @@ fn account_notice(notice_data: &AccountNotice, theme: &Theme) -> impl IntoElemen
         Some(resets_at) => format!("{reason} on this account. {}.", resets_in(resets_at)),
         None => format!("{reason} on this account."),
     };
-    notice("i", message, theme.warn, theme.warn_soft)
+    notice(Icon::Info, message, theme.warn, theme.warn_soft)
 }
 
 fn reason_text(reason: ExhaustedReason) -> &'static str {
@@ -1055,10 +1260,10 @@ fn account_change(change: &AccountChange, theme: &Theme) -> impl IntoElement {
                 "Switched from {from} to {to} ({}). The conversation continues on {to}.{when}",
                 reason_text(*reason)
             );
-            notice("⇄", message, theme.accent, theme.bg_hover)
+            notice(Icon::Switch, message, theme.accent, theme.bg_hover)
         }
         AccountChange::NoneAvailable { resets_at: Some(t) } => notice(
-            "i",
+            Icon::Info,
             format!(
                 "Every account is at its limit. This chat waits and continues by itself ({}).",
                 lowercase_first(&resets_in(*t))
@@ -1067,24 +1272,22 @@ fn account_change(change: &AccountChange, theme: &Theme) -> impl IntoElement {
             theme.warn_soft,
         ),
         AccountChange::NoneAvailable { resets_at: None } => notice(
-            "!",
+            Icon::AlertCircle,
             "No account can run this chat. Sign in again, or enable or add an account in Settings."
                 .to_string(),
             theme.danger,
             theme.danger_soft,
         ),
-        AccountChange::Resumed { account } => {
-            notice("✓", format!("Continuing on {account}."), theme.success, theme.bg_hover)
-        }
+        AccountChange::Resumed { account } => notice(
+            Icon::CircleCheck,
+            format!("Continuing on {account}."),
+            theme.success,
+            theme.bg_hover,
+        ),
     }
 }
 
-fn notice(
-    glyph: &'static str,
-    message: String,
-    color: gpui::Rgba,
-    tint: gpui::Rgba,
-) -> impl IntoElement {
+fn notice(glyph: Icon, message: String, color: gpui::Rgba, tint: gpui::Rgba) -> impl IntoElement {
     div()
         .flex()
         .items_start()
@@ -1094,25 +1297,10 @@ fn notice(
         .py_2()
         .rounded(px(8.))
         .bg(tint)
-        .text_size(px(13.5))
+        .text_size(px(14.))
         .line_height(relative(1.5))
         .text_color(color)
-        .child(
-            div()
-                .mt(px(2.))
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(16.))
-                .rounded_full()
-                .border_1()
-                .border_color(color)
-                .text_size(px(10.))
-                .line_height(px(16.))
-                .font_weight(FontWeight::BOLD)
-                .child(glyph),
-        )
+        .child(div().flex_none().pt(px(2.5)).child(icon(glyph).text_color(color)))
         .child(div().flex_1().min_w_0().child(message))
 }
 
@@ -1168,6 +1356,17 @@ fn kind_label(kind: ToolKind) -> &'static str {
     }
 }
 
+fn kind_icon(kind: ToolKind) -> Icon {
+    match kind {
+        ToolKind::Bash => Icon::Terminal,
+        ToolKind::Edit => Icon::Diff,
+        ToolKind::Read => Icon::File,
+        ToolKind::Search => Icon::Search,
+        ToolKind::Web => Icon::Globe,
+        ToolKind::Mcp | ToolKind::Other => Icon::Grid,
+    }
+}
+
 fn kind_badge(kind: ToolKind, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
@@ -1207,13 +1406,31 @@ fn pill_button(
         .child(label)
 }
 
-fn action_button(
-    id: &'static str,
-    glyph: &'static str,
-    bg: gpui::Rgba,
-    text: gpui::Rgba,
-    enabled: bool,
-) -> Stateful<Div> {
+/// A square icon button with a hover background.
+fn icon_button(id: &'static str, glyph: Icon, theme: &Theme) -> Stateful<Div> {
+    let (hover_bg, hover_text) = (theme.bg_hover, theme.text);
+    div()
+        .id(id)
+        .group(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover_bg))
+        .child(
+            icon(glyph)
+                .text_color(theme.text_muted)
+                .group_hover(id, move |style| style.text_color(hover_text)),
+        )
+}
+
+/// The composer's send arrow or stop square.
+fn send_button(id: &'static str, glyph: Icon, theme: &Theme, enabled: bool) -> Stateful<Div> {
+    let (bg, fg) =
+        if enabled { (theme.text, theme.bg) } else { (theme.bg_active, theme.text_faint) };
     div()
         .id(id)
         .flex()
@@ -1223,15 +1440,12 @@ fn action_button(
         .size(px(32.))
         .rounded(px(9.))
         .bg(bg)
-        .text_color(text)
-        .text_size(px(15.))
-        .font_weight(FontWeight::BOLD)
         .when(enabled, |button| button.cursor_pointer().hover(|style| style.opacity(0.88)))
-        .child(glyph)
+        .child(icon(glyph).text_color(fg))
 }
 
 fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement {
-    div().flex_none().size(px(8.)).rounded_full().bg(status_color(status, theme))
+    div().flex_none().size(px(7.)).rounded_full().bg(status_color(status, theme))
 }
 
 fn status_color(status: ChatStatus, theme: &Theme) -> gpui::Rgba {
@@ -1260,8 +1474,17 @@ fn tail_lines(text: &str, max: usize) -> (&str, usize) {
 fn compact_number(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
-        1_000..1_000_000 => format!("{:.1}k", n as f64 / 1_000.),
+        1_000..1_000_000 => format!("{:.1}K", n as f64 / 1_000.),
         _ => format!("{:.1}M", n as f64 / 1_000_000.),
+    }
+}
+
+/// "17s", "6m 17s", "1h 02m".
+fn elapsed_label(seconds: u64) -> String {
+    match seconds {
+        0..60 => format!("{seconds}s"),
+        60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
+        _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
     }
 }
 
@@ -1279,7 +1502,15 @@ mod tests {
     #[test]
     fn compact_numbers() {
         assert_eq!(compact_number(999), "999");
-        assert_eq!(compact_number(12_400), "12.4k");
+        assert_eq!(compact_number(12_400), "12.4K");
+        assert_eq!(compact_number(130_100), "130.1K");
         assert_eq!(compact_number(2_500_000), "2.5M");
+    }
+
+    #[test]
+    fn elapsed_labels() {
+        assert_eq!(elapsed_label(0), "0s");
+        assert_eq!(elapsed_label(377), "6m 17s");
+        assert_eq!(elapsed_label(3720), "1h 02m");
     }
 }

@@ -1,14 +1,18 @@
 //! Design tokens, components and chat views built on GPUI.
 //!
 //! - [`theme`]: colors and fonts.
+//! - [`icons`]: thin line icons and the asset source that serves them.
+//! - [`activity`]: groups consecutive tool calls into one summary line (pure Rust).
 //! - [`transcript`]: folds the agent event stream into renderable items (pure Rust).
 //! - [`markdown`]: markdown parsing (pure) and rendering to GPUI elements.
 //! - [`text_input`]: a multi-line composer input.
 //! - [`composer`]: the composer's provider/model picker types and selection logic (pure).
 //! - [`chat_view`]: the chat column: header, transcript, composer.
 
+pub mod activity;
 pub mod chat_view;
 pub mod composer;
+pub mod icons;
 pub mod logos;
 pub mod markdown;
 pub mod text_input;

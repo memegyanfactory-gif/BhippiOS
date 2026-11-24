@@ -102,7 +102,7 @@ fn main() -> Result<()> {
         Core::new(store.clone(), adapters).context("could not start the session runtime")?;
 
     let (smoke_run, smoke_dir) = (launch.smoke, launch.data_dir.clone());
-    Application::new().run(move |cx: &mut App| {
+    Application::new().with_assets(bhippi_ui::icons::Assets).run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         workspace::init(cx);
         bhippi_terminal::init(cx);

@@ -10,7 +10,7 @@ mod side_pane;
 mod sidebar;
 mod terminal_pane;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::PoisonError;
 
@@ -21,8 +21,10 @@ use bhippi_core::{
 };
 use bhippi_protocol::{AgentEvent, Chat, PermissionMode, Project, WorkspaceMode};
 use bhippi_store::Store;
-use bhippi_ui::theme::{FONT_SERIF, FONT_UI, Theme, active_theme};
-use bhippi_ui::{ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus};
+use bhippi_ui::theme::{FONT_UI, Theme, active_theme};
+use bhippi_ui::{
+    ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus, TextInput,
+};
 use gpui::{
     AnyElement, Context, Entity, KeyBinding, SharedString, Subscription, Window, actions, div,
     prelude::*, px,
@@ -45,8 +47,9 @@ pub fn init(cx: &mut gpui::App) {
     ]);
 }
 
+/// The tools the side pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PaneTab {
+pub enum PaneTab {
     Files,
     Terminal,
     Browser,
@@ -54,9 +57,9 @@ enum PaneTab {
 }
 
 impl PaneTab {
-    const ALL: [Self; 4] = [Self::Files, Self::Terminal, Self::Browser, Self::Context];
+    pub const ALL: [Self; 4] = [Self::Files, Self::Terminal, Self::Browser, Self::Context];
 
-    const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Files => "Files",
             Self::Terminal => "Terminal",
@@ -122,6 +125,19 @@ pub struct Workspace {
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
+    /// The sidebar is shown (the title bar's toggle hides it).
+    sidebar_open: bool,
+    /// The side pane is shown (when there is room for it).
+    side_open: bool,
+    /// Projects whose chat list is folded away.
+    collapsed: HashSet<String>,
+    /// The sidebar's chat filter, while open.
+    search: Option<Entity<TextInput>>,
+    /// The chat whose "⋯" menu is open.
+    chat_menu: Option<String>,
+    /// Corner radius of the window frame around the workspace, so the
+    /// bottom corners follow it.
+    frame_radius: f32,
 }
 
 impl Workspace {
@@ -175,6 +191,12 @@ impl Workspace {
             terminals: None,
             confirm_remove: None,
             error: None,
+            sidebar_open: true,
+            side_open: true,
+            collapsed: HashSet::new(),
+            search: None,
+            chat_menu: None,
+            frame_radius: 0.,
         };
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
@@ -228,18 +250,79 @@ impl Workspace {
             let other = usize::from(self.focused == 0);
             self.close_pane(other, window, cx);
         }
-        self.pane_tab = match tab {
+        let tab = match tab {
             "terminal" => PaneTab::Terminal,
             "context" => PaneTab::Context,
             "browser" => PaneTab::Browser,
             _ => PaneTab::Files,
         };
-        match self.pane_tab {
+        self.show_side_tab(tab, window, cx);
+    }
+
+    /// Opens the side pane on `tab`.
+    pub fn show_side_tab(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane_tab = tab;
+        self.side_open = true;
+        match tab {
             PaneTab::Files => self.refresh_files(cx),
             PaneTab::Terminal => self.ensure_terminals(window, cx),
             _ => {}
         }
+        self.refresh_pane_headers(cx);
         cx.notify();
+    }
+
+    /// The title bar's pane toggle: opens `tab`, or closes the side pane
+    /// when `tab` is already showing.
+    pub fn toggle_side_tab(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side_tab() == Some(tab) {
+            self.side_open = false;
+            self.refresh_pane_headers(cx);
+            cx.notify();
+        } else {
+            if self.overview {
+                self.overview = false;
+            }
+            self.show_side_tab(tab, window, cx);
+        }
+    }
+
+    /// The side pane's tab, when the side pane is on screen.
+    pub fn side_tab(&self) -> Option<PaneTab> {
+        self.side_pane_shown().then_some(self.pane_tab)
+    }
+
+    fn side_pane_shown(&self) -> bool {
+        self.side_open && self.panes.len() <= 1 && !self.overview
+    }
+
+    pub fn is_sidebar_open(&self) -> bool {
+        self.sidebar_open
+    }
+
+    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar_open = !self.sidebar_open;
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    pub fn is_overview(&self) -> bool {
+        self.overview
+    }
+
+    /// The focused chat's name, for the window title bar.
+    pub fn focused_chat_title(&self) -> Option<String> {
+        let id = self.focused_chat_id()?;
+        self.chats.iter().find(|c| c.id == id).map(|c| c.display_name().to_string())
+    }
+
+    /// The corner radius of the frame the workspace sits in (0 when maximized).
+    pub fn set_frame_radius(&mut self, radius: f32, cx: &mut Context<Self>) {
+        if self.frame_radius != radius {
+            self.frame_radius = radius;
+            self.refresh_pane_headers(cx);
+            cx.notify();
+        }
     }
 
     /// Opens the agent drop-down in the sidebar.
@@ -322,6 +405,7 @@ impl Workspace {
             self.load_activity();
         }
         self.overview = on;
+        self.refresh_pane_headers(cx);
         cx.notify();
     }
 
@@ -444,10 +528,25 @@ impl Workspace {
         self.focus_pane(self.focused, window, cx);
     }
 
-    /// Names, branch chips, close buttons and the focus highlight for every pane.
+    /// Names, branch chips, close buttons, the focus highlight and the
+    /// window-frame corners for every pane.
     fn refresh_pane_headers(&mut self, cx: &mut Context<Self>) {
         let split = self.panes.len() > 1;
+        let radius = px(self.frame_radius);
+        let (rows, count) = (if self.panes.len() <= 2 { 1 } else { 2 }, self.panes.len());
+        let side = self.side_pane_shown();
         for (ix, pane) in self.panes.iter().enumerate() {
+            // Which panes touch the frame's bottom corners.
+            let (row, per_row) = if rows == 1 { (0, count) } else { (ix / 2, 2) };
+            let last_row = row + 1 == rows;
+            let col = if rows == 1 { ix } else { ix % 2 };
+            let row_len = if rows == 1 { count } else { (count - row * 2).min(per_row) };
+            let left = if last_row && col == 0 && !self.sidebar_open { radius } else { px(0.) };
+            let right = if last_row && col + 1 == row_len && !side { radius } else { px(0.) };
+            pane.view.update(cx, |view, cx| {
+                view.set_header_visible(split, cx);
+                view.set_bottom_corners(left, right, cx);
+            });
             let Some((chat, project)) = self.chat_and_project(&pane.chat_id) else { continue };
             let name = chat.display_name().to_string();
             let project_name = project.name.clone();
@@ -863,7 +962,7 @@ fn plain_text(line: &str) -> String {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
-        let split = self.panes.len() > 1;
+        let radius = px(self.frame_radius);
 
         div()
             .key_context("Workspace")
@@ -874,17 +973,18 @@ impl Render for Workspace {
             .flex()
             .size_full()
             .bg(theme.bg)
+            .rounded_b(radius)
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .child(self.render_sidebar(&theme, cx))
+            .when(self.sidebar_open, |root| root.child(self.render_sidebar(&theme, cx)))
             .child(if self.overview {
                 self.render_overview(&theme, cx)
             } else {
                 self.render_panes(&theme)
             })
             // Room for the chats matters more than the side pane when several are open.
-            .when(!split && !self.overview, |root| root.child(self.render_side_pane(&theme, cx)))
+            .when(self.side_pane_shown(), |root| root.child(self.render_side_pane(&theme, cx)))
             .children(self.render_error(&theme, cx))
     }
 }
@@ -903,12 +1003,15 @@ impl Workspace {
                 .gap_2()
                 .px_6()
                 .child(
-                    div().font_family(FONT_SERIF).text_size(px(24.)).child("Welcome to Bhippi OS"),
+                    div()
+                        .text_size(px(24.))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child("Welcome to Bhippi OS"),
                 )
                 .child(
                     div()
                         .text_color(theme.text_muted)
-                        .child("Add a project, then press + next to it to open a chat."),
+                        .child("Add a project, then press New to open a chat."),
                 )
                 .into_any_element();
         }

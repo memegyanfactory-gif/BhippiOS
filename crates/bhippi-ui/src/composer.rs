@@ -53,20 +53,49 @@ pub struct ComposerChoice {
 /// The hint on providers that cannot be picked once a chat has started.
 pub const LOCKED_HINT: &str = "Start a new chat to switch providers";
 
-/// The four permission modes in menu order, with a label and a one-line explanation.
+/// The permission modes in menu order, with a label and a one-line explanation.
+///
+/// TODO(protocol): an "Auto" mode ("The agent decides when to ask", marked
+/// Recommended) goes first once `PermissionMode` has it; the menu numbers
+/// rows from this list, so it will become 1 and the others shift by one.
 pub const MODES: [(PermissionMode, &str, &str); 4] = [
-    (PermissionMode::Ask, "Ask", "Asks before edits and commands"),
-    (PermissionMode::AutoEdit, "Auto-edit", "Edits files without asking, asks for commands"),
-    (PermissionMode::Plan, "Plan", "Reads and plans, changes nothing"),
-    (PermissionMode::FullAuto, "Full auto", "Does anything without asking"),
+    (PermissionMode::Ask, "Manual", "Always ask before making changes"),
+    (PermissionMode::AutoEdit, "Accept edits", "Automatically accept all file edits"),
+    (PermissionMode::Plan, "Plan", "Create a plan before making changes"),
+    (PermissionMode::FullAuto, "Bypass permissions", "Accepts all permissions"),
 ];
 
 pub fn mode_label(mode: PermissionMode) -> &'static str {
-    MODES.iter().find(|(m, ..)| *m == mode).map_or("Ask", |(_, label, _)| label)
+    MODES.iter().find(|(m, ..)| *m == mode).map_or("Manual", |(_, label, _)| label)
 }
 
 pub fn mode_index(mode: PermissionMode) -> usize {
     MODES.iter().position(|(m, ..)| *m == mode).unwrap_or(0)
+}
+
+/// The model's name with its version, e.g. "Opus 5.5", never just "Opus".
+///
+/// Uses the display name when it has a digit; otherwise the name the
+/// description starts with ("Opus 5.5 · Best for everyday work" -> "Opus 5.5"),
+/// which also resolves a CLI's "Default (recommended)" entry to the model it
+/// stands for. Falls back to the display name.
+pub fn model_label(model: &ModelInfo) -> String {
+    let name = model.display_name.trim();
+    if name.chars().any(|c| c.is_ascii_digit()) {
+        return name.to_string();
+    }
+    let lead = model.description.as_deref().map(|description| {
+        let first = description.split(['·', '—', '–', '(', ',', ':', '|']).next().unwrap_or("");
+        first.split(" - ").next().unwrap_or("").trim().to_string()
+    });
+    match lead {
+        Some(lead)
+            if lead.chars().any(|c| c.is_ascii_digit()) && lead.split_whitespace().count() <= 4 =>
+        {
+            lead
+        }
+        _ => name.to_string(),
+    }
 }
 
 /// "high" -> "High".
@@ -121,7 +150,11 @@ pub enum PickerAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChipSummary {
     pub provider_name: SharedString,
+    /// The model's name with its version (see [`model_label`]).
     pub model: String,
+    /// The chosen effort, only when the model offers efforts.
+    // TODO(protocol): when the chat has no explicit effort, show the model's
+    // default effort here once `ModelInfo` carries it.
     pub effort: Option<String>,
     pub unavailable: bool,
 }
@@ -526,16 +559,22 @@ impl PickerState {
     pub fn chip(&self) -> Option<ChipSummary> {
         let choice = self.choice.as_ref()?;
         let provider = self.providers.iter().find(|p| p.id == choice.agent_id);
-        let model = match &choice.model {
-            None => "Default".to_string(),
-            Some(id) => provider
-                .and_then(|p| p.models.iter().find(|model| &model.id == id))
-                .map_or_else(|| id.clone(), |model| model.display_name.clone()),
+        let models = provider.map(|p| p.models.as_slice()).unwrap_or_default();
+        let info = match &choice.model {
+            // The CLI's own default: name the model it stands for, when known.
+            None => models.iter().find(|model| model.is_default),
+            Some(id) => models.iter().find(|model| &model.id == id),
         };
+        let model = match (info, &choice.model) {
+            (Some(info), _) => model_label(info),
+            (None, Some(id)) => id.clone(),
+            (None, None) => "Default".to_string(),
+        };
+        let has_efforts = info.is_some_and(|info| !info.reasoning_efforts.is_empty());
         Some(ChipSummary {
             provider_name: provider.map_or_else(|| choice.agent_id.clone(), |p| p.name.clone()),
             model,
-            effort: choice.effort.clone(),
+            effort: choice.effort.clone().filter(|_| has_efforts),
             unavailable: !provider.is_some_and(|p| p.status.is_ready()),
         })
     }
@@ -788,16 +827,48 @@ mod tests {
         assert!(!chip.unavailable);
         let state = super::tests::state("codex", None, None);
         let chip = state.chip().expect("chip");
-        assert_eq!(chip.model, "Default");
+        // The CLI's default is named by the model it stands for.
+        assert_eq!(chip.model, "GPT X");
         assert!(chip.unavailable);
         let state = super::tests::state("acp", Some("custom-1"), None);
         assert_eq!(state.chip().map(|c| c.model), Some("custom-1".into()));
     }
 
     #[test]
+    fn model_labels_carry_the_version() {
+        let info = |name: &str, description: Option<&str>| ModelInfo {
+            id: "x".into(),
+            display_name: name.into(),
+            description: description.map(Into::into),
+            is_default: false,
+            reasoning_efforts: Vec::new(),
+        };
+        assert_eq!(model_label(&info("Opus 4.1", Some("Older"))), "Opus 4.1");
+        assert_eq!(
+            model_label(&info("opus", Some("Opus 5.5 · Best for everyday work"))),
+            "Opus 5.5"
+        );
+        assert_eq!(
+            model_label(&info("Default (recommended)", Some("Sonnet 4.5 · Smart and fast"))),
+            "Sonnet 4.5"
+        );
+        assert_eq!(model_label(&info("Haiku", Some("Haiku 4.5 - fastest"))), "Haiku 4.5");
+        // No version anywhere: the name as is.
+        assert_eq!(model_label(&info("Opus", Some("Most capable, for complex work"))), "Opus");
+        assert_eq!(model_label(&info("Opus", None)), "Opus");
+        // A long sentence with a number is not a name.
+        assert_eq!(
+            model_label(&info("Big", Some("Handles 1M tokens of context for big repos"))),
+            "Big"
+        );
+    }
+
+    #[test]
     fn labels() {
         assert_eq!(effort_label("medium"), "Medium");
-        assert_eq!(mode_label(PermissionMode::FullAuto), "Full auto");
+        assert_eq!(mode_label(PermissionMode::FullAuto), "Bypass permissions");
+        assert_eq!(mode_label(PermissionMode::Ask), "Manual");
+        assert_eq!(mode_label(PermissionMode::AutoEdit), "Accept edits");
         assert_eq!(mode_index(PermissionMode::Plan), 2);
     }
 }

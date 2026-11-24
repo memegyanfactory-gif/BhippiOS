@@ -655,7 +655,7 @@ impl Render for TextInput {
             .w_full()
             .cursor(if self.disabled { CursorStyle::Arrow } else { CursorStyle::IBeam })
             .font_family(FONT_UI)
-            .text_size(px(14.5))
+            .text_size(px(15.))
             .line_height(px(22.))
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))

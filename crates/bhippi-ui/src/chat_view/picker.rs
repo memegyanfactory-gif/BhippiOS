@@ -3,11 +3,11 @@
 //! Selection logic lives in [`crate::composer::PickerState`]; this module
 //! only draws it and turns clicks and key presses into `ChatViewEvent`s.
 
-use bhippi_protocol::PermissionMode;
+use bhippi_protocol::{ChatStatus, PermissionMode};
 use gpui::{
     AnyElement, AnyView, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding,
-    MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
-    hsla, point, prelude::*, px,
+    KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored,
+    deferred, div, hsla, point, prelude::*, px, svg,
 };
 
 use super::{ChatView, ChatViewEvent};
@@ -15,6 +15,7 @@ use crate::composer::{
     LOCKED_HINT, MODES, PickerAction, PickerFocus, PickerRow, ProviderOption, ProviderStatus,
     RowKind, effort_label, mode_index, mode_label,
 };
+use crate::icons::{Icon, icon, ring_path, ring_track_path};
 use crate::theme::{FONT_UI, Theme, active_theme};
 
 const PICKER_CONTEXT: &str = "BhippiModelPicker";
@@ -220,36 +221,26 @@ impl ChatView {
     }
 }
 
-// Chips in the composer footer.
+// The small controls under the composer: model · effort · mode, and the context ring.
 impl ChatView {
-    /// The model chip and permission chip, or nothing before a choice is set.
+    /// Right-aligned under the composer: [Opus 5.5 Medium] [Bypass permissions] (ring).
+    /// The first opens the model picker (with its effort column), the
+    /// second the mode menu. Nothing before a choice is set.
     pub(super) fn render_chips(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let chip = self.picker.chip()?;
         let mode = self.picker.choice().map(|choice| choice.mode).unwrap_or_default();
-        let hover = theme.bg_hover;
 
-        let model_chip = div()
-            .id("model-chip")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1p5()
-            .h(px(28.))
-            .pl_1p5()
-            .pr_2()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .text_size(px(13.))
-            .when(self.picker_open, |chip| chip.bg(theme.bg_active))
-            .when(!self.picker_open, |chip| chip.hover(move |s| s.bg(hover)))
-            .child(provider_mark(&chip.provider_name, 16., theme))
-            .child(div().max_w(px(180.)).truncate().child(chip.model.clone()))
+        let model_button = control("model-chip", self.picker_open, theme)
+            .child(
+                div().max_w(px(220.)).truncate().text_color(theme.text).child(chip.model.clone()),
+            )
             .when_some(chip.effort.clone(), |row, effort| {
-                row.child(div().text_color(theme.text_muted).child(effort_label(&effort)))
+                row.child(
+                    div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)),
+                )
             })
             .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
-            .child(caret(theme))
-            .tooltip(tooltip(format!("{} · choose a model", chip.provider_name)))
+            .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
@@ -257,24 +248,10 @@ impl ChatView {
                 }),
             );
 
-        let full_auto = mode == PermissionMode::FullAuto;
-        let mode_chip = div()
-            .id("mode-chip")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .h(px(28.))
-            .px_2()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .text_size(px(13.))
-            .text_color(if full_auto { theme.warn } else { theme.text_muted })
-            .when(full_auto, |chip| chip.bg(theme.warn_soft))
-            .when(self.mode_menu_open, |chip| chip.bg(theme.bg_active))
-            .when(!self.mode_menu_open, |chip| chip.hover(move |s| s.bg(hover)))
+        let bypass = mode == PermissionMode::FullAuto;
+        let mode_button = control("mode-chip", self.mode_menu_open, theme)
+            .text_color(if bypass { theme.warn } else { theme.text_muted })
             .child(mode_label(mode))
-            .child(caret(theme))
             .tooltip(tooltip("Permission mode"))
             .on_mouse_down(
                 MouseButton::Left,
@@ -283,10 +260,59 @@ impl ChatView {
                 }),
             );
 
-        Some(div().flex().flex_none().items_center().gap_1().child(model_chip).child(mode_chip))
+        let running = matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued);
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap(px(2.))
+                .w_full()
+                .max_w(px(super::COLUMN_WIDTH))
+                .h(px(30.))
+                .pt_1()
+                .text_size(px(13.))
+                .child(model_button)
+                .child(mode_button)
+                .when(running, |row| row.child(self.progress_ring(theme))),
+        )
     }
 
-    /// The open popover, anchored above the composer's top-right corner.
+    /// A small ring while a turn runs: how full the context window is when
+    /// the agent reports it, else a turning arc.
+    fn progress_ring(&self, theme: &Theme) -> Stateful<Div> {
+        let usage = self.transcript.usage();
+        let ring = div().id("context-ring").relative().flex_none().mx_1p5().size(px(16.));
+        let Some(fraction) = usage.and_then(|usage| usage.context_fraction()) else {
+            return ring
+                .child(
+                    svg()
+                        .path(ring_track_path())
+                        .absolute()
+                        .size(px(16.))
+                        .text_color(theme.bg_active),
+                )
+                .child(super::spinner("ring", theme.text_muted, true))
+                .tooltip(tooltip("Working…"));
+        };
+        let percent = (fraction * 100.).round() as u8;
+        let mut hint = format!("{percent}% of context used");
+        if let Some(tokens) = usage.and_then(|usage| usage.total_tokens()) {
+            hint.push_str(&format!(" · {tokens} tokens"));
+        }
+        if let Some(cost) = usage.and_then(|usage| usage.cost_usd) {
+            hint.push_str(&format!(" · ${cost:.2}"));
+        }
+        let color = if fraction >= 0.8 { theme.progress } else { theme.text_muted };
+        ring.child(
+            svg().path(ring_track_path()).absolute().size(px(16.)).text_color(theme.bg_active),
+        )
+        .child(svg().path(ring_path(percent)).absolute().size(px(16.)).text_color(color))
+        .tooltip(tooltip(hint))
+    }
+
+    /// The open popover, above the composer box's right edge.
     pub(super) fn render_popover(
         &self,
         theme: &Theme,
@@ -320,6 +346,23 @@ impl ChatView {
                 .into_any_element(),
         )
     }
+}
+
+/// A plain text button under the composer: no border, a subtle hover background.
+fn control(id: &'static str, open: bool, theme: &Theme) -> Stateful<Div> {
+    let hover_bg = theme.bg_hover;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .h(px(26.))
+        .px(px(8.))
+        .rounded(px(6.))
+        .cursor_pointer()
+        .when(open, |chip| chip.bg(theme.bg_hover))
+        .when(!open, |chip| chip.hover(move |s| s.bg(hover_bg)))
 }
 
 // The model picker.
@@ -446,7 +489,7 @@ impl ChatView {
             .rounded(px(12.))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.bg_raised)
+            .bg(theme.popover)
             .shadow_lg()
             .overflow_hidden()
             .font_family(FONT_UI)
@@ -586,14 +629,9 @@ impl ChatView {
             .when(highlighted, |r| r.bg(if list_focused { theme.bg_hover } else { theme.bg }))
             .when(!row.enabled, |r| r.opacity(0.45).cursor_not_allowed())
             .when(row.enabled, |r| r.cursor_pointer())
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(14.))
-                    .text_size(px(12.))
-                    .text_color(theme.accent)
-                    .when(current, |check| check.child("✓")),
-            )
+            .child(div().flex_none().w(px(14.)).text_color(theme.accent).when(current, |check| {
+                check.child(icon(Icon::Check).size(px(14.)).text_color(theme.accent))
+            }))
             .child(
                 div()
                     .flex()
@@ -630,9 +668,7 @@ impl ChatView {
                     ),
             )
             .when(has_efforts, |r| {
-                r.child(
-                    div().flex_none().text_size(px(12.)).text_color(theme.text_faint).child("›"),
-                )
+                r.child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint))
             })
             .when(!row.enabled, |r| r.tooltip(tooltip(LOCKED_HINT)))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -696,14 +732,12 @@ impl ChatView {
                     .cursor_pointer()
                     .when(highlighted, |r| r.bg(theme.bg_hover))
                     .when(!highlighted, |r| r.hover(move |s| s.bg(hover)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(12.))
-                            .text_size(px(11.))
-                            .text_color(theme.accent)
-                            .when(checked, |check| check.child("✓")),
-                    )
+                    .child(div().flex_none().w(px(12.)).text_color(theme.accent).when(
+                        checked,
+                        |check| {
+                            check.child(icon(Icon::Check).size(px(12.)).text_color(theme.accent))
+                        },
+                    ))
                     .child(
                         div()
                             .text_size(px(13.))
@@ -845,6 +879,15 @@ impl ChatView {
             .on_action(cx.listener(Self::menu_down))
             .on_action(cx.listener(Self::menu_confirm))
             .on_action(cx.listener(Self::menu_dismiss))
+            // The number keys pick a row while the menu is open.
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if let Some(n) = key.parse::<usize>().ok().filter(|n| (1..=MODES.len()).contains(n))
+                {
+                    cx.stop_propagation();
+                    this.choose_mode(n - 1, window, cx);
+                }
+            }))
             .on_mouse_down_out(cx.listener(|this, event, window, cx| {
                 this.dismiss_from_outside(Popup::Modes, event, window, cx)
             }))
@@ -855,10 +898,10 @@ impl ChatView {
             .gap_0p5()
             .w(px(MODE_MENU_WIDTH))
             .p_1p5()
-            .rounded(px(12.))
+            .rounded(px(10.))
             .border_1()
             .border_color(theme.border)
-            .bg(theme.bg_raised)
+            .bg(theme.popover)
             .shadow_lg()
             .font_family(FONT_UI)
             .text_color(theme.text)
@@ -867,15 +910,12 @@ impl ChatView {
                     .px_2()
                     .pt_1()
                     .pb_1()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.))
                     .text_color(theme.text_faint)
-                    .child("Permissions"),
+                    .child("Mode"),
             )
             .children(MODES.iter().enumerate().map(|(ix, (mode, label, detail))| {
-                let warn = *mode == PermissionMode::FullAuto;
                 let highlighted = ix == self.mode_highlight;
-                let warn_bg: Hsla = Hsla::from(theme.warn).opacity(0.16);
                 div()
                     .id(("mode", ix))
                     .flex()
@@ -883,9 +923,9 @@ impl ChatView {
                     .gap_2()
                     .px_2()
                     .py(px(7.))
-                    .rounded(px(8.))
+                    .rounded(px(7.))
                     .cursor_pointer()
-                    .when(highlighted, |r| r.bg(if warn { warn_bg } else { hover.into() }))
+                    .when(highlighted, |r| r.bg(hover))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered && this.mode_highlight != ix {
                             this.mode_highlight = ix;
@@ -894,35 +934,34 @@ impl ChatView {
                     }))
                     .child(
                         div()
-                            .flex_none()
-                            .w(px(14.))
-                            .text_size(px(12.))
-                            .text_color(if warn { theme.warn } else { theme.accent })
-                            .when(*mode == current, |check| check.child("✓")),
-                    )
-                    .child(
-                        div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_1p5()
                                     .text_size(px(13.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .when(warn, |t| t.text_color(theme.warn))
-                                    .child(*label)
-                                    .when(warn, |t| t.child(badge("caution", theme.warn))),
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(*label),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .text_color(if warn { theme.warn } else { theme.text_muted })
+                                    .truncate()
+                                    .text_size(px(12.5))
+                                    .text_color(theme.text_muted)
                                     .child(*detail),
                             ),
+                    )
+                    .child(div().flex_none().w(px(16.)).when(*mode == current, |check| {
+                        check.child(icon(Icon::Check).size(px(15.)).text_color(theme.text))
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(12.))
+                            .text_size(px(12.5))
+                            .text_color(theme.text_faint)
+                            .child((ix + 1).to_string()),
                     )
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.choose_mode(ix, window, cx)),
@@ -999,10 +1038,6 @@ fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
         .into_any_element()
 }
 
-fn caret(theme: &Theme) -> impl IntoElement {
-    div().flex_none().text_size(px(9.)).text_color(theme.text_faint).child("▾")
-}
-
 fn badge(label: &'static str, color: gpui::Rgba) -> impl IntoElement {
     let color: Hsla = color.into();
     div()
@@ -1033,7 +1068,9 @@ fn empty_state(message: &'static str, theme: &Theme) -> impl IntoElement {
 }
 
 /// A builder for `.tooltip(...)` showing one line of text.
-fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub(super) fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     let text = text.into();
     move |window, cx| {
         let theme = active_theme(window, cx);

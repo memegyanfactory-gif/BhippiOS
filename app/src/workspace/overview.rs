@@ -1,7 +1,7 @@
 //! Mission Control: every chat across every project at a glance.
 
 use bhippi_protocol::{Chat, ChatStatus};
-use bhippi_ui::theme::{FONT_SERIF, Theme};
+use bhippi_ui::theme::Theme;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::sidebar::status_dot;
@@ -28,9 +28,7 @@ impl Workspace {
         }
         if self.chats.is_empty() {
             grid = grid.child(
-                div()
-                    .text_color(theme.text_muted)
-                    .child("No chats yet. Press + next to a project."),
+                div().text_color(theme.text_muted).child("No chats yet. Press New in the sidebar."),
             );
         }
 
@@ -51,7 +49,10 @@ impl Workspace {
                     .flex_col()
                     .gap_1()
                     .child(
-                        div().font_family(FONT_SERIF).text_size(px(24.)).child("Mission Control"),
+                        div()
+                            .text_size(px(22.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Mission Control"),
                     )
                     .child(div().text_size(px(13.)).text_color(theme.text_muted).child(summary)),
             )

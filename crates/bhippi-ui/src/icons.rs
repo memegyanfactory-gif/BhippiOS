@@ -1,0 +1,345 @@
+//! Thin line icons (Lucide style, drawn by hand on a 24-unit grid) and the
+//! asset source that serves them to GPUI's `svg()` element.
+//!
+//! An icon is painted in its own text colour, which it does not inherit from
+//! its parent: always set it, `icon(Icon::Search).text_color(theme.text_muted)`
+//! (use `group_hover` for hover colours). Register [`Assets`]
+//! with `Application::new().with_assets(bhippi_ui::icons::Assets)`; without
+//! it icons draw nothing (but take their space).
+
+use std::borrow::Cow;
+
+use gpui::{Result, SharedString, Svg, prelude::*, px, svg};
+
+/// Every icon Bhippi draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Icon {
+    Plus,
+    Search,
+    ChevronDown,
+    ChevronUp,
+    ChevronLeft,
+    ChevronRight,
+    Close,
+    Menu,
+    PanelLeft,
+    PanelRight,
+    ArrowUp,
+    Stop,
+    Mic,
+    Terminal,
+    Folder,
+    FolderPlus,
+    Globe,
+    Gauge,
+    Filter,
+    Ellipsis,
+    Minimize,
+    Maximize,
+    Restore,
+    Check,
+    Circle,
+    CircleCheck,
+    Loader,
+    Columns,
+    Archive,
+    Grid,
+    Message,
+    File,
+    ListTodo,
+    Diff,
+    AlertCircle,
+    Info,
+    Switch,
+    Branch,
+    Trash,
+}
+
+impl Icon {
+    pub const ALL: [Self; 39] = [
+        Self::Plus,
+        Self::Search,
+        Self::ChevronDown,
+        Self::ChevronUp,
+        Self::ChevronLeft,
+        Self::ChevronRight,
+        Self::Close,
+        Self::Menu,
+        Self::PanelLeft,
+        Self::PanelRight,
+        Self::ArrowUp,
+        Self::Stop,
+        Self::Mic,
+        Self::Terminal,
+        Self::Folder,
+        Self::FolderPlus,
+        Self::Globe,
+        Self::Gauge,
+        Self::Filter,
+        Self::Ellipsis,
+        Self::Minimize,
+        Self::Maximize,
+        Self::Restore,
+        Self::Check,
+        Self::Circle,
+        Self::CircleCheck,
+        Self::Loader,
+        Self::Columns,
+        Self::Archive,
+        Self::Grid,
+        Self::Message,
+        Self::File,
+        Self::ListTodo,
+        Self::Diff,
+        Self::AlertCircle,
+        Self::Info,
+        Self::Switch,
+        Self::Branch,
+        Self::Trash,
+    ];
+
+    /// File name inside the `icons/` asset folder.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Plus => "plus",
+            Self::Search => "search",
+            Self::ChevronDown => "chevron-down",
+            Self::ChevronUp => "chevron-up",
+            Self::ChevronLeft => "chevron-left",
+            Self::ChevronRight => "chevron-right",
+            Self::Close => "x",
+            Self::Menu => "menu",
+            Self::PanelLeft => "panel-left",
+            Self::PanelRight => "panel-right",
+            Self::ArrowUp => "arrow-up",
+            Self::Stop => "stop",
+            Self::Mic => "mic",
+            Self::Terminal => "terminal",
+            Self::Folder => "folder",
+            Self::FolderPlus => "folder-plus",
+            Self::Globe => "globe",
+            Self::Gauge => "gauge",
+            Self::Filter => "filter",
+            Self::Ellipsis => "ellipsis",
+            Self::Minimize => "minimize",
+            Self::Maximize => "maximize",
+            Self::Restore => "restore",
+            Self::Check => "check",
+            Self::Circle => "circle",
+            Self::CircleCheck => "circle-check",
+            Self::Loader => "loader",
+            Self::Columns => "columns",
+            Self::Archive => "archive",
+            Self::Grid => "grid",
+            Self::Message => "message",
+            Self::File => "file",
+            Self::ListTodo => "list-todo",
+            Self::Diff => "diff",
+            Self::AlertCircle => "alert-circle",
+            Self::Info => "info",
+            Self::Switch => "switch",
+            Self::Branch => "branch",
+            Self::Trash => "trash",
+        }
+    }
+
+    /// The asset path GPUI loads.
+    pub fn path(self) -> SharedString {
+        format!("icons/{}.svg", self.name()).into()
+    }
+
+    /// The drawing, as SVG elements on a 24×24 grid.
+    const fn body(self) -> &'static str {
+        match self {
+            Self::Plus => r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#,
+            Self::Search => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,
+            Self::ChevronDown => r#"<path d="m6 9 6 6 6-6"/>"#,
+            Self::ChevronUp => r#"<path d="m18 15-6-6-6 6"/>"#,
+            Self::ChevronLeft => r#"<path d="m15 18-6-6 6-6"/>"#,
+            Self::ChevronRight => r#"<path d="m9 18 6-6-6-6"/>"#,
+            Self::Close => r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#,
+            Self::Menu => r#"<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>"#,
+            Self::PanelLeft => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#
+            }
+            Self::PanelRight => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>"#
+            }
+            Self::ArrowUp => r#"<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>"#,
+            Self::Stop => {
+                r##"<rect x="6" y="6" width="12" height="12" rx="2" fill="#000" stroke="none"/>"##
+            }
+            Self::Mic => {
+                r#"<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>"#
+            }
+            Self::Terminal => r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#,
+            Self::Folder => {
+                r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
+            }
+            Self::FolderPlus => {
+                r#"<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
+            }
+            Self::Globe => {
+                r#"<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>"#
+            }
+            Self::Gauge => r#"<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>"#,
+            Self::Filter => r#"<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>"#,
+            Self::Ellipsis => {
+                r##"<circle cx="5" cy="12" r="1.6" fill="#000" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="#000" stroke="none"/><circle cx="19" cy="12" r="1.6" fill="#000" stroke="none"/>"##
+            }
+            Self::Minimize => r#"<path d="M6 12h12"/>"#,
+            Self::Maximize => r#"<rect width="12" height="12" x="6" y="6" rx="1.5"/>"#,
+            Self::Restore => {
+                r#"<rect width="10" height="10" x="5" y="9" rx="1.5"/><path d="M9 6.5V6a1 1 0 0 1 1-1h7.5A1.5 1.5 0 0 1 19 6.5V14a1 1 0 0 1-1 1h-.5"/>"#
+            }
+            Self::Check => r#"<path d="M20 6 9 17l-5-5"/>"#,
+            Self::Circle => r#"<circle cx="12" cy="12" r="9"/>"#,
+            Self::CircleCheck => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>"#
+            }
+            Self::Loader => r#"<path d="M21 12a9 9 0 1 1-6.2-8.56"/>"#,
+            Self::Columns => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>"#
+            }
+            Self::Archive => {
+                r#"<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>"#
+            }
+            Self::Grid => {
+                r#"<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>"#
+            }
+            Self::Message => {
+                r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#
+            }
+            Self::File => {
+                r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>"#
+            }
+            Self::ListTodo => {
+                r#"<rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>"#
+            }
+            Self::Diff => r#"<path d="M12 3v12"/><path d="M6 9h12"/><path d="M6 20h12"/>"#,
+            Self::AlertCircle => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>"#
+            }
+            Self::Info => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>"#
+            }
+            Self::Switch => {
+                r#"<path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/>"#
+            }
+            Self::Branch => {
+                r#"<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>"#
+            }
+            Self::Trash => {
+                r#"<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>"#
+            }
+        }
+    }
+
+    /// The whole SVG document.
+    pub fn svg_source(self) -> String {
+        wrap(self.body())
+    }
+}
+
+fn wrap(body: &str) -> String {
+    format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"##
+    )
+}
+
+/// A 16 px icon. Set its colour with `.text_color(...)`; it draws nothing without one.
+pub fn icon(icon: Icon) -> Svg {
+    svg().path(icon.path()).flex_none().size(px(16.))
+}
+
+/// Path of a progress ring filled to `percent` (0–100), drawn as an arc.
+/// Pair it with [`ring_track_path`] in a fainter colour underneath.
+pub fn ring_path(percent: u8) -> SharedString {
+    format!("icons/ring-{}.svg", percent.min(100)).into()
+}
+
+/// The full circle behind a progress ring.
+pub fn ring_track_path() -> SharedString {
+    "icons/ring-track.svg".into()
+}
+
+fn ring_source(percent: u8) -> String {
+    let p = f32::from(percent.min(100)) / 100.;
+    let (cx, cy, r) = (12., 12., 8.);
+    let body = if p >= 0.999 {
+        format!(r#"<circle cx="{cx}" cy="{cy}" r="{r}" stroke-width="3"/>"#)
+    } else if p <= 0.0 {
+        String::new()
+    } else {
+        let angle = p * std::f32::consts::TAU;
+        let x = cx + r * angle.sin();
+        let y = cy - r * angle.cos();
+        let large = u8::from(p > 0.5);
+        format!(
+            r#"<path d="M{cx} {top} A{r} {r} 0 {large} 1 {x:.3} {y:.3}" stroke-width="3" stroke-linecap="butt"/>"#,
+            top = cy - r
+        )
+    };
+    wrap(&body)
+}
+
+/// Serves `icons/<name>.svg` and the progress rings.
+pub struct Assets;
+
+impl gpui::AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let Some(name) = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")) else {
+            return Ok(None);
+        };
+        if name == "ring-track" {
+            let body = r#"<circle cx="12" cy="12" r="8" stroke-width="3"/>"#;
+            return Ok(Some(Cow::Owned(wrap(body).into_bytes())));
+        }
+        if let Some(percent) = name.strip_prefix("ring-").and_then(|p| p.parse::<u8>().ok()) {
+            return Ok(Some(Cow::Owned(ring_source(percent).into_bytes())));
+        }
+        Ok(Icon::ALL
+            .iter()
+            .find(|icon| icon.name() == name)
+            .map(|icon| Cow::Owned(icon.svg_source().into_bytes())))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        if path.trim_end_matches('/') == "icons" || path.is_empty() {
+            Ok(Icon::ALL.iter().map(|icon| icon.path()).collect())
+        } else {
+            Ok(Vec::new())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::AssetSource;
+
+    use super::*;
+
+    #[test]
+    fn every_icon_is_served_and_named_uniquely() {
+        let mut names: Vec<&str> = Icon::ALL.iter().map(|icon| icon.name()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), Icon::ALL.len());
+        for icon in Icon::ALL {
+            let bytes = Assets.load(&icon.path()).expect("load").expect("icon");
+            let text = String::from_utf8(bytes.into_owned()).expect("utf8");
+            assert!(text.starts_with("<svg") && text.ends_with("</svg>"), "{}", icon.name());
+        }
+        assert!(Assets.load("icons/nope.svg").expect("load").is_none());
+        assert!(Assets.load("other/plus.svg").expect("load").is_none());
+    }
+
+    #[test]
+    fn rings_are_generated() {
+        assert!(Assets.load(&ring_path(42)).expect("load").is_some());
+        assert!(Assets.load(&ring_path(100)).expect("load").is_some());
+        assert!(Assets.load(&ring_track_path()).expect("load").is_some());
+        assert_eq!(ring_path(250), SharedString::from("icons/ring-100.svg"));
+        assert!(ring_source(75).contains(" 1 1 "), "large arc past half");
+    }
+}
