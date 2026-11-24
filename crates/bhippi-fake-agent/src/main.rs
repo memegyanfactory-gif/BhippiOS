@@ -20,9 +20,11 @@
 //! before reading anything; `--silent` reads stdin but never answers.
 //!
 //! With `claude-stream` as the first argument it emulates Claude Code's
-//! stream-JSON mode instead (see `claude.rs`).
+//! stream-JSON mode instead (see `claude.rs`); with `codex-app-server` it
+//! emulates `codex app-server` (see `codex.rs`).
 
 mod claude;
+mod codex;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -44,6 +46,10 @@ fn main() {
     }
     if args.first().is_some_and(|a| a == "claude-stream") {
         claude::run(&args[1..]);
+        return;
+    }
+    if args.first().is_some_and(|a| a == "codex-app-server") {
+        codex::run(&args[1..]);
         return;
     }
     let mut agent = Agent {

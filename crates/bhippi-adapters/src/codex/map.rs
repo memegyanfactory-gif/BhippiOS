@@ -1,0 +1,619 @@
+//! Pure translation helpers between the Codex app-server protocol (v2) and
+//! Bhippi types. No I/O here, so everything is unit-testable.
+//!
+//! Shapes were checked against the TypeScript / JSON Schema bundle that
+//! `codex app-server generate-ts` / `generate-json-schema` print for
+//! codex-cli 0.172.0, and against its live answers with no account signed in.
+//! Where a mapping is a judgement rather than a verified fact, the comment
+//! says "inferred".
+
+use bhippi_protocol::{
+    ExhaustedReason, FileChange, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, UserInput,
+};
+use serde_json::{Map, Value, json};
+
+/// `clientInfo.name`; Codex records it as the thread's `originator`.
+pub(crate) const CLIENT_NAME: &str = "bhippi";
+
+pub(crate) fn initialize_params() -> Value {
+    json!({
+        "clientInfo": {
+            "name": CLIENT_NAME,
+            "title": "Bhippi OS",
+            "version": env!("CARGO_PKG_VERSION")
+        },
+        // Stable API only: no experimental methods or `humanCommand` approvals.
+        "capabilities": { "experimentalApi": false, "requestAttestation": false }
+    })
+}
+
+/// `AskForApproval` and `SandboxMode` (both verified enums) for a mode.
+///
+/// Codex auto-applies edits inside the workspace under `on-request` +
+/// `workspace-write` (its own "Auto" preset; verified in `core/src/safety.rs`:
+/// only `untrusted` always asks before a patch). So:
+/// - Ask → `untrusted` + `workspace-write`: every edit and every command
+///   outside Codex's known-safe list is asked.
+/// - AutoEdit → `on-request` + `workspace-write`: edits inside the workspace
+///   and sandboxed commands run; leaving the sandbox is asked.
+/// - Plan → `on-request` + `read-only`: nothing is written without asking.
+/// - FullAuto → `never` + `danger-full-access` (only because the user chose it).
+///
+/// On Windows the server downgrades `workspace-write` to `readOnly` until the
+/// Windows sandbox is set up (observed: `windowsSandbox/readiness` →
+/// `notConfigured`), which makes it ask more, never less.
+pub(crate) fn approval_and_sandbox(mode: PermissionMode) -> (&'static str, &'static str) {
+    match mode {
+        PermissionMode::Ask => ("untrusted", "workspace-write"),
+        PermissionMode::AutoEdit => ("on-request", "workspace-write"),
+        PermissionMode::Plan => ("on-request", "read-only"),
+        PermissionMode::FullAuto => ("never", "danger-full-access"),
+    }
+}
+
+/// The tagged `SandboxPolicy` object `turn/start` takes (it does not accept
+/// the `SandboxMode` string). Every field listed is required by the schema.
+pub(crate) fn sandbox_policy(mode: PermissionMode) -> Value {
+    match approval_and_sandbox(mode).1 {
+        "danger-full-access" => json!({ "type": "dangerFullAccess" }),
+        "read-only" => json!({ "type": "readOnly", "networkAccess": false }),
+        _ => json!({
+            "type": "workspaceWrite",
+            "writableRoots": [],
+            "networkAccess": false,
+            "excludeTmpdirEnvVar": false,
+            "excludeSlashTmp": false
+        }),
+    }
+}
+
+/// `config` overrides for `thread/start` / `thread/resume`: our MCP servers as
+/// streamable-HTTP entries of `mcp_servers` (the `config.toml` keys). Verified
+/// live: the server starts connecting to a server given this way.
+pub(crate) fn thread_config(servers: &[McpServerRef]) -> Option<Value> {
+    if servers.is_empty() {
+        return None;
+    }
+    let servers: Map<String, Value> = servers
+        .iter()
+        .map(|s| {
+            let mut entry = json!({ "url": s.url });
+            if !s.headers.is_empty() {
+                let headers: Map<String, Value> =
+                    s.headers.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+                entry["http_headers"] = Value::Object(headers);
+            }
+            (s.name.clone(), entry)
+        })
+        .collect();
+    Some(json!({ "mcp_servers": servers }))
+}
+
+/// Params of `thread/start`, or of `thread/resume` when `resume_id` is set.
+pub(crate) fn thread_params(
+    cwd: &str,
+    model: Option<&str>,
+    mode: PermissionMode,
+    servers: &[McpServerRef],
+    resume_id: Option<&str>,
+) -> Value {
+    let (approval, sandbox) = approval_and_sandbox(mode);
+    let mut params = json!({ "cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox });
+    if let Some(model) = model {
+        params["model"] = Value::String(model.to_owned());
+    }
+    if let Some(config) = thread_config(servers) {
+        params["config"] = config;
+    }
+    match resume_id {
+        Some(id) => {
+            params["threadId"] = Value::String(id.to_owned());
+            // History is not replayed into the chat; Bhippi keeps its own.
+            params["excludeTurns"] = Value::Bool(true);
+        }
+        None => params["serviceName"] = Value::String(CLIENT_NAME.to_owned()),
+    }
+    params
+}
+
+/// Params of `turn/start`. `model` and `mode` are overrides that Codex keeps
+/// for later turns too (schema: "for this turn and subsequent turns").
+pub(crate) fn turn_params(
+    thread_id: &str,
+    input: &UserInput,
+    model: Option<&str>,
+    mode: Option<PermissionMode>,
+) -> Value {
+    let mut params = json!({
+        "threadId": thread_id,
+        "input": [{ "type": "text", "text": prompt_text(input), "text_elements": [] }]
+    });
+    if let Some(model) = model {
+        params["model"] = Value::String(model.to_owned());
+    }
+    if let Some(mode) = mode {
+        params["approvalPolicy"] = Value::String(approval_and_sandbox(mode).0.to_owned());
+        params["sandboxPolicy"] = sandbox_policy(mode);
+    }
+    params
+}
+
+/// The prompt text; attached files are listed as absolute paths after it.
+pub(crate) fn prompt_text(input: &UserInput) -> String {
+    let mut text = input.text.clone();
+    if !input.files.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str("Attached files:");
+        for file in &input.files {
+            let path = std::path::absolute(file).unwrap_or_else(|_| file.clone());
+            text.push_str("\n- ");
+            text.push_str(&path.to_string_lossy());
+        }
+    }
+    text
+}
+
+/// Whether `account/read` shows a usable sign-in. Verified signed-out answer
+/// (empty `CODEX_HOME`): `{"account":null,"userId":null,"requiresOpenaiAuth":true}`.
+/// A null account is fine when the provider needs no OpenAI auth.
+pub(crate) fn account_signed_in(response: &Value) -> bool {
+    let has_account = response.get("account").is_some_and(|a| !a.is_null());
+    let requires = response.get("requiresOpenaiAuth").and_then(Value::as_bool).unwrap_or(true);
+    has_account || !requires
+}
+
+/// The answer to an approval request. Verified decisions: commands take
+/// `accept | acceptForSession | decline | cancel` (plus amendment objects),
+/// file changes the same four strings. `humanCommand` approvals allow only a
+/// one-time decision, so "always" becomes `accept` there.
+pub(crate) fn approval_decision(
+    decision: bhippi_protocol::ApprovalDecision,
+    session_allowed: bool,
+) -> &'static str {
+    use bhippi_protocol::ApprovalDecision as D;
+    match decision {
+        D::AllowOnce => "accept",
+        D::AllowAlways if session_allowed => "acceptForSession",
+        D::AllowAlways => "accept",
+        D::Deny => "decline",
+    }
+}
+
+pub(crate) fn plan_items(plan: &Value) -> Option<Vec<PlanItem>> {
+    let steps = plan.as_array()?;
+    Some(
+        steps
+            .iter()
+            .filter_map(|s| {
+                let content = s.get("step").and_then(Value::as_str)?.to_owned();
+                let status = match s.get("status").and_then(Value::as_str) {
+                    Some("inProgress") => PlanItemStatus::InProgress,
+                    Some("completed") => PlanItemStatus::Completed,
+                    _ => PlanItemStatus::Pending,
+                };
+                Some(PlanItem { content, status })
+            })
+            .collect(),
+    )
+}
+
+/// `FileUpdateChange` (`{path, kind:{type:add|delete|update, move_path}, diff}`)
+/// → the file events it implies. A move is the old path deleted and the new
+/// one created.
+pub(crate) fn file_changes(change: &Value) -> Vec<(String, FileChange)> {
+    let Some(path) = change.get("path").and_then(Value::as_str) else { return Vec::new() };
+    let kind = change.get("kind").unwrap_or(&Value::Null);
+    match kind.get("type").and_then(Value::as_str) {
+        Some("add") => vec![(path.to_owned(), FileChange::Created)],
+        Some("delete") => vec![(path.to_owned(), FileChange::Deleted)],
+        _ => match kind.get("move_path").and_then(Value::as_str).filter(|p| !p.is_empty()) {
+            Some(to) => {
+                vec![(path.to_owned(), FileChange::Deleted), (to.to_owned(), FileChange::Created)]
+            }
+            None => vec![(path.to_owned(), FileChange::Modified)],
+        },
+    }
+}
+
+/// A title for a `fileChange` item's changes.
+pub(crate) fn file_change_title(changes: &[Value]) -> String {
+    let paths: Vec<(&str, Option<&str>)> = changes
+        .iter()
+        .filter_map(|c| {
+            let path = c.get("path").and_then(Value::as_str)?;
+            Some((path, c.pointer("/kind/type").and_then(Value::as_str)))
+        })
+        .collect();
+    match paths.as_slice() {
+        [] => "Edit files".to_owned(),
+        [(path, Some("add"))] => format!("Create {path}"),
+        [(path, Some("delete"))] => format!("Delete {path}"),
+        [(path, _)] => format!("Edit {path}"),
+        many => format!("Edit {} files", many.len()),
+    }
+}
+
+/// The diffs of a `fileChange` item, one after another.
+pub(crate) fn file_change_diff(changes: &[Value]) -> Option<String> {
+    let text = changes
+        .iter()
+        .filter_map(|c| {
+            let path = c.get("path").and_then(Value::as_str)?;
+            let diff = c.get("diff").and_then(Value::as_str).unwrap_or_default();
+            Some(if diff.is_empty() { path.to_owned() } else { format!("{path}\n{diff}") })
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    (!text.is_empty()).then_some(text)
+}
+
+/// First line, at most 200 characters.
+pub(crate) fn one_line(text: &str) -> String {
+    let trimmed = text.trim();
+    let line = trimmed.lines().next().unwrap_or_default();
+    let mut out: String = line.chars().take(200).collect();
+    if out.len() < line.len() || trimmed.lines().nth(1).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// Title of a `webSearch` item from its `query` and `action`.
+pub(crate) fn web_search_title(item: &Value) -> String {
+    fn text(v: Option<&Value>) -> Option<&str> {
+        v.and_then(Value::as_str).filter(|s| !s.trim().is_empty())
+    }
+    let action = item.get("action").unwrap_or(&Value::Null);
+    if action.get("type").and_then(Value::as_str) == Some("openPage")
+        && let Some(url) = text(action.get("url"))
+    {
+        return format!("Open {url}");
+    }
+    match text(item.get("query")).or_else(|| text(action.get("query"))) {
+        Some(query) => format!("Search the web for {}", one_line(query)),
+        None => "Search the web".to_owned(),
+    }
+}
+
+/// Text of an MCP tool result (`{content:[ContentBlock], structuredContent}`).
+pub(crate) fn mcp_result_text(result: &Value) -> Option<String> {
+    let text = result
+        .get("content")
+        .and_then(Value::as_array)
+        .map(|blocks| {
+            blocks
+                .iter()
+                .filter_map(|b| match b.get("type").and_then(Value::as_str)? {
+                    "text" => b.get("text").and_then(Value::as_str).map(str::to_owned),
+                    "image" => Some("[image]".to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    if !text.is_empty() {
+        return Some(text);
+    }
+    result.get("structuredContent").filter(|v| !v.is_null()).map(Value::to_string)
+}
+
+/// Compact JSON for tool input; `None` when absent.
+pub(crate) fn compact_json(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// The latest reading of one rate-limit bucket (`RateLimitSnapshot`, verified).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct RateLimits {
+    /// `(usedPercent, resetsAt)` of the primary and secondary windows.
+    pub windows: Vec<(f64, Option<i64>)>,
+    pub reached: Option<String>,
+}
+
+impl RateLimits {
+    /// Merges a sparse `RateLimitSnapshot`: absent or null fields keep the
+    /// previous value (the schema says nullable metadata "does not clear a
+    /// previously observed value").
+    pub(crate) fn merge(&mut self, snapshot: &Value) {
+        let windows: Vec<(f64, Option<i64>)> = ["primary", "secondary"]
+            .iter()
+            .filter_map(|k| snapshot.get(*k).filter(|w| w.is_object()))
+            .map(|w| {
+                let used = w.get("usedPercent").and_then(Value::as_f64).unwrap_or(0.0);
+                (used, w.get("resetsAt").and_then(unix_seconds))
+            })
+            .collect();
+        if !windows.is_empty() {
+            self.windows = windows;
+        }
+        if let Some(reached) = snapshot.get("rateLimitReachedType").and_then(Value::as_str) {
+            self.reached = Some(reached.to_owned());
+        }
+    }
+
+    /// When the account can be used again: the latest reset among the full
+    /// windows. `None` when no window is full (a guess would be worse).
+    pub(crate) fn resets_at(&self) -> Option<i64> {
+        self.windows.iter().filter(|(used, _)| *used >= 100.0).filter_map(|(_, at)| *at).max()
+    }
+}
+
+/// `resetsAt` as Unix seconds. The schema only says int64; the docs say Unix
+/// seconds. A value that can only be milliseconds is converted (inferred).
+fn unix_seconds(value: &Value) -> Option<i64> {
+    let raw = value.as_i64().or_else(|| value.as_f64().map(|f| f as i64))?;
+    Some(if raw > 100_000_000_000 { raw / 1000 } else { raw })
+}
+
+/// Why a failed turn means the account cannot serve this chat now, from a
+/// `TurnError.codexErrorInfo` (verified enum: string variants, or objects like
+/// `{"httpConnectionFailed":{"httpStatusCode":401}}`). Mapping the spend-limit
+/// variants to `Quota` and the HTTP status fallbacks is inferred.
+pub(crate) fn exhausted(
+    info: Option<&Value>,
+    limits: &RateLimits,
+) -> Option<(ExhaustedReason, Option<i64>)> {
+    let info = info?;
+    let reason = match info.as_str() {
+        Some("usageLimitExceeded") => ExhaustedReason::UsageLimit,
+        Some("rateLimitExceeded") => ExhaustedReason::RateLimit,
+        Some(
+            "apiKeySpendLimitExceeded"
+            | "projectSpendLimitExceeded"
+            | "organizationSpendLimitExceeded",
+        ) => ExhaustedReason::Quota,
+        Some("unauthorized") => return Some((ExhaustedReason::AuthExpired, None)),
+        Some(_) => return None,
+        None => {
+            let status = info
+                .as_object()?
+                .values()
+                .find_map(|v| v.get("httpStatusCode").and_then(Value::as_u64))?;
+            match status {
+                401 | 403 => return Some((ExhaustedReason::AuthExpired, None)),
+                402 => ExhaustedReason::Quota,
+                429 => ExhaustedReason::RateLimit,
+                _ => return None,
+            }
+        }
+    };
+    Some((reason, limits.resets_at()))
+}
+
+/// Whether an error text is about signing in (startup failures carry no
+/// `codexErrorInfo`). Inferred from the verified `account/rateLimits/read`
+/// refusal "codex account authentication required to read rate limits".
+pub(crate) fn auth_hint(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("authentication required")
+        || lower.contains("not logged in")
+        || lower.contains("codex login")
+        || lower.contains("unauthorized")
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::ApprovalDecision;
+
+    use super::*;
+
+    #[test]
+    fn modes_map_to_verified_enum_values() {
+        assert_eq!(approval_and_sandbox(PermissionMode::Ask), ("untrusted", "workspace-write"));
+        assert_eq!(
+            approval_and_sandbox(PermissionMode::AutoEdit),
+            ("on-request", "workspace-write")
+        );
+        assert_eq!(approval_and_sandbox(PermissionMode::Plan), ("on-request", "read-only"));
+        assert_eq!(approval_and_sandbox(PermissionMode::FullAuto), ("never", "danger-full-access"));
+        assert_eq!(sandbox_policy(PermissionMode::FullAuto), json!({ "type": "dangerFullAccess" }));
+        assert_eq!(sandbox_policy(PermissionMode::Plan)["type"], "readOnly");
+        assert_eq!(sandbox_policy(PermissionMode::Ask)["type"], "workspaceWrite");
+        assert_eq!(sandbox_policy(PermissionMode::Ask)["writableRoots"], json!([]));
+    }
+
+    #[test]
+    fn thread_and_turn_params() {
+        let servers = [McpServerRef {
+            name: "bhippi".into(),
+            url: "http://127.0.0.1:9/mcp".into(),
+            headers: vec![("Authorization".into(), "Bearer x".into())],
+        }];
+        let start = thread_params("C:\\p", Some("gpt-5"), PermissionMode::Ask, &servers, None);
+        assert_eq!(
+            start,
+            json!({
+                "cwd": "C:\\p", "approvalPolicy": "untrusted", "sandbox": "workspace-write",
+                "model": "gpt-5", "serviceName": "bhippi",
+                "config": { "mcp_servers": { "bhippi": {
+                    "url": "http://127.0.0.1:9/mcp", "http_headers": { "Authorization": "Bearer x" }
+                }}}
+            })
+        );
+        let resume = thread_params("C:\\p", None, PermissionMode::Plan, &[], Some("t-1"));
+        assert_eq!(
+            resume,
+            json!({
+                "cwd": "C:\\p", "approvalPolicy": "on-request", "sandbox": "read-only",
+                "threadId": "t-1", "excludeTurns": true
+            })
+        );
+
+        let turn = turn_params("t-1", &UserInput::text("hi"), None, None);
+        assert_eq!(
+            turn,
+            json!({ "threadId": "t-1", "input": [{ "type": "text", "text": "hi", "text_elements": [] }] })
+        );
+        let turn =
+            turn_params("t-1", &UserInput::text("hi"), Some("o3"), Some(PermissionMode::FullAuto));
+        assert_eq!(turn["model"], "o3");
+        assert_eq!(turn["approvalPolicy"], "never");
+        assert_eq!(turn["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));
+
+        let text =
+            prompt_text(&UserInput { text: "look".into(), files: vec!["C:\\x\\a.rs".into()] });
+        assert!(
+            text.starts_with("look\n\nAttached files:\n- ") && text.ends_with("a.rs"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn account_states() {
+        // Captured from codex-cli 0.172.0 with an empty CODEX_HOME.
+        let signed_out =
+            json!({"account":null,"userId":null,"requiresOpenaiAuth":true,"workspaceRouting":null});
+        assert!(!account_signed_in(&signed_out));
+        assert!(account_signed_in(&json!({
+            "account": { "type": "chatgpt", "email": "a@b.c", "planType": "plus", "workspaceName": null },
+            "userId": "u", "requiresOpenaiAuth": true
+        })));
+        assert!(account_signed_in(
+            &json!({ "account": { "type": "apiKey" }, "requiresOpenaiAuth": true })
+        ));
+        // A provider that needs no OpenAI sign-in.
+        assert!(account_signed_in(&json!({ "account": null, "requiresOpenaiAuth": false })));
+    }
+
+    #[test]
+    fn approval_decisions() {
+        assert_eq!(approval_decision(ApprovalDecision::AllowOnce, true), "accept");
+        assert_eq!(approval_decision(ApprovalDecision::AllowAlways, true), "acceptForSession");
+        assert_eq!(approval_decision(ApprovalDecision::AllowAlways, false), "accept");
+        assert_eq!(approval_decision(ApprovalDecision::Deny, true), "decline");
+    }
+
+    #[test]
+    fn plans_and_file_changes() {
+        let items = plan_items(&json!([
+            { "step": "a", "status": "completed" },
+            { "step": "b", "status": "inProgress" },
+            { "step": "c", "status": "pending" },
+            { "status": "pending" }
+        ]))
+        .unwrap_or_default();
+        assert_eq!(
+            items.iter().map(|i| (i.content.as_str(), i.status)).collect::<Vec<_>>(),
+            [
+                ("a", PlanItemStatus::Completed),
+                ("b", PlanItemStatus::InProgress),
+                ("c", PlanItemStatus::Pending)
+            ]
+        );
+
+        let add = json!({ "path": "C:\\p\\new.txt", "kind": { "type": "add" }, "diff": "+hi" });
+        let update = json!({ "path": "a.rs", "kind": { "type": "update", "move_path": null }, "diff": "@@" });
+        let moved = json!({ "path": "a.rs", "kind": { "type": "update", "move_path": "b.rs" }, "diff": "" });
+        let delete = json!({ "path": "old.rs", "kind": { "type": "delete" }, "diff": "" });
+        assert_eq!(file_changes(&add), [("C:\\p\\new.txt".to_owned(), FileChange::Created)]);
+        assert_eq!(file_changes(&update), [("a.rs".to_owned(), FileChange::Modified)]);
+        assert_eq!(
+            file_changes(&moved),
+            [("a.rs".to_owned(), FileChange::Deleted), ("b.rs".to_owned(), FileChange::Created)]
+        );
+        assert_eq!(file_changes(&delete), [("old.rs".to_owned(), FileChange::Deleted)]);
+        assert_eq!(file_change_title(std::slice::from_ref(&add)), "Create C:\\p\\new.txt");
+        assert_eq!(file_change_title(std::slice::from_ref(&update)), "Edit a.rs");
+        assert_eq!(file_change_title(&[add.clone(), update.clone()]), "Edit 2 files");
+        assert_eq!(file_change_title(&[]), "Edit files");
+        assert_eq!(
+            file_change_diff(&[add, delete]).as_deref(),
+            Some("C:\\p\\new.txt\n+hi\nold.rs")
+        );
+    }
+
+    #[test]
+    fn titles_and_results() {
+        assert_eq!(one_line("cargo test\n--all"), "cargo test…");
+        assert_eq!(
+            web_search_title(
+                &json!({ "query": "rust async", "action": { "type": "search", "query": "rust async", "queries": null } })
+            ),
+            "Search the web for rust async"
+        );
+        assert_eq!(
+            web_search_title(
+                &json!({ "query": "", "action": { "type": "openPage", "url": "https://x.y" } })
+            ),
+            "Open https://x.y"
+        );
+        assert_eq!(web_search_title(&json!({ "query": "", "action": null })), "Search the web");
+        assert_eq!(
+            mcp_result_text(
+                &json!({ "content": [{ "type": "text", "text": "ok" }], "structuredContent": null })
+            )
+            .as_deref(),
+            Some("ok")
+        );
+        assert_eq!(
+            mcp_result_text(&json!({ "content": [], "structuredContent": { "a": 1 } })).as_deref(),
+            Some(r#"{"a":1}"#)
+        );
+        assert_eq!(mcp_result_text(&json!({ "content": [] })), None);
+    }
+
+    #[test]
+    fn classifies_account_failures() {
+        let mut limits = RateLimits::default();
+        limits.merge(&json!({
+            "limitId": "codex", "limitName": null,
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1_767_225_600 },
+            "secondary": { "usedPercent": 40, "windowDurationMins": 10080, "resetsAt": 1_767_800_000 },
+            "credits": null, "planType": "plus", "rateLimitReachedType": "rate_limit_reached"
+        }));
+        assert_eq!(limits.resets_at(), Some(1_767_225_600));
+        // A sparse update without windows keeps the last reading.
+        limits.merge(&json!({ "limitId": "codex", "primary": null, "secondary": null }));
+        assert_eq!(limits.resets_at(), Some(1_767_225_600));
+        assert_eq!(limits.reached.as_deref(), Some("rate_limit_reached"));
+
+        assert_eq!(
+            exhausted(Some(&json!("usageLimitExceeded")), &limits),
+            Some((ExhaustedReason::UsageLimit, Some(1_767_225_600)))
+        );
+        assert_eq!(
+            exhausted(Some(&json!("rateLimitExceeded")), &RateLimits::default()),
+            Some((ExhaustedReason::RateLimit, None))
+        );
+        assert_eq!(
+            exhausted(Some(&json!("organizationSpendLimitExceeded")), &RateLimits::default()),
+            Some((ExhaustedReason::Quota, None))
+        );
+        assert_eq!(
+            exhausted(Some(&json!("unauthorized")), &limits),
+            Some((ExhaustedReason::AuthExpired, None))
+        );
+        assert_eq!(
+            exhausted(
+                Some(&json!({ "responseStreamConnectionFailed": { "httpStatusCode": 401 } })),
+                &limits
+            ),
+            Some((ExhaustedReason::AuthExpired, None))
+        );
+        assert_eq!(
+            exhausted(Some(&json!({ "httpConnectionFailed": { "httpStatusCode": 503 } })), &limits),
+            None
+        );
+        assert_eq!(exhausted(Some(&json!("contextWindowExceeded")), &limits), None);
+        assert_eq!(exhausted(None, &limits), None);
+
+        // Milliseconds are taken as such (inferred safety net).
+        let mut ms = RateLimits::default();
+        ms.merge(&json!({ "primary": { "usedPercent": 100, "resetsAt": 1_767_225_600_000_i64 } }));
+        assert_eq!(ms.resets_at(), Some(1_767_225_600));
+    }
+
+    #[test]
+    fn auth_hints() {
+        assert!(auth_hint("codex account authentication required to read rate limits"));
+        assert!(auth_hint("401 Unauthorized"));
+        assert!(!auth_hint("thread not found"));
+    }
+}

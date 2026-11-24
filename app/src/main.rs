@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
-use bhippi_adapters::{AcpAdapter, AcpAgentConfig, ClaudeAdapter, builtin_acp_agents};
+use bhippi_adapters::{
+    AcpAdapter, AcpAgentConfig, ClaudeAdapter, CodexAdapter, builtin_acp_agents,
+};
 use bhippi_core::{Core, SharedStore};
 use bhippi_protocol::AgentAdapter;
 use bhippi_store::Store;
@@ -66,7 +68,8 @@ fn demo_agent_path() -> Option<PathBuf> {
 
 /// Every adapter the app knows, and the agent new chats get by default.
 fn adapters() -> (Vec<Arc<dyn AgentAdapter>>, String) {
-    let mut adapters: Vec<Arc<dyn AgentAdapter>> = vec![Arc::new(ClaudeAdapter::new())];
+    let mut adapters: Vec<Arc<dyn AgentAdapter>> =
+        vec![Arc::new(ClaudeAdapter::new()), Arc::new(CodexAdapter::new())];
     adapters.extend(
         builtin_acp_agents()
             .into_iter()

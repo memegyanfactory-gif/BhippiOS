@@ -17,7 +17,7 @@
 
 mod map;
 mod session;
-mod wire;
+pub(crate) mod wire;
 
 use std::path::PathBuf;
 use std::process::Stdio;

@@ -2,10 +2,13 @@
 //!
 //! - [`AcpAdapter`]: any CLI that speaks the Agent Client Protocol on stdio.
 //! - [`ClaudeAdapter`]: Claude Code through its stream-JSON mode.
+//! - [`CodexAdapter`]: the OpenAI Codex CLI through `codex app-server`.
 
 mod acp;
 mod claude;
+mod codex;
 mod process;
 
 pub use acp::{AcpAdapter, AcpAgentConfig, DEFAULT_STARTUP_TIMEOUT, builtin_acp_agents};
 pub use claude::{CLAUDE_STARTUP_TIMEOUT, ClaudeAdapter};
+pub use codex::{CODEX_STARTUP_TIMEOUT, CodexAdapter};
