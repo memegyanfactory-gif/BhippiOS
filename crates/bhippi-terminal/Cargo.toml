@@ -7,3 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+alacritty_terminal = { version = "0.26", default-features = false }
+anyhow.workspace = true
+async-channel.workspace = true
+bhippi-ui.workspace = true
+gpui.workspace = true
+portable-pty = "0.9"

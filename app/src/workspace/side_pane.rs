@@ -40,8 +40,14 @@ impl Workspace {
                         s.text_color(theme.text_muted).hover(move |s| s.bg(hover_bg))
                     })
                     .child(tab.label())
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.pane_tab = tab;
+                        if tab == PaneTab::Files {
+                            this.refresh_files(cx);
+                        }
+                        if tab == PaneTab::Terminal {
+                            this.ensure_terminals(window, cx);
+                        }
                         cx.notify();
                     })),
             );
@@ -51,21 +57,27 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(320.))
+            .w(px(if self.pane_tab == PaneTab::Terminal { 520. } else { 340. }))
             .h_full()
             .border_l_1()
             .border_color(theme.border)
             .child(tabs)
             .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .p_6()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child(format!("{} pane arrives in Phase 5.", self.pane_tab.label())),
+                div().flex().flex_col().flex_1().min_h_0().child(match self.pane_tab {
+                    PaneTab::Files => self.render_files(theme, cx),
+                    PaneTab::Context => self.render_context(theme, cx),
+                    PaneTab::Terminal => self.render_terminal(theme, cx),
+                    tab => div()
+                        .flex()
+                        .flex_1()
+                        .items_center()
+                        .justify_center()
+                        .p_6()
+                        .text_size(px(13.))
+                        .text_color(theme.text_muted)
+                        .child(format!("{} pane is being built.", tab.label()))
+                        .into_any_element(),
+                }),
             )
     }
 

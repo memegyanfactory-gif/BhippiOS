@@ -3,9 +3,12 @@
 
 pub mod accounts_ui;
 pub mod agents;
+mod context_pane;
+mod files;
 mod overview;
 mod side_pane;
 mod sidebar;
+mod terminal_pane;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -113,6 +116,9 @@ pub struct Workspace {
     overview: bool,
     activity: HashMap<String, Activity>,
     pane_tab: PaneTab,
+    files: files::FilesState,
+    /// Terminal tabs, created the first time the Terminal tab is opened.
+    terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
@@ -165,6 +171,8 @@ impl Workspace {
             overview: false,
             activity: HashMap::new(),
             pane_tab: PaneTab::Files,
+            files: files::FilesState::default(),
+            terminals: None,
             confirm_remove: None,
             error: None,
         };
@@ -203,6 +211,34 @@ impl Workspace {
             self.default_agent = real.id.clone();
         }
         self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// Shows one chat alone with a side-pane tab ("files", "terminal",
+    /// "context"), for screenshots and tests.
+    pub fn show_alone_with_tab(
+        &mut self,
+        chat_id: &str,
+        tab: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_chat(chat_id, OpenMode::Replace, window, cx);
+        while self.panes.len() > 1 {
+            let other = usize::from(self.focused == 0);
+            self.close_pane(other, window, cx);
+        }
+        self.pane_tab = match tab {
+            "terminal" => PaneTab::Terminal,
+            "context" => PaneTab::Context,
+            "browser" => PaneTab::Browser,
+            _ => PaneTab::Files,
+        };
+        match self.pane_tab {
+            PaneTab::Files => self.refresh_files(cx),
+            PaneTab::Terminal => self.ensure_terminals(window, cx),
+            _ => {}
+        }
         cx.notify();
     }
 
@@ -389,6 +425,7 @@ impl Workspace {
         if changed {
             self.refresh_pane_headers(cx);
         }
+        self.refresh_files(cx);
         let view = self.panes[ix].view.clone();
         view.update(cx, |view, cx| view.focus_input(window, cx));
         cx.notify();
@@ -734,6 +771,16 @@ impl Workspace {
             && update.seq.is_none_or(|seq| seq > pane.loaded_seq)
         {
             pane.view.update(cx, |view, cx| view.push(&update.event, cx));
+        }
+        // The focused chat's edits show up in the Files tab as they happen.
+        if self.focused_chat_id().as_deref() == Some(update.chat_id.as_str())
+            && matches!(
+                update.event,
+                AgentEvent::FileChanged { .. }
+                    | AgentEvent::Status { status: bhippi_protocol::ChatStatus::Idle }
+            )
+        {
+            self.refresh_files(cx);
         }
         // The first message locks the chat to its agent in the picker.
         if matches!(update.event, AgentEvent::UserMessage { .. }) {

@@ -1,0 +1,391 @@
+//! `TerminalTabs`: the side pane's terminal tabs (shells and raw-CLI programs).
+
+use std::path::{Path, PathBuf};
+
+use bhippi_ui::theme::{FONT_UI, active_theme};
+use gpui::{
+    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
+    SharedString, Subscription, Window, div, prelude::*, px,
+};
+
+use crate::terminal::{ExitStatus, Terminal, TerminalOptions};
+use crate::view::{TerminalView, TerminalViewEvent};
+
+/// Identifies a tab for the lifetime of its `TerminalTabs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(pub u64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TerminalTabsEvent {
+    /// A tab's process exited. The tab stays open, showing its output.
+    Exited { tab: TabId, status: ExitStatus },
+    /// A tab was closed (its process killed if still running).
+    Closed(TabId),
+    /// The active tab changed.
+    Activated(TabId),
+    /// Starting a program failed (the message is ready to show).
+    SpawnFailed(String),
+}
+
+struct Tab {
+    id: TabId,
+    view: Entity<TerminalView>,
+    /// Set for raw-CLI tabs; shells use the title the program sets.
+    fixed_title: Option<SharedString>,
+    /// What to call the tab before the program sets a title.
+    fallback_title: SharedString,
+    title: SharedString,
+    exit: Option<ExitStatus>,
+    _subscription: Subscription,
+}
+
+pub struct TerminalTabs {
+    tabs: Vec<Tab>,
+    active: Option<TabId>,
+    next_id: u64,
+    /// Where "+" opens a shell: the cwd/env of the last `new_shell`.
+    default_cwd: Option<PathBuf>,
+    default_env: Vec<(String, String)>,
+    focus_handle: FocusHandle,
+}
+
+impl EventEmitter<TerminalTabsEvent> for TerminalTabs {}
+
+impl Focusable for TerminalTabs {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self.active_view() {
+            Some(view) => view.read(cx).focus_handle(cx),
+            None => self.focus_handle.clone(),
+        }
+    }
+}
+
+impl TerminalTabs {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            tabs: Vec::new(),
+            active: None,
+            next_id: 1,
+            default_cwd: None,
+            default_env: Vec::new(),
+            focus_handle: cx.focus_handle(),
+        }
+    }
+
+    /// Sets where the "+" button opens shells.
+    pub fn set_default_cwd(&mut self, cwd: Option<PathBuf>, env: Vec<(String, String)>) {
+        self.default_cwd = cwd;
+        self.default_env = env;
+    }
+
+    /// Opens a PowerShell tab in `cwd` with extra `env`, activates and focuses it.
+    pub fn new_shell(
+        &mut self,
+        cwd: Option<PathBuf>,
+        env: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<TabId> {
+        self.default_cwd = cwd.clone();
+        self.default_env = env.clone();
+        let options = TerminalOptions::shell(cwd, env);
+        self.open(options, None, "PowerShell".into(), window, cx)
+    }
+
+    /// Opens `program args…` (e.g. an agent's own CLI) in a tab titled `title`.
+    #[allow(clippy::too_many_arguments)] // Mirrors `new_shell` plus the program fields.
+    pub fn new_program(
+        &mut self,
+        title: impl Into<SharedString>,
+        program: impl Into<String>,
+        args: Vec<String>,
+        cwd: Option<PathBuf>,
+        env: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<TabId> {
+        let title = title.into();
+        let options = TerminalOptions::program(program, args, cwd, env);
+        self.open(options, Some(title.clone()), title, window, cx)
+    }
+
+    fn open(
+        &mut self,
+        options: TerminalOptions,
+        fixed_title: Option<SharedString>,
+        fallback_title: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<TabId> {
+        let terminal = Terminal::spawn(options)?;
+        let view = cx.new(|cx| TerminalView::new(terminal, window, cx));
+        let id = TabId(self.next_id);
+        self.next_id += 1;
+        let subscription = cx.subscribe(&view, move |this, _, event, cx| {
+            this.on_view_event(id, event, cx);
+        });
+        self.tabs.push(Tab {
+            id,
+            view,
+            title: fixed_title.clone().unwrap_or_else(|| fallback_title.clone()),
+            fixed_title,
+            fallback_title,
+            exit: None,
+            _subscription: subscription,
+        });
+        self.activate(id, window, cx);
+        Ok(id)
+    }
+
+    fn on_view_event(&mut self, id: TabId, event: &TerminalViewEvent, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else { return };
+        match event {
+            TerminalViewEvent::TitleChanged(title) => {
+                if tab.fixed_title.is_none() {
+                    tab.title = title
+                        .as_deref()
+                        .and_then(display_title)
+                        .map(SharedString::from)
+                        .unwrap_or_else(|| tab.fallback_title.clone());
+                }
+            }
+            TerminalViewEvent::Exited(status) => {
+                tab.exit = Some(*status);
+                cx.emit(TerminalTabsEvent::Exited { tab: id, status: *status });
+            }
+            TerminalViewEvent::Bell => {}
+        }
+        cx.notify();
+    }
+
+    /// Makes `id` the visible tab and focuses it.
+    pub fn activate(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else { return };
+        tab.view.read(cx).focus(window);
+        if self.active != Some(id) {
+            self.active = Some(id);
+            cx.emit(TerminalTabsEvent::Activated(id));
+        }
+        cx.notify();
+    }
+
+    /// Focuses the active tab's terminal.
+    pub fn focus_active(&self, window: &mut Window, cx: &App) {
+        if let Some(view) = self.active_view() {
+            view.read(cx).focus(window);
+        }
+    }
+
+    /// Closes `id`, killing its process if it still runs.
+    pub fn close(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else { return };
+        // Dropping the view drops the `Terminal`, which kills the process.
+        self.tabs.remove(index);
+        cx.emit(TerminalTabsEvent::Closed(id));
+        if self.active == Some(id) {
+            self.active = None;
+            let next = self.tabs.get(index.min(self.tabs.len().saturating_sub(1)));
+            if let Some(next) = next.map(|tab| tab.id) {
+                self.activate(next, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn active_tab(&self) -> Option<TabId> {
+        self.active
+    }
+
+    pub fn tab_ids(&self) -> Vec<TabId> {
+        self.tabs.iter().map(|tab| tab.id).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    pub fn view(&self, id: TabId) -> Option<&Entity<TerminalView>> {
+        self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.view)
+    }
+
+    pub fn active_view(&self) -> Option<&Entity<TerminalView>> {
+        self.active.and_then(|id| self.view(id))
+    }
+
+    pub fn title(&self, id: TabId) -> Option<SharedString> {
+        self.tabs.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())
+    }
+
+    /// `None` while running, else how it ended.
+    pub fn exit_status(&self, id: TabId) -> Option<ExitStatus> {
+        self.tabs.iter().find(|tab| tab.id == id).and_then(|tab| tab.exit)
+    }
+
+    fn new_default_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (cwd, env) = (self.default_cwd.clone(), self.default_env.clone());
+        if let Err(err) = self.new_shell(cwd, env, window, cx) {
+            cx.emit(TerminalTabsEvent::SpawnFailed(format!("{err:#}")));
+        }
+    }
+}
+
+/// A short tab title from what a program set: shells often set their full
+/// executable path, which becomes its file stem ("powershell").
+pub fn display_title(title: &str) -> Option<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        return None;
+    }
+    let has_drive = title.as_bytes().get(1) == Some(&b':');
+    let looks_like_path = title.contains('\\') && (has_drive || !title.contains(' '));
+    if looks_like_path {
+        let stem = Path::new(title).file_stem()?.to_string_lossy().to_string();
+        return match stem.to_ascii_lowercase().as_str() {
+            "powershell" => Some("PowerShell".into()),
+            "pwsh" => Some("PowerShell 7".into()),
+            "cmd" => Some("Command Prompt".into()),
+            _ => Some(stem),
+        };
+    }
+    Some(title.chars().take(60).collect())
+}
+
+impl Render for TerminalTabs {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(window, cx);
+        let active = self.active;
+        let tabs = self.tabs.iter().map(|tab| {
+            let id = tab.id;
+            let is_active = active == Some(id);
+            // Running, exited cleanly, or failed.
+            let dot = match tab.exit {
+                None => theme.success,
+                Some(status) if status.success() => theme.text_faint,
+                Some(_) => theme.danger,
+            };
+            div()
+                .id(("terminal-tab", id.0))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_1p5()
+                .h_full()
+                .max_w(px(200.))
+                .pl_2p5()
+                .pr_1()
+                .border_r_1()
+                .border_color(theme.border)
+                .when(is_active, |this| this.bg(theme.code_bg).text_color(theme.text))
+                .when(!is_active, |this| {
+                    this.text_color(theme.text_muted).hover(|style| style.bg(theme.bg_hover))
+                })
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.activate(id, window, cx);
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |this, _, window, cx| this.close(id, window, cx)),
+                )
+                .child(div().flex_none().size(px(7.)).rounded_full().bg(dot))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .when(tab.exit.is_some(), |this| this.text_color(theme.text_faint))
+                        .child(tab.title.clone()),
+                )
+                .child(
+                    div()
+                        .id(("terminal-tab-close", id.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(18.))
+                        .rounded_sm()
+                        .text_color(theme.text_faint)
+                        .hover(|style| style.bg(theme.bg_active).text_color(theme.text))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.close(id, window, cx);
+                        }))
+                        .child("×"),
+                )
+        });
+
+        let strip = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(30.))
+            .bg(theme.bg_sidebar)
+            .border_b_1()
+            .border_color(theme.border)
+            .font_family(FONT_UI)
+            .text_size(px(12.5))
+            .children(tabs)
+            .child(
+                div()
+                    .id("terminal-new-tab")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.))
+                    .mx_1()
+                    .rounded_md()
+                    .text_size(px(15.))
+                    .text_color(theme.text_muted)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg_hover).text_color(theme.text))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.new_default_shell(window, cx);
+                    }))
+                    .child("+"),
+            );
+
+        let body = match self.active_view() {
+            Some(view) => div().flex_1().min_h_0().child(view.clone()),
+            None => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(theme.code_bg)
+                .font_family(FONT_UI)
+                .text_size(px(13.))
+                .text_color(theme.text_faint)
+                .child("No terminals open. Press + to start PowerShell."),
+        };
+
+        div().track_focus(&self.focus_handle).size_full().flex().flex_col().child(strip).child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_title;
+
+    #[test]
+    fn titles_from_paths_are_shortened() {
+        assert_eq!(
+            display_title(r"C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe").as_deref(),
+            Some("PowerShell")
+        );
+        assert_eq!(
+            display_title(r"C:\Program Files\PowerShell\7\pwsh.exe").as_deref(),
+            Some("PowerShell 7")
+        );
+        assert_eq!(display_title(r"C:\tools\vim.exe").as_deref(), Some("vim"));
+        assert_eq!(display_title("Administrator: build").as_deref(), Some("Administrator: build"));
+        assert_eq!(display_title("   "), None);
+        assert_eq!(display_title("✳ Claude Code").as_deref(), Some("✳ Claude Code"));
+    }
+}

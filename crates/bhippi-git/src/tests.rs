@@ -173,3 +173,45 @@ fn a_detached_head_has_no_branch() {
     must(&repo, &["checkout", "--quiet", "--detach"]);
     assert_eq!(current_branch(&repo).unwrap(), None);
 }
+
+#[test]
+fn lists_diffs_and_reverts_changes() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    std::fs::write(repo.join("README.md"), "hello\nworld\n").unwrap();
+    std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
+    std::fs::create_dir_all(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src").join("lib.rs"), "fn a() {}\n").unwrap();
+    must(&repo, &["add", "src/lib.rs"]);
+
+    let files = changed_files(&repo).unwrap();
+    let summary: Vec<(String, Change)> = files.iter().map(|f| (f.path.clone(), f.change)).collect();
+    assert_eq!(
+        summary,
+        [
+            ("README.md".to_string(), Change::Modified),
+            ("new.txt".to_string(), Change::Untracked),
+            ("src/lib.rs".to_string(), Change::Added),
+        ]
+    );
+
+    let readme = &files[0];
+    let diff = file_diff(&repo, readme).unwrap();
+    assert!(diff.contains("+world"), "{diff}");
+    assert!(file_diff(&repo, &files[1]).unwrap().contains("+fresh"));
+
+    // Paths are relative to the folder asked about.
+    let in_src = changed_files(&repo.join("src")).unwrap();
+    assert_eq!(in_src.len(), 1);
+    assert_eq!(in_src[0].path, "lib.rs");
+
+    for file in &files {
+        revert_file(&repo, file).unwrap();
+    }
+    assert!(changed_files(&repo).unwrap().is_empty());
+    // Git may restore with CRLF on Windows (core.autocrlf); compare the text only.
+    let restored = std::fs::read_to_string(repo.join("README.md")).unwrap().replace("\r\n", "\n");
+    assert_eq!(restored, "hello\n");
+    assert!(!repo.join("new.txt").exists());
+    assert!(!repo.join("src").join("lib.rs").exists());
+}

@@ -44,6 +44,25 @@ pub fn run(
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
                     "agents" => workspace.open_agent_menu(),
+                    "pane-files" | "pane-terminal" | "pane-context" => {
+                        // Mercury works in its own worktree; give it something to show.
+                        let mercury = workspace
+                            .chats()
+                            .iter()
+                            .find(|c| c.planet_name == "Mercury")
+                            .map(|c| c.id.clone());
+                        if let Some(id) = mercury {
+                            if let Some(dir) = workspace.chat_folder(&id) {
+                                let _ = std::fs::write(
+                                    dir.join("README.md"),
+                                    "demo\nedited by the agent\n",
+                                );
+                                let _ = std::fs::write(dir.join("notes.txt"), "a new file\n");
+                            }
+                            let tab = show.trim_start_matches("pane-").to_string();
+                            workspace.show_alone_with_tab(&id, &tab, window, cx);
+                        }
+                    }
                     "models" | "modes" | "claude" => {
                         // The newest chat (Fresh App's, unstarted) shows the picker unlocked.
                         let focused = workspace.open_chats().1;
@@ -355,12 +374,15 @@ async fn check(
                 playing
             })
             .unwrap_or(true);
-        if !on_desktop || behind_window {
+        // An automated run often has another window in front; then the wallpaper rightly
+        // stays paused, so only check that it pauses behind the projects window.
+        let active = window.update(cx, |shell, _, _| shell.is_app_active()).unwrap_or(false);
+        if (active && !on_desktop) || behind_window {
             failures.push(format!(
                 "live wallpaper: playing on the desktop {on_desktop}, behind the window {behind_window}"
             ));
         }
-        live = Some(on_desktop && !behind_window);
+        live = Some(!behind_window);
     }
 
     let ok = failures.is_empty();

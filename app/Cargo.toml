@@ -11,6 +11,7 @@ bhippi-protocol.workspace = true
 bhippi-store.workspace = true
 bhippi-core.workspace = true
 bhippi-git.workspace = true
+bhippi-terminal.workspace = true
 bhippi-services.workspace = true
 bhippi-media.workspace = true
 bhippi-adapters.workspace = true

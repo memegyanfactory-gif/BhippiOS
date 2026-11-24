@@ -105,6 +105,7 @@ fn main() -> Result<()> {
     Application::new().run(move |cx: &mut App| {
         bhippi_ui::init(cx);
         workspace::init(cx);
+        bhippi_terminal::init(cx);
 
         let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
         let options = WindowOptions {

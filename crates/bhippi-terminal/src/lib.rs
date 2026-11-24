@@ -1,1 +1,23 @@
 //! Terminal panes for Bhippi OS: ConPTY shells and a GPUI terminal view.
+//!
+//! - [`terminal`]: [`Terminal`], a program in a pseudo console feeding an
+//!   `alacritty_terminal` grid (no GPUI).
+//! - [`keys`]: key presses to terminal bytes (pure).
+//! - [`frame`]: the visible grid to paint instructions (pure).
+
+pub mod frame;
+pub mod keys;
+pub mod terminal;
+
+pub use frame::Palette;
+pub use terminal::{ExitStatus, Terminal, TerminalOptions, TerminalSize};
+pub mod tabs;
+pub mod view;
+
+pub use tabs::{TabId, TerminalTabs, TerminalTabsEvent};
+pub use view::{TerminalView, TerminalViewEvent, palette_for};
+
+/// Registers the terminal key bindings. Call once at startup.
+pub fn init(cx: &mut gpui::App) {
+    view::init(cx);
+}

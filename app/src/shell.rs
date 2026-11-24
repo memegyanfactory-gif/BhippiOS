@@ -315,6 +315,11 @@ impl Shell {
         }
     }
 
+    /// Whether the Bhippi window is the active window.
+    pub fn is_app_active(&self) -> bool {
+        self.app_active
+    }
+
     /// Whether a video wallpaper is playing right now.
     pub fn video_playing(&self, cx: &gpui::App) -> bool {
         self.video.as_ref().is_some_and(|v| v.read(cx).is_visible() && v.read(cx).error().is_none())
