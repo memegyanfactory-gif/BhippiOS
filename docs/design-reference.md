@@ -167,6 +167,12 @@ bundled.
   folder), Terminal, Browser, Settings, then a divider and one icon per open
   project. Tight spacing (≈ 5 px), a thin shelf (≈ 5 px padding) in light
   frosted glass, small dark dots under open items.
+- Icon rules (so every icon reads on any wallpaper): one tile for all, same
+  size, corner (≈ 23% of the side) and margin; a 1 px dark edge at 16%, a light
+  top rim, a top-half sheen and a soft drop shadow under the tile; tiles are
+  mid-to-light or saturated, never dark on dark; the glyph fills about 60% and
+  is lit from the top like the tile. Shelf: white at 24% with a 1 px white
+  38% border, a 1 px inner dark line at 10%, and a soft shadow.
 - Magnification: icons scale with the pointer's horizontal distance (a smooth
   cosine falloff over about 3 icon widths, up to ≈ 1.6×), growing upwards
   from the shelf, with neighbours making room so nothing overlaps; the shelf
