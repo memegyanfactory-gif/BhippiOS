@@ -2,12 +2,20 @@
 //! `PATHEXT` lookup (npm installs `.cmd` shims), no console window, and
 //! killing the whole process tree a shim starts.
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+/// How many stderr lines are kept for error messages.
+pub(crate) const STDERR_LINES: usize = 20;
 
 /// Resolves `program` (a bare name or a path) to an executable file.
 ///
@@ -144,6 +152,81 @@ pub(crate) async fn first_output_line(
             .map(str::to_owned)
     };
     first_line(&output.stdout).or_else(|| first_line(&output.stderr))
+}
+
+/// Writes each line (plus `\n`) to the child's stdin until the sender is
+/// dropped or the pipe breaks; dropping every sender closes stdin.
+pub(crate) fn spawn_line_writer(stdin: ChildStdin) -> mpsc::UnboundedSender<String> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    tokio::spawn(write_lines(stdin, rx));
+    tx
+}
+
+async fn write_lines(mut stdin: ChildStdin, mut lines: mpsc::UnboundedReceiver<String>) {
+    while let Some(mut line) = lines.recv().await {
+        line.push('\n');
+        if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+            break;
+        }
+    }
+}
+
+/// Calls `on_line` for every line the reader yields (lossy UTF-8, line end
+/// included) until EOF, a read error, or `on_line` returns `false`.
+pub(crate) async fn read_lines(
+    reader: impl AsyncRead + Unpin,
+    mut on_line: impl FnMut(&str) -> bool,
+) {
+    let mut reader = BufReader::new(reader);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {
+                if !on_line(&String::from_utf8_lossy(&buf)) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The last [`STDERR_LINES`] non-empty lines a child wrote to stderr.
+pub(crate) struct StderrTail {
+    lines: Arc<Mutex<VecDeque<String>>>,
+    task: Option<JoinHandle<()>>,
+}
+
+impl StderrTail {
+    /// Starts collecting from `pipe` (nothing is collected when it is `None`).
+    pub(crate) fn spawn(pipe: Option<impl AsyncRead + Unpin + Send + 'static>) -> Self {
+        let lines = Arc::new(Mutex::new(VecDeque::new()));
+        let task = pipe.map(|pipe| {
+            let lines = lines.clone();
+            tokio::spawn(read_lines(pipe, move |line| {
+                let line = line.trim_end();
+                if !line.is_empty() {
+                    let mut tail = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                    if tail.len() == STDERR_LINES {
+                        tail.pop_front();
+                    }
+                    tail.push_back(line.to_owned());
+                }
+                true
+            }))
+        });
+        Self { lines, task }
+    }
+
+    /// The collected lines, waiting briefly for the pipe to drain first.
+    pub(crate) async fn text(&mut self) -> String {
+        if let Some(task) = self.task.take() {
+            let _ = tokio::time::timeout(Duration::from_millis(500), task).await;
+        }
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.iter().cloned().collect::<Vec<_>>().join("\n")
+    }
 }
 
 #[cfg(test)]

@@ -4,7 +4,6 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use bhippi_protocol::{
@@ -12,18 +11,14 @@ use bhippi_protocol::{
     StartOptions, ToolKind, UserInput,
 };
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::Child;
 use tokio::sync::mpsc;
-use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::map::{self, PermissionChoice};
 use super::wire::{self, AUTH_REQUIRED, Incoming, METHOD_NOT_FOUND, RpcError};
-use crate::process;
+use crate::process::{self, StderrTail};
 
-/// How many stderr lines are kept for error messages.
-const STDERR_LINES: usize = 20;
 /// How long a cancelled turn may take to confirm before we stop waiting.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
 /// How long the agent gets to exit after its stdin closes before it is killed.
@@ -43,8 +38,7 @@ pub(crate) struct Transport {
     out: Option<mpsc::UnboundedSender<String>>,
     /// Ends (yields `None`) when the child's stdout closes.
     incoming: mpsc::UnboundedReceiver<Incoming>,
-    stderr: Arc<Mutex<VecDeque<String>>>,
-    stderr_task: Option<JoinHandle<()>>,
+    stderr: StderrTail,
     child: Child,
     next_id: u64,
 }
@@ -60,14 +54,17 @@ impl Transport {
     pub(crate) fn new(mut child: Child) -> Result<Self, String> {
         let stdin = child.stdin.take().ok_or("the agent's stdin is not piped")?;
         let stdout = child.stdout.take().ok_or("the agent's stdout is not piped")?;
-        let (out_tx, out_rx) = mpsc::unbounded_channel();
-        tokio::spawn(write_lines(stdin, out_rx));
+        let out_tx = process::spawn_line_writer(stdin);
         let (in_tx, in_rx) = mpsc::unbounded_channel();
-        tokio::spawn(read_messages(stdout, in_tx));
-        let stderr = Arc::new(Mutex::new(VecDeque::new()));
-        let stderr_task =
-            child.stderr.take().map(|pipe| tokio::spawn(collect_stderr(pipe, stderr.clone())));
-        Ok(Self { out: Some(out_tx), incoming: in_rx, stderr, stderr_task, child, next_id: 0 })
+        tokio::spawn(process::read_lines(stdout, move |line| {
+            // Malformed lines are skipped: one bad line must not end a session.
+            match wire::parse_line(line) {
+                Some(message) => in_tx.send(message).is_ok(),
+                None => true,
+            }
+        }));
+        let stderr = StderrTail::spawn(child.stderr.take());
+        Ok(Self { out: Some(out_tx), incoming: in_rx, stderr, child, next_id: 0 })
     }
 
     fn send(&self, line: String) {
@@ -132,67 +129,13 @@ impl Transport {
 
     /// The last stderr lines, waiting briefly for the pipe to drain first.
     pub(crate) async fn stderr_tail(&mut self) -> String {
-        if let Some(task) = self.stderr_task.take() {
-            let _ = tokio::time::timeout(Duration::from_millis(500), task).await;
-        }
-        let lines = self.stderr.lock().unwrap_or_else(PoisonError::into_inner);
-        lines.iter().cloned().collect::<Vec<_>>().join("\n")
+        self.stderr.text().await
     }
 
     /// Closes stdin, gives the agent a moment to exit, then kills it.
     pub(crate) async fn shutdown(&mut self) {
         self.out = None;
         process::terminate(&mut self.child, EXIT_GRACE).await;
-    }
-}
-
-async fn write_lines(mut stdin: ChildStdin, mut lines: mpsc::UnboundedReceiver<String>) {
-    while let Some(mut line) = lines.recv().await {
-        line.push('\n');
-        if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
-            break;
-        }
-    }
-}
-
-async fn read_messages(stdout: impl AsyncRead + Unpin, tx: mpsc::UnboundedSender<Incoming>) {
-    let mut reader = BufReader::new(stdout);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                // Malformed lines are skipped: one bad line must not end a session.
-                if let Some(message) = wire::parse_line(&String::from_utf8_lossy(&buf))
-                    && tx.send(message).is_err()
-                {
-                    break;
-                }
-            }
-        }
-    }
-}
-
-async fn collect_stderr(stderr: impl AsyncRead + Unpin, tail: Arc<Mutex<VecDeque<String>>>) {
-    let mut reader = BufReader::new(stderr);
-    let mut buf = Vec::new();
-    loop {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf).await {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {
-                let line = String::from_utf8_lossy(&buf).trim_end().to_owned();
-                if line.is_empty() {
-                    continue;
-                }
-                let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
-                if tail.len() == STDERR_LINES {
-                    tail.pop_front();
-                }
-                tail.push_back(line);
-            }
-        }
     }
 }
 

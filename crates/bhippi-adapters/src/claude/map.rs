@@ -1,0 +1,730 @@
+//! Pure translation helpers between Claude Code's stream-JSON / control
+//! protocol and Bhippi types. No I/O here, so everything is unit-testable.
+//!
+//! Where a shape is not verified (from `claude --help`, the Agent SDK code
+//! embedded in the 2.1.331 binary, or output captured from it), the comment
+//! says "inferred".
+
+use bhippi_protocol::{
+    AgentEvent, ExhaustedReason, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, ToolKind,
+    UserInput,
+};
+use serde_json::{Map, Value, json};
+
+/// Value for `--permission-mode` at launch and for the `set_permission_mode`
+/// control request. The CLI flag does not list `default` among its choices,
+/// so for [`PermissionMode::Ask`] the flag is left out at launch.
+pub(crate) fn permission_mode_name(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "default",
+        PermissionMode::AutoEdit => "acceptEdits",
+        PermissionMode::Plan => "plan",
+        PermissionMode::FullAuto => "bypassPermissions",
+    }
+}
+
+pub(crate) fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "Bash" | "PowerShell" => ToolKind::Bash,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
+        "Read" => ToolKind::Read,
+        "Grep" | "Glob" => ToolKind::Search,
+        "WebFetch" | "WebSearch" => ToolKind::Web,
+        _ if name.starts_with("mcp__") => ToolKind::Mcp,
+        _ => ToolKind::Other,
+    }
+}
+
+/// A short human title for a tool call: the command, path, pattern, ...
+pub(crate) fn tool_title(name: &str, input: &Value) -> String {
+    let field =
+        |key: &str| input.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let title = match name {
+        "Bash" | "PowerShell" => {
+            field("command").map(one_line).or_else(|| field("description").map(str::to_owned))
+        }
+        "Read" => field("file_path").map(|p| format!("Read {p}")),
+        "Edit" | "MultiEdit" => field("file_path").map(|p| format!("Edit {p}")),
+        "Write" => field("file_path").map(|p| format!("Write {p}")),
+        "NotebookEdit" => field("notebook_path").map(|p| format!("Edit {p}")),
+        "Grep" => field("pattern").map(|p| format!("Search for {p}")),
+        "Glob" => field("pattern").map(|p| format!("Find {p}")),
+        "WebFetch" => field("url").map(|u| format!("Fetch {u}")),
+        "WebSearch" => field("query").map(|q| format!("Search the web for {q}")),
+        "Task" | "Agent" => field("description").map(str::to_owned),
+        "TodoWrite" => Some("Update the plan".to_owned()),
+        "TaskCreate" => field("subject").map(|s| format!("Add task: {s}")),
+        "TaskUpdate" => field("taskId").map(|id| format!("Update task {id}")),
+        _ => name.strip_prefix("mcp__").and_then(|rest| {
+            let (server, tool) = rest.split_once("__")?;
+            Some(format!("{server}: {tool}"))
+        }),
+    };
+    title.unwrap_or_else(|| name.to_owned())
+}
+
+/// First line, at most 200 characters.
+fn one_line(text: &str) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    let mut out: String = line.chars().take(200).collect();
+    if out.len() < line.len() || text.lines().nth(1).is_some() {
+        out.push('…');
+    }
+    out
+}
+
+/// Compact JSON for tool input/output; `None` when absent.
+pub(crate) fn compact_json(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
+/// Text of a `tool_result` block's `content` (a string or content blocks).
+pub(crate) fn tool_result_text(content: Option<&Value>) -> Option<String> {
+    let text = match content? {
+        Value::String(s) => s.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|b| match b.get("type").and_then(Value::as_str)? {
+                "text" => b.get("text").and_then(Value::as_str).map(str::to_owned),
+                "image" => Some("[image]".to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+fn plan_status(status: Option<&str>) -> PlanItemStatus {
+    match status {
+        Some("in_progress") => PlanItemStatus::InProgress,
+        Some("completed") => PlanItemStatus::Completed,
+        _ => PlanItemStatus::Pending,
+    }
+}
+
+/// `TodoWrite` input (`{todos:[{content,status,activeForm}]}`) → plan items.
+pub(crate) fn todo_items(input: &Value) -> Option<Vec<PlanItem>> {
+    let todos = input.get("todos")?.as_array()?;
+    Some(
+        todos
+            .iter()
+            .filter_map(|t| {
+                Some(PlanItem {
+                    content: t.get("content").and_then(Value::as_str)?.to_owned(),
+                    status: plan_status(t.get("status").and_then(Value::as_str)),
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The task list kept by the `TaskCreate` / `TaskUpdate` / `TaskList` tools,
+/// which newer Claude Code versions use instead of `TodoWrite`. Tool inputs
+/// and outputs follow `sdk-tools.d.ts` of 2.1.331.
+#[derive(Debug, Default)]
+pub(crate) struct TaskBoard {
+    tasks: Vec<(String, PlanItem)>,
+}
+
+impl TaskBoard {
+    pub(crate) fn items(&self) -> Vec<PlanItem> {
+        self.tasks.iter().map(|(_, item)| item.clone()).collect()
+    }
+
+    /// Applies a successful task tool call; `true` when the list changed.
+    /// `structured` is the user message's `tool_use_result`, `text` the
+    /// `tool_result` content.
+    pub(crate) fn apply(
+        &mut self,
+        tool: &str,
+        input: &Value,
+        structured: Option<&Value>,
+        text: Option<&str>,
+    ) -> bool {
+        match tool {
+            "TaskCreate" => {
+                let Some(subject) = input.get("subject").and_then(Value::as_str) else {
+                    return false;
+                };
+                let id = structured
+                    .and_then(|s| s.pointer("/task/id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| text.and_then(created_task_id))
+                    .unwrap_or_else(|| (self.tasks.len() + 1).to_string());
+                self.tasks.retain(|(t, _)| *t != id);
+                let item =
+                    PlanItem { content: subject.to_owned(), status: PlanItemStatus::Pending };
+                self.tasks.push((id, item));
+                true
+            }
+            "TaskUpdate" => {
+                let Some(id) = input.get("taskId").and_then(Value::as_str) else { return false };
+                let status = input.get("status").and_then(Value::as_str);
+                if status == Some("deleted") {
+                    let before = self.tasks.len();
+                    self.tasks.retain(|(t, _)| t != id);
+                    return before != self.tasks.len();
+                }
+                let Some((_, item)) = self.tasks.iter_mut().find(|(t, _)| t == id) else {
+                    return false;
+                };
+                if let Some(subject) = input.get("subject").and_then(Value::as_str) {
+                    item.content = subject.to_owned();
+                }
+                if status.is_some() {
+                    item.status = plan_status(status);
+                }
+                true
+            }
+            "TaskList" => {
+                let Some(tasks) = structured.and_then(|s| s.get("tasks")).and_then(Value::as_array)
+                else {
+                    return false;
+                };
+                self.tasks = tasks
+                    .iter()
+                    .filter_map(|t| {
+                        let id = t.get("id").and_then(Value::as_str)?.to_owned();
+                        let content = t.get("subject").and_then(Value::as_str)?.to_owned();
+                        let status = plan_status(t.get("status").and_then(Value::as_str));
+                        Some((id, PlanItem { content, status }))
+                    })
+                    .collect();
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `Task #<id> created successfully: ...` (the text the tool returns).
+fn created_task_id(text: &str) -> Option<String> {
+    let rest = text.split("Task #").nth(1)?;
+    let id: String = rest.chars().take_while(|c| !c.is_whitespace()).collect();
+    (!id.is_empty()).then_some(id)
+}
+
+/// Turn totals from a `result` message. Only fields the CLI reported are set.
+/// `context_used` is the prompt size of the turn's last main-thread API call
+/// (from its `message_start` usage); `context_limit` is the largest
+/// `modelUsage.*.contextWindow`.
+pub(crate) fn usage_from_result(result: &Value, context_used: Option<u64>) -> Option<AgentEvent> {
+    let usage = result.get("usage").filter(|u| u.is_object());
+    let field = |name: &str| usage.and_then(|u| u.get(name)).and_then(Value::as_u64);
+    let input_tokens = field("input_tokens");
+    let output_tokens = field("output_tokens");
+    let cache_tokens =
+        match (field("cache_read_input_tokens"), field("cache_creation_input_tokens")) {
+            (None, None) => None,
+            (read, write) => Some(read.unwrap_or(0) + write.unwrap_or(0)),
+        };
+    let cost_usd = result.get("total_cost_usd").and_then(Value::as_f64);
+    let context_limit = result
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .and_then(|models| {
+            models.values().filter_map(|m| m.get("contextWindow").and_then(Value::as_u64)).max()
+        })
+        .filter(|&limit| limit > 0);
+    if input_tokens.is_none()
+        && output_tokens.is_none()
+        && cache_tokens.is_none()
+        && cost_usd.is_none()
+        && context_limit.is_none()
+    {
+        return None;
+    }
+    Some(AgentEvent::Usage {
+        input_tokens,
+        output_tokens,
+        cache_tokens,
+        cost_usd,
+        context_used: context_used.filter(|_| context_limit.is_some() || input_tokens.is_some()),
+        context_limit,
+    })
+}
+
+/// Prompt size from a `message_start` stream event's `message.usage`.
+pub(crate) fn prompt_tokens(message: &Value) -> Option<u64> {
+    let usage = message.get("usage")?;
+    let field = |name: &str| usage.get(name).and_then(Value::as_u64);
+    let input = field("input_tokens")?;
+    Some(
+        input
+            + field("cache_read_input_tokens").unwrap_or(0)
+            + field("cache_creation_input_tokens").unwrap_or(0),
+    )
+}
+
+/// The latest `rate_limit_event.rate_limit_info`. Verified schema:
+/// `status: allowed | allowed_warning | rejected`, `resetsAt?: int` (Unix
+/// seconds: the CLI compares it with `Date.now() / 1000`), `rateLimitType?:
+/// five_hour | seven_day | seven_day_opus | seven_day_sonnet |
+/// seven_day_overage_included | overage`, `errorCode?: credits_required`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RateLimit {
+    pub status: String,
+    pub resets_at: Option<i64>,
+    pub kind: Option<String>,
+    pub error_code: Option<String>,
+}
+
+pub(crate) fn rate_limit(event: &Value) -> Option<RateLimit> {
+    let info = event.get("rate_limit_info")?;
+    let text = |k: &str| info.get(k).and_then(Value::as_str).map(str::to_owned);
+    Some(RateLimit {
+        status: text("status")?,
+        resets_at: info
+            .get("resetsAt")
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))),
+        kind: text("rateLimitType"),
+        error_code: text("errorCode"),
+    })
+}
+
+/// Why a failed turn means the account cannot serve this chat now.
+///
+/// `api_error` is the assistant message's `error` field (verified enum:
+/// `authentication_failed | oauth_org_not_allowed | account_on_hold |
+/// verification_required | billing_error | rate_limit | overloaded | ...`),
+/// `status` the HTTP status (`api_error_status`). Mapping `account_on_hold` and
+/// `verification_required` to `AuthExpired`, and the HTTP status fallbacks,
+/// are inferred.
+pub(crate) fn exhausted(
+    api_error: Option<&str>,
+    status: Option<u64>,
+    limit: Option<&RateLimit>,
+) -> Option<(ExhaustedReason, Option<i64>)> {
+    let rejected = limit.filter(|l| l.status == "rejected");
+    let resets_at = limit.and_then(|l| l.resets_at);
+    let limit_reason = |l: &RateLimit| {
+        if l.error_code.as_deref() == Some("credits_required")
+            || l.kind.as_deref() == Some("overage")
+        {
+            ExhaustedReason::Quota
+        } else {
+            ExhaustedReason::UsageLimit
+        }
+    };
+    match (api_error, status) {
+        (
+            Some(
+                "authentication_failed"
+                | "oauth_org_not_allowed"
+                | "account_on_hold"
+                | "verification_required",
+            ),
+            _,
+        )
+        | (None, Some(401 | 403)) => Some((ExhaustedReason::AuthExpired, None)),
+        (Some("billing_error"), _) | (None, Some(402)) => {
+            Some((ExhaustedReason::Quota, rejected.and_then(|l| l.resets_at)))
+        }
+        (Some("rate_limit"), _) | (None, Some(429)) => Some(match rejected {
+            Some(l) => (limit_reason(l), l.resets_at),
+            None => (ExhaustedReason::RateLimit, resets_at),
+        }),
+        // A turn that failed while the latest limit reading says rejected.
+        _ => rejected.map(|l| (limit_reason(l), l.resets_at)),
+    }
+}
+
+/// Whether the `account` object of the `initialize` response shows any way to
+/// authenticate. Verified fields: `email, organization, subscriptionType,
+/// tokenSource, apiKeySource, apiProvider`; logged out is observed as
+/// `{"tokenSource":"none","apiProvider":"firstParty"}`.
+pub(crate) fn account_signed_in(account: &Value) -> bool {
+    let text = |k: &str| account.get(k).and_then(Value::as_str);
+    if text("apiProvider").is_some_and(|p| p != "firstParty") {
+        return true; // Bedrock, Vertex, a gateway, ...: auth is external.
+    }
+    let present = |k: &str| text(k).is_some_and(|s| !s.is_empty() && s != "none");
+    present("tokenSource")
+        || present("apiKeySource")
+        || present("subscriptionType")
+        || present("email")
+}
+
+/// `--mcp-config` JSON for our (HTTP) servers; `None` when there are none.
+pub(crate) fn mcp_config(servers: &[McpServerRef]) -> Option<String> {
+    if servers.is_empty() {
+        return None;
+    }
+    let servers: Map<String, Value> = servers
+        .iter()
+        .map(|s| {
+            let headers: Map<String, Value> =
+                s.headers.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+            let mut entry = json!({ "type": "http", "url": s.url });
+            if !headers.is_empty() {
+                entry["headers"] = Value::Object(headers);
+            }
+            (s.name.clone(), entry)
+        })
+        .collect();
+    Some(json!({ "mcpServers": servers }).to_string())
+}
+
+/// One stream-JSON user message. Attached files are listed as absolute paths
+/// after the text for the model to read (`@` mentions in `-p` input are not
+/// verified, so they are not relied on).
+pub(crate) fn user_message(input: &UserInput, session_id: &str) -> Value {
+    let mut text = input.text.clone();
+    if !input.files.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str("Attached files:");
+        for file in &input.files {
+            let path = std::path::absolute(file).unwrap_or_else(|_| file.clone());
+            text.push_str("\n- ");
+            text.push_str(&path.to_string_lossy());
+        }
+    }
+    json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+        "parent_tool_use_id": null,
+        "session_id": session_id
+    })
+}
+
+pub(crate) fn control_request(request_id: &str, request: Value) -> Value {
+    json!({ "type": "control_request", "request_id": request_id, "request": request })
+}
+
+fn control_success(request_id: &str, response: Value) -> Value {
+    json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": request_id, "response": response }
+    })
+}
+
+/// Answer to a CLI control request we do not serve.
+pub(crate) fn control_error(request_id: &str, error: &str) -> Value {
+    json!({
+        "type": "control_response",
+        "response": { "subtype": "error", "request_id": request_id, "error": error }
+    })
+}
+
+/// `can_use_tool` allow. The original input is echoed as `updatedInput`;
+/// `updated_permissions` (the request's `permission_suggestions`) makes the
+/// approval stick ("always").
+pub(crate) fn allow(request_id: &str, input: &Value, updated_permissions: Option<&Value>) -> Value {
+    let mut result = json!({ "behavior": "allow", "updatedInput": input });
+    if let Some(perms) = updated_permissions.filter(|p| p.as_array().is_some_and(|a| !a.is_empty()))
+    {
+        result["updatedPermissions"] = perms.clone();
+    }
+    control_success(request_id, result)
+}
+
+/// `can_use_tool` deny; `interrupt` also stops the turn.
+pub(crate) fn deny(request_id: &str, message: &str, interrupt: bool) -> Value {
+    let mut result = json!({ "behavior": "deny", "message": message });
+    if interrupt {
+        result["interrupt"] = Value::Bool(true);
+    }
+    control_success(request_id, result)
+}
+
+/// `(request_id, Ok(response) | Err(error))` of a `control_response`.
+pub(crate) fn control_response(message: &Value) -> Option<(String, Result<Value, String>)> {
+    let response = message.get("response")?;
+    let id = response.get("request_id").and_then(Value::as_str)?.to_owned();
+    let result = match response.get("subtype").and_then(Value::as_str) {
+        Some("success") => Ok(response.get("response").cloned().unwrap_or(Value::Null)),
+        _ => {
+            Err(response.get("error").and_then(Value::as_str).unwrap_or("unknown error").to_owned())
+        }
+    };
+    Some((id, result))
+}
+
+/// The error text of a failed `result` message.
+pub(crate) fn result_error(result: &Value) -> Option<String> {
+    let subtype = result.get("subtype").and_then(Value::as_str).unwrap_or("success");
+    let is_error = result.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+    if !is_error && subtype == "success" {
+        return None;
+    }
+    let text = result
+        .get("result")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            let errors: Vec<&str> = result
+                .get("errors")
+                .and_then(Value::as_array)
+                .map(|e| e.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            (!errors.is_empty()).then(|| errors.join("\n"))
+        });
+    Some(text.unwrap_or_else(|| match subtype {
+        "error_max_turns" => "reached its turn limit".to_owned(),
+        "error_max_budget_usd" => "reached its budget limit".to_owned(),
+        "error_during_execution" => "failed during execution".to_owned(),
+        other => format!("the turn failed ({other})"),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_tool_kinds_and_titles() {
+        assert_eq!(tool_kind("Bash"), ToolKind::Bash);
+        for name in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+            assert_eq!(tool_kind(name), ToolKind::Edit);
+        }
+        assert_eq!(tool_kind("Read"), ToolKind::Read);
+        assert_eq!(tool_kind("Grep"), ToolKind::Search);
+        assert_eq!(tool_kind("Glob"), ToolKind::Search);
+        assert_eq!(tool_kind("WebFetch"), ToolKind::Web);
+        assert_eq!(tool_kind("WebSearch"), ToolKind::Web);
+        assert_eq!(tool_kind("mcp__bhippi__open"), ToolKind::Mcp);
+        assert_eq!(tool_kind("TodoWrite"), ToolKind::Other);
+
+        assert_eq!(tool_title("Bash", &json!({ "command": "cargo test\n--all" })), "cargo test…");
+        assert_eq!(tool_title("Read", &json!({ "file_path": "C:\\a.rs" })), "Read C:\\a.rs");
+        assert_eq!(tool_title("Grep", &json!({ "pattern": "fn main" })), "Search for fn main");
+        assert_eq!(tool_title("mcp__bhippi__open", &json!({})), "bhippi: open");
+        assert_eq!(tool_title("Mystery", &json!({})), "Mystery");
+    }
+
+    #[test]
+    fn todo_write_and_task_tools_become_plans() {
+        let items = todo_items(&json!({ "todos": [
+            { "content": "a", "status": "completed", "activeForm": "A" },
+            { "content": "b", "status": "in_progress", "activeForm": "B" },
+            { "content": "c", "status": "pending", "activeForm": "C" }
+        ]}))
+        .unwrap_or_default();
+        let statuses: Vec<_> = items.iter().map(|i| i.status).collect();
+        assert_eq!(
+            statuses,
+            [PlanItemStatus::Completed, PlanItemStatus::InProgress, PlanItemStatus::Pending]
+        );
+
+        let mut board = TaskBoard::default();
+        assert!(board.apply(
+            "TaskCreate",
+            &json!({ "subject": "Write code", "description": "x" }),
+            Some(&json!({ "task": { "id": "7", "subject": "Write code" } })),
+            None
+        ));
+        assert!(board.apply(
+            "TaskCreate",
+            &json!({ "subject": "Test", "description": "y" }),
+            None,
+            Some("Task #8 created successfully: Test")
+        ));
+        assert!(board.apply(
+            "TaskUpdate",
+            &json!({ "taskId": "7", "status": "completed" }),
+            None,
+            None
+        ));
+        assert!(!board.apply(
+            "TaskUpdate",
+            &json!({ "taskId": "99", "status": "completed" }),
+            None,
+            None
+        ));
+        assert_eq!(
+            board.items(),
+            [
+                PlanItem { content: "Write code".into(), status: PlanItemStatus::Completed },
+                PlanItem { content: "Test".into(), status: PlanItemStatus::Pending },
+            ]
+        );
+        assert!(board.apply(
+            "TaskUpdate",
+            &json!({ "taskId": "8", "status": "deleted" }),
+            None,
+            None
+        ));
+        assert_eq!(board.items().len(), 1);
+    }
+
+    #[test]
+    fn tool_result_content_shapes() {
+        assert_eq!(tool_result_text(Some(&json!("ok"))).as_deref(), Some("ok"));
+        assert_eq!(
+            tool_result_text(Some(&json!([{ "type": "text", "text": "a" }, { "type": "image" }])))
+                .as_deref(),
+            Some("a\n[image]")
+        );
+        assert_eq!(tool_result_text(Some(&json!(""))), None);
+        assert_eq!(tool_result_text(None), None);
+    }
+
+    #[test]
+    fn usage_is_never_invented() {
+        assert_eq!(
+            usage_from_result(&json!({ "type": "result", "subtype": "success" }), Some(5)),
+            None
+        );
+        let result = json!({
+            "type": "result",
+            "usage": { "input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 20 },
+            "total_cost_usd": 0.25,
+            "modelUsage": { "claude-x": { "costUSD": 0.25, "contextWindow": 200000 } }
+        });
+        assert_eq!(
+            usage_from_result(&result, Some(1200)),
+            Some(AgentEvent::Usage {
+                input_tokens: Some(100),
+                output_tokens: Some(50),
+                cache_tokens: Some(20),
+                cost_usd: Some(0.25),
+                context_used: Some(1200),
+                context_limit: Some(200_000),
+            })
+        );
+        let start = json!({ "usage": { "input_tokens": 3, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 7 } });
+        assert_eq!(prompt_tokens(&start), Some(1010));
+    }
+
+    #[test]
+    fn classifies_account_failures() {
+        let rejected = RateLimit {
+            status: "rejected".into(),
+            resets_at: Some(1_767_225_600),
+            kind: Some("five_hour".into()),
+            error_code: None,
+        };
+        let allowed = RateLimit { status: "allowed".into(), ..rejected.clone() };
+        assert_eq!(
+            exhausted(Some("authentication_failed"), None, None),
+            Some((ExhaustedReason::AuthExpired, None))
+        );
+        assert_eq!(
+            exhausted(Some("rate_limit"), Some(429), Some(&rejected)),
+            Some((ExhaustedReason::UsageLimit, Some(1_767_225_600)))
+        );
+        assert_eq!(
+            exhausted(Some("rate_limit"), Some(429), Some(&allowed)),
+            Some((ExhaustedReason::RateLimit, Some(1_767_225_600)))
+        );
+        let credits = RateLimit {
+            error_code: Some("credits_required".into()),
+            kind: None,
+            ..rejected.clone()
+        };
+        assert_eq!(
+            exhausted(Some("rate_limit"), None, Some(&credits)),
+            Some((ExhaustedReason::Quota, Some(1_767_225_600)))
+        );
+        assert_eq!(
+            exhausted(Some("billing_error"), None, None),
+            Some((ExhaustedReason::Quota, None))
+        );
+        assert_eq!(exhausted(Some("overloaded"), Some(529), None), None);
+        assert_eq!(exhausted(None, None, Some(&allowed)), None);
+        assert_eq!(
+            exhausted(None, None, Some(&rejected)),
+            Some((ExhaustedReason::UsageLimit, Some(1_767_225_600)))
+        );
+        assert_eq!(
+            rate_limit(&json!({ "type": "rate_limit_event", "rate_limit_info": {
+                "status": "rejected", "resetsAt": 1_767_225_600, "rateLimitType": "five_hour"
+            }})),
+            Some(rejected)
+        );
+    }
+
+    #[test]
+    fn account_sign_in_detection() {
+        // Captured from `claude` 2.1.331 with an empty CLAUDE_CONFIG_DIR.
+        assert!(!account_signed_in(&json!({ "tokenSource": "none", "apiProvider": "firstParty" })));
+        assert!(!account_signed_in(&json!({})));
+        assert!(account_signed_in(
+            &json!({ "tokenSource": "claude.ai", "apiProvider": "firstParty" })
+        ));
+        assert!(account_signed_in(&json!({ "apiKeySource": "ANTHROPIC_API_KEY" })));
+        assert!(account_signed_in(&json!({ "apiProvider": "bedrock" })));
+    }
+
+    #[test]
+    fn control_messages() {
+        let suggestions =
+            json!([{ "type": "addRules", "behavior": "allow", "destination": "session" }]);
+        let msg = allow("r1", &json!({ "a": 1 }), Some(&suggestions));
+        assert_eq!(msg["type"], "control_response");
+        assert_eq!(msg["response"]["request_id"], "r1");
+        assert_eq!(msg["response"]["response"]["behavior"], "allow");
+        assert_eq!(msg["response"]["response"]["updatedInput"], json!({ "a": 1 }));
+        assert_eq!(msg["response"]["response"]["updatedPermissions"], suggestions);
+        assert!(
+            allow("r", &json!({}), Some(&json!([])))["response"]["response"]
+                .get("updatedPermissions")
+                .is_none()
+        );
+        let msg = deny("r2", "no", true);
+        assert_eq!(
+            msg["response"]["response"],
+            json!({ "behavior": "deny", "message": "no", "interrupt": true })
+        );
+        assert_eq!(
+            control_response(&json!({ "type": "control_response", "response": {
+                "subtype": "error", "request_id": "x", "error": "bad" } })),
+            Some(("x".into(), Err("bad".into())))
+        );
+    }
+
+    #[test]
+    fn mcp_config_json() {
+        assert_eq!(mcp_config(&[]), None);
+        let config = mcp_config(&[McpServerRef {
+            name: "bhippi".into(),
+            url: "http://127.0.0.1:1/mcp".into(),
+            headers: vec![("Authorization".into(), "Bearer x".into())],
+        }])
+        .unwrap_or_default();
+        let value: Value = serde_json::from_str(&config).unwrap_or_default();
+        assert_eq!(
+            value,
+            json!({ "mcpServers": { "bhippi": {
+                "type": "http", "url": "http://127.0.0.1:1/mcp", "headers": { "Authorization": "Bearer x" }
+            }}})
+        );
+    }
+
+    #[test]
+    fn result_errors() {
+        assert_eq!(result_error(&json!({ "subtype": "success", "is_error": false })), None);
+        assert_eq!(
+            result_error(&json!({ "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login" }))
+                .as_deref(),
+            Some("Not logged in · Please run /login")
+        );
+        assert_eq!(
+            result_error(&json!({ "subtype": "error_max_turns", "is_error": true })).as_deref(),
+            Some("reached its turn limit")
+        );
+    }
+
+    #[test]
+    fn user_messages_carry_text_and_files() {
+        let msg = user_message(
+            &UserInput { text: "look".into(), files: vec!["C:\\x\\a.rs".into()] },
+            "s1",
+        );
+        assert_eq!(msg["type"], "user");
+        assert_eq!(msg["session_id"], "s1");
+        let text = msg["message"]["content"][0]["text"].as_str().unwrap_or_default();
+        assert!(text.starts_with("look\n\nAttached files:\n- "), "{text}");
+        assert!(text.ends_with("a.rs"), "{text}");
+    }
+}

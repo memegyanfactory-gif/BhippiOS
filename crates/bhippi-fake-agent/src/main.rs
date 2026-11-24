@@ -18,6 +18,11 @@
 //!
 //! Flags: `--version` prints a version; `--exit-immediately` exits with code 2
 //! before reading anything; `--silent` reads stdin but never answers.
+//!
+//! With `claude-stream` as the first argument it emulates Claude Code's
+//! stream-JSON mode instead (see `claude.rs`).
+
+mod claude;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -36,6 +41,10 @@ fn main() {
     if has("--exit-immediately") {
         eprintln!("fake-agent: refusing to start");
         std::process::exit(2);
+    }
+    if args.first().is_some_and(|a| a == "claude-stream") {
+        claude::run(&args[1..]);
+        return;
     }
     let mut agent = Agent {
         rx: spawn_reader(),

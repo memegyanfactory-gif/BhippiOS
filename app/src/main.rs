@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
-use bhippi_adapters::{AcpAdapter, AcpAgentConfig, builtin_acp_agents};
+use bhippi_adapters::{AcpAdapter, AcpAgentConfig, ClaudeAdapter, builtin_acp_agents};
 use bhippi_core::{Core, SharedStore};
 use bhippi_protocol::{AgentAdapter, AgentEvent, ChatStatus};
 use bhippi_store::Store;
@@ -51,13 +51,15 @@ fn demo_agent_path() -> Option<PathBuf> {
 
 /// Every adapter the app knows, and the agent new chats get by default.
 fn adapters() -> (Vec<Arc<dyn AgentAdapter>>, String) {
-    let mut adapters: Vec<Arc<dyn AgentAdapter>> = builtin_acp_agents()
-        .into_iter()
-        .map(|config| Arc::new(AcpAdapter::new(config)) as Arc<dyn AgentAdapter>)
-        .collect();
+    let mut adapters: Vec<Arc<dyn AgentAdapter>> = vec![Arc::new(ClaudeAdapter::new())];
+    adapters.extend(
+        builtin_acp_agents()
+            .into_iter()
+            .map(|config| Arc::new(AcpAdapter::new(config)) as Arc<dyn AgentAdapter>),
+    );
 
     // Until the agent picker exists, new chats use the demo agent when it is present.
-    let mut default_agent = "opencode".to_string();
+    let mut default_agent = "claude".to_string();
     if let Some(path) = demo_agent_path() {
         let config = AcpAgentConfig::new(
             DEMO_AGENT,

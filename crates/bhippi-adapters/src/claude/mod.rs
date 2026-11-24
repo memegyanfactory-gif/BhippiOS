@@ -1,0 +1,361 @@
+//! Claude Code, driven through its headless stream-JSON mode.
+//!
+//! There is no Rust Agent SDK, so this does what the TypeScript Agent SDK
+//! does: it runs `claude` with stream-JSON on stdin and stdout and speaks the
+//! SDK's control protocol (`control_request` / `control_response` lines) for
+//! `initialize`, permission prompts (`can_use_tool`), interrupts, and model and
+//! permission-mode changes. Verified against Claude Code 2.1.331.
+//!
+//! Behaviour worth knowing when wiring it in:
+//! - `start` returns after the CLI answered `initialize`. If its `account`
+//!   shows no way to authenticate, `start` fails with
+//!   [`AdapterError::AuthRequired`]. The first event is `SessionReady` with the
+//!   session id we gave the CLI (`--session-id`) or the resumed one; a second
+//!   `SessionReady` follows only if the CLI reports a different id.
+//! - Permission modes are applied by the CLI itself (`--permission-mode` and
+//!   `set_permission_mode`); only what it still asks reaches the user.
+//!   `--allow-dangerously-skip-permissions` is passed only when a session
+//!   starts in `FullAuto`; a session started in another mode cannot be
+//!   switched into bypass and must be restarted for it.
+//! - `SetModel` and `SetMode` apply to the live session (control requests).
+//! - Sign-in is per config dir: pass `CLAUDE_CONFIG_DIR` in
+//!   [`StartOptions::env`] to pick an account profile.
+//! - Subagent output (`parent_tool_use_id` set) is not shown; the subagent's
+//!   `Task` tool call is.
+
+mod map;
+mod session;
+mod stream;
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bhippi_protocol::{
+    AdapterError, AgentAdapter, AgentEvent, Capabilities, Install, PermissionMode, SessionHandle,
+    StartOptions,
+};
+use serde_json::Value;
+use tokio::time::Instant;
+
+use crate::process;
+use session::{Session, StartError, Transport};
+
+const NAME: &str = "Claude Code";
+/// How long `initialize` may take.
+pub const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// [`AgentAdapter`] for Claude Code. Cheap to keep: nothing runs until `start`.
+#[derive(Debug, Clone)]
+pub struct ClaudeAdapter {
+    command: String,
+    leading_args: Vec<String>,
+    startup_timeout: Duration,
+}
+
+impl Default for ClaudeAdapter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClaudeAdapter {
+    /// Runs `claude` from `PATH` (an npm `.cmd` shim is replaced by the
+    /// native `claude.exe` it starts, so arguments never pass through `cmd.exe`).
+    pub fn new() -> Self {
+        Self::with_command("claude", Vec::<String>::new())
+    }
+
+    /// Runs another program (a name on `PATH` or a path), with `args` placed
+    /// before the adapter's own arguments. For tests and custom installs.
+    pub fn with_command(
+        command: impl Into<String>,
+        args: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            command: command.into(),
+            leading_args: args.into_iter().map(Into::into).collect(),
+            startup_timeout: CLAUDE_STARTUP_TIMEOUT,
+        }
+    }
+
+    /// Overrides [`CLAUDE_STARTUP_TIMEOUT`].
+    #[must_use]
+    pub fn with_startup_timeout(mut self, timeout: Duration) -> Self {
+        self.startup_timeout = timeout;
+        self
+    }
+
+    /// The arguments `start` passes (after the leading ones). `session_id` is
+    /// used for a new session (`--session-id`) when `opts.resume_id` is unset.
+    pub fn arguments(&self, opts: &StartOptions, session_id: &str) -> Vec<String> {
+        let mut args = self.leading_args.clone();
+        args.extend(
+            [
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                "--permission-prompt-tool=stdio",
+            ]
+            .map(str::to_owned),
+        );
+        match &opts.resume_id {
+            Some(id) => args.extend(["--resume".to_owned(), id.clone()]),
+            None => args.extend(["--session-id".to_owned(), session_id.to_owned()]),
+        }
+        if let Some(model) = &opts.model {
+            args.extend(["--model".to_owned(), model.clone()]);
+        }
+        // `default` is not among the flag's choices; Ask is the CLI's default.
+        if opts.mode != PermissionMode::Ask {
+            args.extend([
+                "--permission-mode".to_owned(),
+                map::permission_mode_name(opts.mode).to_owned(),
+            ]);
+        }
+        // The CLI refuses bypass mode without this flag. It is passed only when the
+        // session starts in full-auto, so no other session can be switched into it.
+        if opts.mode == PermissionMode::FullAuto {
+            args.push("--allow-dangerously-skip-permissions".to_owned());
+        }
+        if let Some(config) = map::mcp_config(&opts.mcp_servers) {
+            args.extend(["--mcp-config".to_owned(), config]);
+        }
+        args
+    }
+
+    fn program(&self) -> Option<PathBuf> {
+        process::find_program(&self.command).map(native_executable)
+    }
+}
+
+/// npm installs `claude.cmd`, which only runs the native binary next to it.
+/// Starting that binary directly keeps JSON arguments away from `cmd.exe`.
+fn native_executable(path: PathBuf) -> PathBuf {
+    let is_cmd =
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
+    if !is_cmd {
+        return path;
+    }
+    let native = path.parent().map(|dir| {
+        dir.join("node_modules")
+            .join("@anthropic-ai")
+            .join("claude-code")
+            .join("bin")
+            .join("claude.exe")
+    });
+    match native {
+        Some(native) if native.is_file() => native,
+        _ => path,
+    }
+}
+
+/// The config dir `claude` uses without `CLAUDE_CONFIG_DIR` overrides from us.
+fn default_config_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    std::env::var_os(home).filter(|h| !h.is_empty()).map(|h| PathBuf::from(h).join(".claude"))
+}
+
+/// Cheap offline sign-in hint: `Some(true)` when an API key or OAuth token is
+/// in the environment or `<config dir>/.credentials.json` holds a
+/// `claudeAiOauth` login; otherwise `None` (other sign-in methods exist, so a
+/// missing file does not prove the user is signed out).
+pub(crate) fn logged_in_hint(config_dir: Option<&Path>, env_token: bool) -> Option<bool> {
+    if env_token {
+        return Some(true);
+    }
+    let raw = std::fs::read_to_string(config_dir?.join(".credentials.json")).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    value.get("claudeAiOauth").filter(|v| v.is_object()).map(|_| true)
+}
+
+fn auth_hint(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("not logged in") || lower.contains("/login") || lower.contains("please log in")
+}
+
+#[async_trait]
+impl AgentAdapter for ClaudeAdapter {
+    fn id(&self) -> &str {
+        "claude"
+    }
+
+    fn display_name(&self) -> &str {
+        NAME
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { images: false, resume: true, mcp: true, usage: true, plan: true }
+    }
+
+    async fn detect(&self) -> Option<Install> {
+        let path = self.program()?;
+        let mut args = self.leading_args.clone();
+        args.push("--version".to_owned());
+        let version = process::first_output_line(&path, &args, VERSION_TIMEOUT).await;
+        let env_token = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
+        let logged_in = logged_in_hint(default_config_dir().as_deref(), env_token);
+        Some(Install { path, version, logged_in })
+    }
+
+    async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let cwd: PathBuf = std::path::absolute(&opts.cwd)
+            .map_err(|e| AdapterError::Spawn(format!("bad working directory: {e}")))?;
+        if !cwd.is_dir() {
+            return Err(AdapterError::Spawn(format!(
+                "working directory {} does not exist",
+                cwd.display()
+            )));
+        }
+
+        let session_id = opts.resume_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut cmd = process::command(&program);
+        cmd.args(self.arguments(&opts, &session_id))
+            .envs(opts.env.iter().map(|(k, v)| (k, v)))
+            .current_dir(&cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child =
+            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
+
+        let deadline = Instant::now() + self.startup_timeout;
+        let failure = match transport.initialize(deadline).await {
+            Ok(response) => match response.get("account") {
+                Some(account) if !map::account_signed_in(account) => Some(Err(format!(
+                    "{NAME} is not signed in for this profile (run `claude` and use /login)"
+                ))),
+                _ => None,
+            },
+            Err(StartError::Closed) => Some(Ok(format!("{NAME} exited during startup"))),
+            Err(StartError::Timeout) => Some(Ok(format!(
+                "no answer to `initialize` within {} s",
+                self.startup_timeout.as_secs_f32()
+            ))),
+            Err(StartError::Refused(e)) => Some(Ok(format!("`initialize` failed: {e}"))),
+        };
+        if let Some(failure) = failure {
+            transport.shutdown().await;
+            let stderr = transport.stderr_tail().await;
+            return Err(match failure {
+                Err(auth) => AdapterError::AuthRequired(auth),
+                Ok(message) => {
+                    let message =
+                        if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
+                    if auth_hint(&message) {
+                        AdapterError::AuthRequired(message)
+                    } else {
+                        AdapterError::Protocol(message)
+                    }
+                }
+            });
+        }
+
+        let (commands_tx, commands_rx) = async_channel::unbounded();
+        let (events_tx, events_rx) = async_channel::unbounded();
+        let _ = events_tx
+            .try_send(AgentEvent::SessionReady { native_session_id: Some(session_id.clone()) });
+        let session = Session::new(transport, NAME.to_owned(), session_id, commands_rx, events_tx);
+        tokio::spawn(session.run());
+        Ok(SessionHandle { commands: commands_tx, events: events_rx })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::McpServerRef;
+
+    use super::*;
+
+    #[test]
+    fn command_line_for_a_new_session_and_a_resume() {
+        let adapter = ClaudeAdapter::new();
+        let args =
+            adapter.arguments(&StartOptions::new("."), "11111111-2222-3333-4444-555555555555");
+        assert_eq!(
+            args.join(" "),
+            "-p --input-format stream-json --output-format stream-json --verbose \
+             --include-partial-messages --permission-prompt-tool=stdio \
+             --session-id 11111111-2222-3333-4444-555555555555"
+        );
+
+        let opts = StartOptions {
+            model: Some("sonnet".into()),
+            mode: PermissionMode::FullAuto,
+            resume_id: Some("abc".into()),
+            mcp_servers: vec![McpServerRef {
+                name: "bhippi".into(),
+                url: "http://127.0.0.1:9/mcp".into(),
+                headers: vec![],
+            }],
+            ..StartOptions::new(".")
+        };
+        let args =
+            ClaudeAdapter::with_command("fake", ["claude-stream"]).arguments(&opts, "unused");
+        assert_eq!(args[0], "claude-stream");
+        let tail = args[9..].join(" ");
+        assert_eq!(
+            tail,
+            "--resume abc --model sonnet --permission-mode bypassPermissions \
+             --allow-dangerously-skip-permissions --mcp-config \
+             {\"mcpServers\":{\"bhippi\":{\"type\":\"http\",\"url\":\"http://127.0.0.1:9/mcp\"}}}"
+        );
+        for (mode, name) in [
+            (PermissionMode::AutoEdit, "acceptEdits"),
+            (PermissionMode::Plan, "plan"),
+            (PermissionMode::FullAuto, "bypassPermissions"),
+        ] {
+            let opts = StartOptions { mode, ..StartOptions::new(".") };
+            let args = adapter.arguments(&opts, "s");
+            assert!(args.windows(2).any(|w| w == ["--permission-mode", name]), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn logged_in_hint_reads_the_credentials_file() {
+        let dir = std::env::temp_dir().join(format!("bhippi-claude-cred-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        assert_eq!(logged_in_hint(Some(&dir), false), None);
+        assert_eq!(logged_in_hint(Some(&dir), true), Some(true));
+        assert_eq!(logged_in_hint(None, false), None);
+        let _ = std::fs::write(
+            dir.join(".credentials.json"),
+            r#"{"claudeAiOauth":{"accessToken":"x"}}"#,
+        );
+        assert_eq!(logged_in_hint(Some(&dir), false), Some(true));
+        let _ = std::fs::write(dir.join(".credentials.json"), "{}");
+        assert_eq!(logged_in_hint(Some(&dir), false), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn npm_shims_are_replaced_by_the_native_binary() {
+        let dir = std::env::temp_dir().join(format!("bhippi-claude-shim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("node_modules").join("@anthropic-ai").join("claude-code").join("bin");
+        let _ = std::fs::create_dir_all(&bin);
+        let shim = dir.join("claude.cmd");
+        let _ = std::fs::write(&shim, "@echo off");
+        assert_eq!(native_executable(shim.clone()), shim);
+        let _ = std::fs::write(bin.join("claude.exe"), "");
+        assert_eq!(native_executable(shim), bin.join("claude.exe"));
+        let exe = dir.join("other.exe");
+        assert_eq!(native_executable(exe.clone()), exe);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

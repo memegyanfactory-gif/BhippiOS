@@ -1,0 +1,435 @@
+//! One live `claude` process in stream-JSON mode: the stdio transport, the
+//! startup `initialize` exchange and the task that turns [`SessionCommand`]s
+//! into stdin messages and output messages into [`AgentEvent`]s.
+
+use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
+
+use bhippi_protocol::{
+    AgentEvent, ApprovalDecision, ChatStatus, PermissionMode, SessionCommand, UserInput,
+};
+use serde_json::{Value, json};
+use tokio::process::Child;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+use super::map;
+use super::stream::{Translator, TurnResult};
+use crate::process::{self, StderrTail};
+
+/// How long an interrupted turn may take to end before we stop waiting.
+const CANCEL_GRACE: Duration = Duration::from_secs(10);
+/// How long the CLI gets to exit after its stdin closes before it is killed.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
+
+fn new_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Transport
+// ---------------------------------------------------------------------------
+
+/// Newline-delimited JSON over the child's stdio.
+pub(crate) struct Transport {
+    /// Dropping this closes the child's stdin.
+    out: Option<mpsc::UnboundedSender<String>>,
+    /// Ends (yields `None`) when the child's stdout closes.
+    incoming: mpsc::UnboundedReceiver<Value>,
+    stderr: StderrTail,
+    child: Child,
+    next_id: u64,
+}
+
+pub(crate) enum StartError {
+    /// The CLI exited or closed stdout.
+    Closed,
+    Timeout,
+    Refused(String),
+}
+
+impl Transport {
+    pub(crate) fn new(mut child: Child) -> Result<Self, String> {
+        let stdin = child.stdin.take().ok_or("the CLI's stdin is not piped")?;
+        let stdout = child.stdout.take().ok_or("the CLI's stdout is not piped")?;
+        let out = process::spawn_line_writer(stdin);
+        let (tx, incoming) = mpsc::unbounded_channel();
+        tokio::spawn(process::read_lines(stdout, move |line| {
+            // Malformed lines are skipped: one bad line must not end a session.
+            match serde_json::from_str::<Value>(line.trim()) {
+                Ok(value) if value.is_object() => tx.send(value).is_ok(),
+                _ => true,
+            }
+        }));
+        let stderr = StderrTail::spawn(child.stderr.take());
+        Ok(Self { out: Some(out), incoming, stderr, child, next_id: 0 })
+    }
+
+    fn send(&self, message: &Value) {
+        if let Some(out) = &self.out {
+            // Fails only once the writer gave up; the closed stdout reports that.
+            let _ = out.send(message.to_string());
+        }
+    }
+
+    /// Sends a control request and returns its id.
+    fn request(&mut self, request: Value) -> String {
+        self.next_id += 1;
+        let id = format!("bhippi-{}", self.next_id);
+        self.send(&map::control_request(&id, request));
+        id
+    }
+
+    /// Sends `initialize` and waits for its answer, refusing anything the CLI
+    /// asks meanwhile.
+    pub(crate) async fn initialize(&mut self, deadline: Instant) -> Result<Value, StartError> {
+        let id = self.request(json!({ "subtype": "initialize" }));
+        loop {
+            let message = match tokio::time::timeout_at(deadline, self.incoming.recv()).await {
+                Err(_) => return Err(StartError::Timeout),
+                Ok(None) => return Err(StartError::Closed),
+                Ok(Some(message)) => message,
+            };
+            match message.get("type").and_then(Value::as_str) {
+                Some("control_response") => {
+                    if let Some((got, result)) = map::control_response(&message)
+                        && got == id
+                    {
+                        return result.map_err(StartError::Refused);
+                    }
+                }
+                Some("control_request") => {
+                    if let Some(request_id) = message.get("request_id").and_then(Value::as_str) {
+                        self.send(&map::control_error(request_id, "the session is starting"));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) async fn stderr_tail(&mut self) -> String {
+        self.stderr.text().await
+    }
+
+    /// Closes stdin, gives the CLI a moment to exit, then kills it.
+    pub(crate) async fn shutdown(&mut self) {
+        self.out = None;
+        process::terminate(&mut self.child, EXIT_GRACE).await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Session task
+// ---------------------------------------------------------------------------
+
+struct Turn {
+    cancel_deadline: Option<Instant>,
+}
+
+struct PendingApproval {
+    approval_id: String,
+    request_id: String,
+    input: Value,
+    suggestions: Option<Value>,
+}
+
+pub(crate) struct Session {
+    t: Transport,
+    name: String,
+    commands: async_channel::Receiver<SessionCommand>,
+    events: async_channel::Sender<AgentEvent>,
+    tr: Translator,
+    turn: Option<Turn>,
+    queued: VecDeque<UserInput>,
+    approvals: Vec<PendingApproval>,
+    /// Our control requests awaiting an answer; the text completes "could not …".
+    calls: HashMap<String, &'static str>,
+}
+
+impl Session {
+    pub(crate) fn new(
+        t: Transport,
+        name: String,
+        session_id: String,
+        commands: async_channel::Receiver<SessionCommand>,
+        events: async_channel::Sender<AgentEvent>,
+    ) -> Self {
+        Self {
+            t,
+            name,
+            commands,
+            events,
+            tr: Translator::new(Some(session_id)),
+            turn: None,
+            queued: VecDeque::new(),
+            approvals: Vec::new(),
+            calls: HashMap::new(),
+        }
+    }
+
+    fn emit(&self, event: AgentEvent) {
+        // Unbounded: fails only when nobody listens any more.
+        let _ = self.events.try_send(event);
+    }
+
+    fn status(&self, status: ChatStatus) {
+        self.emit(AgentEvent::Status { status });
+    }
+
+    fn warn(&self, message: impl Into<String>) {
+        self.emit(AgentEvent::Error { message: message.into(), fatal: false });
+    }
+
+    pub(crate) async fn run(mut self) {
+        loop {
+            let cancel_deadline = self.turn.as_ref().and_then(|t| t.cancel_deadline);
+            tokio::select! {
+                biased;
+                message = self.t.incoming.recv() => match message {
+                    Some(message) => self.on_message(&message),
+                    None => {
+                        self.on_cli_gone().await;
+                        break;
+                    }
+                },
+                command = self.commands.recv() => match command {
+                    Ok(SessionCommand::Dispose) | Err(_) => break,
+                    Ok(command) => self.on_command(command),
+                },
+                () = sleep_until(cancel_deadline) => {
+                    let mut out = Vec::new();
+                    self.tr.flush(&mut out);
+                    self.end_turn(out, None);
+                }
+            }
+        }
+        self.commands.close();
+        self.t.shutdown().await;
+        // Dropping `self.events` closes the event channel now that the CLI is gone.
+    }
+
+    // -- CLI → client -------------------------------------------------------
+
+    fn on_message(&mut self, message: &Value) {
+        match message.get("type").and_then(Value::as_str) {
+            Some("control_request") => self.on_control_request(message),
+            Some("control_response") => {
+                if let Some((id, result)) = map::control_response(message)
+                    && let Some(what) = self.calls.remove(&id)
+                    && let Err(e) = result
+                {
+                    self.warn(format!("{} could not {what}: {e}", self.name));
+                }
+            }
+            Some("control_cancel_request") => {
+                let Some(id) = message.get("request_id").and_then(Value::as_str) else { return };
+                let before = self.approvals.len();
+                self.approvals.retain(|a| a.request_id != id);
+                if before != self.approvals.len()
+                    && self.approvals.is_empty()
+                    && self.turn.is_some()
+                {
+                    self.status(ChatStatus::Running);
+                }
+            }
+            _ => {
+                let mut out = Vec::new();
+                let result = self.tr.handle(message, &mut out);
+                match result {
+                    // A result with no turn of ours (e.g. late after an
+                    // abandoned interrupt) only adds its events.
+                    Some(result) if self.turn.is_some() => self.end_turn(out, Some(result)),
+                    _ => {
+                        for event in out {
+                            self.emit(event);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn on_control_request(&mut self, message: &Value) {
+        let Some(request_id) = message.get("request_id").and_then(Value::as_str) else { return };
+        let request = message.get("request").unwrap_or(&Value::Null);
+        let subtype = request.get("subtype").and_then(Value::as_str).unwrap_or_default();
+        if subtype != "can_use_tool" {
+            // Hooks, MCP messages, elicitation, dialogs: not served by this client.
+            self.t.send(&map::control_error(
+                request_id,
+                &format!("unsupported control request: {subtype}"),
+            ));
+            return;
+        }
+        let input = request.get("input").cloned().unwrap_or(Value::Null);
+        if self.turn.as_ref().is_some_and(|t| t.cancel_deadline.is_some()) {
+            self.t.send(&map::deny(request_id, "The user interrupted the turn.", true));
+            return;
+        }
+        let tool_name = request.get("tool_name").and_then(Value::as_str).unwrap_or("Tool");
+        let tool_call_id = request.get("tool_use_id").and_then(Value::as_str).map(str::to_owned);
+        let known = tool_call_id.as_deref().and_then(|id| self.tr.tool(id));
+        let kind = known.map_or_else(|| map::tool_kind(tool_name), |t| t.kind);
+        let title = request
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| known.map(|t| t.title.clone()))
+            .unwrap_or_else(|| map::tool_title(tool_name, &input));
+        let detail = ["description", "decision_reason"]
+            .iter()
+            .find_map(|k| request.get(*k).and_then(Value::as_str).filter(|s| !s.is_empty()))
+            .map(str::to_owned)
+            .or_else(|| map::compact_json(Some(&input)));
+
+        let approval_id = new_id();
+        self.approvals.push(PendingApproval {
+            approval_id: approval_id.clone(),
+            request_id: request_id.to_owned(),
+            input,
+            suggestions: request.get("permission_suggestions").cloned(),
+        });
+        self.emit(AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail });
+        self.status(ChatStatus::Waiting);
+    }
+
+    /// The CLI's stdout closed: it exited or crashed.
+    async fn on_cli_gone(&mut self) {
+        let exit = tokio::time::timeout(Duration::from_secs(2), self.t.child.wait()).await;
+        let code = exit.ok().and_then(Result::ok).and_then(|status| status.code());
+        let stderr = self.t.stderr_tail().await;
+        // Keep what was streamed before the crash.
+        let mut out = Vec::new();
+        self.tr.flush(&mut out);
+        for event in out {
+            self.emit(event);
+        }
+        self.turn = None;
+        let mut message = format!("{} exited unexpectedly", self.name);
+        if let Some(code) = code {
+            message.push_str(&format!(" (exit code {code})"));
+        }
+        if !stderr.is_empty() {
+            message.push_str(":\n");
+            message.push_str(&stderr);
+        }
+        self.emit(AgentEvent::Error { message, fatal: true });
+        self.status(ChatStatus::Error);
+    }
+
+    // -- client → CLI -------------------------------------------------------
+
+    fn on_command(&mut self, command: SessionCommand) {
+        match command {
+            SessionCommand::Send(input) => {
+                if self.turn.is_some() {
+                    self.queued.push_back(input);
+                } else {
+                    self.start_turn(&input);
+                }
+            }
+            SessionCommand::Approve { approval_id, decision } => {
+                let Some(index) = self.approvals.iter().position(|a| a.approval_id == approval_id)
+                else {
+                    return;
+                };
+                let approval = self.approvals.remove(index);
+                let reply = match decision {
+                    ApprovalDecision::AllowOnce => {
+                        map::allow(&approval.request_id, &approval.input, None)
+                    }
+                    ApprovalDecision::AllowAlways => map::allow(
+                        &approval.request_id,
+                        &approval.input,
+                        approval.suggestions.as_ref(),
+                    ),
+                    ApprovalDecision::Deny => {
+                        map::deny(&approval.request_id, "The user denied this action.", false)
+                    }
+                };
+                self.t.send(&reply);
+                if self.approvals.is_empty() && self.turn.is_some() {
+                    self.status(ChatStatus::Running);
+                }
+            }
+            SessionCommand::Interrupt => {
+                self.queued.clear();
+                self.interrupt();
+            }
+            SessionCommand::SetModel(model) => {
+                let id = self.t.request(json!({ "subtype": "set_model", "model": model }));
+                self.calls.insert(id, "switch the model");
+            }
+            SessionCommand::SetMode(mode) => self.set_mode(mode),
+            SessionCommand::Dispose => {} // Handled by `run`.
+        }
+    }
+
+    fn set_mode(&mut self, mode: PermissionMode) {
+        let id = self.t.request(json!({
+            "subtype": "set_permission_mode",
+            "mode": map::permission_mode_name(mode)
+        }));
+        self.calls.insert(id, "change the permission mode");
+    }
+
+    fn start_turn(&mut self, input: &UserInput) {
+        let session_id = self.tr.session_id().unwrap_or_default().to_owned();
+        self.t.send(&map::user_message(input, &session_id));
+        self.turn = Some(Turn { cancel_deadline: None });
+        self.status(ChatStatus::Running);
+    }
+
+    fn interrupt(&mut self) {
+        let Some(turn) = self.turn.as_mut() else { return };
+        if turn.cancel_deadline.is_some() {
+            return;
+        }
+        turn.cancel_deadline = Some(Instant::now() + CANCEL_GRACE);
+        let id = self.t.request(json!({ "subtype": "interrupt" }));
+        self.calls.insert(id, "interrupt the turn");
+        let was_waiting = !self.approvals.is_empty();
+        for approval in std::mem::take(&mut self.approvals) {
+            self.t.send(&map::deny(&approval.request_id, "The user interrupted the turn.", true));
+        }
+        if was_waiting {
+            self.status(ChatStatus::Running);
+        }
+    }
+
+    /// Emits the turn's last events and its final status, then starts the next
+    /// queued input. `result` is `None` when an interrupt was abandoned.
+    fn end_turn(&mut self, out: Vec<AgentEvent>, result: Option<TurnResult>) {
+        let Some(turn) = self.turn.take() else { return };
+        let cancelled = turn.cancel_deadline.is_some();
+        for approval in std::mem::take(&mut self.approvals) {
+            self.t.send(&map::deny(&approval.request_id, "The turn ended.", true));
+        }
+        for event in out {
+            self.emit(event);
+        }
+        match result {
+            Some(TurnResult { error: Some(error), exhausted }) if !cancelled => {
+                self.warn(format!("{}: {error}", self.name));
+                if let Some((reason, resets_at)) = exhausted {
+                    self.emit(AgentEvent::AccountExhausted { reason, resets_at });
+                }
+                self.status(ChatStatus::Error);
+            }
+            // Success, an interrupted turn (which may end as an error), or an
+            // interrupt the CLI never confirmed.
+            _ => self.status(ChatStatus::Idle),
+        }
+        if let Some(next) = self.queued.pop_front() {
+            self.start_turn(&next);
+        }
+    }
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
