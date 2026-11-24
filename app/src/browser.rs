@@ -6,12 +6,12 @@
 //!
 //! Also starts the browser engine and the MCP server that lets agents use it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use bhippi_browser::{BrowserHost, PhysRect, TabId, TabInfo, TabOwner};
 use bhippi_core::{Core, SharedStore};
-use bhippi_mcp::{BrowserTools, McpServer};
+use bhippi_mcp::{AllTools, BrowserTools, ChatTools, CoreChatOps, McpServer};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{Theme, active_theme};
 use bhippi_ui::{TextInput, TextInputEvent};
@@ -23,11 +23,10 @@ use gpui::{
 /// Setting that turns the agents' browser tools off ("off"); on by default.
 pub const AGENT_TOOLS_KEY: &str = "browser.agent_tools";
 
-/// The browser engine and the MCP server in front of it.
+/// The browser engine.
 #[derive(Clone)]
 pub struct WebServices {
     pub host: BrowserHost,
-    pub mcp: Option<Arc<McpServer>>,
     /// The app window, the tabs' parent.
     pub hwnd: isize,
 }
@@ -54,41 +53,70 @@ pub fn window_hwnd(window: &Window) -> isize {
 
 /// Starts the browser thread (logins kept in `<data>/browser-profile`) and
 /// the MCP server, and gives every new agent session the server.
-pub fn start(data_dir: &Path, hwnd: isize, store: SharedStore, core: &Core) -> Option<WebServices> {
+pub fn start(
+    data_dir: &Path,
+    hwnd: isize,
+    store: SharedStore,
+    core: &Core,
+    projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
+) -> (Option<WebServices>, Option<Arc<McpServer>>) {
     let host = match BrowserHost::start(data_dir.join("browser-profile"), hwnd) {
-        Ok(host) => host,
+        Ok(host) => Some(host),
         Err(err) => {
             eprintln!("the built-in browser is unavailable: {err}");
-            return None;
-        }
-    };
-    let names_store = store.clone();
-    let names = Arc::new(move |chat_id: &str| {
-        let store = names_store.lock().unwrap_or_else(PoisonError::into_inner);
-        let chats = store.list_chats().ok()?;
-        chats.into_iter().find(|c| c.id == chat_id).map(|c| c.planet_name)
-    });
-    let tools = Arc::new(BrowserTools::new(Arc::new(host.clone())));
-    let mcp = match McpServer::start(tools, names) {
-        Ok(server) => Some(Arc::new(server)),
-        Err(err) => {
-            eprintln!("the Bhippi MCP server could not start: {err}");
             None
         }
     };
-    if let Some(server) = &mcp {
-        host.block_internal(server.host_port());
-        let server = server.clone();
-        let bridge = std::env::current_exe().ok();
-        core.set_mcp_provider(Some(Arc::new(move |chat_id: &str| {
-            if agent_tools_enabled(&store) {
-                vec![server.server_ref(chat_id, bridge.as_deref())]
-            } else {
-                Vec::new()
-            }
-        })));
-    }
-    Some(WebServices { host, mcp, hwnd })
+    let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root);
+    let web = host.map(|host| {
+        if let Some(server) = &mcp {
+            host.block_internal(server.host_port());
+        }
+        WebServices { host, hwnd }
+    });
+    (web, mcp)
+}
+
+/// The Orchestrator's workspace folder.
+pub fn orchestrator_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("orchestrator")
+}
+
+/// Starts Bhippi's MCP server (chat and handoff tools always, browser tools
+/// when the browser started and the user allows them) and gives every new
+/// agent session its own path on it.
+fn start_mcp(
+    data_dir: &Path,
+    host: Option<BrowserHost>,
+    store: SharedStore,
+    core: &Core,
+    projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
+) -> Option<Arc<McpServer>> {
+    let names_store = store.clone();
+    let names = Arc::new(move |chat_id: &str| {
+        let store = names_store.lock().unwrap_or_else(PoisonError::into_inner);
+        store.chat(chat_id).ok().flatten().map(|c| c.planet_name)
+    });
+    let ops = CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), projects_root);
+    let browser_store = store.clone();
+    let tools = Arc::new(AllTools {
+        chats: ChatTools::new(Arc::new(ops)),
+        browser: host.map(|host| BrowserTools::new(Arc::new(host))),
+        browser_enabled: Arc::new(move || agent_tools_enabled(&browser_store)),
+    });
+    let server = match McpServer::start(tools, names) {
+        Ok(server) => Arc::new(server),
+        Err(err) => {
+            eprintln!("the Bhippi MCP server could not start: {err}");
+            return None;
+        }
+    };
+    let provided = server.clone();
+    let bridge = std::env::current_exe().ok();
+    core.set_mcp_provider(Some(Arc::new(move |chat_id: &str| {
+        vec![provided.server_ref(chat_id, bridge.as_deref())]
+    })));
+    Some(server)
 }
 
 pub struct BrowserView {

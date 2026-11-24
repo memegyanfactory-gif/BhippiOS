@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PlanItem, ToolKind,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, HandoffDirection, PlanItem, ToolKind,
 };
 
 /// One renderable row of the transcript.
@@ -25,6 +25,17 @@ pub enum TranscriptItem {
     AccountNotice(AccountNotice),
     /// The core moved the chat to another account, or is waiting for one.
     AccountChange(AccountChange),
+    /// A link to the chat this one handed work to, or continues from.
+    Handoff(HandoffLink),
+}
+
+/// "Handed off to Venus" / "Continued from Mercury".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffLink {
+    pub handoff_id: String,
+    pub direction: HandoffDirection,
+    pub chat_id: String,
+    pub chat_name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,6 +353,15 @@ impl Transcript {
                 None,
                 TranscriptItem::AccountChange(AccountChange::Resumed { account: account.clone() }),
             )),
+            AgentEvent::Handoff { handoff_id, direction, chat_id, chat_name } => Some(self.push(
+                None,
+                TranscriptItem::Handoff(HandoffLink {
+                    handoff_id: handoff_id.clone(),
+                    direction: *direction,
+                    chat_id: chat_id.clone(),
+                    chat_name: chat_name.clone(),
+                }),
+            )),
             AgentEvent::Error { message, fatal } => Some(self.push(
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
@@ -560,7 +580,8 @@ impl Transcript {
                 }
                 TranscriptItem::Error(_)
                 | TranscriptItem::AccountNotice(_)
-                | TranscriptItem::AccountChange(_) => continue,
+                | TranscriptItem::AccountChange(_)
+                | TranscriptItem::Handoff(_) => continue,
             };
             self.index.insert(key, ix);
         }
@@ -1055,6 +1076,34 @@ mod tests {
         assert!(matches!(
             &t.items()[2],
             TranscriptItem::AccountChange(AccountChange::Resumed { account }) if account == "Work"
+        ));
+    }
+
+    #[test]
+    fn handoffs_become_link_cards_that_survive_reindexing() {
+        let link = |direction| AgentEvent::Handoff {
+            handoff_id: "h1".into(),
+            direction,
+            chat_id: "c2".into(),
+            chat_name: "Venus".into(),
+        };
+        let events = [
+            link(HandoffDirection::From),
+            AgentEvent::UserMessage { message_id: "u1".into(), text: "brief".into() },
+            AgentEvent::MessageDone { message_id: "m1".into(), text: "ok".into() },
+            link(HandoffDirection::To),
+        ];
+        let t = Transcript::from_events(&events);
+        assert_eq!(t.items().len(), 4);
+        assert!(matches!(
+            &t.items()[0],
+            TranscriptItem::Handoff(HandoffLink { direction: HandoffDirection::From, chat_name, .. })
+                if chat_name == "Venus"
+        ));
+        assert!(matches!(
+            &t.items()[3],
+            TranscriptItem::Handoff(HandoffLink { direction: HandoffDirection::To, chat_id, .. })
+                if chat_id == "c2"
         ));
     }
 }

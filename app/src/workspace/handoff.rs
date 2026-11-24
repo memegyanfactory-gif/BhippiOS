@@ -1,0 +1,478 @@
+//! The "Hand off…" dialog: pick the agent and model that continue a chat's
+//! work, add a note, edit the brief Bhippi drafted, and send it to a new
+//! chat in the same project.
+
+use bhippi_core::{BriefDraft, HandoffRequest, HubError};
+use bhippi_ui::TextInput;
+use bhippi_ui::composer::model_label;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::logos::provider_logo;
+use bhippi_ui::theme::Theme;
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, FontWeight, SharedString, Window, div, img,
+    prelude::*, px,
+};
+
+use super::{OpenMode, Workspace};
+
+/// The open dialog.
+pub(super) struct HandoffDialog {
+    from_chat_id: String,
+    from_name: String,
+    /// The source chat's worktree branch, if it has one.
+    branch: Option<String>,
+    agent_id: String,
+    model: Option<String>,
+    same_workspace: bool,
+    note: Entity<TextInput>,
+    brief: Entity<TextInput>,
+    files: Vec<String>,
+    /// The brief is still being written (git runs in the background).
+    drafting: bool,
+    sending: bool,
+    error: Option<String>,
+}
+
+impl Workspace {
+    /// Whether the handoff dialog is open (for the shell and the smoke run).
+    pub fn is_handoff_open(&self) -> bool {
+        self.handoff.is_some()
+    }
+
+    /// The open dialog's state: still drafting or sending, and the brief.
+    pub fn handoff_draft(&self, cx: &gpui::App) -> Option<(bool, String)> {
+        let dialog = self.handoff.as_ref()?;
+        Some((dialog.drafting || dialog.sending, dialog.brief.read(cx).text().to_string()))
+    }
+
+    /// Opens "Hand off…" for a chat: the brief is drafted in the background.
+    pub fn open_handoff(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id).cloned() else { return };
+        self.chat_menu = None;
+        let note = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Optional note for the next agent", cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        let brief = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Writing the brief…", cx);
+            input.set_max_lines(9, cx);
+            input
+        });
+        // Enter in the note sends; the brief takes Shift+Enter for new lines.
+        cx.subscribe_in(&note, window, |this, _, event, window, cx| {
+            if let bhippi_ui::TextInputEvent::Submit(_) = event {
+                this.send_handoff(window, cx);
+            }
+        })
+        .detach();
+        cx.subscribe_in(&brief, window, |this, _, event, window, cx| {
+            if let bhippi_ui::TextInputEvent::Submit(_) = event {
+                this.send_handoff(window, cx);
+            }
+        })
+        .detach();
+        note.update(cx, |input, _| input.focus(window));
+        self.handoff = Some(HandoffDialog {
+            from_chat_id: chat.id.clone(),
+            from_name: chat.planet_name.clone(),
+            branch: chat.branch.clone(),
+            agent_id: chat.agent_id.clone(),
+            model: chat.model.clone(),
+            same_workspace: true,
+            note,
+            brief,
+            files: Vec::new(),
+            drafting: true,
+            sending: false,
+            error: None,
+        });
+        let hub = self.core.hub();
+        let id = chat.id.clone();
+        let task = cx.background_spawn(async move { hub.draft_brief(&id, None) });
+        cx.spawn(async move |this, cx| {
+            let draft = task.await;
+            this.update(cx, |this, cx| this.on_brief_drafted(&chat.id, draft, cx)).ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn on_brief_drafted(
+        &mut self,
+        chat_id: &str,
+        draft: Result<BriefDraft, HubError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = self.handoff.as_mut().filter(|d| d.from_chat_id == chat_id) else {
+            return;
+        };
+        dialog.drafting = false;
+        match draft {
+            Ok(draft) => {
+                dialog.files = draft.files;
+                dialog.brief.update(cx, |input, cx| {
+                    input.set_placeholder("The brief the new chat starts with", cx);
+                    input.set_text(draft.brief, cx);
+                    input.scroll_to_start(cx);
+                });
+            }
+            Err(err) => dialog.error = Some(format!("Could not write the brief: {err}")),
+        }
+        cx.notify();
+    }
+
+    pub fn close_handoff(&mut self, cx: &mut Context<Self>) {
+        self.handoff = None;
+        cx.notify();
+    }
+
+    /// Picks the agent (and model) that continues the work.
+    pub fn set_handoff_target(
+        &mut self,
+        agent_id: &str,
+        model: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dialog) = &mut self.handoff {
+            dialog.agent_id = agent_id.to_string();
+            dialog.model = model;
+            cx.notify();
+        }
+    }
+
+    /// Sends the brief to a new chat; on success shows that chat.
+    pub fn send_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.handoff else { return };
+        if dialog.drafting || dialog.sending {
+            return;
+        }
+        let mut brief = dialog.brief.read(cx).text().trim().to_string();
+        let note = dialog.note.read(cx).text().trim().to_string();
+        if !note.is_empty() && !brief.contains(&note) {
+            brief.push_str(&format!("\n\n## Note from the user\n{note}"));
+        }
+        if brief.is_empty() {
+            dialog.error = Some("The brief is empty.".into());
+            cx.notify();
+            return;
+        }
+        dialog.sending = true;
+        dialog.error = None;
+        let request = HandoffRequest {
+            from_chat_id: dialog.from_chat_id.clone(),
+            agent_id: dialog.agent_id.clone(),
+            model: dialog.model.clone(),
+            effort: None,
+            mode: None,
+            brief_md: brief,
+            files: dialog.files.clone(),
+            same_workspace: dialog.same_workspace,
+        };
+        let hub = self.core.hub();
+        let task = cx.background_spawn(async move { hub.handoff(request) });
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = task.await;
+            this.update_in(cx, |this, window, cx| match outcome {
+                Ok(outcome) => {
+                    this.handoff = None;
+                    this.reload(window, cx);
+                    this.open_chat(&outcome.chat.id, OpenMode::Replace, window, cx);
+                    cx.notify();
+                }
+                Err(err) => {
+                    if let Some(dialog) = &mut this.handoff {
+                        dialog.sending = false;
+                        dialog.error = Some(format!("The handoff failed: {err}"));
+                    }
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn render_handoff(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let dialog = self.handoff.as_ref()?;
+        let label = |text: &'static str| {
+            div()
+                .w(px(64.))
+                .flex_none()
+                .pt(px(5.))
+                .text_size(px(12.))
+                .text_color(theme.text_faint)
+                .child(text)
+        };
+        let chip = |id: SharedString, selected: bool| {
+            let hover = theme.bg_hover;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(28.))
+                .px_2p5()
+                .rounded(px(7.))
+                .border_1()
+                .text_size(px(13.))
+                .cursor_pointer()
+                .when(selected, |c| c.bg(theme.bg_active).border_color(theme.focus_ring))
+                .when(!selected, |c| {
+                    c.border_color(theme.border)
+                        .text_color(theme.text_muted)
+                        .hover(move |s| s.bg(hover))
+                })
+        };
+
+        // Agents: every installed provider (any provider: switching is the point).
+        let mut agents = div().flex().flex_wrap().gap_1p5().flex_1();
+        let installed: Vec<_> = self.agents.iter().filter(|a| a.install.is_some()).collect();
+        let shown = if installed.is_empty() { self.agents.iter().collect() } else { installed };
+        for agent in shown {
+            let selected = agent.id == dialog.agent_id;
+            let id = agent.id.clone();
+            let mark = match provider_logo(&agent.id).or_else(|| provider_logo(&agent.display_name))
+            {
+                Some(logo) => div()
+                    .size(px(16.))
+                    .rounded(px(4.))
+                    .overflow_hidden()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when_some(logo.tile, |d, c| d.bg(c))
+                    .child(img(logo.image.clone()).size(px(if logo.tile.is_some() {
+                        11.
+                    } else {
+                        16.
+                    })))
+                    .into_any_element(),
+                None => {
+                    icon(Icon::Circle).size(px(12.)).text_color(theme.text_faint).into_any_element()
+                }
+            };
+            agents = agents.child(
+                chip(SharedString::from(format!("handoff-agent-{}", agent.id)), selected)
+                    .child(mark)
+                    .child(agent.display_name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_handoff_target(&id, None, cx);
+                    })),
+            );
+        }
+
+        // Models of the chosen agent, the CLI's default first.
+        let mut models = div().flex().flex_wrap().gap_1p5().flex_1();
+        models = models.child(
+            chip("handoff-model-default".into(), dialog.model.is_none()).child("Default").on_click(
+                cx.listener(|this, _, _, cx| {
+                    if let Some(agent) = this.handoff.as_ref().map(|d| d.agent_id.clone()) {
+                        this.set_handoff_target(&agent, None, cx);
+                    }
+                }),
+            ),
+        );
+        if let Some(Ok(list)) = self.extras.get(&dialog.agent_id).and_then(|e| e.models.as_ref()) {
+            for model in list.iter().filter(|m| !m.is_default).take(7) {
+                let selected = dialog.model.as_deref() == Some(model.id.as_str());
+                let (agent, model_id) = (dialog.agent_id.clone(), model.id.clone());
+                models = models.child(
+                    chip(SharedString::from(format!("handoff-model-{}", model.id)), selected)
+                        .child(model_label(model))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_handoff_target(&agent, Some(model_id.clone()), cx);
+                        })),
+                );
+            }
+        }
+
+        let same = dialog.same_workspace;
+        let place = match (&dialog.branch, same) {
+            (Some(branch), true) => format!("Same folder and branch ({branch})"),
+            (None, true) => "Same project folder".to_string(),
+            (_, false) => "Its own worktree when the project is a git repository".to_string(),
+        };
+        let toggle = div()
+            .id("handoff-same")
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_size(px(13.))
+            .text_color(theme.text_muted)
+            .cursor_pointer()
+            .child(
+                div()
+                    .size(px(16.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(if same { theme.focus_ring } else { theme.border })
+                    .when(same, |b| b.bg(theme.focus_ring))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(same, |b| {
+                        b.child(icon(Icon::Check).size(px(12.)).text_color(gpui::white()))
+                    }),
+            )
+            .child(place)
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(dialog) = &mut this.handoff {
+                    dialog.same_workspace = !dialog.same_workspace;
+                    cx.notify();
+                }
+            }));
+
+        let field = |input: &Entity<TextInput>, min_h: f32| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(min_h))
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .bg(theme.bg)
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(13.))
+                .child(input.clone())
+        };
+        let files = match dialog.files.len() {
+            0 => "No changed files found.".to_string(),
+            1 => "1 changed file is listed in the brief.".to_string(),
+            n => format!("{n} changed files are listed in the brief."),
+        };
+        let busy = dialog.drafting || dialog.sending;
+        let send_label = if dialog.sending { "Handing off…" } else { "Hand off" };
+        let target_name = self.agent_name(&dialog.agent_id);
+
+        let card = div()
+            .id("handoff-dialog")
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .w(px(620.))
+            .max_h(relative_h())
+            .p_5()
+            .rounded(px(12.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow_2xl()
+            .text_color(theme.text)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(Icon::Switch).text_color(theme.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(16.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Hand off {}", dialog.from_name)),
+                    )
+                    .child(
+                        div()
+                            .id("handoff-close")
+                            .p_1()
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.bg_hover))
+                            .child(icon(Icon::Close).text_color(theme.text_muted))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
+                    ),
+            )
+            .child(div().text_size(px(13.)).text_color(theme.text_muted).child(format!(
+                "A new planet-named chat in this project continues the work with {target_name}. \
+                 It starts with the brief below; both chats link to each other."
+            )))
+            .child(div().flex().gap_2().child(label("Agent")).child(agents))
+            .child(div().flex().gap_2().child(label("Model")).child(models))
+            .child(div().flex().gap_2().child(label("Folder")).child(toggle))
+            .child(div().flex().gap_2().child(label("Note")).child(field(&dialog.note, 34.)))
+            .child(div().flex().gap_2().child(label("Brief")).child(field(&dialog.brief, 120.)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl(px(72.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(if dialog.error.is_some() {
+                                theme.danger
+                            } else {
+                                theme.text_faint
+                            })
+                            .child(dialog.error.clone().unwrap_or_else(|| {
+                                if dialog.drafting {
+                                    "Reading the chat and its changes…".into()
+                                } else {
+                                    files
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("handoff-cancel")
+                            .px_3()
+                            .py_1p5()
+                            .rounded(px(7.))
+                            .text_size(px(13.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.bg_hover))
+                            .child("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
+                    )
+                    .child(
+                        div()
+                            .id("handoff-send")
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_3()
+                            .py_1p5()
+                            .rounded(px(7.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .bg(theme.text)
+                            .text_color(theme.bg)
+                            .when(busy, |b| b.opacity(0.5))
+                            .when(!busy, |b| b.cursor_pointer())
+                            .child(send_label)
+                            .child(icon(Icon::ArrowUp).size(px(14.)).text_color(theme.bg))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.send_handoff(window, cx)),
+                            ),
+                    ),
+            );
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000066))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+}
+
+fn relative_h() -> gpui::DefiniteLength {
+    gpui::relative(0.92)
+}

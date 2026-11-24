@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
-use bhippi_protocol::{AdapterError, Capabilities, Install, ToolKind};
+use bhippi_protocol::{
+    AdapterError, Capabilities, ChatOrigin, HandoffDirection, Install, ToolKind,
+};
 use bhippi_store::NewAccount;
 
 use super::*;
@@ -1507,4 +1509,166 @@ fn the_account_api_manages_profiles_settings_and_announces_changes() {
     assert_eq!(h.core.accounts("codex").len(), 1);
     assert!(matches!(h.core.rename_account(&work.id, "x"), Err(AccountError::UnknownAccount(_))));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+// ----- The hub: handoffs and chats started outside the UI -----
+
+/// Waits until `chat_id`'s stored events satisfy `done`.
+fn wait_stored(store: &SharedStore, chat_id: &str, done: impl Fn(&[AgentEvent]) -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let events = lock(store).list_events(chat_id).unwrap();
+        if done(&events) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out; stored {events:#?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn replied(events: &[AgentEvent]) -> bool {
+    events.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. }))
+        && matches!(events.last(), Some(AgentEvent::Status { status: ChatStatus::Idle }))
+}
+
+#[test]
+fn the_hub_creates_chats_sends_and_reads_replies() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let hub = h.core.hub();
+    let notices = h.core.notices();
+    let project_id = lock(&h.store).list_projects().unwrap()[0].id.clone();
+    let chat = hub
+        .create_chat(NewChat {
+            project_id,
+            agent_id: "scripted".into(),
+            model: Some("m1".into()),
+            effort: None,
+            mode: PermissionMode::Plan,
+            origin: ChatOrigin::Orchestrator,
+            parent_chat_id: Some(h.target.chat_id.clone()),
+            placement: Placement::Auto,
+        })
+        .unwrap();
+    assert_eq!(chat.planet_name, "Mercury");
+    assert_eq!(
+        (chat.origin, chat.mode, chat.model.as_deref()),
+        (ChatOrigin::Orchestrator, PermissionMode::Plan, Some("m1"))
+    );
+    assert_eq!(notices.try_recv(), Ok(HubNotice::ChatsChanged));
+    assert_eq!(
+        lock(&h.store).count_children(&h.target.chat_id, ChatOrigin::Orchestrator).unwrap(),
+        1
+    );
+
+    assert_eq!(hub.last_reply(&chat.id).unwrap(), None);
+    hub.send(&chat.id, "brief").unwrap();
+    wait_stored(&h.store, &chat.id, replied);
+    assert_eq!(hub.last_reply(&chat.id).unwrap().as_deref(), Some("Hello, brief"));
+    assert_eq!(hub.status(&chat.id).unwrap(), ChatStatus::Idle);
+    // The session ran with the chat's saved settings.
+    let starts = lock(&h.starts);
+    assert_eq!((starts[0].model.as_deref(), starts[0].mode), (Some("m1"), PermissionMode::Plan));
+    drop(starts);
+
+    assert!(matches!(hub.send("nope", "x"), Err(HubError::UnknownChat(_))));
+    let unknown = NewChat {
+        project_id: "p".into(),
+        agent_id: "missing".into(),
+        model: None,
+        effort: None,
+        mode: PermissionMode::Ask,
+        origin: ChatOrigin::User,
+        parent_chat_id: None,
+        placement: Placement::Shared,
+    };
+    assert!(matches!(hub.create_chat(unknown), Err(HubError::UnknownAgent(_))));
+}
+
+#[test]
+fn a_handoff_links_both_chats_and_sends_the_brief_first() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("build the parser");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let hub = h.core.hub();
+    let source = h.target.chat_id.clone();
+
+    let draft = hub.draft_brief(&source, Some("Mind the tests")).unwrap();
+    assert!(draft.brief.starts_with("# Handoff from Sun (Scripted · demo-app)"), "{}", draft.brief);
+    assert!(draft.brief.contains("## Goal\nbuild the parser"));
+    assert!(draft.brief.contains("Mind the tests"));
+    assert!(draft.brief.contains("> Hello, build the parser"));
+    assert!(draft.brief.contains("same project folder"));
+
+    let outcome = hub
+        .handoff(HandoffRequest {
+            from_chat_id: source.clone(),
+            agent_id: "scripted".into(),
+            model: None,
+            effort: None,
+            mode: None,
+            brief_md: format!("  {}  ", draft.brief),
+            files: vec!["src/parser.rs".into()],
+            same_workspace: true,
+        })
+        .unwrap();
+    let target = outcome.chat.clone();
+    assert_eq!(target.planet_name, "Mercury");
+    assert_eq!(
+        (target.origin, target.parent_chat_id.as_deref()),
+        (ChatOrigin::Handoff, Some(source.as_str()))
+    );
+    // Same folder as the source (shared; worktree sharing is covered by the store's tests).
+    assert_eq!(target.branch, None);
+    assert_eq!(outcome.handoff.files, ["src/parser.rs"]);
+    assert_eq!(outcome.handoff.brief_md, draft.brief.trim());
+
+    wait_stored(&h.store, &target.id, replied);
+    let received = lock(&h.store).list_events(&target.id).unwrap();
+    assert!(
+        matches!(&received[0], AgentEvent::Handoff { direction: HandoffDirection::From, chat_name, chat_id, .. } if chat_name == "Sun" && *chat_id == source)
+    );
+    assert!(
+        matches!(&received[1], AgentEvent::UserMessage { text, .. } if text.starts_with("# Handoff from Sun"))
+    );
+    let sent = lock(&h.store).list_events(&source).unwrap();
+    assert!(
+        matches!(sent.last(), Some(AgentEvent::Handoff { direction: HandoffDirection::To, chat_name, .. }) if chat_name == "Mercury")
+    );
+    // The new chat's first turn ended, so the handoff is done.
+    let stored = lock(&h.store).handoff(&outcome.handoff.id).unwrap().unwrap();
+    assert_eq!(stored.status, bhippi_protocol::HandoffStatus::Done);
+    let starts = lock(&h.starts);
+    assert_eq!(starts.last().unwrap().cwd, Path::new(r"D:\Projects\demo-app"));
+    drop(starts);
+
+    let empty = HandoffRequest {
+        from_chat_id: source,
+        agent_id: "scripted".into(),
+        model: None,
+        effort: None,
+        mode: None,
+        brief_md: "   ".into(),
+        files: Vec::new(),
+        same_workspace: true,
+    };
+    assert!(matches!(hub.handoff(empty), Err(HubError::Invalid(_))));
+}
+
+#[test]
+fn the_orchestrator_works_in_a_hidden_project() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let hub = h.core.hub();
+    let dir = std::env::temp_dir().join(format!("bhippi-orch-{}", uuid::Uuid::new_v4().simple()));
+    let project = hub.orchestrator_project(&dir).unwrap();
+    assert_eq!(hub.orchestrator_project(&dir).unwrap(), project);
+    assert!(dir.is_dir());
+    assert!(!lock(&h.store).list_projects().unwrap().iter().any(|p| p.id == project.id));
+
+    let root = dir.join("projects");
+    let made = hub.create_project(&root, "Invoice Tracker").unwrap();
+    assert_eq!(made.name, "Invoice Tracker");
+    assert_eq!(h.core.notices().try_recv(), Ok(HubNotice::ProjectsChanged));
+    assert!(hub.create_project(&root, "Invoice Tracker").is_err());
+    assert!(hub.create_project(&root, "a/b").is_err());
+    let _ = std::fs::remove_dir_all(&dir);
 }

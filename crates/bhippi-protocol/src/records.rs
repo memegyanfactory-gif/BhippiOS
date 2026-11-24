@@ -35,6 +35,89 @@ pub struct Chat {
     pub archived: bool,
     pub created_at: i64,
     pub updated_at: i64,
+    /// The chat this one was started from (a handoff's source, or the
+    /// Orchestrator chat that spawned it).
+    pub parent_chat_id: Option<String>,
+    /// How the chat came to be.
+    pub origin: ChatOrigin,
+}
+
+/// Who started a chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChatOrigin {
+    /// The user, from the sidebar or a project.
+    #[default]
+    User,
+    /// A handoff from another chat (`parent_chat_id`).
+    Handoff,
+    /// The Orchestrator's `chat_spawn` (`parent_chat_id` is its chat).
+    Orchestrator,
+}
+
+impl ChatOrigin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Handoff => "handoff",
+            Self::Orchestrator => "orchestrator",
+        }
+    }
+
+    /// Unknown values read back from storage fall back to `User`.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "handoff" => Self::Handoff,
+            "orchestrator" => Self::Orchestrator,
+            _ => Self::User,
+        }
+    }
+}
+
+/// Work passed from one chat to another: the brief the new chat got first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handoff {
+    pub id: String,
+    pub from_chat_id: Option<String>,
+    pub to_chat_id: Option<String>,
+    /// The brief, as sent (markdown).
+    pub brief_md: String,
+    /// Changed files attached to the brief, relative to the chat's folder.
+    pub files: Vec<String>,
+    pub status: HandoffStatus,
+    /// Unix milliseconds.
+    pub created_at: i64,
+}
+
+/// Where a handoff stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HandoffStatus {
+    /// The brief went to the new chat as its first message.
+    #[default]
+    Sent,
+    /// The new chat finished its first turn on the brief.
+    Done,
+    /// The new chat could not start on it.
+    Failed,
+}
+
+impl HandoffStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sent => "sent",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            _ => Self::Sent,
+        }
+    }
 }
 
 /// Where a chat's agent edits files.

@@ -3,6 +3,8 @@
 //! per-run bearer token, and offers the built-in browser to agents.
 //!
 //! - [`rpc`]: JSON-RPC / MCP message handling, independent of transport.
+//! - [`chats`]: `handoff_create` for every chat and the Orchestrator's tools
+//!   (projects and chats) for its own chat, over [`chats::ChatOps`].
 //! - [`tools`]: the browser tools over [`tools::BrowserOps`] (implemented by
 //!   [`bhippi_browser::BrowserHost`]).
 //! - [`http`]: the HTTP server; each chat gets its own path
@@ -11,11 +13,13 @@
 //!   MCP servers (`bhippi --mcp-bridge <url>`, token in `BHIPPI_MCP_TOKEN`).
 
 pub mod bridge;
+pub mod chats;
 pub mod http;
 pub mod rpc;
 mod scripts;
 pub mod tools;
 
+pub use chats::{AllTools, ChatOps, ChatTools, CoreChatOps};
 pub use http::McpServer;
 pub use rpc::{Caller, ToolOutput, ToolSet};
 pub use tools::{BrowserOps, BrowserTools};

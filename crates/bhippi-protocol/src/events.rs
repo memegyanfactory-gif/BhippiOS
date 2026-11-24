@@ -272,11 +272,31 @@ pub enum AgentEvent {
     AccountResumed {
         account: String,
     },
+    /// Written by the core: work was handed from one chat to another. The
+    /// source chat records `To` ("Handed off to Venus"), the new chat
+    /// records `From` ("Continued from Mercury"), before the brief arrives.
+    Handoff {
+        handoff_id: String,
+        direction: HandoffDirection,
+        /// The other chat's id and planet name.
+        chat_id: String,
+        chat_name: String,
+    },
     Error {
         message: String,
         #[serde(default)]
         fatal: bool,
     },
+}
+
+/// Which side of a handoff a chat is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HandoffDirection {
+    /// This chat handed its work to the other one.
+    To,
+    /// This chat continues work handed over by the other one.
+    From,
 }
 
 impl AgentEvent {
@@ -300,6 +320,7 @@ impl AgentEvent {
             Self::AccountSwitched { .. } => "account-switched",
             Self::NoAccountAvailable { .. } => "no-account-available",
             Self::AccountResumed { .. } => "account-resumed",
+            Self::Handoff { .. } => "handoff",
             Self::Error { .. } => "error",
         }
     }
@@ -332,6 +353,12 @@ mod tests {
             },
             AgentEvent::NoAccountAvailable { resets_at: None },
             AgentEvent::AccountResumed { account: "Work".into() },
+            AgentEvent::Handoff {
+                handoff_id: "h".into(),
+                direction: HandoffDirection::To,
+                chat_id: "c".into(),
+                chat_name: "Venus".into(),
+            },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];
         for event in events {

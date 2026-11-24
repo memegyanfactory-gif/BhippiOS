@@ -1,0 +1,348 @@
+//! The handoff brief: what a new chat needs to continue another chat's work,
+//! built from the source chat's transcript and the files it changed.
+//!
+//! Pure functions over stored events; no agent is asked. The user edits the
+//! result before it is sent, so it errs on the side of short and factual.
+
+use bhippi_protocol::{AgentEvent, PlanItemStatus};
+
+/// The first line of every brief; also how a brief is recognised later.
+pub const BRIEF_TITLE: &str = "# Handoff from ";
+
+const MAX_GOAL: usize = 600;
+const MAX_REQUEST: usize = 300;
+const MAX_SUMMARY: usize = 1_200;
+const MAX_DECISIONS: usize = 5;
+const MAX_FILES: usize = 40;
+
+/// Where the brief's facts come from.
+#[derive(Debug, Clone, Default)]
+pub struct BriefInput<'a> {
+    /// The source chat's planet name ("Mercury").
+    pub source_name: &'a str,
+    pub project_name: &'a str,
+    /// The source chat's agent ("Claude").
+    pub agent_name: &'a str,
+    /// The worktree branch the new chat continues on, if any.
+    pub branch: Option<&'a str>,
+    /// The source chat's stored events, oldest first.
+    pub events: &'a [AgentEvent],
+    /// Changed files from git, relative to the chat's folder.
+    pub changed_files: &'a [String],
+    /// What the user added in the handoff dialog.
+    pub note: Option<&'a str>,
+}
+
+/// The facts a brief is made of, before formatting.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BriefParts {
+    /// The chat's first request (or the goal of the brief it started from).
+    pub goal: Option<String>,
+    /// The user's latest requests after the first, oldest first (at most 3).
+    pub recent_requests: Vec<String>,
+    /// The agent's last reply: where the work stands.
+    pub last_reply: Option<String>,
+    /// Sentences from the agent's replies that record a decision.
+    pub decisions: Vec<String>,
+    /// Plan items not yet done, from the latest plan.
+    pub open_tasks: Vec<String>,
+    /// Plan items already done.
+    pub done_tasks: Vec<String>,
+    /// Changed files: git's list first, then files the agent reported editing.
+    pub files: Vec<String>,
+}
+
+/// Collects the facts for a brief from a transcript and git's changed files.
+pub fn brief_parts(events: &[AgentEvent], changed_files: &[String]) -> BriefParts {
+    let mut parts = BriefParts::default();
+    let mut requests: Vec<&str> = Vec::new();
+    let mut replies: Vec<&str> = Vec::new();
+    let mut plan = None;
+    let mut reported_files: Vec<&str> = Vec::new();
+    for event in events {
+        match event {
+            AgentEvent::UserMessage { text, .. } => requests.push(text),
+            AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => replies.push(text),
+            AgentEvent::PlanUpdate { items } => plan = Some(items),
+            AgentEvent::FileChanged { path, .. } => reported_files.push(path),
+            _ => {}
+        }
+    }
+
+    if let Some(first) = requests.first() {
+        let goal = goal_of_brief(first).unwrap_or(first);
+        parts.goal = Some(clip(&one_paragraph(goal), MAX_GOAL)).filter(|g| !g.is_empty());
+    }
+    let later = requests.get(1..).unwrap_or_default();
+    parts.recent_requests = later[later.len().saturating_sub(3)..]
+        .iter()
+        .map(|r| clip(&one_paragraph(r), MAX_REQUEST))
+        .filter(|r| !r.is_empty())
+        .collect();
+    parts.last_reply = replies.last().map(|r| clip(r.trim(), MAX_SUMMARY));
+    for reply in &replies {
+        for sentence in sentences(reply) {
+            if is_decision(&sentence) && !parts.decisions.contains(&sentence) {
+                parts.decisions.push(sentence);
+            }
+        }
+    }
+    let keep = parts.decisions.len().saturating_sub(MAX_DECISIONS);
+    parts.decisions.drain(..keep);
+    if let Some(items) = plan {
+        for item in items {
+            let content = one_paragraph(&item.content);
+            match item.status {
+                PlanItemStatus::Completed => parts.done_tasks.push(content),
+                PlanItemStatus::Pending | PlanItemStatus::InProgress => {
+                    parts.open_tasks.push(content)
+                }
+            }
+        }
+    }
+    for file in changed_files.iter().map(String::as_str).chain(reported_files) {
+        let file = file.replace('\\', "/");
+        if !file.is_empty() && !parts.files.contains(&file) {
+            parts.files.push(file);
+        }
+    }
+    parts.files.truncate(MAX_FILES);
+    parts
+}
+
+/// The brief, in markdown, ready for the user to edit.
+pub fn build_brief(input: &BriefInput<'_>) -> String {
+    let parts = brief_parts(input.events, input.changed_files);
+    let mut out = format!("{BRIEF_TITLE}{}", input.source_name);
+    let context: Vec<&str> =
+        [input.agent_name, input.project_name].into_iter().filter(|s| !s.is_empty()).collect();
+    if !context.is_empty() {
+        out.push_str(&format!(" ({})", context.join(" · ")));
+    }
+    out.push_str(
+        "\n\nYou are taking over work another agent started. Read this brief, check the \
+         files it names, then continue. Ask if something here does not match what you find.\n",
+    );
+
+    section(&mut out, "Goal", parts.goal.as_deref().unwrap_or("(not stated in the chat)"));
+    if let Some(note) = input.note.map(str::trim).filter(|n| !n.is_empty()) {
+        section(&mut out, "Note from the user", note);
+    }
+    if !parts.recent_requests.is_empty() {
+        section(&mut out, "Latest requests", &bullets(&parts.recent_requests));
+    }
+    if let Some(reply) = &parts.last_reply {
+        section(&mut out, "Where it stands (the last reply)", &quote(reply));
+    }
+    if !parts.decisions.is_empty() {
+        section(&mut out, "Decisions made", &bullets(&parts.decisions));
+    }
+    if !parts.done_tasks.is_empty() || !parts.open_tasks.is_empty() {
+        let mut tasks: Vec<String> =
+            parts.done_tasks.iter().map(|t| format!("- [x] {t}")).collect();
+        tasks.extend(parts.open_tasks.iter().map(|t| format!("- [ ] {t}")));
+        section(&mut out, "Tasks", &tasks.join("\n"));
+    }
+    if !parts.files.is_empty() {
+        let files: Vec<String> = parts.files.iter().map(|f| format!("`{f}`")).collect();
+        section(&mut out, "Changed files", &bullets(&files));
+    }
+    let workspace = match input.branch {
+        Some(branch) => format!(
+            "You work in the same folder on branch `{branch}`; the changes above are already there."
+        ),
+        None => "You work in the same project folder; the changes above are already there.".into(),
+    };
+    section(&mut out, "Where you work", &workspace);
+    section(
+        &mut out,
+        "How to verify",
+        "Run the project's build and tests before and after your changes, and say what you ran.",
+    );
+    out
+}
+
+/// The goal section of a message that is itself a brief.
+fn goal_of_brief(text: &str) -> Option<&str> {
+    if !text.starts_with(BRIEF_TITLE) {
+        return None;
+    }
+    let start = text.find("## Goal\n")? + "## Goal\n".len();
+    let rest = &text[start..];
+    let end = rest.find("\n## ").unwrap_or(rest.len());
+    Some(rest[..end].trim())
+}
+
+fn section(out: &mut String, title: &str, body: &str) {
+    out.push_str(&format!("\n## {title}\n{}\n", body.trim_end()));
+}
+
+fn bullets(items: &[String]) -> String {
+    items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n")
+}
+
+fn quote(text: &str) -> String {
+    text.lines()
+        .map(|l| if l.is_empty() { ">".into() } else { format!("> {l}") })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Whitespace runs folded into single spaces.
+fn one_paragraph(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// At most `max` characters, cut at a word with "…" when shortened.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max).collect();
+    let cut = cut.rfind(char::is_whitespace).map_or(cut.as_str(), |i| &cut[..i]);
+    format!("{}…", cut.trim_end())
+}
+
+/// Plain sentences of a markdown reply (code blocks skipped).
+fn sentences(text: &str) -> Vec<String> {
+    let mut prose = String::new();
+    let mut in_code = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if !in_code {
+            let line = line.trim().trim_start_matches(['#', '>', '-', '*', ' ']);
+            prose.push_str(line);
+            prose.push(' ');
+        }
+    }
+    prose
+        .split_inclusive(['.', '!', '?'])
+        .map(|s| one_paragraph(&s.replace("**", "").replace('`', "")))
+        .filter(|s| s.len() > 8)
+        .collect()
+}
+
+fn is_decision(sentence: &str) -> bool {
+    const MARKERS: [&str; 9] = [
+        "decided",
+        "decision",
+        "i'll use",
+        "we'll use",
+        "going with",
+        "chose ",
+        "instead of",
+        "settled on",
+        "opted",
+    ];
+    let lower = sentence.to_lowercase();
+    sentence.len() <= 280 && MARKERS.iter().any(|m| lower.contains(m))
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::{FileChange, PlanItem};
+
+    use super::*;
+
+    fn user(text: &str) -> AgentEvent {
+        AgentEvent::UserMessage { message_id: "u".into(), text: text.into() }
+    }
+
+    fn reply(text: &str) -> AgentEvent {
+        AgentEvent::MessageDone { message_id: "m".into(), text: text.into() }
+    }
+
+    fn transcript() -> Vec<AgentEvent> {
+        vec![
+            user("Build an invoice tracker\nwith a SQLite backend."),
+            reply("I decided to use rusqlite instead of diesel. The schema is in `db.rs`."),
+            user("Add a CSV export"),
+            AgentEvent::PlanUpdate {
+                items: vec![
+                    PlanItem { content: "Schema".into(), status: PlanItemStatus::Completed },
+                    PlanItem { content: "CSV export".into(), status: PlanItemStatus::InProgress },
+                    PlanItem { content: "Tests".into(), status: PlanItemStatus::Pending },
+                ],
+            },
+            AgentEvent::FileChanged { path: "src\\export.rs".into(), change: FileChange::Created },
+            user("Also make the dates ISO 8601"),
+            reply("Export works.\n\n```rust\nfn main() {}\n```\nDates are next."),
+            AgentEvent::Status { status: bhippi_protocol::ChatStatus::Idle },
+        ]
+    }
+
+    #[test]
+    fn parts_come_from_the_transcript_and_git() {
+        let parts = brief_parts(&transcript(), &["src/db.rs".into(), "src/export.rs".into()]);
+        assert_eq!(parts.goal.as_deref(), Some("Build an invoice tracker with a SQLite backend."));
+        assert_eq!(parts.recent_requests, ["Add a CSV export", "Also make the dates ISO 8601"]);
+        assert!(parts.last_reply.as_deref().unwrap().starts_with("Export works."));
+        assert_eq!(parts.decisions, ["I decided to use rusqlite instead of diesel."]);
+        assert_eq!(parts.done_tasks, ["Schema"]);
+        assert_eq!(parts.open_tasks, ["CSV export", "Tests"]);
+        // Git's list first; the agent's report is folded in without duplicates.
+        assert_eq!(parts.files, ["src/db.rs", "src/export.rs"]);
+    }
+
+    #[test]
+    fn the_brief_has_every_section_in_order() {
+        let changed = ["src/db.rs".to_string()];
+        let brief = build_brief(&BriefInput {
+            source_name: "Mercury",
+            project_name: "Invoices",
+            agent_name: "Claude",
+            branch: Some("bhippi/mercury"),
+            events: &transcript(),
+            changed_files: &changed,
+            note: Some("  Keep the API stable.  "),
+        });
+        assert!(brief.starts_with("# Handoff from Mercury (Claude · Invoices)\n"), "{brief}");
+        let order = [
+            "## Goal\nBuild an invoice tracker",
+            "## Note from the user\nKeep the API stable.",
+            "## Latest requests\n- Add a CSV export\n- Also make the dates ISO 8601",
+            "## Where it stands (the last reply)\n> Export works.",
+            "## Decisions made\n- I decided to use rusqlite",
+            "## Tasks\n- [x] Schema\n- [ ] CSV export\n- [ ] Tests",
+            "## Changed files\n- `src/db.rs`\n- `src/export.rs`",
+            "## Where you work\nYou work in the same folder on branch `bhippi/mercury`",
+            "## How to verify",
+        ];
+        let mut at = 0;
+        for part in order {
+            let found = brief[at..].find(part).unwrap_or_else(|| panic!("{part:?} in {brief}"));
+            at += found + part.len();
+        }
+    }
+
+    #[test]
+    fn an_empty_chat_still_gives_a_usable_brief() {
+        let brief = build_brief(&BriefInput { source_name: "Sun", ..Default::default() });
+        assert!(brief.starts_with("# Handoff from Sun\n"));
+        assert!(brief.contains("## Goal\n(not stated in the chat)"));
+        assert!(!brief.contains("## Tasks") && !brief.contains("## Changed files"));
+        assert!(brief.contains("same project folder"));
+    }
+
+    #[test]
+    fn a_chat_started_by_a_brief_keeps_the_original_goal() {
+        let first = build_brief(&BriefInput {
+            source_name: "Mercury",
+            events: &[user("Write the parser")],
+            ..Default::default()
+        });
+        let parts = brief_parts(&[user(&first), reply("Done.")], &[]);
+        assert_eq!(parts.goal.as_deref(), Some("Write the parser"));
+    }
+
+    #[test]
+    fn long_text_is_clipped_at_a_word() {
+        let long = "word ".repeat(400);
+        let parts = brief_parts(&[user(&long)], &[]);
+        let goal = parts.goal.unwrap();
+        assert!(goal.chars().count() <= MAX_GOAL + 1 && goal.ends_with("word…"), "{goal}");
+    }
+}

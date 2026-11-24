@@ -128,6 +128,7 @@ fn main() -> Result<()> {
         workspace::init(cx);
         bhippi_terminal::init(cx);
         shell::menu::init(cx);
+        shell::orchestrator::init(cx);
 
         let options = if launch.smoke {
             // The smoke run keeps a fixed-size framed window, so its screenshots compare.
@@ -162,19 +163,32 @@ fn main() -> Result<()> {
             }
         };
 
-        let worktrees_root = launch.data_dir.join("worktrees");
         let smoke_store = store.clone();
         let smoke_agent = default_agent.clone();
         let shell_store = store.clone();
         let assets = find_assets();
         let data_dir = launch.data_dir.clone();
         let opened = cx.open_window(options, |window, cx| {
+            // `project_create` from the Orchestrator uses the Projects folder setting.
+            let root_store = store.clone();
+            let projects_root = Arc::new(move || shell::projects_root(&root_store));
             // The browser's tabs are child windows of this window.
-            let web = browser::start(&data_dir, browser::window_hwnd(window), store.clone(), &core);
+            let (web, mcp) = browser::start(
+                &data_dir,
+                browser::window_hwnd(window),
+                store.clone(),
+                &core,
+                projects_root,
+            );
             let workspace = cx.new(|cx| {
-                Workspace::new(store, core, updates, default_agent, worktrees_root, window, cx)
+                Workspace::new(store, core, updates, default_agent, &data_dir, window, cx)
             });
-            cx.new(|cx| Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx))
+            cx.new(|cx| {
+                let mut shell =
+                    Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx);
+                shell.set_mcp(mcp);
+                shell
+            })
         });
         let window = match opened {
             Ok(window) => window,

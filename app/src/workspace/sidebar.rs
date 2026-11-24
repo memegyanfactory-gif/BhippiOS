@@ -1,7 +1,7 @@
 //! Sidebar: New / Search / Mission Control, projects with their chats, the
 //! agent picker (under New's chevron) and the version row.
 
-use bhippi_protocol::{Chat, ChatStatus, Project};
+use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, Project};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::Theme;
 use bhippi_ui::{TextInput, TextInputEvent};
@@ -507,6 +507,23 @@ impl Workspace {
                     .when(!active, |t| t.text_color(theme.text_muted))
                     .child(chat.display_name().to_string()),
             )
+            // Chats the Orchestrator started say so.
+            .when(chat.origin == ChatOrigin::Orchestrator, |row| {
+                row.child(
+                    div()
+                        .id(SharedString::from(format!("from-orchestrator-{}", chat.id)))
+                        .flex_none()
+                        .px(px(5.))
+                        .py(px(1.))
+                        .rounded(px(4.))
+                        .bg(theme.bg_hover)
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(10.5))
+                        .text_color(theme.text_faint)
+                        .child("from Orchestrator"),
+                )
+            })
             .when_some(dot, |row, color| {
                 row.child(div().flex_none().size(px(7.)).rounded_full().bg(color))
             })
@@ -535,7 +552,8 @@ impl Workspace {
                 .child(icon(glyph).text_color(theme.text_muted))
                 .child(label)
         };
-        let (split_id, archive_id) = (chat.id.clone(), chat.id.clone());
+        let (split_id, archive_id, handoff_id) =
+            (chat.id.clone(), chat.id.clone(), chat.id.clone());
         deferred(
             anchored().anchor(Corner::TopRight).offset(point(px(24.), px(26.))).child(
                 div()
@@ -561,6 +579,14 @@ impl Workspace {
                                 this.chat_menu = None;
                                 this.open_chat(&split_id, OpenMode::Split, window, cx);
                                 cx.notify();
+                            }),
+                        ),
+                    )
+                    .child(
+                        item(format!("handoff-{}", chat.id), Icon::Switch, "Hand off…").on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_handoff(&handoff_id, window, cx);
                             }),
                         ),
                     )

@@ -25,8 +25,8 @@ use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font};
 use crate::transcript::{
-    AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, ToolCall, ToolState,
-    Transcript, TranscriptItem,
+    AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, HandoffLink, ToolCall,
+    ToolState, Transcript, TranscriptItem,
 };
 
 const KEY_CONTEXT: &str = "BhippiChatView";
@@ -72,6 +72,10 @@ pub enum ChatViewEvent {
     /// Install, sign in to, or update this provider.
     OpenProviderSetup {
         agent_id: String,
+    },
+    /// A handoff card was clicked: show the other chat.
+    OpenChat {
+        chat_id: String,
     },
 }
 
@@ -349,6 +353,13 @@ impl ChatView {
             self.run_started = None;
             self.ticker = None;
         }
+    }
+
+    /// Shows the start of the conversation and stops following new content.
+    pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
+        self.following = false;
+        self.list_state.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
+        cx.notify();
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -875,6 +886,14 @@ impl ChatView {
             TranscriptItem::AccountChange(change) => {
                 account_change(change, &theme).into_any_element()
             }
+            TranscriptItem::Handoff(link) => {
+                let chat_id = link.chat_id.clone();
+                handoff_card(link, ix, &theme)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatViewEvent::OpenChat { chat_id: chat_id.clone() });
+                    }))
+                    .into_any_element()
+            }
         };
 
         div()
@@ -1285,6 +1304,67 @@ fn account_change(change: &AccountChange, theme: &Theme) -> impl IntoElement {
             theme.bg_hover,
         ),
     }
+}
+
+/// "Handed off to Venus ›" / "Continued from Mercury ›": a bordered card
+/// that opens the other chat.
+fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let (lead, detail) = match link.direction {
+        bhippi_protocol::HandoffDirection::To => {
+            ("Handed off to", "A new chat continues this work with the brief. Open it")
+        }
+        bhippi_protocol::HandoffDirection::From => {
+            ("Continued from", "The brief below was written from that chat. Open it")
+        }
+    };
+    let hover = theme.bg_hover;
+    div()
+        .id(SharedString::from(format!("handoff-{ix}")))
+        .flex()
+        .items_center()
+        .gap_3()
+        .w_full()
+        .px_3()
+        .py(px(10.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.bg_raised)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(8.))
+                .bg(theme.bg_active)
+                .child(icon(Icon::Switch).text_color(theme.accent)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .text_size(px(14.))
+                        .child(div().text_color(theme.text_muted).child(lead))
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(theme.text)
+                                .child(link.chat_name.clone()),
+                        ),
+                )
+                .child(div().text_size(px(12.)).text_color(theme.text_faint).child(detail)),
+        )
+        .child(icon(Icon::ChevronRight).text_color(theme.text_faint))
 }
 
 fn notice(glyph: Icon, message: String, color: gpui::Rgba, tint: gpui::Rgba) -> impl IntoElement {

@@ -168,6 +168,17 @@ impl TextInput {
         cx.notify();
     }
 
+    /// Puts the cursor at the start and scrolls to the top (e.g. after
+    /// filling in a long draft for the user to read).
+    pub fn scroll_to_start(&mut self, cx: &mut Context<Self>) {
+        self.selected_range = 0..0;
+        self.selection_reversed = false;
+        self.goal_x = None;
+        self.scroll_top = px(0.);
+        self.scroll_to_cursor = true;
+        cx.notify();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_text(String::new(), cx);
         self.scroll_top = px(0.);

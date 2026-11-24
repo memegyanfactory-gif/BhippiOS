@@ -1,0 +1,326 @@
+//! [`ChatHub`]: a cheap, cloneable handle on the core for work that starts
+//! chats rather than only talking to them: handoffs, the Orchestrator's
+//! tools, and new projects. Usable from any thread; the git and file work
+//! it does blocks, so call it off the UI thread.
+//!
+//! The hub tells the UI what changed through [`HubNotice`]s (see
+//! [`crate::Core::notices`]), so chats it creates show up in the sidebar.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bhippi_protocol::{
+    AgentEvent, Chat, ChatOrigin, ChatStatus, Handoff, HandoffDirection, PermissionMode, Project,
+};
+use bhippi_store::{NewHandoff, StoreError};
+
+use crate::brief::{BriefInput, build_brief};
+use crate::{ChatCommand, ChatSettings, ChatTarget, Inner, chat_cwd, lock, prepare_worktree};
+
+/// Something the UI should catch up on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HubNotice {
+    /// Chats were created or changed outside the UI: re-read the list.
+    ChatsChanged,
+    /// A project was created: re-read the projects.
+    ProjectsChanged,
+    /// Bring this project's window to the front (`project_open`).
+    ShowProject(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HubError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error("there is no chat \"{0}\"")]
+    UnknownChat(String),
+    #[error("there is no project \"{0}\"")]
+    UnknownProject(String),
+    #[error("no agent named \"{0}\" is set up")]
+    UnknownAgent(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// Where a new chat's agent works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placement {
+    /// The project folder, or its own worktree when other chats already use
+    /// the folder of a git project (as the sidebar's New does).
+    Auto,
+    /// The project folder, whatever else runs there.
+    Shared,
+    /// The same folder (and worktree branch) as this chat.
+    SameAs(String),
+}
+
+/// What [`ChatHub::create_chat`] needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewChat {
+    pub project_id: String,
+    pub agent_id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
+    pub origin: ChatOrigin,
+    pub parent_chat_id: Option<String>,
+    pub placement: Placement,
+}
+
+/// A handoff to a new chat in the source chat's project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffRequest {
+    pub from_chat_id: String,
+    pub agent_id: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// `None`: the source chat's mode.
+    pub mode: Option<PermissionMode>,
+    /// The brief, as the user left it; sent as the new chat's first message.
+    pub brief_md: String,
+    pub files: Vec<String>,
+    /// Continue in the source chat's folder and branch (the default), or let
+    /// the new chat get its own worktree.
+    pub same_workspace: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffOutcome {
+    pub handoff: Handoff,
+    pub chat: Chat,
+}
+
+/// A brief ready for the user to edit, and the changed files it lists.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BriefDraft {
+    pub brief: String,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct ChatHub {
+    pub(crate) inner: Arc<Inner>,
+    pub(crate) runtime: tokio::runtime::Handle,
+}
+
+impl ChatHub {
+    /// Registered agent ids, in order.
+    pub fn agent_ids(&self) -> Vec<String> {
+        self.inner.agent_order.clone()
+    }
+
+    pub fn has_agent(&self, agent_id: &str) -> bool {
+        self.inner.adapters.contains_key(agent_id)
+    }
+
+    /// The agent's display name ("Claude"), or its id when unknown.
+    pub fn agent_name(&self, agent_id: &str) -> String {
+        self.inner
+            .adapters
+            .get(agent_id)
+            .map_or_else(|| agent_id.to_string(), |a| a.display_name().to_string())
+    }
+
+    /// Reads the store under its lock.
+    pub fn with_store<T>(&self, f: impl FnOnce(&mut bhippi_store::Store) -> T) -> T {
+        f(&mut lock(&self.inner.store))
+    }
+
+    pub fn chat(&self, chat_id: &str) -> Result<Chat, HubError> {
+        lock(&self.inner.store).chat(chat_id)?.ok_or_else(|| HubError::UnknownChat(chat_id.into()))
+    }
+
+    pub fn project(&self, project_id: &str) -> Result<Project, HubError> {
+        lock(&self.inner.store)
+            .project(project_id)?
+            .ok_or_else(|| HubError::UnknownProject(project_id.into()))
+    }
+
+    /// Tells the UI to catch up.
+    pub fn notify(&self, notice: HubNotice) {
+        let _ = self.inner.notices.0.try_send(notice);
+    }
+
+    /// Creates a chat (planet-named, like the sidebar's New), gives it its
+    /// settings, origin and folder, and tells the UI.
+    pub fn create_chat(&self, new: NewChat) -> Result<Chat, HubError> {
+        if !self.has_agent(&new.agent_id) {
+            return Err(HubError::UnknownAgent(new.agent_id));
+        }
+        let project = self.project(&new.project_id)?;
+        let chat = {
+            let mut store = lock(&self.inner.store);
+            let chat = store.create_chat(&project.id, &new.agent_id)?;
+            store.set_chat_settings(
+                &chat.id,
+                &new.agent_id,
+                new.model.as_deref(),
+                new.effort.as_deref(),
+                new.mode,
+            )?;
+            store.set_chat_origin(&chat.id, new.origin, new.parent_chat_id.as_deref())?;
+            if let Placement::SameAs(source) = &new.placement {
+                store.share_workspace(&chat.id, source)?;
+            }
+            chat
+        };
+        if new.placement == Placement::Auto {
+            let others = lock(&self.inner.store).count_active_chats_in_project(&project.id)?;
+            let root = lock(&self.inner.worktrees_root).clone();
+            if let Some(root) = root
+                && others > 1
+                && bhippi_git::is_repo(Path::new(&project.path))
+                && let Err(err) = prepare_worktree(&self.inner.store, &chat, &project, &root)
+            {
+                // The chat still works, in the shared project folder.
+                eprintln!("chat {} shares the project folder: {err}", chat.planet_name);
+            }
+        }
+        self.notify(HubNotice::ChatsChanged);
+        self.chat(&chat.id)
+    }
+
+    /// Sends a message to a chat's agent in the chat's own folder, with its
+    /// saved settings, starting the agent when needed.
+    pub fn send(&self, chat_id: &str, text: &str) -> Result<(), HubError> {
+        let chat = self.chat(chat_id)?;
+        if chat.archived {
+            return Err(HubError::Invalid(format!("{} is archived", chat.planet_name)));
+        }
+        let project = self.project(&chat.project_id)?;
+        let cwd = chat_cwd(&self.inner.store, chat_id, &project)
+            .map_err(|e| HubError::Invalid(e.to_string()))?;
+        let target = ChatTarget {
+            chat_id: chat.id.clone(),
+            agent_id: chat.agent_id.clone(),
+            cwd,
+            settings: ChatSettings { model: chat.model, effort: chat.effort, mode: chat.mode },
+        };
+        crate::dispatch(
+            &self.inner,
+            &self.runtime,
+            target.clone(),
+            ChatCommand::Send(text.to_string(), target),
+        );
+        Ok(())
+    }
+
+    pub fn status(&self, chat_id: &str) -> Result<ChatStatus, HubError> {
+        Ok(self.chat(chat_id)?.status)
+    }
+
+    /// The agent's latest finished reply, if it has replied at all.
+    pub fn last_reply(&self, chat_id: &str) -> Result<Option<String>, HubError> {
+        self.chat(chat_id)?;
+        let events = lock(&self.inner.store).list_events(chat_id)?;
+        Ok(events.into_iter().rev().find_map(|e| match e {
+            AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => Some(text),
+            _ => None,
+        }))
+    }
+
+    /// Builds the brief for handing `chat_id`'s work on: its transcript, plus
+    /// the files git sees changed in its folder. Runs git; call off the UI thread.
+    pub fn draft_brief(&self, chat_id: &str, note: Option<&str>) -> Result<BriefDraft, HubError> {
+        let chat = self.chat(chat_id)?;
+        let project = self.project(&chat.project_id)?;
+        let events = lock(&self.inner.store).list_events(chat_id)?;
+        let cwd = chat_cwd(&self.inner.store, chat_id, &project).ok();
+        let changed: Vec<String> = cwd
+            .filter(|dir| bhippi_git::is_repo(dir))
+            .and_then(|dir| bhippi_git::changed_files(&dir).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.path)
+            .collect();
+        let agent = self.agent_name(&chat.agent_id);
+        let brief = build_brief(&BriefInput {
+            source_name: &chat.planet_name,
+            project_name: &project.name,
+            agent_name: &agent,
+            branch: chat.branch.as_deref(),
+            events: &events,
+            changed_files: &changed,
+            note,
+        });
+        let files = crate::brief::brief_parts(&events, &changed).files;
+        Ok(BriefDraft { brief, files })
+    }
+
+    /// Hands a chat's work to a new chat in the same project: makes the
+    /// chat (same folder and branch unless asked otherwise), records the
+    /// handoff, marks both chats ("Handed off to" / "Continued from") and
+    /// sends the brief as the new chat's first message.
+    pub fn handoff(&self, request: HandoffRequest) -> Result<HandoffOutcome, HubError> {
+        let source = self.chat(&request.from_chat_id)?;
+        let brief = request.brief_md.trim();
+        if brief.is_empty() {
+            return Err(HubError::Invalid("the brief is empty".into()));
+        }
+        let placement = if request.same_workspace {
+            Placement::SameAs(source.id.clone())
+        } else {
+            Placement::Auto
+        };
+        let chat = self.create_chat(NewChat {
+            project_id: source.project_id.clone(),
+            agent_id: request.agent_id.clone(),
+            model: request.model.clone(),
+            effort: request.effort.clone(),
+            mode: request.mode.unwrap_or(source.mode),
+            origin: ChatOrigin::Handoff,
+            parent_chat_id: Some(source.id.clone()),
+            placement,
+        })?;
+        let handoff = lock(&self.inner.store).add_handoff(NewHandoff {
+            from_chat_id: source.id.clone(),
+            to_chat_id: chat.id.clone(),
+            brief_md: brief.to_string(),
+            files: request.files.clone(),
+        })?;
+        self.inner.record(
+            &source.id,
+            AgentEvent::Handoff {
+                handoff_id: handoff.id.clone(),
+                direction: HandoffDirection::To,
+                chat_id: chat.id.clone(),
+                chat_name: chat.planet_name.clone(),
+            },
+        );
+        self.inner.record(
+            &chat.id,
+            AgentEvent::Handoff {
+                handoff_id: handoff.id.clone(),
+                direction: HandoffDirection::From,
+                chat_id: source.id.clone(),
+                chat_name: source.planet_name.clone(),
+            },
+        );
+        self.send(&chat.id, brief)?;
+        Ok(HandoffOutcome { handoff, chat })
+    }
+
+    /// Creates `<root>\<name>` with `git init`, registers it as a project
+    /// and tells the UI.
+    pub fn create_project(&self, root: &Path, name: &str) -> Result<Project, HubError> {
+        let created =
+            crate::projects::create_project_folder(root, name).map_err(HubError::Invalid)?;
+        let path = created.path.to_string_lossy().into_owned();
+        let project = lock(&self.inner.store).add_project(&path)?;
+        self.notify(HubNotice::ProjectsChanged);
+        Ok(project)
+    }
+
+    /// The Orchestrator's workspace: `dir` as a hidden project (made on first use).
+    pub fn orchestrator_project(&self, dir: &Path) -> Result<Project, HubError> {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| HubError::Invalid(format!("could not create {}: {e}", dir.display())))?;
+        let path = dir.to_str().ok_or_else(|| StoreError::NonUnicodePath(dir.to_path_buf()))?;
+        Ok(lock(&self.inner.store).hidden_project(path, "Orchestrator")?)
+    }
+
+    /// Where per-chat worktrees go (set by the app; tests may leave it unset).
+    pub fn worktrees_root(&self) -> Option<PathBuf> {
+        lock(&self.inner.worktrees_root).clone()
+    }
+}

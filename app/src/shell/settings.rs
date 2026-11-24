@@ -13,19 +13,27 @@ pub enum Section {
     General,
     Agents,
     Accounts,
+    Orchestrator,
     Desktop,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 5] =
-        [Self::General, Self::Agents, Self::Accounts, Self::Desktop, Self::About];
+    pub const ALL: [Self; 6] = [
+        Self::General,
+        Self::Agents,
+        Self::Accounts,
+        Self::Orchestrator,
+        Self::Desktop,
+        Self::About,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Agents => "Agents",
             Self::Accounts => "Accounts",
+            Self::Orchestrator => "Orchestrator",
             Self::Desktop => "Desktop",
             Self::About => "About",
         }
@@ -104,6 +112,7 @@ impl Shell {
             Section::General => self.render_general(cx),
             Section::Agents => self.render_agents(cx),
             Section::Accounts => self.render_accounts(window, cx),
+            Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Desktop => self.render_desktop_settings(window, cx),
             Section::About => self.render_about(),
         };
@@ -190,7 +199,7 @@ impl Shell {
                 setting_row(
                     "Browser tools for agents",
                     "Agents can open, read, click and type in the built-in browser through \
-                     Bhippi's MCP server. Applies to agent sessions started after a change.",
+                     Bhippi's MCP server. Applies from the agent's next tool call.",
                     button("agent-browser-tools", if on { "On" } else { "Off" }).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.save_setting(key, if on { "off" } else { "on" });
@@ -522,6 +531,122 @@ pub(super) fn toggle(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
 }
 
 impl Shell {
+    /// Settings › Orchestrator: its agent and model, the spawn limit, and
+    /// double-tap Ctrl.
+    fn render_orchestrator_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        use bhippi_core::orchestrator::OrchestratorSettings;
+        let settings = OrchestratorSettings::load(
+            &self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let workspace = self.workspace.read(cx);
+        let save = |change: Box<dyn Fn(&mut OrchestratorSettings)>| {
+            move |this: &mut Shell,
+                  _: &gpui::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<Shell>| {
+                let store = this.store.clone();
+                let store = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut settings = OrchestratorSettings::load(&store);
+                change(&mut settings);
+                let saved = settings.save(&store);
+                drop(store);
+                if let Err(err) = saved {
+                    this.error = Some(format!("Could not save: {err}").into());
+                }
+                this.sync_orchestrator_settings();
+                cx.notify();
+            }
+        };
+
+        let mut agents = div().flex().flex_wrap().gap_1();
+        for agent in
+            workspace.agents().iter().filter(|a| a.install.is_some() || a.id == settings.agent)
+        {
+            let id = agent.id.clone();
+            agents = agents.child(
+                button(
+                    SharedString::from(format!("orch-agent-{}", agent.id)),
+                    agent.display_name.clone(),
+                )
+                .when(agent.id == settings.agent, |b| b.bg(rgba(0xffffff33)))
+                .on_click(cx.listener(save(Box::new(move |s| {
+                    s.agent = id.clone();
+                    s.model = None;
+                })))),
+            );
+        }
+        let mut models = div().flex().flex_wrap().gap_1().child(
+            button("orch-model-default", "Default")
+                .when(settings.model.is_none(), |b| b.bg(rgba(0xffffff33)))
+                .on_click(cx.listener(save(Box::new(|s| s.model = None)))),
+        );
+        if let Some(Ok(list)) =
+            workspace.agent_extras(&settings.agent).and_then(|e| e.models.as_ref())
+        {
+            for model in list.iter().filter(|m| !m.is_default).take(8) {
+                let id = model.id.clone();
+                models = models.child(
+                    button(
+                        SharedString::from(format!("orch-model-{}", model.id)),
+                        bhippi_ui::composer::model_label(model),
+                    )
+                    .when(settings.model.as_deref() == Some(model.id.as_str()), |b| {
+                        b.bg(rgba(0xffffff33))
+                    })
+                    .on_click(cx.listener(save(Box::new(move |s| s.model = Some(id.clone()))))),
+                );
+            }
+        }
+        let limit = settings.max_children;
+        let double = settings.double_ctrl;
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(heading("Orchestrator"))
+            .child(note(
+                "One lead agent above every project. Double-tap Ctrl anywhere in Bhippi to talk \
+                 to it; it can create and open projects and start, check on and hand off chats \
+                 with any agent. It works in its own folder, not in your projects.",
+            ))
+            .child(setting_row(
+                "Agent",
+                "The lead agent for new Orchestrator runs (Claude by default).",
+                agents,
+            ))
+            .child(setting_row("Model", "The CLI's default model, or a pick.", models))
+            .child(setting_row(
+                "Chats per run",
+                "The most chats one Orchestrator run may start. Each shows in its project's sidebar.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(button("orch-limit-down", "−").on_click(cx.listener(save(Box::new(
+                        |s| s.max_children = s.max_children.saturating_sub(1).max(1),
+                    )))))
+                    .child(
+                        div()
+                            .w(px(28.))
+                            .flex()
+                            .justify_center()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(limit.to_string()),
+                    )
+                    .child(button("orch-limit-up", "+").on_click(cx.listener(save(Box::new(
+                        |s| s.max_children = (s.max_children + 1).min(50),
+                    ))))),
+            ))
+            .child(setting_row(
+                "Double-tap Ctrl",
+                "Two quick taps of Ctrl open or close the Orchestrator while Bhippi is in front.",
+                toggle("orch-double-ctrl", double)
+                    .on_click(cx.listener(save(Box::new(|s| s.double_ctrl = !s.double_ctrl)))),
+            ))
+            .into_any_element()
+    }
+
     /// "Default mode for new chats": the five permission modes as buttons.
     fn render_default_mode(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.workspace.read(cx).default_mode();

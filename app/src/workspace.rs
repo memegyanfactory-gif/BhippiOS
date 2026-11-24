@@ -8,6 +8,7 @@ mod diff_model;
 mod diff_pane;
 mod file_tree;
 mod files;
+mod handoff;
 mod overview;
 mod session_pane;
 mod side_pane;
@@ -15,13 +16,13 @@ mod sidebar;
 mod terminal_pane;
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 
 use async_channel::Receiver;
 use bhippi_core::{
-    AgentInfo, ChatSettings, ChatTarget, ChatWorktree, Core, CoreUpdate, SharedStore,
-    WorktreeError, chat_cwd, prepare_worktree,
+    AgentInfo, ChatHub, ChatSettings, ChatTarget, ChatWorktree, Core, CoreUpdate, HubNotice,
+    SharedStore, WorktreeError, chat_cwd, prepare_worktree,
 };
 use bhippi_protocol::{AgentEvent, Chat, PermissionMode, Project, WorkspaceMode};
 use bhippi_store::Store;
@@ -30,8 +31,8 @@ use bhippi_ui::{
     ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus, TextInput,
 };
 use gpui::{
-    AnyElement, Context, Entity, KeyBinding, SharedString, Subscription, Window, actions, div,
-    prelude::*, px,
+    AnyElement, Context, Entity, EventEmitter, KeyBinding, SharedString, Subscription, Window,
+    actions, div, prelude::*, px,
 };
 
 /// The scripted agent that ships next to the app; needs no account.
@@ -119,6 +120,13 @@ pub enum OpenMode {
     Split,
 }
 
+/// What the workspace asks of the shell around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceEvent {
+    /// Bring the project window up on this project (the Orchestrator's `project_open`).
+    ShowProject(String),
+}
+
 /// One chat on screen, with its own live view.
 struct Pane {
     chat_id: String,
@@ -189,7 +197,15 @@ pub struct Workspace {
     /// Corner radius of the window frame around the workspace, so the
     /// bottom corners follow it.
     frame_radius: f32,
+    /// The "Hand off…" dialog, while open.
+    handoff: Option<handoff::HandoffDialog>,
+    /// Views outside the panes that follow a chat (the Orchestrator bubble).
+    attached: HashMap<String, Entity<ChatView>>,
+    /// The Orchestrator's workspace folder.
+    orchestrator_dir: PathBuf,
 }
+
+impl EventEmitter<WorkspaceEvent> for Workspace {}
 
 impl Workspace {
     pub fn new(
@@ -197,10 +213,24 @@ impl Workspace {
         core: Core,
         updates: Receiver<CoreUpdate>,
         default_agent: String,
-        worktrees_root: PathBuf,
+        data_dir: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let worktrees_root = data_dir.join("worktrees");
+        core.set_worktrees_root(worktrees_root.clone());
+        // Chats and projects made outside the UI (handoffs, the Orchestrator).
+        let notices = core.notices();
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(notice) = notices.recv().await {
+                let handled =
+                    this.update_in(cx, |this, window, cx| this.on_hub_notice(notice, window, cx));
+                if handled.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // Everything the agents do arrives here, already saved by the core.
         cx.spawn(async move |this, cx| {
             while let Ok(update) = updates.recv().await {
@@ -253,6 +283,9 @@ impl Workspace {
             search: None,
             chat_menu: None,
             frame_radius: 0.,
+            handoff: None,
+            attached: HashMap::new(),
+            orchestrator_dir: crate::browser::orchestrator_dir(data_dir),
         };
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
@@ -271,7 +304,36 @@ impl Workspace {
         this
     }
 
-    fn agent_name(&self, id: &str) -> String {
+    /// A handle for starting chats and handoffs off the UI thread.
+    pub fn hub(&self) -> ChatHub {
+        self.core.hub()
+    }
+
+    /// The Orchestrator's workspace folder (a hidden project).
+    pub fn orchestrator_dir(&self) -> &Path {
+        &self.orchestrator_dir
+    }
+
+    /// Lets a view outside the panes follow a chat's live updates.
+    pub fn attach_view(&mut self, chat_id: &str, view: Entity<ChatView>) {
+        self.attached.insert(chat_id.to_string(), view);
+    }
+
+    fn on_hub_notice(&mut self, notice: HubNotice, window: &mut Window, cx: &mut Context<Self>) {
+        match notice {
+            HubNotice::ChatsChanged | HubNotice::ProjectsChanged => {
+                self.reload(window, cx);
+                cx.notify();
+            }
+            HubNotice::ShowProject(project_id) => {
+                self.reload(window, cx);
+                self.open_project(&project_id, window, cx);
+                cx.emit(WorkspaceEvent::ShowProject(project_id));
+            }
+        }
+    }
+
+    pub(crate) fn agent_name(&self, id: &str) -> String {
         self.agents
             .iter()
             .find(|a| a.id == id)
@@ -649,8 +711,30 @@ impl Workspace {
     /// Gives every pane's composer the providers it can offer and the chat's
     /// current choice. Called whenever either changes.
     pub(super) fn push_composer_state(&mut self, cx: &mut Context<Self>) {
-        let providers: Vec<ProviderOption> = self
-            .agents
+        let providers = self.provider_options();
+
+        for pane in &self.panes {
+            let Some(chat) = self.chats.iter().find(|c| c.id == pane.chat_id) else { continue };
+            let choice = ComposerChoice {
+                agent_id: chat.agent_id.clone().into(),
+                model: chat.model.clone(),
+                effort: chat.effort.clone(),
+                mode: chat.mode,
+            };
+            let providers = providers.clone();
+            pane.view.update(cx, |view, cx| {
+                // A chat that has started stays with its agent; models can still change.
+                let started = !view.transcript().is_empty();
+                view.set_providers(providers, cx);
+                view.set_choice(choice, cx);
+                view.set_provider_locked(started, cx);
+            });
+        }
+    }
+
+    /// The providers a composer's model picker offers, with their status and models.
+    pub fn provider_options(&self) -> Vec<ProviderOption> {
+        self.agents
             .iter()
             .filter(|a| a.id != DEMO_AGENT || a.install.is_some())
             .map(|agent| {
@@ -689,25 +773,7 @@ impl Workspace {
                     models,
                 }
             })
-            .collect();
-
-        for pane in &self.panes {
-            let Some(chat) = self.chats.iter().find(|c| c.id == pane.chat_id) else { continue };
-            let choice = ComposerChoice {
-                agent_id: chat.agent_id.clone().into(),
-                model: chat.model.clone(),
-                effort: chat.effort.clone(),
-                mode: chat.mode,
-            };
-            let providers = providers.clone();
-            pane.view.update(cx, |view, cx| {
-                // A chat that has started stays with its agent; models can still change.
-                let started = !view.transcript().is_empty();
-                view.set_providers(providers, cx);
-                view.set_choice(choice, cx);
-                view.set_provider_locked(started, cx);
-            });
-        }
+            .collect()
     }
 
     /// Saves a chat's agent, model, effort or mode; the next message uses them.
@@ -900,8 +966,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
+            // `/handoff` opens the dialog instead of reaching the agent.
+            ChatViewEvent::Send(text) if text.trim().eq_ignore_ascii_case("/handoff") => {
+                if let Some(view) = self.chat_view(chat_id).cloned() {
+                    view.update(cx, |view, cx| view.input().update(cx, |i, cx| i.clear(cx)));
+                }
+                self.open_handoff(chat_id, window, cx);
+            }
             ChatViewEvent::Send(text) => {
                 self.send_message(chat_id, text.clone());
+            }
+            ChatViewEvent::OpenChat { chat_id: other } => {
+                self.open_chat(other, OpenMode::Replace, window, cx);
             }
             ChatViewEvent::Approve { approval_id, decision } => {
                 self.core.approve(chat_id, approval_id.clone(), *decision);
@@ -954,6 +1030,9 @@ impl Workspace {
             && update.seq.is_none_or(|seq| seq > pane.loaded_seq)
         {
             pane.view.update(cx, |view, cx| view.push(&update.event, cx));
+        }
+        if let Some(view) = self.attached.get(&update.chat_id) {
+            view.update(cx, |view, cx| view.push(&update.event, cx));
         }
         // The focused chat's edits show up in the Files tab as they happen.
         if self.focused_chat_id().as_deref() == Some(update.chat_id.as_str())
@@ -1075,6 +1154,7 @@ impl Render for Workspace {
                 root.child(self.render_side_pane(&theme, window, cx))
             })
             .children(self.render_error(&theme, cx))
+            .children(self.render_handoff(&theme, cx))
     }
 }
 

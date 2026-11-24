@@ -11,3 +11,10 @@ bhippi-browser.workspace = true
 bhippi-protocol.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
+bhippi-core.workspace = true
+
+[dev-dependencies]
+bhippi-store.workspace = true
+async-channel.workspace = true
+async-trait.workspace = true
+tokio.workspace = true

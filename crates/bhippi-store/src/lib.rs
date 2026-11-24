@@ -9,6 +9,7 @@ pub use bhippi_protocol::{Account, AccountKind, SwitchStrategy};
 use bhippi_protocol::{
     AgentEvent, Chat, ChatStatus, ExhaustedReason, PermissionMode, Project, next_planet_name,
 };
+pub use bhippi_protocol::{ChatOrigin, Handoff, HandoffStatus};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 #[derive(Debug, thiserror::Error)]
@@ -106,7 +107,36 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX accounts_by_agent ON accounts(agent_id, priority);
     CREATE UNIQUE INDEX accounts_one_default ON accounts(agent_id) WHERE kind = 'default';
 ",
+    // 4: handoffs between chats, where a chat came from, and hidden projects
+    // (the Orchestrator's own folder, which is not a user project).
+    "
+    CREATE TABLE handoffs (
+        id            TEXT PRIMARY KEY,
+        from_chat_id  TEXT REFERENCES chats(id) ON DELETE SET NULL,
+        to_chat_id    TEXT REFERENCES chats(id) ON DELETE SET NULL,
+        brief_md      TEXT NOT NULL,
+        files_json    TEXT NOT NULL DEFAULT '[]',
+        status        TEXT NOT NULL DEFAULT 'sent',
+        created_at    INTEGER NOT NULL
+    );
+    CREATE INDEX handoffs_from ON handoffs(from_chat_id);
+    CREATE INDEX handoffs_to ON handoffs(to_chat_id);
+    ALTER TABLE chats ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
+    ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+",
 ];
+
+/// What [`Store::add_handoff`] needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewHandoff {
+    pub from_chat_id: String,
+    pub to_chat_id: String,
+    pub brief_md: String,
+    pub files: Vec<String>,
+}
+
+const HANDOFF_COLUMNS: &str =
+    "id, from_chat_id, to_chat_id, brief_md, files_json, status, created_at";
 
 const ACCOUNT_COLUMNS: &str = "id, agent_id, label, kind, profile_dir, priority, enabled, exhausted_until, exhausted_reason, needs_login, last_used_at, created_at";
 
@@ -126,7 +156,9 @@ pub struct NewAccount {
     pub needs_login: bool,
 }
 
-const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch, model, effort, mode";
+const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch, model, effort, mode, parent_chat_id, origin";
+/// Chats of projects the user sees (not the Orchestrator's hidden folder).
+const VISIBLE_PROJECT: &str = "project_id IN (SELECT id FROM projects WHERE hidden = 0)";
 
 pub struct Store {
     conn: Connection,
@@ -162,7 +194,8 @@ impl Store {
 
     pub fn list_projects(&self) -> Result<Vec<Project>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, name, path, created_at FROM projects ORDER BY created_at, rowid",
+            "SELECT id, name, path, created_at FROM projects WHERE hidden = 0
+             ORDER BY created_at, rowid",
         )?;
         let rows = stmt.query_map([], project_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -173,7 +206,7 @@ impl Store {
         let existing = self
             .conn
             .query_row(
-                "SELECT id, name, path, created_at FROM projects WHERE path = ?1",
+                "SELECT id, name, path, created_at FROM projects WHERE path = ?1 AND hidden = 0",
                 [path],
                 project_from_row,
             )
@@ -196,19 +229,187 @@ impl Store {
         Ok(project)
     }
 
+    /// A project by id, hidden or not.
+    pub fn project(&self, id: &str) -> Result<Option<Project>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT id, name, path, created_at FROM projects WHERE id = ?1",
+                [id],
+                project_from_row,
+            )
+            .optional()?)
+    }
+
+    /// The hidden project at `path` (made on first use): a folder chats can
+    /// run in that never shows up among the user's projects, like the
+    /// Orchestrator's workspace.
+    pub fn hidden_project(&self, path: &str, name: &str) -> Result<Project> {
+        let existing = self
+            .conn
+            .query_row(
+                "SELECT id, name, path, created_at FROM projects WHERE path = ?1 AND hidden = 1",
+                [path],
+                project_from_row,
+            )
+            .optional()?;
+        if let Some(project) = existing {
+            return Ok(project);
+        }
+        let project = Project {
+            id: new_id(),
+            name: name.to_string(),
+            path: path.to_string(),
+            created_at: now_millis(),
+        };
+        self.conn.execute(
+            "INSERT INTO projects (id, name, path, created_at, hidden) VALUES (?1, ?2, ?3, ?4, 1)",
+            params![project.id, project.name, project.path, project.created_at],
+        )?;
+        Ok(project)
+    }
+
     /// Removes the project and, by cascade, its chats and their events. Files on disk are untouched.
     pub fn remove_project(&self, id: &str) -> Result<()> {
         self.conn.execute("DELETE FROM projects WHERE id = ?1", [id])?;
         Ok(())
     }
 
-    /// Chats that are not archived, oldest first.
+    /// Chats that are not archived, oldest first, in projects the user sees.
     pub fn list_chats(&self) -> Result<Vec<Chat>> {
         let mut stmt = self.conn.prepare(&format!(
-            "SELECT {CHAT_COLUMNS} FROM chats WHERE archived = 0 ORDER BY created_at, rowid"
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE archived = 0 AND {VISIBLE_PROJECT}
+             ORDER BY created_at, rowid"
         ))?;
         let rows = stmt.query_map([], chat_from_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// One project's chats that are not archived, oldest first (hidden projects too).
+    pub fn chats_in_project(&self, project_id: &str) -> Result<Vec<Chat>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE archived = 0 AND project_id = ?1
+             ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([project_id], chat_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// A chat by id, archived or not, in any project.
+    pub fn chat(&self, id: &str) -> Result<Option<Chat>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {CHAT_COLUMNS} FROM chats WHERE id = ?1"),
+                [id],
+                chat_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Records who started the chat and from which chat.
+    pub fn set_chat_origin(
+        &self,
+        chat_id: &str,
+        origin: ChatOrigin,
+        parent_chat_id: Option<&str>,
+    ) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE chats SET origin = ?1, parent_chat_id = ?2 WHERE id = ?3",
+            params![origin.as_str(), parent_chat_id, chat_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownChat(chat_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// How many chats (archived too) `parent_chat_id` started with this origin.
+    pub fn count_children(&self, parent_chat_id: &str, origin: ChatOrigin) -> Result<usize> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM chats WHERE parent_chat_id = ?1 AND origin = ?2",
+            params![parent_chat_id, origin.as_str()],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// Puts a chat in the same worktree as another (a handoff continuing on
+    /// the same branch). A shared source leaves the chat shared.
+    pub fn share_workspace(&self, chat_id: &str, with_chat_id: &str) -> Result<()> {
+        let source = self.chat_workspace(with_chat_id)?;
+        match (source.mode, source.worktree_path, source.branch) {
+            (WorkspaceMode::Worktree, Some(path), Some(branch)) => {
+                self.set_chat_worktree(chat_id, &path, &branch)
+            }
+            _ => self.clear_chat_worktree(chat_id),
+        }
+    }
+
+    // ----- Handoffs -----
+
+    pub fn add_handoff(&self, new: NewHandoff) -> Result<Handoff> {
+        let handoff = Handoff {
+            id: new_id(),
+            from_chat_id: Some(new.from_chat_id),
+            to_chat_id: Some(new.to_chat_id),
+            brief_md: new.brief_md,
+            files: new.files,
+            status: HandoffStatus::Sent,
+            created_at: now_millis(),
+        };
+        self.conn.execute(
+            "INSERT INTO handoffs (id, from_chat_id, to_chat_id, brief_md, files_json, status, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                handoff.id,
+                handoff.from_chat_id,
+                handoff.to_chat_id,
+                handoff.brief_md,
+                serde_json::to_string(&handoff.files)?,
+                handoff.status.as_str(),
+                handoff.created_at
+            ],
+        )?;
+        Ok(handoff)
+    }
+
+    pub fn handoff(&self, id: &str) -> Result<Option<Handoff>> {
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {HANDOFF_COLUMNS} FROM handoffs WHERE id = ?1"),
+                [id],
+                handoff_from_row,
+            )
+            .optional()?)
+    }
+
+    /// Handoffs a chat made or received, oldest first.
+    pub fn handoffs_for_chat(&self, chat_id: &str) -> Result<Vec<Handoff>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {HANDOFF_COLUMNS} FROM handoffs WHERE from_chat_id = ?1 OR to_chat_id = ?1
+             ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([chat_id], handoff_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Moves the chat's still-`sent` incoming handoffs to `status`.
+    pub fn finish_handoffs_to(&self, chat_id: &str, status: HandoffStatus) -> Result<()> {
+        self.conn.execute(
+            "UPDATE handoffs SET status = ?1 WHERE to_chat_id = ?2 AND status = 'sent'",
+            params![status.as_str(), chat_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_handoff_status(&self, id: &str, status: HandoffStatus) -> Result<()> {
+        self.conn.execute(
+            "UPDATE handoffs SET status = ?1 WHERE id = ?2",
+            params![status.as_str(), id],
+        )?;
+        Ok(())
     }
 
     /// Creates a chat named after the first planet not used by an active chat.
@@ -247,6 +448,8 @@ impl Store {
             archived: false,
             created_at: now,
             updated_at: now,
+            parent_chat_id: None,
+            origin: ChatOrigin::User,
         };
         tx.execute(
             "INSERT INTO chats (id, project_id, planet_name, agent_id, status, created_at, updated_at)
@@ -778,6 +981,21 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         model: row.get(12)?,
         effort: row.get(13)?,
         mode: PermissionMode::parse(&row.get::<_, String>(14)?),
+        parent_chat_id: row.get(15)?,
+        origin: ChatOrigin::parse(&row.get::<_, String>(16)?),
+    })
+}
+
+fn handoff_from_row(row: &Row<'_>) -> rusqlite::Result<Handoff> {
+    let files: String = row.get(4)?;
+    Ok(Handoff {
+        id: row.get(0)?,
+        from_chat_id: row.get(1)?,
+        to_chat_id: row.get(2)?,
+        brief_md: row.get(3)?,
+        files: serde_json::from_str(&files).unwrap_or_default(),
+        status: HandoffStatus::parse(&row.get::<_, String>(5)?),
+        created_at: row.get(6)?,
     })
 }
 
@@ -1153,5 +1371,100 @@ mod tests {
             assert_eq!(store.list_chats().unwrap()[0].planet_name, "Sun");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_4_adds_handoffs_origins_and_hidden_projects() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (index, sql) in MIGRATIONS[..3].iter().enumerate() {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(sql).unwrap();
+            tx.pragma_update(None, "user_version", index + 1).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at) VALUES ('p', 'demo', 'D:/demo', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chats (id, project_id, planet_name, agent_id, created_at, updated_at)
+             VALUES ('c', 'p', 'Sun', 'claude', 0, 0)",
+            [],
+        )
+        .unwrap();
+
+        let store = Store::init(conn).unwrap();
+        let version: usize = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, MIGRATIONS.len());
+        // Old rows keep working: a user chat in a visible project, no handoffs.
+        let chat = &store.list_chats().unwrap()[0];
+        assert_eq!((chat.origin, chat.parent_chat_id.as_deref()), (ChatOrigin::User, None));
+        assert_eq!(store.list_projects().unwrap().len(), 1);
+        assert!(store.handoffs_for_chat("c").unwrap().is_empty());
+    }
+
+    #[test]
+    fn handoffs_round_trip_and_follow_their_chats() {
+        let (mut store, project) = store_with_project();
+        let from = store.create_chat(&project.id, "claude").unwrap();
+        let to = store.create_chat(&project.id, "codex").unwrap();
+        store.set_chat_origin(&to.id, ChatOrigin::Handoff, Some(&from.id)).unwrap();
+        let handoff = store
+            .add_handoff(NewHandoff {
+                from_chat_id: from.id.clone(),
+                to_chat_id: to.id.clone(),
+                brief_md: "## Goal\nShip it".into(),
+                files: vec!["src/main.rs".into(), "README.md".into()],
+            })
+            .unwrap();
+        assert_eq!(handoff.status, HandoffStatus::Sent);
+        assert_eq!(store.handoff(&handoff.id).unwrap().as_ref(), Some(&handoff));
+        assert_eq!(store.handoffs_for_chat(&from.id).unwrap(), std::slice::from_ref(&handoff));
+        assert_eq!(store.handoffs_for_chat(&to.id).unwrap(), std::slice::from_ref(&handoff));
+        store.set_handoff_status(&handoff.id, HandoffStatus::Done).unwrap();
+        assert_eq!(store.handoff(&handoff.id).unwrap().unwrap().status, HandoffStatus::Done);
+
+        let reread = store.chat(&to.id).unwrap().unwrap();
+        assert_eq!(reread.origin, ChatOrigin::Handoff);
+        assert_eq!(reread.parent_chat_id.as_deref(), Some(from.id.as_str()));
+        assert_eq!(store.count_children(&from.id, ChatOrigin::Handoff).unwrap(), 1);
+        assert_eq!(store.count_children(&from.id, ChatOrigin::Orchestrator).unwrap(), 0);
+
+        // Removing the project removes its chats; the handoff row stays, unlinked.
+        store.remove_project(&project.id).unwrap();
+        let orphan = store.handoff(&handoff.id).unwrap().unwrap();
+        assert_eq!((orphan.from_chat_id, orphan.to_chat_id), (None, None));
+    }
+
+    #[test]
+    fn hidden_projects_and_their_chats_stay_out_of_lists() {
+        let (mut store, project) = store_with_project();
+        let hidden = store.hidden_project(r"C:\data\orchestrator", "Orchestrator").unwrap();
+        assert_eq!(store.hidden_project(r"C:\data\orchestrator", "x").unwrap(), hidden);
+        assert_eq!(store.list_projects().unwrap(), std::slice::from_ref(&project));
+        assert_eq!(store.project(&hidden.id).unwrap().as_ref(), Some(&hidden));
+        let lead = store.create_chat(&hidden.id, "claude").unwrap();
+        let user = store.create_chat(&project.id, "claude").unwrap();
+        assert_eq!(store.list_chats().unwrap(), std::slice::from_ref(&user));
+        assert_eq!(store.chats_in_project(&hidden.id).unwrap(), std::slice::from_ref(&lead));
+        assert_eq!(store.chat(&lead.id).unwrap().map(|c| c.planet_name), Some(lead.planet_name));
+        // The folder is taken: it cannot also be added as a user project.
+        assert!(store.add_project(r"C:\data\orchestrator").is_err());
+    }
+
+    #[test]
+    fn a_chat_can_share_another_chats_worktree() {
+        let (mut store, project) = store_with_project();
+        let a = store.create_chat(&project.id, "claude").unwrap();
+        let b = store.create_chat(&project.id, "claude").unwrap();
+        store.set_chat_worktree(&a.id, Path::new(r"C:\wt\sun"), "bhippi/sun").unwrap();
+        store.share_workspace(&b.id, &a.id).unwrap();
+        let workspace = store.chat_workspace(&b.id).unwrap();
+        assert_eq!(workspace.mode, WorkspaceMode::Worktree);
+        assert_eq!(workspace.branch.as_deref(), Some("bhippi/sun"));
+        let c = store.create_chat(&project.id, "claude").unwrap();
+        store.share_workspace(&a.id, &c.id).unwrap();
+        assert_eq!(store.chat_workspace(&a.id).unwrap().mode, WorkspaceMode::Shared);
     }
 }

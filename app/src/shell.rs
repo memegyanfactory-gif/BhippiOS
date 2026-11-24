@@ -6,10 +6,13 @@ pub mod art;
 mod browser_window;
 mod desktop;
 mod dock;
+pub mod double_tap;
 mod intro;
 pub mod menu;
 mod motion;
+pub mod orchestrator;
 pub mod settings;
+pub mod voice;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,7 +38,7 @@ use gpui::{
 use self::dock::{DockKey, DockState};
 use self::motion::{Presence, lerp};
 use crate::browser::{BrowserView, WebServices};
-use crate::workspace::{PaneTab, Workspace};
+use crate::workspace::{PaneTab, Workspace, WorkspaceEvent};
 
 const WALLPAPER_KEY: &str = "wallpaper";
 const ARR_KEY: &str = "arr.watchfiwn";
@@ -57,6 +60,12 @@ const THUMB: (u32, u32) = (264, 168);
 const WINDOW_RADIUS: f32 = 8.;
 /// Height of the project window's title bar.
 const TITLE_BAR_HEIGHT: f32 = 44.;
+
+/// The Projects folder: the saved setting, else [`DEFAULT_PROJECTS_ROOT`].
+pub fn projects_root(store: &SharedStore) -> PathBuf {
+    let saved = store.lock().unwrap_or_else(PoisonError::into_inner).get_setting(PROJECTS_ROOT_KEY);
+    saved.ok().flatten().map_or_else(|| PathBuf::from(DEFAULT_PROJECTS_ROOT), PathBuf::from)
+}
 
 /// Translucent surfaces over the wallpaper. Fixed, not themed: the wallpaper
 /// decides the backdrop, so these stay dark glass with light text.
@@ -108,8 +117,10 @@ pub struct Shell {
     /// The full browser window (from the dock) is on screen.
     browser_open: bool,
     browser_fx: Presence,
-    /// The browser engine and MCP server, when WebView2 started.
+    /// The browser engine, when WebView2 started.
     web: Option<WebServices>,
+    /// Bhippi's MCP server (chat, handoff, orchestration and browser tools).
+    mcp: Option<Arc<bhippi_mcp::McpServer>>,
     browser_view: Option<Entity<BrowserView>>,
     maximized: bool,
     /// The startup intro's start, while it plays.
@@ -150,6 +161,8 @@ pub struct Shell {
     /// Latest result: a report, or why there is none.
     weather_state: Option<Result<WeatherReport, String>>,
     error: Option<SharedString>,
+    /// The Orchestrator bubble (double-tap Ctrl).
+    orchestrator: orchestrator::OrchestratorState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -173,6 +186,11 @@ impl Shell {
                 this.refresh_today();
                 cx.notify();
             }),
+            // The Orchestrator's project_open brings the project window up.
+            cx.subscribe(&workspace, |this, _, event: &WorkspaceEvent, cx| match event {
+                WorkspaceEvent::ShowProject(_) => this.open_window(cx),
+            }),
+            Self::watch_double_ctrl(cx),
         ];
 
         // The clock in the menu bar and the widgets' numbers move on their own.
@@ -205,6 +223,7 @@ impl Shell {
         workspace.update(cx, |w, cx| w.set_frame_radius(WINDOW_RADIUS - 1., cx));
         // The taskbar's name for the borderless window.
         window.set_window_title("Bhippi OS");
+        Self::register_ctrl_taps(window, cx);
         let focus = cx.focus_handle();
         if show_intro {
             window.focus(&focus);
@@ -217,6 +236,7 @@ impl Shell {
             browser_open: false,
             browser_fx: Presence::new(false, ms(300), ms(260)),
             web,
+            mcp: None,
             browser_view,
             maximized: false,
             intro: show_intro.then(Instant::now),
@@ -250,6 +270,7 @@ impl Shell {
             })),
             weather_state: None,
             error: None,
+            orchestrator: orchestrator::OrchestratorState::default(),
             _subscriptions: subscriptions,
         };
         this.load_settings();
@@ -306,6 +327,16 @@ impl Shell {
         self.wallpaper.as_deref()
     }
 
+    /// Gives the shell the MCP server (for the smoke run's checks).
+    pub fn set_mcp(&mut self, mcp: Option<Arc<bhippi_mcp::McpServer>>) {
+        self.mcp = mcp;
+    }
+
+    /// The MCP server agents reach Bhippi's tools through.
+    pub fn mcp(&self) -> Option<&Arc<bhippi_mcp::McpServer>> {
+        self.mcp.as_ref()
+    }
+
     /// Where new projects are created, for this run only (not saved).
     pub fn set_projects_root(&mut self, root: PathBuf) {
         self.projects_root = root;
@@ -324,6 +355,7 @@ impl Shell {
     }
 
     fn load_settings(&mut self) {
+        self.sync_orchestrator_settings();
         if let Some(root) = self.setting(PROJECTS_ROOT_KEY) {
             self.projects_root = PathBuf::from(root);
         }
@@ -530,32 +562,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<PathBuf, String> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err("Give the project a name.".into());
-        }
-        if name.chars().any(|c| matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
-            || name.ends_with('.')
-        {
-            return Err(
-                "A project name cannot contain < > : \" / \\ | ? * or end with a dot.".into()
-            );
-        }
-        let path = self.projects_root.join(name);
-        if path.exists() {
-            return Err(format!("{} already exists. Add it as a project instead.", path.display()));
-        }
-        std::fs::create_dir_all(&path)
-            .map_err(|e| format!("Could not create {}: {e}", path.display()))?;
         // A repository from the start, so parallel chats can get their own worktrees.
-        let git = std::process::Command::new("git")
-            .args(["init", "-q", "-b", "main"])
-            .current_dir(&path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-        if !git.is_ok_and(|s| s.success()) {
+        let created = bhippi_core::projects::create_project_folder(&self.projects_root, name)?;
+        let path = created.path;
+        if !created.git {
             self.error = Some("The project was created, but git init failed.".into());
         }
 
@@ -615,8 +625,14 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
         self.sync_motion(now);
-        let fx =
-            [&self.window_fx, &self.browser_fx, &self.picker_fx, &self.settings_fx, &self.menu_fx];
+        let fx = [
+            &self.window_fx,
+            &self.browser_fx,
+            &self.picker_fx,
+            &self.settings_fx,
+            &self.menu_fx,
+            &self.orchestrator.fx,
+        ];
         if fx.iter().any(|p| p.is_animating(now)) {
             window.request_animation_frame();
         }
@@ -667,6 +683,7 @@ impl Render for Shell {
             .then(|| self.render_browser_window(window, self.browser_fx.value(now), cx));
         self.place_browser(now, cx);
         let dock = self.render_dock(window, cx);
+        let orchestrator = self.render_orchestrator(window, cx);
         let intro = self.render_intro(window, cx);
         let theme = active_theme(window, cx);
         let backdrop = match (&self.video, &self.wallpaper) {
@@ -708,6 +725,7 @@ impl Render for Shell {
             .children(settings_window)
             .children(menu_panel)
             .children(self.render_error(cx))
+            .children(orchestrator)
             .children(intro)
     }
 }
@@ -724,6 +742,7 @@ impl Shell {
         self.picker_fx.set(self.picker_open, now);
         self.settings_fx.set(self.settings_open, now);
         self.menu_fx.set(self.menu_open, now);
+        self.orchestrator.fx.set(self.orchestrator.open, now);
     }
 }
 

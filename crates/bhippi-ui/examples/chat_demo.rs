@@ -667,6 +667,7 @@ fn subscribe(
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 eprintln!("open provider setup: {agent_id}");
             }
+            ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
             ChatViewEvent::Close | ChatViewEvent::Activated => {}
         }
     })

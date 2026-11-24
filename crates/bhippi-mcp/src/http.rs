@@ -338,7 +338,7 @@ mod tests {
     struct WhoAmI;
 
     impl ToolSet for WhoAmI {
-        fn list(&self) -> Vec<Value> {
+        fn list(&self, _: &Caller) -> Vec<Value> {
             vec![json!({ "name": "who", "inputSchema": { "type": "object" } })]
         }
         fn call(&self, caller: &Caller, _: &str, _: &Value) -> Option<ToolOutput> {

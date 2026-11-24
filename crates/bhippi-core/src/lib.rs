@@ -38,8 +38,16 @@ use bhippi_protocol::{
 use bhippi_store::{NewAccount, Store};
 
 pub mod accounts;
+pub mod brief;
+mod hub;
+pub mod orchestrator;
+pub mod projects;
 mod scheduler;
 mod worktree;
+
+pub use hub::{
+    BriefDraft, ChatHub, HandoffOutcome, HandoffRequest, HubError, HubNotice, NewChat, Placement,
+};
 
 pub use accounts::{
     AccountError, AccountState, AccountStatus, AccountSupport, Clock, DEFAULT_COOLDOWN_SECS,
@@ -147,6 +155,10 @@ struct Inner {
     accounts_changed: tokio::sync::Notify,
     /// The MCP servers each chat's agent is given (the app's own server).
     mcp: Mutex<Option<McpProvider>>,
+    /// What chats and projects the hub changed, for the UI.
+    notices: (Sender<HubNotice>, Receiver<HubNotice>),
+    /// Where per-chat worktrees go, for chats the hub creates.
+    worktrees_root: Mutex<Option<PathBuf>>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -199,6 +211,8 @@ impl Core {
             account_updates: async_channel::bounded(256),
             accounts_changed: tokio::sync::Notify::new(),
             mcp: Mutex::new(None),
+            notices: async_channel::unbounded(),
+            worktrees_root: Mutex::new(None),
         });
         runtime.spawn(announce_resets(inner.clone()));
         Ok((Self { runtime, inner }, updates_rx))
@@ -223,6 +237,22 @@ impl Core {
             let _ = tx.send(found).await;
         });
         rx
+    }
+
+    /// A cloneable handle for starting chats, handoffs and projects from any thread.
+    pub fn hub(&self) -> ChatHub {
+        ChatHub { inner: self.inner.clone(), runtime: self.runtime.handle().clone() }
+    }
+
+    /// What the hub changed (new chats, new projects, a project to show).
+    /// One receiver is shared, so only one consumer should read it.
+    pub fn notices(&self) -> Receiver<HubNotice> {
+        self.inner.notices.1.clone()
+    }
+
+    /// Where chats the hub creates get their worktrees.
+    pub fn set_worktrees_root(&self, root: PathBuf) {
+        *lock(&self.inner.worktrees_root) = Some(root);
     }
 
     /// Sets what MCP servers new sessions get (asked per chat when a session
@@ -529,14 +559,7 @@ impl Core {
     }
 
     fn command(&self, target: ChatTarget, command: ChatCommand) {
-        let mut chats = lock(&self.inner.chats);
-        let sender = chats.entry(target.chat_id.clone()).or_insert_with(|| {
-            let (tx, rx) = async_channel::unbounded();
-            self.runtime.spawn(run_chat(self.inner.clone(), target, rx));
-            tx
-        });
-        // Unbounded and owned by the map, so this only fails if the actor panicked.
-        let _ = sender.try_send(command);
+        dispatch(&self.inner, self.runtime.handle(), target, command);
     }
 
     fn command_existing(&self, chat_id: &str, command: ChatCommand) {
@@ -552,6 +575,23 @@ impl Drop for Core {
             let _ = sender.try_send(ChatCommand::Close);
         }
     }
+}
+
+/// Hands a command to the chat's actor, starting the actor if needed.
+pub(crate) fn dispatch(
+    inner: &Arc<Inner>,
+    runtime: &tokio::runtime::Handle,
+    target: ChatTarget,
+    command: ChatCommand,
+) {
+    let mut chats = lock(&inner.chats);
+    let sender = chats.entry(target.chat_id.clone()).or_insert_with(|| {
+        let (tx, rx) = async_channel::unbounded();
+        runtime.spawn(run_chat(inner.clone(), target, rx));
+        tx
+    });
+    // Unbounded and owned by the map, so this only fails if the actor panicked.
+    let _ = sender.try_send(command);
 }
 
 /// A poisoned lock only means another thread panicked mid-call; the data
@@ -587,7 +627,18 @@ impl Inner {
                 }
             }
             let side_effect = match &event {
-                AgentEvent::Status { status } => store.set_chat_status(chat_id, *status),
+                AgentEvent::Status { status } => {
+                    // A chat started by a handoff has taken it up once its first turn ends.
+                    let handoff = match status {
+                        ChatStatus::Idle | ChatStatus::Done => {
+                            store.finish_handoffs_to(chat_id, bhippi_protocol::HandoffStatus::Done)
+                        }
+                        ChatStatus::Error => store
+                            .finish_handoffs_to(chat_id, bhippi_protocol::HandoffStatus::Failed),
+                        _ => Ok(()),
+                    };
+                    handoff.and_then(|()| store.set_chat_status(chat_id, *status))
+                }
                 AgentEvent::SessionReady { native_session_id: Some(id) } => {
                     store.set_native_session_id(chat_id, Some(id))
                 }

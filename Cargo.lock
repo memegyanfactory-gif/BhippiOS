@@ -597,9 +597,14 @@ dependencies = [
 name = "bhippi-mcp"
 version = "0.1.0"
 dependencies = [
+ "async-channel 2.5.0",
+ "async-trait",
  "bhippi-browser",
+ "bhippi-core",
  "bhippi-protocol",
+ "bhippi-store",
  "serde_json",
+ "tokio",
  "uuid",
 ]
 

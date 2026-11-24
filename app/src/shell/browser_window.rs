@@ -42,6 +42,8 @@ impl Shell {
         let covered = self.settings_fx.is_visible(now)
             || self.picker_fx.is_visible(now)
             || self.menu_fx.is_visible(now)
+            || self.orchestrator.fx.is_visible(now)
+            || self.workspace.read(cx).is_handoff_open()
             || self.intro.is_some();
         let settled = |fx: &super::motion::Presence| fx.is_shown() && !fx.is_animating(now);
         let in_pane = self.window_open
