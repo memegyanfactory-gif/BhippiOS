@@ -1,6 +1,7 @@
 //! The main window: sidebar, one to four chat panes, the side pane, and the
 //! Mission Control overview of every chat.
 
+mod agents;
 mod overview;
 mod side_pane;
 mod sidebar;
@@ -14,10 +15,10 @@ use bhippi_core::{
     AgentInfo, ChatSettings, ChatTarget, ChatWorktree, Core, CoreUpdate, SharedStore,
     WorktreeError, chat_cwd, prepare_worktree,
 };
-use bhippi_protocol::{AgentEvent, Chat, Project, WorkspaceMode};
+use bhippi_protocol::{AgentEvent, Chat, PermissionMode, Project, WorkspaceMode};
 use bhippi_store::Store;
 use bhippi_ui::theme::{FONT_SERIF, FONT_UI, Theme, active_theme};
-use bhippi_ui::{ChatView, ChatViewEvent};
+use bhippi_ui::{ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus};
 use gpui::{
     AnyElement, Context, Entity, KeyBinding, SharedString, Subscription, Window, actions, div,
     prelude::*, px,
@@ -99,6 +100,8 @@ pub struct Workspace {
     /// True once the user has picked the default agent themselves.
     agent_chosen: bool,
     agents: Vec<AgentInfo>,
+    /// Models and update notices per agent, filled in after detection.
+    extras: HashMap<String, agents::AgentExtras>,
     agent_menu_open: bool,
     projects: Vec<Project>,
     chats: Vec<Chat>,
@@ -151,6 +154,7 @@ impl Workspace {
             default_agent,
             agent_chosen: false,
             agents,
+            extras: HashMap::new(),
             agent_menu_open: false,
             projects: Vec::new(),
             chats: Vec::new(),
@@ -169,6 +173,7 @@ impl Workspace {
             this.agent_chosen = true;
         }
         this.reload(window, cx);
+        this.start_update_checks(cx);
         this
     }
 
@@ -181,6 +186,7 @@ impl Workspace {
 
     fn on_agents_detected(&mut self, agents: Vec<AgentInfo>, cx: &mut Context<Self>) {
         self.agents = agents;
+        self.refresh_agent_extras(cx);
         // Until the user picks one, prefer a real installed agent over the demo agent.
         if !self.agent_chosen
             && let Some(real) =
@@ -389,6 +395,106 @@ impl Workspace {
                 view.set_pane_chrome(split, focused, cx);
             });
         }
+        self.push_composer_state(cx);
+    }
+
+    /// Gives every pane's composer the providers it can offer and the chat's
+    /// current choice. Called whenever either changes.
+    pub(super) fn push_composer_state(&mut self, cx: &mut Context<Self>) {
+        let providers: Vec<ProviderOption> = self
+            .agents
+            .iter()
+            .filter(|a| a.id != DEMO_AGENT || a.install.is_some())
+            .map(|agent| {
+                let extras = self.extras.get(&agent.id);
+                let status = match &agent.install {
+                    None => ProviderStatus::NotInstalled {
+                        install_page: bhippi_services::cli_source(&agent.id)
+                            .map(|s| s.install_page)
+                            .unwrap_or_default()
+                            .into(),
+                    },
+                    Some(install) if install.logged_in == Some(false) => ProviderStatus::SignedOut,
+                    Some(_) => match extras.and_then(|e| e.models.as_ref()) {
+                        Some(Err(message)) if message.contains("sign in") => {
+                            ProviderStatus::SignedOut
+                        }
+                        _ => ProviderStatus::Ready,
+                    },
+                };
+                let update = extras.and_then(|e| {
+                    if e.updating {
+                        Some("updating…".into())
+                    } else {
+                        e.update_available().map(|v| SharedString::from(v.to_string()))
+                    }
+                });
+                let models = match extras.and_then(|e| e.models.as_ref()) {
+                    Some(Ok(models)) => models.clone(),
+                    _ => Vec::new(),
+                };
+                ProviderOption {
+                    id: agent.id.clone().into(),
+                    name: agent.display_name.clone().into(),
+                    status,
+                    update,
+                    models,
+                }
+            })
+            .collect();
+
+        for pane in &self.panes {
+            let Some(chat) = self.chats.iter().find(|c| c.id == pane.chat_id) else { continue };
+            let choice = ComposerChoice {
+                agent_id: chat.agent_id.clone().into(),
+                model: chat.model.clone(),
+                effort: chat.effort.clone(),
+                mode: chat.mode,
+            };
+            let providers = providers.clone();
+            pane.view.update(cx, |view, cx| {
+                // A chat that has started stays with its agent; models can still change.
+                let started = !view.transcript().is_empty();
+                view.set_providers(providers, cx);
+                view.set_choice(choice, cx);
+                view.set_provider_locked(started, cx);
+            });
+        }
+    }
+
+    /// Saves a chat's agent, model, effort or mode; the next message uses them.
+    pub(crate) fn choose(
+        &mut self,
+        chat_id: &str,
+        agent_id: Option<&str>,
+        model: Option<Option<String>>,
+        effort: Option<Option<String>>,
+        mode: Option<PermissionMode>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.chats.iter().find(|c| c.id == chat_id).cloned() else { return };
+        let agent = agent_id.unwrap_or(&chat.agent_id).to_string();
+        let mut model = model.unwrap_or(chat.model.clone());
+        // Picking the CLI's own default means "no explicit model".
+        if let Some(Ok(models)) = self.extras.get(&agent).and_then(|e| e.models.as_ref())
+            && models.iter().any(|m| m.is_default && Some(&m.id) == model.as_ref())
+        {
+            model = None;
+        }
+        let effort = effort.unwrap_or(chat.effort.clone());
+        let mode = mode.unwrap_or(chat.mode);
+        let saved = self.with_store(|store| {
+            store.set_chat_settings(chat_id, &agent, model.as_deref(), effort.as_deref(), mode)
+        });
+        if saved.is_some()
+            && let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id)
+        {
+            chat.agent_id = agent;
+            chat.model = model;
+            chat.effort = effort;
+            chat.mode = mode;
+        }
+        self.refresh_pane_headers(cx);
     }
 
     pub fn add_project(
@@ -552,6 +658,22 @@ impl Workspace {
                     self.close_pane(ix, window, cx);
                 }
             }
+            ChatViewEvent::ChooseModel { agent_id, model, effort } => {
+                self.choose(
+                    chat_id,
+                    Some(agent_id),
+                    Some(model.clone()),
+                    Some(effort.clone()),
+                    None,
+                    cx,
+                );
+            }
+            ChatViewEvent::ChooseMode(mode) => {
+                self.choose(chat_id, None, None, None, Some(*mode), cx);
+            }
+            ChatViewEvent::OpenProviderSetup { agent_id } => {
+                self.open_provider_setup(agent_id, cx);
+            }
             ChatViewEvent::Activated => {
                 if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id)
                     && ix != self.focused
@@ -578,6 +700,10 @@ impl Workspace {
             && update.seq.is_none_or(|seq| seq > pane.loaded_seq)
         {
             pane.view.update(cx, |view, cx| view.push(&update.event, cx));
+        }
+        // The first message locks the chat to its agent in the picker.
+        if matches!(update.event, AgentEvent::UserMessage { .. }) {
+            self.push_composer_state(cx);
         }
         cx.notify();
     }

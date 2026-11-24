@@ -39,10 +39,29 @@ pub fn run(
             std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if hold > 0 {
             let show = std::env::var("BHIPPI_SMOKE_SHOW").unwrap_or_default();
-            let _ = ws(window, cx, |workspace, _, cx| {
+            let _ = ws(window, cx, |workspace, window, cx| {
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
                     "agents" => workspace.open_agent_menu(),
+                    "models" | "modes" | "claude" => {
+                        // The newest chat (Fresh App's, unstarted) shows the picker unlocked.
+                        let focused = workspace.open_chats().1;
+                        if show == "claude"
+                            && let Some(id) = &focused
+                        {
+                            workspace.choose(id, Some("claude"), Some(None), Some(None), None, cx);
+                        }
+                        if let Some(view) = focused.and_then(|id| workspace.chat_view(&id).cloned())
+                        {
+                            view.update(cx, |v, cx| {
+                                if show != "modes" {
+                                    v.open_model_picker(window, cx)
+                                } else {
+                                    v.open_mode_menu(window, cx)
+                                }
+                            });
+                        }
+                    }
                     _ => {}
                 }
                 cx.notify();

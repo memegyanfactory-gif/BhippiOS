@@ -1,19 +1,23 @@
 //! The chat column: header, virtualized transcript and composer.
 
+mod picker;
+
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PlanItem, PlanItemStatus, ToolKind,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PermissionMode, PlanItem,
+    PlanItemStatus, ToolKind,
 };
 use gpui::{
     AnyElement, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, SharedString, Stateful,
-    Subscription, Window, actions, div, font, list, prelude::*, px, relative,
+    KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, ScrollHandle, SharedString,
+    Stateful, Subscription, Window, actions, div, font, list, prelude::*, px, relative,
 };
 
+use crate::composer::{ComposerChoice, PickerState, ProviderOption};
 use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{FONT_SERIF, FONT_UI, Theme, active_theme, mono_family, mono_font};
@@ -30,9 +34,11 @@ const TOOL_OUTPUT_LINES: usize = 40;
 
 actions!(bhippi_chat_view, [Stop]);
 
-/// Registers the chat view's key bindings (Escape stops a running agent).
+/// Registers the chat view's key bindings (Escape stops a running agent; the
+/// model picker's keys). Call after `text_input::init`.
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", Stop, Some(KEY_CONTEXT))]);
+    picker::init(cx);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +56,20 @@ pub enum ChatViewEvent {
     Close,
     /// The user clicked inside the view; the host may focus its pane.
     Activated,
+    /// The user picked a model in the composer's picker (`model: None` is
+    /// the CLI's default). The view shows it at once; the host may correct
+    /// it with `set_choice`.
+    ChooseModel {
+        agent_id: String,
+        model: Option<String>,
+        effort: Option<String>,
+    },
+    /// The user picked a permission mode from the composer's mode chip.
+    ChooseMode(PermissionMode),
+    /// Install, sign in to, or update this provider.
+    OpenProviderSetup {
+        agent_id: String,
+    },
 }
 
 struct CachedMarkdown {
@@ -76,6 +96,18 @@ pub struct ChatView {
     /// Expanded thinking blocks and tool cards, by item key.
     expanded: HashSet<String>,
     markdown: HashMap<String, CachedMarkdown>,
+    /// Providers, the current choice and the open picker's selection.
+    picker: PickerState,
+    picker_open: bool,
+    mode_menu_open: bool,
+    /// Highlighted row of the permission-mode menu.
+    mode_highlight: usize,
+    /// The picker's search box.
+    search: Entity<TextInput>,
+    picker_scroll: ScrollHandle,
+    mode_focus: FocusHandle,
+    /// The popover the current mouse-down closed from outside, if any.
+    dismissed: Option<(picker::Popup, gpui::Point<gpui::Pixels>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -94,10 +126,21 @@ impl ChatView {
             input.set_placeholder("Reply to the agent…", cx);
             input
         });
+        let search = cx.new(|cx| {
+            let mut search = TextInput::new(cx);
+            search.set_placeholder("Search models…", cx);
+            search.set_max_lines(1, cx);
+            search
+        });
         let subscriptions = vec![
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 TextInputEvent::Submit(text) => this.send(text, window, cx),
                 TextInputEvent::Changed => cx.notify(),
+            }),
+            cx.subscribe(&search, |this, _, event, cx| {
+                if *event == TextInputEvent::Changed {
+                    this.search_changed(cx);
+                }
             }),
             cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
         ];
@@ -121,8 +164,41 @@ impl ChatView {
             user_scrolled,
             expanded: HashSet::new(),
             markdown: HashMap::new(),
+            picker: PickerState::default(),
+            picker_open: false,
+            mode_menu_open: false,
+            mode_highlight: 0,
+            search,
+            picker_scroll: ScrollHandle::new(),
+            mode_focus: cx.focus_handle(),
+            dismissed: None,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// The agent CLIs the composer's model picker offers.
+    pub fn set_providers(&mut self, providers: Vec<ProviderOption>, cx: &mut Context<Self>) {
+        self.picker.set_providers(providers);
+        cx.notify();
+    }
+
+    /// The provider, model, effort and permission mode the composer shows.
+    /// The model and mode chips appear once this is set.
+    pub fn set_choice(&mut self, choice: ComposerChoice, cx: &mut Context<Self>) {
+        self.picker.set_choice(choice);
+        cx.notify();
+    }
+
+    /// The composer's current choice, if set.
+    pub fn choice(&self) -> Option<&ComposerChoice> {
+        self.picker.choice()
+    }
+
+    /// True once a chat has started: other providers are shown disabled
+    /// ("Start a new chat to switch providers"); models stay changeable.
+    pub fn set_provider_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
+        self.picker.set_locked(locked);
+        cx.notify();
     }
 
     pub fn set_header(
@@ -318,7 +394,10 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::stop))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_, _, _, cx| cx.emit(ChatViewEvent::Activated)),
+                cx.listener(|this, _, _, cx| {
+                    this.dismissed = None;
+                    cx.emit(ChatViewEvent::Activated)
+                }),
             )
             .flex()
             .flex_col()
@@ -472,9 +551,13 @@ impl ChatView {
             action_button("send", "↑", theme.bg_hover, theme.text_faint, false)
         };
 
+        let chips = self.render_chips(theme, cx);
+        let popover = self.render_popover(theme, window, cx);
+
         div().flex().flex_none().justify_center().w_full().px_6().pt_2().pb_5().child(
             div()
                 .id("composer")
+                .relative()
                 .flex()
                 .flex_col()
                 .w_full()
@@ -505,8 +588,10 @@ impl ChatView {
                                 .text_color(theme.text_faint)
                                 .child(self.status_line()),
                         )
+                        .children(chips)
                         .child(button),
-                ),
+                )
+                .children(popover),
         )
     }
 

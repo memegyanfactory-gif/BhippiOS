@@ -1,0 +1,803 @@
+//! The composer's provider/model picker: data types and pure selection logic.
+//!
+//! [`PickerState`] holds everything the picker popover shows (the provider
+//! rail, the search query, the highlighted row and effort) and answers key
+//! presses and clicks with a [`PickerAction`]. It knows nothing about GPUI
+//! rendering, so it is unit-tested on its own; the chat view draws it.
+
+use bhippi_protocol::{ModelInfo, PermissionMode};
+use gpui::SharedString;
+
+/// Whether an agent CLI can be used right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProviderStatus {
+    Ready,
+    NotInstalled {
+        install_page: SharedString,
+    },
+    /// Installed but needs sign-in.
+    SignedOut,
+    /// E.g. "not found on PATH".
+    Error(SharedString),
+}
+
+impl ProviderStatus {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, Self::Ready)
+    }
+}
+
+/// One agent CLI the composer can talk to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderOption {
+    /// Agent id, e.g. "claude".
+    pub id: SharedString,
+    /// Display name, e.g. "Claude Code".
+    pub name: SharedString,
+    pub status: ProviderStatus,
+    /// A newer CLI version is available, e.g. "2.1.340".
+    pub update: Option<SharedString>,
+    pub models: Vec<ModelInfo>,
+}
+
+/// What the composer will send with the next message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComposerChoice {
+    pub agent_id: SharedString,
+    /// `None` = the CLI's default model.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
+}
+
+/// The hint on providers that cannot be picked once a chat has started.
+pub const LOCKED_HINT: &str = "Start a new chat to switch providers";
+
+/// The four permission modes in menu order, with a label and a one-line explanation.
+pub const MODES: [(PermissionMode, &str, &str); 4] = [
+    (PermissionMode::Ask, "Ask", "Asks before edits and commands"),
+    (PermissionMode::AutoEdit, "Auto-edit", "Edits files without asking, asks for commands"),
+    (PermissionMode::Plan, "Plan", "Reads and plans, changes nothing"),
+    (PermissionMode::FullAuto, "Full auto", "Does anything without asking"),
+];
+
+pub fn mode_label(mode: PermissionMode) -> &'static str {
+    MODES.iter().find(|(m, ..)| *m == mode).map_or("Ask", |(_, label, _)| label)
+}
+
+pub fn mode_index(mode: PermissionMode) -> usize {
+    MODES.iter().position(|(m, ..)| *m == mode).unwrap_or(0)
+}
+
+/// "high" -> "High".
+pub fn effort_label(effort: &str) -> String {
+    let mut chars = effort.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Which column keyboard navigation moves in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerFocus {
+    Rail,
+    List,
+    Effort,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowKind {
+    /// The CLI's default model (offered when a provider lists no models).
+    Default,
+    /// `providers[provider].models[ix]`.
+    Model(usize),
+    /// "Use model id…": the search text taken as a model id.
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerRow {
+    pub provider: usize,
+    pub kind: RowKind,
+    /// False for rows of other providers while the provider is locked.
+    pub enabled: bool,
+}
+
+/// What a key press or click asks the view to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerAction {
+    /// Nothing outside the picker changes (it may have moved its highlight).
+    None,
+    /// Pick this model and effort; the view closes the picker.
+    Choose { agent_id: SharedString, model: Option<String>, effort: Option<String> },
+    /// Open install / sign-in / update for this provider; the view closes the picker.
+    Setup { agent_id: SharedString },
+    /// The key was not for the picker (e.g. Left inside a non-empty search).
+    Unhandled,
+}
+
+/// The closed chip's contents.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChipSummary {
+    pub provider_name: SharedString,
+    pub model: String,
+    pub effort: Option<String>,
+    pub unavailable: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PickerState {
+    providers: Vec<ProviderOption>,
+    choice: Option<ComposerChoice>,
+    locked: bool,
+    /// The provider tab shown in the list.
+    tab: usize,
+    query: String,
+    focus: Option<PickerFocus>,
+    /// Index into [`Self::rows`].
+    highlight: usize,
+    /// Index into [`Self::effort_options`] of the highlighted row.
+    effort_highlight: usize,
+}
+
+impl PickerState {
+    pub fn providers(&self) -> &[ProviderOption] {
+        &self.providers
+    }
+
+    pub fn choice(&self) -> Option<&ComposerChoice> {
+        self.choice.as_ref()
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.locked
+    }
+
+    pub fn tab(&self) -> usize {
+        self.tab
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn focus(&self) -> PickerFocus {
+        self.focus.unwrap_or(PickerFocus::List)
+    }
+
+    pub fn highlight(&self) -> usize {
+        self.highlight
+    }
+
+    pub fn effort_highlight(&self) -> usize {
+        self.effort_highlight
+    }
+
+    pub fn set_providers(&mut self, providers: Vec<ProviderOption>) {
+        self.providers = providers;
+        self.tab = self.tab.min(self.providers.len().saturating_sub(1));
+        self.clamp_highlight();
+    }
+
+    pub fn set_choice(&mut self, choice: ComposerChoice) {
+        self.choice = Some(choice);
+    }
+
+    pub fn set_mode(&mut self, mode: PermissionMode) {
+        if let Some(choice) = &mut self.choice {
+            choice.mode = mode;
+        }
+    }
+
+    pub fn set_locked(&mut self, locked: bool) {
+        self.locked = locked;
+        if locked && let Some(current) = self.current_provider() {
+            self.tab = current;
+            self.clamp_highlight();
+        }
+    }
+
+    /// Index of the chosen provider.
+    pub fn current_provider(&self) -> Option<usize> {
+        let choice = self.choice.as_ref()?;
+        self.providers.iter().position(|p| p.id == choice.agent_id)
+    }
+
+    /// Whether the rail tile can be selected (not locked out).
+    pub fn tab_enabled(&self, ix: usize) -> bool {
+        ix < self.providers.len() && (!self.locked || Some(ix) == self.current_provider())
+    }
+
+    /// Resets the picker for opening: the current provider's tab, an empty
+    /// query, and the current model highlighted.
+    pub fn open(&mut self) {
+        self.query.clear();
+        self.focus = Some(PickerFocus::List);
+        self.tab = self.current_provider().unwrap_or(0);
+        self.highlight = self.rows().iter().position(|row| self.is_current(row)).unwrap_or(0);
+        self.clamp_highlight();
+        self.reset_effort_highlight();
+    }
+
+    pub fn set_query(&mut self, query: &str) {
+        if self.query == query {
+            return;
+        }
+        self.query = query.to_string();
+        if self.focus() != PickerFocus::Rail || !self.query.trim().is_empty() {
+            self.focus = Some(PickerFocus::List);
+        }
+        self.highlight = 0;
+        self.clamp_highlight();
+        self.reset_effort_highlight();
+    }
+
+    fn searching(&self) -> bool {
+        !self.query.trim().is_empty()
+    }
+
+    /// The rows the list shows, in order.
+    pub fn rows(&self) -> Vec<PickerRow> {
+        let mut rows = Vec::new();
+        if self.searching() {
+            let terms: Vec<String> =
+                self.query.split_whitespace().map(|term| term.to_lowercase()).collect();
+            for (provider_ix, provider) in self.providers.iter().enumerate() {
+                if !provider.status.is_ready() {
+                    continue;
+                }
+                let enabled = self.tab_enabled(provider_ix);
+                for (model_ix, model) in provider.models.iter().enumerate() {
+                    let haystack = format!("{} {}", model.display_name, model.id).to_lowercase();
+                    if terms.iter().all(|term| haystack.contains(term.as_str())) {
+                        rows.push(PickerRow {
+                            provider: provider_ix,
+                            kind: RowKind::Model(model_ix),
+                            enabled,
+                        });
+                    }
+                }
+            }
+            if let Some(provider) = self.providers.get(self.tab)
+                && provider.status.is_ready()
+                && provider.models.is_empty()
+            {
+                rows.push(PickerRow { provider: self.tab, kind: RowKind::Custom, enabled: true });
+            }
+            return rows;
+        }
+        let Some(provider) = self.providers.get(self.tab) else { return rows };
+        if !provider.status.is_ready() {
+            return rows;
+        }
+        let enabled = self.tab_enabled(self.tab);
+        if provider.models.is_empty() {
+            rows.push(PickerRow { provider: self.tab, kind: RowKind::Default, enabled });
+            rows.push(PickerRow { provider: self.tab, kind: RowKind::Custom, enabled });
+        } else {
+            rows.extend((0..provider.models.len()).map(|ix| PickerRow {
+                provider: self.tab,
+                kind: RowKind::Model(ix),
+                enabled,
+            }));
+        }
+        rows
+    }
+
+    pub fn model(&self, row: &PickerRow) -> Option<&ModelInfo> {
+        match row.kind {
+            RowKind::Model(ix) => self.providers.get(row.provider)?.models.get(ix),
+            _ => None,
+        }
+    }
+
+    /// The model id a row would pick (`None` = the CLI default).
+    fn row_model_id(&self, row: &PickerRow) -> Option<String> {
+        match row.kind {
+            RowKind::Default => None,
+            RowKind::Model(_) => self.model(row).map(|model| model.id.clone()),
+            RowKind::Custom => Some(self.query.trim().to_string()).filter(|id| !id.is_empty()),
+        }
+    }
+
+    /// Whether the row is the composer's current choice (gets a check mark).
+    pub fn is_current(&self, row: &PickerRow) -> bool {
+        let Some(choice) = &self.choice else { return false };
+        let Some(provider) = self.providers.get(row.provider) else { return false };
+        if provider.id != choice.agent_id {
+            return false;
+        }
+        match (&row.kind, &choice.model) {
+            (RowKind::Default, None) => true,
+            (RowKind::Model(_), Some(id)) => self.model(row).is_some_and(|model| &model.id == id),
+            // No model chosen means the CLI default, i.e. the model marked default.
+            (RowKind::Model(_), None) => self.model(row).is_some_and(|model| model.is_default),
+            _ => false,
+        }
+    }
+
+    pub fn highlighted_row(&self) -> Option<PickerRow> {
+        self.rows().get(self.highlight).cloned()
+    }
+
+    /// The effort column for the highlighted row: `None` (the CLI default)
+    /// then each level, or empty when the model has no levels.
+    pub fn effort_options(&self) -> Vec<Option<String>> {
+        let Some(model) = self.highlighted_row().and_then(|row| self.model(&row).cloned()) else {
+            return Vec::new();
+        };
+        if model.reasoning_efforts.is_empty() {
+            return Vec::new();
+        }
+        std::iter::once(None).chain(model.reasoning_efforts.into_iter().map(Some)).collect()
+    }
+
+    /// The effort that picking `row` would use: the current effort when the
+    /// row is the current model, or when the new model accepts it; else default.
+    pub fn effort_for(&self, row: &PickerRow) -> Option<String> {
+        let model = self.model(row)?;
+        let effort = self.choice.as_ref()?.effort.clone()?;
+        model.reasoning_efforts.contains(&effort).then_some(effort)
+    }
+
+    fn reset_effort_highlight(&mut self) {
+        let options = self.effort_options();
+        let current = self.highlighted_row().and_then(|row| self.effort_for(&row));
+        self.effort_highlight = options.iter().position(|option| *option == current).unwrap_or(0);
+    }
+
+    fn clamp_highlight(&mut self) {
+        let rows = self.rows();
+        if rows.is_empty() {
+            self.highlight = 0;
+            return;
+        }
+        self.highlight = self.highlight.min(rows.len() - 1);
+        if !rows[self.highlight].enabled
+            && let Some(ix) = rows.iter().position(|row| row.enabled)
+        {
+            self.highlight = ix;
+        }
+    }
+
+    /// Moves the highlight by `delta` in the focused column, skipping disabled entries.
+    pub fn move_by(&mut self, delta: isize) {
+        match self.focus() {
+            PickerFocus::Rail => {
+                let mut ix = self.tab as isize;
+                loop {
+                    ix += delta;
+                    if ix < 0 || ix as usize >= self.providers.len() {
+                        return;
+                    }
+                    if self.tab_enabled(ix as usize) {
+                        self.select_tab(ix as usize);
+                        self.focus = Some(PickerFocus::Rail);
+                        return;
+                    }
+                }
+            }
+            PickerFocus::List => {
+                let rows = self.rows();
+                let mut ix = self.highlight as isize;
+                loop {
+                    ix += delta;
+                    if ix < 0 || ix as usize >= rows.len() {
+                        return;
+                    }
+                    if rows[ix as usize].enabled {
+                        self.highlight = ix as usize;
+                        self.reset_effort_highlight();
+                        return;
+                    }
+                }
+            }
+            PickerFocus::Effort => {
+                let len = self.effort_options().len() as isize;
+                let ix = self.effort_highlight as isize + delta;
+                if (0..len).contains(&ix) {
+                    self.effort_highlight = ix as usize;
+                }
+            }
+        }
+    }
+
+    /// Left arrow: effort -> list -> rail. Unhandled while typing a search.
+    pub fn left(&mut self) -> PickerAction {
+        match self.focus() {
+            PickerFocus::Effort => self.focus = Some(PickerFocus::List),
+            PickerFocus::List if !self.searching() => self.focus = Some(PickerFocus::Rail),
+            _ => return PickerAction::Unhandled,
+        }
+        PickerAction::None
+    }
+
+    /// Right arrow: rail -> list -> effort (when the model has levels).
+    pub fn right(&mut self) -> PickerAction {
+        match self.focus() {
+            PickerFocus::Rail => self.focus = Some(PickerFocus::List),
+            PickerFocus::List if !self.effort_options().is_empty() => {
+                self.focus = Some(PickerFocus::Effort)
+            }
+            _ => return PickerAction::Unhandled,
+        }
+        PickerAction::None
+    }
+
+    /// Shows a provider's tab (from a rail click). False if it is locked out.
+    pub fn select_tab(&mut self, ix: usize) -> bool {
+        if !self.tab_enabled(ix) {
+            return false;
+        }
+        self.tab = ix;
+        self.highlight = self.rows().iter().position(|row| self.is_current(row)).unwrap_or(0);
+        self.clamp_highlight();
+        self.reset_effort_highlight();
+        true
+    }
+
+    /// Highlights a row (from mouse hover).
+    pub fn hover_row(&mut self, ix: usize) {
+        if self.highlight != ix && self.rows().get(ix).is_some_and(|row| row.enabled) {
+            self.highlight = ix;
+            if self.focus() == PickerFocus::Effort {
+                self.focus = Some(PickerFocus::List);
+            }
+            self.reset_effort_highlight();
+        }
+    }
+
+    /// Enter: picks the highlighted entry of the focused column.
+    pub fn confirm(&mut self) -> PickerAction {
+        match self.focus() {
+            PickerFocus::Rail => {
+                self.focus = Some(PickerFocus::List);
+                PickerAction::None
+            }
+            PickerFocus::List => {
+                if self.rows().is_empty() && !self.searching() {
+                    return self.setup_action();
+                }
+                self.choose_row(self.highlight)
+            }
+            PickerFocus::Effort => self.choose_effort(self.highlight, self.effort_highlight),
+        }
+    }
+
+    /// The message-panel action for a provider tab that is not ready.
+    fn setup_action(&self) -> PickerAction {
+        match self.providers.get(self.tab) {
+            Some(provider) if !provider.status.is_ready() => {
+                PickerAction::Setup { agent_id: provider.id.clone() }
+            }
+            _ => PickerAction::None,
+        }
+    }
+
+    /// Picks a row (click or Enter) with the effort [`Self::effort_for`] gives.
+    pub fn choose_row(&mut self, ix: usize) -> PickerAction {
+        let Some(row) = self.rows().get(ix).cloned().filter(|row| row.enabled) else {
+            return PickerAction::None;
+        };
+        if row.kind == RowKind::Custom && self.row_model_id(&row).is_none() {
+            // Nothing typed yet: the view keeps focus in the search box.
+            self.highlight = ix;
+            return PickerAction::None;
+        }
+        let effort = self.effort_for(&row);
+        self.choose(&row, effort)
+    }
+
+    /// Picks a row with the effort option `effort_ix` of its effort column.
+    pub fn choose_effort(&mut self, ix: usize, effort_ix: usize) -> PickerAction {
+        let Some(row) = self.rows().get(ix).cloned().filter(|row| row.enabled) else {
+            return PickerAction::None;
+        };
+        let Some(effort) = self
+            .model(&row)
+            .map(|model| {
+                std::iter::once(None)
+                    .chain(model.reasoning_efforts.iter().cloned().map(Some))
+                    .collect::<Vec<_>>()
+            })
+            .and_then(|options| options.get(effort_ix).cloned())
+        else {
+            return PickerAction::None;
+        };
+        self.choose(&row, effort)
+    }
+
+    fn choose(&mut self, row: &PickerRow, effort: Option<String>) -> PickerAction {
+        let Some(provider) = self.providers.get(row.provider) else { return PickerAction::None };
+        let agent_id = provider.id.clone();
+        let model = self.row_model_id(row);
+        let mode = self.choice.as_ref().map(|choice| choice.mode).unwrap_or_default();
+        self.choice = Some(ComposerChoice {
+            agent_id: agent_id.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            mode,
+        });
+        PickerAction::Choose { agent_id, model, effort }
+    }
+
+    /// What the closed chip shows, or `None` before a choice is set.
+    pub fn chip(&self) -> Option<ChipSummary> {
+        let choice = self.choice.as_ref()?;
+        let provider = self.providers.iter().find(|p| p.id == choice.agent_id);
+        let model = match &choice.model {
+            None => "Default".to_string(),
+            Some(id) => provider
+                .and_then(|p| p.models.iter().find(|model| &model.id == id))
+                .map_or_else(|| id.clone(), |model| model.display_name.clone()),
+        };
+        Some(ChipSummary {
+            provider_name: provider.map_or_else(|| choice.agent_id.clone(), |p| p.name.clone()),
+            model,
+            effort: choice.effort.clone(),
+            unavailable: !provider.is_some_and(|p| p.status.is_ready()),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model(id: &str, name: &str, default: bool, efforts: &[&str]) -> ModelInfo {
+        ModelInfo {
+            id: id.into(),
+            display_name: name.into(),
+            description: None,
+            is_default: default,
+            reasoning_efforts: efforts.iter().map(|e| e.to_string()).collect(),
+        }
+    }
+
+    fn providers() -> Vec<ProviderOption> {
+        vec![
+            ProviderOption {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                status: ProviderStatus::Ready,
+                update: None,
+                models: vec![
+                    model("opus", "Opus", false, &["low", "medium", "high"]),
+                    model("sonnet", "Sonnet", true, &["low", "high"]),
+                    model("haiku", "Haiku", false, &[]),
+                ],
+            },
+            ProviderOption {
+                id: "codex".into(),
+                name: "Codex".into(),
+                status: ProviderStatus::SignedOut,
+                update: None,
+                models: vec![model("gpt-x", "GPT X", true, &[])],
+            },
+            ProviderOption {
+                id: "gemini".into(),
+                name: "Gemini".into(),
+                status: ProviderStatus::Ready,
+                update: Some("1.2.0".into()),
+                models: vec![model("g-pro", "Gemini Pro", true, &[])],
+            },
+            ProviderOption {
+                id: "acp".into(),
+                name: "ACP agent".into(),
+                status: ProviderStatus::Ready,
+                update: None,
+                models: vec![],
+            },
+        ]
+    }
+
+    fn state(agent: &str, model: Option<&str>, effort: Option<&str>) -> PickerState {
+        let mut state = PickerState::default();
+        state.set_providers(providers());
+        state.set_choice(ComposerChoice {
+            agent_id: agent.to_string().into(),
+            model: model.map(str::to_string),
+            effort: effort.map(str::to_string),
+            mode: PermissionMode::AutoEdit,
+        });
+        state.open();
+        state
+    }
+
+    #[test]
+    fn opens_on_the_current_model() {
+        let state = state("claude", Some("haiku"), None);
+        assert_eq!(state.tab(), 0);
+        assert_eq!(state.highlight(), 2);
+        assert_eq!(state.focus(), PickerFocus::List);
+        // No model chosen: the default-marked model is current.
+        let state = super::tests::state("claude", None, None);
+        assert_eq!(state.highlight(), 1);
+        assert!(state.is_current(&state.rows()[1]));
+    }
+
+    #[test]
+    fn search_spans_ready_providers_only() {
+        let mut state = state("claude", None, None);
+        state.set_query("pro");
+        let rows = state.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].provider, 2);
+        // Signed-out providers are not searched.
+        state.set_query("gpt");
+        assert!(state.rows().is_empty());
+        // All terms must match, case-insensitively.
+        state.set_query("SON net");
+        assert_eq!(state.rows().len(), 1);
+        state.set_query("son x");
+        assert!(state.rows().is_empty());
+    }
+
+    #[test]
+    fn empty_model_list_offers_default_and_custom() {
+        let mut state = state("acp", None, None);
+        let rows = state.rows();
+        assert_eq!(
+            rows.iter().map(|r| r.kind.clone()).collect::<Vec<_>>(),
+            vec![RowKind::Default, RowKind::Custom]
+        );
+        assert_eq!(state.highlight(), 0);
+        // Custom with no text does nothing.
+        assert_eq!(state.choose_row(1), PickerAction::None);
+        state.set_query("my-model-7");
+        let rows = state.rows();
+        assert_eq!(rows.last().map(|r| &r.kind), Some(&RowKind::Custom));
+        let ix = rows.len() - 1;
+        assert_eq!(
+            state.choose_row(ix),
+            PickerAction::Choose {
+                agent_id: "acp".into(),
+                model: Some("my-model-7".into()),
+                effort: None
+            }
+        );
+    }
+
+    #[test]
+    fn keyboard_moves_and_picks() {
+        let mut state = state("claude", Some("opus"), Some("high"));
+        assert_eq!(state.highlight(), 0);
+        state.move_by(-1);
+        assert_eq!(state.highlight(), 0);
+        state.move_by(1);
+        assert_eq!(state.highlight(), 1);
+        // Sonnet accepts "high", so the effort is kept.
+        assert_eq!(
+            state.confirm(),
+            PickerAction::Choose {
+                agent_id: "claude".into(),
+                model: Some("sonnet".into()),
+                effort: Some("high".into())
+            }
+        );
+        state.open();
+        state.move_by(1);
+        // Haiku has no efforts: effort is dropped and Right is unhandled.
+        assert_eq!(state.highlighted_row().map(|r| r.kind), Some(RowKind::Model(2)));
+        assert_eq!(state.right(), PickerAction::Unhandled);
+        assert_eq!(
+            state.confirm(),
+            PickerAction::Choose {
+                agent_id: "claude".into(),
+                model: Some("haiku".into()),
+                effort: None
+            }
+        );
+    }
+
+    #[test]
+    fn effort_column() {
+        let mut state = state("claude", Some("opus"), Some("medium"));
+        assert_eq!(
+            state.effort_options(),
+            vec![None, Some("low".into()), Some("medium".into()), Some("high".into())]
+        );
+        assert_eq!(state.effort_highlight(), 2);
+        assert_eq!(state.right(), PickerAction::None);
+        assert_eq!(state.focus(), PickerFocus::Effort);
+        state.move_by(1);
+        assert_eq!(
+            state.confirm(),
+            PickerAction::Choose {
+                agent_id: "claude".into(),
+                model: Some("opus".into()),
+                effort: Some("high".into())
+            }
+        );
+        state.open();
+        state.right();
+        state.move_by(-2);
+        assert_eq!(state.effort_highlight(), 1);
+        state.left();
+        assert_eq!(state.focus(), PickerFocus::List);
+        assert_eq!(
+            state.choose_effort(0, 0),
+            PickerAction::Choose {
+                agent_id: "claude".into(),
+                model: Some("opus".into()),
+                effort: None
+            }
+        );
+    }
+
+    #[test]
+    fn rail_navigation_and_setup() {
+        let mut state = state("claude", None, None);
+        assert_eq!(state.left(), PickerAction::None);
+        assert_eq!(state.focus(), PickerFocus::Rail);
+        state.move_by(1);
+        assert_eq!(state.tab(), 1);
+        // Signed out: no rows, Enter asks for setup.
+        assert!(state.rows().is_empty());
+        assert_eq!(state.confirm(), PickerAction::None);
+        assert_eq!(state.focus(), PickerFocus::List);
+        assert_eq!(state.confirm(), PickerAction::Setup { agent_id: "codex".into() });
+        // Left is unhandled while a query is typed.
+        state.set_query("x");
+        assert_eq!(state.left(), PickerAction::Unhandled);
+    }
+
+    #[test]
+    fn locked_provider_disables_others() {
+        let mut state = state("claude", Some("opus"), None);
+        state.set_locked(true);
+        assert!(state.tab_enabled(0));
+        assert!(!state.tab_enabled(2));
+        assert!(!state.select_tab(2));
+        state.left();
+        state.move_by(1);
+        assert_eq!(state.tab(), 0);
+        // Search shows other providers' models disabled and unpickable.
+        state.set_query("o");
+        let rows = state.rows();
+        let gemini = rows.iter().position(|r| r.provider == 2).expect("gemini row");
+        assert!(!rows[gemini].enabled);
+        assert_eq!(state.choose_row(gemini), PickerAction::None);
+        // Locking jumps the tab back to the current provider.
+        let mut state = super::tests::state("claude", None, None);
+        state.select_tab(2);
+        state.set_locked(true);
+        assert_eq!(state.tab(), 0);
+    }
+
+    #[test]
+    fn moving_skips_disabled_rows() {
+        let mut state = state("gemini", None, None);
+        state.set_locked(true);
+        state.set_query("o");
+        // Rows: Opus, Sonnet (claude, disabled), Gemini Pro (enabled).
+        let rows = state.rows();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(state.highlight(), 2);
+        state.move_by(-1);
+        assert_eq!(state.highlight(), 2);
+    }
+
+    #[test]
+    fn chip_summary() {
+        let state = state("claude", Some("opus"), Some("high"));
+        let chip = state.chip().expect("chip");
+        assert_eq!(chip.model, "Opus");
+        assert_eq!(chip.effort.as_deref(), Some("high"));
+        assert!(!chip.unavailable);
+        let state = super::tests::state("codex", None, None);
+        let chip = state.chip().expect("chip");
+        assert_eq!(chip.model, "Default");
+        assert!(chip.unavailable);
+        let state = super::tests::state("acp", Some("custom-1"), None);
+        assert_eq!(state.chip().map(|c| c.model), Some("custom-1".into()));
+    }
+
+    #[test]
+    fn labels() {
+        assert_eq!(effort_label("medium"), "Medium");
+        assert_eq!(mode_label(PermissionMode::FullAuto), "Full auto");
+        assert_eq!(mode_index(PermissionMode::Plan), 2);
+    }
+}

@@ -11,19 +11,30 @@
 //! - `--say <text>`: send `text` from the composer once the script ends.
 //! - `--draft <text>`: leave `text` in the composer (use `\n` for new lines).
 //! - `--fast`: play the script quickly.
+//!
+//! The composer's model picker is filled with fake providers (Claude Code
+//! ready, Codex signed out, Gemini CLI not installed, an ACP agent with no
+//! model list and an update available). Picker flags act once the window is open:
+//! - `--agent <id>`: the chosen provider (default `claude`).
+//! - `--locked`: lock the provider, as in a started chat.
+//! - `--open-picker` / `--open-modes`: open the model picker or the mode menu.
+//! - `--keys "<k> <k>…"`: then press these keys (GPUI keystroke syntax, e.g.
+//!   `down right` or `o p u s`); typed letters go to the search box.
+//! - `--mode ask|auto-edit|plan|full-auto`: the starting permission mode.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PlanItem, PlanItemStatus, ToolKind,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, ModelInfo, PermissionMode, PlanItem,
+    PlanItemStatus, ToolKind,
 };
 use bhippi_ui::theme::{Theme, set_theme_override};
-use bhippi_ui::{ChatView, ChatViewEvent};
+use bhippi_ui::{ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus};
 use gpui::{
-    App, AppContext as _, Application, AsyncApp, Bounds, Entity, Task, TitlebarOptions, WeakEntity,
-    WindowBounds, WindowOptions, px, size,
+    App, AppContext as _, Application, AsyncApp, Bounds, Entity, Keystroke, Task, TitlebarOptions,
+    WeakEntity, WindowBounds, WindowOptions, px, size,
 };
 
 #[derive(Default, Clone)]
@@ -35,6 +46,12 @@ struct Args {
     say: Option<String>,
     draft: Option<String>,
     fast: bool,
+    agent: Option<String>,
+    locked: bool,
+    open_picker: bool,
+    open_modes: bool,
+    keys: Option<String>,
+    mode: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -49,10 +66,82 @@ fn parse_args() -> Args {
             "--say" => args.say = iter.next().map(|text| text.replace("\\n", "\n")),
             "--draft" => args.draft = iter.next().map(|text| text.replace("\\n", "\n")),
             "--fast" => args.fast = true,
+            "--agent" => args.agent = iter.next(),
+            "--locked" => args.locked = true,
+            "--open-picker" => args.open_picker = true,
+            "--open-modes" => args.open_modes = true,
+            "--keys" => args.keys = iter.next(),
+            "--mode" => args.mode = iter.next(),
             other => eprintln!("ignoring unknown argument {other}"),
         }
     }
     args
+}
+
+fn model(id: &str, name: &str, description: &str, default: bool, efforts: &[&str]) -> ModelInfo {
+    ModelInfo {
+        id: id.into(),
+        display_name: name.into(),
+        description: (!description.is_empty()).then(|| description.into()),
+        is_default: default,
+        reasoning_efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+    }
+}
+
+fn fake_providers() -> Vec<ProviderOption> {
+    let efforts = ["low", "medium", "high", "max"];
+    vec![
+        ProviderOption {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            status: ProviderStatus::Ready,
+            update: None,
+            models: vec![
+                model("opus", "Opus", "Most capable, for complex work", false, &efforts),
+                model("sonnet", "Sonnet", "Fast and capable, for everyday tasks", true, &efforts),
+                model("haiku", "Haiku", "Fastest, for quick answers", false, &[]),
+                model(
+                    "opus[1m]",
+                    "Opus (1M context)",
+                    "Long sessions and big codebases",
+                    false,
+                    &["low", "high"],
+                ),
+            ],
+        },
+        ProviderOption {
+            id: "codex".into(),
+            name: "Codex".into(),
+            status: ProviderStatus::SignedOut,
+            update: None,
+            models: vec![model("gpt-5-codex", "GPT-5 Codex", "", true, &["low", "medium", "high"])],
+        },
+        ProviderOption {
+            id: "gemini".into(),
+            name: "Gemini CLI".into(),
+            status: ProviderStatus::NotInstalled {
+                install_page: "github.com/google-gemini/gemini-cli".into(),
+            },
+            update: None,
+            models: Vec::new(),
+        },
+        ProviderOption {
+            id: "acp".into(),
+            name: "OpenCode".into(),
+            status: ProviderStatus::Ready,
+            update: Some("0.14.2".into()),
+            models: Vec::new(),
+        },
+    ]
+}
+
+fn parse_mode(mode: Option<&str>) -> PermissionMode {
+    match mode {
+        Some("auto-edit") => PermissionMode::AutoEdit,
+        Some("plan") => PermissionMode::Plan,
+        Some("full-auto") => PermissionMode::FullAuto,
+        _ => PermissionMode::Ask,
+    }
 }
 
 /// An event to push after waiting `delay_ms`.
@@ -409,6 +498,18 @@ fn main() {
             cx.new(|cx| {
                 let mut view = ChatView::new(window, cx);
                 view.set_header("Mercury", "bhippi-os", "claude", cx);
+                view.set_providers(fake_providers(), cx);
+                view.set_choice(
+                    ComposerChoice {
+                        agent_id: args.agent.clone().unwrap_or_else(|| "claude".into()).into(),
+                        // Opus at high effort unless another provider was asked for.
+                        model: args.agent.is_none().then(|| "opus".into()),
+                        effort: args.agent.is_none().then(|| "high".into()),
+                        mode: parse_mode(args.mode.as_deref()),
+                    },
+                    cx,
+                );
+                view.set_provider_locked(args.locked, cx);
                 view
             })
         }) {
@@ -428,6 +529,36 @@ fn main() {
         }) else {
             return;
         };
+
+        if args.open_picker || args.open_modes {
+            let picker_args = args.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+                window
+                    .update(cx, |view, window, cx| {
+                        if picker_args.open_modes {
+                            view.open_mode_menu(window, cx);
+                        } else {
+                            view.open_model_picker(window, cx);
+                        }
+                    })
+                    .ok();
+                let keys = picker_args.keys.unwrap_or_default();
+                for key in keys.split_whitespace() {
+                    cx.background_executor().timer(Duration::from_millis(80)).await;
+                    let Ok(keystroke) = Keystroke::parse(key) else {
+                        eprintln!("bad keystroke {key}");
+                        continue;
+                    };
+                    // Not `window.update`: that would lease the view the keys go to.
+                    cx.update_window(window.into(), |_, window, cx| {
+                        window.dispatch_keystroke(keystroke, cx);
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
 
         cx.on_window_closed(|cx| {
             if cx.windows().is_empty() {
@@ -507,6 +638,13 @@ fn subscribe(
             ChatViewEvent::Interrupt => {
                 player.stop();
                 view.update(cx, |view, cx| view.push(&status(ChatStatus::Idle), cx));
+            }
+            ChatViewEvent::ChooseModel { agent_id, model, effort } => {
+                eprintln!("choose model: {agent_id} {model:?} effort {effort:?}");
+            }
+            ChatViewEvent::ChooseMode(mode) => eprintln!("choose mode: {mode:?}"),
+            ChatViewEvent::OpenProviderSetup { agent_id } => {
+                eprintln!("open provider setup: {agent_id}");
             }
             ChatViewEvent::Close | ChatViewEvent::Activated => {}
         }

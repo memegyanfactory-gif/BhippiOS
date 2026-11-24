@@ -1,0 +1,1063 @@
+//! The composer's model chip, permission chip and their popovers.
+//!
+//! Selection logic lives in [`crate::composer::PickerState`]; this module
+//! only draws it and turns clicks and key presses into `ChatViewEvent`s.
+
+use bhippi_protocol::PermissionMode;
+use gpui::{
+    AnyElement, AnyView, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding,
+    MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
+    hsla, point, prelude::*, px,
+};
+
+use super::{ChatView, ChatViewEvent};
+use crate::composer::{
+    LOCKED_HINT, MODES, PickerAction, PickerFocus, PickerRow, ProviderOption, ProviderStatus,
+    RowKind, effort_label, mode_index, mode_label,
+};
+use crate::theme::{FONT_UI, Theme, active_theme};
+
+const PICKER_CONTEXT: &str = "BhippiModelPicker";
+const MODE_CONTEXT: &str = "BhippiModeMenu";
+const PICKER_WIDTH: f32 = 560.;
+const PICKER_HEIGHT: f32 = 344.;
+const MODE_MENU_WIDTH: f32 = 316.;
+
+actions!(bhippi_model_picker, [MenuUp, MenuDown, MenuLeft, MenuRight, MenuConfirm, MenuDismiss]);
+
+/// Binds the picker's keys. Must run after `text_input::init`: the picker's
+/// bindings override the search box's own Up/Down/Left/Right/Enter.
+pub(super) fn init(cx: &mut App) {
+    let in_search = format!("{PICKER_CONTEXT} > BhippiTextInput");
+    let mut bindings = Vec::new();
+    for context in [in_search.as_str(), PICKER_CONTEXT] {
+        bindings.extend([
+            KeyBinding::new("up", MenuUp, Some(context)),
+            KeyBinding::new("down", MenuDown, Some(context)),
+            KeyBinding::new("left", MenuLeft, Some(context)),
+            KeyBinding::new("right", MenuRight, Some(context)),
+            KeyBinding::new("enter", MenuConfirm, Some(context)),
+            KeyBinding::new("escape", MenuDismiss, Some(context)),
+        ]);
+    }
+    bindings.extend([
+        KeyBinding::new("up", MenuUp, Some(MODE_CONTEXT)),
+        KeyBinding::new("down", MenuDown, Some(MODE_CONTEXT)),
+        KeyBinding::new("enter", MenuConfirm, Some(MODE_CONTEXT)),
+        KeyBinding::new("escape", MenuDismiss, Some(MODE_CONTEXT)),
+    ]);
+    cx.bind_keys(bindings);
+}
+
+/// Which popover a mouse-down outside it just closed (so the chip that
+/// opens it does not immediately reopen it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Popup {
+    Picker,
+    Modes,
+}
+
+// Opening, closing and acting.
+impl ChatView {
+    /// Opens the model picker with the search box focused.
+    pub fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.chip().is_none() {
+            return;
+        }
+        self.picker.open();
+        self.search.update(cx, |search, cx| search.clear(cx));
+        self.picker_open = true;
+        self.mode_menu_open = false;
+        window.focus(&self.search.focus_handle(cx));
+        self.picker_scroll.scroll_to_item(self.picker.highlight());
+        cx.notify();
+    }
+
+    /// Opens the permission-mode menu.
+    pub fn open_mode_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(choice) = self.picker.choice() else { return };
+        self.mode_highlight = mode_index(choice.mode);
+        self.mode_menu_open = true;
+        self.picker_open = false;
+        window.focus(&self.mode_focus);
+        cx.notify();
+    }
+
+    pub(super) fn close_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker_open || self.mode_menu_open {
+            self.picker_open = false;
+            self.mode_menu_open = false;
+            self.focus_input(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn search_changed(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).text().to_string();
+        self.picker.set_query(&query);
+        self.picker_scroll.scroll_to_item(self.picker.highlight());
+        cx.notify();
+    }
+
+    fn apply_picker_action(
+        &mut self,
+        action: PickerAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            PickerAction::Choose { agent_id, model, effort } => {
+                cx.emit(ChatViewEvent::ChooseModel {
+                    agent_id: agent_id.to_string(),
+                    model,
+                    effort,
+                });
+                self.close_popups(window, cx);
+            }
+            PickerAction::Setup { agent_id } => {
+                cx.emit(ChatViewEvent::OpenProviderSetup { agent_id: agent_id.to_string() });
+                self.close_popups(window, cx);
+            }
+            PickerAction::None => {
+                window.focus(&self.search.focus_handle(cx));
+                self.picker_scroll.scroll_to_item(self.picker.highlight());
+                cx.notify();
+            }
+            PickerAction::Unhandled => cx.propagate(),
+        }
+    }
+
+    fn choose_mode(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((mode, ..)) = MODES.get(ix) else { return };
+        self.picker.set_mode(*mode);
+        cx.emit(ChatViewEvent::ChooseMode(*mode));
+        self.close_popups(window, cx);
+    }
+
+    fn setup(&mut self, agent_id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_picker_action(PickerAction::Setup { agent_id }, window, cx);
+    }
+
+    fn menu_up(&mut self, _: &MenuUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_menu(-1, cx);
+    }
+
+    fn menu_down(&mut self, _: &MenuDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.move_menu(1, cx);
+    }
+
+    fn move_menu(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.mode_menu_open {
+            self.mode_highlight =
+                (self.mode_highlight as isize + delta).clamp(0, MODES.len() as isize - 1) as usize;
+        } else {
+            self.picker.move_by(delta);
+            self.picker_scroll.scroll_to_item(self.picker.highlight());
+        }
+        cx.notify();
+    }
+
+    fn menu_left(&mut self, _: &MenuLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self.picker.left();
+        self.apply_picker_action(action, window, cx);
+    }
+
+    fn menu_right(&mut self, _: &MenuRight, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self.picker.right();
+        self.apply_picker_action(action, window, cx);
+    }
+
+    fn menu_confirm(&mut self, _: &MenuConfirm, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mode_menu_open {
+            self.choose_mode(self.mode_highlight, window, cx);
+        } else {
+            let action = self.picker.confirm();
+            self.apply_picker_action(action, window, cx);
+        }
+    }
+
+    fn menu_dismiss(&mut self, _: &MenuDismiss, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popups(window, cx);
+    }
+
+    /// Mouse-down on a chip: toggles its popover, unless that very mouse-down
+    /// just closed it from outside.
+    fn chip_pressed(
+        &mut self,
+        popup: Popup,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        cx.emit(ChatViewEvent::Activated);
+        if self.dismissed.take() == Some((popup, event.position)) {
+            return;
+        }
+        let open = match popup {
+            Popup::Picker => self.picker_open,
+            Popup::Modes => self.mode_menu_open,
+        };
+        if open {
+            self.close_popups(window, cx);
+        } else if popup == Popup::Picker {
+            self.open_model_picker(window, cx);
+        } else {
+            self.open_mode_menu(window, cx);
+        }
+    }
+
+    fn dismiss_from_outside(
+        &mut self,
+        popup: Popup,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Remembered by position, so only this same mouse-down on the chip is ignored.
+        self.dismissed = Some((popup, event.position));
+        self.close_popups(window, cx);
+    }
+}
+
+// Chips in the composer footer.
+impl ChatView {
+    /// The model chip and permission chip, or nothing before a choice is set.
+    pub(super) fn render_chips(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let chip = self.picker.chip()?;
+        let mode = self.picker.choice().map(|choice| choice.mode).unwrap_or_default();
+        let hover = theme.bg_hover;
+
+        let model_chip = div()
+            .id("model-chip")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .h(px(28.))
+            .pl_1p5()
+            .pr_2()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .when(self.picker_open, |chip| chip.bg(theme.bg_active))
+            .when(!self.picker_open, |chip| chip.hover(move |s| s.bg(hover)))
+            .child(provider_mark(&chip.provider_name, 16., theme))
+            .child(div().max_w(px(180.)).truncate().child(chip.model.clone()))
+            .when_some(chip.effort.clone(), |row, effort| {
+                row.child(div().text_color(theme.text_muted).child(effort_label(&effort)))
+            })
+            .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
+            .child(caret(theme))
+            .tooltip(tooltip(format!("{} · choose a model", chip.provider_name)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.chip_pressed(Popup::Picker, event, window, cx)
+                }),
+            );
+
+        let full_auto = mode == PermissionMode::FullAuto;
+        let mode_chip = div()
+            .id("mode-chip")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(px(28.))
+            .px_2()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .text_color(if full_auto { theme.warn } else { theme.text_muted })
+            .when(full_auto, |chip| chip.bg(theme.warn_soft))
+            .when(self.mode_menu_open, |chip| chip.bg(theme.bg_active))
+            .when(!self.mode_menu_open, |chip| chip.hover(move |s| s.bg(hover)))
+            .child(mode_label(mode))
+            .child(caret(theme))
+            .tooltip(tooltip("Permission mode"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.chip_pressed(Popup::Modes, event, window, cx)
+                }),
+            );
+
+        Some(div().flex().flex_none().items_center().gap_1().child(model_chip).child(mode_chip))
+    }
+
+    /// The open popover, anchored above the composer's top-right corner.
+    pub(super) fn render_popover(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let popover = if self.picker_open {
+            self.render_picker(theme, window, cx).into_any_element()
+        } else if self.mode_menu_open {
+            self.render_mode_menu(theme, cx).into_any_element()
+        } else {
+            return None;
+        };
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .right_0()
+                .w(px(0.))
+                .h(px(0.))
+                .child(
+                    deferred(
+                        anchored()
+                            .anchor(Corner::BottomRight)
+                            .offset(point(px(0.), px(-8.)))
+                            .snap_to_window_with_margin(px(8.))
+                            .child(popover),
+                    )
+                    .with_priority(1),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+// The model picker.
+impl ChatView {
+    fn render_picker(
+        &self,
+        theme: &Theme,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let tab = self.picker.tab();
+        let provider = self.picker.providers().get(tab).cloned();
+        let searching = !self.picker.query().trim().is_empty();
+        let rows = self.picker.rows();
+        let efforts = if rows.is_empty() { Vec::new() } else { self.picker.effort_options() };
+
+        let rail = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .id("provider-rail")
+            .items_center()
+            .gap_1()
+            .w(px(56.))
+            .py_2()
+            .overflow_y_scroll()
+            .border_r_1()
+            .border_color(theme.border)
+            .bg(theme.bg_sidebar)
+            .children(
+                self.picker
+                    .providers()
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, provider)| self.rail_tile(ix, provider, theme, cx)),
+            );
+
+        let header_text = match (&provider, searching) {
+            (_, true) => "Models from all providers".to_string(),
+            (Some(provider), false) => provider.name.to_string(),
+            (None, false) => String::new(),
+        };
+        let header = div()
+            .flex_none()
+            .px_4()
+            .pt_2p5()
+            .pb_1()
+            .text_size(px(11.))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_faint)
+            .child(header_text);
+
+        let list_body = if !rows.is_empty() {
+            div()
+                .id("picker-list")
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .px_1p5()
+                .pb_1p5()
+                .overflow_y_scroll()
+                .track_scroll(&self.picker_scroll)
+                .children(
+                    rows.iter().enumerate().map(|(ix, row)| self.model_row(ix, row, theme, cx)),
+                )
+                .into_any_element()
+        } else if searching || provider.as_ref().is_none_or(|p| p.status.is_ready()) {
+            empty_state("No models found", theme).into_any_element()
+        } else if let Some(provider) = &provider {
+            self.status_panel(provider, theme, cx).into_any_element()
+        } else {
+            div().into_any_element()
+        };
+
+        let main = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(44.))
+                    .px_4()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(div().flex_1().min_w_0().child(self.search.clone())),
+            )
+            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(list_body)
+                    .when(!efforts.is_empty(), |body| {
+                        body.child(self.effort_column(&efforts, theme, cx))
+                    }),
+            )
+            .when_some(self.picker_footer(provider.as_ref(), theme, cx), |main, footer| {
+                main.child(footer)
+            });
+
+        div()
+            .id("model-picker")
+            .key_context(PICKER_CONTEXT)
+            .on_action(cx.listener(Self::menu_up))
+            .on_action(cx.listener(Self::menu_down))
+            .on_action(cx.listener(Self::menu_left))
+            .on_action(cx.listener(Self::menu_right))
+            .on_action(cx.listener(Self::menu_confirm))
+            .on_action(cx.listener(Self::menu_dismiss))
+            .on_mouse_down_out(cx.listener(|this, event, window, cx| {
+                this.dismiss_from_outside(Popup::Picker, event, window, cx)
+            }))
+            .occlude()
+            .cursor_default()
+            .flex()
+            .w(px(PICKER_WIDTH))
+            .h(px(PICKER_HEIGHT))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_raised)
+            .shadow_lg()
+            .overflow_hidden()
+            .font_family(FONT_UI)
+            .text_size(px(13.))
+            .text_color(theme.text)
+            .child(rail)
+            .child(main)
+    }
+
+    fn rail_tile(
+        &self,
+        ix: usize,
+        provider: &ProviderOption,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let selected = ix == self.picker.tab();
+        let enabled = self.picker.tab_enabled(ix);
+        let rail_focused = self.picker.focus() == PickerFocus::Rail;
+        let hint = if !enabled {
+            format!("{}: {LOCKED_HINT}", provider.name)
+        } else {
+            match &provider.status {
+                ProviderStatus::Ready => match &provider.update {
+                    Some(version) => format!("{} · update {version} available", provider.name),
+                    None => provider.name.to_string(),
+                },
+                ProviderStatus::NotInstalled { .. } => format!("{}: not installed", provider.name),
+                ProviderStatus::SignedOut => format!("{}: signed out", provider.name),
+                ProviderStatus::Error(message) => format!("{}: {message}", provider.name),
+            }
+        };
+        let hover = theme.bg_hover;
+        let tile = div()
+            .id(("rail-tile", ix))
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(38.))
+            .rounded(px(9.))
+            .when(selected, |tile| tile.bg(theme.bg_active))
+            .when(selected && rail_focused, |tile| tile.border_1().border_color(theme.accent))
+            .when(enabled && !selected, |tile| tile.cursor_pointer().hover(move |s| s.bg(hover)))
+            .when(!enabled, |tile| tile.cursor_not_allowed())
+            .child(
+                div()
+                    .when(!provider.status.is_ready() || !enabled, |mark| mark.opacity(0.4))
+                    .child(provider_mark(&provider.name, 26., theme)),
+            )
+            .when(provider.update.is_some(), |tile| {
+                tile.child(
+                    div()
+                        .absolute()
+                        .top(px(3.))
+                        .right(px(3.))
+                        .size(px(8.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.bg_sidebar)
+                        .bg(theme.accent),
+                )
+            })
+            .tooltip(tooltip(hint))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.picker.select_tab(ix) {
+                    this.search.update(cx, |search, cx| search.clear(cx));
+                    this.picker.set_query("");
+                }
+                this.apply_picker_action(PickerAction::None, window, cx);
+            }));
+        div()
+            .relative()
+            .flex()
+            .justify_center()
+            .w_full()
+            .when(selected, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(px(10.))
+                        .w(px(3.))
+                        .h(px(18.))
+                        .rounded_r(px(2.))
+                        .bg(theme.accent),
+                )
+            })
+            .child(tile)
+    }
+
+    fn model_row(
+        &self,
+        ix: usize,
+        row: &PickerRow,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let providers = self.picker.providers();
+        let provider = &providers[row.provider];
+        let searching = !self.picker.query().trim().is_empty();
+        let query = self.picker.query().trim();
+        let model = self.picker.model(row);
+        let (name, secondary): (String, String) = match row.kind {
+            RowKind::Default => {
+                ("Default".into(), format!("{} picks its own model", provider.name))
+            }
+            RowKind::Model(_) => {
+                let model = model.expect("model row");
+                let detail = model.description.clone().unwrap_or_else(|| model.id.clone());
+                let secondary =
+                    if searching { format!("{} · {detail}", provider.name) } else { detail };
+                (model.display_name.clone(), secondary)
+            }
+            RowKind::Custom if query.is_empty() => {
+                ("Use model id…".into(), "Type a model id in the search box".into())
+            }
+            RowKind::Custom => {
+                (format!("Use “{query}”"), format!("Custom model id for {}", provider.name))
+            }
+        };
+        let is_default = model.is_some_and(|model| model.is_default);
+        let has_efforts = model.is_some_and(|model| !model.reasoning_efforts.is_empty());
+        let highlighted = ix == self.picker.highlight() && row.enabled;
+        let list_focused = self.picker.focus() != PickerFocus::Rail;
+        let current = self.picker.is_current(row);
+
+        div()
+            .id(("model-row", ix))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(46.))
+            .px_2()
+            .rounded(px(8.))
+            .when(highlighted, |r| r.bg(if list_focused { theme.bg_hover } else { theme.bg }))
+            .when(!row.enabled, |r| r.opacity(0.45).cursor_not_allowed())
+            .when(row.enabled, |r| r.cursor_pointer())
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(14.))
+                    .text_size(px(12.))
+                    .text_color(theme.accent)
+                    .when(current, |check| check.child("✓")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name),
+                            )
+                            .when(is_default, |line| {
+                                line.child(badge("default", theme.text_faint))
+                            }),
+                    )
+                    .child(
+                        div().flex().min_w_0().child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(theme.text_muted)
+                                .child(secondary),
+                        ),
+                    ),
+            )
+            .when(has_efforts, |r| {
+                r.child(
+                    div().flex_none().text_size(px(12.)).text_color(theme.text_faint).child("›"),
+                )
+            })
+            .when(!row.enabled, |r| r.tooltip(tooltip(LOCKED_HINT)))
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered && this.picker.highlight() != ix {
+                    this.picker.hover_row(ix);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let action = this.picker.choose_row(ix);
+                this.apply_picker_action(action, window, cx);
+            }))
+    }
+
+    fn effort_column(
+        &self,
+        efforts: &[Option<String>],
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let row_ix = self.picker.highlight();
+        let row = self.picker.highlighted_row();
+        let selected = row
+            .as_ref()
+            .filter(|row| self.picker.is_current(row))
+            .map(|row| self.picker.effort_for(row));
+        let focused = self.picker.focus() == PickerFocus::Effort;
+        let hover = theme.bg_hover;
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap_0p5()
+            .w(px(132.))
+            .px_1p5()
+            .pb_1p5()
+            .border_l_1()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_faint)
+                    .child("Effort"),
+            )
+            .children(efforts.iter().enumerate().map(|(ix, effort)| {
+                let checked = selected.as_ref() == Some(effort);
+                let highlighted = focused && ix == self.picker.effort_highlight();
+                let label = effort.as_deref().map_or_else(|| "Default".to_string(), effort_label);
+                div()
+                    .id(("effort", ix))
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(30.))
+                    .px_2()
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .when(highlighted, |r| r.bg(theme.bg_hover))
+                    .when(!highlighted, |r| r.hover(move |s| s.bg(hover)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(12.))
+                            .text_size(px(11.))
+                            .text_color(theme.accent)
+                            .when(checked, |check| check.child("✓")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .when(effort.is_none(), |l| l.text_color(theme.text_muted))
+                            .child(label),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let action = this.picker.choose_effort(row_ix, ix);
+                        this.apply_picker_action(action, window, cx);
+                    }))
+            }))
+    }
+
+    /// The panel shown instead of models for a provider that is not ready.
+    fn status_panel(
+        &self,
+        provider: &ProviderOption,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let name = &provider.name;
+        let (title, body, button) = match &provider.status {
+            ProviderStatus::NotInstalled { install_page } => (
+                format!("{name} isn't installed"),
+                format!("Get it from {install_page}, then reopen this menu."),
+                format!("Install {name}"),
+            ),
+            ProviderStatus::SignedOut => (
+                format!("{name} is signed out"),
+                format!("Sign in to {name} in a terminal, then come back."),
+                "Open setup".to_string(),
+            ),
+            ProviderStatus::Error(message) => {
+                (format!("{name} is unavailable"), message.to_string(), "Open setup".to_string())
+            }
+            ProviderStatus::Ready => return div(),
+        };
+        let agent_id = provider.id.clone();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_8()
+            .pb_4()
+            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(title))
+            .child(
+                div()
+                    .text_center()
+                    .text_size(px(12.5))
+                    .line_height(px(18.))
+                    .text_color(theme.text_muted)
+                    .child(body),
+            )
+            .child(
+                div()
+                    .id("provider-setup")
+                    .mt_1()
+                    .flex()
+                    .items_center()
+                    .h(px(30.))
+                    .px_3()
+                    .rounded(px(8.))
+                    .bg(theme.text)
+                    .text_color(theme.bg)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.85))
+                    .child(button)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.setup(agent_id.clone(), window, cx)
+                    })),
+            )
+    }
+
+    /// The update notice and the locked-provider hint, if any.
+    fn picker_footer(
+        &self,
+        provider: Option<&ProviderOption>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let searching = !self.picker.query().trim().is_empty();
+        let update = provider
+            .filter(|_| !searching)
+            .and_then(|p| p.update.clone().map(|version| (p.id.clone(), version)));
+        if update.is_none() && !self.picker.is_locked() {
+            return None;
+        }
+        let link = theme.link;
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .h(px(34.))
+                .px_4()
+                .border_t_1()
+                .border_color(theme.border)
+                .text_size(px(12.))
+                .text_color(theme.text_muted)
+                .when_some(update, |footer, (agent_id, version)| {
+                    footer.child(format!("Update available: {version}")).child(
+                        div()
+                            .id("provider-update")
+                            .text_color(link)
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child("Update")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.setup(agent_id.clone(), window, cx)
+                            })),
+                    )
+                })
+                .child(div().flex_1())
+                .when(self.picker.is_locked(), |footer| {
+                    footer.child(div().text_color(theme.text_faint).child(LOCKED_HINT))
+                }),
+        )
+    }
+}
+
+// The permission-mode menu.
+impl ChatView {
+    fn render_mode_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let current = self.picker.choice().map(|choice| choice.mode).unwrap_or_default();
+        let hover = theme.bg_hover;
+        div()
+            .id("mode-menu")
+            .key_context(MODE_CONTEXT)
+            .track_focus(&self.mode_focus)
+            .on_action(cx.listener(Self::menu_up))
+            .on_action(cx.listener(Self::menu_down))
+            .on_action(cx.listener(Self::menu_confirm))
+            .on_action(cx.listener(Self::menu_dismiss))
+            .on_mouse_down_out(cx.listener(|this, event, window, cx| {
+                this.dismiss_from_outside(Popup::Modes, event, window, cx)
+            }))
+            .occlude()
+            .cursor_default()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .w(px(MODE_MENU_WIDTH))
+            .p_1p5()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_raised)
+            .shadow_lg()
+            .font_family(FONT_UI)
+            .text_color(theme.text)
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_faint)
+                    .child("Permissions"),
+            )
+            .children(MODES.iter().enumerate().map(|(ix, (mode, label, detail))| {
+                let warn = *mode == PermissionMode::FullAuto;
+                let highlighted = ix == self.mode_highlight;
+                let warn_bg: Hsla = Hsla::from(theme.warn).opacity(0.16);
+                div()
+                    .id(("mode", ix))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py(px(7.))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .when(highlighted, |r| r.bg(if warn { warn_bg } else { hover.into() }))
+                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                        if *hovered && this.mode_highlight != ix {
+                            this.mode_highlight = ix;
+                            cx.notify();
+                        }
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(14.))
+                            .text_size(px(12.))
+                            .text_color(if warn { theme.warn } else { theme.accent })
+                            .when(*mode == current, |check| check.child("✓")),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .when(warn, |t| t.text_color(theme.warn))
+                                    .child(*label)
+                                    .when(warn, |t| t.child(badge("caution", theme.warn))),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(if warn { theme.warn } else { theme.text_muted })
+                                    .child(*detail),
+                            ),
+                    )
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.choose_mode(ix, window, cx)),
+                    )
+            }))
+    }
+}
+
+/// Two-letter marks for the agents Bhippi knows, so similar names stay apart
+/// (Claude Code / Codex, Grok / Gemini). Unknown agents use their initials.
+fn mark_text(name: &str) -> String {
+    let known = [
+        ("claude", "Cl"),
+        ("codex", "Cx"),
+        ("opencode", "Oc"),
+        ("antigravity", "Ag"),
+        ("grok", "Gk"),
+        ("kimi", "Ki"),
+        ("gemini", "Ge"),
+        ("demo", "De"),
+    ];
+    let lower = name.to_lowercase();
+    if let Some((_, mark)) = known.iter().find(|(key, _)| lower.starts_with(key)) {
+        return (*mark).to_string();
+    }
+    let mut letters =
+        name.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric()));
+    match (letters.next(), letters.next()) {
+        (Some(a), Some(b)) => format!("{}{}", a.to_uppercase(), b.to_lowercase()),
+        (Some(a), None) => a.to_uppercase().to_string(),
+        _ => "?".into(),
+    }
+}
+
+/// A rounded tile with a short mark, standing in for a provider's logo.
+fn provider_mark(name: &str, size: f32, theme: &Theme) -> impl IntoElement {
+    let letter = mark_text(name);
+    // FNV-1a over the name: a stable hue per provider.
+    let hash = name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
+    let hue = hash % 360;
+    let dark = theme.bg.r < 0.5;
+    let bg = hsla(hue as f32 / 360., 0.32, if dark { 0.42 } else { 0.46 }, 1.);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(size * 0.28))
+        .bg(bg)
+        .text_color(gpui::white())
+        .text_size(px(size * if letter.chars().count() > 1 { 0.42 } else { 0.56 }))
+        .line_height(px(size))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(letter)
+}
+
+fn caret(theme: &Theme) -> impl IntoElement {
+    div().flex_none().text_size(px(9.)).text_color(theme.text_faint).child("▾")
+}
+
+fn badge(label: &'static str, color: gpui::Rgba) -> impl IntoElement {
+    let color: Hsla = color.into();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(16.))
+        .px(px(5.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(color.opacity(0.5))
+        .text_size(px(10.5))
+        .line_height(px(14.))
+        .text_color(color)
+        .child(label)
+}
+
+fn empty_state(message: &'static str, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .pb_6()
+        .text_size(px(13.))
+        .text_color(theme.text_faint)
+        .child(message)
+}
+
+/// A builder for `.tooltip(...)` showing one line of text.
+fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text = text.into();
+    move |window, cx| {
+        let theme = active_theme(window, cx);
+        let text = text.clone();
+        cx.new(|_| TextTooltip { text, theme }).into()
+    }
+}
+
+struct TextTooltip {
+    text: SharedString,
+    theme: Theme,
+}
+
+impl Render for TextTooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(320.))
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(self.theme.border)
+            .bg(self.theme.bg_raised)
+            .shadow_md()
+            .font_family(FONT_UI)
+            .text_size(px(12.))
+            .text_color(self.theme.text)
+            .child(self.text.clone())
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::mark_text;
+
+    #[test]
+    fn similar_agents_get_different_marks() {
+        assert_eq!(mark_text("Claude Code"), "Cl");
+        assert_eq!(mark_text("Codex"), "Cx");
+        assert_eq!(mark_text("Grok Build"), "Gk");
+        assert_eq!(mark_text("Gemini CLI"), "Ge");
+        assert_eq!(mark_text("My Agent"), "Ma");
+        assert_eq!(mark_text("solo"), "S");
+        assert_eq!(mark_text(""), "?");
+    }
+}

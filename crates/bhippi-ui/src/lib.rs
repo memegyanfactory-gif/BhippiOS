@@ -4,15 +4,18 @@
 //! - [`transcript`]: folds the agent event stream into renderable items (pure Rust).
 //! - [`markdown`]: markdown parsing (pure) and rendering to GPUI elements.
 //! - [`text_input`]: a multi-line composer input.
+//! - [`composer`]: the composer's provider/model picker types and selection logic (pure).
 //! - [`chat_view`]: the chat column: header, transcript, composer.
 
 pub mod chat_view;
+pub mod composer;
 pub mod markdown;
 pub mod text_input;
 pub mod theme;
 pub mod transcript;
 
 pub use chat_view::{ChatView, ChatViewEvent};
+pub use composer::{ComposerChoice, ProviderOption, ProviderStatus};
 pub use text_input::{TextInput, TextInputEvent};
 pub use transcript::{Transcript, TranscriptItem};
 
