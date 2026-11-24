@@ -1,0 +1,9 @@
+[package]
+name = "bhippi-services"
+description = "Network and system services for the Bhippi OS desktop: weather and location."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

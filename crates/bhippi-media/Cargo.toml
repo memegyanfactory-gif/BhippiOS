@@ -1,0 +1,10 @@
+[package]
+name = "bhippi-media"
+description = "Video wallpaper playback (Windows Media Foundation) and thumbnails for Bhippi OS."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
