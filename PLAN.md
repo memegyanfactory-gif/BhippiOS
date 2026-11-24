@@ -469,6 +469,7 @@ Still open:
 - Wallpaper pack downloaded (14 live 4K, 10 stills; sources in `assets/wallpapers/LICENSES.md`); no anime-style clips found on free libraries.
 - Abandoned: the Electron scaffold built first was removed when the all-Rust decision was made.
 - Done (Phase 1, second slice): `ClaudeAdapter` drives the `claude` CLI in stream-JSON mode (permissions over stdio control requests, interrupt, model and mode switches, usage, limit and sign-in signals), tested against a scripted stand-in; agent detection and a default-agent picker in the sidebar. 139 tests.
-- Not done yet in Phase 1: no real CLI has been run with a signed-in account on this PC (Claude Code is installed but not signed in; the others are not installed), so the Claude adapter's handling of real streams, interrupts, usage limits and "always allow" is unverified; the Codex adapter; typing, clicking and IME in the composer were exercised by code paths and demo flags, not by hand; the cursor does not blink and the message list has no scrollbar.
+- Verified against a signed-in Claude account (ignored-by-default tests in `crates/bhippi-adapters/tests/claude_live.rs`, plus one chat through the app window): login recognised, streamed reply, usage numbers, resume in a new process, a file write denied then allowed, interrupt mid-turn.
+- Not done yet in Phase 1: for Claude, a real usage-limit turn, "always allow" persisting, thinking streams and the task list are still untested against the real CLI; no other real CLI is installed; the Codex adapter; typing, clicking and IME in the composer were exercised by code paths and demo flags, not by hand; the cursor does not blink and the message list has no scrollbar.
 - Not done at all: pushing to GitHub (needs your sign-in and go-ahead).
-- Next: verify Claude against a signed-in account, Codex adapter, then Phase 2 (many chats at once, split view).
+- Next: Codex adapter, then Phase 2 (many chats at once, split view).

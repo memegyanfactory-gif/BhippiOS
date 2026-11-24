@@ -142,17 +142,19 @@ fn run_smoke(
         timer(400).await;
 
         let mut failures: Vec<String> = Vec::new();
-        if default_agent != DEMO_AGENT {
+        // The demo agent unless a real one is named on purpose (that spends the account's usage).
+        let agent = std::env::var("BHIPPI_SMOKE_AGENT").unwrap_or_else(|_| DEMO_AGENT.to_string());
+        if agent == DEMO_AGENT && default_agent != DEMO_AGENT {
             failures.push("the demo agent executable is not next to the app".into());
         }
+        let chat_agent = agent.clone();
 
         let project_dir = data_dir.join("Demo Project");
         let _ = std::fs::create_dir_all(&project_dir);
 
         // Set up a project and two chats, then send a message the way the composer does.
         let setup = window.update(cx, |workspace, _, cx| {
-            // Never the user's real agents: the smoke run talks to the demo agent only.
-            workspace.set_default_agent(DEMO_AGENT);
+            workspace.set_default_agent(&chat_agent);
             let project = workspace.add_project(&project_dir.to_string_lossy());
             let project_id = project.as_ref().map(|p| p.id.clone()).unwrap_or_default();
             let first = workspace.create_chat(&project_id, cx).map(|c| c.planet_name);
@@ -188,7 +190,7 @@ fn run_smoke(
         }
 
         // Wait for the agent's reply to come back through core -> store -> view.
-        let deadline = Instant::now() + Duration::from_secs(20);
+        let deadline = Instant::now() + Duration::from_secs(90);
         let mut view_state = (0usize, ChatStatus::Idle, ChatStatus::Idle);
         let mut saved: Vec<AgentEvent>;
         loop {
@@ -251,7 +253,7 @@ fn run_smoke(
                 "project": project,
                 "chats": [names.0, names.1],
                 "shownError": shown_error,
-                "agent": default_agent,
+                "agent": agent,
                 "savedEvents": saved_types,
                 "reply": reply,
                 "viewItems": items,
