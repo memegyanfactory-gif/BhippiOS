@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::PoisonError;
 
 use async_channel::Receiver;
-use bhippi_core::{ChatTarget, Core, CoreUpdate, SharedStore};
+use bhippi_core::{AgentInfo, ChatTarget, Core, CoreUpdate, SharedStore};
 use bhippi_protocol::{AgentEvent, Chat, ChatStatus, Project};
 use bhippi_store::Store;
 use bhippi_ui::theme::{FONT_SERIF, FONT_UI, Theme, active_theme};
@@ -11,6 +11,10 @@ use gpui::{
     AnyElement, Context, Entity, FontWeight, PathPromptOptions, Rgba, SharedString, Subscription,
     Window, div, prelude::*, px,
 };
+
+/// The scripted agent that ships next to the app; needs no account.
+pub const DEMO_AGENT: &str = "demo";
+const DEFAULT_AGENT_KEY: &str = "default_agent";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PaneTab {
@@ -39,6 +43,10 @@ pub struct Workspace {
     core: Core,
     /// Agent given to new chats.
     default_agent: String,
+    /// True once the user has picked the default agent themselves.
+    agent_chosen: bool,
+    agents: Vec<AgentInfo>,
+    agent_menu_open: bool,
     /// Shows whichever chat is active; reloaded from the store on every switch.
     chat_view: Entity<ChatView>,
     projects: Vec<Project>,
@@ -75,10 +83,22 @@ impl Workspace {
         })
         .detach();
 
+        let agents = core.agents();
+        let detection = core.detect_agents();
+        cx.spawn(async move |this, cx| {
+            if let Ok(agents) = detection.recv().await {
+                this.update(cx, |this, cx| this.on_agents_detected(agents, cx)).ok();
+            }
+        })
+        .detach();
+
         let mut this = Self {
             store,
             core,
             default_agent,
+            agent_chosen: false,
+            agents,
+            agent_menu_open: false,
             chat_view,
             projects: Vec::new(),
             chats: Vec::new(),
@@ -88,9 +108,50 @@ impl Workspace {
             error: None,
             _subscriptions: vec![subscription],
         };
+        if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
+            && this.agents.iter().any(|a| a.id == saved)
+        {
+            this.default_agent = saved;
+            this.agent_chosen = true;
+        }
         this.reload();
         this.show_active_chat(cx);
         this
+    }
+
+    fn agent_name(&self, id: &str) -> String {
+        self.agents
+            .iter()
+            .find(|a| a.id == id)
+            .map_or_else(|| id.to_string(), |a| a.display_name.clone())
+    }
+
+    fn on_agents_detected(&mut self, agents: Vec<AgentInfo>, cx: &mut Context<Self>) {
+        self.agents = agents;
+        // Until the user picks one, prefer a real installed agent over the demo agent.
+        if !self.agent_chosen
+            && let Some(real) =
+                self.agents.iter().find(|a| a.install.is_some() && a.id != DEMO_AGENT)
+        {
+            self.default_agent = real.id.clone();
+        }
+        cx.notify();
+    }
+
+    /// Opens the agent drop-down in the sidebar.
+    pub fn open_agent_menu(&mut self) {
+        self.agent_menu_open = true;
+    }
+
+    /// Sets the agent new chats get, and remembers it.
+    pub fn set_default_agent(&mut self, agent_id: &str) {
+        if !self.agents.iter().any(|a| a.id == agent_id) {
+            return;
+        }
+        self.default_agent = agent_id.to_string();
+        self.agent_chosen = true;
+        self.agent_menu_open = false;
+        self.with_store(|store| store.set_setting(DEFAULT_AGENT_KEY, agent_id));
     }
 
     pub fn chats(&self) -> &[Chat] {
@@ -150,7 +211,7 @@ impl Workspace {
             chat.id.clone(),
             chat.display_name().to_string(),
             project.name.clone(),
-            chat.agent_id.clone(),
+            self.agent_name(&chat.agent_id),
         );
         let events = self.with_store(|store| store.list_events(&chat_id)).unwrap_or_default();
         self.chat_view.update(cx, |view, cx| {
@@ -339,6 +400,7 @@ impl Workspace {
                         .on_click(cx.listener(|this, _, _, cx| this.prompt_add_project(cx))),
                 ),
             )
+            .child(self.render_agent_picker(theme, cx))
             .child(nav)
             .child(
                 div()
@@ -352,6 +414,95 @@ impl Workspace {
                     .text_color(theme.text_faint)
                     .child(concat!("v", env!("CARGO_PKG_VERSION"))),
             )
+    }
+
+    /// "New chats use: <agent>" with a drop-down of every known agent.
+    fn render_agent_picker(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let hover_bg = theme.bg_hover;
+        let mut picker = div().px_3().pb_2().child(
+            div()
+                .id("agent-picker")
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(28.))
+                .px_2()
+                .rounded(px(6.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg))
+                .child(div().text_color(theme.text_faint).child("New chats use"))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(self.agent_name(&self.default_agent)),
+                )
+                .child(div().text_color(theme.text_faint).child(if self.agent_menu_open {
+                    "▴"
+                } else {
+                    "▾"
+                }))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.agent_menu_open = !this.agent_menu_open;
+                    cx.notify();
+                })),
+        );
+
+        if self.agent_menu_open {
+            let mut menu = div()
+                .mt_1()
+                .p_1()
+                .rounded(px(6.))
+                .bg(theme.bg_raised)
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(12.));
+            for agent in &self.agents {
+                let installed = agent.install.is_some();
+                let selected = agent.id == self.default_agent;
+                let id = agent.id.clone();
+                let note = match &agent.install {
+                    Some(install) => install.version.clone().unwrap_or_default(),
+                    None => "not installed".to_string(),
+                };
+                menu = menu.child(
+                    div()
+                        .id(SharedString::from(format!("agent-{}", agent.id)))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(28.))
+                        .px_2()
+                        .rounded(px(4.))
+                        .when(selected, |s| s.bg(theme.bg_active))
+                        .when(installed, |s| {
+                            s.cursor_pointer().hover(move |s| s.bg(hover_bg)).on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.set_default_agent(&id);
+                                    cx.notify();
+                                },
+                            ))
+                        })
+                        .when(!installed, |s| s.text_color(theme.text_faint))
+                        .child(
+                            div().flex_1().min_w_0().truncate().child(agent.display_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(px(96.))
+                                .truncate()
+                                .text_color(theme.text_faint)
+                                .child(note),
+                        ),
+                );
+            }
+            picker = picker.child(menu);
+        }
+        picker
     }
 
     fn render_project(

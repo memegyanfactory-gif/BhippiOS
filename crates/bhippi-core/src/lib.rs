@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
-    AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason,
+    AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, Install,
     SessionCommand, SessionHandle, StartOptions, UserInput,
 };
 use bhippi_store::Store;
@@ -24,6 +24,15 @@ pub type SharedStore = Arc<Mutex<Store>>;
 pub struct CoreUpdate {
     pub chat_id: String,
     pub event: AgentEvent,
+}
+
+/// An agent the app can talk to, and where its CLI was found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentInfo {
+    pub id: String,
+    pub display_name: String,
+    /// `None` until [`Core::detect_agents`] finds it, or when it is not installed.
+    pub install: Option<Install>,
 }
 
 /// What the core needs to know to run a chat.
@@ -45,6 +54,8 @@ enum ChatCommand {
 struct Inner {
     store: SharedStore,
     adapters: HashMap<String, Arc<dyn AgentAdapter>>,
+    /// Adapter ids in the order they were registered, for listing.
+    agent_order: Vec<String>,
     updates: Sender<CoreUpdate>,
     chats: Mutex<HashMap<String, Sender<ChatCommand>>>,
 }
@@ -72,16 +83,37 @@ impl Core {
         }
 
         let (updates, updates_rx) = async_channel::unbounded();
+        let agent_order = adapters.iter().map(|a| a.id().to_string()).collect();
         let adapters = adapters.into_iter().map(|a| (a.id().to_string(), a)).collect();
-        let inner = Arc::new(Inner { store, adapters, updates, chats: Mutex::new(HashMap::new()) });
+        let inner = Arc::new(Inner {
+            store,
+            adapters,
+            agent_order,
+            updates,
+            chats: Mutex::new(HashMap::new()),
+        });
         Ok((Self { runtime, inner }, updates_rx))
     }
 
-    /// Ids of the registered adapters, sorted.
-    pub fn agent_ids(&self) -> Vec<String> {
-        let mut ids: Vec<String> = self.inner.adapters.keys().cloned().collect();
-        ids.sort();
-        ids
+    /// Every registered agent, in registration order, without checking what is installed.
+    pub fn agents(&self) -> Vec<AgentInfo> {
+        self.inner.agents().map(|(info, _)| info).collect()
+    }
+
+    /// Looks for each agent's CLI on this machine. The result arrives once, on the returned channel.
+    pub fn detect_agents(&self) -> Receiver<Vec<AgentInfo>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let inner = self.inner.clone();
+        self.runtime.spawn(async move {
+            let agents: Vec<_> = inner.agents().collect();
+            let mut found = Vec::new();
+            for (mut info, adapter) in agents {
+                info.install = adapter.detect().await;
+                found.push(info);
+            }
+            let _ = tx.send(found).await;
+        });
+        rx
     }
 
     /// Sends the user's message to the chat's agent, starting the agent if needed.
@@ -139,6 +171,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Inner {
+    fn agents(&self) -> impl Iterator<Item = (AgentInfo, Arc<dyn AgentAdapter>)> + '_ {
+        self.agent_order.iter().filter_map(|id| {
+            let adapter = self.adapters.get(id)?;
+            let info = AgentInfo {
+                id: id.clone(),
+                display_name: adapter.display_name().to_string(),
+                install: None,
+            };
+            Some((info, adapter.clone()))
+        })
+    }
+
     /// Persists the event, applies its side effects, and forwards it to the UI.
     fn record(&self, chat_id: &str, event: AgentEvent) {
         {

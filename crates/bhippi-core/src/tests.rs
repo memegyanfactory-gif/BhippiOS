@@ -322,3 +322,38 @@ fn stale_running_chats_are_reset_when_the_core_starts() {
     let (_core, _updates) = Core::new(store.clone(), Vec::new()).unwrap();
     assert_eq!(lock(&store).list_chats().unwrap()[0].status, ChatStatus::Idle);
 }
+
+#[test]
+fn agents_are_listed_in_registration_order_and_detected() {
+    struct Named(&'static str, bool);
+    #[async_trait]
+    impl AgentAdapter for Named {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn display_name(&self) -> &str {
+            self.0
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        async fn detect(&self) -> Option<Install> {
+            self.1.then(|| Install { path: self.0.into(), version: None, logged_in: None })
+        }
+        async fn start(&self, _: StartOptions) -> Result<SessionHandle, AdapterError> {
+            Err(AdapterError::NotInstalled(self.0.into()))
+        }
+    }
+
+    let store: SharedStore = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    let adapters: Vec<Arc<dyn AgentAdapter>> =
+        vec![Arc::new(Named("zeta", true)), Arc::new(Named("alpha", false))];
+    let (core, _updates) = Core::new(store, adapters).unwrap();
+
+    let listed: Vec<_> = core.agents().into_iter().map(|a| (a.id, a.install.is_some())).collect();
+    assert_eq!(listed, [("zeta".to_string(), false), ("alpha".to_string(), false)]);
+
+    let detected = core.detect_agents().recv_blocking().unwrap();
+    let found: Vec<_> = detected.into_iter().map(|a| (a.id, a.install.is_some())).collect();
+    assert_eq!(found, [("zeta".to_string(), true), ("alpha".to_string(), false)]);
+}

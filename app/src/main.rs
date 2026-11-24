@@ -17,11 +17,7 @@ use gpui::{
     WindowOptions, px, size,
 };
 
-use crate::workspace::Workspace;
-
-/// The scripted agent that ships next to the app for trying things out and
-/// for the smoke run. It needs no account and no network.
-const DEMO_AGENT: &str = "demo";
+use crate::workspace::{DEMO_AGENT, Workspace};
 
 /// `--smoke`: boot against a throwaway data folder, hold a real conversation
 /// with the demo agent through the same path the UI uses, print a
@@ -153,6 +149,8 @@ fn run_smoke(
 
         // Set up a project and two chats, then send a message the way the composer does.
         let setup = window.update(cx, |workspace, _, cx| {
+            // Never the user's real agents: the smoke run talks to the demo agent only.
+            workspace.set_default_agent(DEMO_AGENT);
             let project = workspace.add_project(&project_dir.to_string_lossy());
             let project_id = project.as_ref().map(|p| p.id.clone()).unwrap_or_default();
             let first = workspace.create_chat(&project_id, cx).map(|c| c.planet_name);
@@ -262,6 +260,13 @@ fn run_smoke(
         // Keep the populated window up briefly so a screenshot can be taken.
         let hold =
             std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+        if hold > 0 {
+            // Show the agent list in the screenshot.
+            let _ = window.update(cx, |workspace, _, cx| {
+                workspace.open_agent_menu();
+                cx.notify();
+            });
+        }
         timer(hold).await;
 
         // The database lives in the throwaway folder; close the window first so it is released.
