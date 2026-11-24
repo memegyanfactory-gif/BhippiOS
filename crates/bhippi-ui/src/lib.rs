@@ -9,6 +9,7 @@
 
 pub mod chat_view;
 pub mod composer;
+pub mod logos;
 pub mod markdown;
 pub mod text_input;
 pub mod theme;

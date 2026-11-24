@@ -957,8 +957,26 @@ fn mark_text(name: &str) -> String {
     }
 }
 
-/// A rounded tile with a short mark, standing in for a provider's logo.
-fn provider_mark(name: &str, size: f32, theme: &Theme) -> impl IntoElement {
+/// The provider's logo on a rounded tile, or a short letter mark when Bhippi has no logo for it.
+fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
+    if let Some(logo) = crate::logos::provider_logo(name) {
+        let tile = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(size))
+            .rounded(px(size * 0.28))
+            .overflow_hidden();
+        return match logo.tile {
+            Some(colour) => tile
+                .bg(colour)
+                .child(gpui::img(logo.image.clone()).size(px(size * 0.62)))
+                .into_any_element(),
+            // Full-colour logos bring their own background.
+            None => tile.child(gpui::img(logo.image.clone()).size(px(size))).into_any_element(),
+        };
+    }
     let letter = mark_text(name);
     // FNV-1a over the name: a stable hue per provider.
     let hash = name.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193));
@@ -978,6 +996,7 @@ fn provider_mark(name: &str, size: f32, theme: &Theme) -> impl IntoElement {
         .line_height(px(size))
         .font_weight(FontWeight::SEMIBOLD)
         .child(letter)
+        .into_any_element()
 }
 
 fn caret(theme: &Theme) -> impl IntoElement {
