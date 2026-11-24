@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
     AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, Install,
-    SessionCommand, SessionHandle, StartOptions, UserInput,
+    ModelInfo, PermissionMode, SessionCommand, SessionHandle, StartOptions, UserInput,
 };
 use bhippi_store::Store;
 
@@ -60,10 +60,23 @@ pub struct ChatTarget {
     /// The folder the agent works in: the project folder, or the chat's worktree
     /// (see [`chat_cwd`]).
     pub cwd: PathBuf,
+    /// Model, reasoning effort and permission mode for the message being sent.
+    pub settings: ChatSettings,
+}
+
+/// What a message runs with. A live session is switched to new settings
+/// before the next turn: model and mode in place, effort or agent by starting
+/// the session again (resuming it when the agent stays the same).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChatSettings {
+    /// `None`: the agent's own default.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
 }
 
 enum ChatCommand {
-    Send(String),
+    Send(String, ChatTarget),
     Approve { approval_id: String, decision: ApprovalDecision },
     Interrupt,
     Close,
@@ -167,13 +180,29 @@ impl Core {
         lock(&self.inner.scheduler).queued()
     }
 
+    /// Asks an agent's CLI which models it offers. The answer arrives once on
+    /// the returned channel; an unknown agent answers with an error.
+    pub fn list_models(&self, agent_id: &str) -> Receiver<Result<Vec<ModelInfo>, String>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let adapter = self.inner.adapters.get(agent_id).cloned();
+        let agent_id = agent_id.to_string();
+        self.runtime.spawn(async move {
+            let result = match adapter {
+                Some(adapter) => adapter.models(&[]).await.map_err(|e| e.to_string()),
+                None => Err(format!("No agent named \"{agent_id}\" is set up.")),
+            };
+            let _ = tx.send(result).await;
+        });
+        rx
+    }
+
     /// Sends the user's message to the chat's agent, starting the agent if needed.
     ///
     /// The message waits (and the chat shows `Queued`) when every slot is taken,
     /// and a message sent while the chat is queued or mid-turn waits behind that
     /// turn, so the agent always gets a chat's messages one turn at a time, in order.
     pub fn send_message(&self, target: ChatTarget, text: String) {
-        self.command(target, ChatCommand::Send(text));
+        self.command(target.clone(), ChatCommand::Send(text, target));
     }
 
     pub fn approve(&self, chat_id: &str, approval_id: String, decision: ApprovalDecision) {
@@ -285,6 +314,9 @@ impl Inner {
         let resume_id = lock(&self.store).native_session_id(&target.chat_id).unwrap_or(None);
         let mut opts = StartOptions::new(target.cwd.clone());
         opts.resume_id = resume_id;
+        opts.model = target.settings.model.clone();
+        opts.reasoning_effort = target.settings.effort.clone();
+        opts.mode = target.settings.mode;
         adapter.start(opts).await.map_err(|err| {
             if matches!(err, AdapterError::AuthRequired(_)) {
                 // The same signal a mid-session sign-out gives, so account switching sees both.
@@ -313,8 +345,11 @@ struct ChatActor {
     inner: Arc<Inner>,
     target: ChatTarget,
     session: Option<SessionHandle>,
-    /// Messages already recorded but not yet handed to the agent, oldest first.
-    pending: VecDeque<String>,
+    /// What the live session was started with or last switched to.
+    session_target: Option<ChatTarget>,
+    /// Messages already recorded but not yet handed to the agent, oldest first,
+    /// each with the target it was sent with.
+    pending: VecDeque<(String, ChatTarget)>,
     /// A turn is in flight (and holds a slot), from handing over a message until it ends.
     in_turn: bool,
     /// The ticket of the slot this chat is queued for.
@@ -332,7 +367,7 @@ impl ChatActor {
         lock(&self.inner.scheduler).release(self.chat_id());
     }
 
-    async fn on_send(&mut self, text: String) {
+    async fn on_send(&mut self, text: String, target: ChatTarget) {
         self.inner.record(
             self.chat_id(),
             AgentEvent::UserMessage {
@@ -340,7 +375,7 @@ impl ChatActor {
                 text: text.clone(),
             },
         );
-        self.pending.push_back(text);
+        self.pending.push_back((text, target));
         self.pump().await;
     }
 
@@ -374,14 +409,18 @@ impl ChatActor {
 
     /// Hands the oldest pending message to the agent. The caller holds a slot.
     async fn start_turn(&mut self) {
-        let Some(text) = self.pending.pop_front() else {
+        let Some((text, target)) = self.pending.pop_front() else {
             self.release();
             return;
         };
+        self.switch_to(&target).await;
         if self.session.is_none() {
             self.inner.status(self.chat_id(), ChatStatus::Running);
             match self.inner.start_session(&self.target).await {
-                Ok(handle) => self.session = Some(handle),
+                Ok(handle) => {
+                    self.session = Some(handle);
+                    self.session_target = Some(self.target.clone());
+                }
                 Err(message) => return self.turn_failed(message),
             }
         }
@@ -397,6 +436,39 @@ impl ChatActor {
             self.session = None;
             self.turn_failed("The agent stopped before it could take the message.".into());
         }
+    }
+
+    /// Brings the live session in line with the target a message was sent
+    /// with. Model and mode change in place; a different agent, folder or
+    /// effort ends the session so the next start uses them (an agent change
+    /// starts fresh, since another CLI cannot resume this one's session).
+    async fn switch_to(&mut self, target: &ChatTarget) {
+        let agent_changed = target.agent_id != self.target.agent_id;
+        self.target = target.clone();
+        if agent_changed {
+            let _ = lock(&self.inner.store).set_native_session_id(&target.chat_id, None);
+        }
+        let (Some(handle), Some(current)) = (&self.session, &self.session_target) else {
+            return;
+        };
+        if agent_changed
+            || current.cwd != target.cwd
+            || current.settings.effort != target.settings.effort
+        {
+            let _ = handle.commands.send(SessionCommand::Dispose).await;
+            self.session = None;
+            self.session_target = None;
+            return;
+        }
+        if current.settings.model != target.settings.model
+            && let Some(model) = &target.settings.model
+        {
+            let _ = handle.commands.send(SessionCommand::SetModel(model.clone())).await;
+        }
+        if current.settings.mode != target.settings.mode {
+            let _ = handle.commands.send(SessionCommand::SetMode(target.settings.mode)).await;
+        }
+        self.session_target = Some(target.clone());
     }
 
     /// Frees the slot and drops what was waiting: a broken agent would only
@@ -442,6 +514,7 @@ impl ChatActor {
             None => {
                 // The adapter closed the stream: the CLI process is gone.
                 self.session = None;
+                self.session_target = None;
                 if self.in_turn {
                     self.turn_failed("The agent stopped unexpectedly.".into());
                 }
@@ -465,6 +538,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         inner,
         target,
         session: None,
+        session_target: None,
         pending: VecDeque::new(),
         in_turn: false,
         ticket: None,
@@ -475,7 +549,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         tokio::select! {
             command = commands.recv() => match command {
                 Err(_) | Ok(ChatCommand::Close) => break,
-                Ok(ChatCommand::Send(text)) => actor.on_send(text).await,
+                Ok(ChatCommand::Send(text, target)) => actor.on_send(text, target).await,
                 Ok(ChatCommand::Approve { approval_id, decision }) => {
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::Approve { approval_id, decision }).await;

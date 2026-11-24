@@ -71,6 +71,8 @@ struct ScriptedAdapter {
     holds: Arc<Holds>,
     /// Every message text the agent received, in order.
     received: Arc<Mutex<Vec<String>>>,
+    /// Every other command the sessions received, in order.
+    controls: Arc<Mutex<Vec<SessionCommand>>>,
 }
 
 impl ScriptedAdapter {
@@ -81,6 +83,7 @@ impl ScriptedAdapter {
             starts: Arc::default(),
             holds: Arc::default(),
             received: Arc::default(),
+            controls: Arc::default(),
         }
     }
 }
@@ -114,6 +117,7 @@ impl AgentAdapter for ScriptedAdapter {
         let script = self.script;
         let holds = self.holds.clone();
         let received = self.received.clone();
+        let controls = self.controls.clone();
 
         tokio::spawn(async move {
             let status = |status| AgentEvent::Status { status };
@@ -124,7 +128,14 @@ impl AgentAdapter for ScriptedAdapter {
                 .await;
 
             while let Ok(command) = commands.recv().await {
-                let SessionCommand::Send(input) = command else { continue };
+                let input = match command {
+                    SessionCommand::Send(input) => input,
+                    SessionCommand::Dispose => return,
+                    other => {
+                        lock(&controls).push(other);
+                        continue;
+                    }
+                };
                 lock(&received).push(input.text.clone());
                 let ask = script == Script::AskFirst
                     || (script == Script::Hold && input.text.starts_with("ask"));
@@ -213,8 +224,12 @@ fn harness(adapter: ScriptedAdapter) -> Harness {
     let store: SharedStore = Arc::new(Mutex::new(store));
     let starts = adapter.starts.clone();
     let (core, updates) = Core::new(store.clone(), vec![Arc::new(adapter)]).unwrap();
-    let target =
-        ChatTarget { chat_id: chat.id, agent_id: "scripted".into(), cwd: project.path.into() };
+    let target = ChatTarget {
+        chat_id: chat.id,
+        agent_id: "scripted".into(),
+        cwd: project.path.into(),
+        settings: ChatSettings::default(),
+    };
     Harness { core, updates, store, target, starts }
 }
 
@@ -462,6 +477,7 @@ fn multi(chats: usize, max_running: usize) -> Multi {
             chat_id: store.create_chat(&project.id, "scripted").unwrap().id,
             agent_id: "scripted".into(),
             cwd: project.path.clone().into(),
+            settings: ChatSettings::default(),
         })
         .collect();
     let store: SharedStore = Arc::new(Mutex::new(store));
@@ -803,4 +819,68 @@ fn updates_carry_the_stored_sequence_number() {
                 .all(|u| matches!(u.event, AgentEvent::MessageDelta { .. }))
         );
     }
+}
+
+#[test]
+fn settings_reach_the_agent_and_change_a_live_session() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let controls = adapter.controls.clone();
+    let mut h = harness(adapter);
+    let idle = |e: &AgentEvent| matches!(e, AgentEvent::Status { status: ChatStatus::Idle });
+
+    // The first message starts the agent with the chat's settings.
+    h.target.settings = ChatSettings {
+        model: Some("model-a".into()),
+        effort: Some("high".into()),
+        mode: PermissionMode::Plan,
+    };
+    h.send("one");
+    h.collect_until(idle);
+    {
+        let starts = lock(&h.starts);
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].model.as_deref(), Some("model-a"));
+        assert_eq!(starts[0].reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(starts[0].mode, PermissionMode::Plan);
+    }
+
+    // Model and mode change in place, without a new process.
+    h.target.settings.model = Some("model-b".into());
+    h.target.settings.mode = PermissionMode::Ask;
+    h.send("two");
+    h.collect_until(idle);
+    assert_eq!(lock(&h.starts).len(), 1);
+    assert_eq!(
+        *lock(&controls),
+        vec![
+            SessionCommand::SetModel("model-b".into()),
+            SessionCommand::SetMode(PermissionMode::Ask)
+        ]
+    );
+
+    // A new effort restarts the session, resuming it, with everything current.
+    h.target.settings.effort = Some("low".into());
+    h.send("three");
+    h.collect_until(idle);
+    let starts = lock(&h.starts);
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
+    assert_eq!(starts[1].model.as_deref(), Some("model-b"));
+    assert_eq!(starts[1].reasoning_effort.as_deref(), Some("low"));
+    assert_eq!(starts[1].mode, PermissionMode::Ask);
+}
+
+#[test]
+fn switching_agent_starts_fresh_without_resuming() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let mut h = harness(adapter);
+    let idle = |e: &AgentEvent| matches!(e, AgentEvent::Status { status: ChatStatus::Idle });
+    h.send("one");
+    h.collect_until(idle);
+
+    // Another agent cannot resume this one's session; the old id is dropped.
+    h.target.agent_id = "missing".into();
+    h.send("two");
+    h.collect_until(|e| matches!(e, AgentEvent::Status { status: ChatStatus::Error }));
+    assert_eq!(lock(&h.store).native_session_id(&h.target.chat_id).unwrap(), None);
 }

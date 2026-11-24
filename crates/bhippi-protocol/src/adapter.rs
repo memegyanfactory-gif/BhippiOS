@@ -58,6 +58,8 @@ pub struct StartOptions {
     pub mcp_servers: Vec<McpServerRef>,
     /// The CLI's own session id, to continue a previous conversation.
     pub resume_id: Option<String>,
+    /// Reasoning effort for models that take one (e.g. "low", "high"); `None` for the default.
+    pub reasoning_effort: Option<String>,
     /// Extra environment, e.g. the config-dir variable that selects an account profile.
     pub env: Vec<(String, String)>,
 }
@@ -70,6 +72,7 @@ impl StartOptions {
             mode: PermissionMode::default(),
             mcp_servers: Vec::new(),
             resume_id: None,
+            reasoning_effort: None,
             env: Vec::new(),
         }
     }

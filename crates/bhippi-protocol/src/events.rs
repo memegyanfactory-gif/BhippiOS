@@ -72,6 +72,24 @@ pub enum PermissionMode {
     FullAuto,
 }
 
+impl PermissionMode {
+    pub const ALL: [Self; 4] = [Self::Ask, Self::AutoEdit, Self::Plan, Self::FullAuto];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::AutoEdit => "auto-edit",
+            Self::Plan => "plan",
+            Self::FullAuto => "full-auto",
+        }
+    }
+
+    /// Unknown values read back from storage fall back to `Ask`, the safest mode.
+    pub fn parse(s: &str) -> Self {
+        Self::ALL.into_iter().find(|m| m.as_str() == s).unwrap_or_default()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ApprovalDecision {
@@ -254,6 +272,14 @@ mod tests {
             let back: AgentEvent = serde_json::from_value(json).unwrap();
             assert_eq!(back, event);
         }
+    }
+
+    #[test]
+    fn permission_mode_round_trips_and_falls_back_to_ask() {
+        for mode in PermissionMode::ALL {
+            assert_eq!(PermissionMode::parse(mode.as_str()), mode);
+        }
+        assert_eq!(PermissionMode::parse("yolo"), PermissionMode::Ask);
     }
 
     #[test]

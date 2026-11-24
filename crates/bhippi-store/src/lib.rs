@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use bhippi_protocol::WorkspaceMode;
-use bhippi_protocol::{AgentEvent, Chat, ChatStatus, Project, next_planet_name};
+use bhippi_protocol::{AgentEvent, Chat, ChatStatus, PermissionMode, Project, next_planet_name};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 #[derive(Debug, thiserror::Error)]
@@ -34,7 +34,8 @@ pub struct ChatWorkspace {
 pub type Result<T> = std::result::Result<T, StoreError>;
 
 /// Each entry runs once, in order. `PRAGMA user_version` records how many have run.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE projects (
         id          TEXT PRIMARY KEY,
         name        TEXT NOT NULL,
@@ -74,9 +75,12 @@ const MIGRATIONS: &[&str] = &["
         key    TEXT PRIMARY KEY,
         value  TEXT NOT NULL
     ) WITHOUT ROWID;
-"];
+",
+    // 2: reasoning effort per chat.
+    "ALTER TABLE chats ADD COLUMN effort TEXT;",
+];
 
-const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch";
+const CHAT_COLUMNS: &str = "id, project_id, planet_name, title, agent_id, status, pinned, archived, created_at, updated_at, workspace_mode, branch, model, effort, mode";
 
 pub struct Store {
     conn: Connection,
@@ -187,6 +191,9 @@ impl Store {
             planet_name: next_planet_name(&in_use),
             title: None,
             agent_id: agent_id.to_string(),
+            model: None,
+            effort: None,
+            mode: PermissionMode::default(),
             status: ChatStatus::Idle,
             workspace: WorkspaceMode::Shared,
             branch: None,
@@ -254,6 +261,27 @@ impl Store {
             "UPDATE chats SET status = 'idle' WHERE status IN ('queued', 'running', 'waiting')",
             [],
         )?)
+    }
+
+    /// The agent, model, reasoning effort and permission mode a chat uses from
+    /// its next message on.
+    pub fn set_chat_settings(
+        &self,
+        chat_id: &str,
+        agent_id: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+        mode: PermissionMode,
+    ) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE chats SET agent_id = ?1, model = ?2, effort = ?3, mode = ?4, updated_at = ?5
+             WHERE id = ?6",
+            params![agent_id, model, effort, mode.as_str(), now_millis(), chat_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownChat(chat_id.to_string()));
+        }
+        Ok(())
     }
 
     /// Archiving frees the chat's planet name for reuse.
@@ -428,6 +456,9 @@ fn chat_from_row(row: &Row<'_>) -> rusqlite::Result<Chat> {
         updated_at: row.get(9)?,
         workspace: WorkspaceMode::parse(&row.get::<_, String>(10)?),
         branch: row.get(11)?,
+        model: row.get(12)?,
+        effort: row.get(13)?,
+        mode: PermissionMode::parse(&row.get::<_, String>(14)?),
     })
 }
 
@@ -521,6 +552,35 @@ mod tests {
             )]
         );
         assert!(store.events_since(i64::MAX, &["message-done"]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn chat_settings_persist_and_default_to_ask() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let fresh = store.list_chats().unwrap().remove(0);
+        assert_eq!((fresh.model, fresh.effort, fresh.mode), (None, None, PermissionMode::Ask));
+
+        store
+            .set_chat_settings(&chat.id, "codex", Some("gpt-x"), Some("high"), PermissionMode::Plan)
+            .unwrap();
+        let saved = store.list_chats().unwrap().remove(0);
+        assert_eq!(saved.agent_id, "codex");
+        assert_eq!(saved.model.as_deref(), Some("gpt-x"));
+        assert_eq!(saved.effort.as_deref(), Some("high"));
+        assert_eq!(saved.mode, PermissionMode::Plan);
+
+        store.set_chat_settings(&chat.id, "codex", None, None, PermissionMode::FullAuto).unwrap();
+        let cleared = store.list_chats().unwrap().remove(0);
+        assert_eq!(
+            (cleared.model, cleared.effort, cleared.mode),
+            (None, None, PermissionMode::FullAuto)
+        );
+
+        assert!(matches!(
+            store.set_chat_settings("nope", "codex", None, None, PermissionMode::Ask),
+            Err(StoreError::UnknownChat(_))
+        ));
     }
 
     #[test]

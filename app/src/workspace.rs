@@ -11,8 +11,8 @@ use std::sync::PoisonError;
 
 use async_channel::Receiver;
 use bhippi_core::{
-    AgentInfo, ChatTarget, ChatWorktree, Core, CoreUpdate, SharedStore, WorktreeError, chat_cwd,
-    prepare_worktree,
+    AgentInfo, ChatSettings, ChatTarget, ChatWorktree, Core, CoreUpdate, SharedStore,
+    WorktreeError, chat_cwd, prepare_worktree,
 };
 use bhippi_protocol::{AgentEvent, Chat, Project, WorkspaceMode};
 use bhippi_store::Store;
@@ -507,6 +507,11 @@ impl Workspace {
         }
         let Some((chat, project)) = self.chat_and_project(chat_id) else { return false };
         let agent_id = chat.agent_id.clone();
+        let settings = ChatSettings {
+            model: chat.model.clone(),
+            effort: chat.effort.clone(),
+            mode: chat.mode,
+        };
         let cwd = match self.cwds.get(chat_id) {
             Some(cwd) => Ok(cwd.clone()),
             None if chat.workspace == WorkspaceMode::Worktree => {
@@ -522,7 +527,7 @@ impl Workspace {
             }
         };
         self.cwds.insert(chat_id.to_string(), cwd.clone());
-        let target = ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd };
+        let target = ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings };
         self.core.send_message(target, text);
         true
     }

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::ChatStatus;
+use crate::{ChatStatus, PermissionMode};
 
 /// A folder registered with Bhippi.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +21,11 @@ pub struct Chat {
     /// User-chosen title; the planet name is shown when absent.
     pub title: Option<String>,
     pub agent_id: String,
+    /// Model chosen for this chat; `None` uses the agent's default.
+    pub model: Option<String>,
+    /// Reasoning effort chosen for this chat; `None` uses the model's default.
+    pub effort: Option<String>,
+    pub mode: PermissionMode,
     pub status: ChatStatus,
     /// Whether the chat works in the project folder or in its own git worktree.
     pub workspace: WorkspaceMode,
