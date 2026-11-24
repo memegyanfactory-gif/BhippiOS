@@ -161,9 +161,12 @@ bundled.
 
 - A translucent rounded shelf (radius ≈ 22 px, 1 px light edge, soft shadow)
   centred at the bottom, 12 px above the screen edge.
-- Icons are 52 px squircles (`crates/bhippi-ui/assets/dock/*.svg`): Home,
-  Mission Control, Chats, Projects, Terminal, Browser, Settings, then a
-  divider and one icon per open project.
+- Icons are 52 px (`crates/bhippi-ui/assets/dock/*.svg`): filled, shaded
+  illustrations with their own colours and shapes (not one template), like
+  macOS app icons: Home, Mission Control, Chats, Projects (a free-standing
+  folder), Terminal, Browser, Settings, then a divider and one icon per open
+  project. Tight spacing (≈ 5 px), a thin shelf (≈ 5 px padding) in light
+  frosted glass, small dark dots under open items.
 - Magnification: icons scale with the pointer's horizontal distance (a smooth
   cosine falloff over about 3 icon widths, up to ≈ 1.6×), growing upwards
   from the shelf, with neighbours making room so nothing overlaps; the shelf
