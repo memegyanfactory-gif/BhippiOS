@@ -7,22 +7,33 @@
 //! The tabs' windows are children of the app's window anyway (Windows allows
 //! a child on another thread; the two threads then share input state).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::num::NonZeroIsize;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, mpsc};
 
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
-use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS;
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
+    COREWEBVIEW2_DOWNLOAD_STATE, COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED,
+    COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED, COREWEBVIEW2_WEB_ERROR_STATUS, ICoreWebView2,
+    ICoreWebView2_4, ICoreWebView2Deferral, ICoreWebView2DownloadOperation,
+    ICoreWebView2DownloadStartingEventArgs,
+};
 use webview2_com::{
-    CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
-    NavigationCompletedEventHandler, take_pwstr,
+    BytesReceivedChangedEventHandler, CallDevToolsProtocolMethodCompletedHandler,
+    DevToolsProtocolEventReceivedEventHandler, DownloadStartingEventHandler,
+    NavigationCompletedEventHandler, StateChangedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CombineRgn, CreateEllipticRgn, CreateRectRgn, DeleteObject, RGN_OR, SetWindowRgn,
+};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
@@ -30,13 +41,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, IsChild, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
     SetTimer, TranslateMessage, WM_APP,
 };
-use windows_core::{HSTRING, PWSTR};
+use windows_core::{HSTRING, Interface, PWSTR};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
     WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
+use crate::downloads::{DownloadId, DownloadInfo, DownloadState, name_from_url};
+use crate::network::NETWORK_EVENTS;
+use crate::region::{Piece, bottom_corners_clip};
 use crate::{Command, ConsoleEntry, PhysRect, Shared, TabEvent, TabId, check_url, lock};
 
 /// Starts the thread; returns its id once its message queue exists.
@@ -72,6 +86,8 @@ pub(crate) fn spawn(
                 views: HashMap::new(),
                 shown: None,
                 last_size: None,
+                regions: HashMap::new(),
+                downloads: Rc::new(RefCell::new(HashMap::new())),
             };
             engine.run(rx);
         })
@@ -121,6 +137,19 @@ struct Engine {
     shown: Option<(TabId, PhysRect)>,
     /// The size tabs were last shown at, for painting hidden tabs off screen.
     last_size: Option<(i32, i32)>,
+    /// The clip each tab's window has: (width, height, left and right radius).
+    regions: HashMap<TabId, (i32, i32, i32, i32)>,
+    /// Downloads waiting for the user's answer or saving, by id.
+    downloads: Rc<RefCell<HashMap<DownloadId, PendingDownload>>>,
+}
+
+/// A download WebView2 holds until the deferral completes.
+struct PendingDownload {
+    args: ICoreWebView2DownloadStartingEventArgs,
+    deferral: ICoreWebView2Deferral,
+    operation: ICoreWebView2DownloadOperation,
+    /// Set once saving started; cancelling then goes through the operation.
+    started: bool,
 }
 
 impl Engine {
@@ -150,6 +179,7 @@ impl Engine {
             Command::Create { id, url } => self.create(id, &url),
             Command::Close(id) => {
                 self.views.remove(&id);
+                self.regions.remove(&id);
                 if self.shown.is_some_and(|(t, _)| t == id) {
                     self.shown = None;
                 }
@@ -192,6 +222,7 @@ impl Engine {
             Command::Capture { id, reply } => self.capture(id, reply),
             Command::Event(id, event) => self.on_event(id, event),
             Command::ClearData(reply) => self.clear_data(reply),
+            Command::DownloadAnswer { id, save_to } => self.answer_download(id, save_to),
             Command::Shutdown => {}
         }
     }
@@ -225,7 +256,6 @@ impl Engine {
         let on_title = event.clone();
         let on_load = event.clone();
         let on_window = event.clone();
-        let on_download = event.clone();
         let on_navigate = event.clone();
         let shared = self.shared.clone();
 
@@ -253,11 +283,6 @@ impl Engine {
                 on_window(TabEvent::NewWindow(url));
                 NewWindowResponse::Deny
             })
-            // Nothing is saved to disk without the user asking.
-            .with_download_started_handler(move |url, _| {
-                on_download(TabEvent::Download(url));
-                false
-            })
             .with_document_title_changed_handler(move |title| on_title(TabEvent::Title(title)))
             .with_on_page_load_handler(move |kind, url| {
                 on_load(match kind {
@@ -270,7 +295,10 @@ impl Engine {
         match builder.build_as_child(&Parent(self.parent)) {
             Ok(view) => {
                 watch_console(&view.webview(), self.tx.clone(), id);
+                watch_network(&view.webview(), self.tx.clone(), id);
                 watch_failures(&view.webview(), self.tx.clone(), id);
+                // Nothing is saved to disk without the user's Save.
+                watch_downloads(&view.webview(), self.shared.clone(), self.downloads.clone(), id);
                 self.views.insert(id, view);
                 // It may have been asked to show before it existed.
                 if let Some((shown, rect)) = self.shown
@@ -343,6 +371,16 @@ impl Engine {
                 position: PhysicalPosition::new(rect.x, rect.y).into(),
                 size: PhysicalSize::new(rect.width.max(1), rect.height.max(1)).into(),
             });
+            let shape = (
+                rect.width.max(1),
+                rect.height.max(1),
+                rect.radius_bottom_left.max(0),
+                rect.radius_bottom_right.max(0),
+            );
+            if self.regions.get(&id) != Some(&shape) {
+                self.regions.insert(id, shape);
+                clip_corners(view.hwnd(), shape);
+            }
             let _ = view.set_visible(true);
         }
     }
@@ -399,14 +437,8 @@ impl Engine {
                     let _ = host.open_tab(Some(&url), owner);
                 }
             }
-            TabEvent::Download(url) => {
-                let name = url.rsplit('/').next().unwrap_or(&url).to_string();
-                let name: String = name.chars().take(60).collect();
-                self.shared.update_tab(id, |t| {
-                    t.notice = Some(format!(
-                        "Download blocked: {name}. Bhippi does not save files from the web yet."
-                    ))
-                });
+            TabEvent::Network(event, json) => {
+                lock(&self.shared.table).network.entry(id).or_default().apply(event, &json);
             }
             TabEvent::Blocked(url, why) => {
                 let url: String = url.chars().take(80).collect();
@@ -447,6 +479,50 @@ impl Engine {
 }
 
 impl Engine {
+    /// Saves (to `save_to`) or cancels a download the page started.
+    fn answer_download(&mut self, id: DownloadId, save_to: Option<PathBuf>) {
+        // Take what is needed and let go of the table before calling into
+        // WebView2: completing the deferral can fire the download's events
+        // at once, and their handlers use the table too.
+        let (args, deferral, operation, started) = {
+            let mut pending = self.downloads.borrow_mut();
+            let Some(download) = pending.get_mut(&id) else { return };
+            let started = download.started;
+            let taken = (
+                download.args.clone(),
+                download.deferral.clone(),
+                download.operation.clone(),
+                started,
+            );
+            match &save_to {
+                Some(_) => download.started = true,
+                None if !started => {
+                    pending.remove(&id);
+                }
+                None => {}
+            }
+            taken
+        };
+        // SAFETY: COM calls on the thread that owns the web view.
+        unsafe {
+            match save_to {
+                Some(path) if !started => {
+                    let _ = args.SetResultFilePath(&HSTRING::from(path.to_string_lossy().as_ref()));
+                    let _ = deferral.Complete();
+                }
+                Some(_) => {}
+                None if started => {
+                    let _ = operation.Cancel();
+                }
+                None => {
+                    let _ = args.SetCancel(true);
+                    let _ = deferral.Complete();
+                    self.shared.update_download(id, |d| d.state = DownloadState::Cancelled);
+                }
+            }
+        }
+    }
+
     /// Clears the profile's browsing data through any web view (they share
     /// one profile); with no tab open, a hidden blank one is made for it.
     fn clear_data(&mut self, reply: Sender<Result<(), String>>) {
@@ -466,6 +542,170 @@ impl Engine {
 /// The error page loads as `about:blank` or a `data:` document.
 fn is_error_document(url: &str) -> bool {
     url.is_empty() || url.starts_with("about:blank") || url.starts_with("data:")
+}
+
+/// Clips a tab's window so its bottom corners follow the rounded corners of
+/// the window around it: (width, height, left radius, right radius).
+fn clip_corners(hwnd: HWND, (width, height, left, right): (i32, i32, i32, i32)) {
+    // SAFETY: GDI region calls; the window owns the region it is given.
+    unsafe {
+        let Some(pieces) = bottom_corners_clip(width, height, left, right) else {
+            SetWindowRgn(hwnd, None, true);
+            return;
+        };
+        let region = CreateRectRgn(0, 0, 0, 0);
+        for piece in pieces {
+            let part = match piece {
+                Piece::Rect((l, t, r, b)) => CreateRectRgn(l, t, r, b),
+                Piece::Ellipse((l, t, r, b)) => CreateEllipticRgn(l, t, r, b),
+            };
+            CombineRgn(Some(region), Some(region), Some(part), RGN_OR);
+            let _ = DeleteObject(part.into());
+        }
+        if SetWindowRgn(hwnd, Some(region), true) == 0 {
+            let _ = DeleteObject(region.into());
+        }
+    }
+}
+
+/// Holds every download the page starts until the user answers the bar in
+/// the browser pane, then reports progress and the result.
+fn watch_downloads(
+    webview: &ICoreWebView2,
+    shared: Arc<Shared>,
+    pending: Rc<RefCell<HashMap<DownloadId, PendingDownload>>>,
+    tab: TabId,
+) {
+    let Ok(webview4) = webview.cast::<ICoreWebView2_4>() else { return };
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        // SAFETY: COM calls on the browser thread, inside the event.
+        unsafe {
+            // No default download flyout: the pane shows its own bar.
+            args.SetHandled(true)?;
+            let operation = args.DownloadOperation()?;
+            let deferral = args.GetDeferral()?;
+            let mut uri = PWSTR::null();
+            operation.Uri(&mut uri)?;
+            let uri = take_pwstr(uri);
+            let mut suggested = PWSTR::null();
+            args.ResultFilePath(&mut suggested)?;
+            let suggested = take_pwstr(suggested);
+            let mut total = 0i64;
+            let _ = operation.TotalBytesToReceive(&mut total);
+            let file_name = std::path::Path::new(&suggested)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| name_from_url(&uri));
+            let host = url::Url::parse(&uri)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_else(|| "this page".into());
+            let id = shared.next_download.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            watch_download_progress(&operation, shared.clone(), pending.clone(), id)?;
+            pending.borrow_mut().insert(
+                id,
+                PendingDownload { args: args.clone(), deferral, operation, started: false },
+            );
+            lock(&shared.table).downloads.push(DownloadInfo {
+                id,
+                tab,
+                file_name: crate::downloads::safe_file_name(&file_name),
+                host,
+                total: (total > 0).then_some(total as u64),
+                state: DownloadState::Asking,
+            });
+            shared.notify();
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: a COM call on the thread that owns the web view.
+    unsafe {
+        let _ = webview4.add_DownloadStarting(&handler, &mut token);
+    }
+}
+
+fn watch_download_progress(
+    operation: &ICoreWebView2DownloadOperation,
+    shared: Arc<Shared>,
+    pending: Rc<RefCell<HashMap<DownloadId, PendingDownload>>>,
+    id: DownloadId,
+) -> windows_core::Result<()> {
+    let progress = shared.clone();
+    let bytes = BytesReceivedChangedEventHandler::create(Box::new(move |op, _| {
+        let Some(op) = op else { return Ok(()) };
+        let mut received = 0i64;
+        // SAFETY: reading the operation's counter on its own thread.
+        unsafe { op.BytesReceived(&mut received)? };
+        progress.update_download(id, |d| {
+            if matches!(d.state, DownloadState::Saving { .. }) {
+                d.state = DownloadState::Saving { received: received.max(0) as u64 };
+            }
+        });
+        Ok(())
+    }));
+    let state = StateChangedEventHandler::create(Box::new(move |op, _| {
+        let Some(op) = op else { return Ok(()) };
+        let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+        // SAFETY: reading the operation's state on its own thread.
+        unsafe { op.State(&mut state)? };
+        let result = if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+            let mut path = PWSTR::null();
+            // SAFETY: as above; `take_pwstr` frees the string.
+            unsafe { op.ResultFilePath(&mut path)? };
+            Some(DownloadState::Done(PathBuf::from(take_pwstr(path))))
+        } else if state == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+            let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON::default();
+            // SAFETY: as above.
+            unsafe { op.InterruptReason(&mut reason)? };
+            Some(if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+                DownloadState::Cancelled
+            } else {
+                DownloadState::Failed(format!("The download stopped (reason {}).", reason.0))
+            })
+        } else {
+            None
+        };
+        if let Some(result) = result {
+            pending.borrow_mut().remove(&id);
+            shared.update_download(id, |d| d.state = result);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: COM calls on the thread that owns the web view.
+    unsafe {
+        operation.add_BytesReceivedChanged(&bytes, &mut token)?;
+        operation.add_StateChanged(&state, &mut token)?;
+    }
+    Ok(())
+}
+
+/// Collects the tab's requests over DevTools for `browser_network`.
+fn watch_network(webview: &ICoreWebView2, tx: Sender<Command>, id: TabId) {
+    let (ignore, _) = mpsc::channel();
+    call_cdp(webview, "Network.enable", "{}", ignore);
+    for event in NETWORK_EVENTS {
+        let tx = tx.clone();
+        let handler =
+            DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut json = PWSTR::null();
+                // SAFETY: reading the event's JSON; `take_pwstr` frees it.
+                unsafe { args.ParameterObjectAsJson(&mut json)? };
+                let _ = tx.send(Command::Event(id, TabEvent::Network(event, take_pwstr(json))));
+                Ok(())
+            }));
+        // SAFETY: COM calls on the thread that owns the web view.
+        unsafe {
+            if let Ok(receiver) = webview.GetDevToolsProtocolEventReceiver(&HSTRING::from(event)) {
+                let mut token = 0i64;
+                let _ = receiver.add_DevToolsProtocolEventReceived(&handler, &mut token);
+            }
+        }
+    }
 }
 
 /// Reports navigations that fail (offline, unknown host, refused…).

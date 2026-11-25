@@ -74,6 +74,8 @@ pub enum TerminalViewEvent {
     /// The program exited.
     Exited(ExitStatus),
     Bell,
+    /// The program printed a new local URL (a dev server starting).
+    DevServer(String),
 }
 
 /// The terminal's palette for a UI theme: ANSI colours for its brightness,
@@ -222,6 +224,11 @@ impl TerminalView {
         }
         if self.terminal.take_bell() {
             cx.emit(TerminalViewEvent::Bell);
+        }
+        if self.terminal.take_dev_url_changed()
+            && let Some(url) = self.terminal.dev_url()
+        {
+            cx.emit(TerminalViewEvent::DevServer(url));
         }
         if !self.exit_reported
             && let Some(status) = self.terminal.exit_status()

@@ -39,6 +39,13 @@
 //!   Keyboard focus rings as Tab leaves them: `focus-settings`,
 //!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
 //!   Rust file (syntax colours).
+//!   `site-prompt`: an agent's "Mercury wants to use example.com" in the
+//!   Browser pane (nobody waits on it); `download-bar`: made-up download
+//!   bars (asking, saving, saved; nothing is downloaded); `pane-diff-split`:
+//!   the side-by-side diff; `pane-diff-search`: the diff with "line" searched;
+//!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
+//!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
+//!   for Mercury, as if it had uncommitted changes (nothing is removed).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -120,6 +127,49 @@ pub fn run(
                             }
                         }
                     }
+                    "site-prompt" | "download-bar" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "browser", window, cx);
+                            if let Some(web) = workspace.web() {
+                                let host = web.read(cx).host().clone();
+                                let owner = bhippi_browser::TabOwner::Agent {
+                                    chat_id: id.clone(),
+                                    name: "Mercury".into(),
+                                };
+                                let page = bhippi_browser::data_url(DEMO_PAGE);
+                                let _ = host.open_tab(Some(&page), owner);
+                                if show == "site-prompt" {
+                                    host.sites().demo_prompt(id, "Mercury", "example.com");
+                                } else {
+                                    use bhippi_browser::DownloadState;
+                                    host.demo_download(
+                                        "file.zip",
+                                        "example.com",
+                                        Some(12_400_000),
+                                        DownloadState::Asking,
+                                    );
+                                    host.demo_download(
+                                        "report.pdf",
+                                        "docs.example.com",
+                                        Some(2_000_000),
+                                        DownloadState::Saving { received: 900_000 },
+                                    );
+                                    host.demo_download(
+                                        "notes.txt",
+                                        "example.com",
+                                        Some(1_200),
+                                        DownloadState::Done(bhippi_browser::default_downloads_dir().join("notes.txt")),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    "remove-worktree" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                            workspace.demo_remove_worktree(id, true, cx);
+                        }
+                    }
                     pane if pane.starts_with("pane-") => {
                         // Mercury works in its own worktree; give it something to show.
                         // `pane-diff+terminal` stacks two panes.
@@ -133,7 +183,7 @@ pub fn run(
                                 let mut readme = readme_lines();
                                 readme[2] = "Line 3, edited by the agent.".into();
                                 readme.insert(3, "A line the agent added.".into());
-                                readme[24] = "Line 24, also edited.".into();
+                                readme[24] = "Line 24, also edited, and now long enough to run past the right edge of the pane, so it scrolls sideways (Shift+wheel) instead of being cut off.".into();
                                 let _ =
                                     std::fs::write(dir.join("README.md"), readme.join("\n") + "\n");
                                 let _ = std::fs::write(dir.join("notes.txt"), "a new file\n");
@@ -142,12 +192,26 @@ pub fn run(
                             }
                             // `pane-code`: the Files pane on a Rust file, for syntax colours.
                             let code = show == "pane-code";
-                            let tabs = if code {
-                                "files".to_string()
-                            } else {
-                                show.trim_start_matches("pane-").to_string()
+                            let tabs = match show.as_str() {
+                                "pane-code" => "files".to_string(),
+                                "pane-diff-split" | "pane-diff-search" => "diff".to_string(),
+                                "pane-dev-server" => "terminal".to_string(),
+                                other => other.trim_start_matches("pane-").to_string(),
                             };
                             workspace.show_alone_with_tab(&id, &tabs, window, cx);
+                            match show.as_str() {
+                                "pane-diff-split" => workspace.set_diff_split(true, window, cx),
+                                "pane-diff-search" => workspace.demo_diff_search("line", window, cx),
+                                // A shell prints a dev server's address (only an echo).
+                                "pane-dev-server" => workspace.demo_terminal_command(
+                                    concat!(
+                                        "Write-Output '  VITE v5.4  ready in 312 ms'; ",
+                                        "Write-Output '  ->  Local:   http://localhost:5173/'\r"
+                                    ),
+                                    cx,
+                                ),
+                                _ => {}
+                            }
                             if tabs == "files" {
                                 workspace
                                     .open_file(if code { "src/main.rs" } else { "README.md" }, cx);
@@ -233,7 +297,13 @@ pub fn run(
                     shell.demo_settings_confirm();
                 }
                 "settings-terminal" => shell.open_settings(Section::Terminal, cx),
-                "settings-browser" => shell.open_settings(Section::Browser, cx),
+                "settings-browser" => {
+                    // Two made-up allowed sites, in memory only.
+                    if let Some(web) = shell.web() {
+                        web.host.sites().set_always(vec!["docs.rs".into(), "github.com".into()]);
+                    }
+                    shell.open_settings(Section::Browser, cx)
+                }
                 "settings-git" => shell.open_settings(Section::Git, cx),
                 "settings-mcp" => {
                     // One made-up server of each kind; nothing is started.

@@ -145,6 +145,179 @@ pub fn fold_rows(
     rows
 }
 
+/// One row of the side-by-side view: the old file on the left, the new
+/// file on the right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitRow {
+    /// `lines[left]` (removed or unchanged) beside `lines[right]` (added or
+    /// unchanged); an unchanged line is on both sides. A side is empty where
+    /// one side of a change has more lines than the other.
+    Pair {
+        left: Option<usize>,
+        right: Option<usize>,
+    },
+    Fold {
+        start: usize,
+        len: usize,
+    },
+}
+
+/// Pairs the unified rows for side by side: each run of removed lines sits
+/// beside the run of added lines that follows it, line by line.
+pub fn split_rows(lines: &[DiffLine], rows: &[Row]) -> Vec<SplitRow> {
+    let mut out = Vec::with_capacity(rows.len());
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    let flush = |out: &mut Vec<SplitRow>, removed: &mut Vec<usize>, added: &mut Vec<usize>| {
+        for i in 0..removed.len().max(added.len()) {
+            out.push(SplitRow::Pair {
+                left: removed.get(i).copied(),
+                right: added.get(i).copied(),
+            });
+        }
+        removed.clear();
+        added.clear();
+    };
+    for row in rows {
+        match *row {
+            Row::Line(ix) => match lines[ix].kind {
+                LineKind::Removed => {
+                    // A removal after additions starts a new change.
+                    if !added.is_empty() {
+                        flush(&mut out, &mut removed, &mut added);
+                    }
+                    removed.push(ix);
+                }
+                LineKind::Added => added.push(ix),
+                LineKind::Context => {
+                    flush(&mut out, &mut removed, &mut added);
+                    out.push(SplitRow::Pair { left: Some(ix), right: Some(ix) });
+                }
+            },
+            Row::Fold { start, len } => {
+                flush(&mut out, &mut removed, &mut added);
+                out.push(SplitRow::Fold { start, len });
+            }
+        }
+    }
+    flush(&mut out, &mut removed, &mut added);
+    out
+}
+
+/// A search hit: a byte range in the shown text of `lines[line]`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Match {
+    pub line: usize,
+    pub range: std::ops::Range<usize>,
+}
+
+/// Case-insensitive, non-overlapping hits of `query` in `text`, as byte ranges.
+pub fn find_in(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+    let needle: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let hay: Vec<(usize, char)> =
+        text.char_indices().flat_map(|(at, c)| c.to_lowercase().map(move |l| (at, l))).collect();
+    let mut hits = Vec::new();
+    let mut i = 0;
+    while i + needle.len() <= hay.len() {
+        if hay[i..i + needle.len()].iter().map(|(_, c)| *c).eq(needle.iter().copied()) {
+            let start = hay[i].0;
+            let last = hay[i + needle.len() - 1].0;
+            let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
+            hits.push(start..end);
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    hits
+}
+
+/// Every hit of `query` in the diff's lines, top to bottom. `shown` turns a
+/// line's text into what the viewer draws (tabs expanded), so ranges fit it.
+pub fn find_matches(lines: &[DiffLine], query: &str, shown: impl Fn(&str) -> String) -> Vec<Match> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    lines
+        .iter()
+        .enumerate()
+        .flat_map(|(line, l)| {
+            find_in(&shown(&l.text), query).into_iter().map(move |range| Match { line, range })
+        })
+        .collect()
+}
+
+/// The fold (by its start) hiding `line`, if any.
+pub fn fold_hiding(rows: &[Row], line: usize) -> Option<usize> {
+    rows.iter().find_map(|row| match *row {
+        Row::Fold { start, len } if (start..start + len).contains(&line) => Some(start),
+        _ => None,
+    })
+}
+
+/// How far down (in px) `line`'s row starts in the unified view, given the
+/// heights of line rows and fold rows; `None` when it is not shown.
+pub fn unified_offset(rows: &[Row], line: usize, row_h: f32, fold_h: f32) -> Option<f32> {
+    let mut y = 0.;
+    for row in rows {
+        match *row {
+            Row::Line(ix) if ix == line => return Some(y),
+            Row::Line(_) => y += row_h,
+            Row::Fold { .. } => y += fold_h,
+        }
+    }
+    None
+}
+
+/// The same for the side-by-side view.
+pub fn split_offset(rows: &[SplitRow], line: usize, row_h: f32, fold_h: f32) -> Option<f32> {
+    let mut y = 0.;
+    for row in rows {
+        match *row {
+            SplitRow::Pair { left, right } if left == Some(line) || right == Some(line) => {
+                return Some(y);
+            }
+            SplitRow::Pair { .. } => y += row_h,
+            SplitRow::Fold { .. } => y += fold_h,
+        }
+    }
+    None
+}
+
+/// Lays `marks` over a line's syntax `base` styles: the result is sorted and
+/// non-overlapping, as text highlighting needs; inside a mark the style is
+/// `mark(base style there)`.
+pub fn overlay<T: Clone>(
+    base: &[(std::ops::Range<usize>, T)],
+    marks: &[std::ops::Range<usize>],
+    mark: impl Fn(Option<&T>) -> T,
+) -> Vec<(std::ops::Range<usize>, T)> {
+    if marks.is_empty() {
+        return base.to_vec();
+    }
+    let mut cuts: Vec<usize> = base
+        .iter()
+        .flat_map(|(r, _)| [r.start, r.end])
+        .chain(marks.iter().flat_map(|r| [r.start, r.end]))
+        .collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    let mut out: Vec<(std::ops::Range<usize>, T)> = Vec::new();
+    for pair in cuts.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let style = base.iter().find(|(r, _)| r.start <= a && b <= r.end).map(|(_, s)| s);
+        let marked = marks.iter().any(|r| r.start <= a && b <= r.end);
+        match (marked, style) {
+            (true, style) => out.push((a..b, mark(style))),
+            (false, Some(style)) => out.push((a..b, style.clone())),
+            (false, None) => {}
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +415,83 @@ index 1111111..2222222 100644
             [Row::Fold { start: 0, len: 6 }]
         );
         assert!(fold_rows(&[], 3, 3, &HashSet::new()).is_empty());
+    }
+
+    #[test]
+    fn side_by_side_pairs_changes_line_by_line() {
+        // one, -two, -three, +TWO, four, +five, -six
+        let l = lines(".--+.+-");
+        let rows = fold_rows(&l, 3, 3, &HashSet::new());
+        let pair = |left: Option<usize>, right: Option<usize>| SplitRow::Pair { left, right };
+        assert_eq!(
+            split_rows(&l, &rows),
+            [
+                pair(Some(0), Some(0)),
+                pair(Some(1), Some(3)),
+                pair(Some(2), None),
+                pair(Some(4), Some(4)),
+                pair(None, Some(5)),
+                pair(Some(6), None),
+            ]
+        );
+        // Folds stay folds, and each side's lines keep their order.
+        let l = lines("..........-+");
+        let rows = fold_rows(&l, 3, 3, &HashSet::new());
+        let split = split_rows(&l, &rows);
+        assert_eq!(split[0], SplitRow::Fold { start: 0, len: 7 });
+        assert_eq!(*split.last().unwrap(), pair(Some(10), Some(11)));
+        assert!(split_rows(&[], &[]).is_empty());
+    }
+
+    #[test]
+    fn search_finds_every_hit_ignoring_case() {
+        assert_eq!(find_in("Foo foo FOO", "foo"), [0..3, 4..7, 8..11]);
+        assert_eq!(find_in("aaaa", "aa"), [0..2, 2..4]);
+        assert_eq!(find_in("Grüße, GRÜSSE", "grü"), [0..4, 9..13]);
+        assert!(find_in("abc", "").is_empty());
+        assert!(find_in("abc", "abcd").is_empty());
+        let mut l = lines(".+-");
+        l[0].text = "let x = 1;".into();
+        l[1].text = "\tlet y = X;".into();
+        l[2].text = "nothing".into();
+        let hits = find_matches(&l, "x", |t| t.replace('\t', "    "));
+        assert_eq!(hits, [Match { line: 0, range: 4..5 }, Match { line: 1, range: 12..13 }]);
+        assert!(find_matches(&l, "  ", |t| t.to_string()).is_empty());
+    }
+
+    #[test]
+    fn offsets_and_folds_for_jumping_to_a_hit() {
+        let l = lines("..........+..........");
+        let rows = fold_rows(&l, 3, 3, &HashSet::new());
+        // Fold (26 px) then lines 7, 8, 9 (20 px each) before line 10.
+        assert_eq!(unified_offset(&rows, 10, 20., 26.), Some(26. + 60.));
+        assert_eq!(unified_offset(&rows, 2, 20., 26.), None);
+        assert_eq!(fold_hiding(&rows, 2), Some(0));
+        assert_eq!(fold_hiding(&rows, 8), None);
+        let split = split_rows(&l, &rows);
+        assert_eq!(split_offset(&split, 10, 20., 26.), Some(86.));
+        assert_eq!(split_offset(&split, 12, 20., 26.), Some(126.));
+    }
+
+    #[test]
+    fn marks_lay_over_syntax_colours() {
+        // Syntax: 0..3 keyword (k), 4..7 string (s). Mark 2..5.
+        let base = vec![(0..3, "k".to_string()), (4..7, "s".to_string())];
+        let out = overlay(&base, std::slice::from_ref(&(2..5)), |b| {
+            format!("M{}", b.map_or("", |s| s.as_str()))
+        });
+        assert_eq!(
+            out,
+            [
+                (0..2, "k".to_string()),
+                (2..3, "Mk".to_string()),
+                (3..4, "M".to_string()),
+                (4..5, "Ms".to_string()),
+                (5..7, "s".to_string()),
+            ]
+        );
+        assert_eq!(overlay(&base, &[], |_| String::new()), base);
+        let plain: Vec<(std::ops::Range<usize>, u8)> = Vec::new();
+        assert_eq!(overlay(&plain, std::slice::from_ref(&(1..2)), |_| 9), [(1..2, 9)]);
     }
 }

@@ -105,8 +105,12 @@ fn creates_and_removes_a_worktree_on_a_new_branch() {
 
     remove_worktree(&repo, &wt, true).unwrap();
     assert!(!wt.exists());
-    // The branch outlives its worktree.
+    // The branch outlives its worktree, until it is deleted on purpose.
     assert!(branch_exists(&repo, "bhippi/sun").unwrap());
+    assert!(matches!(delete_branch(&repo, "-D"), Err(GitError::InvalidBranch(_))));
+    delete_branch(&repo, "bhippi/sun").unwrap();
+    assert!(!branch_exists(&repo, "bhippi/sun").unwrap());
+    assert!(delete_branch(&repo, "bhippi/sun").is_err());
 }
 
 #[test]

@@ -287,6 +287,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Archived chats that still own a git worktree, oldest first, in
+    /// projects the user sees (so the worktree can be removed from the UI).
+    pub fn archived_worktree_chats(&self) -> Result<Vec<Chat>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE archived = 1 AND workspace_mode = ?1
+             AND {VISIBLE_PROJECT} ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([WorkspaceMode::Worktree.as_str()], chat_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// One project's chats that are not archived, oldest first (hidden projects too).
     pub fn chats_in_project(&self, project_id: &str) -> Result<Vec<Chat>> {
         let mut stmt = self.conn.prepare(&format!(

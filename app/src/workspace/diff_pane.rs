@@ -1,14 +1,20 @@
-//! Side pane → Diff: every changed file of the focused chat as a unified diff
-//! with old and new line numbers, long unchanged runs folded, a file list
-//! with line counts, and reverting a file.
+//! Side pane → Diff: every changed file of the focused chat as a unified or
+//! side-by-side diff with line numbers, long unchanged runs folded, long
+//! lines scrolling sideways (Shift+wheel), a file list with line counts,
+//! search (Ctrl+F, see `diff_search`), and reverting a file.
+
+use std::ops::Range;
 
 use bhippi_git::{Change, FileChange};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{Theme, mono_family};
-use gpui::{AnyElement, Context, FontWeight, Rgba, SharedString, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, FontWeight, HighlightStyle, Rgba, SharedString, Window, div, prelude::*,
+    px, relative,
+};
 
 use super::Workspace;
-use super::diff_model::{FileDiff, LineKind, Row, fold_rows};
+use super::diff_model::{FileDiff, LineKind, Row, SplitRow, fold_rows, overlay, split_rows};
 use super::sidebar::{bhippi_ui_tooltip, icon_button};
 
 /// Unchanged lines kept next to each change.
@@ -18,7 +24,11 @@ const MIN_FOLD: usize = 4;
 /// Rows drawn across all files; past this a note says the rest is not shown.
 const MAX_ROWS: usize = 4000;
 /// Line height of diff rows.
-const ROW_H: f32 = 20.;
+pub(super) const ROW_H: f32 = 20.;
+/// Height of an "N unmodified lines" row.
+pub(super) const FOLD_H: f32 = 26.;
+/// Height of a file's header row.
+pub(super) const FILE_HEADER_H: f32 = 36.;
 /// Below this pane width the file list sits above the diffs, not beside them.
 const LIST_BESIDE_MIN_WIDTH: f32 = 640.;
 
@@ -36,10 +46,55 @@ impl Workspace {
         let files: Vec<String> = self.changes.files().iter().map(|f| f.path.clone()).collect();
         let all_collapsed =
             !files.is_empty() && files.iter().all(|p| self.changes.collapsed.contains(p));
+        let split = self.changes.split;
+        let mode = |id: &'static str, label: &'static str, on: bool| {
+            let hover = theme.bg_hover;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .h(px(20.))
+                .px_2()
+                .rounded(px(5.))
+                .text_size(px(12.))
+                .cursor_pointer()
+                .text_color(if on { theme.text } else { theme.text_muted })
+                .when(on, |b| b.bg(theme.bg_active))
+                .when(!on, |b| b.hover(move |s| s.bg(hover)))
+                .child(label)
+        };
         div()
             .flex()
             .items_center()
             .gap(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .p(px(2.))
+                    .mr_1()
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(mode("diff-unified", "Unified", !split).on_click(
+                        cx.listener(|this, _, window, cx| this.set_diff_split(false, window, cx)),
+                    ))
+                    .child(mode("diff-split", "Split", split).on_click(
+                        cx.listener(|this, _, window, cx| this.set_diff_split(true, window, cx)),
+                    )),
+            )
+            .child(
+                icon_button("diff-search", Icon::Search, theme)
+                    .when(self.changes.search.is_some(), |b| b.bg(theme.bg_active))
+                    .tooltip(bhippi_ui_tooltip("Find in diff (Ctrl+F)", theme))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.changes.search.is_some() {
+                            this.close_diff_search(window, cx);
+                        } else {
+                            this.open_diff_search(window, cx);
+                        }
+                    })),
+            )
             .child(
                 icon_button("diff-list", Icon::List, theme)
                     .when(!self.changes.hide_list, |b| b.bg(theme.bg_active))
@@ -79,7 +134,62 @@ impl Workspace {
             .into_any_element()
     }
 
-    pub(super) fn render_diff(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// Unified or side by side; the search keeps its place.
+    pub fn set_diff_split(&mut self, split: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.split != split {
+            self.changes.split = split;
+            if self.changes.search.as_ref().is_some_and(|s| !s.hits.is_empty()) {
+                self.step_diff_hit(0, window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// The Diff pane's body: the search bar (while open) over the diffs.
+    /// Ctrl+F in the pane opens the search; Esc closes it.
+    pub(super) fn render_diff(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let focus = self.diff_focus.clone();
+        div()
+            .id("diff-pane")
+            .key_context("DiffPane")
+            .track_focus(&self.diff_focus)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                if !focus.contains_focused(window, cx) {
+                    window.focus(&focus);
+                }
+            })
+            .on_action(cx.listener(|this, _: &super::FindInDiff, window, cx| {
+                this.open_diff_search(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &super::CloseDiffSearch, window, cx| {
+                this.close_diff_search(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &super::DiffSearchNext, window, cx| {
+                this.step_diff_hit(1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &super::DiffSearchPrev, window, cx| {
+                this.step_diff_hit(-1, window, cx)
+            }))
+            .children(self.render_diff_search(theme, cx))
+            .child(self.render_diff_content(theme, window, cx))
+            .into_any_element()
+    }
+
+    fn render_diff_content(
+        &self,
+        theme: &Theme,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let files = match &self.changes.list {
             None if self.changes.dir.is_none() => {
                 return empty_state(
@@ -266,7 +376,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(36.))
+            .h(px(FILE_HEADER_H))
             .pl_2()
             .pr_2()
             .bg(theme.panel)
@@ -365,6 +475,87 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let rows = self.diff_rows(path, diff);
+        let hits = self.hits_in(path);
+        let language = bhippi_ui::syntax::Language::from_path(path);
+        let paint = LinePaint {
+            hits: &hits,
+            language,
+            add_bg: tint(theme.diff_add, 0.11),
+            del_bg: tint(theme.diff_del, 0.11),
+            hit_bg: tint(theme.warn, 0.35),
+            current_bg: tint(theme.accent, 0.6),
+            theme,
+        };
+        let hscroll = self.changes.hscroll_for(path);
+        if self.changes.split {
+            let split = split_rows(&diff.lines, &rows);
+            let mut left = Column::new(mono);
+            let mut right = Column::new(mono);
+            let (mut left_state, mut right_state) = Default::default();
+            for (shown, row) in split.iter().enumerate() {
+                if *budget == 0 {
+                    let rest = split.len() - shown;
+                    left.push(note_row(&format!("{rest} more rows not shown"), theme));
+                    right.push(div().h(px(33.)).into_any_element());
+                    break;
+                }
+                *budget -= 1;
+                match *row {
+                    SplitRow::Pair { left: l, right: r } => {
+                        left.push(paint.side_row(diff, l, Side::Old, &mut left_state));
+                        right.push(paint.side_row(diff, r, Side::New, &mut right_state));
+                    }
+                    SplitRow::Fold { start, len } => {
+                        left.push(self.fold_row(path, start, len, true, theme, cx));
+                        right.push(self.fold_row(path, start, len, false, theme, cx));
+                    }
+                }
+            }
+            return div()
+                .flex()
+                .w_full()
+                .child(
+                    h_scroll(SharedString::from(format!("diff-l-{path}")), &hscroll.0)
+                        .flex_none()
+                        .w(relative(0.5))
+                        .child(left.finish()),
+                )
+                .child(div().flex_none().w(px(1.)).bg(theme.border))
+                .child(
+                    h_scroll(SharedString::from(format!("diff-r-{path}")), &hscroll.1)
+                        .flex_1()
+                        .min_w_0()
+                        .child(right.finish()),
+                )
+                .into_any_element();
+        }
+
+        // Comments and strings that span lines carry on across shown rows.
+        let mut syntax_state = bhippi_ui::syntax::LineState::default();
+        let mut column = Column::new(mono);
+        for (shown, row) in rows.iter().enumerate() {
+            if *budget == 0 {
+                let rest = rows.len() - shown;
+                column.push(note_row(&format!("{rest} more rows not shown"), theme));
+                break;
+            }
+            *budget -= 1;
+            match *row {
+                Row::Line(ix) => column.push(paint.unified_row(diff, ix, &mut syntax_state)),
+                Row::Fold { start, len } => {
+                    column.push(self.fold_row(path, start, len, true, theme, cx));
+                }
+            }
+        }
+        h_scroll(SharedString::from(format!("diff-u-{path}")), &hscroll.0)
+            .w_full()
+            .child(column.finish())
+            .into_any_element()
+    }
+
+    /// The rows a file's diff shows now (folds the user opened stay open).
+    pub(super) fn diff_rows(&self, path: &str, diff: &FileDiff) -> Vec<Row> {
         let unfolded: std::collections::HashSet<usize> = self
             .changes
             .unfolded
@@ -372,115 +563,49 @@ impl Workspace {
             .filter(|(p, _)| p == path)
             .map(|(_, start)| *start)
             .collect();
-        let rows = fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &unfolded);
-        let language = bhippi_ui::syntax::Language::from_path(path);
-        // Comments and strings that span lines carry on across shown rows.
-        let mut syntax_state = bhippi_ui::syntax::LineState::default();
-        let add_bg = tint(theme.diff_add, 0.11);
-        let del_bg = tint(theme.diff_del, 0.11);
-        let mut column =
-            div().flex().flex_col().w_full().font_family(mono.clone()).text_size(px(12.));
-        for (shown, row) in rows.iter().enumerate() {
-            if *budget == 0 {
-                let rest = rows.len() - shown;
-                column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
-                break;
-            }
-            *budget -= 1;
-            match *row {
-                Row::Line(ix) => {
-                    let line = &diff.lines[ix];
-                    let (bg, bar) = match line.kind {
-                        LineKind::Added => (Some(add_bg), Some(theme.diff_add)),
-                        LineKind::Removed => (Some(del_bg), Some(theme.diff_del)),
-                        LineKind::Context => (None, None),
-                    };
-                    let number = |n: Option<u32>| {
-                        div()
-                            .flex_none()
-                            .w(px(42.))
-                            .pr_2()
-                            .text_right()
-                            .text_color(theme.text_faint)
-                            .child(n.map(|n| n.to_string()).unwrap_or_default())
-                    };
-                    column = column.child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .h(px(ROW_H))
-                            .w_full()
-                            .overflow_hidden()
-                            .when_some(bg, |d, bg| d.bg(bg))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(3.))
-                                    .h_full()
-                                    .when_some(bar, |d, bar| d.bg(bar)),
-                            )
-                            .child(number(line.old))
-                            .child(number(line.new))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .pl_2()
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .text_color(theme.text)
-                                    .child({
-                                        let text = expand_tabs(&line.text);
-                                        let marks = bhippi_ui::syntax::highlights(
-                                            &text,
-                                            language,
-                                            &mut syntax_state,
-                                            theme,
-                                        );
-                                        gpui::StyledText::new(text).with_highlights(marks)
-                                    }),
-                            ),
-                    );
-                }
-                Row::Fold { start, len } => {
-                    let key = (path.to_string(), start);
-                    let hover = theme.bg_active;
-                    column = column.child(
-                        div()
-                            .id(SharedString::from(format!("fold-{path}-{start}")))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap_2()
-                            .h(px(26.))
-                            .pl(px(3. + 42. - 14.))
-                            .bg(tint(theme.bg_raised, 0.55))
-                            .border_y_1()
-                            .border_color(theme.border)
-                            .font_family(bhippi_ui::theme::FONT_UI)
-                            .text_size(px(12.))
-                            .text_color(theme.text_muted)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.changes.unfolded.insert(key.clone());
-                                cx.notify();
-                            }))
-                            .child(
-                                icon(Icon::UnfoldVertical)
-                                    .size(px(13.))
-                                    .text_color(theme.text_faint),
-                            )
-                            .child(format!(
-                                "{len} unmodified line{}",
-                                if len == 1 { "" } else { "s" }
-                            )),
-                    );
-                }
-            }
-        }
-        column.into_any_element()
+        fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &unfolded)
+    }
+
+    /// "N unmodified lines" (with `label`), or the same band without text
+    /// for the right half of the side-by-side view; a click unfolds it.
+    fn fold_row(
+        &self,
+        path: &str,
+        start: usize,
+        len: usize,
+        label: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = (path.to_string(), start);
+        let hover = theme.bg_active;
+        div()
+            .id(SharedString::from(format!("fold-{path}-{start}-{label}")))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .h(px(FOLD_H))
+            .pl(px(3. + 42. - 14.))
+            .pr_4()
+            .bg(tint(theme.bg_raised, 0.55))
+            .border_y_1()
+            .border_color(theme.border)
+            .font_family(bhippi_ui::theme::FONT_UI)
+            .text_size(px(12.))
+            .text_color(theme.text_muted)
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.changes.unfolded.insert(key.clone());
+                cx.notify();
+            }))
+            .when(label, |row| {
+                row.child(icon(Icon::UnfoldVertical).size(px(13.)).text_color(theme.text_faint))
+                    .child(format!("{len} unmodified line{}", if len == 1 { "" } else { "s" }))
+            })
+            .into_any_element()
     }
 
     fn render_revert_confirm(
@@ -538,6 +663,162 @@ impl Workspace {
     }
 }
 
+/// Which file a side-by-side half shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Old,
+    New,
+}
+
+/// A vertical list of diff rows, as wide as its widest row (at least the
+/// pane), so long lines scroll sideways instead of being cut off.
+struct Column {
+    el: gpui::Div,
+}
+
+impl Column {
+    fn new(mono: &SharedString) -> Self {
+        Self {
+            el: div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .min_w_full()
+                .font_family(mono.clone())
+                .text_size(px(12.)),
+        }
+    }
+
+    fn push(&mut self, row: AnyElement) {
+        self.el = std::mem::replace(&mut self.el, div()).child(row);
+    }
+
+    fn finish(self) -> gpui::Div {
+        self.el
+    }
+}
+
+/// A container that scrolls sideways with Shift+wheel (or a sideways
+/// wheel), leaving plain wheel turns to the pane's vertical scroll.
+fn h_scroll(id: SharedString, handle: &gpui::ScrollHandle) -> gpui::Stateful<gpui::Div> {
+    let mut el = div().id(id).flex().overflow_x_scroll().track_scroll(handle);
+    el.style().restrict_scroll_to_axis = Some(true);
+    el
+}
+
+/// How diff lines are drawn: colours, search hits, syntax.
+struct LinePaint<'a> {
+    /// Search hits in this file: line, byte range, and whether it is the current one.
+    hits: &'a [(usize, Range<usize>, bool)],
+    language: Option<bhippi_ui::syntax::Language>,
+    add_bg: Rgba,
+    del_bg: Rgba,
+    hit_bg: Rgba,
+    current_bg: Rgba,
+    theme: &'a Theme,
+}
+
+impl LinePaint<'_> {
+    fn text(
+        &self,
+        ix: usize,
+        raw: &str,
+        state: &mut bhippi_ui::syntax::LineState,
+    ) -> gpui::StyledText {
+        let text = expand_tabs(raw);
+        let syntax = bhippi_ui::syntax::highlights(&text, self.language, state, self.theme);
+        let in_line = |current: bool| -> Vec<Range<usize>> {
+            self.hits
+                .iter()
+                .filter(|(line, _, c)| *line == ix && (!current || *c))
+                .map(|(_, r, _)| r.clone())
+                .collect()
+        };
+        let marks = overlay(&syntax, &in_line(false), |b| with_bg(b, self.hit_bg));
+        let marks = overlay(&marks, &in_line(true), |b| with_bg(b, self.current_bg));
+        gpui::StyledText::new(text).with_highlights(marks)
+    }
+
+    fn number(&self, n: Option<u32>) -> gpui::Div {
+        div()
+            .flex_none()
+            .w(px(42.))
+            .pr_2()
+            .text_right()
+            .text_color(self.theme.text_faint)
+            .child(n.map(|n| n.to_string()).unwrap_or_default())
+    }
+
+    fn row(&self, bg: Option<Rgba>, bar: Option<Rgba>) -> gpui::Div {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(ROW_H))
+            .when_some(bg, |d, bg| d.bg(bg))
+            .child(div().flex_none().w(px(3.)).h_full().when_some(bar, |d, bar| d.bg(bar)))
+    }
+
+    fn text_cell(&self, text: gpui::StyledText) -> gpui::Div {
+        div().flex_none().pl_2().pr_4().whitespace_nowrap().text_color(self.theme.text).child(text)
+    }
+
+    /// Old and new numbers, then the line.
+    fn unified_row(
+        &self,
+        diff: &FileDiff,
+        ix: usize,
+        state: &mut bhippi_ui::syntax::LineState,
+    ) -> AnyElement {
+        let line = &diff.lines[ix];
+        let (bg, bar) = match line.kind {
+            LineKind::Added => (Some(self.add_bg), Some(self.theme.diff_add)),
+            LineKind::Removed => (Some(self.del_bg), Some(self.theme.diff_del)),
+            LineKind::Context => (None, None),
+        };
+        self.row(bg, bar)
+            .child(self.number(line.old))
+            .child(self.number(line.new))
+            .child(self.text_cell(self.text(ix, &line.text, state)))
+            .into_any_element()
+    }
+
+    /// One half of a side-by-side row; an empty half is a shaded gap.
+    fn side_row(
+        &self,
+        diff: &FileDiff,
+        ix: Option<usize>,
+        side: Side,
+        state: &mut bhippi_ui::syntax::LineState,
+    ) -> AnyElement {
+        let Some(ix) = ix else {
+            return div()
+                .flex_none()
+                .h(px(ROW_H))
+                .bg(tint(self.theme.bg_raised, 0.45))
+                .into_any_element();
+        };
+        let line = &diff.lines[ix];
+        let (bg, bar) = match (line.kind, side) {
+            (LineKind::Removed, _) => (Some(self.del_bg), Some(self.theme.diff_del)),
+            (LineKind::Added, _) => (Some(self.add_bg), Some(self.theme.diff_add)),
+            (LineKind::Context, _) => (None, None),
+        };
+        let number = if side == Side::Old { line.old } else { line.new };
+        self.row(bg, bar)
+            .child(self.number(number))
+            .child(self.text_cell(self.text(ix, &line.text, state)))
+            .into_any_element()
+    }
+}
+
+/// A syntax style (or none) with a search-hit background.
+fn with_bg(base: Option<&HighlightStyle>, bg: Rgba) -> HighlightStyle {
+    let mut style = base.cloned().unwrap_or_default();
+    style.background_color = Some(bg.into());
+    style
+}
+
 /// `src/ui/view.rs` → (`src/ui/`, `view.rs`).
 fn split_path(path: &str) -> (&str, &str) {
     match path.rfind('/') {
@@ -559,7 +840,7 @@ fn tint(colour: Rgba, alpha: f32) -> Rgba {
 }
 
 /// Tabs as four spaces, so code lines up in the monospace column.
-fn expand_tabs(text: &str) -> String {
+pub(super) fn expand_tabs(text: &str) -> String {
     let text = if text.is_empty() { " " } else { text };
     text.replace('\t', "    ")
 }

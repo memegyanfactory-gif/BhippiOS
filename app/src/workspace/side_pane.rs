@@ -213,7 +213,7 @@ impl Workspace {
 
         let body = match tab {
             PaneTab::Session => self.render_session(theme, window, cx),
-            PaneTab::Diff => self.render_diff(theme, cx),
+            PaneTab::Diff => self.render_diff(theme, window, cx),
             PaneTab::Files => self.render_files(theme, window, cx),
             PaneTab::Terminal => self.render_terminal(theme),
             PaneTab::Browser => match &self.web {

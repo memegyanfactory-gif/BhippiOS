@@ -152,6 +152,11 @@ impl Shell {
             cx.stop_propagation();
             return;
         }
+        if key == "escape" && plain && self.workspace.read(cx).is_remove_worktree_open() {
+            self.workspace.update(cx, |w, cx| w.close_remove_worktree(cx));
+            cx.stop_propagation();
+            return;
+        }
         if key == "escape" && plain && self.workspace.read(cx).is_bypass_confirm_open() {
             self.workspace.update(cx, |w, cx| w.close_bypass_confirm(cx));
             cx.stop_propagation();

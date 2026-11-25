@@ -22,6 +22,8 @@ pub const TERMINAL_SHELL_KEY: &str = "terminal.shell";
 pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
 pub const TERMINAL_SCROLLBACK_KEY: &str = "terminal.scrollback";
 pub const BROWSER_HOMEPAGE_KEY: &str = "browser.homepage";
+pub const BROWSER_ALLOWED_SITES_KEY: &str = "browser.allowed_sites";
+pub const BROWSER_DOWNLOADS_DIR_KEY: &str = "browser.downloads_dir";
 pub const WORKTREES_ROOT_KEY: &str = "git.worktrees_root";
 pub const MCP_SERVERS_KEY: &str = "mcp.servers";
 
@@ -222,6 +224,26 @@ pub fn terminal_prefs(store: &SharedStore, installed: &[ShellSpec]) -> TerminalP
 /// The browser's homepage as typed (normalised by the browser), if any.
 pub fn homepage(store: &SharedStore) -> Option<String> {
     get(store, BROWSER_HOMEPAGE_KEY).filter(|h| !h.trim().is_empty())
+}
+
+/// Sites every agent may use without asking (Settings › Browser › Allowed sites).
+pub fn allowed_sites(store: &SharedStore) -> Vec<String> {
+    get(store, BROWSER_ALLOWED_SITES_KEY)
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_allowed_sites(store: &SharedStore, sites: &[String]) {
+    if let Ok(json) = serde_json::to_string(sites) {
+        let _ = set(store, BROWSER_ALLOWED_SITES_KEY, &json);
+    }
+}
+
+/// Where the browser saves downloads: the chosen folder, else the user's Downloads.
+pub fn downloads_dir(store: &SharedStore) -> PathBuf {
+    get(store, BROWSER_DOWNLOADS_DIR_KEY)
+        .filter(|p| !p.trim().is_empty())
+        .map_or_else(bhippi_browser::default_downloads_dir, PathBuf::from)
 }
 
 /// Where chat worktrees go: the saved folder, else `<data>/worktrees`.

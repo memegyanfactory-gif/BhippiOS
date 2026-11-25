@@ -6,6 +6,7 @@ pub mod agents;
 mod changes;
 mod diff_model;
 mod diff_pane;
+mod diff_search;
 mod file_tree;
 mod files;
 mod handoff;
@@ -14,6 +15,7 @@ mod session_pane;
 mod side_pane;
 mod sidebar;
 mod terminal_pane;
+mod worktree_ui;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -45,13 +47,28 @@ pub const MAX_PANES: usize = 4;
 /// Most core updates applied in one go before the UI gets a turn.
 const MAX_UPDATE_BATCH: usize = 1024;
 
-actions!(workspace, [ToggleOverview, ClosePane, FocusNextPane]);
+actions!(
+    workspace,
+    [
+        ToggleOverview,
+        ClosePane,
+        FocusNextPane,
+        FindInDiff,
+        CloseDiffSearch,
+        DiffSearchNext,
+        DiffSearchPrev
+    ]
+);
 
 pub fn init(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-o", ToggleOverview, Some("Workspace")),
         KeyBinding::new("ctrl-w", ClosePane, Some("Workspace")),
         KeyBinding::new("ctrl-tab", FocusNextPane, Some("Workspace")),
+        KeyBinding::new("ctrl-f", FindInDiff, Some("DiffPane")),
+        KeyBinding::new("escape", CloseDiffSearch, Some("DiffPane")),
+        KeyBinding::new("f3", DiffSearchNext, Some("DiffPane")),
+        KeyBinding::new("shift-f3", DiffSearchPrev, Some("DiffPane")),
     ]);
 }
 
@@ -192,6 +209,8 @@ pub struct Workspace {
     session_closed: HashSet<session_pane::Section>,
     /// The Diff pane's scroll position, so its file list can jump to a file.
     diff_scroll: gpui::ScrollHandle,
+    /// Keyboard focus inside the Diff pane (Ctrl+F searches it).
+    diff_focus: gpui::FocusHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
     /// The built-in browser, shared with the dock's browser window.
@@ -224,6 +243,12 @@ pub struct Workspace {
     confirm_bypass: Option<String>,
     /// Sidebar rows' hover backgrounds, fading in and out.
     hover_fx: bhippi_ui::hover::HoverFade,
+    /// The "Remove worktree?" question, while open.
+    remove_worktree: Option<worktree_ui::RemoveWorktree>,
+    /// Archived chats that still own a worktree.
+    archived_worktrees: Vec<Chat>,
+    /// Projects whose "Archived with worktrees" list is open.
+    archived_open: HashSet<String>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -303,6 +328,7 @@ impl Workspace {
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
             diff_scroll: gpui::ScrollHandle::new(),
+            diff_focus: cx.focus_handle(),
             terminals: None,
             web: None,
             confirm_remove: None,
@@ -319,6 +345,9 @@ impl Workspace {
             terminal_prefs: bhippi_terminal::TerminalPrefs::default(),
             confirm_bypass: None,
             hover_fx: bhippi_ui::hover::HoverFade::default(),
+            remove_worktree: None,
+            archived_worktrees: Vec::new(),
+            archived_open: HashSet::new(),
         };
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
@@ -456,9 +485,33 @@ impl Workspace {
         !self.side.is_empty() && self.panes.len() <= 1 && !self.overview
     }
 
-    /// Gives the Browser pane the browser view.
-    pub fn set_web(&mut self, web: Entity<crate::browser::BrowserView>) {
+    /// Gives the Browser pane the browser view. An agent's site prompt or a
+    /// download question brings the pane up so the user sees it.
+    pub fn set_web(
+        &mut self,
+        web: Entity<crate::browser::BrowserView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.subscribe_in(&web, window, |this, _, event, window, cx| match event {
+            crate::browser::BrowserViewEvent::NeedsAttention => {
+                if !this.is_side_shown(PaneTab::Browser) && this.panes.len() <= 1 {
+                    this.show_side_tab(PaneTab::Browser, window, cx);
+                }
+            }
+        })
+        .detach();
         self.web = Some(web);
+    }
+
+    /// The radius of the window corner the Browser pane's page touches: the
+    /// frame's when the pane is the bottom one of the side column, else 0.
+    pub fn browser_corner_radius(&self) -> f32 {
+        if self.is_side_shown(PaneTab::Browser) && self.side.last() == Some(&PaneTab::Browser) {
+            self.frame_radius
+        } else {
+            0.
+        }
     }
 
     pub fn web(&self) -> Option<&Entity<crate::browser::BrowserView>> {
@@ -617,6 +670,7 @@ impl Workspace {
         if let Some(chats) = self.with_store(|store| store.list_chats()) {
             self.chats = chats;
         }
+        self.load_archived_worktrees();
         let chats = &self.chats;
         self.panes.retain(|pane| chats.iter().any(|c| c.id == pane.chat_id));
         self.focused = self.focused.min(self.panes.len().saturating_sub(1));
@@ -1477,6 +1531,7 @@ impl Render for Workspace {
             .children(self.render_error(&theme, cx))
             .children(self.render_handoff(&theme, cx))
             .children(self.render_bypass_confirm(&theme, cx))
+            .children(self.render_remove_worktree(&theme, cx))
     }
 }
 

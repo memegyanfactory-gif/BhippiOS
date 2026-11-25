@@ -5,11 +5,13 @@
 //! - [`keys`]: key presses to terminal bytes (pure).
 //! - [`frame`]: the visible grid to paint instructions (pure).
 
+pub mod dev_url;
 pub mod frame;
 pub mod keys;
 pub mod shells;
 pub mod terminal;
 
+pub use dev_url::{DevUrlScanner, local_urls, short_url};
 pub use frame::Palette;
 pub use terminal::{ExitStatus, Terminal, TerminalOptions, TerminalSize};
 pub mod tabs;

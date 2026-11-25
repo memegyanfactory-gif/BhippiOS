@@ -33,6 +33,12 @@ pub struct ChangesState {
     /// The Diff pane lists the files above (or beside) the diffs.
     pub hide_list: bool,
     pub loading: bool,
+    /// Side by side instead of unified.
+    pub split: bool,
+    /// The Diff pane's search, while open.
+    pub search: Option<super::diff_search::DiffSearch>,
+    /// Each file's sideways scroll: unified (or the left half), right half.
+    hscroll: std::cell::RefCell<HashMap<String, (gpui::ScrollHandle, gpui::ScrollHandle)>>,
     /// Bumped per refresh, so a slow, older answer is ignored.
     generation: u64,
 }
@@ -44,6 +50,15 @@ impl ChangesState {
             .values()
             .filter_map(|d| d.as_ref().ok())
             .fold((0, 0), |(a, r), d| (a + d.added, r + d.removed))
+    }
+
+    /// The sideways scroll handles of a file's lines.
+    pub fn hscroll_for(&self, path: &str) -> (gpui::ScrollHandle, gpui::ScrollHandle) {
+        self.hscroll
+            .borrow_mut()
+            .entry(path.to_string())
+            .or_insert_with(|| (gpui::ScrollHandle::new(), gpui::ScrollHandle::new()))
+            .clone()
     }
 
     pub fn files(&self) -> &[FileChange] {
@@ -83,7 +98,15 @@ impl Workspace {
         };
         if self.changes.dir.as_ref() != Some(&dir) {
             let hide_list = self.changes.hide_list;
-            self.changes = ChangesState { dir: Some(dir.clone()), hide_list, ..Default::default() };
+            let split = self.changes.split;
+            let search = self.changes.search.take();
+            self.changes = ChangesState {
+                dir: Some(dir.clone()),
+                hide_list,
+                split,
+                search,
+                ..Default::default()
+            };
         }
         if !bhippi_git::is_repo(&dir) {
             self.changes.list = Some(Err(
@@ -128,6 +151,7 @@ impl Workspace {
                     changes.unfolded.retain(|(p, _)| files.iter().any(|f| &f.path == p));
                 }
                 changes.list = Some(loaded.list);
+                this.recompute_diff_hits();
                 cx.notify();
             })
             .ok();

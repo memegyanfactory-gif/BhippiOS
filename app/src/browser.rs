@@ -9,7 +9,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
-use bhippi_browser::{BrowserHost, PhysRect, TabId, TabInfo, TabOwner};
+use bhippi_browser::{
+    BrowserHost, DownloadInfo, DownloadState, PhysRect, SiteDecision, SitePrompt, TabId, TabInfo,
+    TabOwner,
+};
 use bhippi_core::{Core, SharedStore};
 use bhippi_mcp::{
     AllTools, BrowserTools, ChatOps, ChatTools, ComputerTools, CoreChatOps, McpServer,
@@ -18,8 +21,8 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{Theme, active_theme};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, SharedString, Window,
-    canvas, div, prelude::*, px,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    SharedString, Window, canvas, div, prelude::*, px, relative,
 };
 
 /// Setting that turns the agents' browser tools off ("off"); on by default.
@@ -64,7 +67,16 @@ pub fn start(
     computer: Option<bhippi_computer::Controller>,
 ) -> (Option<WebServices>, Option<Arc<McpServer>>) {
     let host = match BrowserHost::start(data_dir.join("browser-profile"), hwnd) {
-        Ok(host) => Some(host),
+        Ok(host) => {
+            // Sites agents may always use, saved whenever "Always allow" adds one.
+            host.sites().set_always(crate::prefs::allowed_sites(&store));
+            let sites_store = store.clone();
+            host.sites().set_persist(move |sites| {
+                crate::prefs::save_allowed_sites(&sites_store, &sites);
+            });
+            host.set_downloads_dir(crate::prefs::downloads_dir(&store));
+            Some(host)
+        }
         Err(err) => {
             eprintln!("the built-in browser is unavailable: {err}");
             None
@@ -133,8 +145,22 @@ fn start_mcp(
     Some(server)
 }
 
+/// What the browser view asks of the window around it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BrowserViewEvent {
+    /// An agent's site prompt or a download is waiting: show the browser.
+    NeedsAttention,
+}
+
 pub struct BrowserView {
     host: BrowserHost,
+    /// Agents' questions about sites, oldest first.
+    prompts: Vec<SitePrompt>,
+    /// Downloads asking, saving or just finished.
+    downloads: Vec<DownloadInfo>,
+    /// Radii of the window corners the page's bottom-left and bottom-right
+    /// corners sit on (logical px).
+    corner_radius: (f32, f32),
     url_input: Entity<TextInput>,
     tabs: Vec<TabInfo>,
     active: Option<TabId>,
@@ -172,6 +198,9 @@ impl BrowserView {
         .detach();
         let mut this = Self {
             host,
+            prompts: Vec::new(),
+            downloads: Vec::new(),
+            corner_radius: (0., 0.),
             url_input,
             tabs: Vec::new(),
             active: None,
@@ -186,6 +215,15 @@ impl BrowserView {
 
     pub fn host(&self) -> &BrowserHost {
         &self.host
+    }
+
+    /// Rounds the page's bottom-left and bottom-right corners (logical px;
+    /// 0 for square) where they touch the window's rounded corners.
+    pub fn set_corner_radius(&mut self, radius: (f32, f32), cx: &mut Context<Self>) {
+        if self.corner_radius != radius {
+            self.corner_radius = radius;
+            cx.notify();
+        }
     }
 
     /// Set by the shell each frame: whether the page may be on screen.
@@ -208,6 +246,12 @@ impl BrowserView {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.tabs = self.host.tabs();
         self.active = self.host.active();
+        let asked_before = self.attention_ids();
+        self.prompts = self.host.sites().prompts();
+        self.downloads = self.host.downloads();
+        if self.attention_ids().iter().any(|id| !asked_before.contains(id)) {
+            cx.emit(BrowserViewEvent::NeedsAttention);
+        }
         // The address field follows the page, except while the user is typing in it.
         let current = self.active_tab().map(|t| (t.id, t.url.clone()));
         if current != self.shown_url {
@@ -259,6 +303,26 @@ impl BrowserView {
     }
 }
 
+impl EventEmitter<BrowserViewEvent> for BrowserView {}
+
+impl BrowserView {
+    /// Ids of what currently waits on the user, to notice new questions.
+    fn attention_ids(&self) -> Vec<String> {
+        let prompts = self.prompts.iter().map(|p| format!("site-{}", p.id));
+        let downloads = self
+            .downloads
+            .iter()
+            .filter(|d| d.state == DownloadState::Asking)
+            .map(|d| format!("download-{}", d.id));
+        prompts.chain(downloads).collect()
+    }
+
+    fn answer_site(&mut self, id: u64, decision: SiteDecision, cx: &mut Context<Self>) {
+        self.host.sites().answer(id, decision);
+        self.refresh(cx);
+    }
+}
+
 impl Focusable for BrowserView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -285,6 +349,7 @@ impl Render for BrowserView {
             }
             Some(tab) => {
                 let (host, id, allowed) = (self.host.clone(), tab.id, self.allowed);
+                let corner = self.corner_radius;
                 // The page is a native window: place it over this area once laid out.
                 canvas(
                     move |bounds, window, _| {
@@ -298,6 +363,8 @@ impl Render for BrowserView {
                             y: (f32::from(bounds.origin.y) * scale).round() as i32,
                             width: (f32::from(bounds.size.width) * scale).round() as i32,
                             height: (f32::from(bounds.size.height) * scale).round() as i32,
+                            radius_bottom_left: (corner.0 * scale).round() as i32,
+                            radius_bottom_right: (corner.1 * scale).round() as i32,
                         };
                         if rect.width > 0 && rect.height > 0 {
                             host.show(id, rect);
@@ -321,6 +388,8 @@ impl Render for BrowserView {
             .bg(theme.panel)
             .child(self.render_tab_strip(&theme, cx))
             .child(self.render_nav_row(active.as_ref(), &theme, window, cx))
+            .children(self.render_site_prompts(&theme, cx))
+            .children(self.render_downloads(&theme))
             .children(active.as_ref().and_then(|tab| self.render_banner(tab, &theme, cx)))
             .child(
                 div().relative().flex().flex_col().flex_1().min_h_0().bg(theme.bg).child(content),
@@ -521,6 +590,222 @@ impl BrowserView {
                 .into_any_element(),
         )
     }
+}
+
+impl BrowserView {
+    /// "Mercury wants to use example.com" with Allow once / Always allow / Deny.
+    fn render_site_prompts(&self, theme: &Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        self.prompts
+            .iter()
+            .map(|prompt| {
+                let id = prompt.id;
+                let answer = |label: &'static str, decision: SiteDecision, primary: bool| {
+                    bar_button(
+                        SharedString::from(format!("site-{id}-{label}")),
+                        label,
+                        primary,
+                        theme,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.answer_site(id, decision, cx);
+                    }))
+                };
+                bar_row(theme)
+                    .bg(theme.bg_raised)
+                    .child(icon(Icon::Globe).size(px(14.)).text_color(theme.accent))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_x_1()
+                            .child(
+                                div().font_weight(FontWeight::SEMIBOLD).child(prompt.agent.clone()),
+                            )
+                            .child(div().text_color(theme.text_muted).child("wants to use"))
+                            .child(
+                                div().font_weight(FontWeight::SEMIBOLD).child(prompt.site.clone()),
+                            ),
+                    )
+                    .child(answer("Allow once", SiteDecision::AllowOnce, false))
+                    .child(answer("Always allow", SiteDecision::AlwaysAllow, true))
+                    .child(answer("Deny", SiteDecision::Deny, false))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// "Save file.zip (12 MB) from host?" Save / Cancel, then progress and
+    /// "Show in folder".
+    fn render_downloads(&self, theme: &Theme) -> Vec<AnyElement> {
+        self.downloads
+            .iter()
+            .map(|download| {
+                let id = download.id;
+                let host = self.host.clone();
+                let row = bar_row(theme).bg(theme.bg_raised).child(
+                    icon(if download.is_finished() { Icon::CircleCheck } else { Icon::File })
+                        .size(px(14.))
+                        .text_color(match &download.state {
+                            DownloadState::Done(_) => theme.success,
+                            DownloadState::Failed(_) => theme.danger,
+                            _ => theme.text_muted,
+                        }),
+                );
+                let text = |t: String| div().flex_1().min_w_0().truncate().child(t);
+                let close = || {
+                    let host = host.clone();
+                    icon_button(
+                        SharedString::from(format!("download-close-{id}")),
+                        Icon::Close,
+                        theme,
+                    )
+                    .on_click(move |_, _, _| host.dismiss_download(id))
+                };
+                match &download.state {
+                    DownloadState::Asking => row
+                        .child(text(download.question()))
+                        .child({
+                            let host = host.clone();
+                            bar_button(
+                                SharedString::from(format!("download-save-{id}")),
+                                "Save",
+                                true,
+                                theme,
+                            )
+                            .on_click(move |_, _, _| host.save_download(id))
+                        })
+                        .child({
+                            let host = host.clone();
+                            bar_button(
+                                SharedString::from(format!("download-cancel-{id}")),
+                                "Cancel",
+                                false,
+                                theme,
+                            )
+                            .on_click(move |_, _, _| host.cancel_download(id))
+                        }),
+                    DownloadState::Saving { received } => {
+                        let progress = download.progress();
+                        let label = match (progress, download.total) {
+                            (Some(p), _) => {
+                                format!("Saving {}… {}%", download.file_name, (p * 100.).round())
+                            }
+                            (None, _) => format!(
+                                "Saving {}… {}",
+                                download.file_name,
+                                bhippi_browser::human_size(*received)
+                            ),
+                        };
+                        row.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_1()
+                                .child(div().truncate().child(label))
+                                .child(
+                                    div()
+                                        .h(px(3.))
+                                        .w_full()
+                                        .rounded_full()
+                                        .bg(theme.bg_active)
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .rounded_full()
+                                                .bg(theme.accent)
+                                                .w(relative(progress.unwrap_or(0.05))),
+                                        ),
+                                ),
+                        )
+                        .child({
+                            let host = host.clone();
+                            bar_button(
+                                SharedString::from(format!("download-stop-{id}")),
+                                "Cancel",
+                                false,
+                                theme,
+                            )
+                            .on_click(move |_, _, _| host.cancel_download(id))
+                        })
+                    }
+                    DownloadState::Done(path) => {
+                        let path = path.clone();
+                        row.child(text(format!("Saved {}", download.file_name)))
+                            .child(
+                                bar_button(
+                                    SharedString::from(format!("download-show-{id}")),
+                                    "Show in folder",
+                                    false,
+                                    theme,
+                                )
+                                .on_click(move |_, _, _| show_in_folder(&path)),
+                            )
+                            .child(close())
+                    }
+                    DownloadState::Cancelled => {
+                        row.child(text(format!("Cancelled {}", download.file_name))).child(close())
+                    }
+                    DownloadState::Failed(why) => row
+                        .child(text(format!("{} was not saved. {why}", download.file_name)))
+                        .child(close()),
+                }
+                .into_any_element()
+            })
+            .collect()
+    }
+}
+
+/// Opens Explorer with the file selected.
+fn show_in_folder(path: &Path) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+}
+
+/// A strip across the browser pane for prompts and downloads.
+fn bar_row(theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_2()
+        .min_h(px(38.))
+        .px_3()
+        .py_1p5()
+        .border_b_1()
+        .border_color(theme.border)
+        .text_size(px(12.5))
+}
+
+fn bar_button(
+    id: SharedString,
+    label: &'static str,
+    primary: bool,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover = if primary { theme.accent } else { theme.bg_hover };
+    div()
+        .id(id)
+        .flex_none()
+        .px_2p5()
+        .py_1()
+        .rounded(px(6.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(primary, |b| b.bg(theme.accent).text_color(gpui::rgba(0xffffffff)))
+        .when(!primary, |b| b.border_1().border_color(theme.border).bg(theme.bg))
+        .hover(move |s| s.bg(hover).opacity(0.92))
+        .child(label)
 }
 
 fn tab_chip(

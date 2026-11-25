@@ -11,9 +11,14 @@
 //! Pages get no bridge into the app: no IPC handler, no custom protocols,
 //! no host objects. `file://`, the browser's internal pages and the app's
 //! own MCP server are blocked ([`url_rules::check_url`]), new windows open
-//! as tabs, and downloads are refused (the tab shows a notice instead).
+//! as tabs, downloads wait for the user's Save or Cancel ([`downloads`]),
+//! and agents ask before using a new site ([`site`]).
 
+pub mod downloads;
 pub mod error_page;
+pub mod network;
+pub mod region;
+pub mod site;
 pub mod url_rules;
 
 #[cfg(windows)]
@@ -25,7 +30,10 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+pub use downloads::{DownloadId, DownloadInfo, DownloadState};
 pub use error_page::{LoadFailure, error_page};
+pub use network::{NetRequest, NetworkLog, human_size};
+pub use site::{SiteDecision, SiteGate, SitePrompt, SiteRefused, site_of};
 pub use url_rules::{BLANK, Blocked, check_url, data_url, normalize_input, short_label};
 
 /// How many console messages each tab keeps.
@@ -93,6 +101,10 @@ pub struct PhysRect {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+    /// Radii of the window corners the page's bottom-left and bottom-right
+    /// corners sit on (0: square). The page's native window is clipped to them.
+    pub radius_bottom_left: i32,
+    pub radius_bottom_right: i32,
 }
 
 pub(crate) enum Command {
@@ -129,6 +141,11 @@ pub(crate) enum Command {
     },
     /// Something a web view reported, handled on the browser thread.
     Event(TabId, TabEvent),
+    /// The user's answer to a download: save to this path, or cancel.
+    DownloadAnswer {
+        id: DownloadId,
+        save_to: Option<PathBuf>,
+    },
     Shutdown,
 }
 
@@ -137,13 +154,14 @@ pub(crate) enum TabEvent {
     LoadStarted(String),
     LoadFinished(String),
     NewWindow(String),
-    Download(String),
     Blocked(String, Blocked),
     Console(ConsoleEntry),
     /// A screenshot of a hidden tab finished; hide it again.
     Captured,
     /// A navigation failed with this WebView2 web error status.
     Failed(i32),
+    /// A DevTools `Network.*` event: its name and JSON parameters.
+    Network(&'static str, String),
 }
 
 #[derive(Default)]
@@ -151,6 +169,9 @@ pub(crate) struct Table {
     pub tabs: Vec<TabInfo>,
     pub active: Option<TabId>,
     pub console: HashMap<TabId, VecDeque<ConsoleEntry>>,
+    pub network: HashMap<TabId, NetworkLog>,
+    /// Downloads asked about or saved this run, oldest first.
+    pub downloads: Vec<DownloadInfo>,
 }
 
 pub(crate) struct Shared {
@@ -165,6 +186,11 @@ pub(crate) struct Shared {
     placement: Mutex<Option<Option<(TabId, PhysRect)>>>,
     /// What a new tab the user opens shows (`None`: a blank page).
     homepage: Mutex<Option<String>>,
+    /// Which sites agents may use, and the questions waiting for the user.
+    pub sites: Arc<SiteGate>,
+    /// Where saved downloads go.
+    pub downloads_dir: Mutex<PathBuf>,
+    pub next_download: AtomicU64,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -180,6 +206,15 @@ impl Shared {
         let mut table = lock(&self.table);
         if let Some(tab) = table.tabs.iter_mut().find(|t| t.id == id) {
             f(tab);
+        }
+        drop(table);
+        self.notify();
+    }
+
+    pub fn update_download(&self, id: DownloadId, f: impl FnOnce(&mut DownloadInfo)) {
+        let mut table = lock(&self.table);
+        if let Some(download) = table.downloads.iter_mut().find(|d| d.id == id) {
+            f(download);
         }
         drop(table);
         self.notify();
@@ -213,6 +248,10 @@ impl BrowserHost {
     pub fn start(profile_dir: PathBuf, parent: isize) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         let (changed, changes) = async_channel::bounded(1);
+        let ping = changed.clone();
+        let sites = Arc::new(SiteGate::new(move || {
+            let _ = ping.try_send(());
+        }));
         let shared = Arc::new(Shared {
             table: Mutex::new(Table::default()),
             changed,
@@ -223,6 +262,9 @@ impl BrowserHost {
             internal: Mutex::new(Vec::new()),
             placement: Mutex::new(None),
             homepage: Mutex::new(None),
+            sites,
+            downloads_dir: Mutex::new(default_downloads_dir()),
+            next_download: AtomicU64::new(1),
         });
         #[cfg(windows)]
         {
@@ -333,6 +375,7 @@ impl BrowserHost {
             let Some(ix) = table.tabs.iter().position(|t| t.id == id) else { return };
             table.tabs.remove(ix);
             table.console.remove(&id);
+            table.network.remove(&id);
             if table.active == Some(id) {
                 table.active =
                     table.tabs.get(ix.min(table.tabs.len().saturating_sub(1))).map(|t| t.id);
@@ -452,6 +495,77 @@ impl BrowserHost {
             .unwrap_or_default()
     }
 
+    /// The tab's recent network requests, oldest first.
+    pub fn network(&self, id: TabId) -> Vec<NetRequest> {
+        lock(&self.shared.table).network.get(&id).map(NetworkLog::entries).unwrap_or_default()
+    }
+
+    /// The agents' site rules and open prompts.
+    pub fn sites(&self) -> &Arc<SiteGate> {
+        &self.shared.sites
+    }
+
+    /// Downloads asked about or saved this run, oldest first.
+    pub fn downloads(&self) -> Vec<DownloadInfo> {
+        lock(&self.shared.table).downloads.clone()
+    }
+
+    pub fn set_downloads_dir(&self, dir: PathBuf) {
+        *lock(&self.shared.downloads_dir) = dir;
+    }
+
+    pub fn downloads_dir(&self) -> PathBuf {
+        lock(&self.shared.downloads_dir).clone()
+    }
+
+    /// Saves a download the page asked for into the downloads folder (under
+    /// a free name). Only the user's click calls this; agents cannot.
+    pub fn save_download(&self, id: DownloadId) {
+        let Some(info) = self.downloads().into_iter().find(|d| d.id == id) else { return };
+        if info.state != DownloadState::Asking {
+            return;
+        }
+        let dir = self.downloads_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = downloads::unique_path(&dir, &info.file_name, |p| p.exists());
+        self.shared.update_download(id, |d| d.state = DownloadState::Saving { received: 0 });
+        self.shared.send(Command::DownloadAnswer { id, save_to: Some(path) });
+    }
+
+    /// Cancels a download that is asking or saving.
+    pub fn cancel_download(&self, id: DownloadId) {
+        self.shared.send(Command::DownloadAnswer { id, save_to: None });
+    }
+
+    /// Hides a finished download's bar.
+    pub fn dismiss_download(&self, id: DownloadId) {
+        let mut table = lock(&self.shared.table);
+        table.downloads.retain(|d| d.id != id || !d.is_finished());
+        drop(table);
+        self.shared.notify();
+    }
+
+    /// Shows a download bar with no file behind it (the smoke run's screenshot).
+    pub fn demo_download(
+        &self,
+        file_name: &str,
+        host: &str,
+        total: Option<u64>,
+        state: DownloadState,
+    ) {
+        let id = self.shared.next_download.fetch_add(1, Ordering::SeqCst);
+        let tab = self.active().unwrap_or(0);
+        lock(&self.shared.table).downloads.push(DownloadInfo {
+            id,
+            tab,
+            file_name: file_name.into(),
+            host: host.into(),
+            total,
+            state,
+        });
+        self.shared.notify();
+    }
+
     /// Waits until the tab has finished more than `after` page loads and is
     /// not loading. False on timeout or when the tab is gone.
     pub fn wait_loaded(&self, id: TabId, after: u64, timeout: Duration) -> bool {
@@ -474,6 +588,13 @@ impl BrowserHost {
     pub fn shutdown(&self) {
         self.shared.send(Command::Shutdown);
     }
+}
+
+/// The user's Downloads folder (`%USERPROFILE%\Downloads`), else the temp folder.
+pub fn default_downloads_dir() -> PathBuf {
+    std::env::var_os("USERPROFILE")
+        .map(|home| PathBuf::from(home).join("Downloads"))
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// Gives keyboard focus back to the app's window if a web page holds it, so

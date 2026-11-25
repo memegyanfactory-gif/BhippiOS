@@ -26,6 +26,8 @@ pub enum TerminalTabsEvent {
     Activated(TabId),
     /// Starting a program failed (the message is ready to show).
     SpawnFailed(String),
+    /// A tab printed a local URL ("http://localhost:5173/").
+    DevServer { tab: TabId, url: String },
 }
 
 /// Settings › Terminal.
@@ -58,6 +60,8 @@ struct Tab {
     fallback_title: SharedString,
     title: SharedString,
     exit: Option<ExitStatus>,
+    /// The newest local URL the tab printed.
+    dev_url: Option<String>,
     _subscription: Subscription,
 }
 
@@ -204,6 +208,7 @@ impl TerminalTabs {
             fixed_title,
             fallback_title,
             exit: None,
+            dev_url: None,
             _subscription: subscription,
         });
         self.activate(id, window, cx);
@@ -227,6 +232,10 @@ impl TerminalTabs {
                 cx.emit(TerminalTabsEvent::Exited { tab: id, status: *status });
             }
             TerminalViewEvent::Bell => {}
+            TerminalViewEvent::DevServer(url) => {
+                tab.dev_url = Some(url.clone());
+                cx.emit(TerminalTabsEvent::DevServer { tab: id, url: url.clone() });
+            }
         }
         cx.notify();
     }
@@ -291,6 +300,15 @@ impl TerminalTabs {
 
     pub fn title(&self, id: TabId) -> Option<SharedString> {
         self.tabs.iter().find(|tab| tab.id == id).map(|tab| tab.title.clone())
+    }
+
+    /// The newest local URL the active tab printed, if it still runs.
+    pub fn active_dev_url(&self) -> Option<&str> {
+        let tab = self.tabs.iter().find(|tab| Some(tab.id) == self.active)?;
+        if tab.exit.is_some() {
+            return None;
+        }
+        tab.dev_url.as_deref()
     }
 
     /// `None` while running, else how it ended.

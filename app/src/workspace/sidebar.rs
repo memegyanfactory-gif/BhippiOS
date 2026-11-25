@@ -434,6 +434,7 @@ impl Workspace {
         for chat in chats {
             section = section.child(self.render_chat_row(chat, theme, cx));
         }
+        section = section.children(self.render_archived_worktrees(&project.id, theme, cx));
         Some(section)
     }
 
@@ -587,7 +588,7 @@ impl Workspace {
     }
 
     /// The "⋯" menu of a chat row.
-    fn render_chat_menu(
+    pub(super) fn render_chat_menu(
         &self,
         chat: &Chat,
         theme: &Theme,
@@ -608,8 +609,17 @@ impl Workspace {
                 .child(icon(glyph).text_color(theme.text_muted))
                 .child(label)
         };
-        let (split_id, archive_id, handoff_id) =
-            (chat.id.clone(), chat.id.clone(), chat.id.clone());
+        let (split_id, archive_id, handoff_id, worktree_id) =
+            (chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone());
+        let archived = chat.archived;
+        let remove_worktree = super::worktree_ui::can_remove_worktree(chat).then(|| {
+            item(format!("remove-worktree-{}", chat.id), Icon::Trash, "Remove worktree…").on_click(
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.open_remove_worktree(&worktree_id, cx);
+                }),
+            )
+        });
         deferred(
             anchored().anchor(Corner::TopRight).offset(point(px(24.), px(26.))).child(
                 div()
@@ -628,35 +638,37 @@ impl Workspace {
                         this.chat_menu = None;
                         cx.notify();
                     }))
-                    .child(
-                        item(format!("split-{}", chat.id), Icon::Columns, "Open beside").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.chat_menu = None;
-                                this.open_chat(&split_id, OpenMode::Split, window, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .child(
-                        item(format!("handoff-{}", chat.id), Icon::Switch, "Hand off…").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.open_handoff(&handoff_id, window, cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        item(format!("archive-{}", chat.id), Icon::Archive, "Archive").on_click(
-                            cx.listener(move |this, _, window, cx| {
-                                // The row's own click handler must not also open the chat being archived.
-                                cx.stop_propagation();
-                                this.chat_menu = None;
-                                this.archive_chat(&archive_id, window, cx);
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                    // An archived chat (listed under "Archived with worktrees") only
+                    // offers removing its worktree.
+                    .when(!archived, |menu| {
+                        menu.child(
+                            item(format!("split-{}", chat.id), Icon::Columns, "Open beside")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.chat_menu = None;
+                                    this.open_chat(&split_id, OpenMode::Split, window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            item(format!("handoff-{}", chat.id), Icon::Switch, "Hand off…")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_handoff(&handoff_id, window, cx);
+                                })),
+                        )
+                        .child(
+                            item(format!("archive-{}", chat.id), Icon::Archive, "Archive")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    // The row's own click handler must not also open the chat being archived.
+                                    cx.stop_propagation();
+                                    this.chat_menu = None;
+                                    this.archive_chat(&archive_id, window, cx);
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .children(remove_worktree),
             ),
         )
         .with_priority(2)

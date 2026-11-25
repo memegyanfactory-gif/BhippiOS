@@ -59,7 +59,7 @@ use scheduler::{Request, Scheduler};
 pub use worktree::{
     BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, WorktreeError, branch_prefix, chat_cwd,
     normalize_branch_prefix, pick_name, prepare_worktree, project_worktrees_dir,
-    remove_chat_worktree, slug,
+    remove_chat_worktree, remove_chat_worktree_and_branch, slug,
 };
 
 /// The store is shared with the UI thread, which reads lists and history from it.

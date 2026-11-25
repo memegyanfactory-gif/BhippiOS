@@ -261,9 +261,12 @@ impl Workspace {
             Some(Ok(lines)) => {
                 let digits = lines.len().max(1).to_string().len();
                 let number_w = 14. + 7.5 * digits as f32;
+                // As wide as the longest line: long lines scroll sideways (Shift+wheel).
                 let mut column = div()
                     .flex()
                     .flex_col()
+                    .flex_none()
+                    .min_w_full()
                     .py_1()
                     .font_family(mono_family(cx))
                     .text_size(px(12.))
@@ -278,7 +281,6 @@ impl Workspace {
                     column = column.child(
                         div()
                             .flex()
-                            .w_full()
                             .child(
                                 div()
                                     .flex_none()
@@ -290,9 +292,9 @@ impl Workspace {
                             )
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .pr_3()
+                                    .flex_none()
+                                    .pr_4()
+                                    .whitespace_nowrap()
                                     .text_color(theme.text)
                                     .child(gpui::StyledText::new(text).with_highlights(marks)),
                             ),
@@ -306,9 +308,10 @@ impl Workspace {
                 }
                 div()
                     .id(gpui::SharedString::from(format!("file-view-{}", open.path)))
+                    .flex()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_scroll()
                     .child(column)
                     .into_any_element()
             }

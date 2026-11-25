@@ -206,6 +206,15 @@ pub fn remove_worktree(repo: &Path, worktree_path: &Path, force: bool) -> Result
     git(repo, args).map(drop)
 }
 
+/// Deletes a local branch, even when it holds commits no other branch has
+/// (`git branch -D`). Refuses names that look like options.
+pub fn delete_branch(repo: &Path, branch: &str) -> Result<()> {
+    if branch.is_empty() || branch.starts_with('-') {
+        return Err(GitError::InvalidBranch(branch.to_string()));
+    }
+    git(repo, ["branch", "-D", branch]).map(drop)
+}
+
 /// Forgets worktrees whose folders were deleted outside git.
 pub fn prune_worktrees(repo: &Path) -> Result<()> {
     git(repo, ["worktree", "prune"]).map(drop)

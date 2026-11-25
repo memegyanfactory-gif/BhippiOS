@@ -223,6 +223,8 @@ struct Shared {
     size: Mutex<TerminalSize>,
     /// Woken (at most one pending message) when output or state changes.
     wake: async_channel::Sender<()>,
+    /// Local dev-server URLs printed by the program.
+    dev_urls: Mutex<crate::dev_url::DevUrlScanner>,
 }
 
 impl Shared {
@@ -296,6 +298,7 @@ impl Terminal {
             exit: Mutex::new(None),
             size: Mutex::new(size),
             wake,
+            dev_urls: Mutex::new(crate::dev_url::DevUrlScanner::default()),
         });
 
         let reader_shared = shared.clone();
@@ -382,6 +385,16 @@ impl Terminal {
         self.shared.events.bell.swap(false, Ordering::AcqRel)
     }
 
+    /// The newest local URL ("http://localhost:5173/") the program printed.
+    pub fn dev_url(&self) -> Option<String> {
+        lock(&self.shared.dev_urls).latest().map(str::to_string)
+    }
+
+    /// True once after the program printed a new local URL.
+    pub fn take_dev_url_changed(&self) -> bool {
+        lock(&self.shared.dev_urls).take_changed()
+    }
+
     /// `Some` once the program has exited.
     pub fn exit_status(&self) -> Option<ExitStatus> {
         *lock(&self.shared.exit)
@@ -466,6 +479,7 @@ fn read_output(mut reader: Box<dyn Read + Send>, shared: &Shared) {
                     let mut term = lock(&shared.term);
                     parser.advance(&mut *term, &buf[..n]);
                 }
+                lock(&shared.dev_urls).feed(&buf[..n]);
                 shared.flush_replies();
                 shared.wake();
             }

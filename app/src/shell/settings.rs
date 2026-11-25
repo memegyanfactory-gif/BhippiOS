@@ -90,7 +90,7 @@ impl Section {
             Self::Permissions => "default mode auto manual accept edits plan bypass full-auto",
             Self::Terminal => "shell pwsh powershell cmd git bash font text size scrollback",
             Self::Browser => {
-                "homepage clear browsing data cookies cache browser tools agents downloads"
+                "homepage clear browsing data cookies cache browser tools agents downloads folder allowed sites permission"
             }
             Self::Git => "worktree location folder branch prefix github",
             Self::McpServers => "mcp servers add remove command url tools",

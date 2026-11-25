@@ -97,10 +97,45 @@ impl Workspace {
             .and_then(|id| self.chat_and_project(&id).map(|(c, _)| c.agent_id.clone()))
             .filter(|id| agent_command(id).is_some());
         let hover = theme.bg_active;
+        // A dev server the active tab started: offer it in the browser.
+        let dev_url = self
+            .terminals
+            .as_ref()
+            .and_then(|tabs| tabs.read(cx).active_dev_url().map(str::to_string))
+            .filter(|_| self.web.is_some());
         div()
             .flex()
             .items_center()
             .gap(px(2.))
+            .children(dev_url.map(|url| {
+                let label = format!("Open {} in browser", bhippi_terminal::short_url(&url));
+                div()
+                    .id("term-dev-server")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(24.))
+                    .max_w(px(260.))
+                    .px_2()
+                    .mr_1()
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.bg_raised)
+                    .text_size(px(12.))
+                    .text_color(theme.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        bhippi_ui::icons::icon(bhippi_ui::icons::Icon::Globe)
+                            .size(px(12.))
+                            .text_color(theme.accent),
+                    )
+                    .child(div().min_w_0().truncate().child(label))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_in_browser(&url, window, cx);
+                    }))
+            }))
             .children(agent.map(|agent| {
                 div()
                     .id("term-agent")
@@ -117,6 +152,28 @@ impl Workspace {
                     .on_click(cx.listener(|this, _, window, cx| this.open_agent_cli(window, cx)))
             }))
             .into_any_element()
+    }
+
+    /// Shows the Browser pane with `url` in a new tab (the user's own tab, so
+    /// no site prompt).
+    pub(super) fn open_in_browser(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(web) = self.web.clone() else { return };
+        self.show_side_tab(super::PaneTab::Browser, window, cx);
+        web.update(cx, |web, cx| web.new_tab(Some(url), window, cx));
+        cx.notify();
+    }
+
+    /// Types a command into the active terminal tab (the smoke run's dev-server chip).
+    pub fn demo_terminal_command(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(tabs) = self.terminals.clone() else { return };
+        if let Some(view) = tabs.read(cx).active_view().cloned() {
+            view.update(cx, |view, cx| view.send_text(text, cx));
+        }
     }
 
     pub(super) fn render_terminal(&self, theme: &Theme) -> AnyElement {

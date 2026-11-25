@@ -45,6 +45,7 @@ impl Shell {
             || self.orchestrator.fx.is_visible(now)
             || self.workspace.read(cx).is_handoff_open()
             || self.workspace.read(cx).is_bypass_confirm_open()
+            || self.workspace.read(cx).is_remove_worktree_open()
             || self.palette.open
             || self.intro.is_some();
         let settled = |fx: &super::motion::Presence| fx.is_shown() && !fx.is_animating(now);
@@ -53,7 +54,19 @@ impl Shell {
             && self.workspace.read(cx).is_side_shown(PaneTab::Browser);
         let in_window = self.browser_open && settled(&self.browser_fx);
         let allowed = !covered && (in_pane || in_window);
-        view.update(cx, |view, cx| view.set_allowed(allowed, cx));
+        // The page's bottom corners follow the rounded corners they sit on:
+        // both in the browser window, the bottom-right one in the pane when
+        // the Browser pane is at the bottom of the side column.
+        let corners = if in_window {
+            let r = if self.maximized { 0. } else { (WINDOW_RADIUS - 1.).max(0.) };
+            (r, r)
+        } else {
+            (0., self.workspace.read(cx).browser_corner_radius())
+        };
+        view.update(cx, |view, cx| {
+            view.set_corner_radius(corners, cx);
+            view.set_allowed(allowed, cx);
+        });
     }
 
     pub(super) fn render_browser_window(

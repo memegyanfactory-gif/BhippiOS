@@ -525,11 +525,107 @@ impl Shell {
                 clear_control,
             ))
             .child(setting_row(
-                "Downloads",
-                "Downloads are refused for now; the tab says what was blocked.",
-                div().text_color(glass::muted()).child("Off"),
+                "Downloads folder",
+                "Every download asks first (Save or Cancel) and is saved here. Agents can never \
+                 accept a download.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .max_w(px(300.))
+                            .text_color(glass::muted())
+                            .child(prefs::downloads_dir(&self.store).display().to_string()),
+                    )
+                    .child(
+                        button("downloads-dir", "Change…")
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_downloads_dir(cx))),
+                    )
+                    .when(
+                        prefs::get(&self.store, prefs::BROWSER_DOWNLOADS_DIR_KEY)
+                            .is_some_and(|v| !v.is_empty()),
+                        |row| {
+                            row.child(button("downloads-dir-reset", "Reset").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.save_setting(prefs::BROWSER_DOWNLOADS_DIR_KEY, "");
+                                    if let Some(web) = &this.web {
+                                        web.host.set_downloads_dir(prefs::downloads_dir(&this.store));
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                        },
+                    ),
             ))
+            .child(self.render_allowed_sites(cx))
             .into_any_element()
+    }
+
+    /// Settings › Browser › Allowed sites: sites every agent may use without
+    /// asking ("Always allow" adds them), each with Remove.
+    fn render_allowed_sites(&self, cx: &mut Context<Self>) -> AnyElement {
+        let sites = match &self.web {
+            Some(web) => web.host.sites().always(),
+            None => prefs::allowed_sites(&self.store),
+        };
+        let mut list = div().flex().flex_col().gap_1().min_w(px(240.));
+        if sites.is_empty() {
+            list = list.child(div().text_color(glass::muted()).child("None yet"));
+        }
+        for (ix, site) in sites.into_iter().enumerate() {
+            let remove_site = site.clone();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().child(site))
+                    .child(button(format!("allowed-site-remove-{ix}"), "Remove").on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            let left = match &this.web {
+                                Some(web) => web.host.sites().remove(&remove_site),
+                                None => {
+                                    let mut all = prefs::allowed_sites(&this.store);
+                                    all.retain(|s| *s != remove_site);
+                                    all
+                                }
+                            };
+                            prefs::save_allowed_sites(&this.store, &left);
+                            cx.notify();
+                        }),
+                    )),
+            );
+        }
+        setting_row(
+            "Allowed sites",
+            "Agents ask before they open or use a new site (Allow once, Always allow or Deny). \
+             Sites you always allowed are listed here. Your own browsing never asks.",
+            list,
+        )
+    }
+
+    fn pick_downloads_dir(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Save downloads here".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update(cx, |this, cx| {
+                this.save_setting(prefs::BROWSER_DOWNLOADS_DIR_KEY, &path.to_string_lossy());
+                if let Some(web) = &this.web {
+                    web.host.set_downloads_dir(path);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub(super) fn render_git_settings(&self, cx: &mut Context<Self>) -> AnyElement {

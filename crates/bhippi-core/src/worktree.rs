@@ -170,6 +170,24 @@ pub fn remove_chat_worktree(
     Ok(())
 }
 
+/// [`remove_chat_worktree`], then, when `delete_branch`, also deletes the
+/// chat's branch (its commits are lost unless another branch has them).
+pub fn remove_chat_worktree_and_branch(
+    store: &SharedStore,
+    chat_id: &str,
+    project: &Project,
+    force: bool,
+    delete_branch: bool,
+) -> Result<(), WorktreeError> {
+    let branch = lock(store).chat_workspace(chat_id)?.branch;
+    remove_chat_worktree(store, chat_id, project, force)?;
+    if delete_branch && let Some(branch) = branch {
+        let repo = bhippi_git::repo_root(Path::new(&project.path))?;
+        bhippi_git::delete_branch(&repo, &branch)?;
+    }
+    Ok(())
+}
+
 /// Where the chat's agent should run: the project folder for shared chats, or
 /// the same folder inside the chat's worktree.
 pub fn chat_cwd(
@@ -329,6 +347,15 @@ mod tests {
         // A clean worktree whose folder was deleted by hand is just forgotten.
         std::fs::remove_dir_all(&wt2.path).unwrap();
         remove_chat_worktree(&store, &mercury.id, &project, false).unwrap();
+
+        // Removing with "also delete branch" takes the branch too.
+        let venus = lock(&store).create_chat(&project.id, "claude").unwrap();
+        let wt3 = prepare_worktree(&store, &venus, &project, &root).unwrap();
+        assert!(bhippi_git::branch_exists(&repo, &wt3.branch).unwrap());
+        remove_chat_worktree_and_branch(&store, &venus.id, &project, false, true).unwrap();
+        assert!(!wt3.path.exists());
+        assert!(!bhippi_git::branch_exists(&repo, &wt3.branch).unwrap());
+        assert!(lock(&store).archived_worktree_chats().unwrap().is_empty());
     }
 
     #[test]
@@ -343,6 +370,8 @@ mod tests {
         let old = prepare_worktree(&store, &first, &project, &root).unwrap();
 
         lock(&store).archive_chat(&first.id).unwrap();
+        let kept = lock(&store).archived_worktree_chats().unwrap();
+        assert_eq!(kept.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [first.id.as_str()]);
         assert!(old.path.exists());
         let again = lock(&store).create_chat(&project.id, "claude").unwrap();
         assert_eq!(again.planet_name, "Sun");

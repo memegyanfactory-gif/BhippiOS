@@ -253,7 +253,7 @@ impl Shell {
         });
         if let Some(view) = &browser_view {
             let view = view.clone();
-            workspace.update(cx, |w, _| w.set_web(view));
+            workspace.update(cx, |w, cx| w.set_web(view, window, cx));
         }
         // The workspace's bottom corners sit just inside the window's 1 px frame.
         workspace.update(cx, |w, cx| w.set_frame_radius(WINDOW_RADIUS - 1., cx));
