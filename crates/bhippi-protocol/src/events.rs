@@ -125,6 +125,33 @@ pub enum FileChange {
     Deleted,
 }
 
+/// Unix milliseconds now (0 if the clock is before 1970).
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// What a background task is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskKind {
+    /// A subagent working on part of the turn (Claude Code's Agent/Task tool).
+    Agent,
+    /// A shell command left running in the background.
+    Command,
+}
+
+/// How a background task ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TaskStatus {
+    Completed,
+    Failed,
+    /// Stopped by the user or the agent.
+    Stopped,
+}
+
 /// Why an account can no longer serve a chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -294,6 +321,42 @@ pub enum AgentEvent {
         /// False when its first turn ended in an error.
         ok: bool,
     },
+    /// A subagent or background command started. Sent again for the same
+    /// `task_id` when more is known (its model, or that it can be stopped);
+    /// later values replace earlier ones.
+    TaskStarted {
+        task_id: String,
+        kind: TaskKind,
+        description: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subagent_type: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// Unix milliseconds, for the live elapsed time.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at_ms: Option<i64>,
+        /// `SessionCommand::StopTask` works for it.
+        #[serde(default)]
+        stoppable: bool,
+    },
+    /// Something a subagent did: its own messages and tool calls, in the
+    /// same events as the chat's.
+    TaskEvent {
+        task_id: String,
+        event: Box<AgentEvent>,
+        /// Unix milliseconds when it happened (step durations).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        at_ms: Option<i64>,
+    },
+    TaskEnded {
+        task_id: String,
+        status: TaskStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
+        /// The agent's one-line report, when the CLI gives one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        summary: Option<String>,
+    },
     Error {
         message: String,
         #[serde(default)]
@@ -334,6 +397,9 @@ impl AgentEvent {
             Self::AccountResumed { .. } => "account-resumed",
             Self::Handoff { .. } => "handoff",
             Self::HandoffReport { .. } => "handoff-report",
+            Self::TaskStarted { .. } => "task-started",
+            Self::TaskEvent { .. } => "task-event",
+            Self::TaskEnded { .. } => "task-ended",
             Self::Error { .. } => "error",
         }
     }
@@ -378,6 +444,29 @@ mod tests {
                 chat_name: "Venus".into(),
                 summary: "Done.".into(),
                 ok: true,
+            },
+            AgentEvent::TaskStarted {
+                task_id: "toolu_1".into(),
+                kind: TaskKind::Agent,
+                description: "Find the bug".into(),
+                subagent_type: Some("general-purpose".into()),
+                model: None,
+                started_at_ms: Some(1_700_000_000_000),
+                stoppable: true,
+            },
+            AgentEvent::TaskEvent {
+                task_id: "toolu_1".into(),
+                event: Box::new(AgentEvent::MessageDone {
+                    message_id: "m".into(),
+                    text: "Looking".into(),
+                }),
+                at_ms: Some(5),
+            },
+            AgentEvent::TaskEnded {
+                task_id: "toolu_1".into(),
+                status: TaskStatus::Failed,
+                duration_ms: Some(1200),
+                summary: None,
             },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];

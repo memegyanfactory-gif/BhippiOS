@@ -733,7 +733,8 @@ impl Shell {
             }
             // The composer's own mic does what the pill's mic does.
             ChatViewEvent::Mic => self.press_mic(cx),
-            ChatViewEvent::Close | ChatViewEvent::Activated => {}
+            // The bubble has no Session pane; subagents show in the app window.
+            ChatViewEvent::Close | ChatViewEvent::Activated | ChatViewEvent::OpenTask { .. } => {}
         }
         cx.notify();
     }

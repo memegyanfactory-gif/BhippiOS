@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use bhippi_core::{WorktreeError, remove_chat_worktree_and_branch};
 use bhippi_protocol::{Chat, ChatStatus, Project, WorkspaceMode};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::theme::{RADIUS, TEXT_META, TEXT_UI, Theme};
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::Workspace;
@@ -167,8 +167,8 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        use bhippi_ui::dialog::{self, ButtonKind};
         let open = self.remove_worktree.as_ref()?;
-        let hover = theme.bg_hover;
         let branch = open.branch.clone().unwrap_or_else(|| "its branch".into());
         let folder = open.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let dirty = open.dirty;
@@ -180,42 +180,14 @@ impl Workspace {
                 .items_start()
                 .gap_2()
                 .cursor_pointer()
-                .text_size(px(13.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .justify_center()
-                        .mt(px(1.))
-                        .size(px(16.))
-                        .rounded(px(4.))
-                        .border_1()
-                        .border_color(if on { theme.accent } else { theme.border })
-                        .bg(if on { theme.accent } else { theme.bg })
-                        .when(on, |b| {
-                            b.child(
-                                icon(Icon::Check).size(px(12.)).text_color(gpui::rgba(0xffffffff)),
-                            )
-                        }),
-                )
+                .text_size(px(TEXT_UI))
+                .child(dialog::checkbox(on, theme).mt(px(1.)))
                 .child(div().flex_1().min_w_0().child(label))
-        };
-        let button = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .px_3()
-                .py_1p5()
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .child(label)
         };
         let status: Option<AnyElement> = match dirty {
             None => Some(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_faint)
                     .child("Checking the worktree for uncommitted changes…")
                     .into_any_element(),
@@ -226,14 +198,13 @@ impl Workspace {
                     .flex_col()
                     .gap_2()
                     .p_3()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS))
                     .bg(theme.danger_soft)
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .child(icon(Icon::AlertCircle).size(px(14.)).text_color(theme.danger))
                             .child("This worktree has uncommitted changes."),
@@ -256,39 +227,21 @@ impl Workspace {
             Some(false) => None,
         };
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
+            dialog::backdrop()
                 .child(
-                    div()
-                        .id("remove-worktree")
-                        .w(px(460.))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(theme.popover)
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow_lg()
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(format!("Remove {}'s worktree?", open.name)),
-                        )
-                        .child(div().text_size(px(13.)).text_color(theme.text_muted).child(
+                    dialog::card("remove-worktree", 460., theme)
+                        .child(dialog::icon_title(
+                            Icon::Trash,
+                            format!("Remove {}'s worktree?", open.name),
+                            theme,
+                        ))
+                        .child(dialog::body(
                             format!(
                                 "The folder {folder} is deleted and the chat goes back to the \
                                  project folder. The branch {branch} is kept, with its commits, \
                                  unless you tick below."
                             ),
+                            theme,
                         ))
                         .children(status)
                         .child(
@@ -306,30 +259,28 @@ impl Workspace {
                             })),
                         )
                         .children(open.error.clone().map(|e| {
-                            div().text_size(px(12.)).text_color(theme.danger).child(e)
+                            div().text_size(px(TEXT_META)).text_color(theme.danger).child(e)
                         }))
                         .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
+                            dialog::buttons()
                                 .child(
-                                    button("remove-wt-cancel", "Cancel")
-                                        .bg(theme.bg_raised)
-                                        .border_1()
-                                        .border_color(theme.border)
-                                        .hover(move |s| s.bg(hover))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_remove_worktree(cx)
-                                        })),
+                                    dialog::button(
+                                        "remove-wt-cancel",
+                                        "Cancel",
+                                        ButtonKind::Secondary,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.close_remove_worktree(cx)
+                                    })),
                                 )
                                 .child(
-                                    button(
+                                    dialog::button(
                                         "remove-wt-confirm",
                                         if open.busy { "Removing…" } else { "Remove worktree" },
+                                        ButtonKind::Danger,
+                                        theme,
                                     )
-                                    .bg(theme.danger)
-                                    .text_color(gpui::rgba(0xffffffff))
                                     .when(blocked, |b| b.opacity(0.45).cursor_default())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.confirm_remove_worktree(window, cx)
@@ -365,8 +316,8 @@ impl Workspace {
                 .gap_2()
                 .h(px(30.))
                 .px(px(10.))
-                .rounded(px(8.))
-                .text_size(px(12.5))
+                .rounded(px(RADIUS))
+                .text_size(px(TEXT_META))
                 .text_color(theme.text_faint)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
@@ -409,8 +360,8 @@ impl Workspace {
             .h(px(30.))
             .pl(px(28.))
             .pr_1()
-            .rounded(px(8.))
-            .text_size(px(13.))
+            .rounded(px(RADIUS))
+            .text_size(px(TEXT_UI))
             .text_color(theme.text_muted)
             .child(div().flex_1().min_w_0().truncate().child(chat.display_name().to_string()))
             .children(chat.branch.clone().map(|b| {
@@ -418,7 +369,7 @@ impl Workspace {
                     .flex_none()
                     .max_w(px(110.))
                     .truncate()
-                    .text_size(px(11.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_faint)
                     .child(b)
             }))

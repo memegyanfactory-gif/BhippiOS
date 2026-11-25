@@ -3,7 +3,7 @@
 //! them, a drag handle on its left edge for its width, and the error toast.
 
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::theme::{BUTTON_H, PANE_HEADER_H, RADIUS, RADIUS_SM, TEXT_UI, Theme};
 use gpui::{
     AnyElement, AppContext as _, Context, CursorStyle, DragMoveEvent, FontWeight, Window, div,
     prelude::*, px, relative,
@@ -17,8 +17,6 @@ const MIN_WIDTH: f32 = 260.;
 const MAX_WIDTH: f32 = 960.;
 /// Room the chat column keeps when the side column is dragged wider.
 const CHAT_MIN_WIDTH: f32 = 360.;
-/// Height of each pane's header strip.
-const HEADER_H: f32 = 40.;
 
 /// Dragging the handle between two stacked panes.
 #[derive(Debug, Clone, Copy)]
@@ -167,7 +165,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(HEADER_H))
+            .h(px(PANE_HEADER_H))
             .pl_2()
             .pr_1p5()
             .border_b_1()
@@ -178,11 +176,11 @@ impl Workspace {
                     .min_w_0()
                     .items_center()
                     .gap_1p5()
-                    .h(px(28.))
+                    .h(px(BUTTON_H))
                     .px_2p5()
-                    .rounded(px(6.))
+                    .rounded(px(RADIUS_SM))
                     .bg(theme.bg_active)
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_UI))
                     .font_weight(FontWeight::MEDIUM)
                     .child(icon(glyph).size(px(14.)).text_color(theme.text_muted))
                     .child(div().min_w_0().truncate().child(title)),
@@ -215,7 +213,7 @@ impl Workspace {
             PaneTab::Session => self.render_session(theme, window, cx),
             PaneTab::Diff => self.render_diff(theme, window, cx),
             PaneTab::Files => self.render_files(theme, window, cx),
-            PaneTab::Terminal => self.render_terminal(theme),
+            PaneTab::Terminal => self.render_terminal(theme, cx),
             PaneTab::Browser => match &self.web {
                 Some(web) => web.clone().into_any_element(),
                 None => super::diff_pane::empty_state(
@@ -241,7 +239,9 @@ impl Workspace {
         Some(
             div()
                 .absolute()
-                .bottom_4()
+                // At the top like the shell's toast, so it never covers the
+                // composer.
+                .top(px(8.))
                 .left_0()
                 // Over the chats, clear of the side column: the browser's page
                 // is a native window that would hide a toast drawn under it.
@@ -256,12 +256,12 @@ impl Workspace {
                         .pl_4()
                         .pr_2()
                         .py_2()
-                        .rounded(px(10.))
-                        .bg(theme.bg_raised)
+                        .rounded(px(RADIUS))
+                        .bg(theme.popover)
                         .border_1()
                         .border_color(theme.border)
                         .shadow_lg()
-                        .text_size(px(13.))
+                        .text_size(px(TEXT_UI))
                         .child(div().text_color(theme.danger).child(message))
                         .child(icon_button("dismiss-error", Icon::Close, theme).on_click(
                             cx.listener(|this, _, _, cx| {

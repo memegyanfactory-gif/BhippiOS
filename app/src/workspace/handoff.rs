@@ -7,12 +7,12 @@ use bhippi_core::{AGENT_BRIEF_TIMEOUT, BriefDraft, HandoffRequest, HubError};
 use bhippi_protocol::ChatStatus;
 use bhippi_ui::TextInput;
 use bhippi_ui::composer::model_label;
+use bhippi_ui::dialog::{self, ButtonKind};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::logos::provider_logo;
-use bhippi_ui::theme::Theme;
+use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, SharedString, Window, div, img,
-    prelude::*, px,
+    AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, img, prelude::*, px,
 };
 
 use super::{OpenMode, Workspace};
@@ -323,7 +323,7 @@ impl Workspace {
                 .w(px(64.))
                 .flex_none()
                 .pt(px(5.))
-                .text_size(px(12.))
+                .text_size(px(TEXT_META))
                 .text_color(theme.text_faint)
                 .child(text)
         };
@@ -334,11 +334,11 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .h(px(28.))
+                .h(px(BUTTON_H))
                 .px_2p5()
-                .rounded(px(7.))
+                .rounded(px(RADIUS_SM))
                 .border_1()
-                .text_size(px(13.))
+                .text_size(px(TEXT_UI))
                 .cursor_pointer()
                 .when(selected, |c| c.bg(theme.bg_active).border_color(theme.focus_ring))
                 .when(!selected, |c| {
@@ -451,14 +451,14 @@ impl Workspace {
             targets = targets.child(
                 chip(SharedString::from(format!("handoff-to-{}", chat.id)), selected)
                     .child(div().size(px(7.)).rounded_full().bg(if busy {
-                        gpui::rgba(0xf5b400ff)
+                        theme.progress
                     } else {
                         theme.text_faint
                     }))
                     .child(chat.display_name().to_string())
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(TEXT_META))
                             .text_color(theme.text_faint)
                             .child(self.agent_name(&chat.agent_id)),
                     )
@@ -484,23 +484,10 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .text_size(px(13.))
+            .text_size(px(TEXT_UI))
             .text_color(theme.text_muted)
             .cursor_pointer()
-            .child(
-                div()
-                    .size(px(16.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(if same { theme.focus_ring } else { theme.border })
-                    .when(same, |b| b.bg(theme.focus_ring))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(same, |b| {
-                        b.child(icon(Icon::Check).size(px(12.)).text_color(gpui::white()))
-                    }),
-            )
+            .child(dialog::checkbox(same, theme))
             .child(place)
             .on_click(cx.listener(|this, _, _, cx| {
                 if let Some(dialog) = &mut this.handoff {
@@ -510,18 +497,7 @@ impl Workspace {
             }));
 
         let field = |input: &Entity<TextInput>, min_h: f32| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .min_h(px(min_h))
-                .px_3()
-                .py_2()
-                .rounded(px(8.))
-                .bg(theme.bg)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(13.))
-                .child(input.clone())
+            dialog::field(theme).flex_1().min_w_0().min_h(px(min_h)).child(input.clone())
         };
         let files = match dialog.files.len() {
             0 => "No changed files found.".to_string(),
@@ -567,12 +543,12 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_1p5()
-                    .h(px(26.))
+                    .h(px(BUTTON_H))
                     .px_2p5()
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .border_1()
                     .border_color(theme.border)
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
                     .when(dialog.agent_writing || dialog.drafting, |b| b.opacity(0.6))
                     .when(!dialog.agent_writing && !dialog.drafting, |b| {
@@ -591,7 +567,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(match &dialog.agent_result {
                         Some(Err(_)) => theme.danger,
                         Some(Ok(_)) => theme.success,
@@ -608,47 +584,28 @@ impl Workspace {
                     }),
             );
 
-        let card = div()
-            .id("handoff-dialog")
-            .occlude()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .w(px(620.))
+        let card = dialog::card("handoff-dialog", 620., theme)
             .max_h(relative_h())
             .overflow_y_scroll()
-            .p_5()
-            .rounded(px(12.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.border)
-            .shadow_2xl()
-            .text_color(theme.text)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_2()
                     .child(icon(Icon::Switch).text_color(theme.accent))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(16.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("Hand off {}", dialog.from_name)),
-                    )
+                    .child(dialog::title(format!("Hand off {}", dialog.from_name)).flex_1())
                     .child(
                         div()
                             .id("handoff-close")
                             .p_1()
-                            .rounded(px(6.))
+                            .rounded(px(RADIUS_SM))
                             .cursor_pointer()
                             .hover(|s| s.bg(theme.bg_hover))
                             .child(icon(Icon::Close).text_color(theme.text_muted))
                             .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
                     ),
             )
-            .child(div().text_size(px(13.)).text_color(theme.text_muted).child(intro))
+            .child(dialog::body(intro, theme))
             .child(div().flex().gap_2().child(label("Project")).child(projects))
             .child(div().flex().gap_2().child(label("To")).child(targets))
             .when(to_existing.is_none(), |card| {
@@ -670,7 +627,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.))
+                            .text_size(px(TEXT_META))
                             .text_color(if dialog.error.is_some() {
                                 theme.danger
                             } else {
@@ -685,51 +642,20 @@ impl Workspace {
                             })),
                     )
                     .child(
-                        div()
-                            .id("handoff-cancel")
-                            .px_3()
-                            .py_1p5()
-                            .rounded(px(7.))
-                            .text_size(px(13.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.bg_hover))
-                            .child("Cancel")
+                        dialog::button("handoff-cancel", "Cancel", ButtonKind::Secondary, theme)
                             .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
                     )
                     .child(
-                        div()
-                            .id("handoff-send")
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .px_3()
-                            .py_1p5()
-                            .rounded(px(7.))
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .bg(theme.text)
-                            .text_color(theme.bg)
-                            .when(busy, |b| b.opacity(0.5))
-                            .when(!busy, |b| b.cursor_pointer())
-                            .child(send_label)
-                            .child(icon(Icon::ArrowUp).size(px(14.)).text_color(theme.bg))
+                        dialog::button("handoff-send", send_label, ButtonKind::Primary, theme)
+                            .when(busy, |b| b.opacity(0.5).cursor_default())
+                            .child(icon(Icon::ArrowUp).size(px(14.)).text_color(gpui::white()))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.send_handoff(window, cx)),
                             ),
                     ),
             );
 
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
-                .child(card)
-                .into_any_element(),
-        )
+        Some(dialog::backdrop().child(card).into_any_element())
     }
 }
 

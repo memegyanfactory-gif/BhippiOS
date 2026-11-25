@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, HandoffDirection, PlanItem, ToolKind,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, HandoffDirection, PlanItem,
+    TaskKind, TaskStatus, ToolKind,
 };
 
 /// One renderable row of the transcript.
@@ -29,6 +30,74 @@ pub enum TranscriptItem {
     Handoff(HandoffLink),
     /// "Venus finished: …": the chat this one handed work to finished its first turn.
     HandoffReport(HandoffReport),
+    /// The subagents a turn started ("2 subagents working"), by task id;
+    /// their state is in [`Transcript::task`].
+    Subagents(SubagentGroup),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentGroup {
+    pub task_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Running,
+    Completed,
+    Failed,
+    Stopped,
+}
+
+/// A subagent or background command, with everything it did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskInfo {
+    pub task_id: String,
+    pub kind: TaskKind,
+    pub description: String,
+    pub subagent_type: Option<String>,
+    pub model: Option<String>,
+    /// Unix milliseconds.
+    pub started_at_ms: Option<i64>,
+    pub stoppable: bool,
+    pub state: TaskState,
+    pub duration_ms: Option<u64>,
+    pub summary: Option<String>,
+    /// The subagent's own transcript (its messages and tool calls).
+    pub steps: Box<Transcript>,
+    /// Its events in order, with a `Status` at its start and end, so a view
+    /// can load them like a chat's.
+    pub events: Vec<AgentEvent>,
+    /// When each of its tool calls started and ended (Unix ms), by id.
+    pub step_times: HashMap<String, (i64, Option<i64>)>,
+}
+
+impl TaskInfo {
+    /// How long it ran, or has been running at `now_ms`.
+    pub fn elapsed_ms(&self, now_ms: i64) -> Option<u64> {
+        self.duration_ms.or_else(|| {
+            self.started_at_ms
+                .filter(|_| self.state == TaskState::Running)
+                .map(|start| (now_ms - start).max(0) as u64)
+        })
+    }
+
+    /// Files it edited and the lines it added and removed (when known).
+    pub fn changes(&self) -> (usize, usize, usize) {
+        let summary =
+            crate::activity::summarize(self.steps.items().iter().filter_map(|item| match item {
+                TranscriptItem::Tool(tool) => Some(tool),
+                _ => None,
+            }));
+        let added = summary.edits.iter().filter_map(|e| e.counts).map(|c| c.0).sum();
+        let removed = summary.edits.iter().filter_map(|e| e.counts).map(|c| c.1).sum();
+        (summary.edits.len(), added, removed)
+    }
+
+    /// How long one of its tool calls took (or has been running at `now_ms`).
+    pub fn step_ms(&self, tool_call_id: &str, now_ms: i64) -> Option<u64> {
+        let (start, end) = self.step_times.get(tool_call_id)?;
+        Some((end.unwrap_or(now_ms) - start).max(0) as u64)
+    }
 }
 
 /// The report a handoff's source chat gets back.
@@ -178,6 +247,8 @@ enum Key {
     Thinking(String),
     Tool(String),
     Approval(String),
+    /// A subagent group, by its first task's id.
+    Subagents(String),
 }
 
 /// The folded state of one chat.
@@ -192,6 +263,10 @@ pub struct Transcript {
     plan_ix: Option<usize>,
     /// A "Continued from" link was just added: the next user message is its brief.
     brief_from_next: Option<String>,
+    tasks: Vec<TaskInfo>,
+    task_index: HashMap<String, usize>,
+    /// Each subagent's group, by the group's first task id.
+    task_group: HashMap<String, String>,
 }
 
 impl Transcript {
@@ -226,6 +301,159 @@ impl Transcript {
     /// The most recent plan, empty when the agent has not reported one.
     pub fn plan(&self) -> &[PlanItem] {
         &self.plan
+    }
+
+    /// Subagents and background commands, in start order.
+    pub fn tasks(&self) -> &[TaskInfo] {
+        &self.tasks
+    }
+
+    pub fn task(&self, task_id: &str) -> Option<&TaskInfo> {
+        self.task_index.get(task_id).and_then(|&ix| self.tasks.get(ix))
+    }
+
+    /// The task, created as a running subagent when its start was not seen.
+    fn task_or_placeholder(&mut self, task_id: &str) -> usize {
+        if let Some(&ix) = self.task_index.get(task_id) {
+            return ix;
+        }
+        self.add_task(TaskInfo {
+            task_id: task_id.to_string(),
+            kind: TaskKind::Agent,
+            description: "Subagent".into(),
+            subagent_type: None,
+            model: None,
+            started_at_ms: None,
+            stoppable: false,
+            state: TaskState::Running,
+            duration_ms: None,
+            summary: None,
+            steps: Box::default(),
+            events: vec![AgentEvent::Status { status: ChatStatus::Running }],
+            step_times: HashMap::new(),
+        })
+    }
+
+    fn add_task(&mut self, mut task: TaskInfo) -> usize {
+        task.steps.apply(&AgentEvent::Status { status: ChatStatus::Running });
+        let ix = self.tasks.len();
+        self.task_index.insert(task.task_id.clone(), ix);
+        let id = task.task_id.clone();
+        let agent = task.kind == TaskKind::Agent;
+        self.tasks.push(task);
+        if agent {
+            // Subagents of one turn share a group.
+            let open = self.items.iter().enumerate().rev().find_map(|(ix, item)| match item {
+                TranscriptItem::Subagents(group) => Some((ix, group.task_ids[0].clone())),
+                _ => None,
+            });
+            match open.filter(|(ix, _)| self.last_user_ix.is_none_or(|user| *ix > user)) {
+                Some((group_ix, first)) => {
+                    if let Some(TranscriptItem::Subagents(group)) = self.items.get_mut(group_ix) {
+                        group.task_ids.push(id.clone());
+                    }
+                    self.task_group.insert(id, first);
+                }
+                None => {
+                    self.push(
+                        Some(Key::Subagents(id.clone())),
+                        TranscriptItem::Subagents(SubagentGroup { task_ids: vec![id.clone()] }),
+                    );
+                    self.task_group.insert(id.clone(), id);
+                }
+            }
+        }
+        ix
+    }
+
+    /// The item index of a task's subagent group.
+    fn group_ix(&self, task_id: &str) -> Option<usize> {
+        self.task_group.get(task_id).and_then(|first| self.find(&Key::Subagents(first.clone())))
+    }
+
+    fn task_event(&mut self, event: &AgentEvent) -> Option<usize> {
+        match event {
+            AgentEvent::TaskStarted {
+                task_id,
+                kind,
+                description,
+                subagent_type,
+                model,
+                started_at_ms,
+                stoppable,
+            } => {
+                if let Some(&ix) = self.task_index.get(task_id) {
+                    let task = &mut self.tasks[ix];
+                    task.kind = *kind;
+                    if !description.is_empty() {
+                        task.description.clone_from(description);
+                    }
+                    merge(&mut task.subagent_type, subagent_type.clone());
+                    merge(&mut task.model, model.clone());
+                    merge(&mut task.started_at_ms, *started_at_ms);
+                    task.stoppable = *stoppable && task.state == TaskState::Running;
+                } else {
+                    self.add_task(TaskInfo {
+                        task_id: task_id.clone(),
+                        kind: *kind,
+                        description: description.clone(),
+                        subagent_type: subagent_type.clone(),
+                        model: model.clone(),
+                        started_at_ms: *started_at_ms,
+                        stoppable: *stoppable,
+                        state: TaskState::Running,
+                        duration_ms: None,
+                        summary: None,
+                        steps: Box::default(),
+                        events: vec![AgentEvent::Status { status: ChatStatus::Running }],
+                        step_times: HashMap::new(),
+                    });
+                }
+                self.group_ix(task_id)
+            }
+            AgentEvent::TaskEvent { task_id, event, at_ms } => {
+                let ix = self.task_or_placeholder(task_id);
+                let task = &mut self.tasks[ix];
+                if let Some(at) = at_ms {
+                    match event.as_ref() {
+                        AgentEvent::ToolStart { tool_call_id, .. } => {
+                            task.step_times.entry(tool_call_id.clone()).or_insert((*at, None));
+                        }
+                        AgentEvent::ToolEnd { tool_call_id, .. } => {
+                            let entry =
+                                task.step_times.entry(tool_call_id.clone()).or_insert((*at, None));
+                            entry.1 = Some(*at);
+                        }
+                        _ => {}
+                    }
+                }
+                task.events.push(event.as_ref().clone());
+                task.steps.apply(event);
+                self.group_ix(task_id)
+            }
+            AgentEvent::TaskEnded { task_id, status, duration_ms, summary } => {
+                let ix = self.task_or_placeholder(task_id);
+                let task = &mut self.tasks[ix];
+                task.state = match status {
+                    TaskStatus::Completed => TaskState::Completed,
+                    TaskStatus::Failed => TaskState::Failed,
+                    TaskStatus::Stopped => TaskState::Stopped,
+                };
+                task.stoppable = false;
+                merge(&mut task.duration_ms, *duration_ms);
+                if task.duration_ms.is_none()
+                    && let Some(start) = task.started_at_ms
+                {
+                    task.duration_ms = Some((bhippi_protocol::now_ms() - start).max(0) as u64);
+                }
+                merge(&mut task.summary, summary.clone());
+                let end = AgentEvent::Status { status: ChatStatus::Idle };
+                task.steps.apply(&end);
+                task.events.push(end);
+                self.group_ix(task_id)
+            }
+            _ => None,
+        }
     }
 
     /// The most recent approval still waiting for the user.
@@ -397,6 +625,9 @@ impl Transcript {
                     }),
                 ))
             }
+            AgentEvent::TaskStarted { .. }
+            | AgentEvent::TaskEvent { .. }
+            | AgentEvent::TaskEnded { .. } => self.task_event(event),
             AgentEvent::Error { message, fatal } => Some(self.push(
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
@@ -610,6 +841,7 @@ impl Transcript {
                 TranscriptItem::Thinking(block) => Key::Thinking(block.message_id.clone()),
                 TranscriptItem::Tool(tool) => Key::Tool(tool.tool_call_id.clone()),
                 TranscriptItem::Approval(approval) => Key::Approval(approval.approval_id.clone()),
+                TranscriptItem::Subagents(group) => Key::Subagents(group.task_ids[0].clone()),
                 TranscriptItem::Plan(_) => {
                     self.plan_ix = Some(ix);
                     continue;
@@ -1192,5 +1424,125 @@ mod tests {
             &t.items()[0],
             TranscriptItem::HandoffReport(r) if r.chat_name == "Venus" && r.ok && r.summary == "Added the page."
         ));
+    }
+}
+
+#[cfg(test)]
+mod task_tests {
+    use super::*;
+
+    fn started(id: &str, kind: TaskKind) -> AgentEvent {
+        AgentEvent::TaskStarted {
+            task_id: id.into(),
+            kind,
+            description: format!("Task {id}"),
+            subagent_type: None,
+            model: None,
+            started_at_ms: Some(1_000),
+            stoppable: false,
+        }
+    }
+
+    fn step(id: &str, event: AgentEvent, at: i64) -> AgentEvent {
+        AgentEvent::TaskEvent { task_id: id.into(), event: Box::new(event), at_ms: Some(at) }
+    }
+
+    #[test]
+    fn subagents_of_a_turn_share_one_group_with_their_own_steps() {
+        let edit = AgentEvent::ToolStart {
+            tool_call_id: "e1".into(),
+            kind: ToolKind::Edit,
+            title: "Edit src/a.rs".into(),
+            input: Some(r#"{"old_string":"a","new_string":"b\nc"}"#.into()),
+        };
+        let events = vec![
+            AgentEvent::UserMessage { message_id: "u".into(), text: "go".into() },
+            started("a", TaskKind::Agent),
+            started("b", TaskKind::Agent),
+            started("bg", TaskKind::Command),
+            step("a", edit, 2_000),
+            step(
+                "a",
+                AgentEvent::ToolEnd { tool_call_id: "e1".into(), ok: true, output: None },
+                5_000,
+            ),
+            step(
+                "a",
+                AgentEvent::MessageDone { message_id: "m".into(), text: "Done.".into() },
+                6_000,
+            ),
+            AgentEvent::TaskEnded {
+                task_id: "a".into(),
+                status: TaskStatus::Completed,
+                duration_ms: Some(9_000),
+                summary: None,
+            },
+            AgentEvent::TaskEnded {
+                task_id: "b".into(),
+                status: TaskStatus::Failed,
+                duration_ms: None,
+                summary: None,
+            },
+        ];
+        let t = Transcript::from_events(&events);
+        let groups: Vec<_> = t
+            .items()
+            .iter()
+            .filter_map(|i| match i {
+                TranscriptItem::Subagents(g) => Some(g.task_ids.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            groups,
+            vec![vec!["a".to_string(), "b".to_string()]],
+            "commands are not in the group"
+        );
+        assert_eq!(t.tasks().len(), 3);
+        let a = t.task("a").unwrap();
+        assert_eq!(a.state, TaskState::Completed);
+        assert_eq!(a.steps.items().len(), 2);
+        assert_eq!(a.step_ms("e1", 0), Some(3_000));
+        assert_eq!(a.changes(), (1, 2, 1));
+        assert_eq!(a.steps.status(), ChatStatus::Idle);
+        assert_eq!(a.events.first(), Some(&AgentEvent::Status { status: ChatStatus::Running }));
+        assert_eq!(t.task("b").unwrap().state, TaskState::Failed);
+        let bg = t.task("bg").unwrap();
+        assert_eq!(bg.state, TaskState::Running);
+        assert_eq!(bg.elapsed_ms(4_000), Some(3_000));
+
+        // A later turn starts a new group.
+        let mut t = t;
+        t.apply(&AgentEvent::UserMessage { message_id: "u2".into(), text: "again".into() });
+        t.apply(&started("c", TaskKind::Agent));
+        let count = t.items().iter().filter(|i| matches!(i, TranscriptItem::Subagents(_))).count();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn a_restart_updates_and_an_unseen_task_gets_a_placeholder() {
+        let mut t = Transcript::default();
+        t.apply(&started("a", TaskKind::Agent));
+        t.apply(&AgentEvent::TaskStarted {
+            task_id: "a".into(),
+            kind: TaskKind::Agent,
+            description: String::new(),
+            subagent_type: None,
+            model: Some("claude-opus-5-5".into()),
+            started_at_ms: None,
+            stoppable: true,
+        });
+        let a = t.task("a").unwrap();
+        assert_eq!(
+            (a.description.as_str(), a.model.as_deref(), a.stoppable),
+            ("Task a", Some("claude-opus-5-5"), true)
+        );
+        t.apply(&step(
+            "ghost",
+            AgentEvent::MessageDone { message_id: "m".into(), text: "hi".into() },
+            1,
+        ));
+        assert_eq!(t.task("ghost").unwrap().description, "Subagent");
+        assert_eq!(t.tasks().len(), 2);
     }
 }

@@ -9,12 +9,23 @@
 //! `--include-partial-messages`), `assistant` (one or more per API message,
 //! each with full content blocks; `error` + `is_api_error_message` on API
 //! failures), `user` (tool results, `tool_use_result` holds the structured
-//! output), `rate_limit_event`, `result` (end of turn). Messages with a
-//! non-null `parent_tool_use_id` come from subagents and are not shown.
+//! output), `rate_limit_event`, `result` (end of turn).
+//!
+//! Subagents and background commands become tasks: an `Agent` (or older
+//! `Task`) tool call starts a subagent (`TaskStarted`, its id is the tool
+//! call's id) and its tool result ends it; messages whose
+//! `parent_tool_use_id` names it are its own steps, wrapped in `TaskEvent`.
+//! A `Bash` call with `run_in_background` starts a command task. The
+//! `system` messages `task_started` (which carries the CLI's own task id,
+//! needed by the `stop_task` control request) and `task_notification` (how a
+//! background task ended) complete the picture.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
-use bhippi_protocol::{AgentEvent, ExhaustedReason, FileChange, ToolKind};
+use bhippi_protocol::{
+    AgentEvent, ExhaustedReason, FileChange, TaskKind, TaskStatus, ToolKind, now_ms,
+};
 use serde_json::Value;
 
 use super::map::{self, RateLimit, TaskBoard};
@@ -43,6 +54,49 @@ pub(crate) struct ToolInfo {
     pub input: Value,
 }
 
+/// A subagent or background command this translator started.
+#[derive(Clone)]
+struct TaskTrack {
+    kind: TaskKind,
+    description: String,
+    subagent_type: Option<String>,
+    model: Option<String>,
+    started_at_ms: i64,
+    started: Instant,
+    /// Keeps running after its tool call returned (and after the turn).
+    background: bool,
+    /// The CLI's own task id (from `task_started`), for `stop_task`.
+    native: Option<String>,
+    ended: bool,
+}
+
+impl TaskTrack {
+    fn started_event(&self, task_id: &str) -> AgentEvent {
+        AgentEvent::TaskStarted {
+            task_id: task_id.to_owned(),
+            kind: self.kind,
+            description: self.description.clone(),
+            subagent_type: self.subagent_type.clone(),
+            model: self.model.clone(),
+            started_at_ms: Some(self.started_at_ms),
+            stoppable: self.native.is_some() && !self.ended,
+        }
+    }
+}
+
+/// The tool names that run a subagent.
+fn is_agent_tool(name: &str) -> bool {
+    matches!(name, "Agent" | "Task")
+}
+
+fn task_status(status: Option<&str>) -> TaskStatus {
+    match status {
+        Some("failed" | "error") => TaskStatus::Failed,
+        Some("stopped" | "killed" | "cancelled") => TaskStatus::Stopped,
+        _ => TaskStatus::Completed,
+    }
+}
+
 /// What a `result` message said about the turn.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TurnResult {
@@ -65,6 +119,12 @@ pub(crate) struct Translator {
     /// The turn's API error: (`error` code, HTTP status).
     api_error: Option<(Option<String>, Option<u64>)>,
     context_used: Option<u64>,
+    /// Subagents and background commands, by task id (their tool call's id).
+    bg: HashMap<String, TaskTrack>,
+    /// The CLI's task ids to ours.
+    native_tasks: HashMap<String, String>,
+    /// Each subagent's own messages, translated like the chat's.
+    subs: HashMap<String, Translator>,
 }
 
 impl Translator {
@@ -80,27 +140,221 @@ impl Translator {
         self.tools.get(tool_use_id)
     }
 
+    /// The CLI's own id of a running task, for the `stop_task` request.
+    pub(crate) fn native_task_id(&self, task_id: &str) -> Option<String> {
+        if let Some(track) = self.bg.get(task_id).filter(|t| !t.ended) {
+            return track.native.clone();
+        }
+        self.subs.values().find_map(|sub| sub.native_task_id(task_id))
+    }
+
+    /// `task_id` is one of this translator's tasks, or one of its subagents'.
+    fn knows_task(&self, task_id: &str) -> bool {
+        self.bg.contains_key(task_id) || self.subs.values().any(|s| s.knows_task(task_id))
+    }
+
+    /// Hands a subagent's message to the subagent it belongs to (directly,
+    /// or through the subagent that started it); false when no task owns it.
+    fn route(&mut self, parent: &str, msg: &Value, out: &mut Vec<AgentEvent>) -> bool {
+        let owner = if self.bg.contains_key(parent) {
+            parent.to_owned()
+        } else if let Some(id) =
+            self.subs.iter().find(|(_, sub)| sub.knows_task(parent)).map(|(id, _)| id.clone())
+        {
+            id
+        } else {
+            return false;
+        };
+        let sub = self.subs.entry(owner.clone()).or_default();
+        let mut inner = Vec::new();
+        if owner == parent {
+            match msg.get("type").and_then(Value::as_str) {
+                Some("assistant") => {
+                    if let Some(model) = msg.pointer("/message/model").and_then(Value::as_str)
+                        && let Some(track) = self.bg.get_mut(&owner)
+                        && track.model.is_none()
+                    {
+                        track.model = Some(model.to_owned());
+                        out.push(track.started_event(&owner));
+                    }
+                    let sub = self.subs.get_mut(&owner).expect("inserted above");
+                    sub.on_assistant(msg, &mut inner);
+                }
+                Some("user") => sub.on_user(msg, &mut inner),
+                _ => {}
+            }
+        } else {
+            sub.route(parent, msg, &mut inner);
+        }
+        let at_ms = Some(now_ms());
+        out.extend(inner.into_iter().map(|event| AgentEvent::TaskEvent {
+            task_id: owner.clone(),
+            event: Box::new(event),
+            at_ms,
+        }));
+        true
+    }
+
+    /// `task_started`: the CLI's id for a task (and the start of a background
+    /// task Bhippi has not seen as a tool call).
+    fn on_task_started(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) {
+        let Some(native) = msg.get("task_id").and_then(Value::as_str) else { return };
+        let tool_use = msg.get("tool_use_id").and_then(Value::as_str);
+        let id = tool_use.unwrap_or(native).to_owned();
+        // A subagent's own background task belongs to that subagent.
+        if !self.bg.contains_key(&id)
+            && let Some((owner, sub)) = self.subs.iter_mut().find(|(_, s)| s.knows_task(&id))
+        {
+            let mut inner = Vec::new();
+            sub.on_task_started(msg, &mut inner);
+            let owner = owner.clone();
+            out.extend(inner.into_iter().map(|event| AgentEvent::TaskEvent {
+                task_id: owner.clone(),
+                event: Box::new(event),
+                at_ms: Some(now_ms()),
+            }));
+            return;
+        }
+        self.native_tasks.insert(native.to_owned(), id.clone());
+        let description = msg.get("description").and_then(Value::as_str).unwrap_or_default();
+        let track = self.bg.entry(id.clone()).or_insert_with(|| TaskTrack {
+            kind: if msg.get("task_type").and_then(Value::as_str) == Some("local_bash") {
+                TaskKind::Command
+            } else {
+                TaskKind::Agent
+            },
+            description: if description.is_empty() {
+                "Background task".into()
+            } else {
+                description.into()
+            },
+            subagent_type: msg.get("subagent_type").and_then(Value::as_str).map(str::to_owned),
+            model: None,
+            started_at_ms: now_ms(),
+            started: Instant::now(),
+            background: true,
+            native: None,
+            ended: false,
+        });
+        if msg.get("is_backgrounded").and_then(Value::as_bool) == Some(true) {
+            track.background = true;
+        }
+        track.native = Some(native.to_owned());
+        out.push(track.started_event(&id));
+    }
+
+    /// `task_notification`: a background task ended.
+    fn on_task_notification(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) {
+        let native = msg.get("task_id").and_then(Value::as_str);
+        let id = native
+            .and_then(|n| self.native_tasks.get(n).cloned())
+            .or_else(|| msg.get("tool_use_id").and_then(Value::as_str).map(str::to_owned));
+        let Some(id) = id else { return };
+        let Some(track) = self.bg.get_mut(&id) else {
+            // A subagent's own task.
+            if let Some((owner, sub)) = self.subs.iter_mut().find(|(_, s)| s.knows_task(&id)) {
+                let mut inner = Vec::new();
+                sub.on_task_notification(msg, &mut inner);
+                let owner = owner.clone();
+                out.extend(inner.into_iter().map(|event| AgentEvent::TaskEvent {
+                    task_id: owner.clone(),
+                    event: Box::new(event),
+                    at_ms: Some(now_ms()),
+                }));
+            }
+            return;
+        };
+        if track.ended {
+            return;
+        }
+        track.ended = true;
+        let started = track.started;
+        self.close_sub(&id, out);
+        let duration_ms = msg
+            .pointer("/usage/duration_ms")
+            .and_then(Value::as_u64)
+            .or(Some(started.elapsed().as_millis() as u64));
+        let summary =
+            msg.get("summary").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+        out.push(AgentEvent::TaskEnded {
+            task_id: id,
+            status: task_status(msg.get("status").and_then(Value::as_str)),
+            duration_ms,
+            summary,
+        });
+    }
+
+    /// Closes what a finished subagent left open (its unfinished tool calls).
+    fn close_sub(&mut self, task_id: &str, out: &mut Vec<AgentEvent>) {
+        let Some(sub) = self.subs.get_mut(task_id) else { return };
+        let mut inner = Vec::new();
+        sub.flush(&mut inner);
+        let at_ms = Some(now_ms());
+        out.extend(inner.into_iter().map(|event| AgentEvent::TaskEvent {
+            task_id: task_id.to_owned(),
+            event: Box::new(event),
+            at_ms,
+        }));
+    }
+
+    fn start_task(&mut self, id: &str, kind: TaskKind, info: &ToolInfo, out: &mut Vec<AgentEvent>) {
+        let input = &info.input;
+        let text =
+            |key: &str| input.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+        let description = match kind {
+            TaskKind::Agent => text("description").unwrap_or("Subagent").to_owned(),
+            TaskKind::Command => {
+                text("description").map_or_else(|| info.title.clone(), str::to_owned)
+            }
+        };
+        let track = TaskTrack {
+            kind,
+            description,
+            subagent_type: text("subagent_type").map(str::to_owned),
+            model: text("model").map(str::to_owned),
+            started_at_ms: now_ms(),
+            started: Instant::now(),
+            background: kind == TaskKind::Command
+                || input.get("run_in_background").and_then(Value::as_bool) == Some(true),
+            native: None,
+            ended: false,
+        };
+        out.push(track.started_event(id));
+        self.bg.insert(id.to_owned(), track);
+    }
+
     /// Handles one output message; returns `Some` when it ended the turn.
     pub(crate) fn handle(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) -> Option<TurnResult> {
         let kind = msg.get("type").and_then(Value::as_str)?;
         let from_subagent = msg.get("parent_tool_use_id").is_some_and(|p| !p.is_null());
+        if from_subagent && matches!(kind, "assistant" | "user") {
+            let parent = msg.get("parent_tool_use_id").and_then(Value::as_str).unwrap_or_default();
+            self.route(parent, msg, out);
+            return None;
+        }
         match kind {
-            "system" => {
-                if msg.get("subtype").and_then(Value::as_str) == Some("init")
-                    && let Some(id) = msg.get("session_id").and_then(Value::as_str)
-                    && self.session_id.as_deref() != Some(id)
-                {
-                    self.session_id = Some(id.to_owned());
-                    out.push(AgentEvent::SessionReady { native_session_id: Some(id.to_owned()) });
+            "system" => match msg.get("subtype").and_then(Value::as_str) {
+                Some("init") => {
+                    if let Some(id) = msg.get("session_id").and_then(Value::as_str)
+                        && self.session_id.as_deref() != Some(id)
+                    {
+                        self.session_id = Some(id.to_owned());
+                        out.push(AgentEvent::SessionReady {
+                            native_session_id: Some(id.to_owned()),
+                        });
+                    }
                 }
-            }
+                Some("task_started") => self.on_task_started(msg, out),
+                Some("task_notification") => self.on_task_notification(msg, out),
+                _ => {}
+            },
             "stream_event" if !from_subagent => {
                 if let Some(event) = msg.get("event") {
                     self.on_stream_event(event, out);
                 }
             }
-            "assistant" if !from_subagent => self.on_assistant(msg, out),
-            "user" if !from_subagent => self.on_user(msg, out),
+            "assistant" => self.on_assistant(msg, out),
+            "user" => self.on_user(msg, out),
             "rate_limit_event" => {
                 if let Some(limit) = map::rate_limit(msg) {
                     self.rate_limit = Some(limit);
@@ -237,6 +491,17 @@ impl Translator {
             name,
             input,
         };
+        if is_agent_tool(&info.name) {
+            // Shown as a subagent, not as a tool call.
+            self.start_task(id, TaskKind::Agent, &info, out);
+            self.tools.insert(id.to_owned(), info);
+            return;
+        }
+        if info.name == "Bash"
+            && info.input.get("run_in_background").and_then(Value::as_bool) == Some(true)
+        {
+            self.start_task(id, TaskKind::Command, &info, out);
+        }
         out.push(AgentEvent::ToolStart {
             tool_call_id: id.to_owned(),
             kind: info.kind,
@@ -262,6 +527,24 @@ impl Translator {
                 continue;
             }
             let Some(id) = block.get("tool_use_id").and_then(Value::as_str) else { continue };
+            // A subagent that ran in the foreground ends with its tool result.
+            if let Some(track) = self.bg.get_mut(id)
+                && track.kind == TaskKind::Agent
+                && !track.background
+                && !track.ended
+            {
+                track.ended = true;
+                let duration_ms = Some(track.started.elapsed().as_millis() as u64);
+                let failed = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                self.close_sub(id, out);
+                out.push(AgentEvent::TaskEnded {
+                    task_id: id.to_owned(),
+                    status: if failed { TaskStatus::Failed } else { TaskStatus::Completed },
+                    duration_ms,
+                    summary: None,
+                });
+                continue;
+            }
             if !self.open_tools.iter().any(|t| t == id) {
                 continue;
             }
@@ -315,6 +598,25 @@ impl Translator {
         self.api_message = None;
         for tool_call_id in std::mem::take(&mut self.open_tools) {
             out.push(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
+        }
+        // A foreground subagent cannot outlive its turn; background tasks can.
+        let open: Vec<(String, u64)> = self
+            .bg
+            .iter_mut()
+            .filter(|(_, t)| !t.ended && !t.background)
+            .map(|(id, t)| {
+                t.ended = true;
+                (id.clone(), t.started.elapsed().as_millis() as u64)
+            })
+            .collect();
+        for (task_id, took) in open {
+            self.close_sub(&task_id, out);
+            out.push(AgentEvent::TaskEnded {
+                task_id,
+                status: TaskStatus::Failed,
+                duration_ms: Some(took),
+                summary: None,
+            });
         }
         // Tool calls are only looked up within their turn.
         self.tools.clear();
@@ -492,6 +794,96 @@ mod tests {
             items: vec![PlanItem { content: "Do it".into(), status: PlanItemStatus::InProgress }]
         }));
         assert!(!events.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. })));
+    }
+
+    /// Doc-derived from 2.1.331's stream: a foreground subagent with its own
+    /// tool call, a background command, and the `task_*` system messages.
+    const SUBAGENTS: &str = include_str!("../../tests/fixtures/claude/subagents.jsonl");
+
+    #[test]
+    fn subagents_get_their_own_steps_and_end() {
+        let mut t = Translator::new(None);
+        let (events, _) = feed(&mut t, SUBAGENTS);
+        let started: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskStarted {
+                    task_id, kind, description, model, stoppable, ..
+                } => {
+                    Some((task_id.as_str(), *kind, description.as_str(), model.clone(), *stoppable))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started[0], ("toolu_agent", TaskKind::Agent, "Find the config", None, false));
+        // `task_started` gives the CLI's id, so it can now be stopped.
+        assert!(started.contains(&("toolu_agent", TaskKind::Agent, "Find the config", None, true)));
+        // The subagent's first message names its model.
+        assert!(
+            started
+                .iter()
+                .any(|s| s.0 == "toolu_agent" && s.3.as_deref() == Some("claude-opus-5-5"))
+        );
+        assert!(
+            started.iter().any(|s| s.0 == "toolu_bg"
+                && s.1 == TaskKind::Command
+                && s.2 == "Run the dev server")
+        );
+        assert!(started.iter().any(|s| s.0 == "toolu_bg" && s.4), "stoppable once its id is known");
+
+        // The Agent tool call is not a tool line of the chat.
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::ToolStart { tool_call_id, .. } if tool_call_id == "toolu_agent")));
+        // Its own tool call and text are wrapped.
+        let inner: Vec<&AgentEvent> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskEvent { task_id, event, at_ms } if task_id == "toolu_agent" => {
+                    assert!(at_ms.is_some());
+                    Some(event.as_ref())
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(inner.iter().any(|e| matches!(e, AgentEvent::ToolStart { title, .. } if title.contains("cat config.toml"))));
+        assert!(inner.iter().any(|e| matches!(e, AgentEvent::ToolEnd { ok: true, .. })));
+        assert!(inner.iter().any(|e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Found it in config.toml.")));
+        // The subagent's text never shows as the chat's.
+        assert!(!events.iter().any(
+            |e| matches!(e, AgentEvent::MessageDone { text, .. } if text.contains("Found it"))
+        ));
+
+        let ended: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskEnded { task_id, status, duration_ms, summary } => {
+                    Some((task_id.as_str(), *status, duration_ms.is_some(), summary.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            vec![
+                ("toolu_agent", TaskStatus::Completed, true, None),
+                ("toolu_bg", TaskStatus::Failed, true, Some("exited with code 1".into())),
+            ]
+        );
+        assert_eq!(t.native_task_id("toolu_bg"), None, "an ended task cannot be stopped");
+    }
+
+    #[test]
+    fn a_foreground_subagent_left_open_fails_at_the_end_of_the_turn() {
+        let mut t = Translator::new(None);
+        let (mut events, _) = feed(
+            &mut t,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[{"type":"tool_use","id":"a1","name":"Task","input":{"description":"Look around","prompt":"x","subagent_type":"Explore"}}]}}"#,
+        );
+        assert!(
+            matches!(&events[0], AgentEvent::TaskStarted { subagent_type: Some(t), .. } if t == "Explore")
+        );
+        events.clear();
+        t.flush(&mut events);
+        assert!(matches!(&events[0], AgentEvent::TaskEnded { status: TaskStatus::Failed, .. }));
     }
 
     #[test]

@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 
-use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::dialog::{self, ButtonKind};
+use bhippi_ui::icons::Icon;
+use bhippi_ui::theme::{TEXT_META, Theme};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, MouseButton, Window, div, prelude::*,
-    px, rgba,
+    AnyElement, AppContext as _, Context, Entity, MouseButton, Window, div, prelude::*, px,
 };
 
 use super::Shell;
@@ -98,98 +98,55 @@ impl Shell {
     ) -> Option<AnyElement> {
         let dialog = self.new_project.as_ref()?;
         let input = dialog.input.clone();
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            let hover = if primary { theme.accent } else { theme.bg_hover };
-            div()
-                .id(id)
-                .px_3()
-                .py_1p5()
-                .rounded(px(7.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .when(primary, |b| b.bg(theme.accent).text_color(rgba(0xffffffff)))
-                .when(!primary, |b| b.border_1().border_color(theme.border))
-                .hover(move |s| s.bg(hover).opacity(0.9))
-                .child(label)
-        };
+        let intro = format!(
+            "A new folder in {}, set up as a git repository, with a first chat.",
+            self.projects_root.display()
+        );
         Some(
-            div()
+            dialog::backdrop()
                 .id("new-project-backdrop")
                 .occlude()
-                .absolute()
-                .inset_0()
-                .flex()
-                .flex_col()
-                .items_center()
+                .items_start()
                 .pt(px(140.))
-                .bg(rgba(0x00000052))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| this.close_new_project(cx)),
                 )
                 .child(
-                    div()
-                        .id("new-project")
-                        .w(px(460.))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(theme.popover)
-                        .border_1()
-                        .border_color(theme.window_border)
-                        .shadow_2xl()
-                        .text_color(theme.text)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(icon(Icon::FolderPlus).size(px(18.)).text_color(theme.text_muted))
-                                .child(
-                                    div()
-                                        .text_size(px(16.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child("New project"),
-                                ),
-                        )
-                        .child(div().text_size(px(13.)).text_color(theme.text_muted).child(format!(
-                            "A new folder in {}, set up as a git repository, with a first chat.",
-                            self.projects_root.display()
-                        )))
-                        .child(
-                            div()
-                                .px_3()
-                                .py_2()
-                                .rounded(px(8.))
-                                .bg(theme.bg)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_size(px(14.))
-                                .child(input.clone()),
-                        )
+                    dialog::card("new-project", 460., theme)
+                        .child(dialog::icon_title(Icon::FolderPlus, "New project", theme))
+                        .child(dialog::body(intro, theme))
+                        .child(dialog::field(theme).child(input.clone()))
                         .children(dialog.error.clone().map(|error| {
-                            div().text_size(px(12.)).text_color(theme.danger).child(error)
+                            div().text_size(px(TEXT_META)).text_color(theme.danger).child(error)
                         }))
                         .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
+                            dialog::buttons()
                                 .child(
-                                    button("new-project-cancel", "Cancel", false).on_click(
+                                    dialog::button(
+                                        "new-project-cancel",
+                                        "Cancel",
+                                        ButtonKind::Secondary,
+                                        theme,
+                                    )
+                                    .on_click(
                                         cx.listener(|this, _, _, cx| this.close_new_project(cx)),
                                     ),
                                 )
-                                .child(button("new-project-create", "Create", true).on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        let name = input.read(cx).text().to_string();
-                                        this.submit_new_project(&name, window, cx);
-                                    }),
-                                )),
+                                .child(
+                                    dialog::button(
+                                        "new-project-create",
+                                        "Create",
+                                        ButtonKind::Primary,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| {
+                                            let name = input.read(cx).text().to_string();
+                                            this.submit_new_project(&name, window, cx);
+                                        },
+                                    )),
+                                ),
                         ),
                 )
                 .into_any_element(),

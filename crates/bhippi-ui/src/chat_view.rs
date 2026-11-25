@@ -25,10 +25,13 @@ use crate::markdown::{
     self, MarkdownStyle, StreamingMarkdown, render_markdown, render_markdown_block,
 };
 use crate::text_input::{TextInput, TextInputEvent};
-use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font, ui_prefs};
+use crate::theme::{
+    BUTTON_H, FONT_UI, PANE_HEADER_H, RADIUS, RADIUS_LG, RADIUS_SM, TEXT_META, TEXT_UI, Theme,
+    active_theme, mono_family, mono_font, ui_prefs,
+};
 use crate::transcript::{
     AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, HandoffLink, HandoffReport,
-    ToolCall, ToolState, Transcript, TranscriptItem,
+    SubagentGroup, TaskInfo, TaskState, ToolCall, ToolState, Transcript, TranscriptItem,
 };
 
 const KEY_CONTEXT: &str = "BhippiChatView";
@@ -82,6 +85,10 @@ pub enum ChatViewEvent {
     /// The composer's mic was pressed (only when the host turned it on with
     /// [`ChatView::set_mic`]).
     Mic,
+    /// A subagent was clicked: show what it did.
+    OpenTask {
+        task_id: String,
+    },
 }
 
 /// One row of the transcript list: a whole item, or one markdown block of a
@@ -155,6 +162,8 @@ pub struct ChatView {
     /// The composer's mic: `None` while the host has no voice for it
     /// ("coming soon"), else whether it is listening.
     mic: Option<bool>,
+    /// A view of what a subagent did: no composer.
+    read_only: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -230,6 +239,7 @@ impl ChatView {
             mode_focus: cx.focus_handle(),
             dismissed: None,
             mic: None,
+            read_only: false,
             _subscriptions: subscriptions,
         }
     }
@@ -282,6 +292,12 @@ impl ChatView {
     }
 
     /// The compact look for a small host (see the field).
+    /// Hides the composer (a subagent's steps, which cannot be replied to).
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        self.read_only = read_only;
+        cx.notify();
+    }
+
     pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
         if self.compact != compact {
             self.compact = compact;
@@ -361,7 +377,12 @@ impl ChatView {
         if matches!(event, AgentEvent::UserMessage { .. }) {
             self.following = true;
         }
-        if matches!(event, AgentEvent::Status { .. }) {
+        if matches!(
+            event,
+            AgentEvent::Status { .. }
+                | AgentEvent::TaskStarted { .. }
+                | AgentEvent::TaskEnded { .. }
+        ) {
             self.sync_ticker(cx);
         }
         cx.notify();
@@ -397,8 +418,15 @@ impl ChatView {
 
     /// Starts or stops the once-a-second redraw that moves the elapsed time.
     fn sync_ticker(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued) {
-            self.run_started.get_or_insert_with(Instant::now);
+        let turn = matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued);
+        // Subagents and background commands show live elapsed times too.
+        let tasks = self.transcript.tasks().iter().any(|t| t.state == TaskState::Running);
+        if turn || tasks {
+            if turn {
+                self.run_started.get_or_insert_with(Instant::now);
+            } else {
+                self.run_started = None;
+            }
             if self.ticker.is_none() {
                 self.ticker = Some(cx.spawn(async move |this, cx| {
                     loop {
@@ -831,8 +859,10 @@ impl Render for ChatView {
             .when(self.show_header, |view| view.child(self.render_header(&theme, cx)))
             .child(body)
             .children(self.render_working(&theme))
-            .children(self.render_provider_notice(&theme, cx))
-            .child(self.render_composer(&theme, window, cx))
+            .when(!self.read_only, |view| {
+                view.children(self.render_provider_notice(&theme, cx))
+                    .child(self.render_composer(&theme, window, cx))
+            })
     }
 }
 
@@ -848,7 +878,7 @@ impl ChatView {
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(44.))
+            .h(px(PANE_HEADER_H))
             .pl_4()
             .pr_2()
             .border_b_1()
@@ -870,7 +900,7 @@ impl ChatView {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(13.))
+                        .text_size(px(TEXT_UI))
                         .text_color(theme.text_faint)
                         .child(self.project_name.clone()),
                 )
@@ -889,7 +919,7 @@ impl ChatView {
                             div()
                                 .truncate()
                                 .font_family(mono_family(cx))
-                                .text_size(px(12.))
+                                .text_size(px(TEXT_META))
                                 .child(branch),
                         ),
                 )
@@ -902,7 +932,7 @@ impl ChatView {
                         .flex_none()
                         .items_center()
                         .gap_1p5()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .text_color(theme.text_muted)
                         .child(status_dot(status, theme))
                         .child(status.label()),
@@ -914,7 +944,7 @@ impl ChatView {
                         .flex_none()
                         .max_w(px(200.))
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(self.agent_name.clone()),
                 )
@@ -940,7 +970,7 @@ impl ChatView {
                 .items_center()
                 .justify_center()
                 .px_4()
-                .text_size(px(13.))
+                .text_size(px(TEXT_UI))
                 .text_color(theme.text_muted)
                 .child("Ask anything, or talk with the mic.")
                 .into_any_element();
@@ -991,11 +1021,11 @@ impl ChatView {
                         .max_w(px(COLUMN_WIDTH))
                         .px_4()
                         .py_2p5()
-                        .rounded(px(10.))
+                        .rounded(px(RADIUS_LG))
                         .bg(theme.warn_soft)
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(13.))
+                        .text_size(px(TEXT_UI))
                         .child(icon(Icon::Info).size(px(16.)).text_color(theme.warn))
                         .child(div().flex_1().min_w_0().child(message))
                         .child(
@@ -1004,7 +1034,7 @@ impl ChatView {
                                 .flex_none()
                                 .px_3()
                                 .py_1()
-                                .rounded(px(6.))
+                                .rounded(px(RADIUS_SM))
                                 .bg(theme.bg_raised)
                                 .border_1()
                                 .border_color(theme.border)
@@ -1045,7 +1075,7 @@ impl ChatView {
                     .gap_2()
                     .w_full()
                     .max_w(px(COLUMN_WIDTH))
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_UI))
                     .text_color(theme.text_muted)
                     .child(working_dots(theme))
                     .child(text)
@@ -1137,7 +1167,7 @@ impl ChatView {
                         )
                         .size(px(32.))
                         .rounded(px(9.))
-                        .when(listening, |b| b.bg(gpui::rgba(0xf0606040)))
+                        .when(listening, |b| b.bg(Hsla::from(theme.danger).opacity(0.25)))
                         .tooltip(picker::tooltip(if listening {
                             "Stop listening and send"
                         } else {
@@ -1346,6 +1376,7 @@ impl ChatView {
                     }))
                     .into_any_element()
             }
+            TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
         };
 
         div()
@@ -1357,6 +1388,151 @@ impl ChatView {
             .when(last_row, |row| row.pb(px(24.)))
             .child(div().w_full().max_w(px(COLUMN_WIDTH)).min_w_0().child(content))
             .into_any_element()
+    }
+}
+
+impl ChatView {
+    /// "2 subagents working ›" and, under it, one row per subagent on a
+    /// rail of status dots (amber running, green done, red failed).
+    fn render_subagents(
+        &self,
+        group: &SubagentGroup,
+        ix: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let tasks: Vec<&TaskInfo> =
+            group.task_ids.iter().filter_map(|id| self.transcript.task(id)).collect();
+        if tasks.is_empty() {
+            return div().into_any_element();
+        }
+        let now = bhippi_protocol::now_ms();
+        let running = tasks.iter().filter(|t| t.state == TaskState::Running).count();
+        let failed = tasks.iter().filter(|t| t.state == TaskState::Failed).count();
+        let noun = if tasks.len() == 1 { "subagent" } else { "subagents" };
+        let label = if running > 0 {
+            format!("{running} {} working", if running == 1 { "subagent" } else { "subagents" })
+        } else {
+            format!("{} {noun} finished", tasks.len())
+        };
+        let hidden_key = format!("subagents-hidden:{}", group.task_ids[0]);
+        let hidden = self.expanded.contains(&hidden_key);
+        let (accent, tint) = (theme.accent, gpui::Rgba { a: 0.14, ..theme.accent });
+        let header_id = SharedString::from(format!("subagents-{}", group.task_ids[0]));
+        let header = div()
+            .id(header_id.clone())
+            .group(header_id.clone())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px(px(6.))
+            .py(px(1.))
+            .ml(px(-6.))
+            .rounded(px(RADIUS_SM))
+            .text_size(px(14.))
+            .text_color(theme.text_muted)
+            .cursor_pointer()
+            .hover(move |s| s.bg(tint).text_color(accent))
+            .child(label)
+            .when(failed > 0 && running == 0, |h| {
+                h.child(div().text_color(theme.danger).child(format!("· {failed} failed")))
+            })
+            .child(
+                chevron(!hidden, theme.text_faint)
+                    .group_hover(header_id, move |s| s.text_color(accent)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&hidden_key, ix, cx)));
+
+        let last = tasks.len() - 1;
+        let rail_color = gpui::Rgba { a: 0.45, ..theme.text_faint };
+        let rows = tasks.iter().enumerate().map(|(i, task)| {
+            let color = task_color(task.state, theme);
+            let (files, added, removed) = task.changes();
+            let elapsed = task.elapsed_ms(now).map(|ms| elapsed_label(ms / 1000));
+            let task_id = task.task_id.clone();
+            let hover = theme.bg_hover;
+            let rail = div()
+                .relative()
+                .flex()
+                .flex_none()
+                .justify_center()
+                .items_center()
+                .w(px(12.))
+                .h_full()
+                .when(i > 0, |r| {
+                    r.child(div().absolute().top_0().h(px(12.)).w(px(1.)).bg(rail_color))
+                })
+                .when(i < last, |r| {
+                    r.child(div().absolute().bottom_0().h(px(12.)).w(px(1.)).bg(rail_color))
+                })
+                .child(div().size(px(8.)).rounded_full().bg(color));
+            div()
+                .id(SharedString::from(format!("subagent-{}", task.task_id)))
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(32.))
+                .px_2()
+                .ml(px(-8.))
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(rail)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(14.))
+                        .text_color(theme.text)
+                        .child(task.description.clone()),
+                )
+                .when(files > 0, |row| {
+                    row.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .gap_1()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(format!("{files} {}", if files == 1 { "file" } else { "files" }))
+                            .when(added > 0, |d| {
+                                d.child(div().text_color(theme.diff_add).child(format!("+{added}")))
+                            })
+                            .when(removed > 0, |d| {
+                                d.child(
+                                    div().text_color(theme.diff_del).child(format!("−{removed}")),
+                                )
+                            }),
+                    )
+                })
+                .children(elapsed.map(|e| {
+                    div().flex_none().text_size(px(TEXT_META)).text_color(theme.text_faint).child(e)
+                }))
+                .child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(ChatViewEvent::OpenTask { task_id: task_id.clone() });
+                }))
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            // In a row, so the hover pill is only as wide as its text.
+            .child(div().flex().child(header))
+            .when(!hidden, |col| col.child(div().flex().flex_col().children(rows)))
+            .into_any_element()
+    }
+}
+
+/// Amber while it runs, green when done, red when it failed, grey when stopped.
+pub fn task_color(state: TaskState, theme: &Theme) -> gpui::Rgba {
+    match state {
+        TaskState::Running => theme.progress,
+        TaskState::Completed => theme.success,
+        TaskState::Failed => theme.danger,
+        TaskState::Stopped => theme.text_faint,
     }
 }
 
@@ -1477,7 +1653,7 @@ fn tool_card(
         }
         ToolState::Failed => div()
             .flex_none()
-            .text_size(px(12.))
+            .text_size(px(TEXT_META))
             .text_color(theme.danger)
             .child("Failed")
             .into_any_element(),
@@ -1499,9 +1675,9 @@ fn tool_card(
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .text_size(px(13.))
+                .text_size(px(TEXT_UI))
                 .when(tool.kind == ToolKind::Bash, |title| {
-                    title.font(mono.clone()).text_size(px(12.5))
+                    title.font(mono.clone()).text_size(px(TEXT_META))
                 })
                 .child(title),
         )
@@ -1512,7 +1688,7 @@ fn tool_card(
         .flex()
         .flex_col()
         .w_full()
-        .rounded(px(10.))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(theme.border)
         .bg(theme.panel)
@@ -1530,13 +1706,13 @@ fn tool_card(
         if elided > 0 {
             body = body.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_faint)
                     .child(format!("… {elided} earlier lines")),
             );
         }
         body = body.child(if output.is_empty() {
-            div().text_size(px(12.5)).text_color(theme.text_faint).child(
+            div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(
                 if tool.state == ToolState::Running {
                     "Waiting for output…"
                 } else {
@@ -1564,7 +1740,7 @@ fn approval_card(
         .gap_2()
         .w_full()
         .p_3()
-        .rounded(px(10.))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(warn.opacity(0.45))
         .bg(theme.warn_soft)
@@ -1575,7 +1751,7 @@ fn approval_card(
                 .gap_2()
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.warn)
                         .child("Permission needed"),
@@ -1588,7 +1764,7 @@ fn approval_card(
         card = card.child(mono_block(detail, &mono, theme)).when(elided > 0, |card| {
             card.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_faint)
                     .child(format!("{elided} more lines not shown")),
             )
@@ -1634,7 +1810,7 @@ fn approval_card(
                 ApprovalState::Decided(ApprovalDecision::Deny) => ("Denied", theme.danger),
                 _ => ("Answered", theme.text_muted),
             };
-            card.child(div().text_size(px(12.5)).text_color(color).child(label))
+            card.child(div().text_size(px(TEXT_META)).text_color(color).child(label))
         }
     }
 }
@@ -1648,7 +1824,7 @@ fn plan_card(items: &[PlanItem], running: bool, theme: &Theme) -> impl IntoEleme
         .w_full()
         .px(px(14.))
         .py(px(12.))
-        .rounded(px(10.))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(theme.border)
         .children(items.iter().enumerate().map(|(ix, item)| {
@@ -1794,7 +1970,7 @@ fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<
         .w_full()
         .px_3()
         .py(px(10.))
-        .rounded(px(10.))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(theme.border)
         .bg(theme.bg_raised)
@@ -1807,7 +1983,7 @@ fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<
                 .items_center()
                 .justify_center()
                 .size(px(28.))
-                .rounded(px(8.))
+                .rounded(px(RADIUS))
                 .bg(theme.bg_active)
                 .child(icon(Icon::Switch).text_color(theme.accent)),
         )
@@ -1830,7 +2006,7 @@ fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<
                                 .child(link.chat_name.clone()),
                         ),
                 )
-                .child(div().text_size(px(12.)).text_color(theme.text_faint).child(detail)),
+                .child(div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(detail)),
         )
         .child(icon(Icon::ChevronRight).text_color(theme.text_faint))
 }
@@ -1842,7 +2018,7 @@ fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoEle
         .flex()
         .flex_col()
         .w_full()
-        .rounded(px(10.))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(theme.border)
         .bg(theme.bg_raised)
@@ -1859,14 +2035,14 @@ fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoEle
                 .child(icon(Icon::File).size(px(14.)).text_color(theme.accent))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(TEXT_UI))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
                         .child("Handoff brief"),
                 )
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(format!("from {from} · the work continues here")),
                 ),
@@ -1896,7 +2072,7 @@ fn report_card(report: &HandoffReport, ix: usize, theme: &Theme) -> gpui::Statef
         .w_full()
         .px_3()
         .py(px(10.))
-        .rounded(px(10.))
+        .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(theme.border)
         .cursor_pointer()
@@ -1908,7 +2084,7 @@ fn report_card(report: &HandoffReport, ix: usize, theme: &Theme) -> gpui::Statef
                 .items_center()
                 .justify_center()
                 .size(px(28.))
-                .rounded(px(8.))
+                .rounded(px(RADIUS))
                 .bg(theme.bg_active)
                 .child(icon(glyph).text_color(color)),
         )
@@ -1929,7 +2105,7 @@ fn report_card(report: &HandoffReport, ix: usize, theme: &Theme) -> gpui::Statef
                 .when(!summary.is_empty(), |col| {
                     col.child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(TEXT_UI))
                             .line_height(relative(1.45))
                             .text_color(theme.text_muted)
                             .child(summary),
@@ -1937,7 +2113,7 @@ fn report_card(report: &HandoffReport, ix: usize, theme: &Theme) -> gpui::Statef
                 })
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(format!("Report from the handoff · Open {}", report.chat_name)),
                 ),
@@ -1953,7 +2129,7 @@ fn notice(glyph: Icon, message: String, color: gpui::Rgba, tint: gpui::Rgba) -> 
         .w_full()
         .px_3()
         .py_2()
-        .rounded(px(8.))
+        .rounded(px(RADIUS))
         .bg(tint)
         .text_size(px(14.))
         .line_height(relative(1.5))
@@ -1982,7 +2158,7 @@ fn resets_in(resets_at: i64) -> String {
 
 fn section_label(label: &'static str, theme: &Theme) -> impl IntoElement {
     div()
-        .text_size(px(11.))
+        .text_size(px(TEXT_META))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_faint)
         .child(label)
@@ -1993,10 +2169,10 @@ fn mono_block(text: &str, mono: &gpui::Font, theme: &Theme) -> Div {
         .w_full()
         .px_2p5()
         .py_2()
-        .rounded(px(6.))
+        .rounded(px(RADIUS_SM))
         .bg(theme.code_bg)
         .font(mono.clone())
-        .text_size(px(12.5))
+        .text_size(px(TEXT_META))
         .line_height(relative(1.5))
         .text_color(theme.text)
         .child(text.trim_end().replace('\t', "    "))
@@ -2032,9 +2208,9 @@ fn kind_badge(kind: ToolKind, theme: &Theme) -> impl IntoElement {
         .items_center()
         .h(px(20.))
         .px(px(7.))
-        .rounded(px(5.))
+        .rounded(px(RADIUS_SM))
         .bg(theme.bg_hover)
-        .text_size(px(11.))
+        .text_size(px(TEXT_META))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_muted)
         .child(kind_label(kind))
@@ -2051,12 +2227,12 @@ fn pill_button(
         .id(SharedString::from(id))
         .flex()
         .items_center()
-        .h(px(30.))
+        .h(px(BUTTON_H))
         .px_3()
-        .rounded(px(8.))
+        .rounded(px(RADIUS_SM))
         .bg(bg)
         .text_color(text)
-        .text_size(px(13.))
+        .text_size(px(TEXT_UI))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .when_some(border, |button, border| button.border_1().border_color(border))
@@ -2075,7 +2251,7 @@ fn icon_button(id: &'static str, glyph: Icon, theme: &Theme) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .size(px(28.))
-        .rounded(px(6.))
+        .rounded(px(RADIUS_SM))
         .cursor_pointer()
         .hover(move |style| style.bg(hover_bg))
         .child(
@@ -2142,7 +2318,7 @@ fn compact_number(n: u64) -> String {
 }
 
 /// "17s", "6m 17s", "1h 02m".
-fn elapsed_label(seconds: u64) -> String {
+pub fn elapsed_label(seconds: u64) -> String {
     match seconds {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),

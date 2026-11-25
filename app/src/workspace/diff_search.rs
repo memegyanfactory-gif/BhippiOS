@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::theme::{TEXT_META, TEXT_UI, TOOLBAR_H, Theme};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{AnyElement, AppContext as _, Context, Entity, Window, div, point, prelude::*, px};
 
@@ -210,21 +210,26 @@ impl Workspace {
                 .flex_none()
                 .items_center()
                 .gap_1()
-                .h(px(36.))
+                .h(px(TOOLBAR_H))
                 .pl_3()
                 .pr_1p5()
                 .border_b_1()
                 .border_color(theme.border)
                 .bg(theme.panel)
-                .child(icon(Icon::Search).size(px(13.)).text_color(theme.text_faint))
+                .child(icon(Icon::Search).size(px(14.)).text_color(theme.text_faint))
                 .child(
-                    div().flex_1().min_w_0().ml_1().text_size(px(13.)).child(search.input.clone()),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .ml_1()
+                        .text_size(px(TEXT_UI))
+                        .child(search.input.clone()),
                 )
                 .child(
                     div()
                         .flex_none()
                         .px_1()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .text_color(if count == 0 && !search.query.is_empty() {
                             theme.danger
                         } else {

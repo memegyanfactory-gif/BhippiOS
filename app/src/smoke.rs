@@ -6,6 +6,8 @@
 //! - `BHIPPI_SMOKE_AGENT`: agent to talk to (default: the demo agent). A real
 //!   agent spends the signed-in account's usage, so only one chat talks then.
 //! - `BHIPPI_SMOKE_HOLD_MS`: keep the window up this long at the end, for a screenshot.
+//! - `BHIPPI_SMOKE_SIZE`: the window's size, e.g. `1280x688` (what a 1920×1080
+//!   display at 150% leaves), to check layouts at higher display scales.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
 //!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, `pane-browser`,
@@ -53,7 +55,16 @@
 //!   (Sun with the "… finished" report cards), `brief-card` (Mercury, which
 //!   got Sun's agent-written brief, showing the "Handoff brief" card),
 //!   `settings-voice-devices` (Settings › Voice with made-up microphones and
-//!   speakers; nothing is listed or opened). The run never installs the
+//!   speakers; nothing is listed or opened), `settings-voice-model` (the
+//!   local Whisper model as if a third downloaded; nothing is downloaded),
+//!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
+//!   in the transcript, the Background tasks list and one subagent's steps),
+//!   `sidebar-states` (the default panes with Earth's row hovered),
+//!   `error-toast` (the workspace's error toast, made up), `approval` (a
+//!   made-up approval card in the focused chat; nothing waits on it),
+//!   `pane-claude-voice` (a terminal tab titled Claude, running `cmd`, with
+//!   the "/voice tap" hint).
+//!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
 use std::path::PathBuf;
@@ -100,6 +111,19 @@ pub fn run(
                     "add-menu" => workspace.demo_sidebar_menu(true, cx),
                     "app-menu" => workspace.demo_sidebar_menu(false, cx),
                     "bypass-confirm" => workspace.demo_bypass_confirm(),
+                    "error-toast" => workspace.demo_error(cx),
+                    // Four chats in panes, Neptune selected, Earth hovered.
+                    "sidebar-states" => workspace.demo_sidebar_hover("Earth", cx),
+                    "approval" => workspace.demo_approval(cx),
+                    // Made-up subagents (nothing runs them): the transcript's
+                    // list and the Session pane, the task list, a subagent's steps.
+                    "subagents" | "subagents-tasks" | "subagent-detail" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                        }
+                        let what = show.trim_start_matches("subagents").trim_start_matches("subagent");
+                        workspace.demo_subagents(what.trim_start_matches('-'), window, cx);
+                    }
                     "sidebar-empty" => workspace.demo_no_projects(cx),
                     // The newest chat (unstarted) on an agent that cannot run:
                     // Codex signed out, Gemini not installed (on this PC).
@@ -206,13 +230,15 @@ pub fn run(
                             let tabs = match show.as_str() {
                                 "pane-code" => "files".to_string(),
                                 "pane-diff-split" | "pane-diff-search" => "diff".to_string(),
-                                "pane-dev-server" => "terminal".to_string(),
+                                "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 other => other.trim_start_matches("pane-").to_string(),
                             };
                             workspace.show_alone_with_tab(&id, &tabs, window, cx);
                             match show.as_str() {
                                 "pane-diff-split" => workspace.set_diff_split(true, window, cx),
                                 "pane-diff-search" => workspace.demo_diff_search("line", window, cx),
+                                // A tab titled Claude (cmd, nothing signed in): the /voice tap hint.
+                                "pane-claude-voice" => workspace.demo_claude_terminal(window, cx),
                                 // A shell prints a dev server's address (only an echo).
                                 "pane-dev-server" => workspace.demo_terminal_command(
                                     concat!(
@@ -319,6 +345,16 @@ pub fn run(
                 "settings-voice-devices" => {
                     shell.demo_voice_devices();
                     shell.open_settings(Section::Voice, cx);
+                }
+                "settings-voice-model" => {
+                    shell.demo_voice_devices();
+                    shell.demo_voice_model(bhippi_voice::model::ModelState::Downloading {
+                        received: 49 * 1024 * 1024,
+                        total: Some(141 * 1024 * 1024),
+                    });
+                    shell.open_settings(Section::Voice, cx);
+                    // To Speech recognition and the model.
+                    shell.scroll_settings_down(560.);
                 }
                 "orchestrator" | "orchestrator-pill" => {
                     shell.open_orchestrator(cx);
@@ -865,7 +901,7 @@ async fn check(
             )
         })
         .ok();
-    let (w, h) = crate::shell::window_state::DEFAULT_SIZE;
+    let (w, h) = crate::shell::window_state::smoke_size();
     if frame != Some((w, h, false)) {
         failures.push(format!("the app window is {frame:?}, expected {w}x{h}, not maximised"));
     }

@@ -104,7 +104,7 @@ impl Shell {
             .flex_col()
             .gap_1()
             .p_3()
-            .rounded(px(10.))
+            .rounded(px(8.))
             .bg(glass::row())
             .border_1()
             .border_color(glass::edge())
@@ -189,18 +189,15 @@ impl Shell {
         let account = &status.account;
         let id = account.id.clone();
         let (state_text, state_colour) = match &status.state {
-            AccountState::Ready => ("Ready".to_string(), rgba(0x9be7a8ff)),
+            AccountState::Ready => ("Ready".to_string(), glass::success()),
             AccountState::Exhausted { until, reason } => {
                 let when = Local
                     .timestamp_opt(*until, 0)
                     .single()
                     .map_or_else(|| "later".to_string(), |t| t.format("%-I:%M %p").to_string());
-                (
-                    format!("{} until {when}", reason.map_or("Paused", |r| r.label())),
-                    rgba(0xffcf70ff),
-                )
+                (format!("{} until {when}", reason.map_or("Paused", |r| r.label())), glass::warn())
             }
-            AccountState::NeedsLogin => ("Needs sign-in".to_string(), rgba(0xff8a80ff)),
+            AccountState::NeedsLogin => ("Needs sign-in".to_string(), glass::danger()),
             AccountState::Disabled => ("Off".to_string(), glass::faint()),
         };
         let kind = match account.kind {
@@ -395,7 +392,7 @@ fn small_toggle(id: SharedString, on: bool) -> gpui::Stateful<gpui::Div> {
         .p(px(2.))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { rgba(0x34c759ff) } else { glass::control_hover() })
+        .bg(if on { glass::accent() } else { glass::control_hover() })
         .flex()
         .when(on, |d| d.justify_end())
         .child(div().size(px(14.)).rounded_full().bg(rgba(0xffffffff)))

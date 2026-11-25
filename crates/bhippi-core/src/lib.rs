@@ -112,8 +112,13 @@ pub struct ChatSettings {
 
 enum ChatCommand {
     Send(String, ChatTarget),
-    Approve { approval_id: String, decision: ApprovalDecision },
+    Approve {
+        approval_id: String,
+        decision: ApprovalDecision,
+    },
     Interrupt,
+    /// Stop one background task of the running session.
+    StopTask(String),
     Close,
 }
 
@@ -332,6 +337,12 @@ impl Core {
     /// `Idle` without starting its agent. The chat stays usable.
     pub fn interrupt(&self, chat_id: &str) {
         self.command_existing(chat_id, ChatCommand::Interrupt);
+    }
+
+    /// Stops one background task (a subagent or command) of the chat's
+    /// session, when its agent can (`TaskStarted::stoppable`).
+    pub fn stop_task(&self, chat_id: &str, task_id: &str) {
+        self.command_existing(chat_id, ChatCommand::StopTask(task_id.to_string()));
     }
 
     /// Ends the chat's agent session, e.g. when the chat is archived. A queued
@@ -1333,6 +1344,11 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                     }
                 }
                 Ok(ChatCommand::Interrupt) => actor.on_interrupt().await,
+                Ok(ChatCommand::StopTask(task_id)) => {
+                    if let Some(handle) = &actor.session {
+                        let _ = handle.commands.send(SessionCommand::StopTask(task_id)).await;
+                    }
+                }
             },
             // The actor holds a sender, so this channel never closes while it runs.
             Ok(ticket) = grants_rx.recv() => actor.on_grant(ticket).await,

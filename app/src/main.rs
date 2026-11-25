@@ -164,7 +164,7 @@ fn main() -> Result<()> {
         // size so their screenshots compare, and remember nothing.
         let (min_w, min_h) = shell::window_state::MIN_SIZE;
         let (bounds, display_id) = if launch.smoke {
-            let (w, h) = shell::window_state::DEFAULT_SIZE;
+            let (w, h) = shell::window_state::smoke_size();
             (WindowBounds::Windowed(Bounds::centered(None, size(px(w), px(h)), cx)), None)
         } else {
             shell::window_state::initial(&store, cx)

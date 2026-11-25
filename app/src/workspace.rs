@@ -14,6 +14,7 @@ mod overview;
 mod session_pane;
 mod side_pane;
 mod sidebar;
+mod tasks_pane;
 mod terminal_pane;
 mod worktree_ui;
 
@@ -28,7 +29,7 @@ use bhippi_core::{
 };
 use bhippi_protocol::{AgentEvent, Chat, PermissionMode, Project, WorkspaceMode};
 use bhippi_store::Store;
-use bhippi_ui::theme::{FONT_UI, Theme, active_theme};
+use bhippi_ui::theme::{FONT_UI, TEXT_META, Theme, active_theme};
 use bhippi_ui::{
     ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus, TextInput,
 };
@@ -218,12 +219,16 @@ pub struct Workspace {
     browser: files::BrowserState,
     /// Session overview sections the user folded away.
     session_closed: HashSet<session_pane::Section>,
+    /// The Session pane's Background tasks, subagent and terminal views.
+    tasks: tasks_pane::TasksState,
     /// The Diff pane's scroll position, so its file list can jump to a file.
     diff_scroll: gpui::ScrollHandle,
     /// Keyboard focus inside the Diff pane (Ctrl+F searches it).
     diff_focus: gpui::FocusHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
+    /// The "/voice tap" hint over a terminal running Claude was closed.
+    terminal_voice_hint_dismissed: bool,
     /// The built-in browser (the Browser pane).
     web: Option<Entity<crate::browser::BrowserView>>,
     /// Project whose removal is awaiting confirmation.
@@ -341,9 +346,11 @@ impl Workspace {
             changes: changes::ChangesState::default(),
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
+            tasks: tasks_pane::TasksState::default(),
             diff_scroll: gpui::ScrollHandle::new(),
             diff_focus: cx.focus_handle(),
             terminals: None,
+            terminal_voice_hint_dismissed: false,
             web: None,
             confirm_remove: None,
             error: None,
@@ -1131,6 +1138,9 @@ impl Workspace {
             ChatViewEvent::OpenChat { chat_id: other } => {
                 self.open_chat(other, OpenMode::Replace, window, cx);
             }
+            ChatViewEvent::OpenTask { task_id } => {
+                self.open_task(chat_id, task_id, window, cx);
+            }
             ChatViewEvent::Approve { approval_id, decision } => {
                 self.core.approve(chat_id, approval_id.clone(), *decision);
             }
@@ -1339,82 +1349,80 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The smoke run's error toast (nothing failed).
+    pub fn demo_error(&mut self, cx: &mut Context<Self>) {
+        self.error = Some("Could not start the terminal: the shell exited at once.".into());
+        cx.notify();
+    }
+
+    /// The smoke run's approval card: a made-up request shown in the focused
+    /// chat's view only (no agent is waiting on it).
+    pub fn demo_approval(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned()) else {
+            return;
+        };
+        view.update(cx, |view, cx| {
+            view.push(
+                &bhippi_protocol::AgentEvent::ApprovalRequest {
+                    approval_id: "demo-approval".into(),
+                    tool_call_id: None,
+                    kind: bhippi_protocol::ToolKind::Bash,
+                    title: "Run cargo test --workspace".into(),
+                    detail: Some("in the Mercury worktree".into()),
+                },
+                cx,
+            )
+        });
+    }
+
     /// The smoke run's view of the question.
     pub fn demo_bypass_confirm(&mut self) {
         self.confirm_bypass = self.focused_chat_id();
     }
 
     fn render_bypass_confirm(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use bhippi_ui::dialog::{self, ButtonKind};
         let chat_id = self.confirm_bypass.clone()?;
-        let hover = theme.bg_hover;
-        let danger = theme.danger;
-        let button = |id: &'static str, label: &'static str| {
-            div()
-                .id(id)
-                .px_3()
-                .py_1p5()
-                .rounded(px(6.))
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .cursor_pointer()
-                .child(label)
-        };
         Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::rgba(0x00000066))
+            dialog::backdrop()
                 .child(
-                    div()
-                        .id("bypass-confirm")
-                        .w(px(440.))
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_5()
-                        .rounded(px(12.))
-                        .bg(theme.popover)
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow_lg()
-                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Turn on Bypass permissions?"),
-                        )
-                        .child(div().text_size(px(13.)).text_color(theme.text_muted).child(
+                    dialog::card("bypass-confirm", 440., theme)
+                        .child(dialog::icon_title(
+                            bhippi_ui::icons::Icon::AlertCircle,
+                            "Turn on Bypass permissions?",
+                            theme,
+                        ))
+                        .child(dialog::body(
                             "Agents in Bypass mode run commands and change or delete files \
                              without asking you first, including outside the project. Only use \
                              it in folders that are backed up or that you can afford to lose.",
+                            theme,
                         ))
-                        .child(div().text_size(px(12.)).text_color(theme.text_faint).child(
+                        .child(div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(
                             "This is asked once. Settings › Permissions can turn it off again.",
                         ))
                         .child(
-                            div()
-                                .flex()
-                                .justify_end()
-                                .gap_2()
+                            dialog::buttons()
                                 .child(
-                                    button("bypass-cancel", "Cancel")
-                                        .bg(theme.bg_raised)
-                                        .border_1()
-                                        .border_color(theme.border)
-                                        .hover(move |s| s.bg(hover))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.close_bypass_confirm(cx)
-                                        })),
+                                    dialog::button(
+                                        "bypass-cancel",
+                                        "Cancel",
+                                        ButtonKind::Secondary,
+                                        theme,
+                                    )
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.close_bypass_confirm(cx)),
+                                    ),
                                 )
                                 .child(
-                                    button("bypass-allow", "Turn on and use")
-                                        .bg(danger)
-                                        .text_color(gpui::rgba(0xffffffff))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                    dialog::button(
+                                        "bypass-allow",
+                                        "Turn on and use",
+                                        ButtonKind::Danger,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, _, cx| {
                                             this.with_store(|s| {
                                                 s.set_setting(
                                                     crate::prefs::BYPASS_ALLOWED_KEY,
@@ -1431,7 +1439,8 @@ impl Workspace {
                                                 cx,
                                             );
                                             cx.notify();
-                                        })),
+                                        },
+                                    )),
                                 ),
                         ),
                 )
@@ -1545,6 +1554,7 @@ impl Render for Workspace {
         if self.is_side_shown(PaneTab::Files) {
             self.ensure_file_filter(cx);
         }
+        self.sync_session_view(cx);
 
         div()
             .key_context("Workspace")

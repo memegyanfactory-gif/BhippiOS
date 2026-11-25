@@ -58,10 +58,14 @@ pub enum Icon {
     FoldVertical,
     UnfoldVertical,
     FileCode,
+    Laptop,
+    Agent,
+    Plug,
+    ArrowLeft,
 }
 
 impl Icon {
-    pub const ALL: [Self; 44] = [
+    pub const ALL: [Self; 48] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -106,6 +110,10 @@ impl Icon {
         Self::FoldVertical,
         Self::UnfoldVertical,
         Self::FileCode,
+        Self::Laptop,
+        Self::Agent,
+        Self::Plug,
+        Self::ArrowLeft,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -155,6 +163,10 @@ impl Icon {
             Self::FoldVertical => "fold-vertical",
             Self::UnfoldVertical => "unfold-vertical",
             Self::FileCode => "file-code",
+            Self::Laptop => "laptop",
+            Self::Agent => "agent",
+            Self::Plug => "plug",
+            Self::ArrowLeft => "arrow-left",
         }
     }
 
@@ -255,6 +267,17 @@ impl Icon {
             }
             Self::FoldVertical => r#"<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>"#,
             Self::UnfoldVertical => r#"<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>"#,
+            Self::Laptop => {
+                r#"<rect width="16" height="11" x="4" y="5" rx="1.5"/><path d="M2 19h20"/>"#
+            }
+            // A diamond, as Claude marks its subagents.
+            Self::Agent => {
+                r#"<path d="M12 3 21 12 12 21 3 12Z"/><path d="M12 8 16 12 12 16 8 12Z"/>"#
+            }
+            Self::Plug => {
+                r#"<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0Z"/><path d="M12 18v4"/>"#
+            }
+            Self::ArrowLeft => r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

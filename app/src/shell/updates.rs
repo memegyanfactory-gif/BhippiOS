@@ -16,8 +16,8 @@ use bhippi_updater::{
 };
 use chrono::{Local, TimeZone};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, SharedString, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, Rgba, SharedString, Window, div,
+    prelude::*, px,
 };
 
 use super::settings::{button, heading, note, toggle};
@@ -449,10 +449,10 @@ impl Shell {
                 .h(px(26.))
                 .px_2()
                 .rounded_full()
-                .bg(rgba(0x0a84ff33))
+                .bg(glass::tint(glass::accent(), 0.2))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgba(0x0a84ff55)))
-                .child(div().size(px(7.)).rounded_full().bg(rgba(0x0a84ffff)))
+                .hover(|s| s.bg(glass::tint(glass::accent(), 0.33)))
+                .child(div().size(px(7.)).rounded_full().bg(glass::accent()))
                 .child(div().text_size(px(12.)).text_color(theme.text).child(label))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_settings(super::settings::Section::Updates, cx)
@@ -488,10 +488,12 @@ impl Shell {
         let s = &self.updates;
         let offline = s.check == CheckState::Offline;
 
-        let token_status: (String, Option<u32>) = match (&s.token_test, s.token_testing) {
+        let token_status: (String, Option<Rgba>) = match (&s.token_test, s.token_testing) {
             (_, true) => ("Testing…".into(), None),
-            (Some(Ok(repo)), _) => (format!("Token works: can read {repo}"), Some(0x34c759ff)),
-            (Some(Err(why)), _) => (why.clone(), Some(0xff8a80ff)),
+            (Some(Ok(repo)), _) => {
+                (format!("Token works: can read {repo}"), Some(glass::success()))
+            }
+            (Some(Err(why)), _) => (why.clone(), Some(glass::danger())),
             (None, _) if s.token_saved => ("Saved in Windows Credential Manager".into(), None),
             (None, _) => ("Not set".into(), None),
         };
@@ -598,7 +600,7 @@ impl Shell {
                         div()
                             .mt_1()
                             .text_color(match token_status.1 {
-                                Some(color) => rgba(color),
+                                Some(color) => color,
                                 None => glass::text(),
                             })
                             .child(token_status.0),
@@ -629,7 +631,7 @@ impl Shell {
                         div()
                             .max_w(px(320.))
                             .text_size(px(12.))
-                            .text_color(if failed { rgba(0xff8a80ff) } else { glass::muted() })
+                            .text_color(if failed { glass::danger() } else { glass::muted() })
                             .child(status),
                     )
                     .when(!offline, |row| {
@@ -658,7 +660,7 @@ impl Shell {
         });
         let action = if s.ready.is_some() {
             button("update-apply", "Update and restart")
-                .bg(rgba(0x0a84ffff))
+                .bg(glass::accent())
                 .on_click(cx.listener(|this, _, _, cx| this.apply_update(cx)))
                 .into_any_element()
         } else if s.downloading {
@@ -681,9 +683,9 @@ impl Shell {
                 .px_4()
                 .py_3()
                 .rounded(px(8.))
-                .bg(rgba(0x0a84ff1f))
+                .bg(glass::tint(glass::accent(), 0.12))
                 .border_1()
-                .border_color(rgba(0x0a84ff55))
+                .border_color(glass::tint(glass::accent(), 0.33))
                 .child(
                     div()
                         .flex()
@@ -731,14 +733,14 @@ impl Shell {
                                         .h_full()
                                         .w(gpui::relative(fraction))
                                         .rounded_full()
-                                        .bg(rgba(0x0a84ffff)),
+                                        .bg(glass::accent()),
                                 ),
                             )
                             .child(div().text_size(px(12.)).text_color(glass::muted()).child(text)),
                     )
                 })
                 .when_some(s.download_error.clone(), |card, err| {
-                    card.child(div().text_size(px(12.)).text_color(rgba(0xff8a80ff)).child(err))
+                    card.child(div().text_size(px(12.)).text_color(glass::danger()).child(err))
                 })
                 .when(!notes.is_empty(), |card| {
                     card.child(div().text_size(px(13.)).text_color(glass::text()).child(notes))

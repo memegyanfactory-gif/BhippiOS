@@ -6,3 +6,13 @@ jobs = 6
 [alias]
 # `cargo xtask dist` builds the installer and release files (see xtask/src/main.rs).
 xtask = "run --quiet --package xtask --"
+
+# Local Whisper (the `local-whisper` feature, on by default for the app)
+# builds whisper.cpp: bindgen needs libclang (LLVM, `winget install LLVM.LLVM`)
+# and the build needs CMake (the copy inside VS Build Tools 2022 here). These
+# are this PC's paths; on another machine point them at its own LLVM and
+# CMake, or build without the feature: `cargo build -p bhippi
+# --no-default-features`.
+[env]
+LIBCLANG_PATH = 'C:/Program Files/LLVM/bin'
+CMAKE = 'C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe'

@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
-use crate::theme::Theme;
+use crate::theme::{RADIUS, TEXT_META, Theme};
 
 /// Fonts, sizes and colors for rendered markdown.
 #[derive(Debug, Clone)]
@@ -131,7 +131,7 @@ impl Ctx<'_> {
             .flex()
             .flex_col()
             .w_full()
-            .rounded(px(8.))
+            .rounded(px(RADIUS))
             .bg(theme.code_bg)
             .border_1()
             .border_color(theme.code_border)
@@ -142,7 +142,7 @@ impl Ctx<'_> {
                     .pt(px(8.))
                     .pb(px(2.))
                     .font(self.style.font.clone())
-                    .text_size(px(11.5))
+                    .text_size(px(TEXT_META))
                     .line_height(relative(1.4))
                     .text_color(theme.text_faint)
                     .child(SharedString::from(language.unwrap_or("text").to_string())),
@@ -243,7 +243,7 @@ impl Ctx<'_> {
             .flex()
             .flex_col()
             .w_full()
-            .rounded(px(8.))
+            .rounded(px(RADIUS))
             .border_1()
             .border_color(theme.border)
             .overflow_hidden()

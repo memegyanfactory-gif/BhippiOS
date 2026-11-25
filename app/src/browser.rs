@@ -16,8 +16,11 @@ use bhippi_core::{Core, SharedStore};
 use bhippi_mcp::{
     AllTools, BrowserTools, ChatOps, ChatTools, ComputerTools, CoreChatOps, McpServer,
 };
+use bhippi_ui::empty::empty_state as message_state;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{Theme, active_theme};
+use bhippi_ui::theme::{
+    BUTTON_H, RADIUS_SM, TAB_H, TEXT_META, TEXT_UI, TOOLBAR_H, Theme, active_theme,
+};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
@@ -404,8 +407,8 @@ impl BrowserView {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(36.))
-            .px_2()
+            .h(px(TOOLBAR_H))
+            .px_1p5()
             .overflow_x_scroll()
             .border_b_1()
             .border_color(theme.border);
@@ -471,8 +474,8 @@ impl BrowserView {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(40.))
-            .px_2()
+            .h(px(TOOLBAR_H))
+            .px_1p5()
             .border_b_1()
             .border_color(theme.border)
             .child(nav("browser-back", Icon::ChevronLeft, back).on_click(cx.listener(
@@ -508,20 +511,24 @@ impl BrowserView {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .h(px(28.))
+                    .h(px(BUTTON_H))
                     .ml_1()
                     .px_2p5()
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .bg(theme.bg)
                     .border_1()
                     .border_color(if focused { theme.focus_ring } else { theme.border })
                     .child(
                         icon(if loading { Icon::Loader } else { Icon::Globe })
-                            .size(px(13.))
+                            .size(px(14.))
                             .text_color(theme.text_faint),
                     )
                     .child(
-                        div().flex_1().min_w_0().text_size(px(13.)).child(self.url_input.clone()),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(TEXT_UI))
+                            .child(self.url_input.clone()),
                     ),
             )
     }
@@ -545,7 +552,7 @@ impl BrowserView {
                 .py_1()
                 .border_b_1()
                 .border_color(theme.border)
-                .text_size(px(12.5))
+                .text_size(px(TEXT_META))
         };
         if let Some(notice) = &tab.notice {
             return Some(
@@ -574,7 +581,7 @@ impl BrowserView {
                         .id("browser-take-over")
                         .px_2()
                         .py_0p5()
-                        .rounded(px(6.))
+                        .rounded(px(RADIUS_SM))
                         .border_1()
                         .border_color(theme.border)
                         .font_weight(FontWeight::MEDIUM)
@@ -783,7 +790,7 @@ fn bar_row(theme: &Theme) -> gpui::Div {
         .py_1p5()
         .border_b_1()
         .border_color(theme.border)
-        .text_size(px(12.5))
+        .text_size(px(TEXT_META))
 }
 
 fn bar_button(
@@ -798,10 +805,10 @@ fn bar_button(
         .flex_none()
         .px_2p5()
         .py_1()
-        .rounded(px(6.))
+        .rounded(px(RADIUS_SM))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .when(primary, |b| b.bg(theme.accent).text_color(gpui::rgba(0xffffffff)))
+        .when(primary, |b| b.bg(theme.accent).text_color(gpui::white()))
         .when(!primary, |b| b.border_1().border_color(theme.border).bg(theme.bg))
         .hover(move |s| s.bg(hover).opacity(0.92))
         .child(label)
@@ -822,12 +829,12 @@ fn tab_chip(
         .flex_none()
         .items_center()
         .gap_1p5()
-        .h(px(26.))
+        .h(px(TAB_H))
         .max_w(px(200.))
         .pl_2()
         .pr_1()
-        .rounded(px(6.))
-        .text_size(px(12.5))
+        .rounded(px(RADIUS_SM))
+        .text_size(px(TEXT_UI))
         .cursor_pointer()
         .text_color(if selected { theme.text } else { theme.text_muted })
         .when(selected, |c| c.bg(theme.bg_active))
@@ -842,15 +849,15 @@ fn tab_chip(
                 div()
                     .flex_none()
                     .px_1()
-                    .rounded(px(4.))
+                    .rounded(px(RADIUS_SM))
                     .bg(theme.bg_hover)
                     .text_color(theme.accent)
-                    .text_size(px(11.))
+                    .text_size(px(TEXT_META))
                     .font_weight(FontWeight::MEDIUM)
                     .child(name),
             )
         })
-        .child(div().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
 fn icon_button(
@@ -867,8 +874,8 @@ fn icon_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(26.))
-        .rounded(px(6.))
+        .size(px(24.))
+        .rounded(px(RADIUS_SM))
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .child(
@@ -877,34 +884,6 @@ fn icon_button(
                 .text_color(theme.text_muted)
                 .group_hover(id, move |s| s.text_color(hover_text)),
         )
-}
-
-fn message_state(glyph: Icon, title: &str, detail: &str, theme: &Theme) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .p_6()
-        .child(icon(glyph).size(px(28.)).text_color(theme.text_faint))
-        .child(
-            div()
-                .mt_1()
-                .text_size(px(15.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title.to_string()),
-        )
-        .child(
-            div()
-                .max_w(px(320.))
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .text_center()
-                .child(detail.to_string()),
-        )
-        .into_any_element()
 }
 
 fn empty_state(theme: &Theme) -> AnyElement {

@@ -3,7 +3,7 @@
 
 use bhippi_ui::TextInput;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{FONT_UI, active_theme};
+use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_META, TEXT_UI, active_theme};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, Window, div,
     prelude::*, px,
@@ -378,7 +378,7 @@ impl Shell {
                         .px_2p5()
                         .pt_2()
                         .pb_1()
-                        .text_size(px(12.))
+                        .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(item.group),
                 );
@@ -395,7 +395,7 @@ impl Shell {
                     .gap_2p5()
                     .h(px(34.))
                     .px_2p5()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS))
                     .cursor_pointer()
                     .when(is_selected, |row| row.bg(theme.bg_active))
                     .when(!is_selected, |row| row.hover(|s| s.bg(theme.bg_hover)))
@@ -427,7 +427,7 @@ impl Shell {
                                             .min_w_0()
                                             .text_ellipsis()
                                             .overflow_hidden()
-                                            .text_size(px(12.))
+                                            .text_size(px(TEXT_META))
                                             .text_color(theme.text_faint)
                                             .child(detail),
                                     )
@@ -435,13 +435,15 @@ impl Shell {
                             ),
                     )
                     .child(
-                        div().flex_none().text_size(px(12.)).text_color(theme.text_faint).child(
-                            match (item.keys, show_groups) {
+                        div()
+                            .flex_none()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(match (item.keys, show_groups) {
                                 (Some(keys), _) => keys.to_string(),
                                 (None, false) => item.group.trim_end_matches('s').to_string(),
                                 (None, true) => String::new(),
-                            },
-                        ),
+                            }),
                     ),
             );
         }
@@ -453,12 +455,12 @@ impl Shell {
                     .items_center()
                     .gap_1()
                     .py_6()
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_UI))
                     .text_color(theme.text_muted)
                     .child(format!("Nothing matches \"{}\"", query.trim()))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(TEXT_META))
                             .text_color(theme.text_faint)
                             .child("Try a project, a chat's planet name, or an action."),
                     ),
@@ -474,7 +476,7 @@ impl Shell {
             .px_3()
             .border_t_1()
             .border_color(theme.border)
-            .text_size(px(12.))
+            .text_size(px(TEXT_META))
             .text_color(theme.text_faint)
             .child("↑↓ to move")
             .child("Enter to open")
@@ -507,11 +509,11 @@ impl Shell {
                         .max_h(px(PALETTE_MAX_HEIGHT))
                         .flex()
                         .flex_col()
-                        .rounded(px(12.))
+                        .rounded(px(RADIUS))
                         .overflow_hidden()
                         .bg(theme.popover)
                         .border_1()
-                        .border_color(theme.window_border)
+                        .border_color(theme.border)
                         .shadow_2xl()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         // Tab and Shift+Tab move through the rows, like the arrows.

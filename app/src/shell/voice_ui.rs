@@ -7,8 +7,10 @@ use std::sync::PoisonError;
 use bhippi_core::{KeyringSecrets, SecretStore};
 use bhippi_ui::TextInput;
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_voice::model::{Download, DownloadEvent, ModelState, model_path};
 use bhippi_voice::service::ServiceConfig;
 use bhippi_voice::settings::{DEEPGRAM_SECRET, MAX_SILENCE_MS, MIN_SILENCE_MS};
+use bhippi_voice::stt::WHISPER_BUILT;
 use bhippi_voice::{Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, FontWeight, SharedString, Window, div,
@@ -63,6 +65,10 @@ pub struct VoiceState {
     /// opens (listing opens nothing).
     pub devices: Option<AudioDevices>,
     pub key_input: Option<Entity<TextInput>>,
+    /// The local Whisper model (read when Settings › Voice first opens).
+    pub model: Option<ModelState>,
+    /// The model download the user started, while it runs.
+    pub download: Option<Download>,
 }
 
 /// The audio devices Settings › Voice offers.
@@ -77,9 +83,8 @@ impl Shell {
     /// as on a fresh install, it never opens the mic.
     pub fn start_voice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.load_voice_settings();
-        let key = KeyringSecrets.get(DEEPGRAM_SECRET).ok().flatten();
-        self.voice.deepgram_saved = key.is_some();
-        let service = VoiceService::start(ServiceConfig { settings, deepgram_key: key });
+        let config = self.voice_config(settings);
+        let service = VoiceService::start(config);
         let events = service.events();
         self.orchestrator.voice =
             Box::new(ServiceVoice::new(service.clone(), self.voice_engine_name()));
@@ -105,21 +110,93 @@ impl Shell {
         settings
     }
 
+    /// What the voice thread runs with: the settings, the Deepgram key (read
+    /// from Credential Manager) and where the Whisper model is saved.
+    fn voice_config(&mut self, settings: VoiceSettings) -> ServiceConfig {
+        let key = KeyringSecrets.get(DEEPGRAM_SECRET).ok().flatten();
+        self.voice.deepgram_saved = key.is_some();
+        ServiceConfig { settings, deepgram_key: key, whisper_model: whisper_model_path() }
+    }
+
+    /// The engine in use right now (Automatic resolved), for the bubble.
     fn voice_engine_name(&self) -> &'static str {
-        match self.voice.settings.engine {
-            Engine::Windows => "Windows",
-            Engine::Deepgram => "Deepgram",
-        }
+        self.resolved_engine().engine.short_name()
+    }
+
+    /// Which engine runs for the saved choice, and why (no secret is read).
+    fn resolved_engine(&self) -> bhippi_voice::stt::Resolved {
+        let available = bhippi_voice::stt::Available {
+            deepgram_key: self.voice.deepgram_saved,
+            whisper_model: whisper_model_path().is_some_and(|p| p.is_file()),
+            whisper_built: WHISPER_BUILT,
+        };
+        bhippi_voice::stt::resolve(self.voice.settings.engine, available)
     }
 
     /// Re-reads Settings › Voice and hands it to the voice thread.
     fn apply_voice_settings(&mut self) {
         let settings = self.load_voice_settings();
         let Some(service) = self.voice.service.clone() else { return };
-        let key = KeyringSecrets.get(DEEPGRAM_SECRET).ok().flatten();
-        self.voice.deepgram_saved = key.is_some();
-        service.set_config(ServiceConfig { settings, deepgram_key: key });
+        let config = self.voice_config(settings);
+        service.set_config(config);
         self.orchestrator.voice = Box::new(ServiceVoice::new(service, self.voice_engine_name()));
+    }
+
+    /// Starts the model download (only ever from the user's click).
+    fn start_model_download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dest) = whisper_model_path() else {
+            self.error = Some("The data folder is not known; the model cannot be saved.".into());
+            return;
+        };
+        let state = self.voice.model.get_or_insert_with(|| ModelState::detect(&dest));
+        if !state.begin() {
+            return;
+        }
+        let download = Download::start(dest);
+        let events = download.events.clone();
+        self.voice.download = Some(download);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = events.recv().await {
+                let done = matches!(
+                    event,
+                    DownloadEvent::Installed | DownloadEvent::Failed(_) | DownloadEvent::Cancelled
+                );
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(state) = &mut this.voice.model {
+                        state.apply(event);
+                    }
+                    if done {
+                        this.voice.download = None;
+                        // Automatic may pick local Whisper now.
+                        this.apply_voice_settings();
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() || done {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn cancel_model_download(&mut self, cx: &mut Context<Self>) {
+        if let Some(download) = &self.voice.download {
+            download.cancel();
+        }
+        cx.notify();
+    }
+
+    fn remove_model(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = whisper_model_path() {
+            match std::fs::remove_file(&path) {
+                Ok(()) => self.voice.model = Some(ModelState::Missing),
+                Err(err) => self.error = Some(format!("Could not remove the model: {err}").into()),
+            }
+        }
+        self.apply_voice_settings();
+        cx.notify();
     }
 
     fn on_voice_event(&mut self, event: VoiceEvent, cx: &mut Context<Self>) {
@@ -230,6 +307,11 @@ impl Shell {
         self.press_mic(cx);
     }
 
+    /// Scrolls the settings page down by `y` pixels (the smoke run's screenshots).
+    pub fn scroll_settings_down(&mut self, y: f32) {
+        self.settings.scroll.set_offset(gpui::point(px(0.), px(-y)));
+    }
+
     pub fn scroll_settings_to_bottom(&mut self) {
         self.settings.scroll.scroll_to_bottom();
     }
@@ -304,7 +386,7 @@ impl Shell {
         } else {
             "Mic on".to_string()
         };
-        let color = if typing { rgba(0x5aa9ffff) } else { rgba(0xff6259ff) };
+        let color = if typing { theme.accent } else { theme.danger };
         let hover = theme.bg_active;
         Some(
             div()
@@ -387,13 +469,16 @@ impl Shell {
             }
         };
 
-        let engines = Engine::ALL.into_iter().fold(div().flex().gap_1(), |row, engine| {
+        let choices = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.));
+        let engines = Engine::ALL.into_iter().fold(choices, |row, engine| {
             row.child(
                 button(SharedString::from(format!("voice-engine-{}", engine.id())), engine.label())
                     .when(s.engine == engine, |b| b.bg(glass::selected()))
                     .on_click(cx.listener(match engine {
-                        Engine::Windows => save(|s| s.engine = Engine::Windows),
+                        Engine::Automatic => save(|s| s.engine = Engine::Automatic),
                         Engine::Deepgram => save(|s| s.engine = Engine::Deepgram),
+                        Engine::Whisper => save(|s| s.engine = Engine::Whisper),
+                        Engine::Windows => save(|s| s.engine = Engine::Windows),
                     })),
             )
         });
@@ -453,6 +538,14 @@ impl Shell {
                 })
                 .into_any_element(),
         };
+
+        let resolved = self.resolved_engine();
+        let engine_status = if s.engine == Engine::Automatic {
+            format!("Automatic is using {} right now. {}", resolved.engine.label(), resolved.reason)
+        } else {
+            format!("Always uses {}.", resolved.engine.label())
+        };
+        let model_control = self.render_model_control(cx);
 
         let silence = s.silence_ms;
         let sensitivity = s.wake_sensitivity;
@@ -551,14 +644,24 @@ impl Shell {
             ))
             .child(setting_row(
                 "Speech recognition",
-                "Windows: built in, offline, no download; less accurate. Deepgram: more \
-                 accurate, needs your API key, and sends audio to Deepgram.",
+                "Automatic picks Deepgram if a key is saved, else local Whisper if its model \
+                 is downloaded, else Windows. Deepgram: most accurate, sends audio to \
+                 Deepgram. Local Whisper: good, runs on this PC. Windows: built in, less \
+                 accurate.",
                 engines,
             ))
+            .child(note(&engine_status))
             .child(setting_row(
                 "Deepgram API key",
                 "Kept in Windows Credential Manager, never in Bhippi's files.",
                 key_control,
+            ))
+            .child(setting_row(
+                "Local Whisper voice model",
+                "ggml-base.en, about 148 MB, from huggingface.co/ggerganov/whisper.cpp. \
+                 Downloaded only when you click, saved in Bhippi's data folder, and checked \
+                 against its SHA-256 before it is used.",
+                model_control,
             ))
             .child(subheading("Wake word"))
             .child(setting_row(
@@ -588,6 +691,63 @@ impl Shell {
                     .on_click(cx.listener(save(|s| s.dictation_shortcut = !s.dictation_shortcut))),
             ))
             .into_any_element()
+    }
+
+    /// The model's state and its buttons: download (with progress), cancel, remove.
+    fn render_model_control(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !WHISPER_BUILT {
+            return div()
+                .text_color(glass::muted())
+                .child("Not included in this build.")
+                .into_any_element();
+        }
+        let Some(path) = whisper_model_path() else {
+            return div()
+                .text_color(glass::muted())
+                .child("Voice is not running in this session.")
+                .into_any_element();
+        };
+        let state = self.voice.model.get_or_insert_with(|| ModelState::detect(&path)).clone();
+        let label = div().text_size(px(12.)).text_color(glass::muted()).child(state.describe());
+        let column = div().flex().flex_col().items_end().gap_1().max_w(px(320.));
+        let buttons = div().flex().items_center().gap_2();
+        match &state {
+            ModelState::Missing | ModelState::Failed(_) => column
+                .child(buttons.child(
+                    button("voice-model-download", "Download voice model").on_click(
+                        cx.listener(|this, _, window, cx| this.start_model_download(window, cx)),
+                    ),
+                ))
+                .child(label),
+            ModelState::Downloading { .. } | ModelState::Verifying => {
+                let fraction = state.fraction().unwrap_or(0.);
+                let bar = div().w(px(160.)).h(px(6.)).rounded_full().bg(glass::edge()).child(
+                    div().h_full().w(px(160. * fraction)).rounded_full().bg(glass::accent()),
+                );
+                let downloading = matches!(state, ModelState::Downloading { .. });
+                column
+                    .child(buttons.child(bar).when(downloading, |b| {
+                        b.child(
+                            button("voice-model-cancel", "Cancel").on_click(
+                                cx.listener(|this, _, _, cx| this.cancel_model_download(cx)),
+                            ),
+                        )
+                    }))
+                    .child(label)
+            }
+            ModelState::Installed => column.child(
+                buttons.child(label).child(
+                    button("voice-model-remove", "Remove")
+                        .on_click(cx.listener(|this, _, _, cx| this.remove_model(cx))),
+                ),
+            ),
+        }
+        .into_any_element()
+    }
+
+    /// Made-up model states for the smoke run's screenshots (nothing is downloaded).
+    pub fn demo_voice_model(&mut self, state: ModelState) {
+        self.voice.model = Some(state);
     }
 
     /// "System default" and every device, as buttons; the saved one is lit.
@@ -708,6 +868,11 @@ impl Shell {
         self.voice.key_input = Some(input);
         cx.notify();
     }
+}
+
+/// `<data>/models/ggml-base.en.bin`, once the data folder is known.
+fn whisper_model_path() -> Option<std::path::PathBuf> {
+    crate::diagnostics::data_dir().map(|dir| model_path(&dir))
 }
 
 fn subheading(text: &'static str) -> impl IntoElement {

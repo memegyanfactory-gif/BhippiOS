@@ -148,6 +148,27 @@ pub fn active_theme(window: &Window, cx: &App) -> Theme {
         .unwrap_or_else(|| Theme::for_appearance(window.appearance()))
 }
 
+/// Corner radius of cards, dialogs and menus.
+pub const RADIUS: f32 = 8.;
+/// Corner radius of cards in the chat column (task list, approvals,
+/// notices), as the design reference draws them.
+pub const RADIUS_LG: f32 = 10.;
+/// Corner radius of small controls: buttons, fields, chips, tab pills.
+pub const RADIUS_SM: f32 = 6.;
+/// Height of every pane's header strip (chats and tool panes alike, so
+/// their hairlines line up), the same as the title bar.
+pub const PANE_HEADER_H: f32 = 44.;
+/// Height of a pane's secondary toolbar (search, filter, tab strip).
+pub const TOOLBAR_H: f32 = 36.;
+/// Height of a tab pill in a pane's tab strip (terminals, files, browser).
+pub const TAB_H: f32 = 26.;
+/// Text sizes: UI labels, small meta, and headings (semibold).
+pub const TEXT_UI: f32 = 13.;
+pub const TEXT_META: f32 = 12.;
+pub const TEXT_HEADING: f32 = 14.;
+/// Height of a dialog or toolbar button.
+pub const BUTTON_H: f32 = 28.;
+
 /// The one sans-serif family used for everything, prose included.
 pub const FONT_UI: &str = "Segoe UI";
 /// Kept for compatibility; Bhippi no longer draws serif text, so this is the UI family.
@@ -208,6 +229,13 @@ pub fn set_ui_prefs(prefs: UiPrefs, cx: &mut App) {
 /// The current UI preferences (defaults until set).
 pub fn ui_prefs(cx: &App) -> UiPrefs {
     cx.try_global::<UiPrefs>().copied().unwrap_or_default()
+}
+
+/// `a` moved `t` (0–1) of the way towards `b`.
+pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0., 1.);
+    let lerp = |x: f32, y: f32| x + (y - x) * t;
+    Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }
 }
 
 /// WCAG contrast ratio of two opaque colours (1 to 21).

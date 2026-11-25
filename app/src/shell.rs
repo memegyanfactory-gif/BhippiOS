@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use bhippi_core::SharedStore;
 use bhippi_core::app_nav::NavTarget;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{FONT_UI, Theme, active_theme};
+use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_UI, Theme, active_theme};
 use gpui::{
     AnyWindowHandle, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window,
     WindowBounds, WindowControlArea, div, prelude::*, px, rgba,
@@ -118,6 +118,20 @@ pub(crate) mod glass {
     }
     pub fn accent() -> Rgba {
         t().accent
+    }
+    /// Error text.
+    pub fn danger() -> Rgba {
+        t().danger
+    }
+    pub fn success() -> Rgba {
+        t().success
+    }
+    pub fn warn() -> Rgba {
+        t().warn
+    }
+    /// `colour` at `alpha` opacity, for soft tints behind notices.
+    pub fn tint(colour: Rgba, alpha: f32) -> Rgba {
+        Rgba { a: alpha, ..colour }
     }
     pub fn focus_ring() -> Rgba {
         t().focus_ring
@@ -218,6 +232,9 @@ impl Shell {
                 true
             });
         }
+        // Windows 11 draws a 1 px border round the window; inside Bhippi's own
+        // frame it reads as a stray line beside the sidebar, so it is off.
+        hide_window_border(crate::browser::window_hwnd(window));
         let ms = Duration::from_millis;
         let mut this = Self {
             store,
@@ -668,14 +685,14 @@ impl Shell {
                         .gap_3()
                         .px_4()
                         .py_2()
-                        .rounded(px(10.))
+                        .rounded(px(RADIUS))
                         .bg(glass::card())
                         .border_1()
                         .border_color(glass::edge())
                         .shadow_lg()
-                        .text_size(px(13.))
+                        .text_size(px(TEXT_UI))
                         .cursor_pointer()
-                        .child(div().text_color(rgba(0xff8a80ff)).child(message))
+                        .child(div().text_color(glass::danger()).child(message))
                         .child(icon(Icon::Close).size(px(14.)).text_color(glass::faint()))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.error = None;
@@ -698,6 +715,30 @@ fn is_minimized(hwnd: isize) -> bool {
 #[cfg(not(windows))]
 fn is_minimized(_: isize) -> bool {
     false
+}
+
+/// Turns off the 1 px border Windows 11 draws round the window (the
+/// rounded corners and the shadow stay). Older Windows ignores it.
+fn hide_window_border(hwnd: isize) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DwmSetWindowAttribute};
+        /// `DWMWA_COLOR_NONE`: no border.
+        const COLOR_NONE: u32 = 0xFFFF_FFFE;
+        // SAFETY: sets a DWM attribute on this app's own window from a u32 that lives
+        // for the call.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                HWND(hwnd as *mut _),
+                DWMWA_BORDER_COLOR,
+                (&COLOR_NONE as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = hwnd;
 }
 
 /// Brings a minimised window back to where it was.

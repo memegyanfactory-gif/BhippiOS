@@ -17,6 +17,11 @@ pub fn init(data_dir: &Path) {
     let _ = DATA_DIR.set(data_dir.to_path_buf());
 }
 
+/// The data folder, once [`init`] ran.
+pub fn data_dir() -> Option<PathBuf> {
+    DATA_DIR.get().cloned()
+}
+
 /// `<data>/logs`, created when missing.
 pub fn logs_dir() -> Option<PathBuf> {
     let dir = DATA_DIR.get()?.join("logs");

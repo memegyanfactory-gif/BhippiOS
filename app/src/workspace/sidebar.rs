@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use bhippi_ui::focus;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::theme::{RADIUS, RADIUS_SM, Theme};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
     Context, Corner, FontWeight, Rgba, SharedString, Window, anchored, deferred, div, point,
@@ -17,6 +17,13 @@ use super::{OpenMode, Workspace};
 
 /// Width of the sidebar.
 pub(super) const SIDEBAR_WIDTH: f32 = 288.;
+/// Height of a chat row in the sidebar.
+const CHAT_ROW_H: f32 = 32.;
+
+/// Unselected chat names: secondary, but brighter than meta text.
+fn sidebar_text(theme: &Theme) -> gpui::Rgba {
+    bhippi_ui::theme::mix(theme.text_muted, theme.text, 0.45)
+}
 
 impl Workspace {
     pub(super) fn render_sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -52,7 +59,7 @@ impl Workspace {
                     .mx_1()
                     .mt_4()
                     .p_3()
-                    .rounded(px(10.))
+                    .rounded(px(8.))
                     .border_1()
                     .border_color(theme.border)
                     .child(
@@ -256,6 +263,16 @@ impl Workspace {
     }
 
     /// The smoke run: the Add project menu (`add`) or the Bhippi OS menu, open.
+    /// The smoke run's hovered chat row (as if the pointer rested on it).
+    pub fn demo_sidebar_hover(&mut self, planet: &str, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chats.iter().find(|c| c.planet_name == planet) {
+            let key = SharedString::from(format!("chat-row-{}", chat.id));
+            let long_ago = Instant::now() - std::time::Duration::from_secs(1);
+            self.hover_fx.set(key, true, long_ago);
+        }
+        cx.notify();
+    }
+
     pub fn demo_sidebar_menu(&mut self, add: bool, cx: &mut Context<Self>) {
         if add {
             self.add_menu_open = true;
@@ -313,7 +330,7 @@ impl Workspace {
                     .px_2()
                     .pt_1()
                     .pb_1()
-                    .text_size(px(11.))
+                    .text_size(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_faint)
                     .child("New chats use"),
@@ -553,7 +570,6 @@ impl Workspace {
         let group: SharedString = format!("chat-{}", chat.id).into();
         let id_for_select = chat.id.clone();
         let id_for_menu = chat.id.clone();
-        let hover_bg = theme.bg_hover;
         let dot = match chat.status {
             ChatStatus::Running | ChatStatus::Queued => Some(theme.accent),
             ChatStatus::Waiting => Some(theme.warn),
@@ -590,16 +606,17 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(34.))
+            .h(px(CHAT_ROW_H))
             .pl(px(10.))
             .pr_1()
-            .rounded(px(8.))
+            .rounded(px(RADIUS))
             .cursor_pointer()
             .text_size(px(14.))
-            .when(active, |s| s.bg(theme.bg_active))
-            .when(on_screen && !active, |s| s.bg(hover_bg));
+            // No fill at rest: only the selected chat has one. Chats open in
+            // other panes get brighter text instead.
+            .when(active, |s| s.bg(theme.bg_active));
         let row = focus::tab_stop(row, theme.focus_ring);
-        self.hover_fade(row, row_id, !active && !on_screen, theme, cx)
+        self.hover_fade(row, row_id, !active, theme, cx)
             // Click shows the chat; Ctrl+click opens it beside the others.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 let mode =
@@ -613,7 +630,7 @@ impl Workspace {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(!active, |t| t.text_color(theme.text_muted))
+                    .text_color(if active || on_screen { theme.text } else { sidebar_text(theme) })
                     .child(chat.display_name().to_string()),
             )
             // Chats the Orchestrator started say so.
@@ -624,11 +641,11 @@ impl Workspace {
                         .flex_none()
                         .px(px(5.))
                         .py(px(1.))
-                        .rounded(px(4.))
+                        .rounded(px(RADIUS_SM))
                         .bg(theme.bg_hover)
                         .border_1()
                         .border_color(theme.border)
-                        .text_size(px(10.5))
+                        .text_size(px(11.))
                         .text_color(theme.text_faint)
                         .child("from Orchestrator"),
                 )
@@ -908,12 +925,11 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        if !enabled {
-            return row;
-        }
         let key: SharedString = key.into();
         let tint = self.hover_fx.tint(&key, theme.bg_hover, Instant::now());
-        row.when(tint.a > 0., |row| row.bg(tint)).on_hover(cx.listener(
+        // The hover is tracked even while the row has its own fill (selected),
+        // so a pointer that left meanwhile does not leave a stale highlight.
+        row.when(enabled && tint.a > 0., |row| row.bg(tint)).on_hover(cx.listener(
             move |this, hovered: &bool, _, cx| {
                 this.hover_fx.set(key.clone(), *hovered, Instant::now());
                 cx.notify();

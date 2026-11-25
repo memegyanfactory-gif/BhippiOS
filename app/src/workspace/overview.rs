@@ -1,7 +1,8 @@
 //! Mission Control: every chat across every project at a glance.
 
 use bhippi_protocol::{Chat, ChatStatus};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::icons::Icon;
+use bhippi_ui::theme::{RADIUS, TEXT_META, TEXT_UI, Theme};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::sidebar::status_dot;
@@ -27,9 +28,12 @@ impl Workspace {
             grid = grid.child(self.render_card(chat, theme, cx));
         }
         if self.chats.is_empty() {
-            grid = grid.child(
-                div().text_color(theme.text_muted).child("No chats yet. Press New in the sidebar."),
-            );
+            grid = grid.child(super::diff_pane::empty_state(
+                Icon::Grid,
+                "No chats yet",
+                "Press New in the sidebar to start one.",
+                theme,
+            ));
         }
 
         div()
@@ -54,7 +58,9 @@ impl Workspace {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Mission Control"),
                     )
-                    .child(div().text_size(px(13.)).text_color(theme.text_muted).child(summary)),
+                    .child(
+                        div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child(summary),
+                    ),
             )
             .child(grid)
             .into_any_element()
@@ -83,7 +89,7 @@ impl Workspace {
             .gap_2()
             .w(px(300.))
             .p_4()
-            .rounded(px(10.))
+            .rounded(px(RADIUS))
             .bg(theme.bg_raised)
             .border_1()
             .border_color(if needs_you { theme.warn } else { theme.border })
@@ -112,7 +118,7 @@ impl Workspace {
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(11.))
+                            .text_size(px(TEXT_META))
                             .text_color(theme.text_muted)
                             .child(chat.status.label()),
                     ),
@@ -121,7 +127,7 @@ impl Workspace {
                 div()
                     .flex()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
                     .child(div().min_w_0().truncate().child(project))
                     .child("·")
@@ -129,9 +135,11 @@ impl Workspace {
             )
             .child(
                 div()
+                    // Two lines of the last activity.
                     .h(px(40.))
                     .overflow_hidden()
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_UI))
+                    .line_height(px(20.))
                     .text_color(theme.text)
                     .child(line),
             )

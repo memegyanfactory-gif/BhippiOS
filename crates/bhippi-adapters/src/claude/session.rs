@@ -357,6 +357,12 @@ impl Session {
                 self.queued.clear();
                 self.interrupt();
             }
+            SessionCommand::StopTask(task_id) => {
+                if let Some(native) = self.tr.native_task_id(&task_id) {
+                    let id = self.t.request(json!({ "subtype": "stop_task", "task_id": native }));
+                    self.calls.insert(id, "stop the background task");
+                }
+            }
             SessionCommand::SetModel(model) => {
                 let id = self.t.request(json!({ "subtype": "set_model", "model": model }));
                 self.calls.insert(id, "switch the model");

@@ -12,6 +12,19 @@ pub const DEFAULT_SIZE: (f32, f32) = (1360., 860.);
 /// The smallest the window may be made.
 pub const MIN_SIZE: (f32, f32) = (900., 560.);
 
+/// The smoke run's window size: [`DEFAULT_SIZE`], or `BHIPPI_SMOKE_SIZE`
+/// (e.g. `1280x688`, what a 1920×1080 display at 150% leaves) to check
+/// layouts at higher display scales; never below [`MIN_SIZE`].
+pub fn smoke_size() -> (f32, f32) {
+    std::env::var("BHIPPI_SMOKE_SIZE")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+        })
+        .map_or(DEFAULT_SIZE, |(w, h)| (w.max(MIN_SIZE.0), h.max(MIN_SIZE.1)))
+}
+
 /// The setting's text for `bounds` (full screen is saved as its restore size).
 pub fn format_bounds(bounds: &WindowBounds) -> String {
     let (kind, b) = match bounds {

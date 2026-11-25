@@ -3,7 +3,8 @@
 
 use bhippi_core::account_env;
 use bhippi_terminal::{TerminalTabs, TerminalTabsEvent};
-use bhippi_ui::theme::Theme;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{RADIUS_SM, TEXT_META, TOOLBAR_H, Theme};
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use super::Workspace;
@@ -118,11 +119,11 @@ impl Workspace {
                     .max_w(px(260.))
                     .px_2()
                     .mr_1()
-                    .rounded(px(12.))
+                    .rounded(px(RADIUS_SM))
                     .border_1()
                     .border_color(theme.border)
                     .bg(theme.bg_raised)
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -143,8 +144,8 @@ impl Workspace {
                     .items_center()
                     .h(px(24.))
                     .px_2()
-                    .rounded(px(6.))
-                    .text_size(px(12.))
+                    .rounded(px(RADIUS_SM))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
@@ -168,6 +169,70 @@ impl Workspace {
         cx.notify();
     }
 
+    /// "Run /voice tap to dictate with Claude's own voice", over a terminal
+    /// running Claude Code; × hides it for this session.
+    fn render_claude_voice_hint(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let hover = theme.bg_hover;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .min_h(px(TOOLBAR_H))
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .bg(theme.panel)
+            .text_size(px(TEXT_META))
+            .text_color(theme.text_muted)
+            .child(icon(Icon::Mic).size(px(14.)).text_color(theme.text_muted))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child("Dictate with Claude's own voice: type /voice tap, then tap Space to record and tap it again to send."),
+            )
+            .child(
+                div()
+                    .id("term-voice-hint-close")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(RADIUS_SM))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(icon(Icon::Close).size(px(12.)).text_color(theme.text_muted))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.terminal_voice_hint_dismissed = true;
+                        cx.notify();
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// Opens Claude Code's CLI in a terminal tab without a chat (the smoke
+    /// run's screenshot of the `/voice tap` hint; it runs `cmd /k` titled
+    /// "Claude", so nothing is signed in to and no mic is opened).
+    pub fn demo_claude_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tabs) = self.terminals.clone() else { return };
+        let dir = self.focused_dir();
+        let _ = tabs.update(cx, |tabs, cx| {
+            tabs.new_program(
+                "Claude",
+                "cmd.exe",
+                vec!["/k".into(), "title Claude Code".into()],
+                dir,
+                Vec::new(),
+                window,
+                cx,
+            )
+        });
+        cx.notify();
+    }
+
     /// Types a command into the active terminal tab (the smoke run's dev-server chip).
     pub fn demo_terminal_command(&mut self, text: &str, cx: &mut Context<Self>) {
         let Some(tabs) = self.terminals.clone() else { return };
@@ -176,15 +241,30 @@ impl Workspace {
         }
     }
 
-    pub(super) fn render_terminal(&self, theme: &Theme) -> AnyElement {
+    pub(super) fn render_terminal(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         match &self.terminals {
-            Some(tabs) => div().flex_1().min_h_0().child(tabs.clone()).into_any_element(),
-            None => div()
-                .p_4()
-                .text_size(px(13.))
-                .text_color(theme.text_muted)
-                .child("Starting…")
-                .into_any_element(),
+            Some(tabs) => {
+                // Claude Code's own `/voice` works here: the CLI opens the mic
+                // itself, and held keys reach it as repeats (its hold mode
+                // watches for repeats, not key-up). Tap mode needs neither.
+                let hint = (!self.terminal_voice_hint_dismissed
+                    && tabs.read(cx).active_runs_claude())
+                .then(|| self.render_claude_voice_hint(theme, cx));
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .children(hint)
+                    .child(div().flex_1().min_h_0().child(tabs.clone()))
+                    .into_any_element()
+            }
+            None => super::diff_pane::empty_state(
+                bhippi_ui::icons::Icon::Terminal,
+                "Starting the terminal…",
+                "",
+                theme,
+            ),
         }
     }
 }

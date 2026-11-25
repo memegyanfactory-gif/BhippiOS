@@ -696,6 +696,8 @@ impl Session {
                 self.queued.clear();
                 self.cancel_turn();
             }
+            // This protocol has no background tasks to stop.
+            SessionCommand::StopTask(_) => {}
             SessionCommand::SetModel(model) => self.set_model(&model),
             SessionCommand::SetMode(mode) => self.set_mode(mode),
             SessionCommand::Dispose => {} // Handled by `run`.

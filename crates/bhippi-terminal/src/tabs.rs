@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use bhippi_ui::theme::{FONT_UI, active_theme};
+use bhippi_ui::empty::empty_state;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{FONT_UI, RADIUS_SM, TAB_H, TEXT_UI, TOOLBAR_H, active_theme};
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton,
     SharedString, Subscription, Window, div, prelude::*, px,
@@ -62,6 +64,8 @@ struct Tab {
     exit: Option<ExitStatus>,
     /// The newest local URL the tab printed.
     dev_url: Option<String>,
+    /// The program a raw-CLI tab runs (`None` for shells).
+    program: Option<String>,
     _subscription: Subscription,
 }
 
@@ -209,6 +213,7 @@ impl TerminalTabs {
             fallback_title,
             exit: None,
             dev_url: None,
+            program: program.clone(),
             _subscription: subscription,
         });
         self.activate(id, window, cx);
@@ -303,6 +308,14 @@ impl TerminalTabs {
     }
 
     /// The newest local URL the active tab printed, if it still runs.
+    /// The visible tab is running Claude Code: a `claude` raw-CLI tab, or a
+    /// shell whose title Claude set.
+    pub fn active_runs_claude(&self) -> bool {
+        self.tabs.iter().find(|tab| Some(tab.id) == self.active).is_some_and(|tab| {
+            tab.exit.is_none() && runs_claude(tab.program.as_deref(), &tab.title)
+        })
+    }
+
     pub fn active_dev_url(&self) -> Option<&str> {
         let tab = self.tabs.iter().find(|tab| Some(tab.id) == self.active)?;
         if tab.exit.is_some() {
@@ -378,13 +391,12 @@ impl Render for TerminalTabs {
                 .flex_none()
                 .items_center()
                 .gap_1p5()
-                .h_full()
+                .h(px(TAB_H))
                 .max_w(px(200.))
                 .pl_2p5()
                 .pr_1()
-                .border_r_1()
-                .border_color(theme.border)
-                .when(is_active, |this| this.bg(theme.code_bg).text_color(theme.text))
+                .rounded(px(RADIUS_SM))
+                .when(is_active, |this| this.bg(theme.bg_active).text_color(theme.text))
                 .when(!is_active, |this| {
                     this.text_color(theme.text_muted).hover(|style| style.bg(theme.bg_hover))
                 })
@@ -414,14 +426,13 @@ impl Render for TerminalTabs {
                         .items_center()
                         .justify_center()
                         .size(px(18.))
-                        .rounded_sm()
-                        .text_color(theme.text_faint)
-                        .hover(|style| style.bg(theme.bg_active).text_color(theme.text))
+                        .rounded(px(4.))
+                        .hover(|style| style.bg(theme.bg_hover))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.close(id, window, cx);
                         }))
-                        .child("×"),
+                        .child(icon(Icon::Close).size(px(12.)).text_color(theme.text_faint)),
                 )
         });
 
@@ -429,12 +440,13 @@ impl Render for TerminalTabs {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(30.))
-            .bg(theme.bg_sidebar)
+            .gap_1()
+            .h(px(TOOLBAR_H))
+            .px_1p5()
             .border_b_1()
             .border_color(theme.border)
             .font_family(FONT_UI)
-            .text_size(px(12.5))
+            .text_size(px(TEXT_UI))
             .children(tabs)
             .child(
                 div()
@@ -443,47 +455,40 @@ impl Render for TerminalTabs {
                     .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(px(26.))
-                    .mx_1()
-                    .rounded_md()
-                    .text_size(px(15.))
-                    .text_color(theme.text_muted)
+                    .size(px(24.))
+                    .rounded(px(RADIUS_SM))
                     .cursor_pointer()
-                    .hover(|style| style.bg(theme.bg_hover).text_color(theme.text))
+                    .hover(|style| style.bg(theme.bg_active))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.new_default_shell(window, cx);
                     }))
-                    .child("+"),
+                    .child(icon(Icon::Plus).size(px(15.)).text_color(theme.text_muted)),
             );
 
         let body = match self.active_view() {
             Some(view) => div().flex_1().min_h_0().child(view.clone()),
-            None => div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(theme.code_bg)
-                .font_family(FONT_UI)
-                .text_size(px(13.))
-                .text_color(theme.text_faint)
-                .child(match &self.last_error {
-                    Some(err) => div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1()
-                        .max_w(px(420.))
-                        .px_4()
-                        .child(div().text_color(theme.danger).child(err.clone()))
-                        .child(
-                            "Press + to try again, or pick another shell in Settings › Terminal.",
+            None => div().flex_1().min_h_0().flex().bg(theme.code_bg).font_family(FONT_UI).child(
+                match &self.last_error {
+                    Some(err) => empty_state(
+                        Icon::AlertCircle,
+                        "The terminal could not start",
+                        &format!(
+                            "{err} Press + to try again, or pick another shell in Settings › \
+                             Terminal."
                         ),
-                    None => div().child(format!(
-                        "No terminals open. Press + to start {}.",
-                        self.prefs.shell.as_ref().map_or("PowerShell", |s| s.title())
-                    )),
-                }),
+                        &theme,
+                    ),
+                    None => empty_state(
+                        Icon::Terminal,
+                        "No terminals open",
+                        &format!(
+                            "Press + to start {}.",
+                            self.prefs.shell.as_ref().map_or("PowerShell", |s| s.title())
+                        ),
+                        &theme,
+                    ),
+                },
+            ),
         };
 
         div().track_focus(&self.focus_handle).size_full().flex().flex_col().child(strip).child(body)
@@ -521,5 +526,28 @@ mod tests {
         assert_eq!(display_title("Administrator: build").as_deref(), Some("Administrator: build"));
         assert_eq!(display_title("   "), None);
         assert_eq!(display_title("✳ Claude Code").as_deref(), Some("✳ Claude Code"));
+    }
+}
+
+/// `program` is Claude Code's CLI, or a shell's `title` says Claude runs in it.
+pub fn runs_claude(program: Option<&str>, title: &str) -> bool {
+    let stem = program.map(|p| {
+        let name = p.rsplit(['/', '\\']).next().unwrap_or(p);
+        name.split('.').next().unwrap_or(name).to_ascii_lowercase()
+    });
+    stem.as_deref() == Some("claude") || title.to_ascii_lowercase().contains("claude")
+}
+
+#[cfg(test)]
+mod claude_tests {
+    use super::runs_claude;
+
+    #[test]
+    fn claude_is_found_by_program_or_title() {
+        assert!(runs_claude(Some("claude"), "Claude"));
+        assert!(runs_claude(Some(r"C:\Users\me\.local\bin\claude.exe"), "x"));
+        assert!(runs_claude(None, "\u{2733} Claude Code"));
+        assert!(!runs_claude(Some("codex"), "Codex"));
+        assert!(!runs_claude(None, "PowerShell"));
     }
 }

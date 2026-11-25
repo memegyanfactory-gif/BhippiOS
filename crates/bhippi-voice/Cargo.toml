@@ -13,6 +13,13 @@ serde_json.workspace = true
 thiserror.workspace = true
 cpal = "0.18"
 ureq = { version = "3", features = ["json"] }
+sha2 = "0.10"
+whisper-rs = { version = "0.16", optional = true }
+
+[features]
+# Local speech recognition with whisper.cpp (needs libclang and CMake to build;
+# see .cargo/config.toml).
+local-whisper = ["dep:whisper-rs"]
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [

@@ -3,6 +3,7 @@
 //! or the always-on wake word / voice dictation) and closed otherwise.
 //! Everything it has to say arrives as [`VoiceEvent`]s on one channel.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -36,9 +37,27 @@ pub enum VoiceEvent {
 pub struct ServiceConfig {
     pub settings: VoiceSettings,
     pub deepgram_key: Option<String>,
+    /// Where the local Whisper model is (or would be) saved.
+    pub whisper_model: Option<PathBuf>,
 }
 
 impl ServiceConfig {
+    /// The engine that runs with this config (Automatic resolved).
+    pub fn resolved(&self) -> stt::Resolved {
+        let available =
+            stt::Available::new(self.deepgram_key.as_deref(), self.whisper_model.as_deref());
+        stt::resolve(self.settings.engine, available)
+    }
+
+    /// What the engine is made from: when this changes, a new one is made.
+    fn engine_spec(&self) -> EngineSpec {
+        match self.resolved().engine {
+            Engine::Deepgram => EngineSpec::Deepgram(self.deepgram_key.clone()),
+            Engine::Whisper => EngineSpec::Whisper(self.whisper_model.clone()),
+            _ => EngineSpec::Windows,
+        }
+    }
+
     fn pipeline(&self) -> PipelineConfig {
         PipelineConfig {
             wake: self.settings.wake,
@@ -47,6 +66,13 @@ impl ServiceConfig {
             silence_ms: self.settings.silence_ms,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EngineSpec {
+    Windows,
+    Deepgram(Option<String>),
+    Whisper(Option<PathBuf>),
 }
 
 enum Msg {
@@ -132,6 +158,8 @@ struct Worker {
     config: ServiceConfig,
     pipeline: Pipeline,
     engine: Option<Box<dyn SpeechToText>>,
+    /// What `engine` was made from.
+    engine_spec: Option<EngineSpec>,
     mic: Option<Mic>,
     /// The mic failed to open; not retried until the settings change.
     mic_failed: bool,
@@ -151,6 +179,7 @@ impl Worker {
             pipeline: Pipeline::new(config.pipeline()),
             config,
             engine: None,
+            engine_spec: None,
             mic: None,
             mic_failed: false,
             speaker: None,
@@ -232,11 +261,10 @@ impl Worker {
     }
 
     fn apply_config(&mut self, config: ServiceConfig) {
-        let engine_changed = config.settings.engine != self.config.settings.engine
-            || (config.settings.engine == Engine::Deepgram
-                && config.deepgram_key != self.config.deepgram_key);
-        if engine_changed {
+        // Automatic can move (a key saved, the model downloaded).
+        if self.engine_spec.as_ref() != Some(&config.engine_spec()) {
             self.engine = None;
+            self.engine_spec = None;
         }
         self.mic_failed = false;
         // Another microphone: the open one closes, and the next need opens the new one.
@@ -276,9 +304,14 @@ impl Worker {
         if self.engine.is_some() {
             return true;
         }
-        match stt::create(self.config.settings.engine, self.config.deepgram_key.as_deref()) {
+        match stt::create(
+            self.config.settings.engine,
+            self.config.deepgram_key.as_deref(),
+            self.config.whisper_model.as_deref(),
+        ) {
             Ok(engine) => {
                 self.engine = Some(engine);
+                self.engine_spec = Some(self.config.engine_spec());
                 true
             }
             Err(err) => {
@@ -376,6 +409,33 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_engine_only_when_the_running_one_changes() {
+        let auto = ServiceConfig::default();
+        let with_key = ServiceConfig { deepgram_key: Some("k".into()), ..auto.clone() };
+        assert_ne!(auto.engine_spec(), with_key.engine_spec(), "Automatic moves to Deepgram");
+        let other_key = ServiceConfig { deepgram_key: Some("k2".into()), ..auto.clone() };
+        assert_ne!(with_key.engine_spec(), other_key.engine_spec(), "a new key, a new client");
+        let quieter = ServiceConfig {
+            settings: VoiceSettings { silence_ms: 1500, ..auto.settings.clone() },
+            ..auto.clone()
+        };
+        assert_eq!(auto.engine_spec(), quieter.engine_spec());
+        let windows = ServiceConfig {
+            settings: VoiceSettings { engine: Engine::Windows, ..auto.settings.clone() },
+            ..auto.clone()
+        };
+        // Automatic without a key or model is already Windows.
+        assert_eq!(auto.engine_spec(), windows.engine_spec());
+        assert_eq!(windows.resolved().engine, Engine::Windows);
+        // A missing model file keeps Automatic on Windows.
+        let no_file = ServiceConfig {
+            whisper_model: Some(std::env::temp_dir().join("bhippi-missing-model.bin")),
+            ..auto.clone()
+        };
+        assert_eq!(no_file.engine_spec(), EngineSpec::Windows);
+    }
 
     #[test]
     fn with_everything_off_the_mic_stays_closed() {

@@ -6,8 +6,9 @@
 use std::ops::Range;
 
 use bhippi_git::{Change, FileChange};
+use bhippi_ui::dialog::{self, ButtonKind};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{Theme, mono_family};
+use bhippi_ui::theme::{RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family};
 use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, Rgba, SharedString, Window, div, prelude::*,
     px, relative,
@@ -53,10 +54,10 @@ impl Workspace {
                 .id(id)
                 .flex()
                 .items_center()
-                .h(px(20.))
+                .h(px(22.))
                 .px_2()
-                .rounded(px(5.))
-                .text_size(px(12.))
+                .rounded(px(RADIUS_SM))
+                .text_size(px(TEXT_META))
                 .cursor_pointer()
                 .text_color(if on { theme.text } else { theme.text_muted })
                 .when(on, |b| b.bg(theme.bg_active))
@@ -73,7 +74,7 @@ impl Workspace {
                     .items_center()
                     .p(px(2.))
                     .mr_1()
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS))
                     .border_1()
                     .border_color(theme.border)
                     .child(mode("diff-unified", "Unified", !split).on_click(
@@ -309,7 +310,7 @@ impl Workspace {
                             .min_w_0()
                             .items_baseline()
                             .gap_1p5()
-                            .text_size(px(13.))
+                            .text_size(px(TEXT_UI))
                             .child(
                                 div()
                                     .flex_none()
@@ -322,7 +323,7 @@ impl Workspace {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(px(TEXT_META))
                                     .text_color(theme.text_faint)
                                     .child(dir.to_string()),
                             ),
@@ -344,7 +345,7 @@ impl Workspace {
             .flex_none()
             .gap_1()
             .font_family(mono_family(cx))
-            .text_size(px(12.))
+            .text_size(px(TEXT_META))
             .when(added > 0, |d| {
                 d.child(div().text_color(theme.diff_add).child(format!("+{added}")))
             })
@@ -401,7 +402,7 @@ impl Workspace {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_UI))
                     .child(
                         div()
                             .min_w_0()
@@ -425,10 +426,10 @@ impl Workspace {
                     .items_center()
                     .h(px(22.))
                     .px_1p5()
-                    .rounded(px(5.))
+                    .rounded(px(RADIUS_SM))
                     .invisible()
                     .group_hover(group, |s| s.visible())
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
                     .hover(|s| s.bg(theme.bg_active))
                     .child("Revert")
@@ -592,7 +593,7 @@ impl Workspace {
             .border_y_1()
             .border_color(theme.border)
             .font_family(bhippi_ui::theme::FONT_UI)
-            .text_size(px(12.))
+            .text_size(px(TEXT_META))
             .text_color(theme.text_muted)
             .whitespace_nowrap()
             .cursor_pointer()
@@ -620,18 +621,7 @@ impl Workspace {
             "This puts it back to the last commit."
         };
         let button = |id: &'static str, label: &'static str| {
-            let hover = theme.bg_hover;
-            div()
-                .id(id)
-                .px_2p5()
-                .py_1()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.bg_raised)
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child(label)
+            dialog::button(id, label, ButtonKind::Secondary, theme)
         };
         div()
             .flex()
@@ -642,7 +632,7 @@ impl Workspace {
             .bg(theme.warn_soft)
             .border_b_1()
             .border_color(theme.border)
-            .text_size(px(13.))
+            .text_size(px(TEXT_UI))
             .child(div().font_weight(FontWeight::MEDIUM).child(format!("Revert {}?", file.path)))
             .child(div().text_color(theme.text_muted).child(format!("{what} It cannot be undone.")))
             .child(
@@ -849,43 +839,14 @@ fn note_row(text: &str, theme: &Theme) -> AnyElement {
     div()
         .px_4()
         .py_2()
-        .text_size(px(12.))
+        .text_size(px(TEXT_META))
         .text_color(theme.text_muted)
         .child(text.to_string())
         .into_any_element()
 }
 
 /// A centred icon, title and one line of explanation, for empty panes.
-pub(super) fn empty_state(glyph: Icon, title: &str, detail: &str, theme: &Theme) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .p_6()
-        .child(icon(glyph).size(px(28.)).text_color(theme.text_faint))
-        .child(
-            div()
-                .mt_1()
-                .text_size(px(14.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(title.to_string()),
-        )
-        .when(!detail.is_empty(), |d| {
-            d.child(
-                div()
-                    .max_w(px(300.))
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .text_center()
-                    .child(detail.to_string()),
-            )
-        })
-        .into_any_element()
-}
+pub(super) use bhippi_ui::empty::empty_state;
 
 #[cfg(test)]
 mod tests {

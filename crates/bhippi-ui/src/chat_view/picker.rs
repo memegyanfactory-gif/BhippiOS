@@ -16,7 +16,7 @@ use crate::composer::{
     RowKind, effort_label, mode_index, mode_label,
 };
 use crate::icons::{Icon, icon, ring_path, ring_track_path};
-use crate::theme::{FONT_UI, Theme, active_theme};
+use crate::theme::{BUTTON_H, FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, active_theme};
 
 const PICKER_CONTEXT: &str = "BhippiModelPicker";
 const MODE_CONTEXT: &str = "BhippiModeMenu";
@@ -285,7 +285,7 @@ impl ChatView {
                 .max_w(px(super::COLUMN_WIDTH))
                 .h(px(30.))
                 .pt_1()
-                .text_size(px(13.))
+                .text_size(px(TEXT_UI))
                 .child(model_button)
                 .child(mode_button)
                 .when(running, |row| row.child(self.progress_ring(theme))),
@@ -372,7 +372,7 @@ fn control(id: &'static str, open: bool, theme: &Theme) -> Stateful<Div> {
         .gap(px(5.))
         .h(px(26.))
         .px(px(8.))
-        .rounded(px(6.))
+        .rounded(px(RADIUS_SM))
         .cursor_pointer()
         .when(open, |chip| chip.bg(theme.bg_hover))
         .when(!open, |chip| chip.hover(move |s| s.bg(hover_bg)))
@@ -423,7 +423,7 @@ impl ChatView {
             .px_4()
             .pt_2p5()
             .pb_1()
-            .text_size(px(11.))
+            .text_size(px(TEXT_META))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_faint)
             .child(header_text);
@@ -499,14 +499,14 @@ impl ChatView {
             .flex()
             .w(px(PICKER_WIDTH))
             .h(px(PICKER_HEIGHT))
-            .rounded(px(12.))
+            .rounded(px(RADIUS))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
             .shadow_lg()
             .overflow_hidden()
             .font_family(FONT_UI)
-            .text_size(px(13.))
+            .text_size(px(TEXT_UI))
             .text_color(theme.text)
             .child(rail)
             .child(main)
@@ -543,7 +543,7 @@ impl ChatView {
             .items_center()
             .justify_center()
             .size(px(38.))
-            .rounded(px(9.))
+            .rounded(px(RADIUS))
             .when(selected, |tile| tile.bg(theme.bg_active))
             .when(selected && rail_focused, |tile| tile.border_1().border_color(theme.accent))
             .when(enabled && !selected, |tile| tile.cursor_pointer().hover(move |s| s.bg(hover)))
@@ -638,7 +638,7 @@ impl ChatView {
             .gap_2()
             .h(px(46.))
             .px_2()
-            .rounded(px(8.))
+            .rounded(px(RADIUS_SM))
             .when(highlighted, |r| r.bg(if list_focused { theme.bg_hover } else { theme.bg }))
             .when(!row.enabled, |r| r.opacity(0.45).cursor_not_allowed())
             .when(row.enabled, |r| r.cursor_pointer())
@@ -661,7 +661,7 @@ impl ChatView {
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(13.5))
+                                    .text_size(px(TEXT_UI))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(name),
                             )
@@ -674,7 +674,7 @@ impl ChatView {
                             div()
                                 .min_w_0()
                                 .truncate()
-                                .text_size(px(12.))
+                                .text_size(px(TEXT_META))
                                 .text_color(theme.text_muted)
                                 .child(secondary),
                         ),
@@ -725,7 +725,7 @@ impl ChatView {
                     .px_2()
                     .pt_1()
                     .pb_1()
-                    .text_size(px(11.))
+                    .text_size(px(TEXT_META))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_faint)
                     .child("Effort"),
@@ -741,7 +741,7 @@ impl ChatView {
                     .gap_1p5()
                     .h(px(30.))
                     .px_2()
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .cursor_pointer()
                     .when(highlighted, |r| r.bg(theme.bg_hover))
                     .when(!highlighted, |r| r.hover(move |s| s.bg(hover)))
@@ -753,7 +753,7 @@ impl ChatView {
                     ))
                     .child(
                         div()
-                            .text_size(px(13.))
+                            .text_size(px(TEXT_UI))
                             .when(effort.is_none(), |l| l.text_color(theme.text_muted))
                             .child(label),
                     )
@@ -803,7 +803,7 @@ impl ChatView {
             .child(
                 div()
                     .text_center()
-                    .text_size(px(12.5))
+                    .text_size(px(TEXT_META))
                     .line_height(px(18.))
                     .text_color(theme.text_muted)
                     .child(body),
@@ -814,12 +814,12 @@ impl ChatView {
                     .mt_1()
                     .flex()
                     .items_center()
-                    .h(px(30.))
+                    .h(px(BUTTON_H))
                     .px_3()
-                    .rounded(px(8.))
+                    .rounded(px(RADIUS_SM))
                     .bg(theme.text)
                     .text_color(theme.bg)
-                    .text_size(px(13.))
+                    .text_size(px(TEXT_UI))
                     .font_weight(FontWeight::MEDIUM)
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
@@ -855,7 +855,7 @@ impl ChatView {
                 .px_4()
                 .border_t_1()
                 .border_color(theme.border)
-                .text_size(px(12.))
+                .text_size(px(TEXT_META))
                 .text_color(theme.text_muted)
                 .when_some(update, |footer, (agent_id, version)| {
                     footer.child(format!("Update available: {version}")).child(
@@ -911,7 +911,7 @@ impl ChatView {
             .gap_0p5()
             .w(px(MODE_MENU_WIDTH))
             .p_1p5()
-            .rounded(px(10.))
+            .rounded(px(RADIUS))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
@@ -923,7 +923,7 @@ impl ChatView {
                     .px_2()
                     .pt_1()
                     .pb_1()
-                    .text_size(px(12.))
+                    .text_size(px(TEXT_META))
                     .text_color(theme.text_faint)
                     .child("Mode"),
             )
@@ -936,7 +936,7 @@ impl ChatView {
                     .gap_2()
                     .px_2()
                     .py(px(7.))
-                    .rounded(px(7.))
+                    .rounded(px(RADIUS_SM))
                     .cursor_pointer()
                     .when(highlighted, |r| r.bg(hover))
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
@@ -958,7 +958,7 @@ impl ChatView {
                                     .gap_2()
                                     .child(
                                         div()
-                                            .text_size(px(13.5))
+                                            .text_size(px(TEXT_UI))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(*label),
                                     )
@@ -969,7 +969,7 @@ impl ChatView {
                                                 .px_1p5()
                                                 .rounded(px(4.))
                                                 .bg(hover)
-                                                .text_size(px(11.))
+                                                .text_size(px(TEXT_META))
                                                 .text_color(theme.text_muted)
                                                 .child("Recommended"),
                                         )
@@ -978,7 +978,7 @@ impl ChatView {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.5))
+                                    .text_size(px(TEXT_META))
                                     .text_color(theme.text_muted)
                                     .child(*detail),
                             ),
@@ -990,7 +990,7 @@ impl ChatView {
                         div()
                             .flex_none()
                             .w(px(12.))
-                            .text_size(px(12.5))
+                            .text_size(px(TEXT_META))
                             .text_color(theme.text_faint)
                             .child((ix + 1).to_string()),
                     )
@@ -1080,7 +1080,7 @@ fn badge(label: &'static str, color: gpui::Rgba) -> impl IntoElement {
         .rounded(px(4.))
         .border_1()
         .border_color(color.opacity(0.5))
-        .text_size(px(10.5))
+        .text_size(px(11.))
         .line_height(px(14.))
         .text_color(color)
         .child(label)
@@ -1093,8 +1093,8 @@ fn empty_state(message: &'static str, theme: &Theme) -> impl IntoElement {
         .items_center()
         .justify_center()
         .pb_6()
-        .text_size(px(13.))
-        .text_color(theme.text_faint)
+        .text_size(px(TEXT_UI))
+        .text_color(theme.text_muted)
         .child(message)
 }
 
@@ -1121,13 +1121,13 @@ impl Render for TextTooltip {
             .max_w(px(320.))
             .px_2()
             .py_1()
-            .rounded(px(6.))
+            .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(self.theme.border)
             .bg(self.theme.bg_raised)
             .shadow_md()
             .font_family(FONT_UI)
-            .text_size(px(12.))
+            .text_size(px(TEXT_META))
             .text_color(self.theme.text)
             .child(self.text.clone())
     }

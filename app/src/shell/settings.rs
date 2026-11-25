@@ -556,7 +556,7 @@ impl Shell {
             let mark = match provider_logo(&name) {
                 Some(logo) => div()
                     .size(px(28.))
-                    .rounded(px(7.))
+                    .rounded(px(6.))
                     .overflow_hidden()
                     .flex()
                     .items_center()
@@ -570,8 +570,8 @@ impl Shell {
                     .into_any_element(),
                 None => div()
                     .size(px(28.))
-                    .rounded(px(7.))
-                    .bg(rgba(0x45464fff))
+                    .rounded(px(6.))
+                    .bg(glass::control_hover())
                     .flex()
                     .items_center()
                     .justify_center()

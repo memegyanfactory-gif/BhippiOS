@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use bhippi_git::Change;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{Theme, mono_family};
+use bhippi_ui::theme::{
+    BUTTON_H, RADIUS_SM, TAB_H, TEXT_META, TEXT_UI, TOOLBAR_H, Theme, mono_family,
+};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{AnyElement, AppContext as _, Context, Focusable, Window, div, prelude::*, px};
 
@@ -208,7 +210,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(36.))
+            .h(px(TOOLBAR_H))
             .px_1p5()
             .overflow_x_scroll()
             .border_b_1()
@@ -224,11 +226,11 @@ impl Workspace {
                     .flex_none()
                     .items_center()
                     .gap_1()
-                    .h(px(26.))
+                    .h(px(TAB_H))
                     .pl_2p5()
                     .pr_1()
-                    .rounded(px(6.))
-                    .text_size(px(13.))
+                    .rounded(px(RADIUS_SM))
+                    .text_size(px(TEXT_UI))
                     .cursor_pointer()
                     .when(active, |s| s.bg(theme.bg_active))
                     .when(!active, |s| s.text_color(theme.text_muted).hover(move |s| s.bg(hover)))
@@ -331,22 +333,36 @@ impl Workspace {
             self.browser.filter.as_ref().map(|f| f.read(cx).text().to_string()).unwrap_or_default();
         let focused =
             self.browser.filter.as_ref().is_some_and(|f| f.focus_handle(cx).is_focused(window));
+        // A toolbar as tall as the file tabs beside it, so their lines meet.
         let filter_box = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .h(px(30.))
-            .mx_2()
-            .my_2()
+            .h(px(TOOLBAR_H))
             .px_2()
-            .rounded(px(6.))
-            .bg(theme.bg)
-            .border_1()
-            .border_color(if focused { theme.focus_ring } else { theme.border })
-            .child(icon(Icon::Search).size(px(14.)).text_color(theme.text_faint))
+            .border_b_1()
+            .border_color(theme.border)
             .child(
-                div().flex_1().min_w_0().text_size(px(13.)).children(self.browser.filter.clone()),
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_2()
+                    .h(px(BUTTON_H))
+                    .px_2()
+                    .rounded(px(RADIUS_SM))
+                    .bg(theme.bg)
+                    .border_1()
+                    .border_color(if focused { theme.focus_ring } else { theme.border })
+                    .child(icon(Icon::Search).size(px(14.)).text_color(theme.text_faint))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(TEXT_UI))
+                            .children(self.browser.filter.clone()),
+                    ),
             );
 
         let body = match &self.browser.tree {
@@ -432,8 +448,8 @@ impl Workspace {
             .mx_1()
             .pl(px(6. + 14. * row.depth as f32))
             .pr_2()
-            .rounded(px(5.))
-            .text_size(px(13.))
+            .rounded(px(RADIUS_SM))
+            .text_size(px(TEXT_UI))
             .cursor_pointer()
             .when(selected, |s| s.bg(theme.bg_active))
             .when(!selected, |s| s.hover(move |s| s.bg(hover)))
@@ -466,7 +482,7 @@ impl Workspace {
                     div()
                         .flex_none()
                         .font_family(mono_family(cx))
-                        .text_size(px(11.))
+                        .text_size(px(TEXT_META))
                         .text_color(colour)
                         .child(c.letter().to_string()),
                 ),
@@ -480,7 +496,7 @@ fn tree_note(text: &str, theme: &Theme) -> AnyElement {
     div()
         .px_3()
         .py_2()
-        .text_size(px(13.))
+        .text_size(px(TEXT_UI))
         .text_color(theme.text_muted)
         .child(text.to_string())
         .into_any_element()

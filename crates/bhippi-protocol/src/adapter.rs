@@ -116,6 +116,9 @@ pub enum SessionCommand {
     },
     /// Stop the current turn; the session stays usable.
     Interrupt,
+    /// Stop one background task (a subagent or command) whose `TaskStarted`
+    /// said it is stoppable. Adapters that cannot ignore it.
+    StopTask(String),
     SetModel(String),
     SetMode(PermissionMode),
     /// End the session and the CLI process. Dropping the sender does the same.

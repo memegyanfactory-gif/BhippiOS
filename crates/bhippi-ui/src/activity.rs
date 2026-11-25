@@ -113,7 +113,8 @@ pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSumma
             ToolKind::Edit => {
                 let name = file_name(&tool.title);
                 let counts = diff_counts(&tool.output)
-                    .or_else(|| tool.input.as_deref().and_then(diff_counts));
+                    .or_else(|| tool.input.as_deref().and_then(diff_counts))
+                    .or_else(|| tool.input.as_deref().and_then(input_counts));
                 match summary.edits.iter_mut().find(|edit| edit.name == name) {
                     Some(edit) => {
                         edit.counts = match (edit.counts, counts) {
@@ -289,6 +290,26 @@ pub fn file_name(title: &str) -> String {
 }
 
 /// `(added, removed)` lines when `text` is a unified diff; `None` otherwise.
+/// Lines added and removed by an edit tool's JSON input: Claude Code's
+/// `old_string`/`new_string` (Edit), `edits` (MultiEdit) or `content` (Write).
+pub fn input_counts(input: &str) -> Option<(usize, usize)> {
+    let value: serde_json::Value = serde_json::from_str(input).ok()?;
+    let lines = |key: &str, v: &serde_json::Value| {
+        v.get(key).and_then(|s| s.as_str()).map(|s| s.lines().count())
+    };
+    let one = |v: &serde_json::Value| match (lines("new_string", v), lines("old_string", v)) {
+        (Some(new), Some(old)) => Some((new, old)),
+        _ => None,
+    };
+    if let Some(counts) = one(&value) {
+        return Some(counts);
+    }
+    if let Some(edits) = value.get("edits").and_then(|e| e.as_array()) {
+        return edits.iter().filter_map(one).reduce(|a, b| (a.0 + b.0, a.1 + b.1));
+    }
+    lines("content", &value).map(|added| (added, 0))
+}
+
 pub fn diff_counts(text: &str) -> Option<(usize, usize)> {
     let is_diff = text.lines().any(|line| {
         line.starts_with("@@") || line.starts_with("diff --git") || line.starts_with("+++ ")

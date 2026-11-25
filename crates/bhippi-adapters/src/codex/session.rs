@@ -451,6 +451,8 @@ impl Session {
                 self.queued.clear();
                 self.interrupt();
             }
+            // This protocol has no background tasks to stop.
+            SessionCommand::StopTask(_) => {}
             // `turn/start` takes both as overrides that stay for later turns.
             SessionCommand::SetModel(model) => self.next_model = Some(model),
             SessionCommand::SetMode(mode) => self.next_mode = Some(mode),

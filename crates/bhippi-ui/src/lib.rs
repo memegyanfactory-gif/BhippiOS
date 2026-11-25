@@ -8,10 +8,14 @@
 //! - [`text_input`]: a multi-line composer input.
 //! - [`composer`]: the composer's provider/model picker types and selection logic (pure).
 //! - [`chat_view`]: the chat column: header, transcript, composer.
+//! - [`dialog`]: the shared look of modal dialogs.
+//! - [`empty`]: the shared empty state of panes.
 
 pub mod activity;
 pub mod chat_view;
 pub mod composer;
+pub mod dialog;
+pub mod empty;
 pub mod focus;
 pub mod hover;
 pub mod icons;

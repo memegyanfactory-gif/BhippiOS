@@ -3,9 +3,7 @@
 
 use bhippi_terminal::ShellKind;
 use bhippi_ui::{TextInput, TextInputEvent};
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgba,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::settings::{
     Confirm, Field, McpForm, Section, button, choices, heading, note, setting_block, setting_row,
@@ -203,7 +201,7 @@ impl Shell {
                 .px_3()
                 .py_2()
                 .rounded(px(8.))
-                .bg(rgba(0x0a84ff26))
+                .bg(glass::tint(glass::accent(), 0.15))
                 .text_size(px(13.))
                 .child(text.clone())
         })
@@ -314,9 +312,9 @@ impl Shell {
                 .px_4()
                 .py_3()
                 .rounded(px(8.))
-                .bg(rgba(0xff453a26))
+                .bg(glass::tint(glass::danger(), 0.15))
                 .border_1()
-                .border_color(rgba(0xff453a66))
+                .border_color(glass::tint(glass::danger(), 0.4))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Turn on Bypass permissions?"))
                 .child(note(
                     "Agents in Bypass mode run commands and change or delete files without \
@@ -327,7 +325,7 @@ impl Shell {
                     div()
                         .flex()
                         .gap_2()
-                        .child(button("bypass-yes", "Turn on").bg(rgba(0xff453acc)).on_click(
+                        .child(button("bypass-yes", "Turn on").bg(glass::danger()).on_click(
                             cx.listener(|this, _, _, cx| {
                                 this.save_setting(prefs::BYPASS_ALLOWED_KEY, "on");
                                 this.settings.confirm = None;
@@ -395,7 +393,7 @@ impl Shell {
             })
             .into_any_element(),
             None => div()
-                .text_color(rgba(0xff6961ff))
+                .text_color(glass::danger())
                 .child("No shell found. Install PowerShell 7 or Git for Windows.")
                 .into_any_element(),
         };
@@ -450,7 +448,7 @@ impl Shell {
             div()
                 .flex()
                 .gap_2()
-                .child(button("clear-data-yes", "Clear everything").bg(rgba(0xff453acc)).on_click(
+                .child(button("clear-data-yes", "Clear everything").bg(glass::danger()).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.settings.confirm = None;
                         let result = match &this.web {
@@ -794,7 +792,7 @@ impl Shell {
                         .child(div().flex_1().child(input_box(form.target.clone(), 380.))),
                 )
                 .when_some(form.error.clone(), |col, err| {
-                    col.child(div().text_size(px(12.)).text_color(rgba(0xff6961ff)).child(err))
+                    col.child(div().text_size(px(12.)).text_color(glass::danger()).child(err))
                 })
                 .child(
                     div()
@@ -903,7 +901,7 @@ impl Shell {
                                 .flex_none()
                                 .px_2()
                                 .py_0p5()
-                                .rounded(px(5.))
+                                .rounded(px(6.))
                                 .bg(glass::control())
                                 .border_1()
                                 .border_color(glass::edge())

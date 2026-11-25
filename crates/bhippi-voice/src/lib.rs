@@ -4,8 +4,11 @@
 //!   16 kHz mono f32 frames of [`FRAME`] samples.
 //! - [`vad`]: an energy-based voice activity detector that cuts the stream
 //!   into speech segments (pure, tested with synthetic frames).
-//! - [`stt`]: speech-to-text engines behind one trait: Windows' built-in
-//!   recognizer (default, offline) and Deepgram (with the user's key).
+//! - [`stt`]: speech-to-text engines behind one trait: Deepgram (with the
+//!   user's key), local Whisper (whisper.cpp, the `local-whisper` feature,
+//!   with the model from [`model`]) and Windows' built-in recognizer, and
+//!   the "Automatic" choice between them.
+//! - [`model`]: the Whisper model download (user-started, SHA-256 checked).
 //! - [`wake`]: the "Chamunda" / "Chamunda end" fuzzy matcher.
 //! - [`dictation`]: "start typing" / "stop typing" and what gets typed.
 //! - [`pipeline`]: the modes (Orchestrator utterance, dictation, always-on
@@ -17,11 +20,13 @@
 //!
 //! Audio never leaves memory: segments are transcribed and dropped. Only the
 //! Deepgram engine sends audio anywhere (to Deepgram, with the user's key).
+//! Local Whisper runs on this PC.
 
 pub mod capture;
 pub mod deepgram;
 pub mod dictation;
 pub mod hotkey;
+pub mod model;
 pub mod pipeline;
 pub mod resample;
 pub mod service;
@@ -32,6 +37,8 @@ pub mod typing;
 pub mod vad;
 pub mod wake;
 pub mod wav;
+#[cfg(feature = "local-whisper")]
+pub mod whisper;
 #[cfg(windows)]
 mod windows_stt;
 
