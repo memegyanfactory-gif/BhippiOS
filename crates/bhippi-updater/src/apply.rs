@@ -356,6 +356,16 @@ pub fn apply_and_restart(
 }
 
 /// The Add/Remove Programs entry the installer writes (HKCU).
+/// "Install update on quit": swaps the verified download in while the app
+/// is quitting, without starting anything. The next start of Bhippi runs
+/// the new version, which finds the pending marker, says what's new and
+/// confirms (no guard watches that start; the old exe stays as
+/// `bhippi.old.exe` until the new one has confirmed and cleaned up).
+pub fn apply_on_quit(exe: &Path, new_exe: &Path, from: &str, to: &str) -> Result<(), UpdateError> {
+    can_replace(exe)?;
+    swap_in(exe, new_exe, from, to)
+}
+
 pub const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\BhippiOS";
 
 /// Keeps Add/Remove Programs' version right after an in-place update, when

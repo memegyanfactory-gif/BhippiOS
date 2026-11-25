@@ -557,6 +557,7 @@ dependencies = [
  "bhippi-computer",
  "bhippi-core",
  "bhippi-git",
+ "bhippi-github",
  "bhippi-mcp",
  "bhippi-protocol",
  "bhippi-services",
@@ -566,6 +567,7 @@ dependencies = [
  "bhippi-updater",
  "bhippi-voice",
  "chrono",
+ "embed-resource",
  "gpui",
  "image",
  "raw-window-handle",
@@ -623,6 +625,7 @@ dependencies = [
  "bhippi-protocol",
  "bhippi-store",
  "keyring",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",
@@ -643,9 +646,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-github"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
+]
+
+[[package]]
 name = "bhippi-installer"
 version = "0.1.0"
 dependencies = [
+ "embed-resource",
  "tempfile",
  "windows 0.62.2",
  "windows-registry 0.5.3",
@@ -8460,6 +8475,7 @@ dependencies = [
  "bhippi-updater",
  "getrandom 0.3.4",
  "hex",
+ "resvg",
  "zip",
 ]
 

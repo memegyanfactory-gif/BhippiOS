@@ -7,13 +7,19 @@ use gpui::{App, KeyBinding, actions};
 actions!(bhippi, [Quit, Hide]);
 
 pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-q", Quit, None),
-        KeyBinding::new("alt-f4", Quit, None),
-        KeyBinding::new("ctrl-h", Hide, None),
-    ]);
+    bind_keys(cx, "ctrl-h", "ctrl-q");
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Hide, cx| hide_active_window(cx));
+}
+
+/// Hide and Quit on their keys (Settings › Keyboard); Alt+F4 always quits.
+pub fn bind_keys(cx: &mut App, hide: &str, quit: &str) {
+    use crate::shortcuts::binding;
+    cx.bind_keys([
+        binding(quit, "ctrl-q", Quit, None),
+        KeyBinding::new("alt-f4", Quit, None),
+        binding(hide, "ctrl-h", Hide, None),
+    ]);
 }
 
 /// Minimises the Bhippi window (the taskbar brings it back).

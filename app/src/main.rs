@@ -4,6 +4,7 @@
 mod browser;
 mod diagnostics;
 mod fuzzy;
+mod instance;
 mod notify;
 mod perf;
 mod prefs;
@@ -137,6 +138,18 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     }
     let launch = parse_launch()?;
+    // One Bhippi per data folder: a second launch (a clicked notification)
+    // hands its arguments over and exits. The smoke and benchmark runs use
+    // their own throwaway folder and never forward.
+    let launch_args: Vec<String> = std::env::args().skip(1).collect();
+    let forwarded = if launch.smoke {
+        async_channel::unbounded().1
+    } else {
+        match instance::claim(&launch.data_dir, &launch_args) {
+            instance::Instance::Forwarded => return Ok(()),
+            instance::Instance::Primary(rx) => rx,
+        }
+    };
     diagnostics::init(&launch.data_dir);
     if !launch.smoke {
         diagnostics::log(&format!("Bhippi OS {} started", env!("CARGO_PKG_VERSION")));
@@ -157,6 +170,10 @@ fn main() -> Result<()> {
         bhippi_terminal::init(cx);
         shell::keys::init(cx);
         shell::orchestrator::init(cx);
+        // Settings › Keyboard: the user's own keys replace the defaults.
+        let overrides =
+            if launch.smoke { shortcuts::Overrides::new() } else { shortcuts::load(&store) };
+        shortcuts::apply(cx, &overrides);
         // Status dots breathe and branches draw in unless Windows' animation
         // effects are off; checked again now and then, as the user may change it.
         bhippi_ui::status::set_motion(shell::bubble::animations_on(), cx);
@@ -242,6 +259,27 @@ fn main() -> Result<()> {
                 return;
             }
         };
+
+        // A chat link this launch was started with (a notification clicked
+        // while Bhippi was closed), then the ones later launches forward.
+        let first = instance::parse_activation(&launch_args);
+        let shell_window = window;
+        cx.spawn(async move |cx| {
+            if let instance::Activation::OpenChat(_) = &first {
+                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+                let _ = shell_window
+                    .update(cx, |shell, window, cx| shell.on_activation(first.clone(), window, cx));
+            }
+            while let Ok(args) = forwarded.recv().await {
+                let activation = instance::parse_activation(&args);
+                let alive = shell_window
+                    .update(cx, |shell, window, cx| shell.on_activation(activation, window, cx));
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
 
         // Closing the app window quits, even with the Orchestrator's bubble up.
         let main_window = window.window_id();

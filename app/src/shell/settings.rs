@@ -14,6 +14,7 @@ pub enum Section {
     General,
     Agents,
     Accounts,
+    ModelsKeys,
     Chats,
     Permissions,
     Terminal,
@@ -30,10 +31,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
+        Self::ModelsKeys,
         Self::Chats,
         Self::Permissions,
         Self::Terminal,
@@ -54,6 +56,7 @@ impl Section {
             Self::General => "General",
             Self::Agents => "Agents",
             Self::Accounts => "Accounts",
+            Self::ModelsKeys => "Models & Keys",
             Self::Chats => "Chats",
             Self::Permissions => "Permissions",
             Self::Terminal => "Terminal",
@@ -80,23 +83,37 @@ impl Section {
             }
             Self::Agents => "claude codex gemini install update sign in version cli models",
             Self::Accounts => "accounts sign-in api key priority auto-switch limits fallback",
+            Self::ModelsKeys => {
+                "models keys default model effort reasoning new chats api keys claude codex"
+            }
             Self::Chats => {
                 "workspace worktree shared folder concurrency chats running at once limit \
                  queue auto-archive archive sub-chats subchats nesting depth sidebar project \n                 rail avatars focus"
             }
-            Self::Permissions => "default mode auto manual accept edits plan bypass full-auto",
-            Self::Terminal => "shell pwsh powershell cmd git bash font text size scrollback",
+            Self::Permissions => {
+                "default mode auto manual accept edits plan bypass full-auto allow rules \
+                 always allowed tools commands project"
+            }
+            Self::Terminal => {
+                "shell pwsh powershell cmd git bash font text size scrollback cursor block bar \
+                 underline blink"
+            }
             Self::Browser => {
                 "homepage clear browsing data cookies cache browser tools agents downloads folder allowed sites permission"
             }
-            Self::Git => "worktree location folder branch prefix github",
+            Self::Git => {
+                "worktree location folder branch prefix github sign-in sign in device flow \
+                 token personal access token oauth client id pull request"
+            }
             Self::McpServers => "mcp servers add remove command url tools",
             Self::Notifications => "notifications toast chat finished approval update ready",
-            Self::Keyboard => "keyboard shortcuts keys hotkeys bindings",
+            Self::Keyboard => "keyboard shortcuts keys hotkeys bindings rebind change reset",
             Self::Orchestrator => "orchestrator agent model chats per run double-tap ctrl",
             Self::Voice => "voice mic speech dictation wake word deepgram speak replies",
             Self::ComputerUse => "computer use allow list apps control screenshot",
-            Self::Updates => "updates version channel beta token check release notes",
+            Self::Updates => {
+                "updates version channel beta token check release notes install on quit"
+            }
             Self::About => "about version licenses logs diagnostics export",
         }
     }
@@ -164,6 +181,15 @@ pub struct SettingsState {
     pub confirm: Option<Confirm>,
     /// A one-line result ("Browsing data cleared", "Saved to …").
     pub notice: Option<(Section, String)>,
+    /// Settings › Keyboard waits for new keys for this shortcut.
+    pub recording: Option<&'static str>,
+    /// What happened to the last shortcut change (or why it was refused).
+    pub shortcut_notice: Option<String>,
+    /// Settings › Permissions: the allow rule being typed, by project.
+    pub rule_input: Option<(String, Entity<TextInput>)>,
+    pub rule_error: Option<(String, String)>,
+    /// Settings › Git › GitHub.
+    pub github: super::settings_extra::GitHubUi,
 }
 
 /// Questions settings pages ask before acting.
@@ -186,6 +212,11 @@ impl Default for SettingsState {
             shells: Vec::new(),
             confirm: None,
             notice: None,
+            recording: None,
+            shortcut_notice: None,
+            rule_input: None,
+            rule_error: None,
+            github: super::settings_extra::GitHubUi::default(),
         }
     }
 }
@@ -218,6 +249,10 @@ impl Shell {
         self.settings.edit = None;
         self.settings.mcp_form = None;
         self.settings.confirm = None;
+        self.settings.recording = None;
+        self.settings.rule_input = None;
+        self.settings.github.pat_input = None;
+        self.settings.github.client_input = None;
         self.voice.key_input = None;
         self.close_update_inputs();
         cx.notify();
@@ -330,12 +365,19 @@ impl Shell {
 
         // Rows that do not match the search are left out, unless the
         // section's own name matched.
+        if current == Section::Git && self.settings.github.token_saved.is_none() {
+            self.refresh_github();
+        }
+        if current != Section::Keyboard {
+            self.settings.recording = None;
+        }
         let filter_rows = !query.is_empty() && !text_matches(&query, current.label());
         ROW_QUERY.with(|q| *q.borrow_mut() = filter_rows.then(|| query.clone()));
         let body = match current {
             Section::General => self.render_general(cx),
             Section::Agents => self.render_agents(cx),
             Section::Accounts => self.render_accounts(window, cx),
+            Section::ModelsKeys => self.render_models_settings(cx),
             Section::Chats => self.render_chats_settings(cx),
             Section::Permissions => self.render_permissions_settings(cx),
             Section::Terminal => self.render_terminal_settings(cx),
@@ -343,7 +385,7 @@ impl Shell {
             Section::Git => self.render_git_settings(cx),
             Section::McpServers => self.render_mcp_settings(cx),
             Section::Notifications => self.render_notification_settings(cx),
-            Section::Keyboard => self.render_keyboard_settings(),
+            Section::Keyboard => self.render_keyboard_settings(cx),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
             Section::ComputerUse => self.render_computer_settings(cx),
@@ -668,7 +710,7 @@ pub(super) fn note(text: &str) -> impl IntoElement {
 }
 
 /// The card every row sits on.
-fn row_card() -> gpui::Div {
+pub(super) fn row_card() -> gpui::Div {
     div()
         .px(px(ROW_PAD_X))
         .py(px(ROW_PAD_Y))

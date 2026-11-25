@@ -62,10 +62,13 @@ pub enum Icon {
     Agent,
     Plug,
     ArrowLeft,
+    Eye,
+    EyeOff,
+    ExternalLink,
 }
 
 impl Icon {
-    pub const ALL: [Self; 48] = [
+    pub const ALL: [Self; 51] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -114,6 +117,9 @@ impl Icon {
         Self::Agent,
         Self::Plug,
         Self::ArrowLeft,
+        Self::Eye,
+        Self::EyeOff,
+        Self::ExternalLink,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -167,6 +173,9 @@ impl Icon {
             Self::Agent => "agent",
             Self::Plug => "plug",
             Self::ArrowLeft => "arrow-left",
+            Self::Eye => "eye",
+            Self::EyeOff => "eye-off",
+            Self::ExternalLink => "external-link",
         }
     }
 
@@ -278,6 +287,15 @@ impl Icon {
                 r#"<path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0Z"/><path d="M12 18v4"/>"#
             }
             Self::ArrowLeft => r#"<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>"#,
+            Self::Eye => {
+                r#"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#
+            }
+            Self::EyeOff => {
+                r#"<path d="M9.9 5.2A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.3 3.2"/><path d="M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m2 2 20 20"/>"#
+            }
+            Self::ExternalLink => {
+                r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
+            }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

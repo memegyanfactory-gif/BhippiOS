@@ -243,6 +243,14 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
     },
+    /// Written by the core: the approval was answered "allow once" by
+    /// itself because a per-project allow rule (Settings › Permissions)
+    /// matched it. `rule` is the rule as the user wrote it, e.g.
+    /// `Bash(npm test)`.
+    ApprovalAutoAllowed {
+        approval_id: String,
+        rule: String,
+    },
     PlanUpdate {
         items: Vec<PlanItem>,
     },
@@ -398,6 +406,7 @@ impl AgentEvent {
             Self::ToolUpdate { .. } => "tool-update",
             Self::ToolEnd { .. } => "tool-end",
             Self::ApprovalRequest { .. } => "approval-request",
+            Self::ApprovalAutoAllowed { .. } => "approval-auto-allowed",
             Self::PlanUpdate { .. } => "plan-update",
             Self::FileChanged { .. } => "file-changed",
             Self::Usage { .. } => "usage",
@@ -485,6 +494,10 @@ mod tests {
                 chat_name: "Venus".into(),
                 summary: "Done.".into(),
                 ok: true,
+            },
+            AgentEvent::ApprovalAutoAllowed {
+                approval_id: "a1".into(),
+                rule: "Bash(npm test)".into(),
             },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];

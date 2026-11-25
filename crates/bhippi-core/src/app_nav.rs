@@ -3,10 +3,11 @@
 //! ([`NavTarget`]).
 
 /// Settings pages, by the name Settings shows.
-pub const SETTINGS_SECTIONS: [&str; 16] = [
+pub const SETTINGS_SECTIONS: [&str; 17] = [
     "General",
     "Agents",
     "Accounts",
+    "Models & Keys",
     "Chats",
     "Permissions",
     "Terminal",
@@ -35,6 +36,7 @@ pub fn settings_section(name: &str) -> Option<&'static str> {
         "mcp" => "mcp servers",
         "computer" => "computer use",
         "update" => "updates",
+        "models" | "keys" | "models and keys" | "models keys" | "api keys" => "models & keys",
         other => other,
     };
     SETTINGS_SECTIONS.into_iter().find(|s| s.eq_ignore_ascii_case(wanted))

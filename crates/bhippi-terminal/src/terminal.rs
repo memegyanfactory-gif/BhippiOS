@@ -106,6 +106,8 @@ pub struct TerminalOptions {
     pub env: Vec<(String, String)>,
     pub size: TerminalSize,
     pub scrollback: usize,
+    /// The cursor's shape and blink until a program sets its own.
+    pub cursor: crate::cursor::CursorPrefs,
 }
 
 impl Default for TerminalOptions {
@@ -117,6 +119,7 @@ impl Default for TerminalOptions {
             env: Vec::new(),
             size: TerminalSize::default(),
             scrollback: DEFAULT_SCROLLBACK,
+            cursor: crate::cursor::CursorPrefs::default(),
         }
     }
 }
@@ -263,6 +266,7 @@ pub struct Terminal {
     shared: Arc<Shared>,
     wakeups: async_channel::Receiver<()>,
     process_id: Option<u32>,
+    scrollback: usize,
 }
 
 impl Terminal {
@@ -286,7 +290,11 @@ impl Terminal {
         let writer = pair.master.take_writer().context("no pty writer")?;
 
         let events = Arc::new(EventState::default());
-        let config = Config { scrolling_history: options.scrollback, ..Config::default() };
+        let config = Config {
+            scrolling_history: options.scrollback,
+            default_cursor_style: options.cursor.style(),
+            ..Config::default()
+        };
         let term = Term::new(config, &size, EventProxy(events.clone()));
         let (wake, wakeups) = async_channel::bounded(1);
         let shared = Arc::new(Shared {
@@ -320,7 +328,25 @@ impl Terminal {
             return Err(err).context("could not start the waiter thread");
         }
 
-        Ok(Self { shared, wakeups, process_id })
+        Ok(Self { shared, wakeups, process_id, scrollback: options.scrollback })
+    }
+
+    /// Changes the cursor programs start with (Settings › Terminal).
+    pub fn set_cursor(&self, cursor: crate::cursor::CursorPrefs) {
+        let scrollback = self.scrollback;
+        self.with_term(|term| {
+            term.set_options(Config {
+                scrolling_history: scrollback,
+                default_cursor_style: cursor.style(),
+                ..Config::default()
+            });
+        });
+        self.shared.wake();
+    }
+
+    /// Whether the cursor blinks now (the program's choice, else the setting).
+    pub fn cursor_blinks(&self) -> bool {
+        self.with_term(|term| term.cursor_style().blinking)
     }
 
     /// A receiver woken when output arrives or the title or exit state changes.

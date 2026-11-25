@@ -11,6 +11,10 @@
 //!   above, never into the repo) and prints the public key to embed in
 //!   `crates/bhippi-updater/src/verify.rs`.
 //! - `sign <file>...`: writes `<file>.sha256` and `<file>.sig`.
+//! - `release <version> [--dry-run] [--skip-checks]`: bumps the workspace
+//!   version, runs fmt, clippy and the tests, commits "Release vX.Y.Z" and
+//!   tags it locally; prints the push command, never pushes (see `release`).
+//! - `icon`: renders the Bhippi mark into the checked-in `.ico` (see `icon`).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -18,6 +22,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use bhippi_updater::verify;
+
+mod icon;
+mod release;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -27,9 +34,12 @@ fn main() -> ExitCode {
         Some("dist") => dist(&args[1..]),
         Some("keygen") => keygen(),
         Some("sign") => sign_files(&args[1..]),
-        _ => {
-            Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>...".into())
-        }
+        Some("release") => release::parse_args(&args[1..])
+            .and_then(|(version, options)| release::run(&root(), &version, &options)),
+        Some("icon") => icon::make(&root()).map(|path| println!("wrote {}", path.display())),
+        _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
+                  release <version> [--dry-run] [--skip-checks] | icon"
+            .into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

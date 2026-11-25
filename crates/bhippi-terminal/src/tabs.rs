@@ -41,6 +41,8 @@ pub struct TerminalPrefs {
     pub font_size: f32,
     /// Lines kept above the screen.
     pub scrollback: usize,
+    /// Cursor shape and blink; applies to open tabs too.
+    pub cursor: crate::cursor::CursorPrefs,
 }
 
 impl TerminalPrefs {
@@ -49,7 +51,12 @@ impl TerminalPrefs {
 
 impl Default for TerminalPrefs {
     fn default() -> Self {
-        Self { shell: None, font_size: Self::FONT_SIZE, scrollback: DEFAULT_SCROLLBACK }
+        Self {
+            shell: None,
+            font_size: Self::FONT_SIZE,
+            scrollback: DEFAULT_SCROLLBACK,
+            cursor: crate::cursor::CursorPrefs::default(),
+        }
     }
 }
 
@@ -111,8 +118,12 @@ impl TerminalTabs {
     /// the font size applies to open tabs too.
     pub fn set_prefs(&mut self, prefs: TerminalPrefs, cx: &mut Context<Self>) {
         let size = px(prefs.font_size);
+        let cursor = prefs.cursor;
         for tab in &self.tabs {
-            tab.view.update(cx, |view, cx| view.set_font_size(size, cx));
+            tab.view.update(cx, |view, cx| {
+                view.set_font_size(size, cx);
+                view.set_cursor(cursor, cx);
+            });
         }
         self.prefs = prefs;
         cx.notify();
@@ -183,7 +194,11 @@ impl TerminalTabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<TabId> {
-        let options = TerminalOptions { scrollback: self.prefs.scrollback, ..options };
+        let options = TerminalOptions {
+            scrollback: self.prefs.scrollback,
+            cursor: self.prefs.cursor,
+            ..options
+        };
         let program = options.program.clone();
         let terminal = match Terminal::spawn(options) {
             Ok(terminal) => terminal,

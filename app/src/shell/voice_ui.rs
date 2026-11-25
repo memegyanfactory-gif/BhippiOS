@@ -65,6 +65,8 @@ pub struct VoiceState {
     /// opens (listing opens nothing).
     pub devices: Option<AudioDevices>,
     pub key_input: Option<Entity<TextInput>>,
+    /// The Deepgram key field shows what was typed (the eye button).
+    pub key_revealed: bool,
     /// The local Whisper model (read when Settings › Voice first opens).
     pub model: Option<ModelState>,
     /// The model download the user started, while it runs.
@@ -488,17 +490,20 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(260.))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(6.))
-                        .bg(glass::control())
-                        .border_1()
-                        .border_color(glass::edge())
-                        .child(input.clone()),
-                )
+                .child(super::settings_extra::secret_field(
+                    input.clone(),
+                    260.,
+                    self.voice.key_revealed,
+                    "voice-key-reveal",
+                    cx.listener(|this, _, _, cx| {
+                        this.voice.key_revealed = !this.voice.key_revealed;
+                        let masked = !this.voice.key_revealed;
+                        if let Some(input) = &this.voice.key_input {
+                            input.update(cx, |i, cx| i.set_masked(masked, cx));
+                        }
+                        cx.notify();
+                    }),
+                ))
                 .child(button("voice-key-cancel", "Cancel").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.voice.key_input = None;
@@ -848,8 +853,10 @@ impl Shell {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Paste your Deepgram API key, then Enter", cx);
             input.set_max_lines(1, cx);
+            input.set_masked(true, cx);
             input
         });
+        self.voice.key_revealed = false;
         cx.subscribe_in(&input, window, |this, _, event, _, cx| {
             if let bhippi_ui::TextInputEvent::Submit(key) = event {
                 let key = key.trim().to_string();

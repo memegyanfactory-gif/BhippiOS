@@ -334,7 +334,8 @@ impl Shell {
             .child(heading("Sub-chats"))
             .child(setting_row(
                 "Let chats start sub-chats",
-                "Agents may split their work into sub-chats in the same project (subchat_spawn);                  they show under their chat in the sidebar and report back. Off: only you can                  start one (a chat's ⋯ menu or /subchat).",
+                "Agents may split their work into sub-chats in the same project (subchat_spawn); \
+                 they show under their chat in the sidebar and report back. Off: only you can                  start one (a chat's ⋯ menu or /subchat).",
                 toggle("subchats-enabled", enabled).on_click(cx.listener(move |this, _, _, cx| {
                     save(|s, v| s.enabled = v == 1, usize::from(!enabled))(this, cx);
                 })),
@@ -364,7 +365,8 @@ impl Shell {
             .child(heading("Sidebar"))
             .child(setting_row(
                 "Project rail",
-                "A thin strip of project avatars at the sidebar's left edge; click one to jump to                  that project and its chats.",
+                "A thin strip of project avatars at the sidebar's left edge; click one to jump to \
+                 that project and its chats.",
                 toggle("project-rail", rail).on_click(cx.listener(move |this, _, _, cx| {
                     this.workspace.update(cx, |w, cx| w.set_rail(!rail, cx));
                     cx.notify();
@@ -443,10 +445,7 @@ impl Shell {
                 })),
             ))
             .children(confirm)
-            .child(note(
-                "Per-project allow rules are not available yet: each agent's own \"always \
-                 allow\" answers still apply inside its chats.",
-            ))
+            .child(self.render_allow_rules(cx))
             .into_any_element()
     }
 
@@ -499,6 +498,34 @@ impl Shell {
                         this.apply_terminal_prefs(cx);
                     },
                 ),
+            ))
+            .child(setting_row(
+                "Cursor",
+                "Its shape in every tab, open ones too. Programs such as vim may still \
+                 change it while they run.",
+                choices(
+                    "term-cursor",
+                    bhippi_terminal::CursorShapePref::ALL.map(|s| (s, s.label().to_string())),
+                    current.cursor.shape,
+                    cx,
+                    |this, shape, cx| {
+                        this.save_setting(prefs::TERMINAL_CURSOR_KEY, shape.as_str());
+                        this.apply_terminal_prefs(cx);
+                    },
+                ),
+            ))
+            .child(setting_row(
+                "Blinking cursor",
+                "The cursor blinks while the terminal has focus.",
+                toggle("term-cursor-blink", current.cursor.blink).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let on =
+                            prefs::terminal_prefs(&this.store, &this.settings.shells).cursor.blink;
+                        this.save_setting(prefs::TERMINAL_BLINK_KEY, if on { "off" } else { "on" });
+                        this.apply_terminal_prefs(cx);
+                        cx.notify();
+                    },
+                )),
             ))
             .child(setting_row(
                 "Scrollback",
@@ -727,10 +754,7 @@ impl Shell {
                 "Branches made for chats are named <prefix><planet>, e.g. bhippi/mars.",
                 self.field_control(Field::BranchPrefix, shown_prefix, "branch-prefix-edit", cx),
             ))
-            .child(note(
-                "GitHub sign-in (to open pull requests from Bhippi) is not available yet; git \
-                 uses your own credentials for push and pull.",
-            ))
+            .child(self.render_github(cx))
             .into_any_element()
     }
 
@@ -939,77 +963,12 @@ impl Shell {
                     crate::notify::show_toast(
                         "Bhippi OS".into(),
                         "Notifications are working.".into(),
+                        None,
                     );
                 },
             )),
         ))
         .into_any_element()
-    }
-
-    pub(super) fn render_keyboard_settings(&self) -> AnyElement {
-        use crate::shortcuts::{SHORTCUTS, Scope};
-        let mut page = super::settings::page().child(heading("Keyboard")).child(note(
-            "Shortcuts cannot be changed yet. Ctrl+K opens the command palette from anywhere.",
-        ));
-        for scope in [
-            Scope::Everywhere,
-            Scope::ProjectWindow,
-            Scope::Chat,
-            Scope::Terminal,
-            Scope::Orchestrator,
-        ] {
-            let mut list = div().flex().flex_col();
-            let mut any = false;
-            for (keys, what, _) in SHORTCUTS.iter().filter(|(_, _, s)| *s == scope) {
-                if !super::settings::row_visible(keys, what) {
-                    continue;
-                }
-                any = true;
-                list = list.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_4()
-                        .py_1p5()
-                        .border_b_1()
-                        .border_color(glass::edge())
-                        .child(div().text_size(px(13.)).child(*what))
-                        .child(
-                            div()
-                                .flex_none()
-                                .px_2()
-                                .py_0p5()
-                                .rounded(px(6.))
-                                .bg(glass::control())
-                                .border_1()
-                                .border_color(glass::edge())
-                                .text_size(px(12.))
-                                .child(*keys),
-                        ),
-                );
-            }
-            if any {
-                page = page.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .px_4()
-                        .py_3()
-                        .rounded(px(8.))
-                        .bg(glass::edge())
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(glass::muted())
-                                .child(scope.label()),
-                        )
-                        .child(list),
-                );
-            }
-        }
-        page.into_any_element()
     }
 
     pub(super) fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {

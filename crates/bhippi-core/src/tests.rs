@@ -395,6 +395,40 @@ fn an_approval_is_forwarded_to_the_agent() {
 }
 
 #[test]
+fn a_project_allow_rule_answers_the_approval_and_reaches_the_cli() {
+    let h = harness(ScriptedAdapter::new(Script::AskFirst));
+    let project_id = lock(&h.store).list_projects().unwrap()[0].id.clone();
+    crate::allow_rules::save(&lock(&h.store), &project_id, &["Bash(run tests)".into()]).unwrap();
+    h.send("go");
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(seen.iter().any(|e| matches!(
+        e,
+        AgentEvent::ApprovalAutoAllowed { approval_id, rule }
+            if approval_id == "ap-1" && rule == "Bash(run tests)"
+    )));
+    assert!(
+        seen.iter().any(
+            |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "ap-1: AllowOnce")
+        )
+    );
+    // The adapter's "waiting for you" never reached the chat.
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Status { status: ChatStatus::Waiting })));
+    assert_eq!(lock(&h.starts)[0].allowed_tools, ["Bash(run tests)"]);
+}
+
+#[test]
+fn a_rule_for_something_else_still_asks() {
+    let h = harness(ScriptedAdapter::new(Script::AskFirst));
+    let project_id = lock(&h.store).list_projects().unwrap()[0].id.clone();
+    crate::allow_rules::save(&lock(&h.store), &project_id, &["Bash(npm test)".into()]).unwrap();
+    h.send("go");
+    h.collect_until(is_status(ChatStatus::Waiting));
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::ApprovalAutoAllowed { .. })));
+    h.core.approve(&h.target.chat_id, "ap-1".into(), ApprovalDecision::Deny);
+    h.collect_until(is_status(ChatStatus::Idle));
+}
+
+#[test]
 fn a_failed_start_is_shown_as_an_error_and_the_message_is_kept() {
     let mut adapter = ScriptedAdapter::new(Script::Reply);
     adapter.fail_start = true;

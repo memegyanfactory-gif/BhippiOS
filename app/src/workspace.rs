@@ -12,6 +12,7 @@ mod file_tree;
 mod files;
 mod handoff;
 mod overview;
+pub mod pull_request;
 mod session_pane;
 mod side_pane;
 mod sidebar;
@@ -65,11 +66,19 @@ actions!(
 );
 
 pub fn init(cx: &mut gpui::App) {
+    bind_keys(cx, &|id| {
+        crate::shortcuts::rebindable(id).map(|r| r.default.to_string()).unwrap_or_default()
+    });
+}
+
+/// The workspace's keys; `keys` gives a rebindable shortcut's keys by id.
+pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
+    use crate::shortcuts::{self as s, binding};
     cx.bind_keys([
-        KeyBinding::new("ctrl-shift-o", ToggleOverview, Some("Workspace")),
-        KeyBinding::new("ctrl-w", ClosePane, Some("Workspace")),
-        KeyBinding::new("ctrl-tab", FocusNextPane, Some("Workspace")),
-        KeyBinding::new("ctrl-f", FindInDiff, Some("DiffPane")),
+        binding(&keys(s::MISSION_CONTROL), "ctrl-shift-o", ToggleOverview, Some("Workspace")),
+        binding(&keys(s::CLOSE_PANE), "ctrl-w", ClosePane, Some("Workspace")),
+        binding(&keys(s::NEXT_PANE), "ctrl-tab", FocusNextPane, Some("Workspace")),
+        binding(&keys(s::FIND_IN_DIFF), "ctrl-f", FindInDiff, Some("DiffPane")),
         KeyBinding::new("escape", CloseDiffSearch, Some("DiffPane")),
         KeyBinding::new("f3", DiffSearchNext, Some("DiffPane")),
         KeyBinding::new("shift-f3", DiffSearchPrev, Some("DiffPane")),
@@ -156,6 +165,8 @@ pub enum WorkspaceEvent {
         body: String,
         /// The chat is in a pane on screen (not behind Mission Control).
         on_screen: bool,
+        /// The chat a click on the notification opens.
+        chat_id: String,
     },
     /// The sidebar asked for a new project (the New project dialog).
     NewProject,
@@ -222,6 +233,8 @@ pub struct Workspace {
     browser: files::BrowserState,
     /// Session overview sections the user folded away.
     session_closed: HashSet<session_pane::Section>,
+    /// Create PR, per chat (Session pane › Changes).
+    pull_requests: HashMap<String, pull_request::PrState>,
     /// The Session pane's Background tasks, subagent and terminal views.
     tasks: tasks_pane::TasksState,
     /// The Diff pane's scroll position, so its file list can jump to a file.
@@ -372,6 +385,7 @@ impl Workspace {
             changes: changes::ChangesState::default(),
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
+            pull_requests: HashMap::new(),
             tasks: tasks_pane::TasksState::default(),
             diff_scroll: gpui::ScrollHandle::new(),
             diff_focus: cx.focus_handle(),
@@ -1030,10 +1044,20 @@ impl Workspace {
     ) -> Option<Chat> {
         let agent = self.default_agent.clone();
         let permission = self.default_mode();
+        // Settings › Models & Keys: the agent's default model and effort.
+        let (model, effort) = crate::prefs::agent_defaults(&self.store, &agent);
         let chat = self.with_store(|store| {
             let mut chat = store.create_chat(project_id, &agent)?;
-            store.set_chat_settings(&chat.id, &agent, None, None, permission)?;
+            store.set_chat_settings(
+                &chat.id,
+                &agent,
+                model.as_deref(),
+                effort.as_deref(),
+                permission,
+            )?;
             chat.mode = permission;
+            chat.model = model.clone();
+            chat.effort = effort.clone();
             Ok(chat)
         });
         self.reload(window, cx);
@@ -1328,7 +1352,13 @@ impl Workspace {
                 .unwrap_or_else(|| format!("{name} finished.")),
         };
         let on_screen = !self.overview && self.panes.iter().any(|p| p.chat_id == chat_id);
-        cx.emit(WorkspaceEvent::Notify { kind, title, body, on_screen });
+        cx.emit(WorkspaceEvent::Notify {
+            kind,
+            title,
+            body,
+            on_screen,
+            chat_id: chat_id.to_string(),
+        });
     }
 
     /// Archives chats untouched for longer than Settings › Chats › Auto-archive.
@@ -1422,6 +1452,40 @@ impl Workspace {
                 cx,
             )
         });
+    }
+
+    /// The smoke run's approval card answered by a made-up allow rule.
+    pub fn demo_approval_rule(&mut self, cx: &mut Context<Self>) {
+        self.demo_approval(cx);
+        let Some(view) = self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned()) else {
+            return;
+        };
+        view.update(cx, |view, cx| {
+            view.push(
+                &bhippi_protocol::AgentEvent::ApprovalAutoAllowed {
+                    approval_id: "demo-approval".into(),
+                    rule: "Bash(cargo test:*)".into(),
+                },
+                cx,
+            )
+        });
+    }
+
+    /// The smoke run's Session pane with a made-up pull request (nothing is
+    /// pushed or opened).
+    pub fn demo_pull_request(&mut self, cx: &mut Context<Self>) {
+        if let Some(chat_id) = self.focused_chat_id() {
+            self.pull_requests.insert(
+                chat_id,
+                pull_request::PrState::Opened {
+                    url: "https://github.com/octo/demo-project/pull/42".into(),
+                    number: 42,
+                    existed: false,
+                    note: None,
+                },
+            );
+            cx.notify();
+        }
     }
 
     /// The smoke run's view of the question.

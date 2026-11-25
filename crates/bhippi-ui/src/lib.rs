@@ -39,7 +39,14 @@ pub use transcript::{Transcript, TranscriptItem};
 
 /// Registers the key bindings for every component in this crate.
 pub fn init(cx: &mut gpui::App) {
+    bind_keys(cx, chat_view::STOP_KEY);
+}
+
+/// Binds every key of this crate's views, with `stop` (Esc by default)
+/// stopping a running agent. Called again after the keymap is cleared
+/// (rebinding shortcuts).
+pub fn bind_keys(cx: &mut gpui::App, stop: &str) {
     text_input::init(cx);
-    chat_view::init(cx);
+    chat_view::bind_keys(cx, stop);
     focus::init(cx);
 }

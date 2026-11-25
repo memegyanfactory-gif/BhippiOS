@@ -141,7 +141,7 @@ impl Global for TapTarget {}
 /// keymap from whatever has focus (even nothing), so a global binding and a
 /// global action handler see every tap in any Bhippi window.
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("control", CtrlTap, None)]);
+    bind_keys(cx);
     cx.on_action(|_: &CtrlTap, cx: &mut App| {
         let Some(target) = cx.try_global::<TapTarget>() else { return };
         let (shell, window) = (target.shell.clone(), target.window);
@@ -154,6 +154,11 @@ pub fn init(cx: &mut App) {
                 .ok();
         });
     });
+}
+
+/// The lone-Ctrl binding (bound again whenever the keymap is rebuilt).
+pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("control", CtrlTap, None)]);
 }
 
 impl Shell {
@@ -173,14 +178,27 @@ impl Shell {
             let key = event.keystroke.key.clone();
             let modifiers = event.keystroke.modifiers;
             let plain = !modifiers.modified();
-            let ctrl_only =
-                modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform;
-            let shortcut = match key.as_str() {
-                "k" if ctrl_only => Some(Shortcut::Palette),
-                "," if ctrl_only => Some(Shortcut::Settings),
-                _ => None,
+            let active =
+                cx.try_global::<crate::shortcuts::ActiveShortcuts>().cloned().unwrap_or_default();
+            let shortcut = if active.matches(crate::shortcuts::PALETTE, &event.keystroke) {
+                Some(Shortcut::Palette)
+            } else if active.matches(crate::shortcuts::SETTINGS, &event.keystroke) {
+                Some(Shortcut::Settings)
+            } else {
+                None
             };
-            shell.update(cx, |shell, cx| shell.on_key_down(&key, plain, shortcut, window, cx)).ok();
+            let keystroke = event.keystroke.clone();
+            shell
+                .update(cx, |shell, cx| {
+                    // Settings › Keyboard is waiting for new keys: they go there.
+                    if shell.recording_shortcut() && shell.record_keystroke(&keystroke, window, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    shell.on_key_down(&key, plain, shortcut, window, cx)
+                })
+                .ok();
         })
     }
 
@@ -235,11 +253,18 @@ impl Shell {
         } else if self.settings_open
             && (self.settings.edit.is_some()
                 || self.settings.confirm.is_some()
-                || self.settings.mcp_form.is_some())
+                || self.settings.mcp_form.is_some()
+                || self.settings.rule_input.is_some()
+                || self.settings.github.pat_input.is_some()
+                || self.settings.github.client_input.is_some())
         {
             self.settings.edit = None;
             self.settings.confirm = None;
             self.settings.mcp_form = None;
+            self.settings.rule_input = None;
+            self.settings.rule_error = None;
+            self.settings.github.pat_input = None;
+            self.settings.github.client_input = None;
             cx.notify();
         } else if self.settings_open {
             self.close_settings(cx);

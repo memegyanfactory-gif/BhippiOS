@@ -16,6 +16,7 @@ mod new_project;
 pub mod orchestrator;
 mod palette;
 pub mod settings;
+mod settings_extra;
 mod settings_pages;
 mod updates;
 pub mod voice;
@@ -197,8 +198,8 @@ impl Shell {
                     WorkspaceEvent::ShowProject(_) => this.show_workspace(cx),
                     WorkspaceEvent::Navigate(target) => this.navigate(target.clone(), cx),
                     WorkspaceEvent::NewProject => this.start_new_project(window, cx),
-                    WorkspaceEvent::Notify { kind, title, body, on_screen } => {
-                        this.notify(*kind, title, body, *on_screen);
+                    WorkspaceEvent::Notify { kind, title, body, on_screen, chat_id } => {
+                        this.notify(*kind, title, body, *on_screen, Some(chat_id.clone()));
                     }
                 }
             }),
@@ -232,6 +233,12 @@ impl Shell {
                 true
             });
         }
+        // Settings › Updates › Install updates when Bhippi quits.
+        cx.on_app_quit(|this, _| {
+            this.install_update_on_quit();
+            async {}
+        })
+        .detach();
         // Windows 11 draws a 1 px border round the window; inside Bhippi's own
         // frame it reads as a stray line beside the sidebar, so it is off.
         hide_window_border(crate::browser::window_hwnd(window));
@@ -331,6 +338,7 @@ impl Shell {
         title: &str,
         body: &str,
         on_screen: bool,
+        chat_id: Option<String>,
     ) {
         let seen = crate::notify::Visibility {
             app_active: self.app_active,
@@ -343,7 +351,7 @@ impl Shell {
         }
         crate::diagnostics::log(&format!("notification ({kind:?}): {title}"));
         if !self.quiet {
-            crate::notify::show_toast(title.to_string(), body.to_string());
+            crate::notify::show_toast(title.to_string(), body.to_string(), chat_id);
         }
     }
 
@@ -370,6 +378,28 @@ impl Shell {
     pub fn save_projects_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         self.save_setting(PROJECTS_ROOT_KEY, &root.to_string_lossy());
         self.projects_root = root;
+        cx.notify();
+    }
+
+    /// Another launch (a clicked notification) asked for something: come
+    /// forward (restoring a minimised window) and open the chat it names.
+    pub fn on_activation(
+        &mut self,
+        activation: crate::instance::Activation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        restore_window(self.hwnd);
+        window.activate_window();
+        if let crate::instance::Activation::OpenChat(chat_id) = activation {
+            let known = self.workspace.read(cx).chats().iter().any(|c| c.id == chat_id);
+            if known {
+                self.show_workspace(cx);
+                self.workspace.update(cx, |w, cx| {
+                    w.open_chat(&chat_id, crate::workspace::OpenMode::Replace, window, cx)
+                });
+            }
+        }
         cx.notify();
     }
 

@@ -25,6 +25,8 @@ use super::{Shell, glass};
 
 const CHANNEL_KEY: &str = "updates.channel";
 const AUTO_KEY: &str = "updates.auto_download";
+/// Install a downloaded update while Bhippi quits (off by default).
+const ON_QUIT_KEY: &str = "updates.install_on_quit";
 const LAST_CHECK_KEY: &str = "updates.last_check";
 /// `<version>\n<notes>` of the update being installed, for "What's new".
 const NOTES_KEY: &str = "updates.notes";
@@ -56,6 +58,12 @@ pub struct UpdatesState {
     pub token_test: Option<Result<String, String>>,
     pub token_testing: bool,
     pub token_input: Option<Entity<TextInput>>,
+    /// The token field shows what was typed (the eye button), else bullets.
+    pub token_revealed: bool,
+    /// Settings › Updates › Install updates when Bhippi quits.
+    pub install_on_quit: bool,
+    /// The update was installed while quitting (so quitting must not do it twice).
+    pub installed_on_quit: bool,
     pub check: CheckState,
     pub last_check: Option<i64>,
     pub available: Option<Update>,
@@ -76,6 +84,35 @@ impl Shell {
         self.updates.channel = Channel::parse(&self.setting(CHANNEL_KEY).unwrap_or_default());
         self.updates.auto_download = self.setting(AUTO_KEY).is_none_or(|v| v != "off");
         self.updates.last_check = self.setting(LAST_CHECK_KEY).and_then(|v| v.parse().ok());
+        self.updates.install_on_quit = self.setting(ON_QUIT_KEY).is_some_and(|v| v == "on");
+    }
+
+    /// Quitting with a downloaded update and "Install on quit": swap it in
+    /// now; the next start runs the new version. Never for development builds
+    /// (the updater refuses them) or the smoke run (nothing is downloaded).
+    pub(super) fn install_update_on_quit(&mut self) {
+        if !self.updates.install_on_quit || self.updates.installed_on_quit {
+            return;
+        }
+        let (Some(update), Some(path)) = (&self.updates.available, &self.updates.ready) else {
+            return;
+        };
+        let Ok(exe) = std::env::current_exe() else { return };
+        let version = update.version.to_string();
+        let notes = format!(
+            "{version}
+{}",
+            update.notes
+        );
+        let path = path.clone();
+        self.save_setting(NOTES_KEY, &notes);
+        match apply::apply_on_quit(&exe, &path, CURRENT_VERSION, &version) {
+            Ok(()) => {
+                self.updates.installed_on_quit = true;
+                crate::diagnostics::log(&format!("update {version} installed on quit"));
+            }
+            Err(err) => crate::diagnostics::log(&format!("update on quit failed: {err}")),
+        }
     }
 
     /// Start-up: tidy after an update, confirm a new version, then check now
@@ -139,13 +176,25 @@ impl Shell {
         self.updates.startup = Some(startup);
     }
 
+    /// The update token, else the GitHub sign-in's token (Settings › Git),
+    /// which can read the private repo too when it has the "repo" scope.
     fn update_token(&self) -> Result<String, UpdateError> {
-        KeyringSecrets
-            .get(TOKEN_SECRET)
-            .ok()
-            .flatten()
-            .filter(|t| !t.trim().is_empty())
+        [TOKEN_SECRET, bhippi_github::TOKEN_SECRET]
+            .into_iter()
+            .find_map(|name| {
+                KeyringSecrets.get(name).ok().flatten().filter(|t| !t.trim().is_empty())
+            })
             .ok_or(UpdateError::TokenMissing)
+    }
+
+    /// Whether the token in use is the GitHub sign-in's (no update token set).
+    fn using_github_token(&self) -> bool {
+        KeyringSecrets.get(TOKEN_SECRET).ok().flatten().is_none_or(|t| t.trim().is_empty())
+            && KeyringSecrets
+                .get(bhippi_github::TOKEN_SECRET)
+                .ok()
+                .flatten()
+                .is_some_and(|t| !t.trim().is_empty())
     }
 
     /// Asks GitHub for the newest release on the channel (off the UI thread).
@@ -279,6 +328,7 @@ impl Shell {
                                 version.unwrap_or_default()
                             ),
                             false,
+                            None,
                         );
                     }
                     Err(err) => this.updates.download_error = Some(err.to_string()),
@@ -322,7 +372,11 @@ impl Shell {
         let version = update.version.to_string();
         self.save_setting(NOTES_KEY, &format!("{version}\n{}", update.notes));
         match apply::apply_and_restart(&exe, &path, CURRENT_VERSION, &version) {
-            Ok(()) => cx.quit(),
+            Ok(()) => {
+                // Already in place: quitting must not install it again.
+                self.updates.installed_on_quit = true;
+                cx.quit()
+            }
             Err(err) => {
                 self.updates.download_error = Some(err.to_string());
                 cx.notify();
@@ -376,8 +430,10 @@ impl Shell {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Paste the GitHub token (github_pat_…), then Enter", cx);
             input.set_max_lines(1, cx);
+            input.set_masked(true, cx);
             input
         });
+        self.updates.token_revealed = false;
         cx.subscribe_in(&input, window, |this, _, event, _, cx| {
             if let bhippi_ui::TextInputEvent::Submit(token) = event {
                 let token = token.trim().to_string();
@@ -494,6 +550,9 @@ impl Shell {
                 (format!("Token works: can read {repo}"), Some(glass::success()))
             }
             (Some(Err(why)), _) => (why.clone(), Some(glass::danger())),
+            (None, _) if s.token_saved && self.using_github_token() => {
+                ("Not set: using your GitHub sign-in (Settings › Git) instead".into(), None)
+            }
             (None, _) if s.token_saved => ("Saved in Windows Credential Manager".into(), None),
             (None, _) => ("Not set".into(), None),
         };
@@ -502,17 +561,20 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .w(px(300.))
-                        .px_2()
-                        .py_1()
-                        .rounded(px(6.))
-                        .bg(glass::control())
-                        .border_1()
-                        .border_color(glass::edge())
-                        .child(input.clone()),
-                )
+                .child(super::settings_extra::secret_field(
+                    input.clone(),
+                    300.,
+                    s.token_revealed,
+                    "update-token-reveal",
+                    cx.listener(|this, _, _, cx| {
+                        this.updates.token_revealed = !this.updates.token_revealed;
+                        let masked = !this.updates.token_revealed;
+                        if let Some(input) = &this.updates.token_input {
+                            input.update(cx, |i, cx| i.set_masked(masked, cx));
+                        }
+                        cx.notify();
+                    }),
+                ))
                 .child(button("update-token-cancel", "Cancel").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.updates.token_input = None;
@@ -619,6 +681,19 @@ impl Shell {
                     }
                     cx.notify();
                 })),
+            ))
+            .child(row(
+                "Install updates when Bhippi quits",
+                "A downloaded update is put in place as Bhippi closes; the next start runs the \
+                 new version. Off: it waits for \"Update and restart\".",
+                toggle("update-on-quit", s.install_on_quit).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let on = !this.updates.install_on_quit;
+                        this.updates.install_on_quit = on;
+                        this.save_setting(ON_QUIT_KEY, if on { "on" } else { "off" });
+                        cx.notify();
+                    },
+                )),
             ))
             .child(row(
                 "Last check",

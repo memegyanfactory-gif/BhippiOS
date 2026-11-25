@@ -49,6 +49,15 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_with_env(dir, args, &[])
+}
+
+/// [`run`] with extra environment variables (never shown in errors).
+fn run_with_env<I, S>(dir: &Path, args: I, env: &[(String, String)]) -> Result<(Output, String)>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let args: Vec<_> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
     let mut cmd = Command::new("git");
     cmd.arg("-C")
@@ -59,6 +68,7 @@ where
         .env("GIT_OPTIONAL_LOCKS", "0")
         // Stable, English messages: they are shown to the user and sometimes inspected.
         .env("LC_ALL", "C")
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -238,6 +248,8 @@ pub fn current_branch(path: &Path) -> Result<Option<String>> {
         _ => Err(GitError::Failed { args: shown, code: out.code, stderr: out.stderr }),
     }
 }
+
+pub mod remote;
 
 mod changes;
 pub use changes::{

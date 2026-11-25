@@ -182,6 +182,8 @@ pub struct Approval {
     pub title: String,
     pub detail: Option<String>,
     pub state: ApprovalState,
+    /// The project allow rule that answered it (Settings › Permissions).
+    pub rule: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -545,9 +547,18 @@ impl Transcript {
                             title: title.clone(),
                             detail: detail.clone(),
                             state: ApprovalState::Pending,
+                            rule: None,
                         }),
                     ))
                 }
+            }
+            AgentEvent::ApprovalAutoAllowed { approval_id, rule } => {
+                let ix = self.find(&Key::Approval(approval_id.clone()))?;
+                if let Some(TranscriptItem::Approval(approval)) = self.items.get_mut(ix) {
+                    approval.state = ApprovalState::Decided(ApprovalDecision::AllowOnce);
+                    approval.rule = Some(rule.clone());
+                }
+                Some(ix)
             }
             AgentEvent::PlanUpdate { items } => self.plan_update(items),
             AgentEvent::Usage {
@@ -1198,6 +1209,33 @@ mod tests {
             Some(ApprovalState::Decided(ApprovalDecision::AllowAlways))
         );
         assert_eq!(t.resolve_approval("a1", ApprovalDecision::Deny), None);
+    }
+
+    #[test]
+    fn approval_answered_by_a_rule_names_it() {
+        let t = Transcript::from_events(&[
+            approval("a1", None),
+            AgentEvent::ApprovalAutoAllowed { approval_id: "a1".into(), rule: "Bash(ls)".into() },
+            status(ChatStatus::Running),
+        ]);
+        assert_eq!(
+            approval_state(&t, "a1"),
+            Some(ApprovalState::Decided(ApprovalDecision::AllowOnce))
+        );
+        let rule = t.items().iter().find_map(|item| match item {
+            TranscriptItem::Approval(a) => a.rule.clone(),
+            _ => None,
+        });
+        assert_eq!(rule.as_deref(), Some("Bash(ls)"));
+        // An unknown approval changes nothing.
+        let mut t = Transcript::default();
+        assert_eq!(
+            t.apply(&AgentEvent::ApprovalAutoAllowed {
+                approval_id: "x".into(),
+                rule: "Read".into()
+            }),
+            None
+        );
     }
 
     #[test]

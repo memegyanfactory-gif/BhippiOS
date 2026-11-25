@@ -23,10 +23,34 @@ pub(super) struct InputLayout {
     pub scroll_top: Pixels,
     /// The lines are the placeholder, not the content.
     pub is_placeholder: bool,
+    /// A masked input's real text: the lines show one bullet per character,
+    /// so offsets are converted between the two.
+    mask: Option<String>,
+}
+
+/// What a masked input shows for each character.
+pub(super) const BULLET: char = '•';
+
+/// The display offset of `index` in a masked text.
+fn masked_index(content: &str, index: usize) -> usize {
+    let index = index.min(content.len());
+    let chars = content.char_indices().take_while(|(i, _)| *i < index).count();
+    chars * BULLET.len_utf8()
+}
+
+/// The content offset of a display offset in a masked text.
+fn unmasked_index(content: &str, display: usize) -> usize {
+    let chars = display.div_ceil(BULLET.len_utf8());
+    content.char_indices().nth(chars).map_or(content.len(), |(i, _)| i)
 }
 
 impl InputLayout {
-    fn new(lines: Vec<WrappedLine>, line_height: Pixels, is_placeholder: bool) -> Self {
+    fn new(
+        lines: Vec<WrappedLine>,
+        line_height: Pixels,
+        is_placeholder: bool,
+        mask: Option<String>,
+    ) -> Self {
         let mut starts = Vec::with_capacity(lines.len());
         let mut start = 0;
         for line in &lines {
@@ -40,6 +64,7 @@ impl InputLayout {
             bounds: Bounds::default(),
             scroll_top: px(0.),
             is_placeholder,
+            mask,
         }
     }
 
@@ -62,6 +87,10 @@ impl InputLayout {
 
     /// Position of `index`, relative to the content's top-left corner.
     pub fn position_for_index(&self, index: usize) -> Point<Pixels> {
+        let index = match &self.mask {
+            Some(content) => masked_index(content, index),
+            None => index,
+        };
         let mut y = px(0.);
         for (line, start) in self.lines.iter().zip(&self.starts) {
             let end = start + line.len();
@@ -92,6 +121,14 @@ impl InputLayout {
         if self.is_placeholder {
             return 0;
         }
+        let index = self.display_index_for_position(position);
+        match &self.mask {
+            Some(content) => unmasked_index(content, index),
+            None => index,
+        }
+    }
+
+    fn display_index_for_position(&self, position: Point<Pixels>) -> usize {
         let mut y = px(0.);
         let last = self.lines.len().saturating_sub(1);
         for (ix, (line, start)) in self.lines.iter().zip(&self.starts).enumerate() {
@@ -168,18 +205,23 @@ impl TextElement {
         }
     }
 
-    /// The display text and its style runs (the placeholder when empty).
-    fn display(&self, window: &Window, cx: &App) -> (String, Vec<TextRun>, bool) {
+    /// The display text and its style runs (the placeholder when empty),
+    /// and the real text when the input is masked.
+    fn display(&self, window: &Window, cx: &App) -> (String, Vec<TextRun>, bool, Option<String>) {
         let input = self.input.read(cx);
         let style = window.text_style();
         let is_placeholder = input.content.is_empty();
+        let masked = input.masked && !is_placeholder;
         let (text, color) = if is_placeholder {
             (input.placeholder.to_string(), self.placeholder_color)
+        } else if masked {
+            (BULLET.to_string().repeat(input.content.chars().count()), self.text_color)
         } else {
             (input.content.clone(), self.text_color)
         };
+        let mask = masked.then(|| input.content.clone());
         let base = TextRun { color, ..style.to_run(text.len()) };
-        let runs = match input.marked_range.as_ref().filter(|_| !is_placeholder) {
+        let runs = match input.marked_range.as_ref().filter(|_| !is_placeholder && !masked) {
             Some(marked) if marked.end <= text.len() => [
                 TextRun { len: marked.start, ..base.clone() },
                 TextRun {
@@ -198,11 +240,11 @@ impl TextElement {
             .collect(),
             _ => vec![base],
         };
-        (text, runs, is_placeholder)
+        (text, runs, is_placeholder, mask)
     }
 
     fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> InputLayout {
-        let (text, runs, is_placeholder) = self.display(window, cx);
+        let (text, runs, is_placeholder, mask) = self.display(window, cx);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let lines = window
@@ -210,7 +252,7 @@ impl TextElement {
             .shape_text(text.into(), font_size, &runs, width, None)
             .map(|lines| lines.into_iter().collect())
             .unwrap_or_default();
-        InputLayout::new(lines, line_height, is_placeholder)
+        InputLayout::new(lines, line_height, is_placeholder, mask)
     }
 }
 
@@ -365,8 +407,30 @@ impl Element for TextElement {
         let line_height = layout.line_height;
         let layout = std::mem::replace(
             &mut prepaint.layout,
-            InputLayout::new(Vec::new(), line_height, true),
+            InputLayout::new(Vec::new(), line_height, true, None),
         );
         self.input.update(cx, |input, _| input.last_layout = Some(layout));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn masked_offsets_map_both_ways() {
+        let content = "aé€b";
+        // Display: four bullets of three bytes each.
+        assert_eq!(masked_index(content, 0), 0);
+        assert_eq!(masked_index(content, 1), 3);
+        assert_eq!(masked_index(content, 3), 6);
+        assert_eq!(masked_index(content, content.len()), 12);
+        assert_eq!(unmasked_index(content, 0), 0);
+        assert_eq!(unmasked_index(content, 3), 1);
+        assert_eq!(unmasked_index(content, 6), 3);
+        assert_eq!(unmasked_index(content, 12), content.len());
+        for (i, _) in content.char_indices() {
+            assert_eq!(unmasked_index(content, masked_index(content, i)), i);
+        }
     }
 }

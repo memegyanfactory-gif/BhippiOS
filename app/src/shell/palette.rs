@@ -50,7 +50,7 @@ pub struct PaletteItem {
     pub label: String,
     /// Muted text after the label (a chat's project).
     pub detail: Option<String>,
-    pub keys: Option<&'static str>,
+    pub keys: Option<SharedString>,
     pub icon: Icon,
     /// Projects show their avatar instead of the icon.
     pub avatar: Option<bhippi_ui::avatars::Avatar>,
@@ -114,7 +114,7 @@ impl Shell {
         use PaletteAction as A;
         let workspace = self.workspace.read(cx);
         let mut items = Vec::new();
-        let action = |label: &str, icon: Icon, action: A, keys: Option<&'static str>| {
+        let action = |label: &str, icon: Icon, action: A, keys: Option<SharedString>| {
             let mut item = PaletteItem::new("Actions", label, icon, action);
             item.keys = keys;
             item
@@ -128,9 +128,14 @@ impl Shell {
             "Mission Control",
             Icon::Grid,
             A::MissionControl,
-            crate::shortcuts::keys_for("Mission Control"),
+            Some(crate::shortcuts::display_for(cx, crate::shortcuts::MISSION_CONTROL).into()),
         ));
-        items.push(action("Orchestrator", Icon::Message, A::Orchestrator, Some("Ctrl, Ctrl")));
+        items.push(action(
+            "Orchestrator",
+            Icon::Message,
+            A::Orchestrator,
+            Some("Ctrl, Ctrl".into()),
+        ));
         let theme = crate::prefs::theme_pref(&self.store);
         items.push(action(
             &format!("Switch theme (now {}, next {})", theme.label(), theme.next().label()),
@@ -448,7 +453,7 @@ impl Shell {
                             .flex_none()
                             .text_size(px(TEXT_META))
                             .text_color(theme.text_faint)
-                            .child(match (item.keys, show_groups) {
+                            .child(match (item.keys.clone(), show_groups) {
                                 (Some(keys), _) => keys.to_string(),
                                 (None, false) => item.group.trim_end_matches('s').to_string(),
                                 (None, true) => String::new(),

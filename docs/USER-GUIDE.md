@@ -8,12 +8,14 @@ Bhippi OS is a Windows desktop app (all Rust, GPUI) that runs your coding-agent 
 - **First start**: Bhippi opens straight into the project window, a normal Windows window: drag the title bar to move it, drag an edge to resize, snap it, and use the minimise / maximise / close buttons at the top right. It opens again where you left it (size, place, maximised). (The desktop with wallpaper, widgets, menu bar and dock was removed on 2026-11-25.)
 - **Your data**: `%APPDATA%\BhippiOS` (chats, settings, logs in `logs\bhippi.log`, the browser profile). Set `BHIPPI_DATA_DIR` to use another folder.
 - **Quit / hide**: the close button, Ctrl+Q or Alt+F4 quit (also the sidebar's **Bhippi OS** menu at the bottom › Quit); Ctrl+H minimises.
+- **One Bhippi at a time**: starting Bhippi again (the Start menu, a clicked notification) brings the running one forward instead of opening a second; clicking a "chat finished" or "needs your approval" notification opens that chat. (Bhippi registers a `bhippi://` link for your user the first time it shows a notification.)
 - **Settings**: Ctrl+, , the ≡ button at the top left, the sidebar's **Bhippi OS** menu (Settings, Updates, Keyboard shortcuts, About) or the palette. Settings open over the window; Esc or × closes them.
 
 ## Agents and accounts
 
 - Bhippi needs no agent of its own: it finds the CLIs you have installed. **Settings › Agents** lists each one as ready, not installed, signed out or out of date, with Install / Sign in / Update buttons. Nothing updates by itself.
 - The **New** row's chevron in the sidebar picks the agent for new chats. Inside a chat, the composer's model button picks the model and reasoning effort; the mode button picks Auto, Manual, Accept edits, Plan or Bypass permissions (Bypass is opt-in and asks once).
+- **Settings › Models & Keys** sets, per agent, the model and reasoning effort new chats start with (the same list as the composer's model button; "CLI default" leaves it to the CLI). API keys are kept as accounts: its **Open Accounts** button goes there.
 - **Settings › Accounts** holds several accounts per agent (the CLI's own sign-in, extra sign-ins in their own folders, or API keys kept in Windows Credential Manager). When one hits a usage or rate limit, the chat continues on the next; when all are used up it waits and resumes at the earliest reset.
 
 ## Projects, chats and worktrees
@@ -28,15 +30,21 @@ Bhippi OS is a Windows desktop app (all Rust, GPUI) that runs your coding-agent 
 - **Project rail**: a thin strip of project avatars at the sidebar's left edge (Settings › Chats › Sidebar turns it off). A small dot on an avatar says the project has a chat working, waiting or done. Click an avatar to jump to that project with all its chats and sub-chats unfolded; with "Focus one project" on (the default) the other projects fold away.
 - **Ctrl+K** opens the command palette anywhere: chats, projects, actions and settings pages by fuzzy search. Arrows or Tab move, Enter opens, Esc closes.
 
+## Permissions and allow rules
+
+- **Settings › Permissions › Allow rules**: per project, tools and commands its chats may use without asking. Rules are written like Claude Code's: `Bash(npm test)` (exactly that command), `Bash(cargo test:*)` (that command with anything after it), `Bash(npm run *)` (a wildcard), `Edit(src/**)` (any file under `src`, relative to the chat's folder; `*` stays inside one folder, `**` crosses folders), `Read`, `WebFetch(domain:docs.rs)`, `mcp__github` (every tool of that MCP server). **Add rule…** checks the rule before saving it; × removes one.
+- Claude gets the project's rules as `--allowedTools` when its session starts (a running Claude session picks up changes at its next start). For every other agent (Codex, Gemini, OpenCode, …) Bhippi answers a matching approval request itself with "allow once", and the approval card shows **Allowed by rule `Bash(npm test)`**.
+- Rules are narrow on purpose: a rule only allows its own kind of request, and a command chained with `&&`, `;`, `|`, redirects or `$(…)` passes only a rule that matches it exactly.
+
 ## Panes
 
 The title bar's icons open side panes on the right (two can stack; drag the divider or the column edge):
 
-- **Session**: environment (this computer, project and folder, branch), context use with a small meter, connectors (MCP servers), changes, and background tasks. Background tasks lists running subagents and background commands with their elapsed time and a stop button (when the agent can stop them), then "N finished · M failed". Click the heading for the full list (a card per running task with its steps, newest first, each step opening to its command and output), a subagent to see its own messages and grouped tool calls, or a terminal to see its output; the back arrow returns to the overview.
+- **Session**: environment (this computer, project and folder, branch), context use with a small meter, connectors (MCP servers), changes, and background tasks. **Changes › Create PR** pushes the chat's branch to its GitHub `origin` and opens a pull request (title from the commits, base = the remote's main branch), then shows the link; it needs GitHub sign-in or a token (Settings › Git) and at least one commit on the branch (ask the agent to commit). Uncommitted changes are not part of the PR (it says so). If a PR for the branch is already open, it shows that one. Background tasks lists running subagents and background commands with their elapsed time and a stop button (when the agent can stop them), then "N finished · M failed". Click the heading for the full list (a card per running task with its steps, newest first, each step opening to its command and output), a subagent to see its own messages and grouped tool calls, or a terminal to see its output; the back arrow returns to the overview.
 - **Subagents in the chat**: when Claude Code starts subagents, the chat shows "N subagents working" with one row per subagent (amber while it works, green when done, red if it failed), its files changed, +/− lines and time. Click a row to open its steps in the Session pane.
 - **Diff**: base to working tree per file, with line numbers, folding of unchanged runs, syntax colours and per-file revert.
 - **Files**: the project tree with change markers and a viewer with syntax colours (Rust, TypeScript/JavaScript, Python, JSON, TOML, Markdown).
-- **Terminal**: real shells in tabs (PowerShell 7, Windows PowerShell, cmd or Git Bash; Settings › Terminal). The header's "<agent> CLI" button opens the chat's agent in a terminal-mode tab.
+- **Terminal**: real shells in tabs (PowerShell 7, Windows PowerShell, cmd or Git Bash; Settings › Terminal, which also sets the text size, scrollback and the **cursor**: block, bar or underline, blinking or not; programs like vim can still change it while they run). The header's "<agent> CLI" button opens the chat's agent in a terminal-mode tab.
 - **Claude's own voice in the terminal**: in a terminal-mode Claude chat (or after typing `claude` in a shell tab), run `/voice tap` to dictate with Claude's own voice: tap Space to start recording and tap it again to send. Claude Code opens the microphone itself (Windows' microphone access for desktop apps must be on) and needs a claude.ai sign-in. Its default hold mode watches for key repeats while Space is held; Bhippi passes repeats through, but tap mode has no warm-up and does not depend on them. A small hint above the terminal says this while Claude runs (× hides it).
 - **Browser**: see below.
 
@@ -53,6 +61,18 @@ The title bar's icons open side panes on the right (two can stack; drag the divi
 - Settings › Orchestrator sets its agent, model, how many chats a run may start, its budget, and where double-tap Ctrl works: **Everywhere** (the default; uses a keyboard hook that only looks at Ctrl) or **In Bhippi only**.
 - **Voice** (Settings › Voice, everything off by default): the pill's mic records and sends after a pause. **Speech recognition** is **Automatic** by default: Deepgram if a Deepgram key is saved (Credential Manager; most accurate, sends audio to Deepgram), else **local Whisper** if its voice model is downloaded (runs on this PC, nothing leaves it), else Windows' built-in recogniser (offline, least accurate). The page says which engine Automatic is using right now and why; you can also force one. Local Whisper's model (ggml-base.en, about 148 MB, from huggingface.co/ggerganov/whisper.cpp) downloads only when you click **Download voice model**; it is checked against its SHA-256 and saved under Bhippi's data folder (`models\`); **Remove** deletes it. "Speak replies" reads answers aloud. The wake word "Chamunda" opens the Orchestrator and listens; "Chamunda end" closes it. Dictation ("start typing" / "stop typing", or Ctrl+Shift+Space) types into the focused app. A red mic pill in the title bar (and a red dot on the bubble's pill) shows whenever the mic is open; it is blue while dictation types.
 
+## Keyboard shortcuts
+
+- **Settings › Keyboard** lists every shortcut by where it works. Click one (the key cap), press the new keys, and it applies at once; Esc cancels. Keys that would type text are refused (add Ctrl or Alt; Esc and F-keys alone are fine), and so are keys another shortcut already uses in the same place (the page says which). **Reset to …** next to a changed shortcut, or **Reset all to defaults**, puts them back. Rebindable: command palette, Settings, Hide, Quit, Mission Control, close pane, next pane, search the diff, stop the agent, and the terminal's copy and paste. Greyed ones are fixed.
+
+## GitHub
+
+- **Settings › Git › GitHub** signs Bhippi in to GitHub, for **Create PR** and (when no update token is set) for updates.
+- **Sign in with GitHub** uses GitHub's device flow: Bhippi shows a code like `WDJB-MJHT` and opens github.com/login/device in your browser; you sign in there, enter the code and approve. Bhippi never sees your password. The token goes to Windows Credential Manager and is only sent to GitHub.
+- **It needs an OAuth App client id of your own** (Bhippi does not ship one). Until there is one, the page says "Add your GitHub OAuth app client id". To make one: github.com › your picture › Settings › Developer settings › OAuth Apps › **New OAuth App**; any name; homepage URL and callback URL can both be `http://localhost`; register it, tick **Enable Device Flow**, save, and copy its **Client ID** (no client secret is needed). Paste it in Settings › Git › OAuth app client id, or set the environment variable `BHIPPI_GITHUB_CLIENT_ID`. Bhippi asks for the `repo` scope (push and open pull requests in your repositories, private ones too).
+- **Use a personal access token instead**: no OAuth App needed. Paste a classic token with the `repo` scope, or a fine-grained token with Contents and Pull requests set to Read and write on your repositories. Bhippi checks it with GitHub (who it belongs to) before keeping it; the field shows •••• while you type (the eye button shows it).
+- **Sign out** removes the token from Credential Manager.
+
 ## Computer use safety
 
 Computer use lets the Orchestrator see the screen and use the mouse and keyboard. It is **off by default** (Settings › Computer use) and only the Orchestrator ever gets it, never project chats.
@@ -63,12 +83,14 @@ Computer use lets the Orchestrator see the screen and use the mouse and keyboard
 
 ## Updates and releases
 
-- **Settings › Updates**: paste a fine-grained, read-only GitHub token for the private repo (stored in Credential Manager; Test checks it), pick Stable or Beta, and Bhippi checks at start and every 6 hours. Downloads are verified (SHA-256 and an ed25519 signature) before "Update and restart", which keeps the old version and rolls back if the new one does not start. `BHIPPI_OFFLINE=1` makes no requests at all.
+- **Settings › Updates**: paste a fine-grained, read-only GitHub token for the private repo (stored in Credential Manager; the field shows •••• while you type, the eye button shows it; Test checks it), or sign in to GitHub in Settings › Git and leave the update token empty (the sign-in's token is used then). Pick Stable or Beta, and Bhippi checks at start and every 6 hours. Downloads are verified (SHA-256 and an ed25519 signature) before "Update and restart", which keeps the old version and rolls back if the new one does not start. **Install updates when Bhippi quits** (off by default) puts a downloaded update in place as Bhippi closes, so the next start runs the new version (that start is not watched by the roll-back guard; "Update and restart" is). `BHIPPI_OFFLINE=1` makes no requests at all.
 - **Making a release** (maintainers):
   1. Once: `cargo xtask keygen` writes the private signing key to `%USERPROFILE%\.bhippi\release-signing.key` (never commit it) and prints the public key to put in `crates/bhippi-updater/src/verify.rs` (`PUBLIC_KEY_HEX`).
   2. Once: add the key file's contents (64 hex characters) as the repo secret **`BHIPPI_SIGNING_KEY`**.
-  3. Bump the version, push a tag `vX.Y.Z` (or `vX.Y.Z-beta.N` for Beta). The Release workflow tests, runs `cargo xtask dist --sign` and publishes the installer, portable zip and `bhippi-x64.exe` with `.sha256`/`.sig` files.
-  4. Locally, `cargo xtask dist [--sign]` builds the same files into `target\dist\`.
+  3. `cargo xtask release X.Y.Z` (or `X.Y.Z-beta.N` for Beta): with a clean working tree, it writes the version into `Cargo.toml` (`[workspace.package]`) and `Cargo.lock`, runs `cargo fmt --all -- --check`, clippy and the tests (putting both files back if any fails), commits "Release vX.Y.Z" and creates the tag `vX.Y.Z` locally. It never pushes; it prints the command to run yourself (`git push origin main && git push origin vX.Y.Z`). `--dry-run` shows what would change and touches nothing; `--skip-checks` skips fmt, clippy and tests.
+  4. Pushing the tag starts the Release workflow: it tests, runs `cargo xtask dist --sign` and publishes the installer, portable zip and `bhippi-x64.exe` with `.sha256`/`.sig` files.
+  5. Locally, `cargo xtask dist [--sign]` builds the same files into `target\dist\`.
+- **App icon**: `crates/bhippi-ui/assets/brand/bhippi.ico` (16, 24, 32, 48, 64 and 256 px) is rendered from `bhippi-mark.svg` by `cargo xtask icon` and checked in. The app's and the installer's `build.rs` embed it as the exe icon (resource 1, which GPUI also uses for the window and taskbar icon); building them needs the Windows SDK's `rc.exe` (installed with the VS Build Tools).
 
 ## Troubleshooting
 

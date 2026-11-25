@@ -122,6 +122,14 @@ impl ClaudeAdapter {
         if let Some(effort) = opts.reasoning_effort.as_ref().filter(|e| !e.is_empty()) {
             args.extend(["--effort".to_owned(), effort.clone()]);
         }
+        // The project's allow rules. `--allowedTools` takes several values;
+        // the next `--` option ends the list, and rules never start with `-`.
+        let allowed: Vec<&String> =
+            opts.allowed_tools.iter().filter(|r| !r.is_empty() && !r.starts_with('-')).collect();
+        if !allowed.is_empty() {
+            args.push("--allowedTools".to_owned());
+            args.extend(allowed.into_iter().cloned());
+        }
         // Always explicit: the CLI's own default has changed between versions.
         args.extend([
             "--permission-mode".to_owned(),
@@ -368,6 +376,21 @@ mod tests {
             let args = adapter.arguments(&opts, "s");
             assert!(args.windows(2).any(|w| w == ["--permission-mode", name]), "{args:?}");
         }
+    }
+
+    #[test]
+    fn allow_rules_go_to_allowed_tools() {
+        let opts = StartOptions {
+            allowed_tools: vec!["Bash(npm test)".into(), "Edit(src/**)".into(), "-x".into()],
+            ..StartOptions::new(".")
+        };
+        let args = ClaudeAdapter::new().arguments(&opts, "s");
+        let at = args.iter().position(|a| a == "--allowedTools").expect("flag");
+        assert_eq!(args[at + 1], "Bash(npm test)");
+        assert_eq!(args[at + 2], "Edit(src/**)");
+        assert_eq!(args[at + 3], "--permission-mode");
+        let none = ClaudeAdapter::new().arguments(&StartOptions::new("."), "s");
+        assert!(!none.iter().any(|a| a == "--allowedTools"));
     }
 
     #[test]

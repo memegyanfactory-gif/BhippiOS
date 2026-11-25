@@ -246,3 +246,24 @@ fn guard_without_a_pending_update_does_nothing() {
     assert_eq!(guard(&launcher, &exe, Duration::from_secs(1), FAST), GuardOutcome::NothingToDo);
     assert!(launcher.launches.borrow().is_empty());
 }
+
+#[test]
+fn install_on_quit_swaps_and_the_next_start_sees_the_update() {
+    let (_dir, exe, new_exe) = setup();
+    apply_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").unwrap();
+    assert_eq!(read(&exe), "new version 0.9.1");
+    // The next start is the new version: it was just updated.
+    assert_eq!(on_start(&exe, "0.9.1"), StartupState::JustUpdated { from: "0.9.0".into() });
+    assert!(confirm(&exe, "0.9.1"));
+    assert!(cleanup(&exe));
+    assert!(!old_exe(&exe).exists());
+}
+
+#[test]
+fn install_on_quit_with_a_missing_download_keeps_the_app() {
+    let (_dir, exe, new_exe) = setup();
+    fs::remove_file(&new_exe).unwrap();
+    assert!(apply_on_quit(&exe, &new_exe, "0.9.0", "0.9.1").is_err());
+    assert_eq!(read(&exe), "old version 0.9.0");
+    assert!(read_marker(&exe).is_none());
+}

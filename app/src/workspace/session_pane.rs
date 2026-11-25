@@ -223,6 +223,14 @@ impl Workspace {
                 .into_any_element()
         };
 
+        // Create PR: push the branch and open a pull request on GitHub.
+        let changes = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(changes)
+            .children(self.render_pull_request(&chat_id, theme, cx));
+
         // Connectors: Bhippi's own MCP server and the ones added in Settings.
         let extra = crate::prefs::mcp_servers(&self.store);
         let connectors_summary = Some(
@@ -320,6 +328,96 @@ impl Workspace {
                     })),
             )
             .when(!closed, |s| s.child(div().flex().flex_col().min_w_0().pt_2().child(body)))
+    }
+}
+
+impl Workspace {
+    /// Changes › Create PR: the button, or its progress, link or error.
+    fn render_pull_request(
+        &self,
+        chat_id: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        use super::pull_request::PrState;
+        // Only chats in a git folder on some branch.
+        self.changes.branch.as_ref()?;
+        let hover = theme.bg_hover;
+        let id = chat_id.to_string();
+        let button = |label: &'static str| {
+            div()
+                .id("session-create-pr")
+                .flex()
+                .items_center()
+                .gap_1()
+                .h(px(BUTTON_H))
+                .px_2()
+                .rounded(px(RADIUS_SM))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(TEXT_META))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon(Icon::Branch).size(px(13.)).text_color(theme.text_muted))
+                .child(label)
+        };
+        let row = match self.pull_request(chat_id) {
+            None => div()
+                .flex()
+                .child(button("Create PR").on_click(
+                    cx.listener(move |this, _, _, cx| this.create_pull_request(&id, cx)),
+                )),
+            Some(PrState::Working) => div()
+                .flex()
+                .child(muted("Pushing the branch and opening a pull request…".into(), theme)),
+            Some(PrState::Opened { url, number, existed, note }) => {
+                let link = url.clone();
+                let label = if *existed {
+                    format!("Pull request #{number} was already open")
+                } else {
+                    format!("Pull request #{number} opened")
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("session-pr-link")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_size(px(TEXT_UI))
+                            .text_color(theme.accent)
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child(label)
+                            .child(icon(Icon::ExternalLink).size(px(13.)))
+                            .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&link))),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .truncate()
+                            .child(url.clone()),
+                    )
+                    .children(note.clone().map(|n| muted(n, theme)))
+            }
+            Some(PrState::Failed(message)) => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_size(px(TEXT_UI)).text_color(theme.danger).child(message.clone()))
+                .child(div().flex().gap_2().child(button("Try again").on_click(cx.listener({
+                    let id = id.clone();
+                    move |this, _, _, cx| {
+                        this.dismiss_pull_request(&id, cx);
+                        this.create_pull_request(&id, cx);
+                    }
+                })))),
+        };
+        Some(row.into_any_element())
     }
 }
 

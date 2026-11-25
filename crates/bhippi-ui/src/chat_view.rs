@@ -44,8 +44,18 @@ actions!(bhippi_chat_view, [Stop]);
 
 /// Registers the chat view's key bindings (Escape stops a running agent; the
 /// model picker's keys). Call after `text_input::init`.
+/// The default key that stops a running agent.
+pub const STOP_KEY: &str = "escape";
+
 pub fn init(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("escape", Stop, Some(KEY_CONTEXT))]);
+    bind_keys(cx, STOP_KEY);
+}
+
+/// The chat's keys, with `stop` (GPUI syntax) for Stop; an unreadable
+/// `stop` falls back to Esc.
+pub fn bind_keys(cx: &mut App, stop: &str) {
+    let stop = if gpui::Keystroke::parse(stop).is_ok() { stop } else { STOP_KEY };
+    cx.bind_keys([KeyBinding::new(stop, Stop, Some(KEY_CONTEXT))]);
     picker::init(cx);
 }
 
@@ -1810,6 +1820,27 @@ fn approval_card(
                 })));
             }
             card.child(buttons)
+        }
+        ApprovalState::Decided(ApprovalDecision::AllowOnce) if approval.rule.is_some() => {
+            let rule = approval.rule.clone().unwrap_or_default();
+            card.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .text_size(px(TEXT_META))
+                    .child(div().text_color(theme.success).child("Allowed by rule"))
+                    .child(
+                        div()
+                            .px_1p5()
+                            .rounded(px(4.))
+                            .bg(theme.bg_hover)
+                            .font_family(mono.family.clone())
+                            .text_color(theme.text)
+                            .child(rule),
+                    )
+                    .child(div().text_color(theme.text_faint).child("· Settings › Permissions")),
+            )
         }
         state => {
             let (label, color) = match state {

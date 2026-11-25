@@ -134,6 +134,8 @@ pub struct TextInput {
     /// Caret position and text length at the last render; a change restarts
     /// the blink with the caret shown, so it stays solid while typing.
     blink_key: (usize, usize),
+    /// Shows a bullet per character (tokens and keys); copy and cut do nothing.
+    masked: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -164,7 +166,18 @@ impl TextInput {
             cursor_on: true,
             blink: None,
             blink_key: (0, 0),
+            masked: false,
         }
+    }
+
+    /// Hides the text behind bullets (secrets), or shows it again.
+    pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
+        self.masked = masked;
+        cx.notify();
+    }
+
+    pub fn is_masked(&self) -> bool {
+        self.masked
     }
 
     /// Starts, restarts or stops the caret blink to match focus and edits.
@@ -460,6 +473,9 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         if let Some(selected) = self.content.get(self.selected_range.clone())
             && !selected.is_empty()
         {
@@ -468,7 +484,7 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if self.disabled {
+        if self.disabled || self.masked {
             return;
         }
         self.copy(&Copy, window, cx);

@@ -81,11 +81,17 @@ fn escape(text: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-/// The toast's XML: a title line and a body line.
-pub fn toast_xml(title: &str, body: &str) -> String {
+/// The toast's XML: a title line and a body line. With `launch` (a
+/// `bhippi://` link), clicking the toast starts Bhippi with that link,
+/// which the running app receives (see `instance`).
+pub fn toast_xml(title: &str, body: &str, launch: Option<&str>) -> String {
     let body: String = body.chars().take(200).collect();
+    let open = match launch {
+        Some(url) => format!("<toast activationType=\"protocol\" launch=\"{}\">", escape(url)),
+        None => "<toast>".to_string(),
+    };
     format!(
-        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
+        "{open}<visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
          </binding></visual></toast>",
         escape(title),
         escape(&body)
@@ -93,28 +99,31 @@ pub fn toast_xml(title: &str, body: &str) -> String {
 }
 
 /// Shows a toast off the UI thread. Errors are only logged: a missing toast
-/// should never get in the way.
-pub fn show_toast(title: String, body: String) {
+/// should never get in the way. `chat_id`: the chat a click opens.
+pub fn show_toast(title: String, body: String, chat_id: Option<String>) {
     std::thread::spawn(move || {
-        if let Err(err) = toast(&title, &body) {
+        let launch = chat_id.map(|id| crate::instance::chat_url(&id));
+        if let Err(err) = toast(&title, &body, launch.as_deref()) {
             eprintln!("notification failed: {err}");
         }
     });
 }
 
 #[cfg(windows)]
-fn toast(title: &str, body: &str) -> Result<(), String> {
+fn toast(title: &str, body: &str, launch: Option<&str>) -> Result<(), String> {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
     use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
     use windows::core::HSTRING;
 
     register_app_id()?;
+    // Clicking opens the chat through `bhippi://`; without it the toast still shows.
+    let launch = launch.filter(|_| crate::instance::register_scheme().is_ok());
     // SAFETY: initialises COM for this short-lived thread.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let run = || -> windows::core::Result<()> {
         let xml = XmlDocument::new()?;
-        xml.LoadXml(&HSTRING::from(toast_xml(title, body)))?;
+        xml.LoadXml(&HSTRING::from(toast_xml(title, body, launch)))?;
         let toast = ToastNotification::CreateToastNotification(&xml)?;
         ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
     };
@@ -135,7 +144,7 @@ fn register_app_id() -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn toast(_: &str, _: &str) -> Result<(), String> {
+fn toast(_: &str, _: &str, _: Option<&str>) -> Result<(), String> {
     Err("notifications need Windows".into())
 }
 
@@ -180,8 +189,17 @@ mod tests {
 
     #[test]
     fn toast_text_is_escaped() {
-        let xml = toast_xml("Mars <done>", "R&D \"ok\"");
+        let xml = toast_xml("Mars <done>", "R&D \"ok\"", None);
         assert!(xml.contains("Mars &lt;done&gt;"));
         assert!(xml.contains("R&amp;D &quot;ok&quot;"));
+        assert!(xml.starts_with("<toast><visual>"));
+    }
+
+    #[test]
+    fn a_chat_toast_launches_its_link() {
+        let xml = toast_xml("Mars", "done", Some("bhippi://chat/abc-1"));
+        assert!(xml.starts_with(
+            "<toast activationType=\"protocol\" launch=\"bhippi://chat/abc-1\"><visual>"
+        ));
     }
 }

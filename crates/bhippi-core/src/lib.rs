@@ -38,6 +38,7 @@ use bhippi_protocol::{
 use bhippi_store::{NewAccount, Store};
 
 pub mod accounts;
+pub mod allow_rules;
 pub mod app_nav;
 pub mod brief;
 mod hub;
@@ -880,6 +881,8 @@ impl Inner {
         opts.reasoning_effort = target.settings.effort.clone();
         opts.mode = target.settings.mode;
         opts.env = env;
+        opts.allowed_tools =
+            self.allow_rules(&target.chat_id).into_iter().map(|r| r.text).collect();
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);
@@ -888,6 +891,21 @@ impl Inner {
             auth: matches!(err, AdapterError::AuthRequired(_)),
             message: err.to_string(),
         })
+    }
+
+    /// The allow rules of the chat's project (Settings › Permissions).
+    fn allow_rules(&self, chat_id: &str) -> Vec<allow_rules::AllowRule> {
+        let store = lock(&self.store);
+        let Some(project_id) = store.chat(chat_id).ok().flatten().map(|c| c.project_id) else {
+            return Vec::new();
+        };
+        allow_rules::parse_all(&allow_rules::load(&store, &project_id)).0
+    }
+
+    /// The project rule that allows this approval request, if any.
+    fn allowing_rule(&self, chat_id: &str, request: &allow_rules::Request<'_>) -> Option<String> {
+        let rules = self.allow_rules(chat_id);
+        allow_rules::first_match(&rules, request).map(|r| r.text.clone())
     }
 
     /// Tells the UI the agent's accounts changed and re-arms the reset watcher.
@@ -1096,6 +1114,9 @@ struct ChatActor {
     waiting_until: Option<i64>,
     /// The next turn ends a wait for an account, which it announces.
     resuming: bool,
+    /// Approvals answered by an allow rule whose `Waiting` status (sent by
+    /// the adapter right after the request) is not passed on.
+    auto_allowed: usize,
 }
 
 impl ChatActor {
@@ -1412,6 +1433,7 @@ impl ChatActor {
             {
                 self.in_turn = false;
                 self.turn = None;
+                self.auto_allowed = 0;
                 if status == ChatStatus::Error {
                     self.pending.clear();
                 }
@@ -1419,6 +1441,43 @@ impl ChatActor {
                 self.release();
                 self.inner.status(self.chat_id(), status);
                 self.pump().await;
+            }
+            Some(AgentEvent::ApprovalRequest {
+                approval_id,
+                tool_call_id,
+                kind,
+                title,
+                detail,
+            }) => {
+                let request = allow_rules::Request {
+                    kind,
+                    title: &title,
+                    detail: detail.as_deref(),
+                    cwd: Some(&self.target.cwd),
+                };
+                let rule = self.inner.allowing_rule(self.chat_id(), &request);
+                let id = approval_id.clone();
+                self.inner.record(
+                    self.chat_id(),
+                    AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail },
+                );
+                if let (Some(rule), Some(handle)) = (rule, &self.session) {
+                    self.inner.record(
+                        self.chat_id(),
+                        AgentEvent::ApprovalAutoAllowed { approval_id: id.clone(), rule },
+                    );
+                    let approve = SessionCommand::Approve {
+                        approval_id: id,
+                        decision: ApprovalDecision::AllowOnce,
+                    };
+                    if handle.commands.send(approve).await.is_ok() {
+                        self.auto_allowed += 1;
+                    }
+                }
+            }
+            // The adapter's "waiting for you" after a request a rule answered.
+            Some(AgentEvent::Status { status: ChatStatus::Waiting }) if self.auto_allowed > 0 => {
+                self.auto_allowed -= 1;
             }
             Some(AgentEvent::AccountExhausted { reason, resets_at }) => {
                 self.inner
@@ -1464,6 +1523,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         grants,
         waiting_until: None,
         resuming: false,
+        auto_allowed: 0,
     };
 
     loop {

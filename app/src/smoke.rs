@@ -71,6 +71,14 @@
 //!   made-up approval card in the focused chat; nothing waits on it),
 //!   `pane-claude-voice` (a terminal tab titled Claude, running `cmd`, with
 //!   the "/voice tap" hint).
+//!   Remaining settings (2026-11-26, added, not run): `settings-models`
+//!   (Models & Keys), `settings-allow-rules` (Permissions with two made-up
+//!   rules on the first project), `settings-keyboard-record` (Keyboard
+//!   waiting for keys, a conflict shown), `settings-github` (Git with a
+//!   made-up device code; GitHub is not contacted), `settings-terminal-cursor`
+//!   (Terminal with the cursor rows), `approval-rule` (an approval card
+//!   answered by an allow rule), `session-pr` (the Session pane with a
+//!   made-up opened pull request).
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -122,6 +130,13 @@ pub fn run(
                     // Four chats in panes, Neptune selected, Earth hovered.
                     "sidebar-states" => workspace.demo_sidebar_hover("Earth", cx),
                     "approval" => workspace.demo_approval(cx),
+                    "approval-rule" => workspace.demo_approval_rule(cx),
+                    "session-pr" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                        }
+                        workspace.demo_pull_request(cx);
+                    }
                     // Made-up subagents (nothing runs them): the transcript's
                     // list and the Session pane, the task list, a subagent's steps.
                     "subagents" | "subagents-tasks" | "subagent-detail" => {
@@ -416,7 +431,9 @@ pub fn run(
                     shell.open_settings(Section::Permissions, cx);
                     shell.demo_settings_confirm();
                 }
-                "settings-terminal" => shell.open_settings(Section::Terminal, cx),
+                "settings-terminal" | "settings-terminal-cursor" => {
+                    shell.open_settings(Section::Terminal, cx)
+                }
                 "settings-browser" => {
                     // Two made-up allowed sites, in memory only.
                     if let Some(web) = shell.web() {
@@ -441,6 +458,31 @@ pub fn run(
                 }
                 "settings-notifications" => shell.open_settings(Section::Notifications, cx),
                 "settings-keyboard" => shell.open_settings(Section::Keyboard, cx),
+                // Settings › Keyboard waiting for new keys, with a conflict shown.
+                "settings-keyboard-record" => {
+                    shell.open_settings(Section::Keyboard, cx);
+                    shell.demo_recording_shortcut();
+                }
+                "settings-models" => shell.open_settings(Section::ModelsKeys, cx),
+                // Two made-up rules on the first project (in the throwaway store).
+                "settings-allow-rules" => {
+                    let first = shell.workspace().read(cx).projects().first().map(|p| p.id.clone());
+                    if let Some(project_id) = first {
+                        let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+                        let _ = bhippi_core::allow_rules::save(
+                            &locked,
+                            &project_id,
+                            &["Bash(npm test)".into(), "Edit(src/**)".into()],
+                        );
+                    }
+                    shell.open_settings(Section::Permissions, cx);
+                    shell.scroll_settings_to_bottom();
+                }
+                // A made-up device code on screen; GitHub is not contacted.
+                "settings-github" => {
+                    shell.open_settings(Section::Git, cx);
+                    shell.demo_github_flow();
+                }
                 "settings-about" => shell.open_settings(Section::About, cx),
                 "settings-search" => {
                     shell.open_settings(Section::General, cx);

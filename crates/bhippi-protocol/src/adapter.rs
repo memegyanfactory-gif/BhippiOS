@@ -76,6 +76,12 @@ pub struct StartOptions {
     pub reasoning_effort: Option<String>,
     /// Extra environment, e.g. the config-dir variable that selects an account profile.
     pub env: Vec<(String, String)>,
+    /// Always-allowed tool patterns from the project's allow rules
+    /// (Settings › Permissions), in Claude Code's syntax: `Bash(npm test)`,
+    /// `Edit(src/**)`, `WebFetch`. Adapters whose CLI takes such a list pass
+    /// it on (Claude: `--allowedTools`); the core also answers matching
+    /// approval requests from any agent.
+    pub allowed_tools: Vec<String>,
 }
 
 impl StartOptions {
@@ -88,6 +94,7 @@ impl StartOptions {
             resume_id: None,
             reasoning_effort: None,
             env: Vec::new(),
+            allowed_tools: Vec::new(),
         }
     }
 }

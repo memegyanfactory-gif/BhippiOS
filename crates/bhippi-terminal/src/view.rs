@@ -1,8 +1,9 @@
 //! `TerminalView`: paints a [`Terminal`]'s grid and turns keys, IME text,
 //! mouse selection and the wheel into terminal input.
 //!
-//! Frames are only drawn when output arrives (a coalesced wakeup) or on input:
-//! there is no blinking cursor and no polling.
+//! Frames are only drawn when output arrives (a coalesced wakeup), on input,
+//! and, while the focused cursor blinks (Settings › Terminal › Cursor), at
+//! the blink's pace. There is no other polling.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -50,13 +51,25 @@ actions!(
     ]
 );
 
+/// The default copy and paste keys.
+pub const COPY_KEY: &str = "ctrl-shift-c";
+pub const PASTE_KEY: &str = "ctrl-shift-v";
+
 /// Registers the terminal's key bindings. Call once at startup.
 pub fn init(cx: &mut App) {
+    bind_keys(cx, COPY_KEY, PASTE_KEY);
+}
+
+/// The terminal's keys, with `copy` and `paste` (GPUI syntax) chosen in
+/// Settings › Keyboard; unreadable ones fall back to the defaults.
+pub fn bind_keys(cx: &mut App, copy: &str, paste: &str) {
     let context = Some(KEY_CONTEXT);
+    let copy = if gpui::Keystroke::parse(copy).is_ok() { copy } else { COPY_KEY };
+    let paste = if gpui::Keystroke::parse(paste).is_ok() { paste } else { PASTE_KEY };
     cx.bind_keys([
-        KeyBinding::new("ctrl-shift-c", Copy, context),
+        KeyBinding::new(copy, Copy, context),
         KeyBinding::new("ctrl-insert", Copy, context),
-        KeyBinding::new("ctrl-shift-v", Paste, context),
+        KeyBinding::new(paste, Paste, context),
         KeyBinding::new("shift-insert", Paste, context),
         KeyBinding::new("ctrl-c", CopyOrInterrupt, context),
         KeyBinding::new("ctrl-shift-a", SelectAll, context),
@@ -146,6 +159,12 @@ pub struct TerminalView {
     /// Fractional wheel lines carried between events.
     scroll_remainder: f32,
     exit_reported: bool,
+    /// The view has keyboard focus.
+    focused: bool,
+    /// The blinking cursor's phase: drawn while true.
+    cursor_on: bool,
+    /// Toggles `cursor_on` while focused and the cursor blinks.
+    blink: Option<Task<()>>,
     _wakeups: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -194,6 +213,9 @@ impl TerminalView {
             selecting: false,
             scroll_remainder: 0.0,
             exit_reported: false,
+            focused: false,
+            cursor_on: true,
+            blink: None,
             _wakeups: task,
             _subscriptions: subscriptions,
         }
@@ -210,6 +232,35 @@ impl TerminalView {
     pub fn set_font_size(&mut self, font_size: Pixels, cx: &mut Context<Self>) {
         self.font_size = font_size.max(px(6.));
         cx.notify();
+    }
+
+    /// The cursor programs start with: its shape and whether it blinks.
+    pub fn set_cursor(&mut self, cursor: crate::cursor::CursorPrefs, cx: &mut Context<Self>) {
+        self.terminal.set_cursor(cursor);
+        self.restart_blink(cx);
+        cx.notify();
+    }
+
+    /// Shows the cursor and (re)starts its blink when it should blink:
+    /// focused, and the program or the setting asks for blinking.
+    fn restart_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_on = true;
+        if !(self.focused && self.terminal.is_running() && self.terminal.cursor_blinks()) {
+            self.blink = None;
+            return;
+        }
+        self.blink = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(crate::cursor::BLINK_INTERVAL).await;
+                let alive = this.update(cx, |view, cx| {
+                    view.cursor_on = !view.cursor_on;
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
     }
 
     /// Sends text as if typed (no key encoding), e.g. a scripted command.
@@ -236,10 +287,15 @@ impl TerminalView {
             self.exit_reported = true;
             cx.emit(TerminalViewEvent::Exited(status));
         }
+        // Output keeps the cursor solid; the program may also have changed
+        // whether it blinks.
+        self.restart_blink(cx);
         cx.notify();
     }
 
     fn focus_changed(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.focused = focused;
+        self.restart_blink(cx);
         let report = self.terminal.with_term(|term| {
             term.is_focused = focused;
             term.mode().contains(TermMode::FOCUS_IN_OUT)
@@ -253,6 +309,7 @@ impl TerminalView {
     fn input(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
         self.marked_text = None;
         let _ = self.terminal.input(bytes);
+        self.restart_blink(cx);
         cx.notify();
     }
 
@@ -646,6 +703,7 @@ impl Element for TerminalElement {
         let font_size = view.font_size;
         let focused = view.focus_handle.is_focused(window);
         let marked_text = view.marked_text.clone();
+        let cursor_hidden = focused && !view.cursor_on;
 
         let font = mono_font(cx);
         let text_system = window.text_system().clone();
@@ -668,8 +726,8 @@ impl Element for TerminalElement {
         let terminal = &view.terminal;
         terminal.resize(grid);
         let mut frame: Frame = terminal.with_term(|term| build_frame(term, &palette, focused));
-        if !terminal.is_running() {
-            // Nothing reads input any more: no cursor.
+        if !terminal.is_running() || cursor_hidden {
+            // Nothing reads input any more, or the blink's off phase: no cursor.
             frame.cursor = None;
         }
 

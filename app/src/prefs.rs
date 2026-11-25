@@ -21,6 +21,8 @@ pub const BYPASS_ALLOWED_KEY: &str = "permissions.bypass_allowed";
 pub const TERMINAL_SHELL_KEY: &str = "terminal.shell";
 pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
 pub const TERMINAL_SCROLLBACK_KEY: &str = "terminal.scrollback";
+pub const TERMINAL_CURSOR_KEY: &str = "terminal.cursor_shape";
+pub const TERMINAL_BLINK_KEY: &str = "terminal.cursor_blink";
 pub const BROWSER_HOMEPAGE_KEY: &str = "browser.homepage";
 pub const BROWSER_ALLOWED_SITES_KEY: &str = "browser.allowed_sites";
 pub const BROWSER_DOWNLOADS_DIR_KEY: &str = "browser.downloads_dir";
@@ -198,6 +200,42 @@ pub fn archive_due(chats: &[Chat], days: u32, now_ms: i64) -> Vec<String> {
         .collect()
 }
 
+/// The setting with an agent's default model for new chats.
+pub fn agent_model_key(agent_id: &str) -> String {
+    format!("agent.{agent_id}.default_model")
+}
+
+/// The setting with an agent's default reasoning effort for new chats.
+pub fn agent_effort_key(agent_id: &str) -> String {
+    format!("agent.{agent_id}.default_effort")
+}
+
+/// Settings › Models & Keys: the model and effort new chats with this agent
+/// start with (`None`: the CLI's own default).
+pub fn agent_defaults(store: &SharedStore, agent_id: &str) -> (Option<String>, Option<String>) {
+    let read =
+        |key: String| get(store, &key).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    (read(agent_model_key(agent_id)), read(agent_effort_key(agent_id)))
+}
+
+/// Saves an agent's defaults; `None` clears them. A new model clears the
+/// effort when that model does not offer it.
+pub fn save_agent_defaults(
+    store: &SharedStore,
+    agent_id: &str,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<(), String> {
+    set(store, &agent_model_key(agent_id), model.unwrap_or(""))?;
+    set(store, &agent_effort_key(agent_id), effort.unwrap_or(""))
+}
+
+/// The effort to keep when the model changes: the old one if the new model
+/// offers it, else none.
+pub fn effort_for_model(efforts: &[String], current: Option<&str>) -> Option<String> {
+    current.filter(|e| efforts.iter().any(|x| x == e)).map(str::to_string)
+}
+
 /// Bypass permissions is off until the user confirms it once.
 pub fn bypass_allowed(store: &SharedStore) -> bool {
     get(store, BYPASS_ALLOWED_KEY).as_deref() == Some("on")
@@ -214,10 +252,18 @@ pub fn terminal_prefs(store: &SharedStore, installed: &[ShellSpec]) -> TerminalP
         .and_then(|v| v.parse::<usize>().ok())
         .filter(|n| (100..=200_000).contains(n))
         .unwrap_or(bhippi_terminal::terminal::DEFAULT_SCROLLBACK);
+    let cursor = bhippi_terminal::CursorPrefs {
+        shape: bhippi_terminal::CursorShapePref::parse(
+            &get(store, TERMINAL_CURSOR_KEY).unwrap_or_default(),
+        ),
+        // Blinks unless turned off.
+        blink: get(store, TERMINAL_BLINK_KEY).is_none_or(|v| v != "off"),
+    };
     TerminalPrefs {
         shell: bhippi_terminal::shells::pick(saved, installed),
         font_size: font,
         scrollback,
+        cursor,
     }
 }
 
@@ -404,6 +450,38 @@ mod tests {
             parent_chat_id: None,
             origin: ChatOrigin::default(),
         }
+    }
+
+    fn memory_store() -> SharedStore {
+        std::sync::Arc::new(std::sync::Mutex::new(bhippi_store::Store::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn agent_defaults_round_trip_and_clear() {
+        let store = memory_store();
+        assert_eq!(agent_defaults(&store, "claude"), (None, None));
+        save_agent_defaults(&store, "claude", Some("opus"), Some("high")).unwrap();
+        assert_eq!(agent_defaults(&store, "claude"), (Some("opus".into()), Some("high".into())));
+        assert_eq!(agent_defaults(&store, "codex"), (None, None));
+        save_agent_defaults(&store, "claude", None, None).unwrap();
+        assert_eq!(agent_defaults(&store, "claude"), (None, None));
+        let efforts = vec!["low".to_string(), "high".to_string()];
+        assert_eq!(effort_for_model(&efforts, Some("high")), Some("high".into()));
+        assert_eq!(effort_for_model(&efforts, Some("max")), None);
+        assert_eq!(effort_for_model(&[], None), None);
+    }
+
+    #[test]
+    fn terminal_cursor_defaults_to_a_blinking_block() {
+        let store = memory_store();
+        let prefs = terminal_prefs(&store, &[]);
+        assert_eq!(prefs.cursor.shape, bhippi_terminal::CursorShapePref::Block);
+        assert!(prefs.cursor.blink);
+        set(&store, TERMINAL_CURSOR_KEY, "bar").unwrap();
+        set(&store, TERMINAL_BLINK_KEY, "off").unwrap();
+        let prefs = terminal_prefs(&store, &[]);
+        assert_eq!(prefs.cursor.shape, bhippi_terminal::CursorShapePref::Bar);
+        assert!(!prefs.cursor.blink);
     }
 
     #[test]

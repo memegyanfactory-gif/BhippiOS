@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Release tooling: `cargo xtask dist` (installer, portable zip, hashes, signatures), `keygen`, `sign`."
+description = "Release tooling: `cargo xtask dist` (installer, portable zip, hashes, signatures), `keygen`, `sign`, `release`, `icon`."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,3 +12,5 @@ bhippi-installer = { path = "../crates/bhippi-installer" }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 getrandom = "0.3"
 hex = "0.4"
+# `cargo xtask icon`: the Bhippi mark rendered into the app's .ico.
+resvg = "0.45"

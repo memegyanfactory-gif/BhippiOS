@@ -231,3 +231,36 @@ fn lists_diffs_and_reverts_changes() {
     assert!(!repo.join("new.txt").exists());
     assert!(!repo.join("src").join("lib.rs").exists());
 }
+
+#[test]
+fn pushes_a_branch_to_a_local_remote_and_counts_its_commits() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let bare = tmp.0.join("origin.git");
+    must(&tmp.0, &["init", "--quiet", "--bare", "-b", "main", bare.to_str().unwrap()]);
+    assert_eq!(remote::remote_url(&repo, "origin").unwrap(), None);
+    must(&repo, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    assert!(remote::remote_url(&repo, "origin").unwrap().is_some());
+    remote::push_branch(&repo, "origin", "main", &[]).unwrap();
+
+    must(&repo, &["checkout", "--quiet", "-b", "bhippi/mars"]);
+    std::fs::write(repo.join("a.txt"), "a\n").unwrap();
+    must(&repo, &["add", "a.txt"]);
+    must(&repo, &["commit", "--quiet", "-m", "Add a"]);
+    std::fs::write(repo.join("b.txt"), "b\n").unwrap();
+    must(&repo, &["add", "b.txt"]);
+    must(&repo, &["commit", "--quiet", "-m", "Add b"]);
+    assert!(remote::ref_exists(&repo, "origin/main").unwrap());
+    assert!(!remote::ref_exists(&repo, "origin/nope").unwrap());
+    assert_eq!(remote::commits_ahead(&repo, "origin/main", "HEAD").unwrap(), 2);
+    assert_eq!(remote::commit_subjects(&repo, "origin/main", "HEAD").unwrap(), ["Add a", "Add b"]);
+    // Extra environment reaches git (here a harmless config value).
+    let env = vec![
+        ("GIT_CONFIG_COUNT".to_string(), "1".to_string()),
+        ("GIT_CONFIG_KEY_0".to_string(), "push.default".to_string()),
+        ("GIT_CONFIG_VALUE_0".to_string(), "simple".to_string()),
+    ];
+    remote::push_branch(&repo, "origin", "bhippi/mars", &env).unwrap();
+    assert_eq!(must(&bare, &["rev-list", "--count", "bhippi/mars"]), "3");
+    assert!(remote::push_branch(&repo, "nowhere", "bhippi/mars", &[]).is_err());
+}
