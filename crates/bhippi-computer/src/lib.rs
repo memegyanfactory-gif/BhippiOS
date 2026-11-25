@@ -1,17 +1,13 @@
 //! Bhippi and the rest of Windows.
 //!
-//! - [`shortcuts`]: the Start menu's programs (`.lnk` files resolved with `IShellLink`).
-//! - [`apps`]: the dock's Windows apps: the saved list, real icons, launching,
-//!   and which have a window open (to focus or close it).
 //! - [`guard`] and [`keys`]: computer use's pure rules (triple Esc, the
 //!   allow-list, target checks, coordinate scaling, key combos).
 //! - [`Controller`]: the Orchestrator's computer use (screenshots, mouse,
 //!   keyboard) behind those rules, with a red "in control" overlay.
+//! - [`top_windows`]: the windows open now (computer use's allow-list suggestions).
 
-pub mod apps;
 pub mod guard;
 pub mod keys;
-pub mod shortcuts;
 
 #[cfg(windows)]
 pub mod control;
@@ -37,8 +33,6 @@ pub use session::{ComputerConfig, ComputerEvent, Controller, SHOT_EDGE, Screensh
 pub const ENABLED_KEY: &str = "computer.enabled";
 /// Setting: the computer-use allow-list (a JSON array of exe names).
 pub const ALLOW_KEY: &str = "computer.allow";
-/// Setting: the dock's Windows apps (a JSON array, see [`apps::to_json`]).
-pub const DOCK_APPS_KEY: &str = "dock.apps";
 
 /// A top-level window as the taskbar would list it.
 #[derive(Debug, Clone, PartialEq, Eq)]

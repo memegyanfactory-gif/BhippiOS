@@ -66,7 +66,6 @@ const LICENSES: &[(&str, &str)] = &[
     ("serde, serde_json", "MIT or Apache-2.0"),
     ("cpal", "Apache-2.0"),
     ("image, zip", "MIT or Apache-2.0; MIT"),
-    ("Wallpapers", "Pexels License (credits in assets/wallpapers/LICENSES.md)"),
 ];
 
 fn input_box(input: Entity<TextInput>, width: f32) -> impl IntoElement {
@@ -75,7 +74,7 @@ fn input_box(input: Entity<TextInput>, width: f32) -> impl IntoElement {
         .px_2()
         .py_1()
         .rounded(px(6.))
-        .bg(rgba(0xffffff14))
+        .bg(glass::control())
         .border_1()
         .border_color(glass::edge())
         .child(input)
@@ -226,10 +225,7 @@ impl Shell {
                 "Every chat in a git project gets its own worktree and branch, even the first."
             }
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Chats"))
             .children(self.page_notice(Section::Chats))
             .child(setting_row(
@@ -346,10 +342,7 @@ impl Shell {
                         ))),
                 )
         });
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Permissions"))
             .child(self.render_default_mode(cx))
             .child(setting_row(
@@ -406,10 +399,7 @@ impl Shell {
                 .child("No shell found. Install PowerShell 7 or Git for Windows.")
                 .into_any_element(),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Terminal"))
             .child(setting_row(
                 "Shell",
@@ -492,10 +482,7 @@ impl Shell {
                 }))
                 .into_any_element()
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Browser"))
             .children(self.page_notice(Section::Browser))
             .when(!has_browser, |page| {
@@ -634,10 +621,7 @@ impl Shell {
             prefs::get(&self.store, prefs::WORKTREES_ROOT_KEY).is_some_and(|v| !v.is_empty());
         let prefix = bhippi_core::branch_prefix(&self.store);
         let shown_prefix = if prefix.is_empty() { "(none)".to_string() } else { prefix.clone() };
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Git"))
             .child(setting_row(
                 "Worktree location",
@@ -752,7 +736,9 @@ impl Shell {
                 .px_3()
                 .py_2()
                 .rounded(px(8.))
-                .bg(rgba(0xffffff0a))
+                .bg(glass::row())
+                .border_1()
+                .border_color(glass::edge())
                 .child(
                     div()
                         .flex()
@@ -834,10 +820,7 @@ impl Shell {
                     .into_any_element()
             }
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("MCP servers"))
             .child(note(
                 "Servers here are given to every agent that supports MCP (Claude, Codex and \
@@ -854,7 +837,7 @@ impl Shell {
     }
 
     pub(super) fn render_notification_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut page = div().flex().flex_col().gap_5().child(heading("Notifications")).child(note(
+        let mut page = super::settings::page().child(heading("Notifications")).child(note(
             "Windows notifications, shown only when you are not already looking at that \
                  chat: Bhippi is in the background, the projects window is closed, or the chat \
                  is not on screen.",
@@ -888,7 +871,7 @@ impl Shell {
 
     pub(super) fn render_keyboard_settings(&self) -> AnyElement {
         use crate::shortcuts::{SHORTCUTS, Scope};
-        let mut page = div().flex().flex_col().gap_4().child(heading("Keyboard")).child(note(
+        let mut page = super::settings::page().child(heading("Keyboard")).child(note(
             "Shortcuts cannot be changed yet. Ctrl+K opens the command palette from anywhere.",
         ));
         for scope in [
@@ -913,7 +896,7 @@ impl Shell {
                         .gap_4()
                         .py_1p5()
                         .border_b_1()
-                        .border_color(rgba(0xffffff0d))
+                        .border_color(glass::edge())
                         .child(div().text_size(px(13.)).child(*what))
                         .child(
                             div()
@@ -921,7 +904,7 @@ impl Shell {
                                 .px_2()
                                 .py_0p5()
                                 .rounded(px(5.))
-                                .bg(rgba(0xffffff14))
+                                .bg(glass::control())
                                 .border_1()
                                 .border_color(glass::edge())
                                 .text_size(px(12.))
@@ -938,7 +921,7 @@ impl Shell {
                         .px_4()
                         .py_3()
                         .rounded(px(8.))
-                        .bg(rgba(0xffffff0d))
+                        .bg(glass::edge())
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -962,16 +945,13 @@ impl Shell {
                     .gap_4()
                     .py_1()
                     .border_b_1()
-                    .border_color(rgba(0xffffff0d))
+                    .border_color(glass::edge())
                     .text_size(px(13.))
                     .child(*name)
                     .child(div().text_color(glass::muted()).child(*license)),
             );
         }
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("About"))
             .children(self.page_notice(Section::About))
             .child(div().child(concat!("Bhippi OS ", env!("CARGO_PKG_VERSION"))))
@@ -1001,9 +981,6 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| this.export_diagnostics(cx))),
             ))
             .child(setting_block("Licenses", "Open-source parts Bhippi is built from.", licenses))
-            .when_some(self.assets.clone(), |d, assets| {
-                d.child(note(&format!("Wallpapers: {}", assets.join("wallpapers").display())))
-            })
             .into_any_element()
     }
 

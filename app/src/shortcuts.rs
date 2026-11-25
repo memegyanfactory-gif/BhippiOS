@@ -26,7 +26,12 @@ impl Scope {
 /// Keys, what they do, and where.
 pub const SHORTCUTS: &[(&str, &str, Scope)] = &[
     ("Ctrl+K", "Open the command palette", Scope::Everywhere),
-    ("Ctrl, Ctrl", "Open or close the Orchestrator (double-tap)", Scope::Everywhere),
+    ("Ctrl+,", "Open Settings", Scope::Everywhere),
+    (
+        "Ctrl, Ctrl",
+        "Open or close the Orchestrator bubble (double-tap; in any app with Everywhere)",
+        Scope::Everywhere,
+    ),
     (
         "Ctrl+Shift+Space",
         "Start or stop dictation (when on in Settings › Voice)",
@@ -48,6 +53,7 @@ pub const SHORTCUTS: &[(&str, &str, Scope)] = &[
     ("Ctrl+C", "Copy the selection, else interrupt", Scope::Terminal),
     ("Shift+PageUp / PageDown", "Scroll a page", Scope::Terminal),
     ("Ctrl+Shift+Home / End", "Scroll to the top / bottom", Scope::Terminal),
+    ("Esc", "Close the bubble (the run keeps going)", Scope::Orchestrator),
     ("Esc ×3", "Take back control from computer use", Scope::Orchestrator),
 ];
 

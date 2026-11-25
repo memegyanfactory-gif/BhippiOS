@@ -12,8 +12,6 @@ use gpui::{
 use super::settings::{button, heading, note, setting_row, toggle};
 use super::{Shell, glass};
 
-const ROW: u32 = 0xffffff0d;
-
 /// An account being added from the Accounts section.
 pub struct NewAccount {
     pub agent_id: String,
@@ -57,7 +55,7 @@ impl Shell {
         for s in SwitchStrategy::ALL {
             strategies = strategies.child(
                 button(SharedString::from(format!("strategy-{}", s.as_str())), strategy_label(s))
-                    .when(s == strategy, |b| b.bg(rgba(0xffffff33)))
+                    .when(s == strategy, |b| b.bg(glass::selected()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let result = this.workspace.read(cx).core().set_switch_strategy(s);
                         this.report(result.map_err(|e| e.to_string()), cx);
@@ -65,10 +63,7 @@ impl Shell {
             );
         }
 
-        let mut body = div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        let mut body = super::settings::page()
             .child(heading("Accounts"))
             .child(note(
                 "Add more accounts for an agent and Bhippi moves a chat to the next one when an \
@@ -110,7 +105,9 @@ impl Shell {
             .gap_1()
             .p_3()
             .rounded(px(10.))
-            .bg(rgba(ROW))
+            .bg(glass::row())
+            .border_1()
+            .border_color(glass::edge())
             .child(div().font_weight(FontWeight::SEMIBOLD).child(agent.name.clone()));
 
         if agent.accounts.is_empty() {
@@ -384,7 +381,7 @@ fn field(input: Entity<TextInput>, width: f32) -> impl IntoElement {
         .px_2()
         .py_1()
         .rounded(px(6.))
-        .bg(rgba(0xffffff14))
+        .bg(glass::control())
         .border_1()
         .border_color(glass::edge())
         .child(input)
@@ -398,7 +395,7 @@ fn small_toggle(id: SharedString, on: bool) -> gpui::Stateful<gpui::Div> {
         .p(px(2.))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { rgba(0x34c759ff) } else { rgba(0xffffff26) })
+        .bg(if on { rgba(0x34c759ff) } else { glass::control_hover() })
         .flex()
         .when(on, |d| d.justify_end())
         .child(div().size(px(14.)).rounded_full().bg(rgba(0xffffffff)))

@@ -57,19 +57,6 @@ fn parse_launch() -> Result<Launch> {
     Ok(Launch { data_dir, smoke, perf })
 }
 
-/// The folder holding `wallpapers/`: `BHIPPI_ASSETS`, else `assets` next to the
-/// executable or in one of its parent folders (which finds the repo's copy in development).
-fn find_assets() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("BHIPPI_ASSETS") {
-        return Some(PathBuf::from(dir));
-    }
-    let exe = std::env::current_exe().ok()?;
-    exe.ancestors()
-        .skip(1)
-        .map(|dir| dir.join("assets"))
-        .find(|dir| dir.join("wallpapers").is_dir())
-}
-
 /// The demo agent's executable, when it sits next to this one.
 fn demo_agent_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -168,50 +155,36 @@ fn main() -> Result<()> {
         bhippi_ui::init(cx);
         workspace::init(cx);
         bhippi_terminal::init(cx);
-        shell::menu::init(cx);
+        shell::keys::init(cx);
         shell::orchestrator::init(cx);
 
-        let options = if launch.smoke {
-            // The smoke run keeps a fixed-size framed window, so its screenshots compare.
-            let bounds = Bounds::centered(None, size(px(1360.), px(860.)), cx);
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Bhippi OS".into()),
-                    appears_transparent: false,
-                    traffic_light_position: None,
-                }),
-                window_min_size: Some(size(px(900.), px(560.))),
-                app_id: Some("BhippiOS".into()),
-                ..Default::default()
-            }
+        // A normal window that Bhippi draws the title bar of (with Windows'
+        // own move, snap, minimise, maximise and close behind it). It opens
+        // where it was last time; the smoke and benchmark runs use a fixed
+        // size so their screenshots compare, and remember nothing.
+        let (min_w, min_h) = shell::window_state::MIN_SIZE;
+        let (bounds, display_id) = if launch.smoke {
+            let (w, h) = shell::window_state::DEFAULT_SIZE;
+            (WindowBounds::Windowed(Bounds::centered(None, size(px(w), px(h)), cx)), None)
         } else {
-            // Borderless and full screen on the monitor under the pointer (the
-            // one being used), else the primary one: no title bar and no window
-            // buttons. The Bhippi menu, Ctrl+Q and Alt+F4 quit; Ctrl+H
-            // minimises. Moved to another monitor, it fills that one (Shell).
-            let under_pointer = bhippi_computer::monitor::under_cursor().map(|m| m.index);
-            let display = under_pointer
-                .and_then(|ix| cx.displays().into_iter().find(|d| u32::from(d.id()) as usize == ix))
-                .or_else(|| cx.primary_display());
-            let bounds = display
-                .as_ref()
-                .map(|d| d.bounds())
-                .unwrap_or_else(|| Bounds::centered(None, size(px(1360.), px(860.)), cx));
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Fullscreen(bounds)),
-                titlebar: None,
-                display_id: display.map(|d| d.id()),
-                is_resizable: false,
-                app_id: Some("BhippiOS".into()),
-                ..Default::default()
-            }
+            shell::window_state::initial(&store, cx)
+        };
+        let options = WindowOptions {
+            window_bounds: Some(bounds),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Bhippi OS".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            display_id,
+            window_min_size: Some(size(px(min_w), px(min_h))),
+            app_id: Some("BhippiOS".into()),
+            ..Default::default()
         };
 
         let smoke_store = store.clone();
         let smoke_agent = default_agent.clone();
         let shell_store = store.clone();
-        let assets = find_assets();
         let data_dir = launch.data_dir.clone();
         let opened = cx.open_window(options, |window, cx| {
             // `project_create` from the Orchestrator uses the Projects folder setting.
@@ -232,12 +205,10 @@ fn main() -> Result<()> {
                 Workspace::new(store, core, updates, default_agent, &data_dir, window, cx)
             });
             cx.new(|cx| {
-                let mut shell =
-                    Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx);
+                let mut shell = Shell::new(shell_store, workspace, web, !smoke_run, window, cx);
                 shell.set_mcp(mcp);
                 shell.set_quiet(smoke_run);
                 shell.set_computer(computer, window, cx);
-                shell.load_dock_apps(cx);
                 // The smoke run never starts voice, so it never opens the mic.
                 if !smoke_run {
                     shell.start_voice(window, cx);
@@ -259,8 +230,10 @@ fn main() -> Result<()> {
             }
         };
 
-        cx.on_window_closed(|cx| {
-            if cx.windows().is_empty() {
+        // Closing the app window quits, even with the Orchestrator's bubble up.
+        let main_window = window.window_id();
+        cx.on_window_closed(move |cx| {
+            if !cx.windows().iter().any(|w| w.window_id() == main_window) {
                 cx.quit();
             }
         })

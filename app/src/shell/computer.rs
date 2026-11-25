@@ -35,6 +35,8 @@ pub struct ComputerState {
     pub last_stop: Option<String>,
     /// The smoke run's made-up "in control" state.
     demo: bool,
+    /// Programs with a window open, read when Settings › Computer use opens.
+    pub open_apps: Vec<String>,
 }
 
 impl Shell {
@@ -69,6 +71,14 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    /// Reads which programs have a window open, for the allow-list's suggestions.
+    pub(super) fn refresh_open_apps(&mut self) {
+        self.computer.open_apps = bhippi_computer::top_windows()
+            .into_iter()
+            .filter_map(|w| w.exe.map(|e| e.to_string_lossy().into_owned()))
+            .collect();
     }
 
     fn computer_setting(&self) -> ComputerConfig {
@@ -111,40 +121,48 @@ impl Shell {
     pub(super) fn render_computer_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.computer.controlling.as_ref()?;
         let frame = div().absolute().inset_0().border(px(4.)).border_color(rgba(0xe5484dff));
-        let strip = div().absolute().top(px(48.)).left_0().right_0().flex().justify_center().child(
+        let strip =
             div()
-                .id("computer-strip")
-                .occlude()
+                .absolute()
+                .top(px(super::TITLE_BAR_HEIGHT + 4.))
+                .left_0()
+                .right_0()
                 .flex()
-                .items_center()
-                .gap_3()
-                .pl_4()
-                .pr_1()
-                .py_1()
-                .rounded_full()
-                .bg(rgba(0xe5484dff))
-                .shadow_lg()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgba(0xffffffff))
-                .child(div().size(px(8.)).rounded_full().bg(rgba(0xffffffff)))
-                .child(bhippi_computer::BANNER)
+                .justify_center()
                 .child(
                     div()
-                        .id("computer-stop")
-                        .px_3()
+                        .id("computer-strip")
+                        .occlude()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .pl_4()
+                        .pr_1()
                         .py_1()
                         .rounded_full()
-                        .bg(rgba(0xffffffff))
-                        .text_color(rgba(0xc0262bff))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgba(0xffe4e4ff)))
-                        .child("Stop")
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.stop_computer("Stop pressed", cx)),
+                        .bg(rgba(0xe5484dff))
+                        .shadow_lg()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(0xffffffff))
+                        .child(div().size(px(8.)).rounded_full().bg(rgba(0xffffffff)))
+                        .child(bhippi_computer::BANNER)
+                        .child(
+                            div()
+                                .id("computer-stop")
+                                .px_3()
+                                .py_1()
+                                .rounded_full()
+                                .bg(rgba(0xffffffff))
+                                .text_color(rgba(0xc0262bff))
+                                .cursor_pointer()
+                                .hover(|s| s.bg(rgba(0xffe4e4ff)))
+                                .child("Stop")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.stop_computer("Stop pressed", cx)
+                                })),
                         ),
-                ),
-        );
+                );
         Some(div().absolute().inset_0().child(frame).child(strip).into_any_element())
     }
 
@@ -180,19 +198,12 @@ impl Shell {
                 ),
             );
         }
-        // Suggestions: the dock's apps and whatever is open now.
+        // Suggestions: whatever was open when the page was opened.
         let mut suggestions: Vec<String> = self
-            .apps
-            .list
+            .computer
+            .open_apps
             .iter()
-            .map(|a| a.path.to_string_lossy().into_owned())
-            .chain(
-                self.apps
-                    .windows
-                    .iter()
-                    .filter_map(|w| w.exe.as_ref().map(|e| e.to_string_lossy().into_owned())),
-            )
-            .filter_map(|p| exe_key(&p))
+            .filter_map(|p| exe_key(p))
             .filter(|k| k.ends_with(".exe") && !config.allow.allows(k) && k != "bhippi.exe")
             .collect();
         suggestions.sort();
@@ -202,7 +213,9 @@ impl Shell {
             let key = name.clone();
             add = add.child(
                 button(SharedString::from(format!("allow-add-{name}")), format!("+ {name}"))
-                    .bg(rgba(0xffffff0a))
+                    .bg(glass::row())
+                    .border_1()
+                    .border_color(glass::edge())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let mut config = this.computer_setting();
                         config.allow.add(&key);
@@ -232,10 +245,7 @@ impl Shell {
             );
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Computer use"))
             .child(note(
                 "The Orchestrator can operate this PC for tasks with no better route: it takes \
@@ -259,10 +269,10 @@ impl Shell {
                     .px_4()
                     .py_3()
                     .rounded(px(8.))
-                    .bg(rgba(0xffffff0d))
+                    .bg(glass::edge())
                     .child(div().font_weight(FontWeight::MEDIUM).child("Apps it may act on"))
                     .child(allowed)
-                    .child(div().text_size(px(12.)).text_color(glass::muted()).child("Add an app that is open or in the dock:"))
+                    .child(div().text_size(px(12.)).text_color(glass::muted()).child("Add an app that is open:"))
                     .child(add),
             )
             .child(div().flex().flex_col().gap_2().child(div().font_weight(FontWeight::MEDIUM).child("Guard rails")).child(rule_list))

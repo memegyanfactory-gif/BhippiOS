@@ -50,8 +50,8 @@ pub fn enabled(store: &SharedStore, kind: NotifyKind) -> bool {
 pub struct Visibility {
     /// Bhippi is the active (foreground) window.
     pub app_active: bool,
-    /// The projects window is open (not minimised into the dock).
-    pub window_open: bool,
+    /// The window is not minimised and nothing (Settings) covers the chats.
+    pub chats_shown: bool,
     /// The chat is in one of the panes on screen (not Mission Control).
     pub chat_on_screen: bool,
 }
@@ -64,7 +64,7 @@ pub fn should_notify(kind: NotifyKind, enabled: bool, seen: Visibility) -> bool 
     }
     match kind {
         NotifyKind::ChatDone | NotifyKind::Approval => {
-            !(seen.app_active && seen.window_open && seen.chat_on_screen)
+            !(seen.app_active && seen.chats_shown && seen.chat_on_screen)
         }
         NotifyKind::UpdateReady => !seen.app_active,
     }
@@ -144,7 +144,7 @@ mod tests {
     use super::*;
 
     const LOOKING: Visibility =
-        Visibility { app_active: true, window_open: true, chat_on_screen: true };
+        Visibility { app_active: true, chats_shown: true, chat_on_screen: true };
 
     #[test]
     fn no_toast_for_the_chat_on_screen() {
@@ -155,7 +155,7 @@ mod tests {
     #[test]
     fn toasts_when_the_chat_is_out_of_sight() {
         let elsewhere = Visibility { chat_on_screen: false, ..LOOKING };
-        let minimised = Visibility { window_open: false, ..LOOKING };
+        let minimised = Visibility { chats_shown: false, ..LOOKING };
         let other_app = Visibility { app_active: false, ..LOOKING };
         for seen in [elsewhere, minimised, other_app] {
             assert!(should_notify(NotifyKind::ChatDone, true, seen));
@@ -165,7 +165,7 @@ mod tests {
 
     #[test]
     fn turned_off_means_never() {
-        let away = Visibility { app_active: false, window_open: false, chat_on_screen: false };
+        let away = Visibility { app_active: false, chats_shown: false, chat_on_screen: false };
         for kind in NotifyKind::ALL {
             assert!(!should_notify(kind, false, away));
         }

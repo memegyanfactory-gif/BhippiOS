@@ -1,6 +1,6 @@
 //! Voice in the shell: starting the voice service, its events (bubble
 //! updates, wake word, dictation, the mic indicator), Settings › Voice, the
-//! menu bar's mic indicator and the pill's waveform.
+//! title bar's mic indicator and the pill's waveform.
 
 use std::sync::PoisonError;
 
@@ -19,8 +19,32 @@ use super::settings::{button, heading, note, setting_row, toggle};
 use super::voice::{FakeVoice, ServiceVoice, VoiceUpdate};
 use super::{Shell, glass};
 
-/// Bars in the pill's waveform.
+/// The newest `n` levels, oldest first, padded with silence in front.
+fn newest_levels(levels: &std::collections::VecDeque<f32>, n: usize) -> Vec<f32> {
+    let kept = levels.len().min(n);
+    let mut out = vec![0.; n - kept];
+    out.extend(levels.iter().skip(levels.len() - kept));
+    out
+}
+
+#[cfg(test)]
+mod wave_tests {
+    use super::newest_levels;
+
+    #[test]
+    fn short_and_long_histories_fill_the_bars() {
+        let few: std::collections::VecDeque<f32> = [0.5, 0.7].into();
+        assert_eq!(newest_levels(&few, 4), [0., 0., 0.5, 0.7]);
+        let many: std::collections::VecDeque<f32> = (0..10).map(|i| i as f32).collect();
+        assert_eq!(newest_levels(&many, 3), [7., 8., 9.]);
+        assert_eq!(newest_levels(&Default::default(), 2), [0., 0.]);
+    }
+}
+
+/// Level history kept for the waveform.
 pub const WAVE_BARS: usize = 28;
+/// Bars the pill shows (the newest of the history).
+const PILL_BARS: usize = 16;
 
 /// Voice state kept by the shell.
 #[derive(Default)]
@@ -62,8 +86,8 @@ impl Shell {
         self.voice.service = Some(service);
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = events.recv().await {
-                let handled = this.update_in(cx, |this, window, cx| {
-                    this.on_voice_event(event, window, cx);
+                let handled = this.update(cx, |this, cx| {
+                    this.on_voice_event(event, cx);
                     cx.notify();
                 });
                 if handled.is_err() {
@@ -98,16 +122,15 @@ impl Shell {
         self.orchestrator.voice = Box::new(ServiceVoice::new(service, self.voice_engine_name()));
     }
 
-    fn on_voice_event(&mut self, event: VoiceEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_voice_event(&mut self, event: VoiceEvent, cx: &mut Context<Self>) {
         match event {
             VoiceEvent::Bubble(update) => self.on_voice_update(update, cx),
             VoiceEvent::MicLive(live) => self.voice.mic_live = live,
             VoiceEvent::Dictation(on) => self.voice.dictating = on,
             VoiceEvent::Wake(WakeEvent::Open) => {
-                // Bring Bhippi forward (Windows may only flash it in the taskbar).
-                window.activate_window();
+                // The bubble comes up on top; the app window stays where it is.
                 if !self.orchestrator.open {
-                    self.open_orchestrator(window, cx);
+                    self.open_orchestrator(cx);
                 }
                 self.orchestrator.listening = true;
             }
@@ -202,7 +225,7 @@ impl Shell {
     /// The smoke run's listening bubble: a made-up level stream, no mic.
     pub fn demo_voice(&mut self, cx: &mut Context<Self>) {
         self.orchestrator.voice = Box::new(FakeVoice::default());
-        // Shows the menu bar's indicator as it would look; no mic is open.
+        // Shows the title bar's indicator as it would look; no mic is open.
         self.voice.mic_live = true;
         self.press_mic(cx);
     }
@@ -262,8 +285,12 @@ impl Shell {
             });
     }
 
-    /// The menu bar's mic indicator, while the mic is open or typing is on.
-    pub(super) fn render_mic_indicator(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The title bar's mic indicator, while the mic is open or typing is on.
+    pub(super) fn render_mic_indicator(
+        &self,
+        theme: &bhippi_ui::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let (live, typing) = (self.voice.mic_live, self.voice.dictating);
         if !live && !typing {
             return None;
@@ -278,21 +305,24 @@ impl Shell {
             "Mic on".to_string()
         };
         let color = if typing { rgba(0x5aa9ffff) } else { rgba(0xff6259ff) };
+        let hover = theme.bg_active;
         Some(
             div()
-                .id("menu-mic")
+                .id("title-mic")
+                .occlude()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(6.))
+                .h(px(26.))
                 .px_2()
-                .py_0p5()
-                .rounded(px(5.))
-                .bg(rgba(0xffffff14))
+                .rounded_full()
+                .bg(theme.bg_hover)
                 .cursor_pointer()
-                .hover(|s| s.bg(rgba(0xffffff24)))
+                .hover(move |s| s.bg(hover))
                 .child(div().size(px(7.)).rounded_full().bg(color))
-                .child(icon(Icon::Mic).size(px(13.)).text_color(glass::text()))
-                .child(div().text_size(px(12.)).child(label))
+                .child(icon(Icon::Mic).size(px(13.)).text_color(theme.text_muted))
+                .child(div().text_size(px(12.)).text_color(theme.text).child(label))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_settings(super::settings::Section::Voice, cx)
                 }))
@@ -300,20 +330,23 @@ impl Shell {
         )
     }
 
-    /// The pill's live level: bars, newest on the right.
-    pub(super) fn render_waveform(&self) -> impl IntoElement {
-        let levels = &self.orchestrator.levels;
+    /// The pill's live level: bars, newest on the right. Each bar eases
+    /// towards its level frame by frame, so the wave moves smoothly.
+    pub(super) fn render_waveform(&mut self) -> impl IntoElement {
+        let targets = newest_levels(&self.orchestrator.levels, PILL_BARS);
+        let wave = &mut self.orchestrator.wave;
+        wave.resize(PILL_BARS, 0.);
+        for (shown, level) in wave.iter_mut().zip(targets) {
+            *shown += (level - *shown) * 0.35;
+        }
         let dim = self.orchestrator.transcribing;
-        let mut bars = div().flex().items_center().gap(px(2.)).h(px(24.));
-        for i in 0..WAVE_BARS {
-            // Older bars first; missing history is flat.
-            let missing = WAVE_BARS - levels.len().min(WAVE_BARS);
-            let level = if i < missing { 0. } else { levels[i - missing] };
-            let height = 3. + level * 19.;
-            bars = bars.child(div().w(px(3.)).h(px(height)).rounded(px(1.5)).bg(if dim {
+        let mut bars = div().flex().items_center().gap(px(2.)).h(px(20.));
+        for level in wave.iter() {
+            let height = 3. + level.clamp(0., 1.) * 15.;
+            bars = bars.child(div().w(px(2.5)).h(px(height)).rounded_full().bg(if dim {
                 rgba(0xffffff59)
             } else {
-                rgba(0xffffffe6)
+                rgba(0xf5f5f7ff)
             }));
         }
         bars
@@ -357,7 +390,7 @@ impl Shell {
         let engines = Engine::ALL.into_iter().fold(div().flex().gap_1(), |row, engine| {
             row.child(
                 button(SharedString::from(format!("voice-engine-{}", engine.id())), engine.label())
-                    .when(s.engine == engine, |b| b.bg(rgba(0xffffff33)))
+                    .when(s.engine == engine, |b| b.bg(glass::selected()))
                     .on_click(cx.listener(match engine {
                         Engine::Windows => save(|s| s.engine = Engine::Windows),
                         Engine::Deepgram => save(|s| s.engine = Engine::Deepgram),
@@ -376,7 +409,7 @@ impl Shell {
                         .px_2()
                         .py_1()
                         .rounded(px(6.))
-                        .bg(rgba(0xffffff14))
+                        .bg(glass::control())
                         .border_1()
                         .border_color(glass::edge())
                         .child(input.clone()),
@@ -431,7 +464,7 @@ impl Shell {
                 s.wake_sensitivity = ((s.wake_sensitivity - 0.1) * 10.).round() / 10.;
                 s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
             }))))
-            .child(div().w(px(120.)).h(px(6.)).rounded_full().bg(rgba(0xffffff1f)).child(
+            .child(div().w(px(120.)).h(px(6.)).rounded_full().bg(glass::edge()).child(
                 div().h_full().w(px(120. * sensitivity)).rounded_full().bg(rgba(0x34c759ff)),
             ))
             .child(button("wake-more", "+").on_click(cx.listener(save(|s| {
@@ -457,10 +490,7 @@ impl Shell {
         let mic_choices = self.device_choices(true, s.mic.as_deref(), cx);
         let speaker_choices = self.device_choices(false, s.speaker.as_deref(), cx);
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Voice"))
             .child(note(&format!(
                 "Everything here is off until you turn it on. Audio stays in memory and is \
@@ -578,7 +608,7 @@ impl Shell {
         let kind = if input { "mic" } else { "speaker" };
         let mut row = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.)).child(
             button(SharedString::from(format!("voice-{kind}-default")), "System default")
-                .when(chosen.is_none(), |b| b.bg(rgba(0xffffff33)))
+                .when(chosen.is_none(), |b| b.bg(glass::selected()))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_voice_device(input, None);
                     cx.notify();
@@ -597,7 +627,7 @@ impl Shell {
             let pick = name.clone();
             row = row.child(
                 button(SharedString::from(format!("voice-{kind}-{ix}")), label)
-                    .when(selected, |b| b.bg(rgba(0xffffff33)))
+                    .when(selected, |b| b.bg(glass::selected()))
                     .when(missing, |b| b.opacity(0.6))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_voice_device(input, Some(pick.clone()));

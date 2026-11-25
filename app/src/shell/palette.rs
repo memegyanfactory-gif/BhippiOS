@@ -1,4 +1,4 @@
-//! The command palette (Ctrl+K), on the desktop and in the project window:
+//! The command palette (Ctrl+K) in the app window:
 //! fuzzy search over projects, every project's chats, and actions.
 
 use bhippi_ui::TextInput;
@@ -41,7 +41,6 @@ pub enum PaletteAction {
     SwitchTheme,
     MissionControl,
     Orchestrator,
-    ShowDesktop,
     OpenBrowser,
 }
 
@@ -147,7 +146,6 @@ impl Shell {
             ));
         }
         items.push(action("Open browser", Icon::Globe, A::OpenBrowser, None));
-        items.push(action("Show desktop", Icon::Minimize, A::ShowDesktop, None));
         for section in Section::ALL {
             let mut item = PaletteItem::new(
                 "Settings",
@@ -213,7 +211,6 @@ impl Shell {
         .detach();
         input.update(cx, |input, _| input.focus(window));
         self.palette = PaletteState { open: true, input: Some(input), ..Default::default() };
-        self.menu_open = false;
         cx.notify();
     }
 
@@ -221,7 +218,7 @@ impl Shell {
         self.palette.open = false;
         self.palette.input = None;
         // Give the keyboard back to the chat on screen.
-        if self.window_open {
+        if !self.settings_open {
             let ws = self.workspace.read(cx);
             if let Some(view) = ws.open_chats().1.and_then(|id| ws.chat_view(&id).cloned()) {
                 view.update(cx, |v, cx| v.focus_input(window, cx));
@@ -313,7 +310,7 @@ impl Shell {
             A::OpenProject(id) => self.open_project(&id, window, cx),
             A::OpenChat(id) => {
                 self.workspace.update(cx, |w, cx| w.open_chat(&id, OpenMode::Replace, window, cx));
-                self.open_window(cx);
+                self.show_workspace(cx);
             }
             A::NewChat => {
                 let project = self.workspace.read(cx).focused_project_id();
@@ -321,21 +318,18 @@ impl Shell {
                     self.workspace.update(cx, |w, cx| {
                         w.create_chat(&project, OpenMode::Replace, window, cx);
                     });
-                    self.open_window(cx);
+                    self.show_workspace(cx);
                 }
             }
-            A::NewProject => {
-                self.close_window(cx);
-                self.start_new_project(window, cx);
-            }
+            A::NewProject => self.start_new_project(window, cx),
             A::Settings(section) => self.open_settings(section, cx),
             A::TogglePane(tab) => {
                 self.workspace.update(cx, |w, cx| w.toggle_side_tab(tab, window, cx));
-                self.open_window(cx);
+                self.show_workspace(cx);
             }
             A::ToggleSidebar => {
                 self.workspace.update(cx, |w, cx| w.toggle_sidebar(cx));
-                self.open_window(cx);
+                self.show_workspace(cx);
             }
             A::SwitchTheme => {
                 let next = crate::prefs::theme_pref(&self.store).next();
@@ -343,9 +337,11 @@ impl Shell {
                 crate::prefs::apply_ui(&self.store, cx);
             }
             A::MissionControl => self.open_mission_control(cx),
-            A::Orchestrator => self.open_orchestrator(window, cx),
-            A::ShowDesktop => self.close_window(cx),
-            A::OpenBrowser => self.open_browser(cx),
+            A::Orchestrator => self.open_orchestrator(cx),
+            A::OpenBrowser => {
+                self.workspace.update(cx, |w, cx| w.show_side_tab(PaneTab::Browser, window, cx));
+                self.show_workspace(cx);
+            }
         }
         cx.notify();
     }
@@ -495,6 +491,8 @@ impl Shell {
                 .justify_start()
                 .pt(px(110.))
                 .bg(gpui::rgba(0x0000001f))
+                // Over the title bar too: a click there closes the palette.
+                .occlude()
                 .font_family(FONT_UI)
                 .text_color(theme.text)
                 .on_mouse_down(
@@ -578,7 +576,7 @@ mod tests {
     use super::*;
 
     fn item(group: &'static str, label: &str, detail: Option<&str>) -> PaletteItem {
-        let mut item = PaletteItem::new(group, label, Icon::Message, PaletteAction::ShowDesktop);
+        let mut item = PaletteItem::new(group, label, Icon::Message, PaletteAction::NewChat);
         item.detail = detail.map(str::to_string);
         item
     }

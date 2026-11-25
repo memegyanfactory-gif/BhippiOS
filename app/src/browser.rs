@@ -1,8 +1,7 @@
 //! The built-in browser's UI: a tab strip, a navigation row with the address
 //! field, and the page itself, which is a native WebView2 child window that
-//! `bhippi-browser` moves over the content area each frame. The same view is
-//! shown in the project window's Browser pane and in the full browser
-//! window the dock opens; only one of them is on screen at a time.
+//! `bhippi-browser` moves over the content area each frame. It is shown in
+//! the project window's Browser pane.
 //!
 //! Also starts the browser engine and the MCP server that lets agents use it.
 

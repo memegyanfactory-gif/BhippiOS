@@ -5,9 +5,10 @@ Bhippi OS is a Windows desktop app (all Rust, GPUI) that runs your coding-agent 
 ## Getting started
 
 - **Install**: run `BhippiOS-Setup-<version>.exe`. It installs for your user only (no admin) into `%LOCALAPPDATA%\Programs\Bhippi OS`, adds a Start menu shortcut and an uninstall entry. A portable zip is published next to it.
-- **First start**: Bhippi opens full screen on the monitor under the mouse pointer, with the desktop (wallpaper, menu bar, widgets, dock). Move the window to another monitor (Win+Shift+Arrow) and it resizes to fill that one (not yet tried on a two-monitor setup).
+- **First start**: Bhippi opens straight into the project window, a normal Windows window: drag the title bar to move it, drag an edge to resize, snap it, and use the minimise / maximise / close buttons at the top right. It opens again where you left it (size, place, maximised). (The desktop with wallpaper, widgets, menu bar and dock was removed on 2026-11-25.)
 - **Your data**: `%APPDATA%\BhippiOS` (chats, settings, logs in `logs\bhippi.log`, the browser profile). Set `BHIPPI_DATA_DIR` to use another folder.
-- **Quit / hide**: Bhippi menu (top left), Ctrl+Q or Alt+F4 to quit; Ctrl+H to minimise.
+- **Quit / hide**: the close button, Ctrl+Q or Alt+F4 quit (also the sidebar's **Bhippi OS** menu at the bottom › Quit); Ctrl+H minimises.
+- **Settings**: Ctrl+, , the ≡ button at the top left, the sidebar's **Bhippi OS** menu (Settings, Updates, Keyboard shortcuts, About) or the palette. Settings open over the window; Esc or × closes them.
 
 ## Agents and accounts
 
@@ -17,7 +18,7 @@ Bhippi OS is a Windows desktop app (all Rust, GPUI) that runs your coding-agent 
 
 ## Projects, chats and worktrees
 
-- **Add project** (sidebar) picks a folder; **+ New project** on the desktop creates `<Projects folder>\<name>` with `git init` (the Projects folder is in Settings › General).
+- **Add project** (sidebar) › **Open folder…** adds a folder you have; **New project…** creates `<Projects folder>\<name>` with `git init` and opens a first chat (the Projects folder is in Settings › General). Both are also in the palette.
 - Each chat gets a planet name. Click a chat to show it; **Ctrl+click** (or the split button) opens it beside the others, up to four (2x2). Ctrl+W closes a pane, Ctrl+Tab moves between panes, Esc stops a running agent.
 - A second chat in the same git project gets its **own worktree** on branch `bhippi/<planet>` so two agents never edit the same files (Settings › Chats › default workspace; Settings › Git for the worktree folder and branch prefix). Worktrees are kept when a chat is archived.
 - **Mission Control** (sidebar or Ctrl+Shift+O) shows every chat across projects, the ones that need you first. **Hand off…** (a chat's ⋯ menu, or `/handoff`) starts a new chat, on any agent, with a brief written from the conversation.
@@ -35,13 +36,15 @@ The title bar's icons open side panes on the right (two can stack; drag the divi
 
 ## Browser
 
-- The Browser pane and the dock's browser window share the same WebView2 tabs and a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.
+- The Browser pane (title bar's globe, or "Open browser" in the palette) uses WebView2 tabs with a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.
 - Agents use the browser through Bhippi's MCP server (navigate, read, click, type, screenshot); their tabs are labelled with the chat's planet name. Settings › Browser turns the agent tools off or clears browsing data.
 
 ## Orchestrator and voice
 
-- **Double-tap Ctrl** opens the Orchestrator: a lead agent that can create and open projects, start chats on any agent, send them work and collect their results. Esc or another double-tap closes it; work keeps running. Settings › Orchestrator sets its agent, model and how many chats a run may start.
-- **Voice** (Settings › Voice, everything off by default): the pill's mic records and sends after a pause; speech-to-text is Windows' built-in recogniser (offline) or Deepgram (key in Credential Manager, more accurate). "Speak replies" reads answers aloud. The wake word "Chamunda" opens the Orchestrator and listens; "Chamunda end" closes it. Dictation ("start typing" / "stop typing", or Ctrl+Shift+Space) types into the focused app. A red mic in the menu bar shows whenever the mic is open.
+- **Double-tap Ctrl** opens the Orchestrator: a lead agent that can create and open projects, start chats on any agent, send them work and collect their results. It appears as a small bubble (a pill with a chat panel above it) in its own window on top of everything, even while Bhippi is minimised or another app is in front; Bhippi's window stays where it is. Click the Bhippi mark on the pill to show or hide the panel. Esc, another double-tap or × closes it; work keeps running.
+- **Move it** by dragging the pill or the panel's header; it opens in the same place next time. The panel's maximise button shows the run full size in Bhippi's window (**Bubble** takes it back).
+- Settings › Orchestrator sets its agent, model, how many chats a run may start, its budget, and where double-tap Ctrl works: **Everywhere** (the default; uses a keyboard hook that only looks at Ctrl) or **In Bhippi only**.
+- **Voice** (Settings › Voice, everything off by default): the pill's mic records and sends after a pause; speech-to-text is Windows' built-in recogniser (offline) or Deepgram (key in Credential Manager, more accurate). "Speak replies" reads answers aloud. The wake word "Chamunda" opens the Orchestrator and listens; "Chamunda end" closes it. Dictation ("start typing" / "stop typing", or Ctrl+Shift+Space) types into the focused app. A red mic pill in the title bar (and a red dot on the bubble's pill) shows whenever the mic is open; it is blue while dictation types.
 
 ## Computer use safety
 
@@ -56,7 +59,7 @@ Computer use lets the Orchestrator see the screen and use the mouse and keyboard
 - **Settings › Updates**: paste a fine-grained, read-only GitHub token for the private repo (stored in Credential Manager; Test checks it), pick Stable or Beta, and Bhippi checks at start and every 6 hours. Downloads are verified (SHA-256 and an ed25519 signature) before "Update and restart", which keeps the old version and rolls back if the new one does not start. `BHIPPI_OFFLINE=1` makes no requests at all.
 - **Making a release** (maintainers):
   1. Once: `cargo xtask keygen` writes the private signing key to `%USERPROFILE%\.bhippi\release-signing.key` (never commit it) and prints the public key to put in `crates/bhippi-updater/src/verify.rs` (`PUBLIC_KEY_HEX`).
-  2. Once: add the key file's contents (64 hex characters) as the repo secret **`BHIPPI_SIGNING_KEY`**. Optionally publish a release tagged `media` with the bundled wallpapers.
+  2. Once: add the key file's contents (64 hex characters) as the repo secret **`BHIPPI_SIGNING_KEY`**.
   3. Bump the version, push a tag `vX.Y.Z` (or `vX.Y.Z-beta.N` for Beta). The Release workflow tests, runs `cargo xtask dist --sign` and publishes the installer, portable zip and `bhippi-x64.exe` with `.sha256`/`.sig` files.
   4. Locally, `cargo xtask dist [--sign]` builds the same files into `target\dist\`.
 
@@ -74,4 +77,4 @@ Computer use lets the Orchestrator see the screen and use the mouse and keyboard
 
 - Build: `cargo build -p bhippi -p bhippi-fake-agent` (builds are capped at 6 jobs in `.cargo/config.toml`; keep it that way on this PC).
 - Checks: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, then `BHIPPI_OFFLINE=1 target\debug\bhippi.exe --smoke` (exits non-zero on failure). `BHIPPI_SMOKE_SHOW=<mode>` with `BHIPPI_SMOKE_HOLD_MS` holds a screen for screenshots (modes are listed in `app/src/smoke.rs`).
-- Benchmark: `target\debug\bhippi.exe --perf` (or the release build): 10,000 stored messages, eight demo-agent chats streaming at once (four on screen) with the live wallpaper playing; prints frame intervals and per-frame draw times for idle, scroll and stream phases. `BHIPPI_PERF_WORDS` and `BHIPPI_PERF_EVERY_MS` change the stream.
+- Benchmark: `target\debug\bhippi.exe --perf` (or the release build): 10,000 stored messages, eight demo-agent chats streaming at once (four on screen); prints frame intervals and per-frame draw times for idle, scroll and stream phases. `BHIPPI_PERF_WORDS` and `BHIPPI_PERF_EVERY_MS` change the stream.

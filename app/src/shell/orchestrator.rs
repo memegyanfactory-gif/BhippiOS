@@ -1,51 +1,72 @@
-//! The Orchestrator bubble: double-tap Ctrl (or Esc to close) anywhere in
-//! the app. A small pill at the bottom centre with a chat panel above it,
-//! talking to the lead agent that works in the Orchestrator's own folder
-//! and drives other chats through Bhippi's MCP tools.
+//! The Orchestrator: double-tap Ctrl (or Esc to close). A small pill with a
+//! chat panel above it, in its own always-on-top window (see
+//! [`super::bubble`]) that works while Bhippi is minimised or behind other
+//! apps, talking to the lead agent that works in the Orchestrator's own
+//! folder and drives other chats through Bhippi's MCP tools. The panel's
+//! maximise button shows the run full size in the app window instead.
 //!
 //! Closing the bubble never stops anything: the lead agent and the chats it
 //! started keep running, and reopening shows the same run.
 //!
-//! With Double-tap Ctrl set to Everywhere, a low-level keyboard hook (see
-//! [`super::global_ctrl`]) catches the double tap in other apps too; it then
-//! replaces the in-app path so one double tap never counts twice.
+//! With Double-tap Ctrl set to Everywhere (the default), a low-level
+//! keyboard hook (see [`super::global_ctrl`]) catches the double tap in any
+//! app; it then replaces the in-app path so one double tap never counts twice.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use bhippi_core::app_nav::{AppView, NavTarget};
+use bhippi_core::app_nav::AppView;
 use bhippi_core::orchestrator::OrchestratorSettings;
 use bhippi_core::{NewChat, Placement};
 use bhippi_protocol::{ChatOrigin, ChatStatus, PermissionMode};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::logos::provider_logo;
+use bhippi_ui::theme::Theme;
 use bhippi_ui::{ChatView, ChatViewEvent, ComposerChoice};
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Entity, FontWeight, Global,
-    KeyBinding, KeystrokeEvent, SharedString, Subscription, WeakEntity, Window, actions, div, img,
-    prelude::*, px, rgba,
+    KeyBinding, KeystrokeEvent, SharedString, Subscription, WeakEntity, Window, WindowControlArea,
+    actions, div, img, prelude::*, px, rgba,
 };
 
+use super::bubble::{self, shape};
 use super::double_tap::{DoubleTap, Input};
 use super::global_ctrl::GlobalCtrl;
 use super::motion::Presence;
 use super::voice::{NoVoice, VoiceInput};
-use super::{Shell, art, glass};
+use super::{Shell, TITLE_BAR_HEIGHT, art};
 
-/// Panel size, in pixels.
-const PANEL_WIDTH: f32 = 540.;
-const PANEL_HEIGHT: f32 = 520.;
-/// The pill sits just above the dock.
-const PILL_BOTTOM: f32 = 92.;
+/// The bubble's panel: its width, its height for an empty run and the most
+/// it grows to, and its corners.
+pub const PANEL_WIDTH: f32 = 400.;
+pub const PANEL_EMPTY_HEIGHT: f32 = 168.;
+pub const PANEL_MAX_HEIGHT: f32 = 440.;
+const PANEL_RADIUS: f32 = 12.;
+/// The pill: a compact dark capsule, whatever the theme.
+const PILL_HEIGHT: f32 = 36.;
+const PILL_BG: u32 = 0x161618ff;
 
 pub(crate) struct OrchestratorState {
+    /// The bubble is up (or coming up).
     pub open: bool,
     pub fx: Presence,
+    /// The panel unfolding from the pill.
+    pub panel_fx: Presence,
+    /// The waveform's bars as drawn, easing towards the levels.
+    pub wave: Vec<f32>,
     /// The panel above the pill is shown (the pill alone otherwise).
     pub expanded: bool,
+    /// The run is shown full size in the app window instead of the bubble.
+    pub docked: bool,
+    /// The bubble's own window, while it exists.
+    pub bubble: Option<AnyWindowHandle>,
+    /// Where the bubble sits: the bottom centre of its window, in screen
+    /// pixels (saved in Settings, so it comes back there).
+    pub anchor: Option<(f32, f32)>,
     /// The current run's chat (in the Orchestrator's hidden project).
     pub chat_id: Option<String>,
     pub view: Option<Entity<ChatView>>,
+    /// The window `view` was made in (the bubble's or the app's).
+    pub view_window: Option<AnyWindowHandle>,
     pub double_tap: DoubleTap,
     /// Double-tap Ctrl is on (Settings › Orchestrator), cached.
     pub double_ctrl: bool,
@@ -69,6 +90,7 @@ pub(crate) struct OrchestratorState {
     /// A short notice under the pill (voice not available, an error).
     pub notice: Option<SharedString>,
     _view_events: Option<Subscription>,
+    pub(super) _bubble_moves: Option<Subscription>,
 }
 
 impl Default for OrchestratorState {
@@ -76,13 +98,19 @@ impl Default for OrchestratorState {
         let ms = Duration::from_millis;
         Self {
             open: false,
-            fx: Presence::new(false, ms(220), ms(160)),
+            fx: Presence::new(false, ms(150), ms(120)),
+            panel_fx: Presence::new(false, ms(200), ms(150)),
+            wave: Vec::new(),
             expanded: true,
+            docked: false,
+            bubble: None,
+            anchor: None,
             chat_id: None,
             view: None,
+            view_window: None,
             double_tap: DoubleTap::default(),
             double_ctrl: true,
-            double_ctrl_everywhere: false,
+            double_ctrl_everywhere: true,
             hook_allowed: false,
             hook: None,
             hook_error: None,
@@ -93,6 +121,7 @@ impl Default for OrchestratorState {
             spoken: None,
             notice: None,
             _view_events: None,
+            _bubble_moves: None,
         }
     }
 }
@@ -110,7 +139,7 @@ impl Global for TapTarget {}
 /// Binds a lone Ctrl tap. GPUI turns Ctrl pressed and released with no
 /// other key into the keystroke `control` and matches it against the
 /// keymap from whatever has focus (even nothing), so a global binding and a
-/// global action handler see every tap anywhere in the window.
+/// global action handler see every tap in any Bhippi window.
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("control", CtrlTap, None)]);
     cx.on_action(|_: &CtrlTap, cx: &mut App| {
@@ -119,8 +148,8 @@ pub fn init(cx: &mut App) {
         // The window is busy dispatching this key; act once it is done.
         cx.defer(move |cx| {
             window
-                .update(cx, |_, window, cx| {
-                    shell.update(cx, |shell, cx| shell.on_ctrl_tap(window, cx)).ok();
+                .update(cx, |_, _, cx| {
+                    shell.update(cx, |shell, cx| shell.on_ctrl_tap(cx)).ok();
                 })
                 .ok();
         });
@@ -134,21 +163,24 @@ impl Shell {
         cx.set_global(target);
     }
 
-    /// Watches every key press in the window: Esc closes the bubble, and any
-    /// key breaks a half-done double tap. Returns the subscription to keep.
+    /// Watches every key press in every Bhippi window: Esc closes the
+    /// bubble (pressed in it) or a dialog, Ctrl+K and Ctrl+, open the
+    /// palette and Settings (in the app window), and any key breaks a
+    /// half-done double tap. Returns the subscription to keep.
     pub(super) fn watch_double_ctrl(cx: &mut Context<Self>) -> Subscription {
         let shell = cx.entity().downgrade();
         cx.intercept_keystrokes(move |event: &KeystrokeEvent, window, cx: &mut App| {
             let key = event.keystroke.key.clone();
             let modifiers = event.keystroke.modifiers;
             let plain = !modifiers.modified();
-            // Ctrl+K: the command palette, wherever the focus is.
-            let ctrl_k = key == "k"
-                && modifiers.control
-                && !modifiers.shift
-                && !modifiers.alt
-                && !modifiers.platform;
-            shell.update(cx, |shell, cx| shell.on_key_down(&key, plain, ctrl_k, window, cx)).ok();
+            let ctrl_only =
+                modifiers.control && !modifiers.shift && !modifiers.alt && !modifiers.platform;
+            let shortcut = match key.as_str() {
+                "k" if ctrl_only => Some(Shortcut::Palette),
+                "," if ctrl_only => Some(Shortcut::Settings),
+                _ => None,
+            };
+            shell.update(cx, |shell, cx| shell.on_key_down(&key, plain, shortcut, window, cx)).ok();
         })
     }
 
@@ -156,33 +188,47 @@ impl Shell {
         &mut self,
         key: &str,
         plain: bool,
-        ctrl_k: bool,
+        shortcut: Option<Shortcut>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.orchestrator.double_tap.input(Input::Key, Instant::now());
-        if ctrl_k && self.intro.is_none() {
-            self.toggle_palette(window, cx);
-            cx.stop_propagation();
+        let in_bubble = self.orchestrator.bubble == Some(window.window_handle());
+        if in_bubble {
+            if key == "escape" && plain && self.orchestrator.open {
+                self.close_orchestrator(cx);
+                cx.stop_propagation();
+            }
             return;
+        }
+        match shortcut {
+            Some(Shortcut::Palette) => {
+                self.toggle_palette(window, cx);
+                cx.stop_propagation();
+                return;
+            }
+            Some(Shortcut::Settings) => {
+                let section = self.settings.section;
+                self.open_settings(section, cx);
+                cx.stop_propagation();
+                return;
+            }
+            None => {}
         }
         if plain && self.palette_key(key, window, cx) {
             cx.stop_propagation();
             return;
         }
-        if key == "escape" && plain && self.workspace.read(cx).is_remove_worktree_open() {
+        if key != "escape" || !plain {
+            return;
+        }
+        if self.new_project.is_some() {
+            self.close_new_project(cx);
+        } else if self.workspace.read(cx).is_remove_worktree_open() {
             self.workspace.update(cx, |w, cx| w.close_remove_worktree(cx));
-            cx.stop_propagation();
-            return;
-        }
-        if key == "escape" && plain && self.workspace.read(cx).is_bypass_confirm_open() {
+        } else if self.workspace.read(cx).is_bypass_confirm_open() {
             self.workspace.update(cx, |w, cx| w.close_bypass_confirm(cx));
-            cx.stop_propagation();
-            return;
-        }
-        if key == "escape"
-            && plain
-            && self.settings_open
+        } else if self.settings_open
             && (self.settings.edit.is_some()
                 || self.settings.confirm.is_some()
                 || self.settings.mcp_form.is_some())
@@ -191,26 +237,18 @@ impl Shell {
             self.settings.confirm = None;
             self.settings.mcp_form = None;
             cx.notify();
-            cx.stop_propagation();
+        } else if self.settings_open {
+            self.close_settings(cx);
+        } else if self.workspace.read(cx).is_handoff_open() {
+            self.workspace.update(cx, |w, cx| w.close_handoff(cx));
+        } else {
             return;
         }
-        if key == "escape" && plain && self.orchestrator.open {
-            self.close_orchestrator(cx);
-            cx.stop_propagation();
-        } else if key == "escape" && plain && (self.apps.launcher_open || self.apps.menu.is_some())
-        {
-            self.apps.launcher_open = false;
-            self.apps.menu = None;
-            cx.notify();
-            cx.stop_propagation();
-        } else if key == "escape" && plain && self.workspace.read(cx).is_handoff_open() {
-            self.workspace.update(cx, |w, cx| w.close_handoff(cx));
-            cx.stop_propagation();
-        }
+        cx.stop_propagation();
     }
 
     /// A lone Ctrl tap (see [`init`]): two in a row toggle the bubble.
-    fn on_ctrl_tap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_ctrl_tap(&mut self, cx: &mut Context<Self>) {
         // The keyboard hook sees these taps too and acts on them.
         if self.orchestrator.hook.is_some() {
             return;
@@ -218,7 +256,7 @@ impl Shell {
         if self.orchestrator.double_tap.input(Input::Tap, Instant::now())
             && self.orchestrator.double_ctrl
         {
-            self.toggle_orchestrator(window, cx);
+            self.toggle_orchestrator(cx);
         }
     }
 
@@ -234,16 +272,14 @@ impl Shell {
         });
         let screen = if self.settings_open {
             "settings"
-        } else if self.browser_open {
-            "browser"
-        } else if self.window_open && workspace.is_overview() {
+        } else if self.orchestrator.docked {
+            "orchestrator"
+        } else if workspace.is_overview() {
             "mission control"
-        } else if self.window_open {
-            "projects window"
         } else {
-            "desktop"
+            "projects window"
         };
-        let in_window = self.window_open && !workspace.is_overview();
+        let in_window = screen == "projects window";
         let view = AppView {
             active: self.app_active,
             screen: screen.into(),
@@ -260,34 +296,9 @@ impl Shell {
             } else {
                 Vec::new()
             },
-            orchestrator_open: self.orchestrator.open,
+            orchestrator_open: self.orchestrator.open || self.orchestrator.docked,
         };
         workspace.hub().set_app_view(&view);
-    }
-
-    /// The Orchestrator's `app_navigate` for what the workspace does not
-    /// show itself: the desktop, Mission Control, a settings page.
-    pub(super) fn navigate(&mut self, target: NavTarget, cx: &mut Context<Self>) {
-        match target {
-            NavTarget::Desktop => {
-                self.settings_open = false;
-                self.browser_open = false;
-                self.close_window(cx);
-            }
-            NavTarget::MissionControl => self.open_mission_control(cx),
-            NavTarget::Settings(section) => {
-                let current = self.settings.section;
-                let section = section
-                    .and_then(|name| {
-                        super::settings::Section::ALL.into_iter().find(|s| s.label() == name)
-                    })
-                    .unwrap_or(current);
-                self.open_settings(section, cx);
-            }
-            // Opened by the workspace, which then asks for the window.
-            NavTarget::Project(_) | NavTarget::Chat(_) => self.open_window(cx),
-        }
-        cx.notify();
     }
 
     pub fn is_orchestrator_open(&self) -> bool {
@@ -299,27 +310,46 @@ impl Shell {
         self.orchestrator.chat_id.as_deref()
     }
 
-    pub fn toggle_orchestrator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn toggle_orchestrator(&mut self, cx: &mut Context<Self>) {
         if self.orchestrator.open {
             self.close_orchestrator(cx);
         } else {
-            self.open_orchestrator(window, cx);
+            self.open_orchestrator(cx);
         }
     }
 
-    /// Shows the bubble on the current run (starting one when there is none).
-    pub fn open_orchestrator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.intro = None;
+    /// Shows the bubble on the current run (starting one when there is
+    /// none). The app window is left where it is.
+    pub fn open_orchestrator(&mut self, cx: &mut Context<Self>) {
+        self.orchestrator.docked = false;
         self.orchestrator.open = true;
         self.orchestrator.expanded = true;
         self.orchestrator.notice = None;
-        if self.orchestrator.view.is_none()
-            && let Err(err) = self.load_orchestrator_run(false, window, cx)
+        if self.orchestrator.chat_id.is_none()
+            && let Err(err) = self.ensure_orchestrator_run(false, cx)
         {
             self.orchestrator.notice = Some(err.into());
         }
-        if let Some(view) = &self.orchestrator.view {
-            view.update(cx, |view, cx| view.focus_input(window, cx));
+        if self.orchestrator.bubble.is_none() {
+            // A new window: its motion follows Windows' animation setting.
+            let motion = bubble::animations_on();
+            let ms = |m| Duration::from_millis(if motion { m } else { 1 });
+            self.orchestrator.fx = Presence::new(false, ms(150), ms(120));
+            self.orchestrator.panel_fx = Presence::new(false, ms(200), ms(150));
+        }
+        match self.orchestrator.bubble {
+            // Still fading out: it comes back.
+            Some(handle) => {
+                let shell = cx.entity();
+                cx.defer(move |cx| {
+                    handle
+                        .update(cx, |_, window, cx| {
+                            shell.update(cx, |shell, cx| shell.attach_bubble(window, cx));
+                        })
+                        .ok();
+                });
+            }
+            None => bubble::open(cx.entity(), cx),
         }
         // Settings › Voice: start talking right away.
         let voice = &self.voice.settings;
@@ -327,6 +357,25 @@ impl Shell {
             self.press_mic(cx);
         }
         cx.notify();
+    }
+
+    /// The bubble's window was just made (or came back): the run's view
+    /// lives there and takes the keyboard.
+    pub(super) fn attach_bubble(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.orchestrator.bubble = Some(window.window_handle());
+        bubble::keep_on_top(window);
+        if self.orchestrator.view_window != Some(window.window_handle()) {
+            self.make_orchestrator_view(window, cx);
+        }
+        if let Some(view) = &self.orchestrator.view {
+            view.update(cx, |view, cx| view.focus_input(window, cx));
+        }
+        // Dragged somewhere: it reappears there next time.
+        self.orchestrator._bubble_moves =
+            Some(cx.observe_window_bounds(window, |this, window, cx| {
+                this.orchestrator.anchor = Some(bubble::anchor_of(window));
+                cx.notify();
+            }));
     }
 
     /// Sends a message to the current run, as if typed in the bubble.
@@ -339,7 +388,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Hides the bubble; the run goes on.
+    /// Hides the bubble; the run goes on. Its window goes once it has faded.
     pub fn close_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.orchestrator.open = false;
         if self.orchestrator.listening {
@@ -348,7 +397,61 @@ impl Shell {
             self.orchestrator.transcribing = false;
         }
         self.orchestrator.double_tap.reset();
+        self.save_bubble_anchor();
         cx.notify();
+    }
+
+    /// Remembers where the bubble is (not in the smoke run).
+    pub(super) fn save_bubble_anchor(&self) {
+        if let (Some(anchor), false) = (self.orchestrator.anchor, self.quiet) {
+            bubble::save_anchor(&self.store, anchor);
+        }
+    }
+
+    /// The bubble's window faded out: it is closed.
+    pub(super) fn bubble_closed(&mut self) {
+        self.orchestrator.bubble = None;
+        self.orchestrator._bubble_moves = None;
+    }
+
+    /// The panel's maximise button: the run full size in the app window,
+    /// which is brought up (restored when minimised).
+    pub fn maximize_orchestrator(&mut self, cx: &mut Context<Self>) {
+        self.close_orchestrator(cx);
+        let (shell, main) = (cx.entity(), self.main_window);
+        cx.defer(move |cx| {
+            main.update(cx, |_, window, cx| {
+                super::restore_window(crate::browser::window_hwnd(window));
+                window.activate_window();
+                shell.update(cx, |shell, cx| shell.dock_orchestrator(window, cx));
+            })
+            .ok();
+        });
+    }
+
+    /// Shows the run full size over the workspace.
+    pub fn dock_orchestrator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.orchestrator.chat_id.is_none()
+            && let Err(err) = self.ensure_orchestrator_run(false, cx)
+        {
+            self.error = Some(err.into());
+            return;
+        }
+        self.close_settings(cx);
+        self.orchestrator.docked = true;
+        if self.orchestrator.view_window != Some(window.window_handle()) {
+            self.make_orchestrator_view(window, cx);
+        }
+        if let Some(view) = &self.orchestrator.view {
+            view.update(cx, |view, cx| view.focus_input(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Back from the app window to the bubble.
+    fn undock_orchestrator(&mut self, cx: &mut Context<Self>) {
+        self.orchestrator.docked = false;
+        self.open_orchestrator(cx);
     }
 
     /// Re-reads Settings › Orchestrator.
@@ -358,6 +461,23 @@ impl Shell {
         );
         self.orchestrator.double_ctrl = settings.double_ctrl;
         self.orchestrator.double_ctrl_everywhere = settings.double_ctrl_everywhere;
+        // While the bubble is up, where it is now wins over what was saved.
+        if self.orchestrator.bubble.is_none()
+            && let Some(saved) = bubble::saved_anchor(&self.store)
+        {
+            self.orchestrator.anchor = Some(saved);
+        }
+    }
+
+    /// The bubble's window, while it is open.
+    pub fn bubble_window(&self) -> Option<AnyWindowHandle> {
+        self.orchestrator.bubble
+    }
+
+    /// The smoke run: the bubble collapsed to its pill.
+    pub fn demo_collapse_orchestrator(&mut self, cx: &mut Context<Self>) {
+        self.orchestrator.expanded = false;
+        cx.notify();
     }
 
     /// Lets this session install the keyboard hook for Double-tap Ctrl
@@ -383,7 +503,7 @@ impl Shell {
         self.orchestrator.hook.is_some()
     }
 
-    /// Installs or removes the keyboard hook to match the settings.
+    /// Installs or removes the hook to match the settings.
     pub(super) fn sync_ctrl_hook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let o = &mut self.orchestrator;
         let want = o.hook_allowed && o.double_ctrl && o.double_ctrl_everywhere;
@@ -404,9 +524,7 @@ impl Shell {
                 o.double_tap.reset();
                 cx.spawn_in(window, async move |this, cx| {
                     while taps.recv().await.is_ok() {
-                        let handled = this.update_in(cx, |this, window, cx| {
-                            this.on_global_double_ctrl(window, cx);
-                        });
+                        let handled = this.update(cx, |this, cx| this.toggle_orchestrator(cx));
                         if handled.is_err() {
                             break;
                         }
@@ -418,35 +536,20 @@ impl Shell {
         }
     }
 
-    /// A double tap seen by the keyboard hook, in Bhippi or in another app:
-    /// brings Bhippi forward with the bubble open (or closes the bubble when
-    /// Bhippi is already in front with it open).
-    fn on_global_double_ctrl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.orchestrator.open && window.is_window_active() {
-            self.close_orchestrator(cx);
-            return;
-        }
-        window.activate_window();
-        if !self.orchestrator.open {
-            self.open_orchestrator(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Starts a new run: a fresh Orchestrator chat.
+    /// Starts a new run: a fresh Orchestrator chat, shown where the old one was.
     pub fn new_orchestrator_run(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Err(err) = self.load_orchestrator_run(true, window, cx) {
-            self.orchestrator.notice = Some(err.into());
+        match self.ensure_orchestrator_run(true, cx) {
+            Ok(()) => self.make_orchestrator_view(window, cx),
+            Err(err) => self.orchestrator.notice = Some(err.into()),
         }
         cx.notify();
     }
 
-    /// Shows the latest Orchestrator chat, or a new one (`fresh`, or when
-    /// there is none yet) with the agent and model from Settings.
-    fn load_orchestrator_run(
+    /// Picks the run: the latest Orchestrator chat, or a new one (`fresh`,
+    /// or when there is none yet) with the agent and model from Settings.
+    fn ensure_orchestrator_run(
         &mut self,
         fresh: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let (hub, dir) = {
@@ -481,8 +584,20 @@ impl Shell {
                 .map_err(|e| e.to_string())?
             }
         };
+        if self.orchestrator.chat_id.as_deref() != Some(chat.id.as_str()) {
+            self.orchestrator.chat_id = Some(chat.id);
+            self.orchestrator.view = None;
+            self.orchestrator.view_window = None;
+        }
+        Ok(())
+    }
 
-        let events = hub.with_store(|s| s.list_events(&chat.id)).unwrap_or_default();
+    /// The run's chat view, made in `window` (the bubble's or the app's).
+    fn make_orchestrator_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(chat_id) = self.orchestrator.chat_id.clone() else { return };
+        let hub = self.workspace.read(cx).hub();
+        let events = hub.with_store(|s| s.list_events(&chat_id)).unwrap_or_default();
+        let fresh = self.orchestrator.view.is_none();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(window, cx);
             view.load(events, cx);
@@ -491,20 +606,21 @@ impl Shell {
             view.set_bottom_corners(px(15.), px(15.), cx);
             view
         });
-        let id = chat.id.clone();
+        let id = chat_id.clone();
         let subscription = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.on_orchestrator_event(&id, event, window, cx);
         });
-        self.workspace.update(cx, |w, _| w.attach_view(&chat.id, view.clone()));
-        self.orchestrator.chat_id = Some(chat.id);
+        self.workspace.update(cx, |w, _| w.attach_view(&chat_id, view.clone()));
         self.orchestrator.view = Some(view);
+        self.orchestrator.view_window = Some(window.window_handle());
         self.orchestrator._view_events = Some(subscription);
         self.push_orchestrator_choice(cx);
-        self.mark_replies_heard(cx);
+        if fresh {
+            self.mark_replies_heard(cx);
+        }
         if let Some(view) = &self.orchestrator.view {
             view.update(cx, |view, cx| view.focus_input(window, cx));
         }
-        Ok(())
     }
 
     /// Gives the bubble's composer the providers and the run's agent and model.
@@ -594,11 +710,26 @@ impl Shell {
                 self.workspace.update(cx, |w, cx| w.open_provider_setup(&agent, cx));
             }
             ChatViewEvent::OpenChat { chat_id: other } => {
-                let other = other.clone();
-                self.workspace.update(cx, |w, cx| {
-                    w.open_chat(&other, crate::workspace::OpenMode::Replace, window, cx)
+                // A chat the run started: shown in the app window.
+                let (other, shell, main) = (other.clone(), cx.entity(), self.main_window);
+                let docked_here = self.orchestrator.view_window == Some(window.window_handle())
+                    && self.orchestrator.docked;
+                if docked_here {
+                    self.orchestrator.docked = false;
+                }
+                cx.defer(move |cx| {
+                    main.update(cx, |_, window, cx| {
+                        super::restore_window(crate::browser::window_hwnd(window));
+                        window.activate_window();
+                        shell.update(cx, |shell, cx| {
+                            shell.workspace.update(cx, |w, cx| {
+                                w.open_chat(&other, crate::workspace::OpenMode::Replace, window, cx)
+                            });
+                            shell.show_workspace(cx);
+                        });
+                    })
+                    .ok();
                 });
-                self.open_window(cx);
             }
             // The composer's own mic does what the pill's mic does.
             ChatViewEvent::Mic => self.press_mic(cx),
@@ -607,301 +738,413 @@ impl Shell {
         cx.notify();
     }
 
-    /// The bubble: the chat panel (when expanded) over the pill.
-    pub(super) fn render_orchestrator(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let now = Instant::now();
+    /// Voice updates from a polled voice (the smoke run's fake one), and
+    /// reading a new reply aloud. Runs from every window that draws the run.
+    pub(super) fn tick_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.speak_new_reply(cx);
-        // Updates from a polled voice (the smoke run's fake one).
         while let Some(update) = self.orchestrator.voice.poll() {
             self.on_voice_update(update, cx);
         }
-        if !self.orchestrator.fx.is_visible(now) {
-            return None;
+    }
+
+    /// The run's name line: mark, "Orchestrator", the agent, chats and
+    /// spending once there are any, a "Budget reached" tag, and the buttons.
+    /// `docked`: in the app window (a full header); else the bubble's soft one.
+    fn render_orchestrator_header(
+        &self,
+        theme: &Theme,
+        docked: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let info = self.run_info(cx);
+        let mut meta = vec![info.agent_name.clone()];
+        if info.spawned > 0 {
+            meta.push(format!("{} of {} chats", info.spawned, info.max));
         }
-        let shown = self.orchestrator.fx.value(now);
-        let theme = bhippi_ui::theme::active_theme(window, cx);
-        let viewport = window.viewport_size();
-        let height = PANEL_HEIGHT.min(f32::from(viewport.height) - PILL_BOTTOM - 120.).max(240.);
-
-        let chat = self
-            .orchestrator
-            .chat_id
-            .as_deref()
-            .and_then(|id| self.workspace.read(cx).hub().chat(id).ok());
-        let (agent_name, status) = match &chat {
-            Some(chat) => (self.workspace.read(cx).agent_name(&chat.agent_id), chat.status),
-            None => ("No agent".to_string(), ChatStatus::Idle),
-        };
-        let spawned = chat.as_ref().map_or(0, |c| {
-            self.workspace
-                .read(cx)
-                .hub()
-                .with_store(|s| s.count_children(&c.id, ChatOrigin::Orchestrator))
-                .unwrap_or(0)
-        });
-        let max = self
-            .workspace
-            .read(cx)
-            .hub()
-            .with_store(|s| OrchestratorSettings::load(s))
-            .max_children;
-        let budget = chat.as_ref().map(|c| self.workspace.read(cx).hub().run_budget(&c.id));
-        let reached = budget.is_some_and(|b| b.is_reached());
-        let budget_text = budget.map(|b| match b {
-            bhippi_core::orchestrator::Budget::Unlimited { spent } => {
-                format!(" · {}", bhippi_core::orchestrator::usd(spent))
-            }
-            b => format!(" · {}", b.describe()),
-        });
-        let working = matches!(status, ChatStatus::Running | ChatStatus::Queued);
-        let (status_text, dot) = match status {
-            ChatStatus::Running | ChatStatus::Queued => ("Working…", rgba(0xf5b400ff)),
-            ChatStatus::Waiting => ("Needs you", rgba(0xffcf70ff)),
-            ChatStatus::Error => ("Error", rgba(0xf06060ff)),
-            ChatStatus::Idle | ChatStatus::Done => ("Ready", rgba(0x57d68dff)),
-        };
-
-        let logo = chat.as_ref().and_then(|c| provider_logo(&c.agent_id)).map(|logo| {
-            div()
-                .size(px(18.))
-                .rounded(px(5.))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .when_some(logo.tile, |d, c| d.bg(c))
-                .child(img(logo.image.clone()).size(px(if logo.tile.is_some() {
-                    12.
-                } else {
-                    18.
-                })))
-        });
-
+        if let Some(spent) = &info.spent_text {
+            meta.push(spent.clone());
+        }
+        if self.orchestrator.listening {
+            meta.push(format!("listening, {} speech", self.orchestrator.voice.name()));
+        }
         let header = div()
+            .id(if docked { "orch-docked-header" } else { "orch-header" })
             .flex()
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(44.))
-            .px_3()
-            .border_b_1()
-            .border_color(theme.border)
-            .child(img(art::mark()).size(px(18.)))
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.)).child("Orchestrator"))
-            .child(div().text_size(px(12.)).text_color(theme.text_faint).child(format!(
-                "{spawned} of {max} chats{}",
-                budget_text.clone().unwrap_or_default()
-            )))
-            .when(reached, |header| {
+            .h(px(if docked { 44. } else { 40. }))
+            .pl_3()
+            .pr_1p5()
+            .when(docked, |h| h.border_b_1().border_color(theme.border))
+            .child(img(art::mark()).flex_none().size(px(16.)))
+            .child(
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.))
+                    .child("Orchestrator"),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(12.))
+                    .text_color(theme.text_faint)
+                    .child(meta.join(" · ")),
+            )
+            .when(info.reached, |header| {
                 header.child(
                     div()
                         .id("orch-budget-reached")
                         .flex()
+                        .flex_none()
                         .items_center()
                         .gap_1()
-                        .h(px(22.))
-                        .px_2()
+                        .h(px(20.))
+                        .px_1p5()
                         .rounded(px(6.))
-                        .bg(rgba(0xf5b40026))
+                        .bg(theme.warn_soft)
                         .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgba(0xf5b400ff))
-                        .child(icon(Icon::AlertCircle).size(px(13.)).text_color(rgba(0xf5b400ff)))
+                        .text_color(theme.warn)
+                        .child(icon(Icon::AlertCircle).size(px(12.)).text_color(theme.warn))
                         .child("Budget reached"),
                 )
             })
             .child(div().flex_1())
             .child(
-                header_button("orch-new-run", Icon::Plus, "New run", &theme).on_click(
-                    cx.listener(|this, _, window, cx| this.new_orchestrator_run(window, cx)),
-                ),
-            )
-            .child(header_button("orch-collapse", Icon::ChevronDown, "", &theme).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.orchestrator.expanded = false;
-                    cx.notify();
-                }),
-            ))
-            .child(
-                header_button("orch-close", Icon::Close, "", &theme)
-                    .on_click(cx.listener(|this, _, _, cx| this.close_orchestrator(cx))),
+                header_button(
+                    "orch-new-run",
+                    Icon::Plus,
+                    if docked { "New run" } else { "" },
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.new_orchestrator_run(window, cx))),
             );
+        if docked {
+            header
+                .child(
+                    header_button("orch-to-bubble", Icon::Minimize, "Bubble", theme)
+                        .on_click(cx.listener(|this, _, _, cx| this.undock_orchestrator(cx))),
+                )
+                .child(header_button("orch-docked-close", Icon::Close, "", theme).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.orchestrator.docked = false;
+                        cx.notify();
+                    }),
+                ))
+        } else {
+            header
+                // Drag the panel by its header.
+                .window_control_area(WindowControlArea::Drag)
+                .child(
+                    header_button("orch-maximize", Icon::Maximize, "", theme)
+                        .on_click(cx.listener(|this, _, _, cx| this.maximize_orchestrator(cx))),
+                )
+                .child(header_button("orch-collapse", Icon::ChevronDown, "", theme).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.orchestrator.expanded = false;
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    header_button("orch-close", Icon::Close, "", theme)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_orchestrator(cx))),
+                )
+        }
+    }
 
-        let panel = (self.orchestrator.expanded).then(|| {
-            let body = match &self.orchestrator.view {
-                Some(view) => div().flex_1().min_h_0().child(view.clone()).into_any_element(),
-                None => div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(theme.text_muted)
-                    .child("The Orchestrator could not start.")
-                    .into_any_element(),
-            };
-            div()
-                .id("orchestrator-panel")
-                .occlude()
-                .flex()
-                .flex_col()
-                .w(px(PANEL_WIDTH))
-                .h(px(height))
-                .rounded(px(16.))
-                .overflow_hidden()
-                .bg(theme.bg)
-                .border_1()
-                .border_color(theme.window_border)
-                .shadow_2xl()
-                .text_color(theme.text)
-                .child(header)
-                .child(body)
+    fn run_info(&self, cx: &App) -> RunInfo {
+        use bhippi_core::orchestrator::{Budget, usd};
+        let workspace = self.workspace.read(cx);
+        let hub = workspace.hub();
+        let chat = self.orchestrator.chat_id.as_deref().and_then(|id| hub.chat(id).ok());
+        let spawned = chat.as_ref().map_or(0, |c| {
+            hub.with_store(|s| s.count_children(&c.id, ChatOrigin::Orchestrator)).unwrap_or(0)
         });
+        let max = hub.with_store(|s| OrchestratorSettings::load(s)).max_children;
+        let budget = chat.as_ref().map(|c| hub.run_budget(&c.id));
+        // Only once something was spent.
+        let spent_text = budget.and_then(|b| match b {
+            Budget::Unlimited { spent } if spent > 0. => Some(usd(spent)),
+            Budget::Within { spent, .. } | Budget::Reached { spent, .. } if spent > 0. => {
+                Some(b.describe())
+            }
+            _ => None,
+        });
+        let (agent_name, status) = match &chat {
+            Some(chat) => (workspace.agent_name(&chat.agent_id), chat.status),
+            None => ("No agent".to_string(), ChatStatus::Idle),
+        };
+        RunInfo {
+            spawned,
+            max,
+            spent_text,
+            reached: budget.is_some_and(|b| b.is_reached()),
+            agent_name,
+            status,
+        }
+    }
 
-        let mic_on = self.orchestrator.listening;
-        if mic_on {
+    /// The run's body: its chat, or why there is none.
+    fn render_run_body(&self, theme: &Theme) -> AnyElement {
+        match &self.orchestrator.view {
+            Some(view) => div().flex_1().min_h_0().child(view.clone()).into_any_element(),
+            None => div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme.text_muted)
+                .child("The Orchestrator could not start.")
+                .into_any_element(),
+        }
+    }
+
+    /// The bubble's contents, in its own window: a small dark pill (the mark
+    /// and a status dot, or a live waveform while listening) with the chat
+    /// panel growing out of it when expanded, and a notice when there is one.
+    /// `None` once it has faded out (its window then closes).
+    pub(super) fn render_bubble(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let now = Instant::now();
+        let o = &mut self.orchestrator;
+        o.fx.set(o.open, now);
+        o.panel_fx.set(o.open && o.expanded, now);
+        self.tick_orchestrator(cx);
+        if !self.orchestrator.fx.is_visible(now) {
+            return None;
+        }
+        let o = &self.orchestrator;
+        if o.fx.is_animating(now) || o.panel_fx.is_animating(now) || o.listening {
             window.request_animation_frame();
         }
+        let shown = o.fx.value(now);
+        let unfolded = o.panel_fx.value(now);
+        let theme = bhippi_ui::theme::active_theme(window, cx);
+        let info = self.run_info(cx);
+        let mic_on = self.orchestrator.listening;
+        // One dot says it all: the mic open for the wake word (red) or
+        // typing (blue), else how the run is doing.
+        let dot = if self.voice.dictating {
+            rgba(0x5aa9ffff)
+        } else if self.voice.mic_live {
+            rgba(0xff6259ff)
+        } else if info.reached {
+            rgba(0xf5b400ff)
+        } else {
+            match info.status {
+                ChatStatus::Running | ChatStatus::Queued => rgba(0xf5b400ff),
+                ChatStatus::Waiting => rgba(0xffcf70ff),
+                ChatStatus::Error => rgba(0xf06060ff),
+                ChatStatus::Idle | ChatStatus::Done => rgba(0x57d68dff),
+            }
+        };
+
+        // The panel: grows up out of the pill, to fit an empty run or a
+        // conversation.
+        let empty =
+            self.orchestrator.view.as_ref().is_none_or(|v| v.read(cx).transcript().is_empty());
+        let full_height = if empty { PANEL_EMPTY_HEIGHT } else { PANEL_MAX_HEIGHT };
+        let panel = (unfolded > 0.01).then(|| {
+            let (bg, edge) = (theme.popover, theme.window_border);
+            shape(
+                div()
+                    .id("orchestrator-panel")
+                    .flex()
+                    .flex_col()
+                    .w(px(PANEL_WIDTH))
+                    .h(px((full_height * unfolded).max(1.)))
+                    .opacity(unfolded)
+                    .rounded(px(PANEL_RADIUS))
+                    .overflow_hidden()
+                    .bg(bg)
+                    .border_1()
+                    .border_color(edge)
+                    .text_color(theme.text)
+                    .child(self.render_orchestrator_header(&theme, false, cx))
+                    .child(self.render_run_body(&theme)),
+                PANEL_RADIUS,
+                bg,
+            )
+        });
+
         // The composer's mic mirrors the pill's.
         if let Some(view) = &self.orchestrator.view {
-            view.update(cx, |view, cx| view.set_mic(Some(mic_on), cx));
+            view.update(cx, |view, cx| {
+                view.set_mic(Some(mic_on), cx);
+                view.set_compact(true, cx);
+            });
         }
-        let mic_ready = self.voice.settings.input || self.voice.service.is_none();
-        let listening_label =
-            if self.orchestrator.transcribing { "Transcribing…" } else { "Listening…" };
-        let pill = div()
-            .id("orchestrator-pill")
-            .occlude()
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(px(40.))
-            .pl_2()
-            .pr_1()
-            .rounded_full()
-            .bg(rgba(0x16161af0))
-            .border_1()
-            .border_color(glass::edge())
-            .shadow_lg()
-            .text_size(px(13.))
-            .text_color(glass::text())
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.orchestrator.expanded = !this.orchestrator.expanded;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .size(px(26.))
-                    .rounded_full()
-                    .bg(rgba(0xffffff14))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(img(art::mark()).size(px(16.))),
-            )
-            .when(!mic_on, |pill| {
-                pill.child(
-                    div().size(px(7.)).rounded_full().bg(dot).when(working, |d| d.opacity(0.85)),
+        let waveform = mic_on.then(|| self.render_waveform());
+        let pill = shape(
+            div()
+                .id("orchestrator-pill")
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(px(PILL_HEIGHT))
+                .pl(px(4.))
+                .pr(px(if mic_on { 4. } else { 12. }))
+                .rounded_full()
+                .bg(rgba(PILL_BG))
+                .border_1()
+                .border_color(rgba(0xffffff1f))
+                // Drag the pill anywhere; it stays there.
+                .window_control_area(WindowControlArea::Drag)
+                .child(
+                    div()
+                        .id("orch-expand")
+                        .occlude()
+                        .size(px(PILL_HEIGHT - 10.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .hover(|s| s.bg(rgba(0xffffff1a)))
+                        .child(img(art::mark()).size(px(16.)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.orchestrator.expanded = !this.orchestrator.expanded;
+                            cx.notify();
+                        })),
                 )
-                .child(div().font_weight(FontWeight::MEDIUM).child(status_text))
-                .child(div().text_color(glass::faint()).child("·"))
-                .children(logo)
-                .child(div().text_color(glass::muted()).child(agent_name))
-                .when(reached, |pill| {
-                    pill.child(div().text_color(glass::faint()).child("·")).child(
+                .children(waveform)
+                .when(!mic_on, |pill| pill.child(div().size(px(6.)).rounded_full().bg(dot)))
+                .when(mic_on, |pill| {
+                    pill.child(
                         div()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgba(0xf5b400ff))
-                            .child("Budget reached"),
+                            .id("orch-mic")
+                            .occlude()
+                            .size(px(PILL_HEIGHT - 12.))
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(rgba(0xf06060ff))
+                            .hover(|s| s.opacity(0.85))
+                            .child(icon(Icon::Stop).size(px(12.)).text_color(rgba(0xffffffff)))
+                            .on_click(cx.listener(|this, _, _, cx| this.press_mic(cx))),
                     )
-                })
-            })
-            .when(mic_on, |pill| {
-                pill.child(div().w(px(2.)))
-                    .child(self.render_waveform())
-                    .child(div().w(px(4.)))
-                    .child(div().text_color(glass::muted()).child(listening_label))
-            })
-            .child(div().w(px(6.)))
-            .child(
-                div()
-                    .id("orch-mic")
-                    .size(px(30.))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(if mic_on { rgba(0xf06060ff) } else { rgba(0xffffff14) })
-                    .when(!mic_ready, |b| b.opacity(0.7))
-                    .hover(|s| s.bg(rgba(0xffffff26)))
-                    .child(
-                        icon(if mic_on { Icon::Stop } else { Icon::Mic })
-                            .size(px(15.))
-                            .text_color(glass::text()),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.press_mic(cx);
-                    })),
-            );
+                }),
+            f32::INFINITY,
+            rgba(PILL_BG),
+        );
 
         let notice = self.orchestrator.notice.clone().map(|text| {
-            div()
-                .px_3()
-                .py_1()
-                .rounded(px(8.))
-                .bg(rgba(0x16161ae6))
-                .border_1()
-                .border_color(glass::edge())
-                .text_size(px(12.))
-                .text_color(glass::muted())
-                .child(text)
+            shape(
+                div()
+                    .max_w(px(PANEL_WIDTH))
+                    .px_3()
+                    .py_1()
+                    .rounded_full()
+                    .bg(rgba(PILL_BG))
+                    .text_size(px(12.))
+                    .text_color(rgba(0xf5f5f7b3))
+                    .child(text),
+                f32::INFINITY,
+                rgba(PILL_BG),
+            )
         });
-        let hint_text: SharedString = if mic_on {
-            let engine = self.orchestrator.voice.name();
-            format!("Pause to send · press the mic to send now · {engine} speech").into()
-        } else if reached {
-            "Budget reached: the run can't start or message chats · raise it in Settings › \
-             Orchestrator or start a new run"
-                .into()
-        } else {
-            "Double-tap Ctrl or Esc to close · work keeps running".into()
-        };
-        let hint = div().text_size(px(11.)).text_color(glass::faint()).child(hint_text);
 
         Some(
             div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(PILL_BOTTOM - (1. - shown) * 12.))
-                .opacity(shown)
+                .size_full()
                 .flex()
                 .flex_col()
+                .justify_end()
                 .items_center()
                 .gap_2()
+                .pb_1()
+                .relative()
+                // Appears with a quick rise and fade; leaves the same way back.
+                .top(px((1. - shown) * 8.))
+                .opacity(shown)
+                .font_family(bhippi_ui::theme::FONT_UI)
                 .children(panel)
                 .child(pill)
                 .children(notice)
-                .child(hint)
                 .into_any_element(),
         )
     }
+
+    /// The run full size over the workspace (the panel's maximise button).
+    pub(super) fn render_docked_orchestrator(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.orchestrator.docked {
+            return None;
+        }
+        self.tick_orchestrator(cx);
+        let theme = bhippi_ui::theme::active_theme(window, cx);
+        if let Some(view) = &self.orchestrator.view {
+            let mic_on = self.orchestrator.listening;
+            view.update(cx, |view, cx| view.set_mic(Some(mic_on), cx));
+        }
+        Some(
+            div()
+                .id("orchestrator-docked")
+                .occlude()
+                .absolute()
+                .top(px(TITLE_BAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .flex()
+                .flex_col()
+                .bg(theme.bg)
+                .text_color(theme.text)
+                .child(self.render_orchestrator_header(&theme, true, cx))
+                .child(
+                    div().flex().flex_1().min_h_0().justify_center().child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w_full()
+                            .max_w(px(900.))
+                            .h_full()
+                            .child(self.render_run_body(&theme)),
+                    ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// Ctrl+K and Ctrl+, wherever the focus is in the app window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shortcut {
+    Palette,
+    Settings,
+}
+
+/// What the header and pill say about the run.
+struct RunInfo {
+    spawned: usize,
+    max: usize,
+    /// What the run's chats cost, once they cost anything.
+    spent_text: Option<String>,
+    reached: bool,
+    agent_name: String,
+    status: ChatStatus,
 }
 
 fn header_button(
     id: &'static str,
     glyph: Icon,
     label: &'static str,
-    theme: &bhippi_ui::theme::Theme,
+    theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let hover = theme.bg_hover;
     div()
         .id(id)
+        .occlude()
         .flex()
         .items_center()
         .gap_1()

@@ -65,10 +65,10 @@ impl Workspace {
                         "A project is a folder the agents work in. Add one you already have, \
                          or start a new one in your Projects folder.",
                     ))
-                    .child(button("empty-add-project", Icon::FolderPlus, "Add a folder…").on_click(
+                    .child(button("empty-add-project", Icon::Folder, "Open folder…").on_click(
                         cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
                     ))
-                    .child(button("empty-new-project", Icon::Plus, "New project").on_click(
+                    .child(button("empty-new-project", Icon::Plus, "New project…").on_click(
                         cx.listener(|_, _, _, cx| cx.emit(super::WorkspaceEvent::NewProject)),
                     )),
             );
@@ -89,7 +89,7 @@ impl Workspace {
             .border_color(theme.border)
             .child(self.render_actions(theme, cx))
             .child(nav)
-            .child(self.render_account_row(theme))
+            .child(self.render_account_row(theme, cx))
     }
 
     /// The lowercase search text, when the search box is open and not empty.
@@ -226,10 +226,20 @@ impl Workspace {
             })
             .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
 
-        let add_row = action_row("add-project", Icon::FolderPlus, "Add project", false, theme);
+        let add_open = self.add_menu_open;
+        let add_row = action_row("add-project", Icon::FolderPlus, "Add project", add_open, theme);
         let add_row = self
-            .hover_fade(add_row, "add-project", true, theme, cx)
-            .on_click(cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)));
+            .hover_fade(add_row, "add-project", !add_open, theme, cx)
+            .child(div().flex_1())
+            .child(
+                icon(if add_open { Icon::ChevronUp } else { Icon::ChevronDown })
+                    .size(px(14.))
+                    .text_color(theme.text_faint),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.add_menu_open = !this.add_menu_open;
+                cx.notify();
+            }));
 
         div()
             .flex()
@@ -242,6 +252,48 @@ impl Workspace {
             .child(search_row)
             .child(overview_row)
             .child(add_row)
+            .when(add_open, |col| col.child(self.render_add_menu(theme, cx)))
+    }
+
+    /// The smoke run: the Add project menu (`add`) or the Bhippi OS menu, open.
+    pub fn demo_sidebar_menu(&mut self, add: bool, cx: &mut Context<Self>) {
+        if add {
+            self.add_menu_open = true;
+        } else {
+            self.app_menu_open = true;
+        }
+        cx.notify();
+    }
+
+    /// Under Add project: an existing folder, or a new one in the Projects folder.
+    fn render_add_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = |id: &'static str, glyph: Icon, label: &'static str, detail: &'static str| {
+            menu_item(id, glyph, label, detail, theme)
+        };
+        div()
+            .mx_1()
+            .my_1()
+            .p_1()
+            .rounded(px(8.))
+            .bg(theme.bg_raised)
+            .border_1()
+            .border_color(theme.border)
+            .text_size(px(13.))
+            .child(item("add-open-folder", Icon::Folder, "Open folder…", "existing").on_click(
+                cx.listener(|this, _, window, cx| {
+                    this.add_menu_open = false;
+                    this.prompt_add_project(window, cx);
+                }),
+            ))
+            .child(
+                item("add-new-project", Icon::Plus, "New project…", "in Projects folder").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.add_menu_open = false;
+                        cx.emit(super::WorkspaceEvent::NewProject);
+                        cx.notify();
+                    }),
+                ),
+            )
     }
 
     /// Which agent new chats use.
@@ -594,21 +646,8 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let hover_bg = theme.bg_hover;
-        let item = |id: String, glyph: Icon, label: &'static str| {
-            div()
-                .id(SharedString::from(id))
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(px(30.))
-                .px_2()
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover_bg))
-                .child(icon(glyph).text_color(theme.text_muted))
-                .child(label)
-        };
+        let item =
+            |id: String, glyph: Icon, label: &'static str| menu_item(id, glyph, label, "", theme);
         let (split_id, archive_id, handoff_id, worktree_id) =
             (chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone());
         let archived = chat.archived;
@@ -674,9 +713,14 @@ impl Workspace {
         .with_priority(2)
     }
 
-    /// The bottom row: Bhippi's mark, name and version.
-    fn render_account_row(&self, theme: &Theme) -> impl IntoElement {
+    /// The bottom row: Bhippi's mark, name and version. A click opens the
+    /// app menu above it (Settings, Updates, Keyboard shortcuts, About, Quit).
+    fn render_account_row(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.app_menu_open;
+        let hover_bg = theme.bg_hover;
         div()
+            .id("app-menu-button")
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -685,6 +729,17 @@ impl Workspace {
             .px(px(14.))
             .border_t_1()
             .border_color(theme.border)
+            .cursor_pointer()
+            .when(open, |row| row.bg(theme.bg_active))
+            .when(!open, |row| row.hover(move |s| s.bg(hover_bg)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                let just_closed = this
+                    .app_menu_closed_at
+                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(300));
+                this.app_menu_open = !this.app_menu_open && !just_closed;
+                cx.notify();
+            }))
+            .when(open, |row| row.child(self.render_app_menu(theme, cx)))
             .child(
                 div()
                     .flex()
@@ -714,7 +769,67 @@ impl Workspace {
                             .child(concat!("· v", env!("CARGO_PKG_VERSION"))),
                     ),
             )
-            .child(icon(Icon::ChevronDown).size(px(14.)).text_color(theme.text_faint))
+            .child(
+                icon(if open { Icon::ChevronUp } else { Icon::ChevronDown })
+                    .size(px(14.))
+                    .text_color(theme.text_faint),
+            )
+    }
+
+    /// The menu above the Bhippi OS row.
+    fn render_app_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        use bhippi_core::app_nav::NavTarget;
+        let item = |id: &'static str, glyph: Icon, label: &'static str, keys: &'static str| {
+            menu_item(id, glyph, label, keys, theme)
+        };
+        let settings = |id: &'static str, glyph: Icon, label: &'static str, keys, page: &str| {
+            let page = page.to_string();
+            item(id, glyph, label, keys).on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.app_menu_open = false;
+                let target = NavTarget::Settings(Some(page.clone()));
+                cx.emit(super::WorkspaceEvent::Navigate(target));
+                cx.notify();
+            }))
+        };
+        deferred(
+            // Just above the 52 px row, lined up with the sidebar's rows.
+            div().absolute().bottom(px(56.)).left(px(8.)).child(
+                div()
+                    .id("app-menu")
+                    .occlude()
+                    .w(px(240.))
+                    .p_1()
+                    .rounded(px(8.))
+                    .bg(theme.bg_raised)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow_lg()
+                    .text_size(px(13.))
+                    .text_color(theme.text)
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.app_menu_open = false;
+                        this.app_menu_closed_at = Some(Instant::now());
+                        cx.notify();
+                    }))
+                    .child(settings("app-settings", Icon::Gauge, "Settings…", "Ctrl+,", "General"))
+                    .child(settings("app-updates", Icon::Refresh, "Updates", "", "Updates"))
+                    .child(settings(
+                        "app-keyboard",
+                        Icon::List,
+                        "Keyboard shortcuts",
+                        "",
+                        "Keyboard",
+                    ))
+                    .child(settings("app-about", Icon::Info, "About Bhippi OS", "", "About"))
+                    .child(div().h(px(1.)).mx_2().my_1().bg(theme.border))
+                    .child(
+                        item("app-quit", Icon::Close, "Quit Bhippi", "Ctrl+Q")
+                            .on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                    ),
+            ),
+        )
+        .with_priority(2)
     }
 }
 
@@ -728,6 +843,34 @@ pub(super) fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement 
         ChatStatus::Done => theme.success,
     };
     div().flex_none().size(px(7.)).rounded_full().bg(color)
+}
+
+/// One row of any sidebar menu (a chat's ⋯, Add project, the Bhippi OS
+/// menu): 30 px, icon in the muted colour, label, and keys or a note in the
+/// faint colour on the right.
+fn menu_item(
+    id: impl Into<SharedString>,
+    glyph: Icon,
+    label: &'static str,
+    keys: &'static str,
+    theme: &Theme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover_bg = theme.bg_hover;
+    div()
+        .id(id.into())
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(px(30.))
+        .px_2()
+        .rounded(px(6.))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .child(icon(glyph).text_color(theme.text_muted))
+        .child(div().flex_1().child(label))
+        .when(!keys.is_empty(), |row| {
+            row.child(div().text_size(px(12.)).text_color(theme.text_faint).child(keys))
+        })
 }
 
 /// A 34 px sidebar action: icon and label, no box. Reachable with Tab.

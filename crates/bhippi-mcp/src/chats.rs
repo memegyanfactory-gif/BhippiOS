@@ -256,7 +256,7 @@ impl ChatTools {
             ),
             tool(
                 "app_state",
-                "What Bhippi is showing (desktop, projects window, Mission Control, settings; \
+                "What Bhippi is showing (projects window, Mission Control, settings; \
                  the focused project and chat, the chats and side panes on screen), the chats \
                  that are running or waiting for the user, and this run's spending.",
                 json!({}),
@@ -264,7 +264,8 @@ impl ChatTools {
             ),
             tool(
                 "app_navigate",
-                "Show something to the user: \"desktop\", \"mission control\", \"settings\", \
+                "Show something to the user: \"home\" (the projects window with nothing over \
+                 it), \"mission control\", \"settings\", \
                  \"settings <page>\" (e.g. \"settings voice\"), \"project <name>\" or \"chat <name>\".",
                 json!({ "target": { "type": "string", "description": "What to show, e.g. \"project Invoice Tracker\", \"chat Venus\", \"settings orchestrator\"." } }),
                 &["target"],
@@ -717,7 +718,7 @@ impl ChatOps for CoreChatOps {
 
     fn navigate(&self, target: NavTarget) -> Result<String, String> {
         let (resolved, said) = match target {
-            NavTarget::Desktop => (NavTarget::Desktop, "Showing the desktop.".to_string()),
+            NavTarget::Home => (NavTarget::Home, "Showing the projects window.".to_string()),
             NavTarget::MissionControl => {
                 (NavTarget::MissionControl, "Showing Mission Control.".to_string())
             }
@@ -1103,7 +1104,7 @@ mod tests {
             store.create_chat(&project.id, "echo").unwrap()
         };
         let cases = [
-            ("desktop", "Showing the desktop.", NavTarget::Desktop),
+            ("home", "Showing the projects window.", NavTarget::Home),
             ("mission control", "Showing Mission Control.", NavTarget::MissionControl),
             (
                 "settings voice",

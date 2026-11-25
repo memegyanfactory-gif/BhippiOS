@@ -10,10 +10,6 @@ name: Release
 #   %USERPROFILE%\.bhippi\release-signing.key (64 hex characters) from the PC
 #   that ran `cargo xtask keygen`. It must match PUBLIC_KEY_HEX in
 #   crates/bhippi-updater/src/verify.rs, or `cargo xtask dist` refuses to sign.
-# - Optional: a release tagged `media` holding the bundled wallpapers
-#   (01-misty-lake-trees.mp4, 07-sunset-cloudscape.jpg, 01-misty-forest-canopy.jpg,
-#   03-swiss-alps-sunset.jpg, LICENSES.md). Without it the installer ships
-#   without wallpapers (the app then shows a plain backdrop).
 
 on:
   push:
@@ -54,26 +50,6 @@ jobs:
         run: cargo test --workspace
         env:
           BHIPPI_OFFLINE: "1"
-
-      - name: Fetch the bundled wallpapers
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          New-Item -ItemType Directory -Force media, assets/wallpapers/live, assets/wallpapers/still | Out-Null
-          gh release download media --repo "${{ github.repository }}" --dir media 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Warning "No 'media' release; the installer will have no wallpapers."
-            $global:LASTEXITCODE = 0
-            exit 0
-          }
-          Get-ChildItem media -File | ForEach-Object {
-            switch ($_.Extension.ToLower()) {
-              '.mp4' { Copy-Item $_.FullName assets/wallpapers/live/ }
-              '.jpg' { Copy-Item $_.FullName assets/wallpapers/still/ }
-              '.md'  { Copy-Item $_.FullName assets/wallpapers/ }
-            }
-          }
 
       - name: Build, package and sign
         env:

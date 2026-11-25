@@ -1,6 +1,6 @@
 [package]
 name = "bhippi-computer"
-description = "Windows apps in the dock (Start menu shortcuts, icons, launching, window tracking) and the Orchestrator's guarded computer use (screenshots, mouse and keyboard)."
+description = "The Orchestrator's guarded computer use (screenshots, mouse and keyboard) on Windows."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,15 +17,10 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
-    "Win32_Storage_FileSystem",
     "Win32_System_Com",
-    "Win32_System_Environment",
     "Win32_System_LibraryLoader",
-    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Accessibility",
     "Win32_UI_Input_KeyboardAndMouse",
-    "Win32_UI_Shell",
-    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }

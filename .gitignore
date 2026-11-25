@@ -6,6 +6,6 @@ target/
 Thumbs.db
 .DS_Store
 
-# Wallpaper media is large; it ships through releases, not git.
+# Wallpaper media from the removed desktop layer, left on some disks; unused.
 assets/wallpapers/live/
 assets/wallpapers/still/

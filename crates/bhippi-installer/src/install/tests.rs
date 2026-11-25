@@ -50,12 +50,7 @@ fn payload(files: &[(&str, &[u8])]) -> Cursor<Vec<u8>> {
 }
 
 fn app_payload() -> Cursor<Vec<u8>> {
-    payload(&[
-        ("bhippi.exe", b"app v1"),
-        ("assets/wallpapers/live/01-misty-lake-trees.mp4", b"video"),
-        ("assets/wallpapers/still/07-sunset-cloudscape.jpg", b"jpg"),
-        ("assets/wallpapers/LICENSES.md", b"licenses"),
-    ])
+    payload(&[("bhippi.exe", b"app v1")])
 }
 
 fn layout(root: &Path, autostart: bool) -> Layout {
@@ -77,7 +72,6 @@ fn install_lays_out_files_shortcut_and_registry() {
     let dir = &layout.install_dir;
     assert_eq!(fs::read(dir.join("bhippi.exe")).unwrap(), b"app v1");
     assert_eq!(fs::read(dir.join("uninstall.exe")).unwrap(), b"stub");
-    assert!(dir.join("assets/wallpapers/live/01-misty-lake-trees.mp4").is_file());
     assert!(layout.shortcut().unwrap().is_file());
 
     let entry = system.read_uninstall("BhippiOS-Test").unwrap();
@@ -89,6 +83,19 @@ fn install_lays_out_files_shortcut_and_registry() {
     );
     assert!(entry.quiet_uninstall_string.ends_with("--silent"));
     assert!(system.run_value("BhippiOS-Test").unwrap().contains("bhippi.exe"));
+}
+
+#[test]
+fn reinstall_removes_old_wallpapers() {
+    let root = tempfile::tempdir().unwrap();
+    let system = FakeSystem::default();
+    let layout = layout(root.path(), false);
+    let old = layout.install_dir.join("assets/wallpapers/live");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("01-misty-lake-trees.mp4"), b"video").unwrap();
+    install(app_payload(), &layout, "0.9.1", &system, |p| fs::write(p, b"s")).unwrap();
+    assert!(!layout.install_dir.join("assets").exists());
+    assert!(layout.exe().is_file());
 }
 
 #[test]

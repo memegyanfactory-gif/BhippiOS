@@ -22,9 +22,11 @@ name and marks (no Anthropic logo). Measurements are approximate, read from
 
 ## Window frame
 
-- The project window floats over the (blurred) desktop with small, clean
-  rounded corners: ≈ 8 px radius like a Windows 11 window, a 1 px subtle
-  border ≈ `#3a3a3a` and a soft drop shadow.
+- The project window is the app's own normal Windows window (since
+  2026-11-25; it used to float over a desktop): resizable, snappable,
+  minimise / maximise / close handled by Windows, with Windows 11's own
+  rounded corners (≈ 8 px), border and shadow. Its size, place and maximised
+  state are remembered between runs; closing it quits Bhippi.
 - Everything inside is flush to the frame: the title bar spans the full width
   at the top with no separate rounded panels or gaps; the sidebar, chat
   column and side panes are separated only by 1 px hairlines; inner panes
@@ -43,6 +45,12 @@ name and marks (no Anthropic logo). Measurements are approximate, read from
   browser (globe), files (folder), more (⋯); the active ones get a subtle
   filled square background. Then the window controls (minimize, maximize,
   close) at the top-right of the title bar; the pane toggles sit left of them.
+- Bhippi draws the title bar itself, but its empty parts are the window's
+  caption (drag to move, double-click to maximise, snap) and the three window
+  controls are Windows' own buttons underneath (snap layouts on hover).
+- Between the title and the pane toggles, small rounded pills only when
+  needed: the mic / typing indicator (red or blue dot) and "Update … ready"
+  (blue dot); each opens its settings page.
 
 ## Sidebar (≈ 288 px)
 
@@ -163,7 +171,46 @@ Ctrl+Shift+\; Open in new window).
    tasks) plus tool panes (Terminal, Diff, Files, Browser) that can stack
    top/bottom and be expanded.
 
+## Settings, dialogs and the Orchestrator bubble (2026-11-25)
+
+- Settings is a sheet inside the window: below the title bar, on a dimmed
+  backdrop, ≈ 1100 px wide at most, rounded 12 px, "Settings" and × in its
+  header; the section list and search on the left. Esc, × or a click on the
+  backdrop close it.
+- New project is a small centred dialog (name field, where it will be made,
+  Cancel / Create).
+- Settings use the app's tokens (Light and Dark): rows are 8 px cards on
+  the raised colour with a hairline, 16 × 12 px padding, 12 px apart;
+  choices are one pill-shaped segmented control (a quiet well, the chosen
+  option on a raised fill); buttons are 28 px; the section list matches the
+  sidebar (34 px rows, 8 px corners, the active fill) and its search field
+  matches the sidebar's search row; list and page start at the same height.
+- All sidebar menus (a chat's ⋯, Add project, the Bhippi OS menu) share one
+  30 px item: muted icon, label, faint keys on the right.
+- The Orchestrator bubble is its own small window over every app, kept
+  minimal (Wispr Flow-like): a compact dark capsule (36 px) with only the
+  Bhippi mark and a status dot (red while the mic is open for the wake
+  word, blue while dictating), or a 16-bar waveform that eases with the
+  mic level plus a red stop button while listening. The mark shows or
+  hides the panel: 400 px wide, 168 px for an empty run ("Ask anything, or
+  talk with the mic.") and up to 440 px once there is a conversation,
+  12 px corners, a soft 40 px header (mark, "Orchestrator", the agent, and
+  chats and spending only once there are any) and a compact composer. The
+  pill rises and fades in over 150 ms, the panel unfolds from it over
+  200 ms, closing plays it back; with Windows' animation effects off there
+  is no motion. It can be dragged anywhere by the pill or the panel header
+  and opens where it was left. The window is cut to these shapes, each
+  drawn over a square of its own colour, so no black shows at the corners
+  on light or dark backgrounds (no drop shadow). The panel's maximise
+  button shows the run full size in the app window, with "Bubble" to go
+  back.
+
 # The OS layer (desktop, dock, startup): macOS feel
+
+> **Removed on 2026-11-25 at the user's request.** None of what follows is in
+> the app any more: Bhippi is a normal resizable window (see "Window frame"
+> and "Title bar" above), with no desktop, wallpaper, widgets, menu bar, dock,
+> startup intro or full-screen mode. Kept as a record.
 
 Requested by the owner on 2026-11-25. Follows the motion and layout ideas of
 Apple's Human Interface Guidelines, but uses Bhippi's own artwork: Apple's

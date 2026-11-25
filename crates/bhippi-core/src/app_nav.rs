@@ -2,8 +2,8 @@
 //! Orchestrator's `app_state`) and where `app_navigate` can take the user
 //! ([`NavTarget`]).
 
-/// Settings pages, by the name the settings window shows.
-pub const SETTINGS_SECTIONS: [&str; 17] = [
+/// Settings pages, by the name Settings shows.
+pub const SETTINGS_SECTIONS: [&str; 16] = [
     "General",
     "Agents",
     "Accounts",
@@ -18,7 +18,6 @@ pub const SETTINGS_SECTIONS: [&str; 17] = [
     "Orchestrator",
     "Voice",
     "Computer use",
-    "Desktop",
     "Updates",
     "About",
 ];
@@ -44,8 +43,8 @@ pub fn settings_section(name: &str) -> Option<&'static str> {
 /// Where `app_navigate` goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavTarget {
-    /// The desktop: the projects window is put away.
-    Desktop,
+    /// The projects window with nothing over it (Settings and Mission Control closed).
+    Home,
     /// Every chat at a glance.
     MissionControl,
     /// Settings, on a page (its proper name) or where it was.
@@ -56,7 +55,7 @@ pub enum NavTarget {
     Chat(String),
 }
 
-/// Reads an `app_navigate` target: `desktop`, `mission control`,
+/// Reads an `app_navigate` target: `home`, `mission control`,
 /// `settings`, `settings voice` (or `settings:voice`, `settings › Voice`,
 /// `settings/voice`), `project Shop` (or `project:Shop`), `chat Venus`.
 pub fn parse_nav_target(target: &str) -> Result<NavTarget, String> {
@@ -65,7 +64,7 @@ pub fn parse_nav_target(target: &str) -> Result<NavTarget, String> {
     let simple = lower.replace(['-', '_'], " ");
     match simple.split_whitespace().collect::<Vec<_>>().join(" ").as_str() {
         "" => return Err(NAV_HELP.into()),
-        "desktop" | "home" => return Ok(NavTarget::Desktop),
+        "home" | "projects" | "projects window" | "chats" => return Ok(NavTarget::Home),
         "mission control" | "missioncontrol" | "overview" => return Ok(NavTarget::MissionControl),
         "settings" => return Ok(NavTarget::Settings(None)),
         _ => {}
@@ -93,7 +92,7 @@ pub fn parse_nav_target(target: &str) -> Result<NavTarget, String> {
     }
 }
 
-const NAV_HELP: &str = "Targets: \"desktop\", \"mission control\", \"settings\", \"settings \
+const NAV_HELP: &str = "Targets: \"home\", \"mission control\", \"settings\", \"settings \
 <page>\", \"project <name>\", \"chat <name>\".";
 
 /// What the user is looking at, as the UI last reported it.
@@ -101,7 +100,7 @@ const NAV_HELP: &str = "Targets: \"desktop\", \"mission control\", \"settings\",
 pub struct AppView {
     /// Bhippi is the active window.
     pub active: bool,
-    /// "desktop", "projects window", "mission control", "settings" or "browser".
+    /// "projects window", "mission control" or "settings".
     pub screen: String,
     /// The settings page, while settings are open.
     pub settings_section: Option<String>,
@@ -120,7 +119,7 @@ impl AppView {
     /// The lines `app_state` starts with.
     pub fn describe(&self) -> String {
         let mut lines = Vec::new();
-        let screen = if self.screen.is_empty() { "desktop" } else { self.screen.as_str() };
+        let screen = if self.screen.is_empty() { "projects window" } else { self.screen.as_str() };
         let mut first = format!("Showing: {screen}");
         if let Some(section) = &self.settings_section {
             first.push_str(&format!(" › {section}"));
@@ -153,7 +152,10 @@ mod tests {
 
     #[test]
     fn simple_targets() {
-        assert_eq!(parse_nav_target(" Desktop "), Ok(NavTarget::Desktop));
+        assert_eq!(parse_nav_target(" Home "), Ok(NavTarget::Home));
+        assert_eq!(parse_nav_target("projects-window"), Ok(NavTarget::Home));
+        // The desktop is gone; asking for it explains the targets there are.
+        assert!(parse_nav_target("desktop").unwrap_err().contains("Targets:"));
         assert_eq!(parse_nav_target("mission control"), Ok(NavTarget::MissionControl));
         assert_eq!(parse_nav_target("Mission-Control"), Ok(NavTarget::MissionControl));
         assert_eq!(parse_nav_target("settings"), Ok(NavTarget::Settings(None)));
@@ -210,6 +212,6 @@ mod tests {
             "Showing: projects window (Bhippi is not the active window)\nFocused chat: Venus in \
              Shop\nChats on screen: Venus, Mars\nSide panes: Diff\nOrchestrator bubble: open"
         );
-        assert!(AppView::default().describe().starts_with("Showing: desktop (Bhippi"));
+        assert!(AppView::default().describe().starts_with("Showing: projects window (Bhippi"));
     }
 }

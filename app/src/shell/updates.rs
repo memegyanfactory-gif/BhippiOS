@@ -1,6 +1,6 @@
 //! Bhippi's own updates in the shell: the check on start and every 6 hours,
 //! the background download, "Update and restart", Settings › Updates, and the
-//! menu bar badge. The work itself is in `bhippi-updater`.
+//! title bar badge. The work itself is in `bhippi-updater`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -413,7 +413,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Whether an update wants the user's attention (the menu bar badge and the nav dot).
+    /// Whether an update wants the user's attention (the title bar badge and the nav dot).
     pub(super) fn update_badge(&self) -> Option<String> {
         if let Some(update) = &self.updates.available {
             if self.updates.ready.is_some() {
@@ -431,23 +431,29 @@ impl Shell {
         None
     }
 
-    /// The menu bar's badge: an update is ready (or what's new after one).
-    pub(super) fn render_update_badge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The title bar's badge: an update is ready (or what's new after one).
+    pub(super) fn render_update_badge(
+        &self,
+        theme: &bhippi_ui::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let label = self.update_badge()?;
         Some(
             div()
-                .id("menu-update")
+                .id("title-update")
+                .occlude()
                 .flex()
+                .flex_none()
                 .items_center()
                 .gap(px(6.))
+                .h(px(26.))
                 .px_2()
-                .py_0p5()
-                .rounded(px(5.))
+                .rounded_full()
                 .bg(rgba(0x0a84ff33))
                 .cursor_pointer()
                 .hover(|s| s.bg(rgba(0x0a84ff55)))
                 .child(div().size(px(7.)).rounded_full().bg(rgba(0x0a84ffff)))
-                .child(div().text_size(px(12.)).child(label))
+                .child(div().text_size(px(12.)).text_color(theme.text).child(label))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_settings(super::settings::Section::Updates, cx)
                 }))
@@ -500,7 +506,7 @@ impl Shell {
                         .px_2()
                         .py_1()
                         .rounded(px(6.))
-                        .bg(rgba(0xffffff14))
+                        .bg(glass::control())
                         .border_1()
                         .border_color(glass::edge())
                         .child(input.clone()),
@@ -541,7 +547,7 @@ impl Shell {
                     SharedString::from(format!("update-channel-{}", channel.as_str())),
                     channel.label(),
                 )
-                .when(s.channel == channel, |b| b.bg(rgba(0xffffff33)))
+                .when(s.channel == channel, |b| b.bg(glass::selected()))
                 .on_click(cx.listener(move |this, _, _, cx| this.set_update_channel(channel, cx))),
             )
         });
@@ -563,10 +569,7 @@ impl Shell {
         };
         let failed = matches!(s.check, CheckState::Failed(_));
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        super::settings::page()
             .child(heading("Updates"))
             .child(note(&format!(
                 "Bhippi updates itself from the private {OWNER}/{REPO} repo's GitHub Releases, \
@@ -723,7 +726,7 @@ impl Shell {
                             .items_center()
                             .gap_3()
                             .child(
-                                div().flex_1().h(px(6.)).rounded_full().bg(rgba(0xffffff1f)).child(
+                                div().flex_1().h(px(6.)).rounded_full().bg(glass::edge()).child(
                                     div()
                                         .h_full()
                                         .w(gpui::relative(fraction))
@@ -754,7 +757,9 @@ impl Shell {
                 .px_4()
                 .py_3()
                 .rounded(px(8.))
-                .bg(rgba(ROW))
+                .bg(glass::row())
+                .border_1()
+                .border_color(glass::edge())
                 .child(
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
@@ -777,8 +782,6 @@ impl Shell {
     }
 }
 
-const ROW: u32 = 0xffffff0d;
-
 /// A setting row with text that is not fixed.
 fn row(
     title: impl Into<SharedString>,
@@ -792,7 +795,9 @@ fn row(
         .px_4()
         .py_3()
         .rounded(px(8.))
-        .bg(rgba(ROW))
+        .bg(glass::row())
+        .border_1()
+        .border_color(glass::edge())
         .child(
             div()
                 .flex()

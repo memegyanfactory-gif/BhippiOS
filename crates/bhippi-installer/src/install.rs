@@ -130,6 +130,9 @@ pub fn install(
     system: &dyn System,
     write_uninstaller: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
+    // Earlier versions shipped desktop wallpapers in `assets`; nothing uses
+    // them now that the desktop is gone.
+    let _ = fs::remove_dir_all(layout.install_dir.join("assets"));
     let written = extract(payload, &layout.install_dir)?;
     if !layout.exe().is_file() {
         return Err(io::Error::other("the payload has no bhippi.exe"));

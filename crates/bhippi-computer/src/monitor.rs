@@ -1,6 +1,6 @@
-//! Which monitor Bhippi's window belongs on, in the order GPUI numbers
-//! displays (the order `EnumDisplayMonitors` reports them), and moving the
-//! borderless full-screen window onto the monitor it now sits on.
+//! Monitors in the order GPUI numbers displays (the order
+//! `EnumDisplayMonitors` reports them): which one is under the pointer or
+//! holds a window, and making a window cover one exactly.
 
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{

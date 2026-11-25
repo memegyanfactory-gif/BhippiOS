@@ -153,11 +153,11 @@ pub enum WorkspaceEvent {
         /// The chat is in a pane on screen (not behind Mission Control).
         on_screen: bool,
     },
-    /// The sidebar's empty state asked for a new project.
+    /// The sidebar asked for a new project (the New project dialog).
     NewProject,
-    /// The Orchestrator's `app_navigate`: show the desktop, Mission Control
-    /// or a settings page (projects and chats are opened here first, then
-    /// arrive as `ShowProject`).
+    /// Show the plain projects window, Mission Control or a settings page
+    /// (the Orchestrator's `app_navigate`, the sidebar's Bhippi OS menu).
+    /// Projects and chats are opened here first, then arrive as `ShowProject`.
     Navigate(bhippi_core::app_nav::NavTarget),
 }
 
@@ -194,6 +194,13 @@ pub struct Workspace {
     /// Models and update notices per agent, filled in after detection.
     extras: HashMap<String, agents::AgentExtras>,
     agent_menu_open: bool,
+    /// The sidebar's Add project menu (Open folder… / New project…) is open.
+    add_menu_open: bool,
+    /// The menu above the sidebar's Bhippi OS row (Settings, About, Quit) is open.
+    app_menu_open: bool,
+    /// When a click outside last closed that menu (so the same click on its
+    /// row does not open it again).
+    app_menu_closed_at: Option<std::time::Instant>,
     projects: Vec<Project>,
     chats: Vec<Chat>,
     panes: Vec<Pane>,
@@ -217,7 +224,7 @@ pub struct Workspace {
     diff_focus: gpui::FocusHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
-    /// The built-in browser, shared with the dock's browser window.
+    /// The built-in browser (the Browser pane).
     web: Option<Entity<crate::browser::BrowserView>>,
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
@@ -319,6 +326,9 @@ impl Workspace {
             agents,
             extras: HashMap::new(),
             agent_menu_open: false,
+            add_menu_open: false,
+            app_menu_open: false,
+            app_menu_closed_at: None,
             projects: Vec::new(),
             chats: Vec::new(),
             panes: Vec::new(),

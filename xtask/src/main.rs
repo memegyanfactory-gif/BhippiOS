@@ -1,6 +1,6 @@
 //! `cargo xtask <command>`:
 //!
-//! - `dist [--sign] [--skip-build] [--require-media]`: builds the release app
+//! - `dist [--sign] [--skip-build]`: builds the release app
 //!   and the setup stub, then writes `target/dist/`:
 //!   `BhippiOS-Setup-<v>.exe` (per-user installer), `BhippiOS-<v>-portable.zip`,
 //!   `bhippi-x64.exe` (what the in-app updater downloads), a `.sha256` and
@@ -21,25 +21,15 @@ use bhippi_updater::verify;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Wallpapers inside the installer: the default live one and three stills.
-/// The rest of the pack is meant to download on demand from a release the
-/// first time it is picked (not built yet: the picker only lists what is on
-/// disk, so an install shows these four).
-const BUNDLED_WALLPAPERS: &[&str] = &[
-    "wallpapers/live/01-misty-lake-trees.mp4",
-    "wallpapers/still/07-sunset-cloudscape.jpg",
-    "wallpapers/still/01-misty-forest-canopy.jpg",
-    "wallpapers/still/03-swiss-alps-sunset.jpg",
-    "wallpapers/LICENSES.md",
-];
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("dist") => dist(&args[1..]),
         Some("keygen") => keygen(),
         Some("sign") => sign_files(&args[1..]),
-        _ => Err("usage: cargo xtask dist [--sign] [--skip-build] [--require-media] | keygen | sign <file>...".into()),
+        _ => {
+            Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>...".into())
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -133,8 +123,7 @@ fn run(command: &mut Command) -> Result {
 
 fn dist(args: &[String]) -> Result {
     let flag = |f: &str| args.iter().any(|a| a == f);
-    let (must_sign, skip_build, require_media) =
-        (flag("--sign"), flag("--skip-build"), flag("--require-media"));
+    let (must_sign, skip_build) = (flag("--sign"), flag("--skip-build"));
     let key = signing_key();
     if must_sign && key.is_none() {
         return Err("--sign: no key in BHIPPI_SIGNING_KEY or the key file".into());
@@ -169,38 +158,12 @@ fn dist(args: &[String]) -> Result {
 
     // The portable zip, which is also the installer's payload.
     let portable = out.join(format!("BhippiOS-{VERSION}-portable.zip"));
-    let assets = root().join("assets");
-    let mut missing = Vec::new();
     {
         let mut zip = zip::ZipWriter::new(File::create(&portable).map_err(|e| e.to_string())?);
         let deflate = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated);
-        let stored = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Stored)
-            .large_file(true);
         add(&mut zip, "bhippi.exe", &app, deflate)?;
-        for relative in BUNDLED_WALLPAPERS {
-            let source = assets.join(relative);
-            if !source.is_file() {
-                missing.push(*relative);
-                continue;
-            }
-            let media = !relative.ends_with(".md");
-            add(
-                &mut zip,
-                &format!("assets/{relative}"),
-                &source,
-                if media { stored } else { deflate },
-            )?;
-        }
         zip.finish().map_err(|e| e.to_string())?;
-    }
-    if !missing.is_empty() {
-        let message = format!("wallpapers not found (not in git; see PLAN.md): {missing:?}");
-        if require_media {
-            return Err(message);
-        }
-        eprintln!("warning: {message}");
     }
 
     let setup = out.join(format!("BhippiOS-Setup-{VERSION}.exe"));

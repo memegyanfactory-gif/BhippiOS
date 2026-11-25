@@ -29,8 +29,9 @@ pub struct OrchestratorSettings {
     pub max_children: usize,
     /// Double-tapping Ctrl opens the Orchestrator.
     pub double_ctrl: bool,
-    /// Double-tap Ctrl also works while another app is in front (a
-    /// low-level keyboard hook); off: only while Bhippi is in front.
+    /// Double-tap Ctrl also works while another app is in front or Bhippi is
+    /// minimised (a low-level keyboard hook; the default); off: only while
+    /// Bhippi is in front.
     pub double_ctrl_everywhere: bool,
     /// What one run's chats may cost, in US cents; 0 is no limit.
     pub budget_cents: u32,
@@ -43,7 +44,7 @@ impl Default for OrchestratorSettings {
             model: None,
             max_children: DEFAULT_MAX_CHILDREN,
             double_ctrl: true,
-            double_ctrl_everywhere: false,
+            double_ctrl_everywhere: true,
             budget_cents: DEFAULT_BUDGET_CENTS,
         }
     }
@@ -61,7 +62,7 @@ impl OrchestratorSettings {
                 .and_then(|n| n.parse().ok())
                 .map_or(defaults.max_children, |n: usize| n.clamp(1, 50)),
             double_ctrl: get(DOUBLE_CTRL_KEY).is_none_or(|v| v != "off"),
-            double_ctrl_everywhere: get(DOUBLE_CTRL_SCOPE_KEY).is_some_and(|v| v == "everywhere"),
+            double_ctrl_everywhere: get(DOUBLE_CTRL_SCOPE_KEY).is_none_or(|v| v != "app"),
             budget_cents: get(BUDGET_KEY)
                 .and_then(|n| n.parse().ok())
                 .map_or(defaults.budget_cents, |n: u32| n.min(MAX_BUDGET_CENTS)),
@@ -169,7 +170,7 @@ user's projects. You work through the `bhippi` MCP tools: project_list, project_
 project_open, project_continue (reopen a project's latest chat and see where it stands), \
 chat_spawn (start an agent chat in a project with a brief), chat_send, chat_status, \
 chat_result, handoff_create, app_state (what the user is looking at and what is running) and \
-app_navigate (show the desktop, a project, a chat, a settings page or Mission Control). Your \
+app_navigate (show a project, a chat, a settings page or Mission Control). Your \
 run has a cost budget for the chats it starts; when it is reached, chat_spawn and chat_send \
 are refused. Prefer delegating real work to chats in the right \
 project and checking on them over doing it yourself. Keep replies short. Work only inside the \
@@ -188,7 +189,7 @@ mod tests {
             model: Some("gpt-5".into()),
             max_children: 3,
             double_ctrl: false,
-            double_ctrl_everywhere: true,
+            double_ctrl_everywhere: false,
             budget_cents: 0,
         };
         chosen.save(&store).unwrap();
@@ -203,7 +204,10 @@ mod tests {
         store.set_setting(DOUBLE_CTRL_SCOPE_KEY, "sometimes").unwrap();
         let loaded = OrchestratorSettings::load(&store);
         assert_eq!(loaded.budget_cents, DEFAULT_BUDGET_CENTS);
-        assert!(!loaded.double_ctrl_everywhere);
+        // Anything but "app" is the default, Everywhere.
+        assert!(loaded.double_ctrl_everywhere);
+        store.set_setting(DOUBLE_CTRL_SCOPE_KEY, "app").unwrap();
+        assert!(!OrchestratorSettings::load(&store).double_ctrl_everywhere);
         store.set_setting(BUDGET_KEY, "99999999").unwrap();
         assert_eq!(OrchestratorSettings::load(&store).budget_cents, MAX_BUDGET_CENTS);
     }

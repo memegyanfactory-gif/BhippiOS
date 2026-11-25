@@ -1,5 +1,5 @@
-//! Small Windows helpers shared by the apps and computer-use code: COM on
-//! the current thread, wide strings, processes and top-level windows.
+//! Small Windows helpers for the computer-use code: COM on the current
+//! thread, processes and top-level windows.
 
 use std::path::PathBuf;
 
@@ -36,25 +36,6 @@ impl Drop for ComGuard {
             unsafe { CoUninitialize() };
         }
     }
-}
-
-/// A NUL-terminated (or full) UTF-16 buffer to a String.
-pub fn from_wide(buf: &[u16]) -> String {
-    let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..end])
-}
-
-/// Expands `%VAR%`s.
-pub fn expand_env(text: &str) -> String {
-    use windows::Win32::System::Environment::ExpandEnvironmentStringsW;
-    use windows::core::HSTRING;
-    if !text.contains('%') {
-        return text.to_string();
-    }
-    let mut buf = vec![0u16; 2048];
-    // SAFETY: an owned output buffer of the given length.
-    let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(text), Some(&mut buf)) };
-    if n == 0 || n as usize > buf.len() { text.to_string() } else { from_wide(&buf) }
 }
 
 pub fn hwnd(raw: isize) -> HWND {

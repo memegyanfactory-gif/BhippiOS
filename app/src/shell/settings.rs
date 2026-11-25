@@ -1,4 +1,4 @@
-//! Settings: a window over the desktop with a section list on the left.
+//! Settings: a sheet over the workspace with a section list on the left.
 
 use bhippi_ui::TextInput;
 use bhippi_ui::logos::provider_logo;
@@ -25,13 +25,12 @@ pub enum Section {
     Orchestrator,
     Voice,
     ComputerUse,
-    Desktop,
     Updates,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 16] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
@@ -46,7 +45,6 @@ impl Section {
         Self::Orchestrator,
         Self::Voice,
         Self::ComputerUse,
-        Self::Desktop,
         Self::Updates,
         Self::About,
     ];
@@ -67,7 +65,6 @@ impl Section {
             Self::Orchestrator => "Orchestrator",
             Self::Voice => "Voice",
             Self::ComputerUse => "Computer use",
-            Self::Desktop => "Desktop",
             Self::Updates => "Updates",
             Self::About => "About",
         }
@@ -99,7 +96,6 @@ impl Section {
             Self::Orchestrator => "orchestrator agent model chats per run double-tap ctrl",
             Self::Voice => "voice mic speech dictation wake word deepgram speak replies",
             Self::ComputerUse => "computer use allow list apps control screenshot",
-            Self::Desktop => "wallpaper weather city location apps dock",
             Self::Updates => "updates version channel beta token check release notes",
             Self::About => "about version licenses logs diagnostics export",
         }
@@ -153,7 +149,6 @@ pub struct McpForm {
 /// Settings window state kept by the shell.
 pub struct SettingsState {
     pub section: Section,
-    pub city_input: Option<Entity<TextInput>>,
     pub new_account: Option<super::accounts::NewAccount>,
     /// The section body's scroll position.
     pub scroll: ScrollHandle,
@@ -182,7 +177,6 @@ impl Default for SettingsState {
     fn default() -> Self {
         Self {
             section: Section::General,
-            city_input: None,
             new_account: None,
             scroll: ScrollHandle::new(),
             nav_scroll: ScrollHandle::new(),
@@ -199,8 +193,8 @@ impl Default for SettingsState {
 /// One line of the Agents section: id, name, status text, action, model count.
 type AgentRow = (String, String, String, Option<String>, Option<String>);
 
-const PANEL: u32 = 0x1d1d21ff;
-const ROW: u32 = 0xffffff0d;
+/// The settings sheet's distance from the window's edges.
+const SHEET_MARGIN: f32 = 24.;
 
 impl Shell {
     pub fn open_settings(&mut self, section: Section, cx: &mut Context<Self>) {
@@ -212,15 +206,15 @@ impl Shell {
         if section == Section::Updates {
             self.saw_update_settings();
         }
-        self.window_open = false;
-        self.picker_open = false;
-        self.sync_video(cx);
+        if section == Section::ComputerUse {
+            self.refresh_open_apps();
+        }
+        self.palette.open = false;
         cx.notify();
     }
 
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
-        self.settings.city_input = None;
         self.settings.edit = None;
         self.settings.mcp_form = None;
         self.settings.confirm = None;
@@ -268,59 +262,65 @@ impl Shell {
         for section in shown.iter().copied() {
             let selected = current == section;
             let item = div().id(SharedString::from(format!("settings-{}", section.label())));
+            // Like the sidebar's rows: 34 px, 8 px corners, the active fill.
             nav = nav.child(
-                bhippi_ui::focus::tab_stop(item, rgba(FOCUS_RING))
+                bhippi_ui::focus::tab_stop(item, glass::focus_ring())
                     .flex()
+                    .flex_none()
                     .items_center()
                     .justify_between()
-                    .px_3()
-                    .py_1p5()
-                    .rounded(px(6.))
+                    .h(px(34.))
+                    .px(px(10.))
+                    .rounded(px(8.))
+                    .text_size(px(14.))
                     .cursor_pointer()
-                    .when(selected, |s| s.bg(rgba(0xffffff1a)))
-                    .when(!selected, |s| s.text_color(glass::muted()).hover(|s| s.bg(rgba(ROW))))
+                    .when(selected, |s| s.bg(glass::selected()))
+                    .when(!selected, |s| {
+                        s.text_color(glass::muted()).hover(|s| s.bg(glass::control()))
+                    })
                     .child(section.label())
                     .when(section == Section::Updates && update_dot, |item| {
-                        item.child(div().size(px(7.)).rounded_full().bg(rgba(0x0a84ffff)))
+                        item.child(div().size(px(7.)).rounded_full().bg(glass::accent()))
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.section = section;
                         this.settings.scroll.set_offset(gpui::Point::default());
-                        this.settings.city_input = None;
                         this.settings.edit = None;
                         this.settings.confirm = None;
                         this.settings.notice = None;
                         if section == Section::Updates {
                             this.saw_update_settings();
                         }
+                        if section == Section::ComputerUse {
+                            this.refresh_open_apps();
+                        }
                         cx.notify();
                     })),
             );
         }
 
+        // The search field looks like the sidebar's open Search row.
         let nav = div()
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(196.))
+            .w(px(220.))
+            .bg(glass::well())
             .border_r_1()
             .border_color(glass::edge())
             .child(
-                div().p_3().child(
+                div().px_2().pt_4().pb_2().child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded(px(6.))
-                        .bg(rgba(0xffffff12))
-                        .border_1()
-                        .border_color(glass::edge())
-                        .text_size(px(13.))
+                        .gap(px(10.))
+                        .h(px(34.))
+                        .px(px(10.))
+                        .rounded(px(8.))
+                        .bg(glass::control())
+                        .text_size(px(14.))
                         .child(
                             bhippi_ui::icons::icon(bhippi_ui::icons::Icon::Search)
-                                .size(px(14.))
                                 .text_color(glass::muted()),
                         )
                         .child(div().flex_1().min_w_0().child(search.clone())),
@@ -347,68 +347,91 @@ impl Shell {
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
             Section::ComputerUse => self.render_computer_settings(cx),
-            Section::Desktop => self.render_desktop_settings(window, cx),
             Section::Updates => self.render_update_settings(cx),
             Section::About => self.render_about(cx),
         };
         ROW_QUERY.with(|q| *q.borrow_mut() = None);
 
+        // The same height as the window's title bar.
         let title_bar = div()
             .flex()
             .flex_none()
             .items_center()
             .gap_2()
-            .h(px(34.))
-            .px_3()
-            .bg(rgba(0x232326ff))
+            .h(px(44.))
+            .pl_4()
+            .pr_2()
             .border_b_1()
-            .border_color(rgba(0xffffff12))
-            .child(
-                div()
-                    .id("settings-close")
-                    .size(px(12.))
-                    .rounded_full()
-                    .bg(rgba(0xff5f57ff))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
-            )
+            .border_color(glass::edge())
             .child(
                 div()
                     .flex_1()
-                    .flex()
-                    .justify_center()
-                    .text_size(px(12.))
-                    .text_color(glass::muted())
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .child("Settings"),
             )
-            .child(div().w(px(12.)));
-
-        div()
-            .absolute()
-            .top(px(60.))
-            .left(px(120.))
-            .right(px(120.))
-            .bottom(px(100.))
-            .flex()
-            .flex_col()
-            .rounded(px(12.))
-            .overflow_hidden()
-            .bg(rgba(PANEL))
-            .border_1()
-            .border_color(glass::edge())
-            .shadow_2xl()
-            .child(title_bar)
+            .child(div().text_size(px(12.)).text_color(glass::faint()).child("Esc to close"))
             .child(
-                div().flex().flex_1().min_h_0().child(nav).child(
-                    div()
-                        .id("settings-body")
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.settings.scroll)
-                        .p_6()
-                        .child(body),
-                ),
+                bhippi_ui::focus::tab_stop(div().id("settings-close"), glass::focus_ring())
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(32.))
+                    .h(px(28.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(glass::control()))
+                    .child(
+                        bhippi_ui::icons::icon(bhippi_ui::icons::Icon::Close)
+                            .text_color(glass::muted()),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx))),
+            );
+
+        // A sheet over the workspace with equal margins on every side, on a
+        // dimmed backdrop; a click on the backdrop closes it.
+        div()
+            .id("settings-backdrop")
+            .occlude()
+            .size_full()
+            .flex()
+            .justify_center()
+            .p(px(SHEET_MARGIN))
+            .bg(rgba(0x0000004d))
+            .on_click(cx.listener(|this, _, _, cx| this.close_settings(cx)))
+            .child(
+                div()
+                    .id("settings")
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .max_w(px(1040.))
+                    .h_full()
+                    .rounded(px(8.))
+                    .overflow_hidden()
+                    .bg(glass::surface())
+                    .border_1()
+                    .border_color(glass::edge())
+                    .shadow_lg()
+                    .text_size(px(14.))
+                    .text_color(glass::text())
+                    // Clicks inside stay inside.
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(title_bar)
+                    .child(
+                        div().flex().flex_1().min_h_0().child(nav).child(
+                            div()
+                                .id("settings-body")
+                                .flex_1()
+                                .min_w_0()
+                                .overflow_y_scroll()
+                                .track_scroll(&self.settings.scroll)
+                                .px_6()
+                                .pt_4()
+                                .pb_6()
+                                .child(div().max_w(px(760.)).child(body)),
+                        ),
+                    ),
             )
             .into_any_element()
     }
@@ -418,14 +441,11 @@ impl Shell {
         let theme = crate::prefs::theme_pref(&self.store);
         let ui = crate::prefs::ui_prefs_from(&self.store);
         let launch = super::settings_pages::launch_at_signin();
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        page()
             .child(heading("General"))
             .child(setting_row(
                 "Theme",
-                "The project window, chats and panes. The desktop follows the wallpaper.",
+                "The window, chats, panes and dialogs.",
                 choices(
                     "theme",
                     ThemePref::ALL.map(|t| (t, t.label().to_string())),
@@ -567,7 +587,9 @@ impl Shell {
                     .px_3()
                     .py_2()
                     .rounded(px(8.))
-                    .bg(rgba(ROW))
+                    .bg(glass::row())
+                    .border_1()
+                    .border_color(glass::edge())
                     .child(mark)
                     .child(
                         div()
@@ -597,101 +619,11 @@ impl Shell {
             );
         }
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
+        page()
             .child(heading("Agents"))
             .child(note("Bhippi uses the agent CLIs you already have and your own sign-in for each. None is required. Updates are checked every few hours; nothing updates on its own."))
             .child(list)
             .into_any_element()
-    }
-
-    fn render_desktop_settings(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let config = self.weather.config();
-        let city_field = match &self.settings.city_input {
-            Some(input) => div()
-                .w(px(240.))
-                .px_2()
-                .py_1()
-                .rounded(px(6.))
-                .bg(rgba(0xffffff14))
-                .border_1()
-                .border_color(glass::edge())
-                .child(input.clone())
-                .into_any_element(),
-            None => div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().text_color(glass::muted()).child(config.city.clone()))
-                .child(
-                    button("city-edit", "Change")
-                        .on_click(cx.listener(|this, _, window, cx| this.edit_city(window, cx))),
-                )
-                .into_any_element(),
-        };
-        let _ = window;
-        let device = config.use_device_location;
-        let apps = self.render_apps_settings(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
-            .child(heading("Desktop"))
-            .child(setting_row(
-                "Wallpaper",
-                "Live or still presets, or your own video or image.",
-                button("open-wallpapers", "Choose wallpaper…").on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.settings_open = false;
-                        this.open_wallpaper_picker(cx);
-                    },
-                )),
-            ))
-            .child(setting_row(
-                "Weather city",
-                "Used when your location is off or unavailable.",
-                city_field,
-            ))
-            .child(setting_row(
-                "Use my current location",
-                "Windows asks for permission the first time.",
-                toggle("use-location", device).on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_weather(None, Some(!device), cx);
-                })),
-            ))
-            .child(apps)
-            .into_any_element()
-    }
-
-    fn edit_city(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.weather.config().city;
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new(cx);
-            input.set_placeholder("City, Country", cx);
-            input.set_max_lines(1, cx);
-            input.set_text(current, cx);
-            input
-        });
-        cx.subscribe_in(&input, window, |this, _, event, _, cx| {
-            if let bhippi_ui::TextInputEvent::Submit(city) = event {
-                let city = city.trim().to_string();
-                if !city.is_empty() {
-                    this.set_weather(Some(city), None, cx);
-                }
-                this.settings.city_input = None;
-                cx.notify();
-            }
-        })
-        .detach();
-        input.update(cx, |input, _| input.focus(window));
-        self.settings.city_input = Some(input);
-        cx.notify();
     }
 
     fn pick_projects_root(&mut self, cx: &mut Context<Self>) {
@@ -710,12 +642,49 @@ impl Shell {
     }
 }
 
+// One spacing scale for every settings page: pages are a column with
+// `PAGE_GAP` between their parts, rows are cards with `ROW_PAD_X` x
+// `ROW_PAD_Y` padding and 8 px corners, controls are 28 px tall.
+
+/// Between a page's heading, notes and rows.
+pub(super) const PAGE_GAP: f32 = 12.;
+const ROW_PAD_X: f32 = 16.;
+const ROW_PAD_Y: f32 = 12.;
+/// Height of buttons and segmented controls.
+const CONTROL_H: f32 = 28.;
+
+/// A settings page: its heading, notes and rows, `PAGE_GAP` apart.
+pub(super) fn page() -> gpui::Div {
+    div().flex().flex_col().gap(px(PAGE_GAP))
+}
+
+/// A page's title, 20 px semibold like the welcome title, with room under it.
 pub(super) fn heading(text: &'static str) -> impl IntoElement {
-    div().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(text)
+    div().pb_1().text_size(px(20.)).font_weight(FontWeight::SEMIBOLD).child(text)
 }
 
 pub(super) fn note(text: &str) -> impl IntoElement {
     div().text_size(px(13.)).text_color(glass::muted()).child(text.to_string())
+}
+
+/// The card every row sits on.
+fn row_card() -> gpui::Div {
+    div()
+        .px(px(ROW_PAD_X))
+        .py(px(ROW_PAD_Y))
+        .rounded(px(8.))
+        .bg(glass::row())
+        .border_1()
+        .border_color(glass::edge())
+}
+
+fn row_text(title: &'static str, detail: &'static str) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail))
 }
 
 pub(super) fn setting_row(
@@ -726,23 +695,11 @@ pub(super) fn setting_row(
     if !row_visible(title, detail) {
         return div().into_any_element();
     }
-    div()
+    row_card()
         .flex()
         .items_center()
         .gap_4()
-        .px_4()
-        .py_3()
-        .rounded(px(8.))
-        .bg(rgba(ROW))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail)),
-        )
+        .child(row_text(title, detail).flex_1().min_w_0())
         .child(div().flex_none().child(control))
         .into_any_element()
 }
@@ -757,26 +714,17 @@ pub(super) fn setting_block(
     if !row_visible(title, detail) {
         return div().into_any_element();
     }
-    div()
+    row_card()
         .flex()
         .flex_col()
         .gap_3()
-        .px_4()
-        .py_3()
-        .rounded(px(8.))
-        .bg(rgba(ROW))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail)),
-        )
+        .child(row_text(title, detail))
         .child(content)
         .into_any_element()
 }
 
-/// A row of choices, the current one highlighted.
+/// One pill-shaped segmented control: the options in a quiet well, the
+/// current one on a raised fill.
 pub(super) fn choices<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: impl IntoIterator<Item = (T, String)>,
@@ -784,12 +732,33 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
     cx: &mut Context<Shell>,
     on_pick: impl Fn(&mut Shell, T, &mut Context<Shell>) + Clone + 'static,
 ) -> impl IntoElement {
-    let mut row = div().flex().gap_1();
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded_full()
+        .bg(glass::well())
+        .border_1()
+        .border_color(glass::edge());
     for (ix, (value, label)) in options.into_iter().enumerate() {
         let on_pick = on_pick.clone();
+        let chosen = value == current;
+        let item = div().id(SharedString::from(format!("{id}-{ix}")));
         row = row.child(
-            button(SharedString::from(format!("{id}-{ix}")), label)
-                .when(value == current, |b| b.bg(rgba(0xffffff33)))
+            bhippi_ui::focus::tab_stop(item, glass::focus_ring())
+                .flex()
+                .items_center()
+                .h(px(CONTROL_H - 6.))
+                .px(px(12.))
+                .rounded_full()
+                .text_size(px(13.))
+                .cursor_pointer()
+                .when(chosen, |b| b.bg(glass::selected()).text_color(glass::text()))
+                .when(!chosen, |b| {
+                    b.text_color(glass::muted()).hover(|s| s.text_color(glass::text()))
+                })
+                .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     on_pick(this, value, cx);
                     cx.notify();
@@ -799,38 +768,39 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
     row
 }
 
-/// Focus rings on the settings window's dark glass.
-pub(super) const FOCUS_RING: u32 = 0x60a5faff;
-
+/// A plain button: a quiet fill and hairline, 28 px tall.
 pub(super) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    bhippi_ui::focus::tab_stop(div().id(id.into()), rgba(FOCUS_RING))
+    bhippi_ui::focus::tab_stop(div().id(id.into()), glass::focus_ring())
+        .flex()
+        .items_center()
+        .justify_center()
+        .h(px(CONTROL_H))
         .px_3()
-        .py_1()
         .rounded(px(6.))
-        .bg(rgba(0xffffff14))
+        .bg(glass::control())
         .border_1()
         .border_color(glass::edge())
         .text_size(px(13.))
         .cursor_pointer()
-        .hover(|s| s.bg(rgba(0xffffff24)))
+        .hover(|s| s.bg(glass::control_hover()))
         .child(label.into())
 }
 
 pub(super) fn toggle(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
-    bhippi_ui::focus::tab_stop(div().id(id), rgba(FOCUS_RING))
-        .w(px(38.))
-        .h(px(22.))
-        // 1 px padding inside the focus border keeps the knob at 18 px.
+    bhippi_ui::focus::tab_stop(div().id(id), glass::focus_ring())
+        .w(px(36.))
+        .h(px(20.))
+        // 1 px padding inside the focus border keeps the knob at 16 px.
         .p(px(1.))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { rgba(0x34c759ff) } else { rgba(0xffffff26) })
+        .bg(if on { glass::accent() } else { glass::control_hover() })
         .flex()
         .when(on, |d| d.justify_end())
-        .child(div().size(px(18.)).rounded_full().bg(rgba(0xffffffff)))
+        .child(div().size(px(16.)).m(px(1.)).rounded_full().bg(rgba(0xffffffff)))
 }
 
 impl Shell {
@@ -872,7 +842,7 @@ impl Shell {
                     SharedString::from(format!("orch-agent-{}", agent.id)),
                     agent.display_name.clone(),
                 )
-                .when(agent.id == settings.agent, |b| b.bg(rgba(0xffffff33)))
+                .when(agent.id == settings.agent, |b| b.bg(glass::selected()))
                 .on_click(cx.listener(save(Box::new(move |s| {
                     s.agent = id.clone();
                     s.model = None;
@@ -881,7 +851,7 @@ impl Shell {
         }
         let mut models = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.)).child(
             button("orch-model-default", "Default")
-                .when(settings.model.is_none(), |b| b.bg(rgba(0xffffff33)))
+                .when(settings.model.is_none(), |b| b.bg(glass::selected()))
                 .on_click(cx.listener(save(Box::new(|s| s.model = None)))),
         );
         if let Some(Ok(list)) =
@@ -895,7 +865,7 @@ impl Shell {
                         bhippi_ui::composer::model_label(model),
                     )
                     .when(settings.model.as_deref() == Some(model.id.as_str()), |b| {
-                        b.bg(rgba(0xffffff33))
+                        b.bg(glass::selected())
                     })
                     .on_click(cx.listener(save(Box::new(move |s| s.model = Some(id.clone()))))),
                 );
@@ -918,7 +888,7 @@ impl Shell {
             if budget == 0 { "No limit".to_string() } else { usd(f64::from(budget) / 100.) };
         let scope = |id: &'static str, label: &'static str, on: bool, value: bool| {
             button(id, label)
-                .when(on, |b| b.bg(rgba(0xffffff33)))
+                .when(on, |b| b.bg(glass::selected()))
                 .on_click(cx.listener(save(Box::new(move |s| s.double_ctrl_everywhere = value))))
         };
         let hook_note = match (&self.orchestrator.hook_error, everywhere && double) {
@@ -929,15 +899,14 @@ impl Shell {
             _ => None,
         };
 
-        div()
-            .flex()
-            .flex_col()
-            .gap_5()
+        page()
             .child(heading("Orchestrator"))
             .child(note(
-                "One lead agent above every project. Double-tap Ctrl anywhere in Bhippi to talk \
-                 to it; it can create and open projects and start, check on and hand off chats \
-                 with any agent. It works in its own folder, not in your projects.",
+                "One lead agent above every project. Double-tap Ctrl to talk to it: a small \
+                 bubble opens on top of whatever you are doing, even with Bhippi minimised. Drag \
+                 it anywhere and it comes back there. It can create and open projects and start, \
+                 check on and hand off chats with any agent. It works in its own folder, not in \
+                 your projects.",
             ))
             .child(setting_row(
                 "Agent",
@@ -999,8 +968,9 @@ impl Shell {
             ))
             .child(setting_row(
                 "Where",
-                "Everywhere also works while another app is in front: Bhippi comes forward with \
-                 the Orchestrator open. It needs a keyboard hook, which sees every key press; \
+                "Everywhere (the default) also works while another app is in front or Bhippi is \
+                 minimised; the bubble opens on top and Bhippi's window stays where it is. It \
+                 needs a keyboard hook, which sees every key press; \
                  Bhippi only checks whether Ctrl went down or up alone, and never records or \
                  stores any key.",
                 div()
@@ -1017,7 +987,7 @@ impl Shell {
                             .child(scope("orch-ctrl-everywhere", "Everywhere", everywhere, true)),
                     )
                     .children(hook_note.map(|text| {
-                        div().text_size(px(12.)).text_color(rgba(0xffffff80)).child(text)
+                        div().text_size(px(12.)).text_color(glass::muted()).child(text)
                     })),
             ))
             .into_any_element()
@@ -1030,7 +1000,7 @@ impl Shell {
         for (mode, label, _) in bhippi_ui::composer::MODES {
             choices = choices.child(
                 button(SharedString::from(format!("default-mode-{}", mode.as_str())), label)
-                    .when(mode == current, |b| b.bg(rgba(0xffffff33)))
+                    .when(mode == current, |b| b.bg(glass::selected()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let bypass = mode == bhippi_protocol::PermissionMode::FullAuto;
                         if bypass && !crate::prefs::bypass_allowed(&this.store) {

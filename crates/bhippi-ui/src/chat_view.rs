@@ -106,6 +106,9 @@ pub struct ChatView {
     /// The header row (title, project, branch). Hosts whose title bar
     /// already names the chat hide it.
     show_header: bool,
+    /// A small host (the Orchestrator bubble): a one-line empty state, a
+    /// composer without the attach button and the model and mode row.
+    compact: bool,
     /// Bottom-left and bottom-right corner radii, so the background follows
     /// a rounded window frame.
     bottom_corners: (Pixels, Pixels),
@@ -203,6 +206,7 @@ impl ChatView {
             closable: false,
             highlighted: false,
             show_header: true,
+            compact: false,
             bottom_corners: (px(0.), px(0.)),
             input,
             list_state,
@@ -273,6 +277,14 @@ impl ChatView {
     pub fn set_header_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.show_header != visible {
             self.show_header = visible;
+            cx.notify();
+        }
+    }
+
+    /// The compact look for a small host (see the field).
+    pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
+        if self.compact != compact {
+            self.compact = compact;
             cx.notify();
         }
     }
@@ -919,7 +931,20 @@ impl ChatView {
             })
     }
 
-    fn render_empty(&self, theme: &Theme, cx: &App) -> impl IntoElement {
+    fn render_empty(&self, theme: &Theme, cx: &App) -> AnyElement {
+        if self.compact {
+            return div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .px_4()
+                .text_size(px(13.))
+                .text_color(theme.text_muted)
+                .child("Ask anything, or talk with the mic.")
+                .into_any_element();
+        }
         let title =
             if self.chat_name.is_empty() { "New chat".into() } else { self.chat_name.clone() };
         let hint = if ui_prefs(cx).ctrl_enter_sends {
@@ -938,6 +963,7 @@ impl ChatView {
             .px_6()
             .child(div().text_size(px(24.)).font_weight(FontWeight::MEDIUM).child(title))
             .child(div().text_size(px(14.)).text_color(theme.text_muted).child(hint))
+            .into_any_element()
     }
 
     /// The chat's agent cannot run: not installed, signed out, or broken.
@@ -1053,7 +1079,8 @@ impl ChatView {
             send_button("send", Icon::ArrowUp, theme, false)
         };
 
-        let controls = self.render_chips(theme, cx);
+        let compact = self.compact;
+        let controls = if compact { None } else { self.render_chips(theme, cx) };
         let popover = self.render_popover(theme, window, cx);
 
         div()
@@ -1062,9 +1089,8 @@ impl ChatView {
             .flex_none()
             .items_center()
             .w_full()
-            .px_6()
-            .pt_1()
-            .pb_2()
+            .when(!compact, |d| d.px_6().pt_1().pb_2())
+            .when(compact, |d| d.px_2().pb_2())
             .child(
                 div()
                     .id("composer")
@@ -1074,9 +1100,9 @@ impl ChatView {
                     .gap_1()
                     .w_full()
                     .max_w(px(COLUMN_WIDTH))
-                    .min_h(px(52.))
-                    .p(px(9.))
-                    .rounded(px(14.))
+                    .min_h(px(if compact { 44. } else { 52. }))
+                    .p(px(if compact { 5. } else { 9. }))
+                    .rounded(px(if compact { 12. } else { 14. }))
                     .bg(theme.bg_raised)
                     .border_1()
                     // A visible edge (3:1 against the window) while typing.
@@ -1087,12 +1113,14 @@ impl ChatView {
                     })
                     .cursor_text()
                     .on_click(cx.listener(|this, _, window, cx| this.focus_input(window, cx)))
-                    .child(
-                        icon_button("attach", Icon::Plus, theme)
-                            .size(px(32.))
-                            .rounded(px(9.))
-                            .tooltip(picker::tooltip("Attach files (coming soon)")),
-                    )
+                    .when(!compact, |row| {
+                        row.child(
+                            icon_button("attach", Icon::Plus, theme)
+                                .size(px(32.))
+                                .rounded(px(9.))
+                                .tooltip(picker::tooltip("Attach files (coming soon)")),
+                        )
+                    })
                     .child(div().flex_1().min_w_0().py(px(5.)).px_1().child(self.input.clone()))
                     .child(match self.mic {
                         None => icon_button("dictate", Icon::Mic, theme)

@@ -9,29 +9,30 @@
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
 //!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, `pane-browser`,
-//!   or two stacked, e.g. `pane-diff+terminal`; `browser` for the dock's browser
-//!   window. Browser views show a local `data:` page, so no network is needed.
-//!   `orchestrator`: the Orchestrator bubble over the desktop, after one
-//!   exchange with the demo agent; `handoff`: the Hand off dialog on Sun;
+//!   or two stacked, e.g. `pane-diff+terminal`. Browser views show a local
+//!   `data:` page, so no network is needed.
+//!   `orchestrator`: the Orchestrator bubble (its own always-on-top window)
+//!   after one exchange with the demo agent; `orchestrator-pill`: the bubble
+//!   collapsed to its pill; `orchestrator-docked`: the run maximised into the
+//!   app window; `handoff`: the Hand off dialog on Sun;
 //!   `handoff-card`: the chat a handoff started ("Continued from Sun").
 //!   `settings-voice`: Settings › Voice (`settings-voice-wake`: its wake
 //!   word and dictation part); `voice-listening`: the bubble
 //!   listening, with a made-up level stream (the mic is never opened).
-//!   `settings-apps`, `apps-launcher`, `apps-menu`: Windows apps in the
-//!   dock with a made-up list (system programs, for real icons; nothing is
-//!   launched). `settings-computer`: Settings › Computer use (left off);
+//!   `settings-computer`: Settings › Computer use (left off);
 //!   `computer-banner`: the in-control strip as it would look (no
 //!   screenshot is taken and no input is sent).
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
-//!   downloaded update and the menu bar badge (no network, no token read).
+//!   downloaded update and the title bar badge (no network, no token read).
 //!   `settings-chats`, `settings-permissions` (`settings-bypass`: its
 //!   confirmation), `settings-terminal`, `settings-browser`, `settings-git`,
 //!   `settings-mcp` (two made-up servers), `settings-notifications`,
 //!   `settings-keyboard`, `settings-about`, `settings-search` ("scroll"
-//!   typed in the settings search). `palette` (Ctrl+K in the project
-//!   window), `palette-query` ("mer" typed), `palette-desktop` ("term" over
-//!   the desktop). Empty and error states: `bypass-confirm`,
+//!   typed in the settings search). `palette` (Ctrl+K), `palette-query`
+//!   ("mer" typed). `new-project`: the New project dialog; `add-menu`: the
+//!   sidebar's Add project menu; `app-menu`: the menu above the sidebar's
+//!   Bhippi OS row. Empty and error states: `bypass-confirm`,
 //!   `chat-signed-out` (Codex), `chat-not-installed` (Gemini),
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
@@ -96,6 +97,8 @@ pub fn run(
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
                     "agents" => workspace.open_agent_menu(),
+                    "add-menu" => workspace.demo_sidebar_menu(true, cx),
+                    "app-menu" => workspace.demo_sidebar_menu(false, cx),
                     "bypass-confirm" => workspace.demo_bypass_confirm(),
                     "sidebar-empty" => workspace.demo_no_projects(cx),
                     // The newest chat (unstarted) on an agent that cannot run:
@@ -303,7 +306,6 @@ pub fn run(
                 cx.notify();
             });
             let _ = window.update(cx, |shell, window, cx| match show.as_str() {
-                "desktop" => shell.close_window(cx),
                 "budget-reached" => {
                     // The run's chats spent $0.25 (a "usage" turn); a $0.20 budget is reached.
                     let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
@@ -312,29 +314,30 @@ pub fn run(
                     settings.budget_cents = 20;
                     let _ = settings.save(&locked);
                     drop(locked);
-                    shell.close_window(cx);
-                    shell.open_orchestrator(window, cx);
+                    shell.open_orchestrator(cx);
                 }
                 "settings-voice-devices" => {
                     shell.demo_voice_devices();
                     shell.open_settings(Section::Voice, cx);
                 }
-                "orchestrator" => {
-                    shell.close_window(cx);
-                    shell.open_orchestrator(window, cx);
+                "orchestrator" | "orchestrator-pill" => {
+                    shell.open_orchestrator(cx);
                     shell.send_to_orchestrator(
                         "Plan the invoice tracker, then start its backend in Demo Project.",
                         cx,
                     );
-                }
-                "browser" => {
-                    if let Some(web) = shell.web() {
-                        let page = bhippi_browser::data_url(DEMO_PAGE);
-                        let _ = web.host.open_tab(Some(&page), bhippi_browser::TabOwner::User);
+                    if show == "orchestrator-pill" {
+                        shell.demo_collapse_orchestrator(cx);
                     }
-                    shell.open_browser(cx)
                 }
-                "picker" => shell.open_wallpaper_picker(cx),
+                "orchestrator-docked" => {
+                    shell.send_to_orchestrator(
+                        "Plan the invoice tracker, then start its backend in Demo Project.",
+                        cx,
+                    );
+                    shell.dock_orchestrator(window, cx);
+                }
+                "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
                 "settings-chats" => shell.open_settings(Section::Chats, cx),
                 "settings-permissions" => shell.open_settings(Section::Permissions, cx),
@@ -372,21 +375,10 @@ pub fn run(
                     shell.open_settings(Section::General, cx);
                     shell.demo_settings_search("scroll", cx);
                 }
-                "palette" => {
-                    shell.open_window(cx);
-                    shell.demo_palette("", window, cx);
-                }
-                "palette-query" => {
-                    shell.open_window(cx);
-                    shell.demo_palette("mer", window, cx);
-                }
-                "palette-desktop" => {
-                    shell.close_window(cx);
-                    shell.demo_palette("term", window, cx);
-                }
+                "palette" => shell.demo_palette("", window, cx),
+                "palette-query" => shell.demo_palette("mer", window, cx),
                 "focus-settings" => shell.open_settings(Section::General, cx),
                 "settings-agents" => shell.open_settings(Section::Agents, cx),
-                "settings-desktop" => shell.open_settings(Section::Desktop, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
                 "settings-voice-wake" => {
@@ -395,25 +387,8 @@ pub fn run(
                 }
                 "voice-listening" => {
                     // A made-up level stream; the mic is never opened.
-                    shell.close_window(cx);
-                    shell.open_orchestrator(window, cx);
+                    shell.open_orchestrator(cx);
                     shell.demo_voice(cx);
-                }
-                // Windows apps with a made-up list; nothing is launched.
-                "settings-apps" => {
-                    shell.open_settings(Section::Desktop, cx);
-                    shell.demo_apps(true, window, cx);
-                    shell.scroll_settings_to_bottom();
-                }
-                "apps-launcher" => {
-                    shell.close_window(cx);
-                    shell.demo_apps(false, window, cx);
-                    shell.open_launcher(cx);
-                }
-                "apps-menu" => {
-                    shell.close_window(cx);
-                    shell.demo_apps(false, window, cx);
-                    shell.demo_app_menu(cx);
                 }
                 // Computer use: its settings (left off), and the in-control
                 // strip as it would look; nothing is captured or sent.
@@ -421,21 +396,18 @@ pub fn run(
                     shell.demo_allow_list(cx);
                     shell.open_settings(Section::ComputerUse, cx);
                 }
-                "computer-banner" => {
-                    shell.close_window(cx);
-                    shell.demo_computer(cx);
-                }
+                "computer-banner" => shell.demo_computer(cx),
                 // Settings › Updates as the run left it (offline: no checks),
-                // or with a made-up downloaded update and the menu bar badge.
+                // or with a made-up downloaded update and the title bar badge.
                 "settings-updates" => shell.open_settings(Section::Updates, cx),
                 "settings-updates-ready" | "settings-updates-notes" => {
-                    shell.close_window(cx);
                     shell.demo_updates();
                     shell.open_settings(Section::Updates, cx);
                     if show == "settings-updates-notes" {
                         shell.scroll_settings_to_bottom();
                     }
                 }
+                "update-badge" => shell.demo_updates(),
                 "settings-accounts" => {
                     // One extra sign-in for Claude, inside the throwaway data folder.
                     let root = data_dir.join("profiles");
@@ -443,7 +415,7 @@ pub fn run(
                     let _ = core.create_profile_account("claude", "Work", &root);
                     shell.open_settings(Section::Accounts, cx)
                 }
-                _ => shell.open_window(cx),
+                _ => {}
             });
             // Keyboard focus as Tab leaves it: rings on, a few stops along.
             let tabs = match show.as_str() {
@@ -758,13 +730,56 @@ async fn check(
                 failures.push(format!("could not save the Orchestrator settings: {err}"));
             }
         }
-        let opened = window
+        // The bubble opens in its own window, at the place saved for it.
+        let saved = window
             .update(cx, |shell, window, cx| {
-                shell.open_orchestrator(window, cx);
+                let area = cx.primary_display()?.bounds();
+                let anchor = (
+                    f32::from(area.origin.x) + crate::shell::bubble::WIDTH / 2. + 40.,
+                    f32::from(area.origin.y) + crate::shell::bubble::HEIGHT + 30.,
+                );
+                let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+                let text = format!("{} {}", anchor.0, anchor.1);
+                let _ = locked.set_setting(crate::shell::bubble::BUBBLE_KEY, &text);
+                drop(locked);
+                shell.apply_orchestrator_settings(window, cx);
+                Some(anchor)
+            })
+            .ok()
+            .flatten();
+        let opened = window
+            .update(cx, |shell, _, cx| {
+                shell.open_orchestrator(cx);
                 let id = shell.orchestrator_chat().map(String::from);
                 (shell.is_orchestrator_open(), id)
             })
             .ok();
+        let main: gpui::AnyWindowHandle = window.into();
+        let mut bubble = None;
+        for _ in 0..30 {
+            timer(100).await;
+            bubble = window.update(cx, |shell, _, _| shell.bubble_window()).ok().flatten();
+            if bubble.is_some() {
+                break;
+            }
+        }
+        timer(300).await;
+        let placed =
+            bubble.and_then(|b| b.update(cx, |_, w, _| crate::shell::bubble::anchor_of(w)).ok());
+        let at_saved = matches!((saved, placed), (Some(s), Some(p))
+            if (s.0 - p.0).abs() <= 2. && (s.1 - p.1).abs() <= 2.);
+        if bubble.is_none() || bubble == Some(main) || !at_saved {
+            failures.push(format!(
+                "the bubble window: {:?} (app window {:?}), saved at {saved:?}, opened at {placed:?}",
+                bubble.map(|b| b.window_id()),
+                main.window_id()
+            ));
+        }
+        let bubble_report = serde_json::json!({
+            "ownWindow": bubble.is_some() && bubble != Some(main),
+            "savedAt": saved.map(|s| [s.0, s.1]),
+            "openedAt": placed.map(|p| [p.0, p.1]),
+        });
         let endpoint = window
             .update(cx, |shell, _, _| shell.mcp().map(|m| (m.host_port(), m.token().to_string())))
             .ok()
@@ -797,7 +812,21 @@ async fn check(
             }
             other => failures.push(format!("the Orchestrator did not open: {other:?}")),
         }
+        orchestrator["bubble"] = bubble_report;
         let _ = window.update(cx, |shell, _, cx| shell.close_orchestrator(cx));
+        // Closed: it fades and its window goes; the app window stays.
+        let mut gone = false;
+        for _ in 0..30 {
+            timer(100).await;
+            gone =
+                window.update(cx, |shell, _, _| shell.bubble_window().is_none()).unwrap_or(false);
+            if gone {
+                break;
+            }
+        }
+        if !gone {
+            failures.push("the bubble window did not close".into());
+        }
 
         // Double-tap Ctrl Everywhere turned on: the smoke run still never
         // installs the keyboard hook.
@@ -824,27 +853,33 @@ async fn check(
         }
     }
 
-    // The desktop: Today counts what just happened; a new project gets a folder and a repo.
-    let today = window.update(cx, |shell, _, cx| {
-        shell.close_window(cx);
-        shell.today().clone()
-    });
-    match &today {
-        Ok(t) if t.messages >= talkers.len() && t.chats >= talkers.len() => {}
-        other => {
-            failures.push(format!("Today shows {other:?}, expected {} messages", talkers.len()))
-        }
+    // The app window is a normal window of the fixed smoke size, drawing its
+    // own title bar; a new project gets a folder and a repo.
+    let frame = window
+        .update(cx, |_, window, _| {
+            let b = window.bounds();
+            (
+                f32::from(b.size.width).round(),
+                f32::from(b.size.height).round(),
+                window.is_maximized(),
+            )
+        })
+        .ok();
+    let (w, h) = crate::shell::window_state::DEFAULT_SIZE;
+    if frame != Some((w, h, false)) {
+        failures.push(format!("the app window is {frame:?}, expected {w}x{h}, not maximised"));
     }
     let projects_root = data_dir.join("projects");
     let created = window.update(cx, |shell, window, cx| {
         shell.set_projects_root(projects_root.clone());
+        shell.start_new_project(window, cx);
         let made = shell.create_project("Fresh App", window, cx);
         let bad = shell.create_project("bad:name", window, cx);
-        (made, bad.is_err(), shell.is_window_open())
+        (made, bad.is_err(), shell.is_new_project_open())
     });
     let fresh = projects_root.join("Fresh App");
     match &created {
-        Ok((Ok(path), true, true)) if *path == fresh && fresh.join(".git").is_dir() => {}
+        Ok((Ok(path), true, false)) if *path == fresh && fresh.join(".git").is_dir() => {}
         other => failures.push(format!("creating a project failed: {other:?}")),
     }
     let fresh_chat = ws(window, cx, |w, _, _| {
@@ -853,39 +888,6 @@ async fn check(
     });
     if fresh_chat.ok() != Some(true) {
         failures.push("the new project did not get a first chat".into());
-    }
-    let wallpaper = window
-        .update(cx, |shell, _, _| shell.wallpaper().map(|p| p.display().to_string()))
-        .ok()
-        .flatten();
-    // The preset media is not in git, so CI has none; with it, the default is a live video
-    // that plays on the desktop and pauses behind the projects window.
-    let has_presets = wallpaper.is_some();
-    let mut live = None;
-    if has_presets && wallpaper.as_deref().is_some_and(|p| p.ends_with(".mp4")) {
-        let on_desktop = window
-            .update(cx, |shell, _, cx| {
-                shell.close_window(cx);
-                shell.video_playing(cx)
-            })
-            .unwrap_or(false);
-        let behind_window = window
-            .update(cx, |shell, _, cx| {
-                shell.open_window(cx);
-                let playing = shell.video_playing(cx);
-                shell.close_window(cx);
-                playing
-            })
-            .unwrap_or(true);
-        // An automated run often has another window in front; then the wallpaper rightly
-        // stays paused, so only check that it pauses behind the projects window.
-        let active = window.update(cx, |shell, _, _| shell.is_app_active()).unwrap_or(false);
-        if (active && !on_desktop) || behind_window {
-            failures.push(format!(
-                "live wallpaper: playing on the desktop {on_desktop}, behind the window {behind_window}"
-            ));
-        }
-        live = Some(!behind_window);
     }
 
     // Voice is never started in the smoke run, so the mic stays closed; and on a
@@ -930,9 +932,7 @@ async fn check(
     let ok = failures.is_empty();
     let report = serde_json::json!({
         "updates": updates,
-        "today": today.ok().map(|t| format!("{} chats, {} messages, {} tokens", t.chats, t.messages, t.tokens)),
-        "wallpaper": wallpaper,
-        "livePausesBehindWindow": live,
+        "window": frame.map(|(w, h, maximized)| serde_json::json!({ "size": [w, h], "maximized": maximized })),
         "version": env!("CARGO_PKG_VERSION"),
         "agent": agent,
         "projects": projects,
@@ -1307,10 +1307,10 @@ fn orchestrator_check(
     let state_project = wait_state(9, &format!("in {project}"))?;
     let settings = call(10, "app_navigate", json!({ "target": "settings voice" }))?;
     let state_settings = wait_state(11, "Showing: settings › Voice")?;
-    call(12, "app_navigate", json!({ "target": "desktop" }))?;
-    let state_desktop = wait_state(13, "Showing: desktop")?;
-    if !state_desktop.contains("This run: 1 of 6 chats started, spent $0.00 of $5.00.") {
-        return Err(format!("app_state's run line: {state_desktop}"));
+    call(12, "app_navigate", json!({ "target": "home" }))?;
+    let state_home = wait_state(13, "Showing: projects window")?;
+    if !state_home.contains("This run: 1 of 6 chats started, spent $0.00 of $5.00.") {
+        return Err(format!("app_state's run line: {state_home}"));
     }
     match call(14, "app_navigate", json!({ "target": "kitchen" })) {
         Err(err) if err.contains("Targets:") => {}
@@ -1380,7 +1380,7 @@ fn orchestrator_check(
         "appState": [
             line(&state_project, "Focused chat"),
             line(&state_settings, "Showing"),
-            line(&state_desktop, "Showing"),
+            line(&state_home, "Showing"),
             line(&state_continued, "Focused chat"),
         ],
         "projectContinue": continued.lines().next(),

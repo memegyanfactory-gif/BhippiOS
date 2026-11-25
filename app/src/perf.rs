@@ -1,8 +1,7 @@
 //! `--perf`: a frame-time benchmark against a throwaway data folder.
 //!
 //! One project with eight demo-agent chats; one of them holds 10,000 stored
-//! messages. Four chats are on screen (2x2, the long one among them) with the
-//! live wallpaper kept playing around the projects window. Three phases are
+//! messages. Four chats are on screen (2x2, the long one among them). Three phases are
 //! timed: `idle` (nothing happening), `scroll` (the long chat scrolled
 //! upwards every 16 ms) and `stream` (all eight chats streaming markdown from
 //! the demo agent at once, four of them on screen). Prints `PERF {json}` with
@@ -36,8 +35,7 @@ const FRAME_BUDGET_MS: f32 = 16.7;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 
-/// True in a `--perf` run: the shell records frame times and keeps the
-/// wallpaper playing behind the projects window.
+/// True in a `--perf` run: the shell records frame times.
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
@@ -265,15 +263,10 @@ async fn bench(
         ws(window, cx, |w, _, cx| w.chat_view(&long).map_or(0, |v| v.read(cx).transcript().len()))
             .unwrap_or(0);
 
-    let _ = window.update(cx, |shell, window, cx| {
-        shell.open_window(cx);
-        shell.keep_wallpaper_playing(cx);
-        window.on_next_frame(tick);
-    });
+    let _ = window.update(cx, |_, window, _| window.on_next_frame(tick));
     timer(1000).await;
-    let wallpaper = window.update(cx, |shell, _, cx| shell.video_playing(cx)).unwrap_or(false);
 
-    // Idle: the wallpaper plays, nothing else moves.
+    // Idle: nothing moves.
     set_phase(Some("idle"));
     timer(3000).await;
 
@@ -360,7 +353,6 @@ async fn bench(
         "everyMs": every,
         "streamSeconds": (f64::from(stream_secs) * 10.).round() / 10.,
         "streamedBytesOnScreen": streamed,
-        "wallpaperPlaying": wallpaper,
         "phases": report(),
     })
 }
