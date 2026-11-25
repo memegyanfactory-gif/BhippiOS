@@ -70,8 +70,9 @@ impl Theme {
             bg_active: rgb(0xe2e2e2),
             border: rgb(0xe0e0e0),
             text: rgb(0x1d1d1d),
-            text_muted: rgb(0x5f5f5f),
-            text_faint: rgb(0x8f8f8f),
+            // Secondary text keeps 4.5:1 on every light surface (WCAG AA).
+            text_muted: rgb(0x555555),
+            text_faint: rgb(0x6b6b6b),
             accent: rgb(0x2563eb),
             success: rgb(0x16a34a),
             warn: rgb(0xb7791f),
@@ -102,8 +103,9 @@ impl Theme {
             bg_active: rgb(0x333333),
             border: rgb(0x2e2e2e),
             text: rgb(0xe8e8e8),
-            text_muted: rgb(0xa0a0a0),
-            text_faint: rgb(0x7a7a7a),
+            // Secondary text keeps 4.5:1 on every dark surface (WCAG AA).
+            text_muted: rgb(0xa8a8a8),
+            text_faint: rgb(0x959595),
             accent: rgb(0x3b82f6),
             success: rgb(0x57d68d),
             warn: rgb(0xd7a35b),
@@ -206,4 +208,56 @@ pub fn set_ui_prefs(prefs: UiPrefs, cx: &mut App) {
 /// The current UI preferences (defaults until set).
 pub fn ui_prefs(cx: &App) -> UiPrefs {
     cx.try_global::<UiPrefs>().copied().unwrap_or_default()
+}
+
+/// WCAG contrast ratio of two opaque colours (1 to 21).
+pub fn contrast(a: Rgba, b: Rgba) -> f32 {
+    fn luminance(c: Rgba) -> f32 {
+        let channel = |v: f32| {
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b)
+    }
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contrast_matches_known_values() {
+        assert!((contrast(rgb(0x000000), rgb(0xffffff)) - 21.).abs() < 0.01);
+        assert!((contrast(rgb(0x777777), rgb(0xffffff)) - 4.48).abs() < 0.02);
+    }
+
+    /// Body and secondary text stay readable (WCAG AA, 4.5:1) on every
+    /// surface they are drawn on, in both themes.
+    #[test]
+    fn text_meets_aa_on_every_surface() {
+        for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
+            let surfaces = [
+                ("bg", theme.bg),
+                ("sidebar", theme.bg_sidebar),
+                ("raised", theme.bg_raised),
+                ("panel", theme.panel),
+                ("popover", theme.popover),
+                ("code", theme.code_bg),
+            ];
+            for (surface, bg) in surfaces {
+                for (role, fg) in
+                    [("text", theme.text), ("muted", theme.text_muted), ("faint", theme.text_faint)]
+                {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 4.5, "{name}: {role} on {surface} is {ratio:.2}:1");
+                }
+            }
+            // Selected and hovered rows hold muted text.
+            for (surface, bg) in [("hover", theme.bg_hover), ("active", theme.bg_active)] {
+                let ratio = contrast(theme.text_muted, bg);
+                assert!(ratio >= 4.5, "{name}: muted on {surface} is {ratio:.2}:1");
+            }
+        }
+    }
 }

@@ -13,14 +13,16 @@ use std::ops::Range;
 use gpui::{
     App, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter, FocusHandle,
     Focusable, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollWheelEvent, SharedString, UTF16Selection, Window, actions, div, point, prelude::*,
-    px,
+    Point, ScrollWheelEvent, SharedString, Task, UTF16Selection, Window, actions, div, point,
+    prelude::*, px,
 };
 
 use self::element::{InputLayout, TextElement};
 use crate::theme::{FONT_UI, active_theme};
 
 const KEY_CONTEXT: &str = "BhippiTextInput";
+/// How long the caret stays shown, then hidden, while blinking.
+const CARET_BLINK: std::time::Duration = std::time::Duration::from_millis(530);
 
 actions!(
     bhippi_text_input,
@@ -125,6 +127,13 @@ pub struct TextInput {
     /// Horizontal position kept across Up/Down moves.
     goal_x: Option<Pixels>,
     last_layout: Option<InputLayout>,
+    /// The caret's blink phase: shown while true.
+    cursor_on: bool,
+    /// Toggles `cursor_on` while the input has focus.
+    blink: Option<Task<()>>,
+    /// Caret position and text length at the last render; a change restarts
+    /// the blink with the caret shown, so it stays solid while typing.
+    blink_key: (usize, usize),
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -138,7 +147,8 @@ impl Focusable for TextInput {
 impl TextInput {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            focus_handle: cx.focus_handle(),
+            // Reachable with Tab, like every other control.
+            focus_handle: cx.focus_handle().tab_stop(true),
             content: String::new(),
             placeholder: SharedString::default(),
             selected_range: 0..0,
@@ -151,7 +161,43 @@ impl TextInput {
             scroll_to_cursor: false,
             goal_x: None,
             last_layout: None,
+            cursor_on: true,
+            blink: None,
+            blink_key: (0, 0),
         }
+    }
+
+    /// Starts, restarts or stops the caret blink to match focus and edits.
+    fn sync_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.focus_handle.is_focused(window) && !self.disabled;
+        let key = (self.cursor_offset(), self.content.len());
+        if !focused {
+            self.blink = None;
+            self.cursor_on = true;
+            return;
+        }
+        if self.blink.is_some() && key == self.blink_key {
+            return;
+        }
+        self.blink_key = key;
+        self.cursor_on = true;
+        self.blink = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CARET_BLINK).await;
+                let alive = this.update(cx, |this, cx| {
+                    this.cursor_on = !this.cursor_on;
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Whether the caret is in the visible half of its blink.
+    pub(crate) fn caret_visible(&self) -> bool {
+        self.cursor_on
     }
 
     pub fn text(&self) -> &str {
@@ -671,6 +717,7 @@ impl TextInput {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
+        self.sync_blink(window, cx);
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus_handle)

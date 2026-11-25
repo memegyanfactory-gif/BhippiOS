@@ -14,6 +14,8 @@
 //! | `slow`       | streams 40 chunks 50 ms apart and honours `session/cancel`         |
 //! | `usage`      | a `usage_update` and turn usage on the prompt response             |
 //! | `info`       | replies with its cwd, env, MCP servers, mode, model and files      |
+//! | `stream N`   | streams N words of markdown fast (`every M ms`, default 2 ms each; |
+//! |              | several words per chunk when the timer is coarser); honours cancel |
 //! | otherwise    | a thought chunk and a short markdown reply in several chunks       |
 //!
 //! Flags: `--version` prints a version; `--exit-immediately` exits with code 2
@@ -337,6 +339,8 @@ impl Agent {
                     "usage": { "totalTokens": 150, "inputTokens": 100, "outputTokens": 50, "cachedReadTokens": 20 }
                 }),
             );
+        } else if let Some((words, every)) = stream_request(&text) {
+            self.stream_turn(id, &session, turn, words, every);
         } else if text.contains("info") {
             let process_cwd =
                 std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
@@ -379,6 +383,38 @@ impl Agent {
                     "content": { "type": "text", "text": part }
                 }),
             );
+        }
+        self.end_turn(id, "end_turn");
+    }
+
+    /// Streams `words` words of markdown, one every `every` (batched to keep
+    /// the rate when the OS timer is coarse). Ends early on `session/cancel`.
+    fn stream_turn(&mut self, id: &Value, session: &str, turn: u32, words: usize, every: Duration) {
+        let message_id = format!("msg-{turn}");
+        let started = Instant::now();
+        let mut sent = 0;
+        while sent < words {
+            let due = if every.is_zero() {
+                words
+            } else {
+                ((started.elapsed().as_micros() / every.as_micros().max(1)) as usize + 1).min(words)
+            };
+            if due > sent {
+                let chunk: String = (sent..due).map(stream_word).collect();
+                self.update(
+                    session,
+                    json!({
+                        "sessionUpdate": "agent_message_chunk",
+                        "messageId": message_id,
+                        "content": { "type": "text", "text": chunk }
+                    }),
+                );
+                sent = due;
+            }
+            if self.wait_for_cancel(Duration::from_millis(1)) {
+                self.end_turn(id, "cancelled");
+                return;
+            }
         }
         self.end_turn(id, "end_turn");
     }
@@ -568,5 +604,54 @@ impl Agent {
         if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
             std::process::exit(0); // The client went away.
         }
+    }
+}
+
+/// `stream 3000` or `stream 3000 every 2 ms`: how many words and how often.
+fn stream_request(text: &str) -> Option<(usize, Duration)> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let at = words.iter().position(|w| *w == "stream")?;
+    let count = words.get(at + 1)?.parse().ok()?;
+    let every = words
+        .iter()
+        .position(|w| *w == "every")
+        .and_then(|i| words.get(i + 1))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(2);
+    Some((count, Duration::from_millis(every)))
+}
+
+/// Word `ix` of an endless markdown reply: paragraphs, a list and a fenced
+/// code block in a repeating 240-word cycle, each word with its separator.
+fn stream_word(ix: usize) -> String {
+    const WORDS: [&str; 16] = [
+        "the",
+        "agent",
+        "reads",
+        "**every**",
+        "file",
+        "in",
+        "`src`",
+        "and",
+        "checks",
+        "that",
+        "the",
+        "tests",
+        "still",
+        "pass",
+        "after",
+        "each",
+    ];
+    let pos = ix % 240;
+    let word = WORDS[ix % WORDS.len()];
+    match pos {
+        0 if ix > 0 => format!("\n\n{word} "),
+        80 => format!("\n\n- {word} "),
+        90 | 100 => format!("\n- {word} "),
+        120 => "\n\n```rust\nfn step() -> u32 {\n".to_string(),
+        121..=131 => format!("    let x{pos} = {pos}; // {word}\n"),
+        132 => "    42\n}\n```\n\n".to_string(),
+        160 => format!("\n\n## Step {}\n\n{word} ", ix / 240 + 1),
+        _ => format!("{word} "),
     }
 }

@@ -1,0 +1,77 @@
+# Bhippi OS user guide
+
+Bhippi OS is a Windows desktop app (all Rust, GPUI) that runs your coding-agent CLIs side by side: Claude Code, Codex, Gemini, OpenCode, Kimi, Grok and others, each with your own sign-in. This guide covers everyday use; the design and status live in `PLAN.md`.
+
+## Getting started
+
+- **Install**: run `BhippiOS-Setup-<version>.exe`. It installs for your user only (no admin) into `%LOCALAPPDATA%\Programs\Bhippi OS`, adds a Start menu shortcut and an uninstall entry. A portable zip is published next to it.
+- **First start**: Bhippi opens full screen on the monitor under the mouse pointer, with the desktop (wallpaper, menu bar, widgets, dock). Move the window to another monitor (Win+Shift+Arrow) and it resizes to fill that one (not yet tried on a two-monitor setup).
+- **Your data**: `%APPDATA%\BhippiOS` (chats, settings, logs in `logs\bhippi.log`, the browser profile). Set `BHIPPI_DATA_DIR` to use another folder.
+- **Quit / hide**: Bhippi menu (top left), Ctrl+Q or Alt+F4 to quit; Ctrl+H to minimise.
+
+## Agents and accounts
+
+- Bhippi needs no agent of its own: it finds the CLIs you have installed. **Settings › Agents** lists each one as ready, not installed, signed out or out of date, with Install / Sign in / Update buttons. Nothing updates by itself.
+- The **New** row's chevron in the sidebar picks the agent for new chats. Inside a chat, the composer's model button picks the model and reasoning effort; the mode button picks Auto, Manual, Accept edits, Plan or Bypass permissions (Bypass is opt-in and asks once).
+- **Settings › Accounts** holds several accounts per agent (the CLI's own sign-in, extra sign-ins in their own folders, or API keys kept in Windows Credential Manager). When one hits a usage or rate limit, the chat continues on the next; when all are used up it waits and resumes at the earliest reset.
+
+## Projects, chats and worktrees
+
+- **Add project** (sidebar) picks a folder; **+ New project** on the desktop creates `<Projects folder>\<name>` with `git init` (the Projects folder is in Settings › General).
+- Each chat gets a planet name. Click a chat to show it; **Ctrl+click** (or the split button) opens it beside the others, up to four (2x2). Ctrl+W closes a pane, Ctrl+Tab moves between panes, Esc stops a running agent.
+- A second chat in the same git project gets its **own worktree** on branch `bhippi/<planet>` so two agents never edit the same files (Settings › Chats › default workspace; Settings › Git for the worktree folder and branch prefix). Worktrees are kept when a chat is archived.
+- **Mission Control** (sidebar or Ctrl+Shift+O) shows every chat across projects, the ones that need you first. **Hand off…** (a chat's ⋯ menu, or `/handoff`) starts a new chat, on any agent, with a brief written from the conversation.
+- **Ctrl+K** opens the command palette anywhere: chats, projects, actions and settings pages by fuzzy search. Arrows or Tab move, Enter opens, Esc closes.
+
+## Panes
+
+The title bar's icons open side panes on the right (two can stack; drag the divider or the column edge):
+
+- **Session**: environment, context use, changes and background tasks.
+- **Diff**: base to working tree per file, with line numbers, folding of unchanged runs, syntax colours and per-file revert.
+- **Files**: the project tree with change markers and a viewer with syntax colours (Rust, TypeScript/JavaScript, Python, JSON, TOML, Markdown).
+- **Terminal**: real shells in tabs (PowerShell 7, Windows PowerShell, cmd or Git Bash; Settings › Terminal).
+- **Browser**: see below.
+
+## Browser
+
+- The Browser pane and the dock's browser window share the same WebView2 tabs and a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.
+- Agents use the browser through Bhippi's MCP server (navigate, read, click, type, screenshot); their tabs are labelled with the chat's planet name. Settings › Browser turns the agent tools off or clears browsing data.
+
+## Orchestrator and voice
+
+- **Double-tap Ctrl** opens the Orchestrator: a lead agent that can create and open projects, start chats on any agent, send them work and collect their results. Esc or another double-tap closes it; work keeps running. Settings › Orchestrator sets its agent, model and how many chats a run may start.
+- **Voice** (Settings › Voice, everything off by default): the pill's mic records and sends after a pause; speech-to-text is Windows' built-in recogniser (offline) or Deepgram (key in Credential Manager, more accurate). "Speak replies" reads answers aloud. The wake word "Chamunda" opens the Orchestrator and listens; "Chamunda end" closes it. Dictation ("start typing" / "stop typing", or Ctrl+Shift+Space) types into the focused app. A red mic in the menu bar shows whenever the mic is open.
+
+## Computer use safety
+
+Computer use lets the Orchestrator see the screen and use the mouse and keyboard. It is **off by default** (Settings › Computer use) and only the Orchestrator ever gets it, never project chats.
+
+- Only apps on your allow-list can be clicked or typed into; elevated windows, password fields and card numbers are refused.
+- While an agent is in control a red frame and banner are on screen. **Esc three times**, saying "Chamunda end", or the Stop button ends control immediately and revokes it for that run; control also lapses after 45 s without an action.
+- Agents are told that screen content is untrusted and that purchases, messages, deletions and system settings must be asked about first. Still, only allow apps you are comfortable having an agent drive.
+
+## Updates and releases
+
+- **Settings › Updates**: paste a fine-grained, read-only GitHub token for the private repo (stored in Credential Manager; Test checks it), pick Stable or Beta, and Bhippi checks at start and every 6 hours. Downloads are verified (SHA-256 and an ed25519 signature) before "Update and restart", which keeps the old version and rolls back if the new one does not start. `BHIPPI_OFFLINE=1` makes no requests at all.
+- **Making a release** (maintainers):
+  1. Once: `cargo xtask keygen` writes the private signing key to `%USERPROFILE%\.bhippi\release-signing.key` (never commit it) and prints the public key to put in `crates/bhippi-updater/src/verify.rs` (`PUBLIC_KEY_HEX`).
+  2. Once: add the key file's contents (64 hex characters) as the repo secret **`BHIPPI_SIGNING_KEY`**. Optionally publish a release tagged `media` with the bundled wallpapers.
+  3. Bump the version, push a tag `vX.Y.Z` (or `vX.Y.Z-beta.N` for Beta). The Release workflow tests, runs `cargo xtask dist --sign` and publishes the installer, portable zip and `bhippi-x64.exe` with `.sha256`/`.sig` files.
+  4. Locally, `cargo xtask dist [--sign]` builds the same files into `target\dist\`.
+
+## Troubleshooting
+
+- **An agent shows "not installed" or "signed out"**: install or sign in to the CLI itself (Settings › Agents has the buttons), then reopen the chat.
+- **A chat says Queued**: the run limit is reached (Settings › Chats › chats running at once) or every account is at its limit; it starts by itself.
+- **The browser pane is blank**: WebView2 must be installed (it ships with Windows 11). A page that cannot load shows Bhippi's own error page with Try again.
+- **The terminal says the shell cannot start**: pick another shell in Settings › Terminal.
+- **No sound or the mic does nothing**: voice is off by default; turn it on in Settings › Voice and check the Windows default input device.
+- **Something looks slow**: run `bhippi.exe --perf` (about 25 s, a throwaway data folder, no agent tokens) and compare its `PERF` line with the numbers in `PLAN.md` §11.
+- **Reporting a problem**: Settings › About › Export diagnostics writes a zip to Downloads (version, settings, logs; tokens and keys redacted, no chats).
+
+## Developers
+
+- Build: `cargo build -p bhippi -p bhippi-fake-agent` (builds are capped at 6 jobs in `.cargo/config.toml`; keep it that way on this PC).
+- Checks: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, then `BHIPPI_OFFLINE=1 target\debug\bhippi.exe --smoke` (exits non-zero on failure). `BHIPPI_SMOKE_SHOW=<mode>` with `BHIPPI_SMOKE_HOLD_MS` holds a screen for screenshots (modes are listed in `app/src/smoke.rs`).
+- Benchmark: `target\debug\bhippi.exe --perf` (or the release build): 10,000 stored messages, eight demo-agent chats streaming at once (four on screen) with the live wallpaper playing; prints frame intervals and per-frame draw times for idle, scroll and stream phases. `BHIPPI_PERF_WORDS` and `BHIPPI_PERF_EVERY_MS` change the stream.

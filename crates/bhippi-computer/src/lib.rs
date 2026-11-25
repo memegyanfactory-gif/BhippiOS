@@ -16,6 +16,8 @@ pub mod shortcuts;
 #[cfg(windows)]
 pub mod control;
 #[cfg(windows)]
+pub mod monitor;
+#[cfg(windows)]
 mod overlay;
 #[cfg(windows)]
 mod session;

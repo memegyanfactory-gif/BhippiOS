@@ -324,9 +324,9 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        let (focus_handle, disabled) = {
+        let (focus_handle, disabled, caret) = {
             let input = self.input.read(cx);
-            (input.focus_handle.clone(), input.disabled)
+            (input.focus_handle.clone(), input.disabled, input.caret_visible())
         };
         window.handle_input(
             &focus_handle,
@@ -355,6 +355,7 @@ impl Element for TextElement {
             }
             if focus_handle.is_focused(window)
                 && !disabled
+                && caret
                 && let Some(cursor) = prepaint.cursor.take()
             {
                 window.paint_quad(cursor);

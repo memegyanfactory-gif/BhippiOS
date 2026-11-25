@@ -267,9 +267,9 @@ impl Shell {
         }
         for section in shown.iter().copied() {
             let selected = current == section;
+            let item = div().id(SharedString::from(format!("settings-{}", section.label())));
             nav = nav.child(
-                div()
-                    .id(SharedString::from(format!("settings-{}", section.label())))
+                bhippi_ui::focus::tab_stop(item, rgba(FOCUS_RING))
                     .flex()
                     .items_center()
                     .justify_between()
@@ -799,12 +799,14 @@ pub(super) fn choices<T: Copy + PartialEq + 'static>(
     row
 }
 
+/// Focus rings on the settings window's dark glass.
+pub(super) const FOCUS_RING: u32 = 0x60a5faff;
+
 pub(super) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.into())
+    bhippi_ui::focus::tab_stop(div().id(id.into()), rgba(FOCUS_RING))
         .px_3()
         .py_1()
         .rounded(px(6.))
@@ -818,11 +820,11 @@ pub(super) fn button(
 }
 
 pub(super) fn toggle(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
+    bhippi_ui::focus::tab_stop(div().id(id), rgba(FOCUS_RING))
         .w(px(38.))
         .h(px(22.))
-        .p(px(2.))
+        // 1 px padding inside the focus border keeps the knob at 18 px.
+        .p(px(1.))
         .rounded_full()
         .cursor_pointer()
         .bg(if on { rgba(0x34c759ff) } else { rgba(0xffffff26) })

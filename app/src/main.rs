@@ -5,6 +5,7 @@ mod browser;
 mod diagnostics;
 mod fuzzy;
 mod notify;
+mod perf;
 mod prefs;
 mod shell;
 mod shortcuts;
@@ -34,11 +35,15 @@ use crate::workspace::{DEMO_AGENT, Workspace};
 /// `SMOKE {json}` report, and exit non-zero on failure.
 struct Launch {
     data_dir: PathBuf,
+    /// `--smoke` or `--perf`: a throwaway data folder and a fixed-size window.
     smoke: bool,
+    /// `--perf`: the frame-time benchmark instead of the smoke checks.
+    perf: bool,
 }
 
 fn parse_launch() -> Result<Launch> {
-    let smoke = std::env::args().any(|arg| arg == "--smoke");
+    let perf = std::env::args().any(|arg| arg == "--perf");
+    let smoke = perf || std::env::args().any(|arg| arg == "--smoke");
     let data_dir = if smoke {
         std::env::temp_dir().join(format!("bhippi-smoke-{}", std::process::id()))
     } else if let Some(dir) = std::env::var_os("BHIPPI_DATA_DIR") {
@@ -49,7 +54,7 @@ fn parse_launch() -> Result<Launch> {
     };
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
-    Ok(Launch { data_dir, smoke })
+    Ok(Launch { data_dir, smoke, perf })
 }
 
 /// The folder holding `wallpapers/`: `BHIPPI_ASSETS`, else `assets` next to the
@@ -181,10 +186,14 @@ fn main() -> Result<()> {
                 ..Default::default()
             }
         } else {
-            // Borderless and full screen on the monitor Windows opens apps on:
-            // no title bar and no window buttons. The Bhippi menu, Ctrl+Q and
-            // Alt+F4 quit; Ctrl+H minimises.
-            let display = cx.primary_display();
+            // Borderless and full screen on the monitor under the pointer (the
+            // one being used), else the primary one: no title bar and no window
+            // buttons. The Bhippi menu, Ctrl+Q and Alt+F4 quit; Ctrl+H
+            // minimises. Moved to another monitor, it fills that one (Shell).
+            let under_pointer = bhippi_computer::monitor::under_cursor().map(|m| m.index);
+            let display = under_pointer
+                .and_then(|ix| cx.displays().into_iter().find(|d| u32::from(d.id()) as usize == ix))
+                .or_else(|| cx.primary_display());
             let bounds = display
                 .as_ref()
                 .map(|d| d.bounds())
@@ -255,7 +264,10 @@ fn main() -> Result<()> {
         .detach();
         cx.activate(true);
 
-        if launch.smoke {
+        if launch.perf {
+            perf::enable();
+            perf::run(window, smoke_store, launch.data_dir.clone(), cx);
+        } else if launch.smoke {
             smoke::run(window, smoke_store, smoke_agent, launch.data_dir.clone(), cx);
         }
     });

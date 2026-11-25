@@ -16,6 +16,8 @@ use crate::workspace::{OpenMode, PaneTab};
 
 /// The most rows the palette lists.
 const MAX_ROWS: usize = 60;
+/// Search field (48) + the list's cap (380) + footer (32) + border.
+const PALETTE_MAX_HEIGHT: f32 = 462.;
 
 #[derive(Default)]
 pub struct PaletteState {
@@ -485,9 +487,12 @@ impl Shell {
             div()
                 .absolute()
                 .inset_0()
+                // A column whose main axis is the height: the panel takes its
+                // content's height (capped by the list) instead of stretching.
                 .flex()
-                .items_start()
-                .justify_center()
+                .flex_col()
+                .items_center()
+                .justify_start()
                 .pt(px(110.))
                 .bg(gpui::rgba(0x0000001f))
                 .font_family(FONT_UI)
@@ -500,7 +505,8 @@ impl Shell {
                     div()
                         .id("palette")
                         .w(px(620.))
-                        .h_auto()
+                        .flex_none()
+                        .max_h(px(PALETTE_MAX_HEIGHT))
                         .flex()
                         .flex_col()
                         .rounded(px(12.))
@@ -510,6 +516,15 @@ impl Shell {
                         .border_color(theme.window_border)
                         .shadow_2xl()
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        // Tab and Shift+Tab move through the rows, like the arrows.
+                        .on_action(cx.listener(|this, _: &bhippi_ui::focus::FocusNext, w, cx| {
+                            this.palette_key("down", w, cx);
+                            cx.notify();
+                        }))
+                        .on_action(cx.listener(|this, _: &bhippi_ui::focus::FocusPrev, w, cx| {
+                            this.palette_key("up", w, cx);
+                            cx.notify();
+                        }))
                         .child(
                             div()
                                 .flex()

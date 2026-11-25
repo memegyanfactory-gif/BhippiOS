@@ -53,7 +53,7 @@ impl Shell {
             && self.workspace.read(cx).is_side_shown(PaneTab::Browser);
         let in_window = self.browser_open && settled(&self.browser_fx);
         let allowed = !covered && (in_pane || in_window);
-        view.update(cx, |view, _| view.set_allowed(allowed));
+        view.update(cx, |view, cx| view.set_allowed(allowed, cx));
     }
 
     pub(super) fn render_browser_window(

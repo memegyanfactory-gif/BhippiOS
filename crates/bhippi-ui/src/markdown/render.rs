@@ -23,21 +23,38 @@ pub struct MarkdownStyle {
 
 /// Renders `blocks` as a vertical stack. `id` must be unique in the window;
 /// it prefixes the ids of stateful children (code blocks, links).
-pub fn render_markdown(id: &str, blocks: &[Block], style: &MarkdownStyle) -> Div {
+pub fn render_markdown<'a>(
+    id: &str,
+    blocks: impl IntoIterator<Item = &'a Block>,
+    style: &MarkdownStyle,
+) -> Div {
     let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
+    container(style).gap(px(BLOCK_GAP)).children(
+        blocks.into_iter().enumerate().map(|(ix, block)| ctx.block(&format!("{id}-{ix}"), block)),
+    )
+}
+
+/// The space between blocks of one message.
+pub const BLOCK_GAP: f32 = 12.;
+
+/// Block `ix` of a message on its own, styled exactly as inside
+/// [`render_markdown`] (callers add the [`BLOCK_GAP`] above it). Long
+/// messages are shown block by block so only the visible blocks are laid out.
+pub fn render_markdown_block(id: &str, ix: usize, block: &Block, style: &MarkdownStyle) -> Div {
+    let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
+    container(style).child(ctx.block(&format!("{id}-{ix}"), block))
+}
+
+fn container(style: &MarkdownStyle) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(12.))
         .w_full()
         .min_w_0()
         .font(style.font.clone())
         .text_size(style.font_size)
         .line_height(relative(style.line_height))
         .text_color(style.theme.text)
-        .children(
-            blocks.iter().enumerate().map(|(ix, block)| ctx.block(&format!("{id}-{ix}"), block)),
-        )
 }
 
 #[derive(Clone, Copy)]

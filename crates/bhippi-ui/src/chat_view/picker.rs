@@ -230,35 +230,48 @@ impl ChatView {
         let chip = self.picker.chip()?;
         let mode = self.picker.choice().map(|choice| choice.mode).unwrap_or_default();
 
-        let model_button = control("model-chip", self.picker_open, theme)
-            .child(
-                div().max_w(px(220.)).truncate().text_color(theme.text).child(chip.model.clone()),
-            )
-            .when_some(chip.effort.clone(), |row, effort| {
-                row.child(
-                    div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)),
-                )
-            })
-            .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
-            .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event, window, cx| {
-                    this.chip_pressed(Popup::Picker, event, window, cx)
-                }),
-            );
+        let model_button = crate::focus::tab_stop(
+            control("model-chip", self.picker_open, theme),
+            theme.focus_ring,
+        )
+        // Enter or Space on the focused chip opens it, as a press does.
+        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+            if event.is_keyboard() {
+                this.open_model_picker(window, cx);
+            }
+        }))
+        .child(div().max_w(px(220.)).truncate().text_color(theme.text).child(chip.model.clone()))
+        .when_some(chip.effort.clone(), |row, effort| {
+            row.child(div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)))
+        })
+        .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
+        .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event, window, cx| {
+                this.chip_pressed(Popup::Picker, event, window, cx)
+            }),
+        );
 
         let bypass = mode == PermissionMode::FullAuto;
-        let mode_button = control("mode-chip", self.mode_menu_open, theme)
-            .text_color(if bypass { theme.warn } else { theme.text_muted })
-            .child(mode_label(mode))
-            .tooltip(tooltip("Permission mode"))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, event, window, cx| {
-                    this.chip_pressed(Popup::Modes, event, window, cx)
-                }),
-            );
+        let mode_button = crate::focus::tab_stop(
+            control("mode-chip", self.mode_menu_open, theme),
+            theme.focus_ring,
+        )
+        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+            if event.is_keyboard() {
+                this.open_mode_menu(window, cx);
+            }
+        }))
+        .text_color(if bypass { theme.warn } else { theme.text_muted })
+        .child(mode_label(mode))
+        .tooltip(tooltip("Permission mode"))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event, window, cx| {
+                this.chip_pressed(Popup::Modes, event, window, cx)
+            }),
+        );
 
         let running = matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued);
         Some(

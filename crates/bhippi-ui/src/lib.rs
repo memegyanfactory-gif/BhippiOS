@@ -12,9 +12,12 @@
 pub mod activity;
 pub mod chat_view;
 pub mod composer;
+pub mod focus;
+pub mod hover;
 pub mod icons;
 pub mod logos;
 pub mod markdown;
+pub mod syntax;
 pub mod text_input;
 pub mod theme;
 pub mod transcript;
@@ -28,4 +31,5 @@ pub use transcript::{Transcript, TranscriptItem};
 pub fn init(cx: &mut gpui::App) {
     text_input::init(cx);
     chat_view::init(cx);
+    focus::init(cx);
 }

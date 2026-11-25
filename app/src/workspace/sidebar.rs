@@ -2,6 +2,9 @@
 //! agent picker (under New's chevron) and the version row.
 
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, Project};
+use std::time::Instant;
+
+use bhippi_ui::focus;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::Theme;
 use bhippi_ui::{TextInput, TextInputEvent};
@@ -169,7 +172,9 @@ impl Workspace {
                 cx.notify();
             }));
 
-        let new_row = action_row("new-chat", Icon::Plus, "New", false, theme)
+        let new_row = action_row("new-chat", Icon::Plus, "New", false, theme);
+        let new_row = self
+            .hover_fade(new_row, "new-chat", true, theme, cx)
             .child(div().flex_1())
             .child(agent_toggle)
             .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
@@ -190,33 +195,40 @@ impl Workspace {
                         cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
                     ))
                     .into_any_element(),
-                None => action_row("search", Icon::Search, "Search", false, theme)
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
-                    .into_any_element(),
+                None => {
+                    let row = action_row("search", Icon::Search, "Search", false, theme);
+                    self.hover_fade(row, "search", true, theme, cx)
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+                        .into_any_element()
+                }
             };
 
         let overview_row =
-            action_row("overview", Icon::Grid, "Mission Control", overview_on, theme)
-                .child(div().flex_1())
-                .when(busy > 0, |s| {
-                    s.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.accent)
-                            .child(format!("{busy} running")),
-                    )
-                })
-                .when(waiting > 0, |s| {
-                    s.child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(theme.warn)
-                            .child(format!("{waiting} need you")),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
+            action_row("overview", Icon::Grid, "Mission Control", overview_on, theme);
+        let overview_row = self
+            .hover_fade(overview_row, "overview", !overview_on, theme, cx)
+            .child(div().flex_1())
+            .when(busy > 0, |s| {
+                s.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.accent)
+                        .child(format!("{busy} running")),
+                )
+            })
+            .when(waiting > 0, |s| {
+                s.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.warn)
+                        .child(format!("{waiting} need you")),
+                )
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
 
-        let add_row = action_row("add-project", Icon::FolderPlus, "Add project", false, theme)
+        let add_row = action_row("add-project", Icon::FolderPlus, "Add project", false, theme);
+        let add_row = self
+            .hover_fade(add_row, "add-project", true, theme, cx)
             .on_click(cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)));
 
         div()
@@ -332,7 +344,9 @@ impl Workspace {
             .h(px(28.))
             .pl(px(10.))
             .pr_1()
-            .cursor_pointer()
+            .rounded(px(6.))
+            .cursor_pointer();
+        let header = focus::tab_stop(header, theme.focus_ring)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.collapsed.remove(&id_for_toggle) {
                     this.collapsed.insert(id_for_toggle.clone());
@@ -516,8 +530,9 @@ impl Workspace {
             )
             .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx)));
 
-        div()
-            .id(SharedString::from(format!("chat-row-{}", chat.id)))
+        let row_id = SharedString::from(format!("chat-row-{}", chat.id));
+        let row = div()
+            .id(row_id.clone())
             .group(group.clone())
             .flex()
             .items_center()
@@ -529,8 +544,9 @@ impl Workspace {
             .cursor_pointer()
             .text_size(px(14.))
             .when(active, |s| s.bg(theme.bg_active))
-            .when(on_screen && !active, |s| s.bg(theme.bg_hover))
-            .when(!active, |s| s.hover(move |s| s.bg(hover_bg)))
+            .when(on_screen && !active, |s| s.bg(hover_bg));
+        let row = focus::tab_stop(row, theme.focus_ring);
+        self.hover_fade(row, row_id, !active && !on_screen, theme, cx)
             // Click shows the chat; Ctrl+click opens it beside the others.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 let mode =
@@ -702,7 +718,7 @@ pub(super) fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement 
     div().flex_none().size(px(7.)).rounded_full().bg(color)
 }
 
-/// A 34 px sidebar action: icon and label, no box.
+/// A 34 px sidebar action: icon and label, no box. Reachable with Tab.
 fn action_row(
     id: &'static str,
     glyph: Icon,
@@ -710,8 +726,7 @@ fn action_row(
     selected: bool,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    let hover_bg = theme.bg_hover;
-    div()
+    let row = div()
         .id(id)
         .flex()
         .items_center()
@@ -722,9 +737,34 @@ fn action_row(
         .text_size(px(14.))
         .cursor_pointer()
         .when(selected, |s| s.bg(theme.bg_active))
-        .when(!selected, |s| s.hover(move |s| s.bg(hover_bg)))
         .child(icon(glyph).text_color(theme.text_muted))
-        .child(label)
+        .child(label);
+    focus::tab_stop(row, theme.focus_ring)
+}
+
+impl Workspace {
+    /// Gives `row` a hover background that fades in and out (unless it is
+    /// already highlighted).
+    fn hover_fade(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        key: impl Into<SharedString>,
+        enabled: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if !enabled {
+            return row;
+        }
+        let key: SharedString = key.into();
+        let tint = self.hover_fx.tint(&key, theme.bg_hover, Instant::now());
+        row.when(tint.a > 0., |row| row.bg(tint)).on_hover(cx.listener(
+            move |this, hovered: &bool, _, cx| {
+                this.hover_fx.set(key.clone(), *hovered, Instant::now());
+                cx.notify();
+            },
+        ))
+    }
 }
 
 /// A small square icon button (24 px) with a hover background.

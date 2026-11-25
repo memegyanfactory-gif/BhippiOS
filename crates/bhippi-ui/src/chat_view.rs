@@ -21,7 +21,9 @@ use gpui::{
 use crate::activity::{self, Span, ToolSummary};
 use crate::composer::{ComposerChoice, PickerState, ProviderOption, ProviderStatus};
 use crate::icons::{Icon, icon};
-use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
+use crate::markdown::{
+    self, MarkdownStyle, StreamingMarkdown, render_markdown, render_markdown_block,
+};
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font, ui_prefs};
 use crate::transcript::{
@@ -82,9 +84,12 @@ pub enum ChatViewEvent {
     Mic,
 }
 
-struct CachedMarkdown {
-    source: String,
-    blocks: Rc<[Block]>,
+/// One row of the transcript list: a whole item, or one markdown block of a
+/// live assistant message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Row {
+    item: usize,
+    block: Option<usize>,
 }
 
 pub struct ChatView {
@@ -105,13 +110,26 @@ pub struct ChatView {
     /// a rounded window frame.
     bottom_corners: (Pixels, Pixels),
     input: Entity<TextInput>,
+    /// The transcript's list rows (see [`Row`]); the list is virtualized
+    /// over these, so only rows on screen are laid out.
     list_state: ListState,
+    rows: Vec<Row>,
+    /// Index of each transcript item's first row.
+    item_rows: Vec<usize>,
+    /// Assistant messages that streamed in live; they are shown one
+    /// markdown block per row, so a long reply growing at the bottom only
+    /// lays out the blocks in view.
+    split: HashSet<String>,
+    /// Scrollbar drag in progress: where on the thumb it was grabbed (0–1).
+    scrollbar_drag: Option<f32>,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
     user_scrolled: Rc<Cell<bool>>,
     /// Expanded thinking blocks, tool groups and tool cards, by key.
     expanded: HashSet<String>,
-    markdown: HashMap<String, CachedMarkdown>,
+    /// Parsed markdown per assistant message; a streaming message re-parses
+    /// only its unfinished tail.
+    markdown: HashMap<String, StreamingMarkdown>,
     /// When each thinking block started and, once over, how long it took.
     /// Known only for blocks seen live.
     thinking_times: HashMap<String, (Instant, Option<Duration>)>,
@@ -188,6 +206,10 @@ impl ChatView {
             bottom_corners: (px(0.), px(0.)),
             input,
             list_state,
+            rows: Vec::new(),
+            item_rows: Vec::new(),
+            split: HashSet::new(),
+            scrollbar_drag: None,
             following: true,
             user_scrolled,
             expanded: HashSet::new(),
@@ -291,10 +313,14 @@ impl ChatView {
     /// Replaces the transcript, e.g. when switching chats.
     pub fn load(&mut self, events: Vec<AgentEvent>, cx: &mut Context<Self>) {
         self.transcript = Transcript::from_events(&events);
-        self.list_state.reset(self.transcript.len());
         self.following = true;
         self.expanded.clear();
         self.markdown.clear();
+        self.split.clear();
+        self.rows.clear();
+        self.item_rows.clear();
+        self.rebuild_rows(0);
+        self.list_state.reset(self.rows.len());
         self.thinking_times.clear();
         self.run_started = None;
         self.sync_ticker(cx);
@@ -303,16 +329,22 @@ impl ChatView {
 
     /// Applies one live event.
     pub fn push(&mut self, event: &AgentEvent, cx: &mut Context<Self>) {
-        let old_len = self.transcript.len();
-        let mut first = self.track_thinking(event);
+        let mut first = self.track_thinking(event).map(|ix| (ix, 0));
+        if let AgentEvent::MessageDelta { message_id, .. } = event {
+            self.split.insert(message_id.clone());
+        }
         if let Some(changed) = self.transcript.apply(event) {
+            // A live message only changes from its unfinished tail on.
+            let blocks = self.update_split_markdown(changed).unwrap_or(0);
             // A tool call changes its group's summary line, drawn at the group's start.
-            let changed = activity::group_at(self.transcript.items(), changed)
-                .map_or(changed, |group| group.start);
+            let changed = match activity::group_at(self.transcript.items(), changed) {
+                Some(group) => (group.start, 0),
+                None => (changed, blocks),
+            };
             first = Some(first.map_or(changed, |ended| ended.min(changed)));
         }
-        if let Some(first) = first {
-            self.remeasure(first, old_len);
+        if let Some((item, block)) = first {
+            self.remeasure_from(item, block);
         }
         if matches!(event, AgentEvent::UserMessage { .. }) {
             self.following = true;
@@ -378,6 +410,20 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Scrolls the transcript by `distance` (negative is up) and stops
+    /// following new content.
+    pub fn scroll_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        self.following = false;
+        self.list_state.scroll_by(distance);
+        cx.notify();
+    }
+
+    /// Jumps to the newest content and keeps following it.
+    pub fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
+        self.following = true;
+        cx.notify();
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.load(Vec::new(), cx);
     }
@@ -407,7 +453,7 @@ impl ChatView {
             );
             self.expanded.extend(keys);
         }
-        self.list_state.reset(self.transcript.len());
+        self.list_state.reset(self.rows.len());
         cx.notify();
     }
 
@@ -440,9 +486,8 @@ impl ChatView {
         decision: ApprovalDecision,
         cx: &mut Context<Self>,
     ) {
-        let old_len = self.transcript.len();
         if let Some(ix) = self.transcript.resolve_approval(approval_id, decision) {
-            self.remeasure(ix, old_len);
+            self.remeasure_from(ix, 0);
             cx.emit(ChatViewEvent::Approve { approval_id: approval_id.to_string(), decision });
         }
         cx.notify();
@@ -452,17 +497,72 @@ impl ChatView {
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_string());
         }
-        self.remeasure(ix, self.transcript.len());
+        self.remeasure_from(ix, 0);
         cx.notify();
     }
 
-    /// Tells the list that items from `first` on changed, given the old count,
-    /// without moving the user's scroll position.
-    fn remeasure(&mut self, first: usize, old_len: usize) {
-        let new_len = self.transcript.len();
-        let first = first.min(old_len);
+    /// Re-parses a live (split) assistant message at item `ix`. Returns the
+    /// first of its blocks that may have changed.
+    fn update_split_markdown(&mut self, ix: usize) -> Option<usize> {
+        let Some(TranscriptItem::Assistant(message)) = self.transcript.items().get(ix) else {
+            return None;
+        };
+        if !self.split.contains(&message.message_id) {
+            return None;
+        }
+        let parsed = self.markdown.entry(message.message_id.clone()).or_default();
+        Some(parsed.update(&message.text, message.done).unwrap_or(parsed.block_count()))
+    }
+
+    /// How many list rows item `ix` takes: one per markdown block for a live
+    /// assistant message, else one.
+    fn row_count(&self, ix: usize) -> usize {
+        match self.transcript.items().get(ix) {
+            Some(TranscriptItem::Assistant(message))
+                if self.split.contains(&message.message_id) =>
+            {
+                self.markdown.get(&message.message_id).map_or(1, |m| m.block_count().max(1))
+            }
+            _ => 1,
+        }
+    }
+
+    /// Rebuilds the rows of items `first..` (rows before them stay).
+    fn rebuild_rows(&mut self, first: usize) {
+        let first = first.min(self.item_rows.len());
+        let start = self.item_rows.get(first).copied().unwrap_or(self.rows.len());
+        self.rows.truncate(start);
+        self.item_rows.truncate(first);
+        for item in first..self.transcript.len() {
+            self.item_rows.push(self.rows.len());
+            let split = self.is_split(item);
+            for block in 0..self.row_count(item) {
+                self.rows.push(Row { item, block: split.then_some(block) });
+            }
+        }
+    }
+
+    fn is_split(&self, ix: usize) -> bool {
+        matches!(self.transcript.items().get(ix),
+            Some(TranscriptItem::Assistant(message)) if self.split.contains(&message.message_id))
+    }
+
+    /// Tells the list that everything from item `item`'s block `block` on
+    /// changed, without moving the user's scroll position.
+    fn remeasure_from(&mut self, item: usize, block: usize) {
+        let old_len = self.rows.len();
+        let old_item_rows = self.item_rows.len();
+        let start = self.item_rows.get(item).copied().unwrap_or(old_len);
+        let old_count = if item < old_item_rows {
+            self.item_rows.get(item + 1).copied().unwrap_or(old_len) - start
+        } else {
+            0
+        };
+        self.rebuild_rows(item);
+        let new_len = self.rows.len();
+        let first = (start + block.min(old_count)).min(old_len).min(new_len);
         let saved = self.list_state.logical_scroll_top();
-        self.list_state.splice(first..old_len, new_len.saturating_sub(first));
+        self.list_state.splice(first..old_len, new_len - first);
         if !self.following {
             self.list_state.scroll_to(saved);
         }
@@ -473,19 +573,169 @@ impl ChatView {
         let current = -self.list_state.scroll_px_offset_for_scrollbar().y;
         current >= max - px(4.)
     }
+}
 
-    fn markdown_blocks(&mut self, key: &str, source: &str) -> Rc<[Block]> {
-        if let Some(cached) = self.markdown.get(key)
-            && cached.source == source
-        {
-            return cached.blocks.clone();
+/// Where the scrollbar's thumb sits, from the list's last layout. Positions
+/// count rows (with the share of the top row scrolled past), because a long
+/// chat's off-screen rows are never measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScrollbarMetrics {
+    /// Top of the track in window coordinates, and its height.
+    track_top: f32,
+    track: f32,
+    thumb_top: f32,
+    thumb: f32,
+    /// Rows that can be scrolled past (all rows minus the ones in view).
+    scrollable: f32,
+}
+
+const MIN_THUMB: f32 = 28.;
+
+// The transcript's scrollbar.
+impl ChatView {
+    fn scrollbar_metrics(&self) -> Option<ScrollbarMetrics> {
+        let count = self.rows.len();
+        let viewport = self.list_state.viewport_bounds();
+        let track = f32::from(viewport.size.height);
+        if count == 0 || track <= MIN_THUMB {
+            return None;
         }
-        let blocks: Rc<[Block]> = markdown::parse(source).into();
-        self.markdown.insert(
-            key.to_string(),
-            CachedMarkdown { source: source.to_string(), blocks: blocks.clone() },
-        );
-        blocks
+        let (view_top, view_bottom) = (viewport.top(), viewport.bottom());
+        let top = self.list_state.logical_scroll_top();
+        let mut visible = 0.;
+        let mut first_frac = 0.;
+        for ix in top.item_ix..count.min(top.item_ix + 400) {
+            let Some(bounds) = self.list_state.bounds_for_item(ix) else { break };
+            if bounds.top() >= view_bottom {
+                break;
+            }
+            let height = f32::from(bounds.size.height);
+            if height <= 0. {
+                continue;
+            }
+            let shown = f32::from(bounds.bottom().min(view_bottom) - bounds.top().max(view_top));
+            visible += (shown / height).clamp(0., 1.);
+            if ix == top.item_ix {
+                first_frac = (f32::from(top.offset_in_item) / height).clamp(0., 1.);
+            }
+        }
+        let scrollable = count as f32 - visible;
+        if visible <= 0. || scrollable <= 0.01 {
+            return None;
+        }
+        let thumb = (track * visible / count as f32).clamp(MIN_THUMB, track);
+        let at = ((top.item_ix as f32 + first_frac) / scrollable).clamp(0., 1.);
+        Some(ScrollbarMetrics {
+            track_top: f32::from(view_top),
+            track,
+            thumb_top: (track - thumb) * at,
+            thumb,
+            scrollable,
+        })
+    }
+
+    fn render_scrollbar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let metrics = self.scrollbar_metrics()?;
+        let dragging = self.scrollbar_drag.is_some();
+        let color: Hsla = theme.text_faint.into();
+        let entity = cx.entity().downgrade();
+        let thumb = div()
+            .absolute()
+            .top(px(metrics.thumb_top))
+            .right(px(2.))
+            .w(px(6.))
+            .h(px(metrics.thumb))
+            .rounded_full()
+            .bg(color.opacity(if dragging { 0.75 } else { 0.3 }))
+            .group_hover("transcript", move |s| {
+                s.bg(color.opacity(if dragging { 0.75 } else { 0.5 }))
+            });
+        Some(
+            div()
+                .id("transcript-scrollbar")
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(px(12.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.scrollbar_press(f32::from(event.position.y), cx);
+                    }),
+                )
+                .child(thumb)
+                // While dragging, follow the mouse anywhere in the window.
+                .when(dragging, |bar| {
+                    bar.child(
+                        gpui::canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                let moved = entity.clone();
+                                window.on_mouse_event(
+                                    move |event: &gpui::MouseMoveEvent, phase, _, cx| {
+                                        if phase == gpui::DispatchPhase::Bubble {
+                                            let y = f32::from(event.position.y);
+                                            moved
+                                                .update(cx, |this, cx| {
+                                                    this.scrollbar_drag_to(y, cx)
+                                                })
+                                                .ok();
+                                        }
+                                    },
+                                );
+                                let released = entity.clone();
+                                window.on_mouse_event(
+                                    move |_: &gpui::MouseUpEvent, phase, _, cx| {
+                                        if phase == gpui::DispatchPhase::Bubble {
+                                            released
+                                                .update(cx, |this, cx| {
+                                                    this.scrollbar_drag = None;
+                                                    this.user_scrolled.set(true);
+                                                    cx.notify();
+                                                })
+                                                .ok();
+                                        }
+                                    },
+                                );
+                            },
+                        )
+                        .absolute()
+                        .size_0(),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// A press on the scrollbar: grabs the thumb, or jumps there and grabs it.
+    fn scrollbar_press(&mut self, y: f32, cx: &mut Context<Self>) {
+        let Some(metrics) = self.scrollbar_metrics() else { return };
+        let local = y - metrics.track_top;
+        let on_thumb = (metrics.thumb_top..=metrics.thumb_top + metrics.thumb).contains(&local);
+        let grab = if on_thumb { local - metrics.thumb_top } else { metrics.thumb / 2. };
+        self.scrollbar_drag = Some(grab);
+        if !on_thumb {
+            self.scrollbar_drag_to(y, cx);
+        }
+        cx.notify();
+    }
+
+    fn scrollbar_drag_to(&mut self, y: f32, cx: &mut Context<Self>) {
+        let (Some(grab), Some(metrics)) = (self.scrollbar_drag, self.scrollbar_metrics()) else {
+            return;
+        };
+        let room = (metrics.track - metrics.thumb).max(1.);
+        let at = ((y - metrics.track_top - grab) / room).clamp(0., 1.);
+        let position = at * metrics.scrollable;
+        let item_ix = (position.floor() as usize).min(self.rows.len().saturating_sub(1));
+        let height =
+            self.list_state.bounds_for_item(item_ix).map_or(0., |b| f32::from(b.size.height));
+        let offset_in_item = px(height * (position - item_ix as f32).clamp(0., 1.));
+        self.list_state.scroll_to(ListOffset { item_ix, offset_in_item });
+        self.following = at >= 0.999;
+        cx.notify();
     }
 }
 
@@ -511,22 +761,38 @@ impl Render for ChatView {
         if self.user_scrolled.take() {
             self.following = self.is_at_bottom();
         }
+        // From the last layout, before following moves the scroll position.
+        let scrollbar = self.render_scrollbar(&theme, cx);
         if self.following {
             self.list_state
-                .scroll_to(ListOffset { item_ix: self.transcript.len(), offset_in_item: px(0.) });
+                .scroll_to(ListOffset { item_ix: self.rows.len(), offset_in_item: px(0.) });
         }
 
         let body = if self.transcript.is_empty() {
             self.render_empty(&theme, cx).into_any_element()
         } else {
-            list(
-                self.list_state.clone(),
-                cx.processor(|this, ix: usize, window, cx| this.render_item(ix, window, cx)),
-            )
-            .flex_1()
-            .w_full()
-            .min_h_0()
-            .into_any_element()
+            div()
+                .id("transcript")
+                .group("transcript")
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .w_full()
+                .min_h_0()
+                .child(
+                    list(
+                        self.list_state.clone(),
+                        cx.processor(|this, ix: usize, window, cx| {
+                            this.render_item(ix, window, cx)
+                        }),
+                    )
+                    .flex_1()
+                    .w_full()
+                    .min_h_0(),
+                )
+                .children(scrollbar)
+                .into_any_element()
         };
         let (bottom_left, bottom_right) = self.bottom_corners;
 
@@ -642,12 +908,14 @@ impl ChatView {
                 )
             })
             .when(self.closable, |header| {
-                header.child(icon_button("close-pane", Icon::Close, theme).on_click(cx.listener(
-                    |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(ChatViewEvent::Close);
-                    },
-                )))
+                let close = crate::focus::tab_stop(
+                    icon_button("close-pane", Icon::Close, theme),
+                    theme.focus_ring,
+                );
+                header.child(close.on_click(cx.listener(|_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(ChatViewEvent::Close);
+                })))
             })
     }
 
@@ -811,7 +1079,12 @@ impl ChatView {
                     .rounded(px(14.))
                     .bg(theme.bg_raised)
                     .border_1()
-                    .border_color(if focused { theme.bg_active } else { theme.border })
+                    // A visible edge (3:1 against the window) while typing.
+                    .border_color(if focused {
+                        Hsla::from(theme.text_faint).opacity(0.7)
+                    } else {
+                        theme.border.into()
+                    })
                     .cursor_text()
                     .on_click(cx.listener(|this, _, window, cx| this.focus_input(window, cx)))
                     .child(
@@ -826,10 +1099,13 @@ impl ChatView {
                             .size(px(32.))
                             .rounded(px(9.))
                             .tooltip(picker::tooltip("Dictation (coming soon)")),
-                        Some(listening) => icon_button(
-                            "dictate",
-                            if listening { Icon::Stop } else { Icon::Mic },
-                            theme,
+                        Some(listening) => crate::focus::tab_stop(
+                            icon_button(
+                                "dictate",
+                                if listening { Icon::Stop } else { Icon::Mic },
+                                theme,
+                            ),
+                            theme.focus_ring,
                         )
                         .size(px(32.))
                         .rounded(px(9.))
@@ -855,18 +1131,43 @@ impl ChatView {
 impl ChatView {
     fn render_item(
         &mut self,
-        ix: usize,
+        row_ix: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = active_theme(window, cx);
-        let len = self.transcript.len();
+        let last_row = row_ix + 1 == self.rows.len();
         let running = self.transcript.status() == ChatStatus::Running;
+        let Some(Row { item: ix, block }) = self.rows.get(row_ix).copied() else {
+            return div().into_any_element();
+        };
         let Some(item) = self.transcript.items().get(ix) else {
             return div().into_any_element();
         };
         let mut top = if ix == 0 { 28. } else { 16. };
         let content = match item {
+            // One block of a live message.
+            TranscriptItem::Assistant(message) if block.is_some() => {
+                let block = block.unwrap_or(0);
+                if block > 0 {
+                    top = markdown::BLOCK_GAP;
+                }
+                let style = MarkdownStyle {
+                    theme,
+                    font: font(FONT_UI),
+                    mono: mono_font(cx),
+                    font_size: px(ui_prefs(cx).chat_text_size),
+                    code_font_size: px(ui_prefs(cx).chat_text_size - 2.),
+                    line_height: 1.55,
+                };
+                let id = format!("md-{}", message.message_id);
+                match self.markdown.get(&message.message_id).and_then(|m| m.block(block)) {
+                    Some(parsed) => {
+                        render_markdown_block(&id, block, parsed, &style).into_any_element()
+                    }
+                    None => return div().into_any_element(),
+                }
+            }
             TranscriptItem::User(message) => {
                 if message.text.is_empty() {
                     return div().into_any_element();
@@ -878,8 +1179,13 @@ impl ChatView {
                     return div().into_any_element();
                 }
                 let id = format!("md-{}", message.message_id);
-                let (key, text) = (message.message_id.clone(), message.text.clone());
-                let blocks = self.markdown_blocks(&key, &text);
+                if !self.markdown.contains_key(&message.message_id) {
+                    self.markdown.insert(message.message_id.clone(), StreamingMarkdown::default());
+                }
+                let Some(parsed) = self.markdown.get_mut(&message.message_id) else {
+                    return div().into_any_element();
+                };
+                parsed.update(&message.text, message.done);
                 let style = MarkdownStyle {
                     theme,
                     font: font(FONT_UI),
@@ -888,7 +1194,7 @@ impl ChatView {
                     code_font_size: px(ui_prefs(cx).chat_text_size - 2.),
                     line_height: 1.55,
                 };
-                render_markdown(&id, &blocks, &style).into_any_element()
+                render_markdown(&id, parsed.blocks(), &style).into_any_element()
             }
             TranscriptItem::Thinking(block) => {
                 let key = format!("thinking:{}", block.message_id);
@@ -993,7 +1299,7 @@ impl ChatView {
             .w_full()
             .px_6()
             .pt(px(top))
-            .when(ix + 1 == len, |row| row.pb(px(24.)))
+            .when(last_row, |row| row.pb(px(24.)))
             .child(div().w_full().max_w(px(COLUMN_WIDTH)).min_w_0().child(content))
             .into_any_element()
     }
@@ -1627,7 +1933,11 @@ fn send_button(id: &'static str, glyph: Icon, theme: &Theme, enabled: bool) -> S
         .size(px(32.))
         .rounded(px(9.))
         .bg(bg)
-        .when(enabled, |button| button.cursor_pointer().hover(|style| style.opacity(0.88)))
+        .when(enabled, |button| {
+            crate::focus::tab_stop(button, theme.focus_ring)
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.88))
+        })
         .child(icon(glyph).text_color(fg))
 }
 

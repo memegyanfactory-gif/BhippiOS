@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-pub use render::{MarkdownStyle, render_markdown};
+pub use render::{BLOCK_GAP, MarkdownStyle, render_markdown, render_markdown_block};
 
 /// A block-level element.
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +107,148 @@ impl RichText {
             link.range.start < link.range.end
         });
     }
+}
+
+/// A message's parsed markdown, kept while it streams in. Blocks before the
+/// last point where the text after cannot change them (a blank line outside
+/// a code fence, followed by a plain line) are parsed once; only the tail
+/// after that point is parsed again as text arrives. A finished message is
+/// parsed once more as a whole, so the result always matches [`parse`].
+#[derive(Debug, Default)]
+pub struct StreamingMarkdown {
+    /// Length of the source the blocks were made from.
+    len: usize,
+    done: bool,
+    parsed: bool,
+    /// Byte offset where the stable part ends and the tail begins.
+    stable_end: usize,
+    stable: Vec<Block>,
+    tail: Vec<Block>,
+}
+
+impl StreamingMarkdown {
+    /// Brings the blocks up to date with `source`, which must extend the
+    /// previous source while `done` is false (streamed text only grows).
+    /// Returns the index of the first block that may have changed, or `None`
+    /// when nothing did; blocks before it are exactly as they were.
+    pub fn update(&mut self, source: &str, done: bool) -> Option<usize> {
+        if self.parsed && self.len == source.len() && self.done == done {
+            return None;
+        }
+        let grew = self.parsed
+            && !self.done
+            && !done
+            && source.len() > self.len
+            && source.is_char_boundary(self.stable_end);
+        let first_changed = if grew { self.stable.len() } else { 0 };
+        if !grew {
+            self.stable_end = 0;
+            self.stable.clear();
+        }
+        if done {
+            self.stable = parse(source);
+            self.stable_end = source.len();
+            self.tail.clear();
+        } else {
+            let split = stable_split(source, self.stable_end);
+            if split > self.stable_end {
+                self.stable.extend(parse(&source[self.stable_end..split]));
+                self.stable_end = split;
+            }
+            self.tail = parse(&source[self.stable_end..]);
+        }
+        self.len = source.len();
+        self.done = done;
+        self.parsed = true;
+        Some(first_changed)
+    }
+
+    /// Every block, in order.
+    pub fn blocks(&self) -> impl Iterator<Item = &Block> {
+        self.stable.iter().chain(&self.tail)
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.stable.len() + self.tail.len()
+    }
+
+    pub fn block(&self, ix: usize) -> Option<&Block> {
+        match ix.checked_sub(self.stable.len()) {
+            None => self.stable.get(ix),
+            Some(tail_ix) => self.tail.get(tail_ix),
+        }
+    }
+
+    /// How many bytes of the source are parsed for good (for tests).
+    pub fn stable_len(&self) -> usize {
+        self.stable_end
+    }
+}
+
+/// The last offset at or after `from` (a line start outside any code fence)
+/// where `source` can be cut without changing how the part before it
+/// parses: the start of a plain, unindented line that follows a blank line,
+/// outside a fenced code block. Returns `from` when there is none.
+fn stable_split(source: &str, from: usize) -> usize {
+    let mut best = from;
+    let mut fence: Option<(char, usize)> = None;
+    let mut previous_blank = false;
+    let mut offset = from;
+    for line in source[from..].split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        // The last line may still be growing; never cut at or after it.
+        if !line.ends_with('\n') {
+            break;
+        }
+        let text = line.trim_end_matches(['\n', '\r']);
+        let trimmed = text.trim_start_matches(' ');
+        let indent = text.len() - trimmed.len();
+        let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+        if let Some(ch) = marker.filter(|_| indent <= 3) {
+            let run = trimmed.chars().take_while(|c| *c == ch).count();
+            match fence {
+                None if run >= 3 => {
+                    fence = Some((ch, run));
+                    previous_blank = false;
+                    continue;
+                }
+                Some((open, len))
+                    if open == ch && run >= len && trimmed[run..].trim().is_empty() =>
+                {
+                    fence = None;
+                    previous_blank = false;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        if fence.is_some() {
+            continue;
+        }
+        let blank = text.trim().is_empty();
+        if previous_blank && !blank && indent == 0 && starts_plain(trimmed) {
+            best = start;
+        }
+        previous_blank = blank;
+    }
+    best
+}
+
+/// A line that starts a new paragraph or heading, not something that could
+/// continue the block above it (a list item, quote, table row or indent).
+fn starts_plain(line: &str) -> bool {
+    let Some(first) = line.chars().next() else { return false };
+    if matches!(first, '-' | '*' | '+' | '>' | '|' | '\t' | ' ' | '[' | '<') {
+        return false;
+    }
+    if first.is_ascii_digit() {
+        let digits = line.chars().take_while(char::is_ascii_digit).count();
+        if matches!(line[digits..].chars().next(), Some('.' | ')')) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Parses markdown into blocks.
@@ -429,6 +571,58 @@ mod tests {
         assert_eq!(blocks.len(), 2);
         assert_eq!(paragraph_text(&blocks[0]).text, "one two");
         assert_eq!(paragraph_text(&blocks[1]).text, "three\nfour");
+    }
+
+    const STREAMED: &str = "Intro with **bold** and `code`.\n\n## Heading\n\nA paragraph \
+        that runs on.\n\n- one\n- two\n\n  still two\n\nAfter the list.\n\n1. first\n\n2. \
+        second\n\nPlain again.\n\n```rust\nfn main() {\n\n    let x = 1;\n}\n```\n\n> quoted\n\
+        > more\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nThe end, with a [link](https://x.y).\n";
+
+    #[test]
+    fn streaming_matches_a_full_parse_at_every_step() {
+        let mut streaming = StreamingMarkdown::default();
+        let mut end = 0;
+        while end < STREAMED.len() {
+            end = (end + 7).min(STREAMED.len());
+            while !STREAMED.is_char_boundary(end) {
+                end += 1;
+            }
+            let prefix = &STREAMED[..end];
+            let before: Vec<Block> = streaming.blocks().cloned().collect();
+            let first = streaming.update(prefix, false).expect("the text grew");
+            let blocks: Vec<Block> = streaming.blocks().cloned().collect();
+            assert_eq!(blocks, parse(prefix), "after {end} bytes: {prefix:?}");
+            // Blocks before the reported index are untouched.
+            assert!(first <= before.len());
+            assert_eq!(blocks[..first], before[..first]);
+            assert_eq!(streaming.block_count(), blocks.len());
+            assert_eq!(streaming.block(blocks.len().saturating_sub(1)), blocks.last());
+        }
+        assert_eq!(streaming.update(STREAMED, false), None);
+        // Most of the text was parsed once and kept, not re-parsed per chunk.
+        assert!(streaming.stable_len() > STREAMED.len() / 2, "{}", streaming.stable_len());
+        streaming.update(STREAMED, true);
+        assert_eq!(streaming.blocks().cloned().collect::<Vec<_>>(), parse(STREAMED));
+    }
+
+    #[test]
+    fn stable_split_skips_fences_and_list_continuations() {
+        let text = "a\n\n```\nx\n\ny\n```\n\n- item\n\n2. two\n\nfinal line\n";
+        let split = stable_split(text, 0);
+        assert_eq!(&text[split..], "final line\n");
+        // Inside an open fence nothing after the fence start is stable.
+        let open = "a\n\n```\nx\n\ny\n";
+        assert_eq!(&open[stable_split(open, 0)..], open);
+        // The last, unfinished line is never a split point.
+        assert_eq!(stable_split("a\n\nb", 0), 0);
+    }
+
+    #[test]
+    fn streaming_restarts_when_the_text_is_replaced() {
+        let mut streaming = StreamingMarkdown::default();
+        streaming.update("First para.\n\nSecond para.\n\nThird", false);
+        streaming.update("Short", false);
+        assert_eq!(streaming.blocks().cloned().collect::<Vec<_>>(), parse("Short"));
     }
 
     #[test]

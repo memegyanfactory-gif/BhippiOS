@@ -36,6 +36,9 @@
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
+//!   Keyboard focus rings as Tab leaves them: `focus-settings`,
+//!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
+//!   Rust file (syntax colours).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -135,15 +138,19 @@ pub fn run(
                                     std::fs::write(dir.join("README.md"), readme.join("\n") + "\n");
                                 let _ = std::fs::write(dir.join("notes.txt"), "a new file\n");
                                 let _ = std::fs::create_dir_all(dir.join("src"));
-                                let _ = std::fs::write(
-                                    dir.join("src").join("main.rs"),
-                                    "fn main() {\n    println!(\"hello\");\n}\n",
-                                );
+                                let _ = std::fs::write(dir.join("src").join("main.rs"), DEMO_RUST);
                             }
-                            let tabs = show.trim_start_matches("pane-").to_string();
+                            // `pane-code`: the Files pane on a Rust file, for syntax colours.
+                            let code = show == "pane-code";
+                            let tabs = if code {
+                                "files".to_string()
+                            } else {
+                                show.trim_start_matches("pane-").to_string()
+                            };
                             workspace.show_alone_with_tab(&id, &tabs, window, cx);
                             if tabs == "files" {
-                                workspace.open_file("README.md", cx);
+                                workspace
+                                    .open_file(if code { "src/main.rs" } else { "README.md" }, cx);
                             }
                             if tabs.split('+').any(|t| t == "browser")
                                 && let Some(web) = workspace.web()
@@ -261,6 +268,7 @@ pub fn run(
                     shell.close_window(cx);
                     shell.demo_palette("term", window, cx);
                 }
+                "focus-settings" => shell.open_settings(Section::General, cx),
                 "settings-agents" => shell.open_settings(Section::Agents, cx),
                 "settings-desktop" => shell.open_settings(Section::Desktop, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),
@@ -321,6 +329,25 @@ pub fn run(
                 }
                 _ => shell.open_window(cx),
             });
+            // Keyboard focus as Tab leaves it: rings on, a few stops along.
+            let tabs = match show.as_str() {
+                "focus-settings" => Some(3),
+                "focus-composer" => Some(1),
+                "focus-sidebar" => Some(3),
+                _ => None,
+            };
+            if let Some(tabs) = tabs {
+                cx.background_executor().timer(Duration::from_millis(600)).await;
+                let sidebar = show == "focus-sidebar";
+                let _ = window.update(cx, |_, window, cx| {
+                    bhippi_ui::focus::set_keyboard_active(true, cx);
+                    if sidebar {
+                        // From nothing focused, Tab starts at the sidebar's first row.
+                        window.blur();
+                    }
+                    (0..tabs).for_each(|_| window.focus_next());
+                });
+            }
         }
         cx.background_executor().timer(Duration::from_millis(hold)).await;
 
@@ -1008,6 +1035,29 @@ const SMOKE_PAGE: &str = "<!doctype html><title>Bhippi smoke page</title>\
 <h1>Bhippi smoke page</h1><p>Read by an agent through MCP.</p>\
 <button onclick=\"console.log('pressed')\">Press me</button><input placeholder=\"Your name\">";
 
+/// Mercury's `src/main.rs` in the pane screenshots (keywords, strings,
+/// comments, numbers and an attribute for the syntax colours).
+const DEMO_RUST: &str = r#"//! A tiny demo program.
+
+use std::collections::HashMap;
+
+/* Counts words, then prints
+   the most common one. */
+#[derive(Debug, Default)]
+struct Counter {
+    words: HashMap<String, u32>,
+}
+
+fn main() {
+    let mut counter = Counter::default();
+    for word in "the agent reads the code".split(' ') {
+        *counter.words.entry(word.to_string()).or_insert(0) += 1;
+    }
+    let top = counter.words.iter().max_by_key(|(_, n)| **n); // most common
+    println!("hello {top:?} after {} words", 5);
+}
+"#;
+
 /// The page the browser screenshots show: local, so no network is needed.
 const DEMO_PAGE: &str = "<!doctype html><html><head><title>Bhippi local page</title><style>\
 body{font:15px/1.55 'Segoe UI',sans-serif;margin:0;background:#fbfaf8;color:#1d1d1d}\
@@ -1131,7 +1181,7 @@ fn init_repo(dir: &std::path::Path) -> std::io::Result<()> {
 }
 
 /// Runs `f` on the workspace inside the shell's window.
-fn ws<R>(
+pub(crate) fn ws<R>(
     window: WindowHandle<Shell>,
     cx: &mut AsyncApp,
     f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) -> R,

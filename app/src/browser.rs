@@ -190,10 +190,14 @@ impl BrowserView {
 
     /// Set by the shell each frame: whether the page may be on screen.
     /// Hides it at once when not.
-    pub fn set_allowed(&mut self, allowed: bool) {
-        self.allowed = allowed;
+    pub fn set_allowed(&mut self, allowed: bool, cx: &mut Context<Self>) {
         if !allowed {
             self.host.hide();
+        }
+        // The view may sit in a cached parent: redraw it so the page is placed again.
+        if self.allowed != allowed {
+            self.allowed = allowed;
+            cx.notify();
         }
     }
 

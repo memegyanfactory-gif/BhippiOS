@@ -42,6 +42,8 @@ const MAX_RUNNING_KEY: &str = "max_running";
 const DEFAULT_MODE_KEY: &str = "default_mode";
 /// How many chats can be open side by side.
 pub const MAX_PANES: usize = 4;
+/// Most core updates applied in one go before the UI gets a turn.
+const MAX_UPDATE_BATCH: usize = 1024;
 
 actions!(workspace, [ToggleOverview, ClosePane, FocusNextPane]);
 
@@ -220,6 +222,8 @@ pub struct Workspace {
     terminal_prefs: bhippi_terminal::TerminalPrefs,
     /// The chat waiting for "Turn on Bypass permissions?" to be answered.
     confirm_bypass: Option<String>,
+    /// Sidebar rows' hover backgrounds, fading in and out.
+    hover_fx: bhippi_ui::hover::HoverFade,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -249,9 +253,17 @@ impl Workspace {
         })
         .detach();
         // Everything the agents do arrives here, already saved by the core.
+        // Whatever queued up since the last wake-up is applied in one go, so
+        // a burst of streamed text costs one update (and one frame), not one each.
         cx.spawn(async move |this, cx| {
-            while let Ok(update) = updates.recv().await {
-                if this.update(cx, |this, cx| this.on_core_update(update, cx)).is_err() {
+            while let Ok(first) = updates.recv().await {
+                let mut batch = vec![first];
+                while batch.len() < MAX_UPDATE_BATCH
+                    && let Ok(next) = updates.try_recv()
+                {
+                    batch.push(next);
+                }
+                if this.update(cx, |this, cx| this.on_core_updates(batch, cx)).is_err() {
                     break;
                 }
             }
@@ -306,6 +318,7 @@ impl Workspace {
             data_dir: data_dir.to_path_buf(),
             terminal_prefs: bhippi_terminal::TerminalPrefs::default(),
             confirm_bypass: None,
+            hover_fx: bhippi_ui::hover::HoverFade::default(),
         };
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
@@ -639,6 +652,17 @@ impl Workspace {
             this.on_chat_view_event(&id, event, window, cx);
         });
         Pane { chat_id: chat_id.to_string(), view, loaded_seq, _subscription: subscription }
+    }
+
+    /// Replaces the panes with these chats (up to four), each loaded fresh
+    /// from the store. The benchmark's way to lay out its chats.
+    pub fn show_chats(&mut self, chat_ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        self.panes.clear();
+        self.focused = 0;
+        for id in chat_ids.iter().take(MAX_PANES) {
+            self.open_chat(id, OpenMode::Split, window, cx);
+        }
+        cx.notify();
     }
 
     /// Shows a chat. If it is already on screen its pane is focused.
@@ -1057,16 +1081,40 @@ impl Workspace {
         cx.notify();
     }
 
-    fn on_core_update(&mut self, update: CoreUpdate, cx: &mut Context<Self>) {
+    fn on_core_updates(&mut self, batch: Vec<CoreUpdate>, cx: &mut Context<Self>) {
+        let mut changed = false;
+        for update in coalesce_deltas(batch) {
+            changed |= self.on_core_update(update, cx);
+        }
+        // Streamed text only redraws its own chat view; the sidebar, title
+        // bar and Mission Control redraw when a status or last line changes.
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Applies one update; true when the workspace itself (not just a chat
+    /// view) shows something new.
+    fn on_core_update(&mut self, update: CoreUpdate, cx: &mut Context<Self>) -> bool {
+        // Anything but streamed text or tool output may show outside the
+        // chat view (status dots, context meter, Mission Control).
+        let mut changed = !matches!(
+            update.event,
+            AgentEvent::MessageDelta { .. }
+                | AgentEvent::ThinkingDelta { .. }
+                | AgentEvent::ToolUpdate { .. }
+        );
         if let AgentEvent::Status { status } = &update.event
             && let Some(chat) = self.chats.iter_mut().find(|c| c.id == update.chat_id)
         {
             let before = chat.status;
             chat.status = *status;
+            changed |= before != *status;
             self.notify_status(&update.chat_id, before, *status, cx);
         }
         if let Some(line) = activity_line(&update.event) {
             self.activity.entry(update.chat_id.clone()).or_default().last_line = Some(line);
+            changed = true;
         }
         if let Some(pane) = self.panes.iter().find(|p| p.chat_id == update.chat_id)
             // Skip what the view already loaded from the store.
@@ -1086,12 +1134,14 @@ impl Workspace {
             )
         {
             self.refresh_changes(cx);
+            changed = true;
         }
         // The first message locks the chat to its agent in the picker.
         if matches!(update.event, AgentEvent::UserMessage { .. }) {
             self.push_composer_state(cx);
+            changed = true;
         }
-        cx.notify();
+        changed
     }
 
     /// Tells the shell when a chat finished or started waiting for the user,
@@ -1344,6 +1394,31 @@ impl Workspace {
     }
 }
 
+/// Joins each chat's consecutive text deltas for the same message into one,
+/// keeping every chat's own order (chats may interleave freely).
+fn coalesce_deltas(batch: Vec<CoreUpdate>) -> Vec<CoreUpdate> {
+    let mut out: Vec<CoreUpdate> = Vec::with_capacity(batch.len());
+    let mut last_of_chat: HashMap<String, usize> = HashMap::new();
+    for update in batch {
+        if let AgentEvent::MessageDelta { message_id, text } = &update.event
+            && update.seq.is_none()
+            && let Some(&ix) = last_of_chat.get(&update.chat_id)
+            && let Some(CoreUpdate {
+                event: AgentEvent::MessageDelta { message_id: last_id, text: last_text },
+                seq: None,
+                ..
+            }) = out.get_mut(ix)
+            && last_id == message_id
+        {
+            last_text.push_str(text);
+            continue;
+        }
+        last_of_chat.insert(update.chat_id.clone(), out.len());
+        out.push(update);
+    }
+    out
+}
+
 /// One line describing an event for Mission Control, if it is worth showing.
 fn activity_line(event: &AgentEvent) -> Option<String> {
     let line = match event {
@@ -1369,6 +1444,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
         let radius = px(self.frame_radius);
+        if self.hover_fx.is_animating(std::time::Instant::now()) {
+            window.request_animation_frame();
+        }
         if self.is_side_shown(PaneTab::Files) {
             self.ensure_file_filter(cx);
         }
@@ -1429,7 +1507,14 @@ impl Workspace {
                 .into_any_element();
         }
 
-        let pane = |pane: &Pane| div().flex_1().min_w_0().min_h_0().child(pane.view.clone());
+        // Each chat view is cached: it is laid out again only when it changed
+        // itself, so text streaming into one pane leaves the others alone.
+        let pane = |pane: &Pane| {
+            div().flex_1().min_w_0().min_h_0().child(
+                gpui::AnyView::from(pane.view.clone())
+                    .cached(gpui::StyleRefinement::default().size_full()),
+            )
+        };
         let divider = || div().flex_none().w(px(1.)).h_full().bg(theme.border);
         let row = || div().flex().flex_1().min_h_0().w_full();
 
@@ -1460,6 +1545,53 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deltas_coalesce_per_chat_and_message() {
+        let delta = |chat: &str, id: &str, text: &str| CoreUpdate {
+            chat_id: chat.into(),
+            event: AgentEvent::MessageDelta { message_id: id.into(), text: text.into() },
+            seq: None,
+        };
+        let done = CoreUpdate {
+            chat_id: "a".into(),
+            event: AgentEvent::MessageDone { message_id: "m1".into(), text: "Hello!".into() },
+            seq: Some(3),
+        };
+        let batch = vec![
+            delta("a", "m1", "Hel"),
+            delta("b", "x", "One"),
+            delta("a", "m1", "lo"),
+            delta("b", "x", " two"),
+            delta("a", "m2", "other message"),
+            done,
+            delta("a", "m1", "late"),
+        ];
+        let out = coalesce_deltas(batch);
+        let texts: Vec<(String, String)> = out
+            .iter()
+            .map(|u| {
+                let text = match &u.event {
+                    AgentEvent::MessageDelta { text, .. }
+                    | AgentEvent::MessageDone { text, .. } => text.clone(),
+                    _ => String::new(),
+                };
+                (u.chat_id.clone(), text)
+            })
+            .collect();
+        let pairs: Vec<(&str, &str)> =
+            texts.iter().map(|(c, t)| (c.as_str(), t.as_str())).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("a", "Hello"),
+                ("b", "One two"),
+                ("a", "other message"),
+                ("a", "Hello!"),
+                ("a", "late")
+            ]
+        );
+    }
 
     #[test]
     fn activity_lines_are_short_plain_text() {

@@ -373,6 +373,9 @@ impl Workspace {
             .map(|(_, start)| *start)
             .collect();
         let rows = fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &unfolded);
+        let language = bhippi_ui::syntax::Language::from_path(path);
+        // Comments and strings that span lines carry on across shown rows.
+        let mut syntax_state = bhippi_ui::syntax::LineState::default();
         let add_bg = tint(theme.diff_add, 0.11);
         let del_bg = tint(theme.diff_del, 0.11);
         let mut column =
@@ -427,7 +430,16 @@ impl Workspace {
                                     .whitespace_nowrap()
                                     .overflow_hidden()
                                     .text_color(theme.text)
-                                    .child(expand_tabs(&line.text)),
+                                    .child({
+                                        let text = expand_tabs(&line.text);
+                                        let marks = bhippi_ui::syntax::highlights(
+                                            &text,
+                                            language,
+                                            &mut syntax_state,
+                                            theme,
+                                        );
+                                        gpui::StyledText::new(text).with_highlights(marks)
+                                    }),
                             ),
                     );
                 }

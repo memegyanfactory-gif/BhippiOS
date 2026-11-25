@@ -268,7 +268,13 @@ impl Workspace {
                     .font_family(mono_family(cx))
                     .text_size(px(12.))
                     .line_height(px(19.));
+                let language = bhippi_ui::syntax::Language::from_path(&open.path);
+                let mut syntax_state = bhippi_ui::syntax::LineState::default();
                 for (n, line) in lines.iter().take(MAX_VIEW_LINES).enumerate() {
+                    let text =
+                        if line.is_empty() { " ".to_string() } else { line.replace('\t', "    ") };
+                    let marks =
+                        bhippi_ui::syntax::highlights(&text, language, &mut syntax_state, theme);
                     column = column.child(
                         div()
                             .flex()
@@ -282,13 +288,14 @@ impl Workspace {
                                     .text_color(theme.text_faint)
                                     .child((n + 1).to_string()),
                             )
-                            .child(div().flex_1().min_w_0().pr_3().text_color(theme.text).child(
-                                if line.is_empty() {
-                                    " ".to_string()
-                                } else {
-                                    line.replace('\t', "    ")
-                                },
-                            )),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .pr_3()
+                                    .text_color(theme.text)
+                                    .child(gpui::StyledText::new(text).with_highlights(marks)),
+                            ),
                     );
                 }
                 if lines.len() > MAX_VIEW_LINES {

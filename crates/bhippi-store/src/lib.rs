@@ -124,6 +124,8 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE chats ADD COLUMN origin TEXT NOT NULL DEFAULT 'user';
     ALTER TABLE projects ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
 ",
+    // 5: the desktop's Today counts read events by type and time.
+    "CREATE INDEX events_by_type_ts ON events(type, ts);",
 ];
 
 /// What [`Store::add_handoff`] needs.
@@ -621,6 +623,30 @@ impl Store {
         Ok(seq)
     }
 
+    /// Appends many events in one transaction (imports and benchmarks) and
+    /// returns the last sequence number.
+    pub fn append_events(&mut self, chat_id: &str, events: &[AgentEvent]) -> Result<i64> {
+        let tx = self.conn.transaction()?;
+        let mut seq: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE chat_id = ?1",
+            [chat_id],
+            |r| r.get(0),
+        )?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO events (chat_id, seq, type, payload, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            let ts = now_millis();
+            for event in events {
+                seq += 1;
+                let payload = serde_json::to_string(event)?;
+                insert.execute(params![chat_id, seq, event.type_name(), payload, ts])?;
+            }
+        }
+        tx.commit()?;
+        Ok(seq)
+    }
+
     /// Events of the given types stored at or after `since_millis` (Unix ms),
     /// across all chats, oldest first, with their chat id. Undecodable rows are skipped.
     pub fn events_since(
@@ -628,18 +654,27 @@ impl Store {
         since_millis: i64,
         types: &[&str],
     ) -> Result<Vec<(String, AgentEvent)>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT chat_id, type, payload FROM events WHERE ts >= ?1 ORDER BY ts, chat_id, seq",
-        )?;
-        let rows = stmt.query_map([since_millis], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        if types.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Filtered in SQL through the type-and-time index, so other events
+        // (a long chat's replies and tool output) are never read back here.
+        let marks = vec!["?"; types.len()].join(", ");
+        let sql = format!(
+            "SELECT chat_id, payload FROM events WHERE type IN ({marks}) AND ts >= ? \
+             ORDER BY ts, chat_id, seq"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let mut values: Vec<rusqlite::types::Value> =
+            types.iter().map(|t| rusqlite::types::Value::Text((*t).to_string())).collect();
+        values.push(rusqlite::types::Value::Integer(since_millis));
+        let rows = stmt.query_map(rusqlite::params_from_iter(values), |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?;
         let mut events = Vec::new();
         for row in rows {
-            let (chat_id, kind, payload) = row?;
-            if types.contains(&kind.as_str())
-                && let Ok(event) = serde_json::from_str(&payload)
-            {
+            let (chat_id, payload) = row?;
+            if let Ok(event) = serde_json::from_str(&payload) {
                 events.push((chat_id, event));
             }
         }
@@ -1096,6 +1131,25 @@ mod tests {
             )]
         );
         assert!(store.events_since(i64::MAX, &["message-done"]).unwrap().is_empty());
+        assert!(store.events_since(0, &[]).unwrap().is_empty());
+        assert_eq!(store.events_since(0, &["message-delta", "message-done"]).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn append_events_writes_a_batch_in_order() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let one = AgentEvent::UserMessage { message_id: "u1".into(), text: "hi".into() };
+        store.append_event(&chat.id, &one).unwrap();
+        let batch: Vec<AgentEvent> = (0..50)
+            .map(|i| AgentEvent::MessageDone { message_id: format!("m{i}"), text: i.to_string() })
+            .collect();
+        assert_eq!(store.append_events(&chat.id, &batch).unwrap(), 51);
+        let saved = store.list_events(&chat.id).unwrap();
+        assert_eq!(saved.len(), 51);
+        assert_eq!(saved[0], one);
+        assert_eq!(saved[50], batch[49]);
+        assert_eq!(store.append_events(&chat.id, &[]).unwrap(), 51);
     }
 
     #[test]

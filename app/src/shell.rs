@@ -181,6 +181,14 @@ pub struct Shell {
     palette: palette::PaletteState,
     /// No notifications (the smoke run).
     quiet: bool,
+    /// The benchmark keeps the wallpaper playing behind the projects window.
+    keep_wallpaper: bool,
+    /// Today's counts are due to be refreshed.
+    today_pending: bool,
+    /// The window is borderless full screen (not the smoke run's framed one).
+    full_screen: bool,
+    /// The monitor the full-screen window was last fitted to.
+    monitor: Option<bhippi_computer::monitor::Monitor>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -200,10 +208,9 @@ impl Shell {
                 this.app_active = window.is_window_active();
                 this.sync_video(cx);
             }),
-            cx.observe(&workspace, |this, _, cx| {
-                this.refresh_today();
-                cx.notify();
-            }),
+            // Today's counts read the store, so a burst of chat activity
+            // refreshes them once, a moment later, not on every change.
+            cx.observe(&workspace, |this, _, cx| this.schedule_today(cx)),
             // The Orchestrator's project_open brings the project window up.
             cx.subscribe_in(&workspace, window, |this, _, event: &WorkspaceEvent, window, cx| {
                 match event {
@@ -218,6 +225,8 @@ impl Shell {
                 }
             }),
             Self::watch_double_ctrl(cx),
+            // Moved to another monitor (Win+Shift+Arrow), the full-screen window fills it.
+            cx.observe_window_bounds(window, |this, window, _| this.follow_monitor(window)),
         ];
 
         // The clock in the menu bar and the widgets' numbers move on their own.
@@ -304,6 +313,12 @@ impl Shell {
             updates: updates::UpdatesState::default(),
             palette: palette::PaletteState::default(),
             quiet: false,
+            keep_wallpaper: false,
+            today_pending: false,
+            full_screen: show_intro,
+            monitor: show_intro
+                .then(|| bhippi_computer::monitor::of_window(crate::browser::window_hwnd(window)))
+                .flatten(),
             _subscriptions: subscriptions,
         };
         this.load_settings();
@@ -480,7 +495,8 @@ impl Shell {
     /// The desktop is mostly hidden while the projects window is open, so the
     /// video pauses then and costs nothing.
     fn desktop_visible(&self) -> bool {
-        self.app_active && !self.window_open && !self.browser_open && !self.settings_open
+        self.keep_wallpaper
+            || (self.app_active && !self.window_open && !self.browser_open && !self.settings_open)
     }
 
     fn sync_video(&mut self, cx: &mut Context<Self>) {
@@ -488,6 +504,12 @@ impl Shell {
         if let Some(video) = &self.video {
             video.update(cx, |v, _| v.set_visible(shown));
         }
+    }
+
+    /// Keeps the video wallpaper playing even behind the projects window (--perf).
+    pub fn keep_wallpaper_playing(&mut self, cx: &mut Context<Self>) {
+        self.keep_wallpaper = true;
+        self.sync_video(cx);
     }
 
     /// Whether the Bhippi window is the active window.
@@ -551,6 +573,38 @@ impl Shell {
         self.arr = (!value.is_empty()).then(|| value.to_string());
         self.arr_input = None;
         cx.notify();
+    }
+
+    /// Keeps the borderless full-screen window covering whichever monitor it
+    /// is on. The smoke and benchmark runs keep their fixed-size framed window.
+    fn follow_monitor(&mut self, window: &mut Window) {
+        if !self.full_screen {
+            return;
+        }
+        let hwnd = crate::browser::window_hwnd(window);
+        let Some(monitor) = bhippi_computer::monitor::of_window(hwnd) else { return };
+        if self.monitor != Some(monitor) {
+            self.monitor = Some(monitor);
+            bhippi_computer::monitor::fill(hwnd, monitor);
+        }
+    }
+
+    /// Refreshes Today's counts in half a second, once for any number of calls meanwhile.
+    fn schedule_today(&mut self, cx: &mut Context<Self>) {
+        if self.today_pending {
+            return;
+        }
+        self.today_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            this.update(cx, |this, cx| {
+                this.today_pending = false;
+                this.refresh_today();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Counts today's activity (since local midnight) from the store.
@@ -692,6 +746,10 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let perf = crate::perf::enabled();
+        if perf {
+            crate::perf::render_started();
+        }
         let now = Instant::now();
         self.sync_motion(now);
         let fx = [
@@ -781,8 +839,17 @@ impl Render for Shell {
             .child(backdrop)
             // A light veil keeps white text readable on bright wallpapers.
             .child(div().absolute().inset_0().bg(rgba(0x00000026)))
+            // Tab and Shift+Tab move between controls; a click hides the focus rings.
+            .key_context("BhippiShell")
+            .on_action(|_: &bhippi_ui::focus::FocusNext, window, cx| {
+                bhippi_ui::focus::move_focus(true, window, cx)
+            })
+            .on_action(|_: &bhippi_ui::focus::FocusPrev, window, cx| {
+                bhippi_ui::focus::move_focus(false, window, cx)
+            })
             // A click on the app's own UI takes keyboard focus back from a web page.
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| {
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                bhippi_ui::focus::set_keyboard_active(false, cx);
                 if let Some(web) = &this.web {
                     bhippi_browser::reclaim_focus(web.hwnd);
                 }
@@ -804,6 +871,7 @@ impl Render for Shell {
             .children(computer_strip)
             .children(palette)
             .children(intro)
+            .when(perf, |root| root.child(crate::perf::probe()))
     }
 }
 
@@ -959,7 +1027,13 @@ impl Shell {
             .when(!self.maximized, |frame| frame.border_1().border_color(theme.window_border))
             .shadow_2xl()
             .child(self.render_title_bar(theme, (radius - 1.).max(0.), cx))
-            .child(div().flex_1().min_h_0().child(self.workspace.clone()))
+            // Cached: wallpaper frames and the clock redraw the shell, not the workspace.
+            .child(
+                div().flex_1().min_h_0().child(
+                    gpui::AnyView::from(self.workspace.clone())
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                ),
+            )
             .into_any_element()
     }
 
