@@ -1,0 +1,60 @@
+{
+  "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/190000001",
+  "html_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/tag/v0.9.1",
+  "id": 190000001,
+  "tag_name": "v0.9.1",
+  "target_commitish": "main",
+  "name": "Bhippi OS 0.9.1",
+  "draft": false,
+  "prerelease": false,
+  "created_at": "2026-11-20T10:00:00Z",
+  "published_at": "2026-11-20T10:12:00Z",
+  "assets": [
+    {
+      "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/300000001",
+      "id": 300000001,
+      "name": "BhippiOS-Setup-0.9.1.exe",
+      "content_type": "application/x-msdownload",
+      "state": "uploaded",
+      "size": 81234567,
+      "browser_download_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/download/v0.9.1/BhippiOS-Setup-0.9.1.exe"
+    },
+    {
+      "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/300000002",
+      "id": 300000002,
+      "name": "bhippi-x64.exe",
+      "content_type": "application/x-msdownload",
+      "state": "uploaded",
+      "size": 7,
+      "browser_download_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/download/v0.9.1/bhippi-x64.exe"
+    },
+    {
+      "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/300000003",
+      "id": 300000003,
+      "name": "bhippi-x64.exe.sha256",
+      "content_type": "text/plain",
+      "state": "uploaded",
+      "size": 81,
+      "browser_download_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/download/v0.9.1/bhippi-x64.exe.sha256"
+    },
+    {
+      "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/300000004",
+      "id": 300000004,
+      "name": "bhippi-x64.exe.sig",
+      "content_type": "text/plain",
+      "state": "uploaded",
+      "size": 129,
+      "browser_download_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/download/v0.9.1/bhippi-x64.exe.sig"
+    },
+    {
+      "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/300000005",
+      "id": 300000005,
+      "name": "SHA256SUMS",
+      "content_type": "text/plain",
+      "state": "uploaded",
+      "size": 300,
+      "browser_download_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/download/v0.9.1/SHA256SUMS"
+    }
+  ],
+  "body": "## What's new\n\n- Settings › Updates\n- Faster startup\n"
+}

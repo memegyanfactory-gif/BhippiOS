@@ -102,9 +102,35 @@ fn run_mcp_bridge() -> Option<Result<()>> {
     Some(bhippi_mcp::bridge::run(&url, &token).context("the MCP bridge stopped"))
 }
 
+/// `bhippi.old.exe --update-guard <bhippi.exe>`: after an update was swapped
+/// in, start the new version and roll back if it does not come up. No window.
+fn run_update_guard() -> Option<()> {
+    let args: Vec<String> = std::env::args().collect();
+    let at = args.iter().position(|a| a == bhippi_updater::apply::GUARD_ARG)?;
+    let exe = PathBuf::from(args.get(at + 1)?);
+    let outcome = bhippi_updater::apply::run_guard(&exe);
+    eprintln!("update guard: {outcome:?}");
+    Some(())
+}
+
+/// Tidies after an update (or a rolled-back one). The smoke run leaves the
+/// exe's folder alone.
+fn update_startup(smoke: bool) -> bhippi_updater::StartupState {
+    if smoke {
+        return bhippi_updater::StartupState::Normal;
+    }
+    match std::env::current_exe() {
+        Ok(exe) => bhippi_updater::apply::on_start(&exe, bhippi_updater::CURRENT_VERSION),
+        Err(_) => bhippi_updater::StartupState::Normal,
+    }
+}
+
 fn main() -> Result<()> {
     if let Some(result) = run_mcp_bridge() {
         return result;
+    }
+    if run_update_guard().is_some() {
+        return Ok(());
     }
     // The built-in browser's pages are native child windows. GPUI's default
     // DirectComposition surface is drawn above child windows and would hide
@@ -114,6 +140,7 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     }
     let launch = parse_launch()?;
+    let startup = update_startup(launch.smoke);
     let store =
         Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
     let store: SharedStore = Arc::new(Mutex::new(store));
@@ -196,6 +223,8 @@ fn main() -> Result<()> {
                 if !smoke_run {
                     shell.start_voice(window, cx);
                 }
+                // Offline (BHIPPI_OFFLINE) and the smoke run make no requests.
+                shell.start_updates(startup, smoke_run, cx);
                 shell
             })
         });

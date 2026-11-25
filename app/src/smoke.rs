@@ -22,6 +22,9 @@
 //!   launched). `settings-computer`: Settings › Computer use (left off);
 //!   `computer-banner`: the in-control strip as it would look (no
 //!   screenshot is taken and no input is sent).
+//!   `settings-updates`: Settings › Updates as the run left it (with
+//!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
+//!   downloaded update and the menu bar badge (no network, no token read).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -200,6 +203,17 @@ pub fn run(
                 "computer-banner" => {
                     shell.close_window(cx);
                     shell.demo_computer(cx);
+                }
+                // Settings › Updates as the run left it (offline: no checks),
+                // or with a made-up downloaded update and the menu bar badge.
+                "settings-updates" => shell.open_settings(Section::Updates, cx),
+                "settings-updates-ready" | "settings-updates-notes" => {
+                    shell.close_window(cx);
+                    shell.demo_updates();
+                    shell.open_settings(Section::Updates, cx);
+                    if show == "settings-updates-notes" {
+                        shell.scroll_settings_to_bottom();
+                    }
                 }
                 "settings-accounts" => {
                     // One extra sign-in for Claude, inside the throwaway data folder.
@@ -622,8 +636,29 @@ async fn check(
         "running": voice_running, "micLive": mic_live, "defaultsOff": defaults_off,
     });
 
+    // Updates: the smoke run never checks, and offline nothing may even try;
+    // "Check now" offline is refused before any request.
+    let offline = bhippi_updater::offline();
+    let update_state = window
+        .update(cx, |shell, _, cx| {
+            shell.check_updates(true, cx);
+            format!("{:?}", shell.update_check_state())
+        })
+        .unwrap_or_default();
+    let update_requests = bhippi_updater::http::requests_sent();
+    let expected_state = if offline { "Offline" } else { "Skipped" };
+    if update_requests != 0 || (offline && update_state != expected_state) {
+        failures.push(format!(
+            "updates: state {update_state}, {update_requests} requests (offline {offline})"
+        ));
+    }
+    let updates = serde_json::json!({
+        "offline": offline, "state": update_state, "requests": update_requests,
+    });
+
     let ok = failures.is_empty();
     let report = serde_json::json!({
+        "updates": updates,
         "today": today.ok().map(|t| format!("{} chats, {} messages, {} tokens", t.chats, t.messages, t.tokens)),
         "wallpaper": wallpaper,
         "livePausesBehindWindow": live,

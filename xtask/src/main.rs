@@ -1,0 +1,240 @@
+//! `cargo xtask <command>`:
+//!
+//! - `dist [--sign] [--skip-build] [--require-media]`: builds the release app
+//!   and the setup stub, then writes `target/dist/`:
+//!   `BhippiOS-Setup-<v>.exe` (per-user installer), `BhippiOS-<v>-portable.zip`,
+//!   `bhippi-x64.exe` (what the in-app updater downloads), a `.sha256` and
+//!   `.sig` next to each, and `SHA256SUMS`. Signs whenever a key is found
+//!   (`BHIPPI_SIGNING_KEY`, else `%USERPROFILE%\.bhippi\release-signing.key`);
+//!   `--sign` makes the key required.
+//! - `keygen`: makes the release-signing key pair (private key to the file
+//!   above, never into the repo) and prints the public key to embed in
+//!   `crates/bhippi-updater/src/verify.rs`.
+//! - `sign <file>...`: writes `<file>.sha256` and `<file>.sig`.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+use bhippi_updater::verify;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Wallpapers inside the installer: the default live one and three stills.
+/// The rest of the pack is meant to download on demand from a release the
+/// first time it is picked (not built yet: the picker only lists what is on
+/// disk, so an install shows these four).
+const BUNDLED_WALLPAPERS: &[&str] = &[
+    "wallpapers/live/01-misty-lake-trees.mp4",
+    "wallpapers/still/07-sunset-cloudscape.jpg",
+    "wallpapers/still/01-misty-forest-canopy.jpg",
+    "wallpapers/still/03-swiss-alps-sunset.jpg",
+    "wallpapers/LICENSES.md",
+];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("dist") => dist(&args[1..]),
+        Some("keygen") => keygen(),
+        Some("sign") => sign_files(&args[1..]),
+        _ => Err("usage: cargo xtask dist [--sign] [--skip-build] [--require-media] | keygen | sign <file>...".into()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+type Result<T = ()> = std::result::Result<T, String>;
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(Path::to_path_buf).unwrap_or_default()
+}
+
+fn target_dir() -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root().join("target"), PathBuf::from)
+}
+
+fn key_file() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(|home| PathBuf::from(home).join(".bhippi").join("release-signing.key"))
+}
+
+/// The private key seed (hex), from the environment or the key file.
+fn signing_key() -> Option<String> {
+    if let Ok(key) = std::env::var("BHIPPI_SIGNING_KEY")
+        && !key.trim().is_empty()
+    {
+        return Some(key.trim().to_string());
+    }
+    let text = fs::read_to_string(key_file()?).ok()?;
+    Some(text.trim().to_string())
+}
+
+fn keygen() -> Result {
+    let path = key_file().ok_or("no USERPROFILE")?;
+    if path.exists() {
+        return Err(format!(
+            "{} already exists; delete it first to make a new key",
+            path.display()
+        ));
+    }
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+    let seed_hex = hex::encode(seed);
+    let public = verify::public_key_hex(&seed_hex).ok_or("bad key")?;
+    fs::create_dir_all(path.parent().ok_or("no parent")?).map_err(|e| e.to_string())?;
+    fs::write(&path, format!("{seed_hex}\n")).map_err(|e| e.to_string())?;
+    println!("private key: {}", path.display());
+    println!("public key:  {public}");
+    println!("Put the public key in crates/bhippi-updater/src/verify.rs (PUBLIC_KEY_HEX)");
+    println!("and the private key's contents in the repo secret BHIPPI_SIGNING_KEY.");
+    Ok(())
+}
+
+/// Writes `<file>.sha256` (and `<file>.sig` with a key). Returns the hash.
+fn hash_and_sign(file: &Path, key: Option<&str>) -> Result<String> {
+    let name = file.file_name().and_then(|n| n.to_str()).ok_or("bad file name")?.to_string();
+    let hash = verify::sha256_file(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let with_ext = |ext: &str| file.with_file_name(format!("{name}.{ext}"));
+    fs::write(with_ext("sha256"), format!("{hash}  {name}\n")).map_err(|e| e.to_string())?;
+    if let Some(key) = key {
+        let signature =
+            verify::sign(key, &name, &hash).ok_or("the signing key is not 64 hex characters")?;
+        // Refuse to publish what the app would reject.
+        verify::verify_signature(verify::PUBLIC_KEY_HEX, &name, &hash, &signature).map_err(|_| {
+            "the signing key does not match PUBLIC_KEY_HEX in crates/bhippi-updater/src/verify.rs"
+                .to_string()
+        })?;
+        fs::write(with_ext("sig"), format!("{signature}\n")).map_err(|e| e.to_string())?;
+    }
+    Ok(hash)
+}
+
+fn sign_files(files: &[String]) -> Result {
+    let key = signing_key().ok_or("no signing key (BHIPPI_SIGNING_KEY or the key file)")?;
+    for file in files {
+        hash_and_sign(Path::new(file), Some(&key))?;
+        println!("signed {file}");
+    }
+    Ok(())
+}
+
+fn run(command: &mut Command) -> Result {
+    let status = command.status().map_err(|e| format!("could not run {command:?}: {e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("{command:?} failed: {status}")) }
+}
+
+fn dist(args: &[String]) -> Result {
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let (must_sign, skip_build, require_media) =
+        (flag("--sign"), flag("--skip-build"), flag("--require-media"));
+    let key = signing_key();
+    if must_sign && key.is_none() {
+        return Err("--sign: no key in BHIPPI_SIGNING_KEY or the key file".into());
+    }
+
+    if !skip_build {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        // Jobs come from .cargo/config.toml (kept low on purpose).
+        run(Command::new(cargo).current_dir(root()).args([
+            "build",
+            "--release",
+            "-p",
+            "bhippi",
+            "-p",
+            "bhippi-installer",
+        ]))?;
+    }
+    let release = target_dir().join("release");
+    let app = release.join("bhippi.exe");
+    let stub = release.join("bhippi-setup.exe");
+    for file in [&app, &stub] {
+        if !file.is_file() {
+            return Err(format!("{} is missing; build first", file.display()));
+        }
+    }
+
+    let out = target_dir().join("dist");
+    if out.exists() {
+        fs::remove_dir_all(&out).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+
+    // The portable zip, which is also the installer's payload.
+    let portable = out.join(format!("BhippiOS-{VERSION}-portable.zip"));
+    let assets = root().join("assets");
+    let mut missing = Vec::new();
+    {
+        let mut zip = zip::ZipWriter::new(File::create(&portable).map_err(|e| e.to_string())?);
+        let deflate = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        let stored = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .large_file(true);
+        add(&mut zip, "bhippi.exe", &app, deflate)?;
+        for relative in BUNDLED_WALLPAPERS {
+            let source = assets.join(relative);
+            if !source.is_file() {
+                missing.push(*relative);
+                continue;
+            }
+            let media = !relative.ends_with(".md");
+            add(
+                &mut zip,
+                &format!("assets/{relative}"),
+                &source,
+                if media { stored } else { deflate },
+            )?;
+        }
+        zip.finish().map_err(|e| e.to_string())?;
+    }
+    if !missing.is_empty() {
+        let message = format!("wallpapers not found (not in git; see PLAN.md): {missing:?}");
+        if require_media {
+            return Err(message);
+        }
+        eprintln!("warning: {message}");
+    }
+
+    let setup = out.join(format!("BhippiOS-Setup-{VERSION}.exe"));
+    bhippi_installer::payload::build(&stub, &portable, &setup).map_err(|e| e.to_string())?;
+    let updater_exe = out.join(bhippi_updater::UPDATE_ASSET);
+    fs::copy(&app, &updater_exe).map_err(|e| e.to_string())?;
+
+    let mut sums = String::new();
+    for file in [&setup, &portable, &updater_exe] {
+        let hash = hash_and_sign(file, key.as_deref())?;
+        let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        sums.push_str(&format!("{hash}  {name}\n"));
+    }
+    fs::write(out.join("SHA256SUMS"), sums).map_err(|e| e.to_string())?;
+
+    println!("Bhippi OS {VERSION} -> {}", out.display());
+    for entry in fs::read_dir(&out).map_err(|e| e.to_string())?.flatten() {
+        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        println!("  {:>12}  {}", size, entry.file_name().to_string_lossy());
+    }
+    if key.is_none() {
+        println!("(unsigned: no signing key found; the app refuses unsigned updates)");
+    }
+    Ok(())
+}
+
+fn add(
+    zip: &mut zip::ZipWriter<File>,
+    name: &str,
+    source: &Path,
+    options: zip::write::SimpleFileOptions,
+) -> Result {
+    zip.start_file(name, options).map_err(|e| e.to_string())?;
+    let mut input = File::open(source).map_err(|e| format!("{}: {e}", source.display()))?;
+    io::copy(&mut input, zip).map_err(|e| e.to_string())?;
+    zip.flush().map_err(|e| e.to_string())
+}

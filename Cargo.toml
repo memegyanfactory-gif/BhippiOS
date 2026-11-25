@@ -15,6 +15,9 @@ members = [
     "crates/bhippi-mcp",
     "crates/bhippi-voice",
     "crates/bhippi-computer",
+    "crates/bhippi-updater",
+    "crates/bhippi-installer",
+    "xtask",
     "app",
 ]
 
@@ -38,6 +41,7 @@ bhippi-browser = { path = "crates/bhippi-browser" }
 bhippi-mcp = { path = "crates/bhippi-mcp" }
 bhippi-voice = { path = "crates/bhippi-voice" }
 bhippi-computer = { path = "crates/bhippi-computer" }
+bhippi-updater = { path = "crates/bhippi-updater" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

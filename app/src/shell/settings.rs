@@ -18,11 +18,12 @@ pub enum Section {
     Voice,
     ComputerUse,
     Desktop,
+    Updates,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
@@ -30,6 +31,7 @@ impl Section {
         Self::Voice,
         Self::ComputerUse,
         Self::Desktop,
+        Self::Updates,
         Self::About,
     ];
 
@@ -42,6 +44,7 @@ impl Section {
             Self::Voice => "Voice",
             Self::ComputerUse => "Computer use",
             Self::Desktop => "Desktop",
+            Self::Updates => "Updates",
             Self::About => "About",
         }
     }
@@ -78,6 +81,9 @@ impl Shell {
         self.settings_open = true;
         self.settings.section = section;
         self.settings.scroll.set_offset(gpui::Point::default());
+        if section == Section::Updates {
+            self.saw_update_settings();
+        }
         self.window_open = false;
         self.picker_open = false;
         self.sync_video(cx);
@@ -88,6 +94,7 @@ impl Shell {
         self.settings_open = false;
         self.settings.city_input = None;
         self.voice.key_input = None;
+        self.close_update_inputs();
         cx.notify();
     }
 
@@ -104,11 +111,15 @@ impl Shell {
             .p_3()
             .border_r_1()
             .border_color(glass::edge());
+        let update_dot = self.update_badge().is_some();
         for section in Section::ALL {
             let selected = self.settings.section == section;
             nav = nav.child(
                 div()
                     .id(SharedString::from(format!("settings-{}", section.label())))
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .px_3()
                     .py_1p5()
                     .rounded(px(6.))
@@ -116,10 +127,16 @@ impl Shell {
                     .when(selected, |s| s.bg(rgba(0xffffff1a)))
                     .when(!selected, |s| s.text_color(glass::muted()).hover(|s| s.bg(rgba(ROW))))
                     .child(section.label())
+                    .when(section == Section::Updates && update_dot, |item| {
+                        item.child(div().size(px(7.)).rounded_full().bg(rgba(0x0a84ffff)))
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.settings.section = section;
                         this.settings.scroll.set_offset(gpui::Point::default());
                         this.settings.city_input = None;
+                        if section == Section::Updates {
+                            this.saw_update_settings();
+                        }
                         cx.notify();
                     })),
             );
@@ -133,6 +150,7 @@ impl Shell {
             Section::Voice => self.render_voice_settings(window, cx),
             Section::ComputerUse => self.render_computer_settings(cx),
             Section::Desktop => self.render_desktop_settings(window, cx),
+            Section::Updates => self.render_update_settings(cx),
             Section::About => self.render_about(),
         };
 

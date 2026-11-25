@@ -1,0 +1,47 @@
+[
+  {
+    "html_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/tag/v1.1.0-beta.3",
+    "tag_name": "v1.1.0-beta.3",
+    "name": "Draft beta",
+    "draft": true,
+    "prerelease": true,
+    "published_at": null,
+    "assets": [],
+    "body": "draft"
+  },
+  {
+    "html_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/tag/v1.1.0-beta.2",
+    "tag_name": "v1.1.0-beta.2",
+    "name": "1.1.0 beta 2",
+    "draft": false,
+    "prerelease": true,
+    "published_at": "2026-11-22T09:00:00Z",
+    "assets": [
+      { "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/41", "name": "bhippi-x64.exe", "size": 100 },
+      { "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/42", "name": "bhippi-x64.exe.sha256", "size": 81 },
+      { "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/43", "name": "bhippi-x64.exe.sig", "size": 129 }
+    ],
+    "body": "Beta notes"
+  },
+  {
+    "html_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/tag/v1.0.0",
+    "tag_name": "v1.0.0",
+    "name": "1.0.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2026-11-15T09:00:00Z",
+    "assets": [
+      { "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/31", "name": "bhippi-x64.exe", "size": 100 },
+      { "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/32", "name": "bhippi-x64.exe.sha256", "size": 81 },
+      { "url": "https://api.github.com/repos/memegyanfactory-gif/BhippiOS/releases/assets/33", "name": "bhippi-x64.exe.sig", "size": 129 }
+    ],
+    "body": "Stable notes"
+  },
+  {
+    "html_url": "https://github.com/memegyanfactory-gif/BhippiOS/releases/tag/nightly",
+    "tag_name": "nightly",
+    "draft": false,
+    "prerelease": true,
+    "assets": []
+  }
+]

@@ -2,3 +2,7 @@
 # load together with the GPU (it shut down once under that combination).
 [build]
 jobs = 6
+
+[alias]
+# `cargo xtask dist` builds the installer and release files (see xtask/src/main.rs).
+xtask = "run --quiet --package xtask --"

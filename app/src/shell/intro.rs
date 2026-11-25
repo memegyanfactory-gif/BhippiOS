@@ -28,7 +28,7 @@ pub struct IntroFrame {
     pub mark_opacity: f32,
     pub mark_scale: f32,
     pub glow: f32,
-    /// Where the glint is along the ring (0â€“1 across the front, 1â€“2 back
+    /// Where the glint is along the ring (0–1 across the front, 1–2 back
     /// behind the planet), and how bright; `None` outside the sweep.
     pub glint: Option<(f32, f32)>,
     pub word_opacity: f32,
@@ -64,7 +64,7 @@ pub fn intro_frame(t: f32) -> Option<IntroFrame> {
 }
 
 /// The point on the mark's ring (in the mark's 512-unit grid) for a glint
-/// position: 0â€“1 runs along the front half left to right, 1â€“2 back along
+/// position: 0–1 runs along the front half left to right, 1–2 back along
 /// the rear half, behind the planet.
 pub fn ring_point(position: f32) -> (f32, f32, bool) {
     // The two cubic curves from bhippi-mark.svg.

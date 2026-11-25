@@ -14,6 +14,7 @@ pub mod menu;
 mod motion;
 pub mod orchestrator;
 pub mod settings;
+mod updates;
 pub mod voice;
 mod voice_ui;
 
@@ -170,6 +171,8 @@ pub struct Shell {
     voice: voice_ui::VoiceState,
     /// Windows apps in the dock and the launcher.
     apps: apps::AppsState,
+    /// Bhippi's own updates (Settings › Updates).
+    updates: updates::UpdatesState,
     /// The Orchestrator's computer use.
     computer: computer::ComputerState,
     _subscriptions: Vec<Subscription>,
@@ -283,6 +286,7 @@ impl Shell {
             voice: voice_ui::VoiceState::default(),
             apps: apps::AppsState::default(),
             computer: computer::ComputerState::default(),
+            updates: updates::UpdatesState::default(),
             _subscriptions: subscriptions,
         };
         this.load_settings();
@@ -828,13 +832,12 @@ impl Shell {
             ))
             .child(div().flex_1())
             .children(self.render_mic_indicator(cx))
+            .children(self.render_update_badge(cx))
             .when(running > 0, |bar| {
-                bar.child(div().text_color(glass::muted()).child(format!("â— {running} running")))
+                bar.child(div().text_color(glass::muted()).child(format!("● {running} running")))
             })
             .when(waiting > 0, |bar| {
-                bar.child(
-                    div().text_color(rgba(0xffcf70ff)).child(format!("â— {waiting} need you")),
-                )
+                bar.child(div().text_color(rgba(0xffcf70ff)).child(format!("● {waiting} need you")))
             })
             .when_some(self.menu_weather(), |bar, text| {
                 bar.child(div().text_color(glass::muted()).child(text))
@@ -853,7 +856,7 @@ impl Shell {
     /// frame with a 1 px border and a soft shadow. Everything inside sits
     /// flush; only the corners that touch the frame are rounded.
     ///
-    /// `shown` (0â€“1) is how far it has come in: it scales up from 96% as it
+    /// `shown` (0–1) is how far it has come in: it scales up from 96% as it
     /// fades in, or grows out of / shrinks into its dock icon.
     fn render_project_window(
         &self,
@@ -905,7 +908,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// â‰¡ âŠŸ â€¹ â€º [chats | grid]  Title âŒ„  â€¦â€¦  â—” â€º_ âŠ• ðŸ—€ â‹¯  â€“ â˜ Ã—
+    /// ≡ ⊟ ‹ › [chats | grid]  Title ⌄  ……  ◔ ›_ ⊕ 🗀 ⋯  – ☐ ×
     fn render_title_bar(
         &self,
         theme: &Theme,
@@ -1204,7 +1207,7 @@ impl Shell {
                     .rounded(px(6.))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(0xffffff14)))
-                    .child("Choose your own video or imageâ€¦")
+                    .child("Choose your own video or image…")
                     .on_click(cx.listener(|this, _, _, cx| this.pick_wallpaper_file(cx))),
             )
     }
@@ -1247,7 +1250,7 @@ fn menu_item(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div>
         .child(label)
 }
 
-/// A 32Ã—28 title-bar icon button; `active` gives it the subtle filled square.
+/// A 32×28 title-bar icon button; `active` gives it the subtle filled square.
 fn bar_button(
     id: &'static str,
     glyph: Icon,

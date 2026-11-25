@@ -20,6 +20,8 @@ bhippi-browser.workspace = true
 bhippi-mcp.workspace = true
 bhippi-voice.workspace = true
 bhippi-computer.workspace = true
+bhippi-updater.workspace = true
+semver = "1"
 image = { version = "0.25", default-features = false }
 raw-window-handle = "0.6"
 anyhow.workspace = true
