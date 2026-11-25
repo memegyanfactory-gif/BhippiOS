@@ -98,7 +98,8 @@ impl Workspace {
                         } else if share >= 0.7 {
                             theme.progress
                         } else {
-                            theme.accent
+                            // Plenty of room: a thin bar in Bhippi's green.
+                            theme.accent_green
                         };
                         context_summary = Some(
                             div()

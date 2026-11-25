@@ -427,6 +427,8 @@ impl Shell {
             || workspace.is_handoff_open()
             || workspace.is_bypass_confirm_open()
             || workspace.is_remove_worktree_open()
+            || workspace.is_subchat_open()
+            || workspace.is_avatar_picker_open()
             || self.palette.open
             || self.new_project.is_some();
         let allowed = !covered && workspace.is_side_shown(PaneTab::Browser);

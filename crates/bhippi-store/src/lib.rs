@@ -126,7 +126,55 @@ const MIGRATIONS: &[&str] = &[
 ",
     // 5: the desktop's Today counts read events by type and time.
     "CREATE INDEX events_by_type_ts ON events(type, ts);",
+    // 6: sub-chats (chats under a chat, `parent_chat_id` from 1) and where
+    // their latest result stands for the parent's agent; project avatars
+    // ("builtin:<n>" or "file:<path>").
+    "
+    ALTER TABLE chats ADD COLUMN result_state TEXT;
+    CREATE INDEX chats_by_parent ON chats(parent_chat_id);
+    ALTER TABLE projects ADD COLUMN avatar TEXT;
+",
 ];
+
+/// Where a sub-chat's latest finished turn stands for its parent's agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ResultState {
+    /// Finished, and the parent's agent has not seen it yet.
+    Pending,
+    /// The parent's agent read it (`subchat_result`, `subchat_wait`).
+    Collected,
+    /// Sent to the parent's agent as a message.
+    Delivered,
+}
+
+impl ResultState {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Collected => "collected",
+            Self::Delivered => "delivered",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "collected" => Some(Self::Collected),
+            "delivered" => Some(Self::Delivered),
+            _ => None,
+        }
+    }
+}
+
+/// A chat's place in the chat tree, archived chats included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatLink {
+    pub id: String,
+    pub project_id: String,
+    pub parent_chat_id: Option<String>,
+    pub origin: ChatOrigin,
+    pub archived: bool,
+}
 
 /// What [`Store::add_handoff`] needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -353,6 +401,95 @@ impl Store {
             "SELECT id FROM chats WHERE parent_chat_id = ?1 AND origin = ?2 ORDER BY rowid",
         )?;
         let rows = stmt.query_map(params![parent_chat_id, origin.as_str()], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every chat's place in the chat tree (archived ones and hidden
+    /// projects too), oldest first.
+    pub fn chat_links(&self) -> Result<Vec<ChatLink>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, project_id, parent_chat_id, origin, archived FROM chats ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            Ok(ChatLink {
+                id: r.get(0)?,
+                project_id: r.get(1)?,
+                parent_chat_id: r.get(2)?,
+                origin: ChatOrigin::parse(&r.get::<_, String>(3)?),
+                archived: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The chat's sub-chats (not archived), oldest first.
+    pub fn subchats(&self, parent_chat_id: &str) -> Result<Vec<Chat>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE parent_chat_id = ?1 AND archived = 0
+             AND origin IN ('subchat', 'subchat-user') ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([parent_chat_id], chat_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Where the sub-chat's latest result stands (`None`: no finished turn yet).
+    pub fn result_state(&self, chat_id: &str) -> Result<Option<ResultState>> {
+        let state: Option<Option<String>> = self
+            .conn
+            .query_row("SELECT result_state FROM chats WHERE id = ?1", [chat_id], |r| r.get(0))
+            .optional()?;
+        Ok(state.flatten().as_deref().and_then(ResultState::parse))
+    }
+
+    pub fn set_result_state(&self, chat_id: &str, state: Option<ResultState>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE chats SET result_state = ?1 WHERE id = ?2",
+            params![state.map(ResultState::as_str), chat_id],
+        )?;
+        Ok(())
+    }
+
+    /// Ids of the chat's sub-chats (not archived) whose result is in `state`.
+    pub fn subchats_in_state(
+        &self,
+        parent_chat_id: &str,
+        state: ResultState,
+    ) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM chats WHERE parent_chat_id = ?1 AND result_state = ?2 AND archived = 0
+             ORDER BY created_at, rowid",
+        )?;
+        let rows = stmt.query_map(params![parent_chat_id, state.as_str()], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The project's chosen avatar ("builtin:<n>" or "file:<path>"), if any.
+    pub fn project_avatar(&self, project_id: &str) -> Result<Option<String>> {
+        let avatar: Option<Option<String>> = self
+            .conn
+            .query_row("SELECT avatar FROM projects WHERE id = ?1", [project_id], |r| r.get(0))
+            .optional()?;
+        Ok(avatar.flatten().filter(|a| !a.is_empty()))
+    }
+
+    /// Sets (or with `None` clears) the project's avatar.
+    pub fn set_project_avatar(&self, project_id: &str, avatar: Option<&str>) -> Result<()> {
+        let changed = self.conn.execute(
+            "UPDATE projects SET avatar = ?1 WHERE id = ?2",
+            params![avatar, project_id],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownProject(project_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// Every project's chosen avatar, by project id.
+    pub fn project_avatars(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, avatar FROM projects WHERE avatar IS NOT NULL AND avatar != ''")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1587,5 +1724,90 @@ mod tests {
         let c = store.create_chat(&project.id, "claude").unwrap();
         store.share_workspace(&a.id, &c.id).unwrap();
         assert_eq!(store.chat_workspace(&a.id).unwrap().mode, WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn migration_6_adds_result_states_and_avatars_to_old_rows() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for (index, sql) in MIGRATIONS[..5].iter().enumerate() {
+            let tx = conn.transaction().unwrap();
+            tx.execute_batch(sql).unwrap();
+            tx.pragma_update(None, "user_version", index + 1).unwrap();
+            tx.commit().unwrap();
+        }
+        conn.execute(
+            "INSERT INTO projects (id, name, path, created_at) VALUES ('p', 'demo', 'D:/demo', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO chats (id, project_id, planet_name, agent_id, created_at, updated_at)
+             VALUES ('c', 'p', 'Sun', 'claude', 0, 0)",
+            [],
+        )
+        .unwrap();
+        let store = Store::init(conn).unwrap();
+        let version: usize = store.conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, MIGRATIONS.len());
+        assert_eq!(store.result_state("c").unwrap(), None);
+        assert_eq!(store.project_avatar("p").unwrap(), None);
+        assert!(store.project_avatars().unwrap().is_empty());
+        assert!(store.subchats("c").unwrap().is_empty());
+        let links = store.chat_links().unwrap();
+        assert_eq!(links[0].origin, ChatOrigin::User);
+        assert_eq!(links[0].parent_chat_id, None);
+    }
+
+    #[test]
+    fn sub_chats_and_their_result_states() {
+        let (mut store, project) = store_with_project();
+        let parent = store.create_chat(&project.id, "claude").unwrap();
+        let by_agent = store.create_chat(&project.id, "claude").unwrap();
+        let by_user = store.create_chat(&project.id, "claude").unwrap();
+        let handoff = store.create_chat(&project.id, "claude").unwrap();
+        store.set_chat_origin(&by_agent.id, ChatOrigin::SubChat, Some(&parent.id)).unwrap();
+        store.set_chat_origin(&by_user.id, ChatOrigin::SubChatUser, Some(&parent.id)).unwrap();
+        store.set_chat_origin(&handoff.id, ChatOrigin::Handoff, Some(&parent.id)).unwrap();
+        let subs: Vec<String> =
+            store.subchats(&parent.id).unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(subs, [by_agent.id.clone(), by_user.id.clone()]);
+        assert_eq!(store.list_chats().unwrap()[1].origin, ChatOrigin::SubChat);
+
+        store.set_result_state(&by_agent.id, Some(ResultState::Pending)).unwrap();
+        assert_eq!(store.result_state(&by_agent.id).unwrap(), Some(ResultState::Pending));
+        assert_eq!(
+            store.subchats_in_state(&parent.id, ResultState::Pending).unwrap(),
+            std::slice::from_ref(&by_agent.id)
+        );
+        store.set_result_state(&by_agent.id, Some(ResultState::Delivered)).unwrap();
+        assert!(store.subchats_in_state(&parent.id, ResultState::Pending).unwrap().is_empty());
+        for state in [ResultState::Pending, ResultState::Collected, ResultState::Delivered] {
+            assert_eq!(ResultState::parse(state.as_str()), Some(state));
+        }
+        assert_eq!(ResultState::parse("?"), None);
+
+        // Archiving the parent leaves the sub-chats with their link.
+        store.archive_chat(&parent.id).unwrap();
+        let links = store.chat_links().unwrap();
+        assert!(links.iter().any(|l| l.id == parent.id && l.archived));
+        assert!(
+            links
+                .iter()
+                .any(|l| l.id == by_user.id && l.parent_chat_id.as_ref() == Some(&parent.id))
+        );
+    }
+
+    #[test]
+    fn project_avatars_are_saved_and_cleared() {
+        let (store, project) = store_with_project();
+        store.set_project_avatar(&project.id, Some("builtin:7")).unwrap();
+        assert_eq!(store.project_avatar(&project.id).unwrap().as_deref(), Some("builtin:7"));
+        assert_eq!(store.project_avatars().unwrap(), [(project.id.clone(), "builtin:7".into())]);
+        store.set_project_avatar(&project.id, None).unwrap();
+        assert_eq!(store.project_avatar(&project.id).unwrap(), None);
+        assert!(matches!(
+            store.set_project_avatar("nope", Some("builtin:1")),
+            Err(StoreError::UnknownProject(_))
+        ));
     }
 }

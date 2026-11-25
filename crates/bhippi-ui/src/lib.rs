@@ -10,17 +10,23 @@
 //! - [`chat_view`]: the chat column: header, transcript, composer.
 //! - [`dialog`]: the shared look of modal dialogs.
 //! - [`empty`]: the shared empty state of panes.
+//! - [`status`]: status dots (the breathing working dot) shared by every view.
+//! - [`graph`]: the commit-graph lines between chats and their sub-chats.
+//! - [`avatars`]: the 50 built-in project avatars and user pictures.
 
 pub mod activity;
+pub mod avatars;
 pub mod chat_view;
 pub mod composer;
 pub mod dialog;
 pub mod empty;
 pub mod focus;
+pub mod graph;
 pub mod hover;
 pub mod icons;
 pub mod logos;
 pub mod markdown;
+pub mod status;
 pub mod syntax;
 pub mod text_input;
 pub mod theme;

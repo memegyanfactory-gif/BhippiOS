@@ -157,6 +157,19 @@ fn main() -> Result<()> {
         bhippi_terminal::init(cx);
         shell::keys::init(cx);
         shell::orchestrator::init(cx);
+        // Status dots breathe and branches draw in unless Windows' animation
+        // effects are off; checked again now and then, as the user may change it.
+        bhippi_ui::status::set_motion(shell::bubble::animations_on(), cx);
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
+                let on = shell::bubble::animations_on();
+                if cx.update(|cx| bhippi_ui::status::set_motion(on, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
 
         // A normal window that Bhippi draws the title bar of (with Windows'
         // own move, snap, minimise, maximise and close behind it). It opens

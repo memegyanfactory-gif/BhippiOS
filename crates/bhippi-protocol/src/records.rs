@@ -53,6 +53,12 @@ pub enum ChatOrigin {
     Handoff,
     /// The Orchestrator's `chat_spawn` (`parent_chat_id` is its chat).
     Orchestrator,
+    /// A sub-chat its parent chat's agent started (`subchat_spawn`); its
+    /// results go back to that agent.
+    SubChat,
+    /// A sub-chat the user started by hand under another chat ("New
+    /// sub-chat…" or `/subchat`); the parent gets a result card only.
+    SubChatUser,
 }
 
 impl ChatOrigin {
@@ -61,7 +67,15 @@ impl ChatOrigin {
             Self::User => "user",
             Self::Handoff => "handoff",
             Self::Orchestrator => "orchestrator",
+            Self::SubChat => "subchat",
+            Self::SubChatUser => "subchat-user",
         }
+    }
+
+    /// A sub-chat (by its parent's agent or by the user): it hangs under its
+    /// parent in the sidebar.
+    pub const fn is_subchat(self) -> bool {
+        matches!(self, Self::SubChat | Self::SubChatUser)
     }
 
     /// Unknown values read back from storage fall back to `User`.
@@ -69,6 +83,8 @@ impl ChatOrigin {
         match s {
             "handoff" => Self::Handoff,
             "orchestrator" => Self::Orchestrator,
+            "subchat" => Self::SubChat,
+            "subchat-user" => Self::SubChatUser,
             _ => Self::User,
         }
     }

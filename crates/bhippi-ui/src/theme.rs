@@ -51,6 +51,12 @@ pub struct Theme {
     pub window_border: Rgba,
     /// Menus and popovers.
     pub popover: Rgba,
+    /// Bhippi's signature toxic green, used sparingly (a few percent of the
+    /// UI): finished chats' dots, the live lines of a working chat tree, the
+    /// selected marker, small highlights. Never large fills.
+    pub accent_green: Rgba,
+    /// The chat graph's resting lines (rails and branches of idle trees).
+    pub graph_line: Rgba,
 }
 
 impl Theme {
@@ -91,6 +97,9 @@ impl Theme {
             focus_ring: rgb(0x3b82f6),
             window_border: rgb(0xcfcfcf),
             popover: rgb(0xffffff),
+            // Deep enough to read as text on the light surfaces (4.5:1).
+            accent_green: rgb(0x087f3d),
+            graph_line: rgb(0xcdcdcd),
         }
     }
 
@@ -124,6 +133,8 @@ impl Theme {
             focus_ring: rgb(0x3b82f6),
             window_border: rgb(0x3a3a3a),
             popover: rgb(0x262626),
+            accent_green: rgb(0x3be47a),
+            graph_line: rgb(0x3c3c3c),
         }
     }
 }
@@ -281,6 +292,16 @@ mod tests {
                     assert!(ratio >= 4.5, "{name}: {role} on {surface} is {ratio:.2}:1");
                 }
             }
+            // The green marks small dots and short labels: text contrast on
+            // every surface it sits on, and it must not be mistaken for the
+            // plain success colour of diffs.
+            for (surface, bg) in surfaces {
+                let ratio = contrast(theme.accent_green, bg);
+                assert!(ratio >= 4.5, "{name}: green on {surface} is {ratio:.2}:1");
+            }
+            // Resting graph lines stay quiet but visible on the sidebar.
+            let line = contrast(theme.graph_line, theme.bg_sidebar);
+            assert!((1.3..3.).contains(&line), "{name}: graph line is {line:.2}:1");
             // Selected and hovered rows hold muted text.
             for (surface, bg) in [("hover", theme.bg_hover), ("active", theme.bg_active)] {
                 let ratio = contrast(theme.text_muted, bg);

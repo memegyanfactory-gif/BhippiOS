@@ -1,8 +1,10 @@
-//! Chat tools: `handoff_create` for every chat, and the Orchestrator's
-//! tools (`project_list`, `project_create`, `project_open`,
-//! `project_continue`, `chat_spawn`, `chat_send`, `chat_status`,
-//! `chat_result`, `app_state`, `app_navigate`) for its own chat only.
-//! `chat_spawn` and `chat_send` stop when the run's cost budget is reached.
+//! Chat tools: `handoff_create` and the sub-chat tools (`subchat_spawn`,
+//! `subchat_send`, `subchat_status`, `subchat_result`, `subchat_list`,
+//! `subchat_wait`) for every chat, and the Orchestrator's tools
+//! (`project_list`, `project_create`, `project_open`, `project_continue`,
+//! `chat_spawn`, `chat_send`, `chat_status`, `chat_result`, `app_state`,
+//! `app_navigate`) for its own chat only. Spawning and sending stop when the
+//! tree's (or run's) cost budget is reached.
 //!
 //! [`ChatTools`] parses arguments, applies the guard rails and words the
 //! answers; [`ChatOps`] does the work. [`CoreChatOps`] is the real one, over
@@ -12,8 +14,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use bhippi_core::app_nav::{AppView, NavTarget, parse_nav_target};
+use std::time::Duration;
+
 use bhippi_core::orchestrator::{Budget, OrchestratorSettings};
-use bhippi_core::{ChatHub, HandoffRequest, HubNotice, NewChat, Placement};
+use bhippi_core::subchats::{SubChatSettings, SubChatWorkspace};
+use bhippi_core::{ChatHub, HandoffRequest, HubNotice, NewChat, Placement, SubChatRequest};
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, PermissionMode};
 use serde_json::{Value, json};
 
@@ -39,13 +44,16 @@ pub struct ChatInfo {
     pub agent: String,
     pub model: Option<String>,
     pub status: ChatStatus,
+    /// The worktree branch it works on, if it has its own.
+    pub branch: Option<String>,
 }
 
 impl ChatInfo {
     fn line(&self) -> String {
         let model = self.model.as_deref().map(|m| format!(" ({m})")).unwrap_or_default();
+        let branch = self.branch.as_deref().map(|b| format!(", branch {b}")).unwrap_or_default();
         format!(
-            "{} — project {}, {}{model}, {} [chat id {}]",
+            "{} — project {}, {}{model}, {}{branch} [chat id {}]",
             self.name,
             self.project,
             self.agent,
@@ -54,6 +62,29 @@ impl ChatInfo {
         )
     }
 }
+
+/// What `subchat_spawn` asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SubChatArgs {
+    pub brief: String,
+    pub agent: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mode: Option<PermissionMode>,
+    pub workspace: SubChatWorkspace,
+}
+
+/// A sub-chat in `subchat_list`: how deep under the caller, and the chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubChatEntry {
+    pub depth: usize,
+    pub chat: ChatInfo,
+}
+
+/// The longest `subchat_wait` may block, in seconds.
+pub const MAX_WAIT_SECS: u64 = 600;
+/// `subchat_wait`'s timeout when none is given.
+pub const DEFAULT_WAIT_SECS: u64 = 180;
 
 /// What `chat_spawn` asks for.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -116,12 +147,41 @@ pub trait ChatOps: Send + Sync {
     fn navigate(&self, target: NavTarget) -> Result<String, String>;
     /// Opens a project and its most recent chat.
     fn continue_project(&self, name: &str) -> Result<ContinueInfo, String>;
+    /// Settings › Chats › Sub-chats.
+    fn subchat_settings(&self) -> SubChatSettings;
+    /// Starts a sub-chat under `parent_chat_id` (its agent asked for it).
+    fn spawn_subchat(&self, parent_chat_id: &str, args: SubChatArgs) -> Result<ChatInfo, String>;
+    /// A chat below `ancestor` (by id or planet name), else why not.
+    fn own_chat(&self, ancestor: &str, chat: &str) -> Result<ChatInfo, String>;
+    /// Every chat below `chat_id`, parents before their sub-chats.
+    fn subchats(&self, chat_id: &str) -> Vec<SubChatEntry>;
+    /// Blocks until the chats are between turns (all, or `any` one) or the
+    /// time runs out; the chats as they stand and whether they finished.
+    fn wait(
+        &self,
+        ids: &[String],
+        any: bool,
+        timeout: Duration,
+    ) -> Result<(Vec<ChatInfo>, bool), String>;
+    /// The parent's agent has read this sub-chat's latest result.
+    fn collect(&self, chat_id: &str);
+    /// The spending of the tree `chat_id` belongs to against its budget.
+    fn tree_budget(&self, chat_id: &str) -> Budget;
 }
 
 /// The chat tools over any [`ChatOps`].
 pub struct ChatTools {
     ops: Arc<dyn ChatOps>,
 }
+
+const SUBCHAT_TOOLS: [&str; 6] = [
+    "subchat_spawn",
+    "subchat_send",
+    "subchat_status",
+    "subchat_result",
+    "subchat_list",
+    "subchat_wait",
+];
 
 const ORCHESTRATION: [&str; 10] = [
     "project_list",
@@ -164,6 +224,21 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
+fn subchat_arg() -> Value {
+    json!({ "type": "string", "description": "The sub-chat's id (from subchat_spawn) or its planet name, e.g. \"Venus\". Only chats below yours." })
+}
+
+/// A finished chat's reply for the caller, cut to a sensible length.
+fn reply_block(chat: &ChatInfo, reply: Option<String>) -> String {
+    let state = state_line(chat);
+    match reply {
+        Some(reply) => {
+            format!("{state} Its latest reply:\n\n{}", bhippi_core::subchats::clip(&reply, 12_000))
+        }
+        None => format!("{state} It has not replied yet."),
+    }
+}
+
 fn chat_arg() -> Value {
     json!({ "type": "string", "description": "The chat's id (from chat_spawn) or its planet name, e.g. \"Venus\"." })
 }
@@ -192,6 +267,220 @@ impl ChatTools {
             }),
             &[],
         )
+    }
+
+    fn subchat_tools(spawn: bool) -> Vec<Value> {
+        let mut tools = Vec::new();
+        if spawn {
+            tools.push(tool(
+                "subchat_spawn",
+                "Start a sub-chat: another agent chat in this project that works on one \
+                 independent part of your task in parallel and reports back. Use it only for \
+                 parts that do not depend on each other and do not edit the same files; small or \
+                 sequential work is faster done yourself. The brief must stand alone (the \
+                 sub-chat cannot see this conversation): goal, relevant files and context, \
+                 constraints, and a definition of done with how to verify. Pick a cheaper model \
+                 and low effort for mechanical parts. Use workspace \"worktree\" when several \
+                 sub-chats edit code at once. Returns its chat id; then wait with subchat_wait. \
+                 If you end your turn first, its result is sent to you as a message.",
+                json!({
+                    "brief": { "type": "string", "description": "Self-contained markdown brief: Goal, Context (files, decisions), Constraints, Definition of done (what to run to verify)." },
+                    "agent": { "type": "string", "description": "Agent id: claude, codex, gemini, opencode, … Default: your own agent." },
+                    "model": { "type": "string", "description": "Model id. Default: your model (same agent) or the agent's default." },
+                    "effort": { "type": "string", "description": "Reasoning effort, e.g. low, medium, high. Default: yours (same agent and model)." },
+                    "mode": { "type": "string", "description": "Permission mode: auto, ask, accept-edits, plan. Default: yours. Bypass only if you have it." },
+                    "workspace": { "type": "string", "enum": ["shared", "worktree"], "description": "shared (default): your folder, for research and edits to files nobody else touches. worktree: its own git worktree and branch, for parallel edits." },
+                }),
+                &["brief"],
+            ));
+            tools.push(tool(
+                "subchat_send",
+                "Send a follow-up to one of your sub-chats (it keeps its context): a correction, \
+                 the next step, or a retry with more detail. Queued if it is busy.",
+                json!({ "chat": subchat_arg(), "text": { "type": "string" } }),
+                &["chat", "text"],
+            ));
+        }
+        tools.extend([
+            tool(
+                "subchat_wait",
+                "Block until your sub-chats finish their turn (all of them, or with mode \"any\" \
+                 the first), or the timeout passes, then get their status and latest replies. Use \
+                 this instead of polling subchat_status in a loop. Prefer long timeouts (minutes); \
+                 call it again if they are still working.",
+                json!({
+                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Sub-chat ids or planet names. Default: every sub-chat of yours that is still working." },
+                    "timeout_s": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Seconds to wait at most (default 180, at most 600)." },
+                    "mode": { "type": "string", "enum": ["all", "any"], "description": "Wait for all of them (default) or the first to finish." },
+                }),
+                &[],
+            ),
+            tool(
+                "subchat_status",
+                "A sub-chat's status (idle, queued, running, waiting for the user, error), or all \
+                 of yours when no chat is given. Prefer subchat_wait to repeated status checks.",
+                json!({ "chat": subchat_arg() }),
+                &[],
+            ),
+            tool(
+                "subchat_result",
+                "A sub-chat's latest finished reply and whether it is still working. Reading it \
+                 here means it is not sent to you again as a message.",
+                json!({ "chat": subchat_arg() }),
+                &["chat"],
+            ),
+            tool(
+                "subchat_list",
+                "Your sub-chats (and theirs, indented), with agent, model, status and branch, \
+                 plus the limits and the tree's spending.",
+                json!({}),
+                &[],
+            ),
+        ]);
+        tools
+    }
+
+    fn subchat(&self, caller: &Caller, name: &str, args: &Value) -> Result<String, String> {
+        let me = caller.chat_id.as_deref().ok_or_else(|| {
+            format!("{name} works only from a chat (its MCP path names the chat).")
+        })?;
+        match name {
+            "subchat_spawn" => {
+                if self.ops.is_orchestrator(me) {
+                    return Err("The Orchestrator starts chats in projects with chat_spawn.".into());
+                }
+                let mode = text_arg(args, "mode").map(|m| PermissionMode::parse(&m));
+                let workspace = match text_arg(args, "workspace") {
+                    Some(w) => SubChatWorkspace::parse(&w).ok_or_else(|| {
+                        format!("workspace must be \"shared\" or \"worktree\", not \"{w}\".")
+                    })?,
+                    None => SubChatWorkspace::Shared,
+                };
+                let spawn = SubChatArgs {
+                    brief: required(args, "brief", name)?,
+                    agent: text_arg(args, "agent"),
+                    model: text_arg(args, "model"),
+                    effort: text_arg(args, "effort"),
+                    mode,
+                    workspace,
+                };
+                let chat = self.ops.spawn_subchat(me, spawn)?;
+                let open = self.ops.subchats(me).iter().filter(|e| e.depth == 1).count();
+                let max = self.ops.subchat_settings().max_children;
+                Ok(format!(
+                    "Started sub-chat {} with the brief ({open} of {max} open).\n{}\nIt works on \
+                     its own. Wait for it with subchat_wait; if you end your turn first, its result \
+                     is sent to you as a message.",
+                    chat.name,
+                    chat.line()
+                ))
+            }
+            "subchat_send" => {
+                let chat = self.ops.own_chat(me, &required(args, "chat", name)?)?;
+                let budget = self.ops.tree_budget(me);
+                if let Some(refusal) = budget.refusal(name) {
+                    return Err(refusal);
+                }
+                let chat = self.ops.send(&chat.id, &required(args, "text", name)?)?;
+                Ok(format!("Sent to {}.\n{}", chat.name, chat.line()))
+            }
+            "subchat_status" => match text_arg(args, "chat") {
+                Some(chat) => Ok(self.ops.own_chat(me, &chat)?.line()),
+                None => self.subchat_list(me, false),
+            },
+            "subchat_result" => {
+                let chat = self.ops.own_chat(me, &required(args, "chat", name)?)?;
+                let (chat, reply) = self.ops.result(&chat.id)?;
+                if bhippi_core::is_settled(chat.status) {
+                    self.ops.collect(&chat.id);
+                }
+                Ok(reply_block(&chat, reply))
+            }
+            "subchat_list" => self.subchat_list(me, true),
+            "subchat_wait" => self.subchat_wait(me, args),
+            _ => Err(format!("unknown tool {name}")),
+        }
+    }
+
+    fn subchat_list(&self, me: &str, with_limits: bool) -> Result<String, String> {
+        let entries = self.ops.subchats(me);
+        let mut out = if entries.is_empty() {
+            "You have no sub-chats.".to_string()
+        } else {
+            entries
+                .iter()
+                .map(|e| format!("{}- {}", "  ".repeat(e.depth.saturating_sub(1)), e.chat.line()))
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        if with_limits {
+            let settings = self.ops.subchat_settings();
+            let open = entries.iter().filter(|e| e.depth == 1).count();
+            let budget = self.ops.tree_budget(me);
+            out.push_str(&format!(
+                "\nLimits: {open} of {} open sub-chats, nesting up to {} deep{}. This tree has \
+                 spent {}{}.",
+                settings.max_children,
+                settings.max_depth,
+                if settings.enabled { "" } else { " (the user has turned new sub-chats off)" },
+                budget.describe(),
+                if budget.is_reached() { " (budget reached)" } else { "" }
+            ));
+        }
+        Ok(out)
+    }
+
+    fn subchat_wait(&self, me: &str, args: &Value) -> Result<String, String> {
+        let asked: Vec<String> = match args.get("ids") {
+            Some(Value::Array(ids)) => {
+                ids.iter().filter_map(Value::as_str).map(str::to_string).collect()
+            }
+            Some(Value::String(one)) => vec![one.clone()],
+            _ => Vec::new(),
+        };
+        let chats: Vec<ChatInfo> = if asked.is_empty() {
+            self.ops
+                .subchats(me)
+                .into_iter()
+                .map(|e| e.chat)
+                .filter(|c| !bhippi_core::is_settled(c.status))
+                .collect()
+        } else {
+            asked.iter().map(|c| self.ops.own_chat(me, c)).collect::<Result<_, _>>()?
+        };
+        if chats.is_empty() {
+            return Ok("None of your sub-chats is working; nothing to wait for. Read results \
+                       with subchat_result or see them all with subchat_list."
+                .into());
+        }
+        let secs = args
+            .get("timeout_s")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_WAIT_SECS)
+            .clamp(1, MAX_WAIT_SECS);
+        let any = text_arg(args, "mode").is_some_and(|m| m.eq_ignore_ascii_case("any"));
+        let ids: Vec<String> = chats.iter().map(|c| c.id.clone()).collect();
+        let (now, finished) = self.ops.wait(&ids, any, Duration::from_secs(secs))?;
+        let mut out = if finished {
+            String::from("Done waiting.")
+        } else {
+            format!("Still working after {secs} s; wait again or check on them.")
+        };
+        for chat in &now {
+            if bhippi_core::is_settled(chat.status) {
+                let (chat, reply) = self.ops.result(&chat.id)?;
+                self.ops.collect(&chat.id);
+                out.push_str(&format!(
+                    "\n\n## {}\n{}\n{}",
+                    chat.name,
+                    chat.line(),
+                    reply_block(&chat, reply)
+                ));
+            } else {
+                out.push_str(&format!("\n\n## {}\n{}", chat.name, chat.line()));
+            }
+        }
+        Ok(out)
     }
 
     fn orchestration_tools() -> Vec<Value> {
@@ -423,7 +712,12 @@ impl ToolSet for ChatTools {
     fn list(&self, caller: &Caller) -> Vec<Value> {
         let Some(chat) = caller.chat_id.as_deref() else { return Vec::new() };
         let mut tools = vec![Self::handoff_tool()];
-        if self.ops.is_orchestrator(chat) {
+        let orchestrator = self.ops.is_orchestrator(chat);
+        // The Orchestrator starts chats with chat_spawn; others get sub-chats
+        // while the user allows them.
+        let spawn = !orchestrator && self.ops.subchat_settings().enabled;
+        tools.extend(Self::subchat_tools(spawn));
+        if orchestrator {
             tools.extend(Self::orchestration_tools());
         }
         tools
@@ -432,6 +726,7 @@ impl ToolSet for ChatTools {
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         let result = match name {
             "handoff_create" => self.handoff(caller, args),
+            _ if SUBCHAT_TOOLS.contains(&name) => self.subchat(caller, name, args),
             _ if ORCHESTRATION.contains(&name) => self.orchestrate(caller, name, args),
             _ => return None,
         };
@@ -440,7 +735,11 @@ impl ToolSet for ChatTools {
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
         let chat = caller.chat_id.as_deref()?;
-        self.ops.is_orchestrator(chat).then(|| bhippi_core::orchestrator::PREAMBLE.to_string())
+        if self.ops.is_orchestrator(chat) {
+            return Some(bhippi_core::orchestrator::PREAMBLE.to_string());
+        }
+        let settings = self.ops.subchat_settings();
+        settings.enabled.then(|| bhippi_core::subchats::guide(&settings))
     }
 }
 
@@ -545,6 +844,7 @@ impl CoreChatOps {
             agent: self.hub.agent_name(&chat.agent_id),
             model: chat.model.clone(),
             status: chat.status,
+            branch: chat.branch.clone(),
         }
     }
 
@@ -764,6 +1064,102 @@ impl ChatOps for CoreChatOps {
         let reply = self.hub.last_reply(&chat.id).map_err(|e| e.to_string())?;
         Ok(ContinueInfo { project: info, chat: Some((self.info(&chat), reply)) })
     }
+
+    fn subchat_settings(&self) -> SubChatSettings {
+        self.hub.subchat_settings()
+    }
+
+    fn spawn_subchat(&self, parent_chat_id: &str, args: SubChatArgs) -> Result<ChatInfo, String> {
+        if let Some(agent) = &args.agent {
+            self.check_agent(agent)?;
+        }
+        let chat = self
+            .hub
+            .spawn_subchat(SubChatRequest {
+                parent_chat_id: parent_chat_id.to_string(),
+                brief: args.brief,
+                agent_id: args.agent,
+                model: args.model,
+                effort: args.effort,
+                mode: args.mode,
+                workspace: args.workspace,
+                by_agent: true,
+            })
+            .map_err(|e| e.to_string())?;
+        Ok(self.info(&chat))
+    }
+
+    fn own_chat(&self, ancestor: &str, chat: &str) -> Result<ChatInfo, String> {
+        // Among chats with the same planet name (archived ones keep theirs),
+        // the caller's own comes first.
+        let found = match self.hub.chat(chat) {
+            Ok(found) => found,
+            Err(_) => {
+                let chats = self.hub.with_store(|s| s.list_chats()).map_err(|e| e.to_string())?;
+                let named = |c: &Chat| {
+                    c.planet_name.eq_ignore_ascii_case(chat)
+                        || c.title.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(chat))
+                };
+                chats
+                    .iter()
+                    .find(|c| named(c) && self.hub.is_below(ancestor, &c.id))
+                    .or_else(|| chats.iter().find(|c| named(c)))
+                    .cloned()
+                    .ok_or_else(|| format!("There is no chat \"{chat}\"."))?
+            }
+        };
+        if !self.hub.is_below(ancestor, &found.id) {
+            return Err(format!(
+                "{} is not one of your sub-chats; you can only manage chats you started (see \
+                 subchat_list).",
+                found.planet_name
+            ));
+        }
+        Ok(self.info(&found))
+    }
+
+    fn subchats(&self, chat_id: &str) -> Vec<SubChatEntry> {
+        let links = self.hub.with_store(|s| s.chat_links()).unwrap_or_default();
+        let tree = bhippi_core::subchats::Tree::new(&links);
+        let depth_of = |id: &str| {
+            let mut depth = 0;
+            let mut current = id.to_string();
+            while let Some(parent) =
+                links.iter().find(|l| l.id == current).and_then(|l| l.parent_chat_id.clone())
+            {
+                depth += 1;
+                if parent == chat_id || depth > 16 {
+                    break;
+                }
+                current = parent;
+            }
+            depth
+        };
+        tree.descendants(chat_id)
+            .into_iter()
+            .filter_map(|id| self.hub.chat(&id).ok())
+            .filter(|c| !c.archived)
+            .map(|c| SubChatEntry { depth: depth_of(&c.id), chat: self.info(&c) })
+            .collect()
+    }
+
+    fn wait(
+        &self,
+        ids: &[String],
+        any: bool,
+        timeout: Duration,
+    ) -> Result<(Vec<ChatInfo>, bool), String> {
+        let outcome = self.hub.wait_for(ids, any, timeout).map_err(|e| e.to_string())?;
+        Ok((outcome.chats.iter().map(|c| self.info(c)).collect(), outcome.finished))
+    }
+
+    fn collect(&self, chat_id: &str) {
+        self.hub.collect_result(chat_id);
+    }
+
+    fn tree_budget(&self, chat_id: &str) -> Budget {
+        self.hub.tree_budget(chat_id)
+    }
 }
 
 #[cfg(test)]
@@ -887,8 +1283,19 @@ mod tests {
     fn only_the_orchestrator_sees_the_orchestration_tools() {
         let s = setup();
         let listed = s.tools.list(&s.lead);
-        assert_eq!(names(&listed)[..2], ["handoff_create", "project_list"]);
-        assert_eq!(listed.len(), 11);
+        assert_eq!(
+            names(&listed)[..6],
+            [
+                "handoff_create",
+                "subchat_wait",
+                "subchat_status",
+                "subchat_result",
+                "subchat_list",
+                "project_list"
+            ]
+        );
+        assert_eq!(listed.len(), 15);
+        assert!(!names(&listed).contains(&"subchat_spawn"));
         for name in ["project_continue", "app_state", "app_navigate"] {
             assert!(names(&listed).contains(&name), "{name}");
         }
@@ -896,9 +1303,20 @@ mod tests {
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
         let user = Caller { chat_id: Some(user_chat.id), name: user_chat.planet_name };
-        assert_eq!(names(&s.tools.list(&user)), ["handoff_create"]);
+        assert_eq!(
+            names(&s.tools.list(&user)),
+            [
+                "handoff_create",
+                "subchat_spawn",
+                "subchat_send",
+                "subchat_wait",
+                "subchat_status",
+                "subchat_result",
+                "subchat_list"
+            ]
+        );
         assert!(s.tools.instructions(&s.lead).unwrap().contains("Orchestrator"));
-        assert_eq!(s.tools.instructions(&user), None);
+        assert!(s.tools.instructions(&user).unwrap().starts_with("## Sub-chats"));
         assert!(s.tools.list(&Caller::anonymous()).is_empty());
         let (error, text) =
             call(&s.tools, &user, "chat_spawn", json!({ "project": "Shop", "brief": "x" }));
@@ -1239,5 +1657,105 @@ mod tests {
 
         let (error, text) = call(&s.tools, &Caller::anonymous(), "handoff_create", json!({}));
         assert!(error && text.contains("only from a chat"), "{text}");
+    }
+
+    fn user_chat(s: &Setup) -> Caller {
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
+        let chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
+        Caller { chat_id: Some(chat.id), name: chat.planet_name }
+    }
+
+    #[test]
+    fn a_chat_spawns_waits_for_and_reads_its_sub_chats() {
+        let s = setup();
+        let me = user_chat(&s);
+        // The caller is in the middle of its turn while it uses the tools.
+        let me_id = me.chat_id.clone().unwrap();
+        s.store.lock().unwrap().set_chat_status(&me_id, ChatStatus::Running).unwrap();
+        let (error, text) = call(
+            &s.tools,
+            &me,
+            "subchat_spawn",
+            json!({ "brief": "Write the README", "workspace": "shared" }),
+        );
+        assert!(!error, "{text}");
+        assert!(text.starts_with("Started sub-chat Venus with the brief (1 of 4 open)"), "{text}");
+
+        let (error, text) =
+            call(&s.tools, &me, "subchat_wait", json!({ "ids": ["Venus"], "timeout_s": 5 }));
+        assert!(!error, "{text}");
+        assert!(text.starts_with("Done waiting."), "{text}");
+        assert!(text.contains("Echo: # Sub-chat brief from"), "{text}");
+        let venus = s
+            .hub
+            .with_store(|st| st.list_chats())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.planet_name == "Venus")
+            .unwrap();
+        assert_eq!(venus.origin, ChatOrigin::SubChat);
+        // Read by waiting, so it is not delivered again.
+        assert_eq!(
+            s.hub.with_store(|st| st.result_state(&venus.id)).unwrap(),
+            Some(bhippi_store::ResultState::Collected)
+        );
+
+        let (_, list) = call(&s.tools, &me, "subchat_list", json!({}));
+        assert!(list.starts_with("- Venus — project Shop, Echo, idle"), "{list}");
+        assert!(list.contains("Limits: 1 of 4 open sub-chats, nesting up to 2 deep."), "{list}");
+        let (error, text) = call(&s.tools, &me, "subchat_result", json!({ "chat": "Venus" }));
+        assert!(!error && text.contains("has finished its turn"), "{text}");
+        let (error, text) = call(
+            &s.tools,
+            &me,
+            "subchat_send",
+            json!({ "chat": venus.id, "text": "Add a usage section" }),
+        );
+        assert!(!error && text.starts_with("Sent to Venus"), "{text}");
+        // Nothing working: waiting returns at once.
+        let (error, text) = call(&s.tools, &me, "subchat_wait", json!({ "timeout_s": 5 }));
+        assert!(!error, "{text}");
+
+        // Another chat cannot drive Venus.
+        let other = user_chat(&s);
+        let (error, text) = call(&s.tools, &other, "subchat_result", json!({ "chat": "Venus" }));
+        assert!(error && text.contains("not one of your sub-chats"), "{text}");
+        let (error, text) =
+            call(&s.tools, &me, "subchat_spawn", json!({ "brief": "x", "workspace": "cloud" }));
+        assert!(error && text.contains("workspace must be"), "{text}");
+    }
+
+    #[test]
+    fn turning_sub_chats_off_hides_spawning() {
+        let s = setup();
+        let me = user_chat(&s);
+        SubChatSettings { enabled: false, ..Default::default() }
+            .save(&s.store.lock().unwrap())
+            .unwrap();
+        let listed = s.tools.list(&me);
+        assert!(!names(&listed).contains(&"subchat_spawn"));
+        assert!(names(&listed).contains(&"subchat_wait"));
+        assert_eq!(s.tools.instructions(&me), None);
+        let (error, text) = call(&s.tools, &me, "subchat_spawn", json!({ "brief": "x" }));
+        assert!(error && text.contains("turned sub-chats off"), "{text}");
+    }
+
+    #[test]
+    fn the_orchestrator_waits_for_its_chats() {
+        let s = setup();
+        let (error, text) = call(
+            &s.tools,
+            &s.lead,
+            "chat_spawn",
+            json!({ "project": "Shop", "brief": "Build it" }),
+        );
+        assert!(!error, "{text}");
+        let (error, text) =
+            call(&s.tools, &s.lead, "subchat_wait", json!({ "ids": ["Mercury"], "timeout_s": 5 }));
+        assert!(!error && text.contains("Echo: Build it"), "{text}");
+        let (_, list) = call(&s.tools, &s.lead, "subchat_list", json!({}));
+        assert!(list.starts_with("- Mercury"), "{list}");
+        let (error, text) = call(&s.tools, &s.lead, "subchat_spawn", json!({ "brief": "x" }));
+        assert!(error && text.contains("chat_spawn"), "{text}");
     }
 }

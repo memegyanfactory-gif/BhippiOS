@@ -722,7 +722,7 @@ impl BrowserView {
                                             div()
                                                 .h_full()
                                                 .rounded_full()
-                                                .bg(theme.accent)
+                                                .bg(theme.accent_green)
                                                 .w(relative(progress.unwrap_or(0.05))),
                                         ),
                                 ),

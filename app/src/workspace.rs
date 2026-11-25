@@ -3,6 +3,7 @@
 
 pub mod accounts_ui;
 pub mod agents;
+mod avatar_ui;
 mod changes;
 mod diff_model;
 mod diff_pane;
@@ -14,8 +15,10 @@ mod overview;
 mod session_pane;
 mod side_pane;
 mod sidebar;
+mod subchat_ui;
 mod tasks_pane;
 mod terminal_pane;
+pub mod tree;
 mod worktree_ui;
 
 use std::collections::{HashMap, HashSet};
@@ -265,6 +268,29 @@ pub struct Workspace {
     archived_worktrees: Vec<Chat>,
     /// Projects whose "Archived with worktrees" list is open.
     archived_open: HashSet<String>,
+    /// Chats whose last turn ended while the user was looking elsewhere
+    /// (their dot is green until they are opened).
+    unseen: HashSet<String>,
+    /// Parents whose sub-chats are folded away (or folding), by chat id.
+    folds: HashMap<String, bhippi_ui::graph::Fold>,
+    /// Sub-chats that just appeared, so their branch draws itself in.
+    born: HashMap<String, std::time::Instant>,
+    /// Every chat id seen so far (`None` before the first load).
+    known_chats: Option<HashSet<String>>,
+    /// Each project's avatar (the saved one or its default).
+    avatars: HashMap<String, bhippi_ui::avatars::Avatar>,
+    /// The project rail at the sidebar's far left (Settings › Chats).
+    rail: bool,
+    /// A rail click folds the other projects away.
+    rail_focus: bool,
+    /// The project list's scroll position (the rail scrolls it).
+    nav_scroll: gpui::ScrollHandle,
+    /// The project whose ⋯ menu is open.
+    project_menu: Option<String>,
+    /// The "Change avatar" picker, for this project.
+    avatar_picker: Option<avatar_ui::AvatarPicker>,
+    /// The "New sub-chat" dialog, while open.
+    subchat: Option<subchat_ui::SubChatDialog>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -369,7 +395,19 @@ impl Workspace {
             remove_worktree: None,
             archived_worktrees: Vec::new(),
             archived_open: HashSet::new(),
+            unseen: HashSet::new(),
+            folds: HashMap::new(),
+            born: HashMap::new(),
+            known_chats: None,
+            avatars: HashMap::new(),
+            rail: true,
+            rail_focus: true,
+            nav_scroll: gpui::ScrollHandle::new(),
+            project_menu: None,
+            avatar_picker: None,
+            subchat: None,
         };
+        this.load_sidebar_prefs();
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
         {
@@ -718,6 +756,8 @@ impl Workspace {
         if let Some(chats) = self.with_store(|store| store.list_chats()) {
             self.chats = chats;
         }
+        self.note_new_chats(std::time::Instant::now());
+        self.load_avatars();
         self.load_archived_worktrees();
         let chats = &self.chats;
         self.panes.retain(|pane| chats.iter().any(|c| c.id == pane.chat_id));
@@ -778,6 +818,7 @@ impl Workspace {
         if !self.chats.iter().any(|c| c.id == chat_id) {
             return;
         }
+        self.unseen.remove(chat_id);
         self.overview = false;
         if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id) {
             self.focus_pane(ix, window, cx);
@@ -1132,6 +1173,13 @@ impl Workspace {
                 }
                 self.open_handoff(chat_id, window, cx);
             }
+            ChatViewEvent::Send(text) if bhippi_core::subchats::parse_command(text).is_some() => {
+                if let Some(view) = self.chat_view(chat_id).cloned() {
+                    view.update(cx, |view, cx| view.input().update(cx, |i, cx| i.clear(cx)));
+                }
+                let brief = bhippi_core::subchats::parse_command(text).unwrap_or_default();
+                self.open_subchat(chat_id, &brief, window, cx);
+            }
             ChatViewEvent::Send(text) => {
                 self.send_message(chat_id, text.clone());
             }
@@ -1215,6 +1263,7 @@ impl Workspace {
             let before = chat.status;
             chat.status = *status;
             changed |= before != *status;
+            self.note_turn_end(&update.chat_id, before, *status);
             self.notify_status(&update.chat_id, before, *status, cx);
         }
         if let Some(line) = activity_line(&update.event) {
@@ -1548,7 +1597,8 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
         let radius = px(self.frame_radius);
-        if self.hover_fx.is_animating(std::time::Instant::now()) {
+        let now = std::time::Instant::now();
+        if self.hover_fx.is_animating(now) || self.graph_animating(now, cx) {
             window.request_animation_frame();
         }
         if self.is_side_shown(PaneTab::Files) {
@@ -1569,9 +1619,9 @@ impl Render for Workspace {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .when(self.sidebar_open, |root| root.child(self.render_sidebar(&theme, cx)))
+            .when(self.sidebar_open, |root| root.child(self.render_sidebar(&theme, window, cx)))
             .child(if self.overview {
-                self.render_overview(&theme, cx)
+                self.render_overview(&theme, window, cx)
             } else {
                 self.render_panes(&theme)
             })
@@ -1583,6 +1633,8 @@ impl Render for Workspace {
             .children(self.render_handoff(&theme, cx))
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
+            .children(self.render_subchat_dialog(&theme, cx))
+            .children(self.render_avatar_picker(&theme, cx))
     }
 }
 

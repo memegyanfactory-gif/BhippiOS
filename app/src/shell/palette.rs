@@ -52,6 +52,8 @@ pub struct PaletteItem {
     pub detail: Option<String>,
     pub keys: Option<&'static str>,
     pub icon: Icon,
+    /// Projects show their avatar instead of the icon.
+    pub avatar: Option<bhippi_ui::avatars::Avatar>,
     pub action: PaletteAction,
 }
 
@@ -62,7 +64,7 @@ impl PaletteItem {
         icon: Icon,
         action: PaletteAction,
     ) -> Self {
-        Self { group, label: label.into(), detail: None, keys: None, icon, action }
+        Self { group, label: label.into(), detail: None, keys: None, icon, avatar: None, action }
     }
 
     /// The text searched: label, then detail.
@@ -184,6 +186,7 @@ impl Shell {
                 A::OpenProject(project.id.clone()),
             );
             item.detail = Some(project.path.clone());
+            item.avatar = Some(workspace.project_avatar(&project.id));
             items.push(item);
         }
         items
@@ -408,7 +411,13 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.run_palette_action(action.clone(), window, cx);
                     }))
-                    .child(icon(item.icon).size(px(16.)).text_color(theme.text_muted))
+                    .child(match &item.avatar {
+                        Some(avatar) => bhippi_ui::avatars::avatar(avatar, 18.),
+                        None => icon(item.icon)
+                            .size(px(16.))
+                            .text_color(theme.text_muted)
+                            .into_any_element(),
+                    })
                     .child(
                         div()
                             .flex()

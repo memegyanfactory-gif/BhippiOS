@@ -100,15 +100,19 @@ impl TaskInfo {
     }
 }
 
-/// The report a handoff's source chat gets back.
+/// The report a handoff's source chat gets back, or a sub-chat's result
+/// card in its parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffReport {
+    /// Empty for a sub-chat's report.
     pub handoff_id: String,
     pub chat_id: String,
     pub chat_name: String,
     /// The first lines of its reply.
     pub summary: String,
     pub ok: bool,
+    /// From a sub-chat of this chat, not a handoff.
+    pub subchat: bool,
 }
 
 /// "Handed off to Venus" / "Continued from Mercury".
@@ -622,9 +626,21 @@ impl Transcript {
                         chat_name: chat_name.clone(),
                         summary: summary.clone(),
                         ok: *ok,
+                        subchat: false,
                     }),
                 ))
             }
+            AgentEvent::SubChatReport { chat_id, chat_name, summary, ok } => Some(self.push(
+                None,
+                TranscriptItem::HandoffReport(HandoffReport {
+                    handoff_id: String::new(),
+                    chat_id: chat_id.clone(),
+                    chat_name: chat_name.clone(),
+                    summary: summary.clone(),
+                    ok: *ok,
+                    subchat: true,
+                }),
+            )),
             AgentEvent::TaskStarted { .. }
             | AgentEvent::TaskEvent { .. }
             | AgentEvent::TaskEnded { .. } => self.task_event(event),
@@ -1412,6 +1428,20 @@ mod tests {
     }
 
     #[test]
+    fn a_sub_chat_report_becomes_a_sub_chat_card() {
+        let t = Transcript::from_events(&[AgentEvent::SubChatReport {
+            chat_id: "c3".into(),
+            chat_name: "Mars".into(),
+            summary: "Tests pass.".into(),
+            ok: false,
+        }]);
+        assert!(matches!(
+            &t.items()[0],
+            TranscriptItem::HandoffReport(r) if r.subchat && !r.ok && r.chat_id == "c3" && r.handoff_id.is_empty()
+        ));
+    }
+
+    #[test]
     fn a_report_becomes_its_own_card() {
         let t = Transcript::from_events(&[AgentEvent::HandoffReport {
             handoff_id: "h1".into(),
@@ -1422,7 +1452,7 @@ mod tests {
         }]);
         assert!(matches!(
             &t.items()[0],
-            TranscriptItem::HandoffReport(r) if r.chat_name == "Venus" && r.ok && r.summary == "Added the page."
+            TranscriptItem::HandoffReport(r) if r.chat_name == "Venus" && r.ok && r.summary == "Added the page." && !r.subchat
         ));
     }
 }

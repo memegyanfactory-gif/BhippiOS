@@ -1,7 +1,8 @@
 //! Mission Control: every chat across every project at a glance.
 
 use bhippi_protocol::{Chat, ChatStatus};
-use bhippi_ui::icons::Icon;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::status::Dot;
 use bhippi_ui::theme::{RADIUS, TEXT_META, TEXT_UI, Theme};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
@@ -9,7 +10,12 @@ use super::sidebar::status_dot;
 use super::{OpenMode, Workspace};
 
 impl Workspace {
-    pub(super) fn render_overview(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_overview(
+        &self,
+        theme: &Theme,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // Chats that need the user first, then running, then the rest; newest first within each.
         let mut chats: Vec<&Chat> = self.chats.iter().collect();
         chats.sort_by_key(|c| (rank(c.status), std::cmp::Reverse(c.updated_at)));
@@ -25,7 +31,7 @@ impl Workspace {
 
         let mut grid = div().flex().flex_wrap().gap_3();
         for chat in chats {
-            grid = grid.child(self.render_card(chat, theme, cx));
+            grid = grid.child(self.render_card(chat, theme, window, cx));
         }
         if self.chats.is_empty() {
             grid = grid.child(super::diff_pane::empty_state(
@@ -66,7 +72,13 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn render_card(&self, chat: &Chat, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_card(
+        &self,
+        chat: &Chat,
+        theme: &Theme,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let project = self
             .projects
             .iter()
@@ -81,6 +93,15 @@ impl Workspace {
         let id = chat.id.clone();
         let hover_border = theme.text_faint;
         let needs_you = chat.status == ChatStatus::Waiting;
+        let dot = self.chat_dot(chat);
+        let avatar = self.project_avatar(&chat.project_id);
+        // Sub-chats name their parent.
+        let parent = chat
+            .parent_chat_id
+            .as_deref()
+            .filter(|_| chat.origin.is_subchat())
+            .and_then(|p| self.chats.iter().find(|c| c.id == p))
+            .map(|p| p.display_name().to_string());
 
         div()
             .id(SharedString::from(format!("card-{}", chat.id)))
@@ -106,7 +127,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(status_dot(chat.status, theme))
+                    .child(status_dot(dot, theme, window, cx))
                     .child(
                         div()
                             .flex_1()
@@ -119,8 +140,12 @@ impl Workspace {
                         div()
                             .flex_none()
                             .text_size(px(TEXT_META))
-                            .text_color(theme.text_muted)
-                            .child(chat.status.label()),
+                            .text_color(if dot == Dot::Done {
+                                theme.accent_green
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(if dot == Dot::Done { "Done" } else { chat.status.label() }),
                     ),
             )
             .child(
@@ -129,9 +154,29 @@ impl Workspace {
                     .gap_1()
                     .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
+                    .items_center()
+                    .child(
+                        div()
+                            .flex_none()
+                            .mr(px(2.))
+                            .child(bhippi_ui::avatars::avatar(&avatar, 16.)),
+                    )
                     .child(div().min_w_0().truncate().child(project))
                     .child("·")
-                    .child(div().flex_none().child(self.agent_name(&chat.agent_id))),
+                    .child(div().flex_none().child(self.agent_name(&chat.agent_id)))
+                    .when_some(parent, |row, parent| {
+                        row.child("·").child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(
+                                    icon(Icon::Branch).size(px(12.)).text_color(theme.text_faint),
+                                )
+                                .child(format!("under {parent}")),
+                        )
+                    }),
             )
             .child(
                 div()

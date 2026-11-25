@@ -226,6 +226,10 @@ impl Shell {
             self.close_new_project(cx);
         } else if self.workspace.read(cx).is_remove_worktree_open() {
             self.workspace.update(cx, |w, cx| w.close_remove_worktree(cx));
+        } else if self.workspace.read(cx).is_subchat_open() {
+            self.workspace.update(cx, |w, cx| w.close_subchat(cx));
+        } else if self.workspace.read(cx).is_avatar_picker_open() {
+            self.workspace.update(cx, |w, cx| w.close_avatar_picker(cx));
         } else if self.workspace.read(cx).is_bypass_confirm_open() {
             self.workspace.update(cx, |w, cx| w.close_bypass_confirm(cx));
         } else if self.settings_open
@@ -794,6 +798,31 @@ impl Shell {
                     .text_color(theme.text_faint)
                     .child(meta.join(" · ")),
             )
+            // The projects the run works in, each with its strongest dot.
+            .children(info.projects.clone().into_iter().take(5).enumerate().map(
+                |(ix, (avatar, name, dot))| {
+                    let name: gpui::SharedString = name.into();
+                    let badge = dot.color(theme).map(|color| {
+                        div()
+                            .absolute()
+                            .right(px(-2.))
+                            .bottom(px(-2.))
+                            .p(px(1.5))
+                            .rounded_full()
+                            .bg(theme.popover)
+                            .child(div().size(px(6.)).rounded_full().bg(color))
+                    });
+                    div()
+                        .id(("orch-project", ix))
+                        .relative()
+                        .flex_none()
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| crate::shell::orchestrator::TextTip(name.clone())).into()
+                        })
+                        .child(bhippi_ui::avatars::avatar(&avatar, 18.))
+                        .children(badge)
+                },
+            ))
             .when(info.reached, |header| {
                 header.child(
                     div()
@@ -877,7 +906,39 @@ impl Shell {
             Some(chat) => (workspace.agent_name(&chat.agent_id), chat.status),
             None => ("No agent".to_string(), ChatStatus::Idle),
         };
+        // The projects its chats (and their sub-chats) work in.
+        let mut projects: Vec<(bhippi_ui::avatars::Avatar, String, bhippi_ui::status::Dot)> =
+            Vec::new();
+        if let Some(lead) = &chat {
+            let rank = |d: bhippi_ui::status::Dot| {
+                use bhippi_ui::status::Dot::*;
+                match d {
+                    Waiting => 4,
+                    Working => 3,
+                    Failed => 2,
+                    Done => 1,
+                    Idle => 0,
+                }
+            };
+            for c in workspace.chats().iter().filter(|c| hub.is_below(&lead.id, &c.id)) {
+                let Some(project) = workspace.projects().iter().find(|p| p.id == c.project_id)
+                else {
+                    continue;
+                };
+                let dot = workspace.chat_dot(c);
+                match projects.iter_mut().find(|(_, name, _)| *name == project.name) {
+                    Some(entry) if rank(dot) > rank(entry.2) => entry.2 = dot,
+                    Some(_) => {}
+                    None => projects.push((
+                        workspace.project_avatar(&project.id),
+                        project.name.clone(),
+                        dot,
+                    )),
+                }
+            }
+        }
         RunInfo {
+            projects,
             spawned,
             max,
             spent_text,
@@ -937,12 +998,22 @@ impl Shell {
         } else if info.reached {
             rgba(0xf5b400ff)
         } else {
-            match info.status {
-                ChatStatus::Running | ChatStatus::Queued => rgba(0xf5b400ff),
-                ChatStatus::Waiting => rgba(0xffcf70ff),
-                ChatStatus::Error => rgba(0xf06060ff),
-                ChatStatus::Idle | ChatStatus::Done => rgba(0x57d68dff),
+            // The run's own state, as every status dot shows it; between
+            // turns the pill keeps Bhippi's green (ready).
+            match bhippi_ui::status::Dot::of(info.status, false) {
+                bhippi_ui::status::Dot::Idle => theme.accent_green,
+                state => state.color(&theme).unwrap_or(theme.accent_green),
             }
+        };
+        // A working run breathes, like every working dot.
+        let dot_opacity = if !self.voice.dictating
+            && !self.voice.mic_live
+            && !info.reached
+            && matches!(info.status, ChatStatus::Running | ChatStatus::Queued)
+        {
+            bhippi_ui::status::working_opacity(window, cx)
+        } else {
+            1.
         };
 
         // The panel: grows up out of the pill, to fit an empty run or a
@@ -1014,7 +1085,9 @@ impl Shell {
                         })),
                 )
                 .children(waveform)
-                .when(!mic_on, |pill| pill.child(div().size(px(6.)).rounded_full().bg(dot)))
+                .when(!mic_on, |pill| {
+                    pill.child(div().size(px(6.)).rounded_full().bg(dot).opacity(dot_opacity))
+                })
                 .when(mic_on, |pill| {
                     pill.child(
                         div()
@@ -1127,6 +1200,9 @@ enum Shortcut {
 
 /// What the header and pill say about the run.
 struct RunInfo {
+    /// The projects this run's chats work in: avatar, name and the most
+    /// pressing dot among its chats there.
+    projects: Vec<(bhippi_ui::avatars::Avatar, String, bhippi_ui::status::Dot)>,
     spawned: usize,
     max: usize,
     /// What the run's chats cost, once they cost anything.
@@ -1158,4 +1234,23 @@ fn header_button(
         .hover(move |s| s.bg(hover))
         .child(icon(glyph).size(px(15.)).text_color(theme.text_muted))
         .when(!label.is_empty(), |b| b.child(label))
+}
+
+/// A plain one-line tooltip.
+pub(crate) struct TextTip(pub gpui::SharedString);
+
+impl gpui::Render for TextTip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = bhippi_ui::theme::active_theme(window, cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_raised)
+            .text_size(px(12.))
+            .text_color(theme.text)
+            .child(self.0.clone())
+    }
 }

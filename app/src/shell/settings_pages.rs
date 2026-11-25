@@ -298,7 +298,86 @@ impl Shell {
                         )))
                     }),
             ))
+            .child(self.render_subchat_settings(cx))
             .into_any_element()
+    }
+
+    /// Settings › Chats: sub-chats (on/off, how many, how deep) and the
+    /// sidebar's project rail.
+    fn render_subchat_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use bhippi_core::subchats::SubChatSettings;
+        let settings = SubChatSettings::load(
+            &self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let save = |change: fn(&mut SubChatSettings, usize), value: usize| {
+            move |this: &mut Shell, cx: &mut Context<Shell>| {
+                let store = this.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut settings = SubChatSettings::load(&store);
+                change(&mut settings, value);
+                let saved = settings.save(&store);
+                drop(store);
+                if let Err(err) = saved {
+                    this.error = Some(format!("Could not save: {err}").into());
+                }
+                cx.notify();
+            }
+        };
+        let (rail, focus) = {
+            let workspace = self.workspace.read(cx);
+            (workspace.rail_on(), workspace.rail_focus_on())
+        };
+        let enabled = settings.enabled;
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(heading("Sub-chats"))
+            .child(setting_row(
+                "Let chats start sub-chats",
+                "Agents may split their work into sub-chats in the same project (subchat_spawn);                  they show under their chat in the sidebar and report back. Off: only you can                  start one (a chat's ⋯ menu or /subchat).",
+                toggle("subchats-enabled", enabled).on_click(cx.listener(move |this, _, _, cx| {
+                    save(|s, v| s.enabled = v == 1, usize::from(!enabled))(this, cx);
+                })),
+            ))
+            .child(setting_row(
+                "Sub-chats per chat",
+                "How many sub-chats one chat may have open at once.",
+                choices(
+                    "subchats-max",
+                    [1usize, 2, 3, 4, 6, 8].map(|n| (n, n.to_string())),
+                    settings.max_children,
+                    cx,
+                    move |this, n, cx| save(|s, v| s.max_children = v, n)(this, cx),
+                ),
+            ))
+            .child(setting_row(
+                "Nesting depth",
+                "1: only top-level chats start sub-chats. 2: a sub-chat may start its own.",
+                choices(
+                    "subchats-depth",
+                    [1usize, 2, 3].map(|n| (n, n.to_string())),
+                    settings.max_depth,
+                    cx,
+                    move |this, n, cx| save(|s, v| s.max_depth = v, n)(this, cx),
+                ),
+            ))
+            .child(heading("Sidebar"))
+            .child(setting_row(
+                "Project rail",
+                "A thin strip of project avatars at the sidebar's left edge; click one to jump to                  that project and its chats.",
+                toggle("project-rail", rail).on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace.update(cx, |w, cx| w.set_rail(!rail, cx));
+                    cx.notify();
+                })),
+            ))
+            .child(setting_row(
+                "Focus one project",
+                "A rail click folds the other projects away.",
+                toggle("project-rail-focus", focus).on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace.update(cx, |w, cx| w.set_rail_focus(!focus, cx));
+                    cx.notify();
+                })),
+            ))
     }
 
     pub(super) fn render_permissions_settings(&self, cx: &mut Context<Self>) -> AnyElement {

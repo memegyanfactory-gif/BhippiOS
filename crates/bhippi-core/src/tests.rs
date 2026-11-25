@@ -1813,3 +1813,208 @@ fn the_orchestrator_works_in_a_hidden_project() {
     assert!(hub.create_project(&root, "a/b").is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ----- Sub-chats -----
+
+fn subchat(parent: &str, brief: &str, by_agent: bool) -> SubChatRequest {
+    SubChatRequest {
+        parent_chat_id: parent.into(),
+        brief: brief.into(),
+        by_agent,
+        ..Default::default()
+    }
+}
+
+fn has_report(events: &[AgentEvent], name: &str) -> bool {
+    events.iter().any(
+        |e| matches!(e, AgentEvent::SubChatReport { chat_name, ok: true, .. } if chat_name == name),
+    )
+}
+
+fn results_sent(events: &[AgentEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| {
+            matches!(e, AgentEvent::UserMessage { text, .. } if text.starts_with("[Bhippi] Results"))
+        })
+        .count()
+}
+
+#[test]
+fn an_agents_sub_chat_reports_back_and_its_result_reaches_the_idle_parent() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("plan the work");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let hub = h.core.hub();
+    let parent = h.target.chat_id.clone();
+
+    let child = hub.spawn_subchat(subchat(&parent, "Write the parser tests", true)).unwrap();
+    assert_eq!(child.origin, ChatOrigin::SubChat);
+    assert_eq!(child.parent_chat_id.as_deref(), Some(parent.as_str()));
+    assert_eq!(child.project_id, lock(&h.store).chat(&parent).unwrap().unwrap().project_id);
+    wait_stored(&h.store, &child.id, replied);
+    let first = lock(&h.store).list_events(&child.id).unwrap();
+    assert!(matches!(
+        &first[0],
+        AgentEvent::UserMessage { text, .. } if text.starts_with("# Sub-chat brief from Sun")
+            && text.ends_with("Write the parser tests")
+    ));
+
+    // The parent shows a card, then its agent gets the result and answers it.
+    wait_stored(&h.store, &parent, |events| {
+        has_report(events, &child.planet_name) && results_sent(events) == 1 && replied(events)
+    });
+    assert_eq!(
+        lock(&h.store).result_state(&child.id).unwrap(),
+        Some(bhippi_store::ResultState::Delivered)
+    );
+    let events = lock(&h.store).list_events(&parent).unwrap();
+    let delivered = events
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::UserMessage { text, .. } if text.starts_with("[Bhippi]") => Some(text),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        delivered.contains(&format!("## {} finished [chat id {}]", child.planet_name, child.id))
+    );
+    assert!(delivered.contains("Hello, # Sub-chat brief from Sun"));
+    // Delivered once, not again after the parent's next turn.
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(results_sent(&lock(&h.store).list_events(&parent).unwrap()), 1);
+}
+
+#[test]
+fn a_users_sub_chat_only_leaves_a_card() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let hub = h.core.hub();
+    let parent = h.target.chat_id.clone();
+    let child = hub.spawn_subchat(subchat(&parent, "Look into the flaky test", false)).unwrap();
+    assert_eq!(child.origin, ChatOrigin::SubChatUser);
+    wait_stored(&h.store, &parent, |events| has_report(events, &child.planet_name));
+    std::thread::sleep(Duration::from_millis(100));
+    let events = lock(&h.store).list_events(&parent).unwrap();
+    assert_eq!(results_sent(&events), 0);
+    assert_eq!(lock(&h.store).result_state(&child.id).unwrap(), None);
+}
+
+#[test]
+fn a_busy_parent_gets_results_when_its_turn_ends_unless_it_collected_them() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    let hub = h.core.hub();
+    let parent = h.target.chat_id.clone();
+    h.send("lead");
+    holds.wait_held("lead");
+
+    let brief = |text: &str| subchats::child_brief("Sun", true, text, None);
+    let a = hub.spawn_subchat(subchat(&parent, "part a", true)).unwrap();
+    let b = hub.spawn_subchat(subchat(&parent, "part b", true)).unwrap();
+    holds.finish(&brief("part a"));
+    holds.finish(&brief("part b"));
+    wait_stored(&h.store, &parent, |events| {
+        has_report(events, &a.planet_name) && has_report(events, &b.planet_name)
+    });
+    // The lead is still working (maybe waiting for them): nothing is sent yet.
+    assert_eq!(results_sent(&lock(&h.store).list_events(&parent).unwrap()), 0);
+    // It reads one of them itself.
+    hub.collect_result(&b.id);
+
+    holds.finish("lead");
+    wait_stored(&h.store, &parent, |events| results_sent(events) == 1);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let delivered = loop {
+        let found = lock(&received).iter().find(|t| t.starts_with("[Bhippi] Results")).cloned();
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(std::time::Instant::now() < deadline, "the results never reached the agent");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert!(delivered.contains(&a.planet_name), "{delivered}");
+    assert!(!delivered.contains(&b.planet_name), "{delivered}");
+    assert_eq!(
+        lock(&h.store).result_state(&b.id).unwrap(),
+        Some(bhippi_store::ResultState::Collected)
+    );
+}
+
+#[test]
+fn spawning_stops_at_the_switch_depth_count_and_tree_budget() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let hub = h.core.hub();
+    let root = h.target.chat_id.clone();
+    let save = |settings: subchats::SubChatSettings| settings.save(&lock(&h.store)).unwrap();
+    let refused = |result: Result<bhippi_protocol::Chat, HubError>, words: &str| match result {
+        Err(HubError::Invalid(message)) => assert!(message.contains(words), "{message}"),
+        other => panic!("expected a refusal with {words:?}, got {other:?}"),
+    };
+
+    save(subchats::SubChatSettings { enabled: true, max_children: 2, max_depth: 2 });
+    let a = hub.spawn_subchat(subchat(&root, "a", true)).unwrap();
+    hub.spawn_subchat(subchat(&root, "b", true)).unwrap();
+    refused(hub.spawn_subchat(subchat(&root, "c", true)), "the limit (2)");
+    let a1 = hub.spawn_subchat(subchat(&a.id, "a1", true)).unwrap();
+    refused(hub.spawn_subchat(subchat(&a1.id, "a1x", true)), "only 2 deep");
+    refused(hub.spawn_subchat(subchat(&root, "  ", true)), "empty");
+
+    // Archiving a sub-chat frees its place.
+    lock(&h.store).archive_chat(&a.id).unwrap();
+    let c = hub.spawn_subchat(subchat(&root, "c", true)).unwrap();
+
+    // The budget covers the whole tree, from any chat in it.
+    crate::orchestrator::OrchestratorSettings { budget_cents: 100, ..Default::default() }
+        .save(&lock(&h.store))
+        .unwrap();
+    let usage = AgentEvent::Usage {
+        input_tokens: None,
+        output_tokens: None,
+        cache_tokens: None,
+        cost_usd: Some(1.),
+        context_used: None,
+        context_limit: None,
+    };
+    lock(&h.store).append_event(&a1.id, &usage).unwrap();
+    assert!(hub.tree_budget(&c.id).is_reached());
+    assert!((hub.run_spent(&root) - 1.).abs() < 1e-9);
+    save(subchats::SubChatSettings { max_children: 4, ..Default::default() });
+    refused(hub.spawn_subchat(subchat(&root, "d", true)), "Budget reached");
+    refused(hub.spawn_subchat(subchat(&c.id, "c1", true)), "Budget reached");
+
+    save(subchats::SubChatSettings { enabled: false, ..Default::default() });
+    refused(hub.spawn_subchat(subchat(&root, "e", true)), "turned sub-chats off");
+}
+
+#[test]
+fn waiting_for_sub_chats_returns_when_they_settle_or_time_runs_out() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    let hub = h.core.hub();
+    let parent = h.target.chat_id.clone();
+    let child = hub.spawn_subchat(subchat(&parent, "slow part", true)).unwrap();
+    let text = subchats::child_brief("Sun", true, "slow part", None);
+    holds.wait_held(&text);
+
+    let ids = vec![child.id.clone()];
+    let early = hub.wait_for(&ids, false, Duration::from_millis(50)).unwrap();
+    assert!(!early.finished);
+    assert_eq!(early.chats[0].status, ChatStatus::Running);
+
+    let waiter = {
+        let hub = hub.clone();
+        let ids = ids.clone();
+        std::thread::spawn(move || hub.wait_for(&ids, false, Duration::from_secs(5)).unwrap())
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    holds.finish(&text);
+    let started = std::time::Instant::now();
+    let outcome = waiter.join().unwrap();
+    assert!(outcome.finished);
+    assert_eq!(outcome.chats[0].status, ChatStatus::Idle);
+    assert!(started.elapsed() < Duration::from_secs(2), "woken by the status change");
+    assert!(hub.wait_for(&["nope".into()], true, Duration::ZERO).is_err());
+}

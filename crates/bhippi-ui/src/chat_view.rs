@@ -856,7 +856,7 @@ impl Render for ChatView {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .when(self.show_header, |view| view.child(self.render_header(&theme, cx)))
+            .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .child(body)
             .children(self.render_working(&theme))
             .when(!self.read_only, |view| {
@@ -868,7 +868,12 @@ impl Render for ChatView {
 
 // Header, empty state, working line and composer.
 impl ChatView {
-    fn render_header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_header(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let status = self.transcript.status();
         let name =
             if self.chat_name.is_empty() { "New chat".into() } else { self.chat_name.clone() };
@@ -934,7 +939,14 @@ impl ChatView {
                         .gap_1p5()
                         .text_size(px(TEXT_META))
                         .text_color(theme.text_muted)
-                        .child(status_dot(status, theme))
+                        .child(crate::status::dot(
+                            crate::status::Dot::of(status, false),
+                            7.,
+                            true,
+                            theme,
+                            window,
+                            cx,
+                        ))
                         .child(status.label()),
                 )
             })
@@ -2052,16 +2064,19 @@ fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoEle
 
 /// "Venus finished: …" in a handoff's source chat; opens the other chat.
 fn report_card(report: &HandoffReport, ix: usize, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    let (glyph, color) = if report.ok {
-        (Icon::CircleCheck, theme.success)
-    } else {
-        (Icon::AlertCircle, theme.danger)
+    // A sub-chat's card carries the graph's green: it finished a branch.
+    let (glyph, color) = match (report.ok, report.subchat) {
+        (true, true) => (Icon::CircleCheck, theme.accent_green),
+        (true, false) => (Icon::CircleCheck, theme.success),
+        (false, _) => (Icon::AlertCircle, theme.danger),
     };
-    let title = if report.ok {
-        format!("{} finished", report.chat_name)
+    let who = if report.subchat {
+        format!("Sub-chat {}", report.chat_name)
     } else {
-        format!("{} stopped with an error", report.chat_name)
+        report.chat_name.clone()
     };
+    let title =
+        if report.ok { format!("{who} finished") } else { format!("{who} stopped with an error") };
     let summary = report.summary.trim().to_string();
     let hover = theme.bg_hover;
     div()
@@ -2274,27 +2289,17 @@ fn send_button(id: &'static str, glyph: Icon, theme: &Theme, enabled: bool) -> S
         .size(px(32.))
         .rounded(px(9.))
         .bg(bg)
+        // A hairline that lights up in Bhippi's green on hover: one of the
+        // few places the accent shows.
+        .border_1()
+        .border_color(bg)
         .when(enabled, |button| {
+            let ring = theme.accent_green;
             crate::focus::tab_stop(button, theme.focus_ring)
                 .cursor_pointer()
-                .hover(|style| style.opacity(0.88))
+                .hover(move |style| style.opacity(0.92).border_color(ring))
         })
         .child(icon(glyph).text_color(fg))
-}
-
-fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement {
-    div().flex_none().size(px(7.)).rounded_full().bg(status_color(status, theme))
-}
-
-fn status_color(status: ChatStatus, theme: &Theme) -> gpui::Rgba {
-    match status {
-        ChatStatus::Idle => theme.text_faint,
-        ChatStatus::Queued => theme.text_muted,
-        ChatStatus::Running => theme.accent,
-        ChatStatus::Waiting => theme.warn,
-        ChatStatus::Error => theme.danger,
-        ChatStatus::Done => theme.success,
-    }
 }
 
 /// The last `max` lines of `text`, and how many lines were dropped.

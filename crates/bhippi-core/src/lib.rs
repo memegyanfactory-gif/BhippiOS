@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
@@ -44,11 +44,12 @@ mod hub;
 pub mod orchestrator;
 pub mod projects;
 mod scheduler;
+pub mod subchats;
 mod worktree;
 
 pub use hub::{
     AGENT_BRIEF_TIMEOUT, BriefDraft, ChatHub, HandoffOutcome, HandoffRequest, HubError, HubNotice,
-    NewChat, Placement,
+    NewChat, Placement, SubChatRequest, WaitOutcome, is_settled,
 };
 
 pub use accounts::{
@@ -169,6 +170,10 @@ struct Inner {
     worktrees_root: Mutex<Option<PathBuf>>,
     /// What the UI shows, for the Orchestrator's `app_state`.
     app_view: Mutex<app_nav::AppView>,
+    /// Bumped on every status change, so `subchat_wait` can sleep until one.
+    status_seq: (Mutex<u64>, Condvar),
+    /// Parent chats with sub-chat results to hand to their agent.
+    deliveries: (Sender<String>, Receiver<String>),
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -224,8 +229,11 @@ impl Core {
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),
             app_view: Mutex::new(app_nav::AppView::default()),
+            status_seq: (Mutex::new(0), Condvar::new()),
+            deliveries: async_channel::unbounded(),
         });
         runtime.spawn(announce_resets(inner.clone()));
+        runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
         Ok((Self { runtime, inner }, updates_rx))
     }
 
@@ -645,6 +653,118 @@ fn handoff_reports(
         .collect()
 }
 
+/// The latest non-empty finished reply in the chat.
+fn latest_reply(store: &Store, chat_id: &str) -> Option<String> {
+    store.events_of_type(chat_id, "message-done").ok().and_then(|events| {
+        events.into_iter().rev().find_map(|e| match e {
+            AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => Some(text),
+            _ => None,
+        })
+    })
+}
+
+/// A chat's status is about to become `status` (the store still has the old
+/// one). When a sub-chat ends a turn: its parent's result card (parent id,
+/// event), its result marked pending for the parent's agent, and the parent
+/// when that agent should get it now. When a chat with pending sub-chat
+/// results goes idle, the chat itself. Returns (cards, chats to deliver to).
+fn subchat_turn_end(
+    store: &Store,
+    chat_id: &str,
+    status: ChatStatus,
+) -> (Vec<(String, AgentEvent)>, Vec<String>) {
+    let (mut cards, mut deliver) = (Vec::new(), Vec::new());
+    if !matches!(status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error) {
+        return (cards, deliver);
+    }
+    let Ok(Some(chat)) = store.chat(chat_id) else { return (cards, deliver) };
+    let was_working =
+        matches!(chat.status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting);
+    // This chat may itself be a parent with results waiting for its turn to end.
+    if status != ChatStatus::Error
+        && !chat.archived
+        && store
+            .subchats_in_state(chat_id, bhippi_store::ResultState::Pending)
+            .is_ok_and(|pending| !pending.is_empty())
+    {
+        deliver.push(chat_id.to_string());
+    }
+    let Some(parent_id) = chat.parent_chat_id.as_deref().filter(|_| chat.origin.is_subchat())
+    else {
+        return (cards, deliver);
+    };
+    if !was_working {
+        return (cards, deliver);
+    }
+    let Ok(Some(parent)) = store.chat(parent_id) else { return (cards, deliver) };
+    let ok = status != ChatStatus::Error;
+    let summary = latest_reply(store, chat_id).as_deref().map(brief::report_summary);
+    cards.push((
+        parent.id.clone(),
+        AgentEvent::SubChatReport {
+            chat_id: chat.id.clone(),
+            chat_name: chat.planet_name.clone(),
+            summary: summary.unwrap_or_default(),
+            ok,
+        },
+    ));
+    if chat.origin == bhippi_protocol::ChatOrigin::SubChat {
+        let pending = Some(bhippi_store::ResultState::Pending);
+        if let Err(err) = store.set_result_state(chat_id, pending) {
+            eprintln!("could not record {}'s result: {err}", chat.planet_name);
+        }
+        if subchats::delivery(chat.origin, parent.status, parent.archived, pending)
+            == subchats::Delivery::Now
+        {
+            deliver.push(parent.id);
+        }
+    }
+    (cards, deliver)
+}
+
+/// Hands sub-chat results to parent agents that are idle: one message per
+/// parent with every result still pending (results the agent collected
+/// itself meanwhile are left out).
+async fn deliver_results(inner: Arc<Inner>, runtime: tokio::runtime::Handle) {
+    let hub = ChatHub { inner: inner.clone(), runtime };
+    while let Ok(parent_id) = inner.deliveries.1.recv().await {
+        let message = {
+            let store = lock(&inner.store);
+            let Ok(Some(parent)) = store.chat(&parent_id) else { continue };
+            let pending = store
+                .subchats_in_state(&parent_id, bhippi_store::ResultState::Pending)
+                .unwrap_or_default();
+            let mut results = Vec::new();
+            for id in pending {
+                let Ok(Some(child)) = store.chat(&id) else { continue };
+                let rule = subchats::delivery(
+                    child.origin,
+                    parent.status,
+                    parent.archived,
+                    Some(bhippi_store::ResultState::Pending),
+                );
+                if rule != subchats::Delivery::Now {
+                    continue;
+                }
+                let _ = store.set_result_state(&id, Some(bhippi_store::ResultState::Delivered));
+                results.push(subchats::SubChatResult {
+                    reply: latest_reply(&store, &id),
+                    ok: child.status != ChatStatus::Error,
+                    id: child.id,
+                    name: child.planet_name,
+                });
+            }
+            if results.is_empty() {
+                continue;
+            }
+            subchats::results_message(&results)
+        };
+        if let Err(err) = hub.send(&parent_id, &message) {
+            eprintln!("could not hand sub-chat results to {parent_id}: {err}");
+        }
+    }
+}
+
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -666,10 +786,18 @@ impl Inner {
     /// UI. Returns the stored sequence number.
     fn record(&self, chat_id: &str, event: AgentEvent) -> Option<i64> {
         let mut seq = None;
-        // Handoffs this chat has now taken up, to report back to their source.
+        // Handoffs this chat has now taken up, to report back to their source,
+        // and the result card for its parent when it is a sub-chat.
         let mut reports = Vec::new();
+        // Chats whose agent should now get its sub-chats' results.
+        let mut deliver = Vec::new();
         {
             let mut store = lock(&self.store);
+            if let AgentEvent::Status { status } = &event {
+                let (cards, parents) = subchat_turn_end(&store, chat_id, *status);
+                reports.extend(cards);
+                deliver = parents;
+            }
             // `MessageDone` carries the full text, so streaming deltas are not kept.
             if !matches!(event, AgentEvent::MessageDelta { .. }) {
                 match store.append_event(chat_id, &event) {
@@ -708,10 +836,19 @@ impl Inner {
                 eprintln!("could not update chat {chat_id}: {err}");
             }
         }
+        let is_status = matches!(event, AgentEvent::Status { .. });
         let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq });
         // "Venus finished: …" in each source chat.
         for (source, report) in reports {
             self.record(&source, report);
+        }
+        for parent in deliver {
+            let _ = self.deliveries.0.try_send(parent);
+        }
+        if is_status {
+            let (seq_lock, changed) = &self.status_seq;
+            *lock(seq_lock) += 1;
+            changed.notify_all();
         }
         seq
     }

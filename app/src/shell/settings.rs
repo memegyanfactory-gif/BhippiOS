@@ -82,7 +82,7 @@ impl Section {
             Self::Accounts => "accounts sign-in api key priority auto-switch limits fallback",
             Self::Chats => {
                 "workspace worktree shared folder concurrency chats running at once limit \
-                 queue auto-archive archive"
+                 queue auto-archive archive sub-chats subchats nesting depth sidebar project \n                 rail avatars focus"
             }
             Self::Permissions => "default mode auto manual accept edits plan bypass full-auto",
             Self::Terminal => "shell pwsh powershell cmd git bash font text size scrollback",

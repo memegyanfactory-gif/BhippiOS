@@ -1,21 +1,26 @@
 //! Sidebar: New / Search / Mission Control, projects with their chats, the
-//! agent picker (under New's chevron) and the version row.
+//! agent picker (under New's chevron) and the version row. Chats with
+//! sub-chats show as a small commit graph (see [`bhippi_ui::graph`]); the
+//! project rail (avatars) sits at the far left when it is on.
 
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, Project};
 use std::time::Instant;
 
 use bhippi_ui::focus;
+use bhippi_ui::graph::{self, Fold, RowGraph};
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{RADIUS, RADIUS_SM, Theme};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
-    Context, Corner, FontWeight, Rgba, SharedString, Window, anchored, deferred, div, point,
-    prelude::*, px,
+    AnyElement, Context, Corner, FontWeight, MouseButton, Rgba, SharedString, Window, anchored,
+    canvas, deferred, div, point, prelude::*, px,
 };
 
+use super::tree::{self, TreeRow};
 use super::{OpenMode, Workspace};
 
-/// Width of the sidebar.
+/// Width of the sidebar's own column (projects and chats).
 pub(super) const SIDEBAR_WIDTH: f32 = 288.;
 /// Height of a chat row in the sidebar.
 const CHAT_ROW_H: f32 = 32.;
@@ -26,9 +31,26 @@ fn sidebar_text(theme: &Theme) -> gpui::Rgba {
 }
 
 impl Workspace {
-    pub(super) fn render_sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The whole sidebar's width: the column, plus the rail when it is on.
+    pub(super) fn sidebar_width(&self) -> f32 {
+        if self.rail { SIDEBAR_WIDTH + super::avatar_ui::RAIL_W } else { SIDEBAR_WIDTH }
+    }
+
+    pub(super) fn render_sidebar(
+        &self,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let query = self.search_query(cx);
-        let mut nav = div().id("project-nav").flex_1().min_h_0().overflow_y_scroll().px_2().pb_3();
+        let mut nav = div()
+            .id("project-nav")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.nav_scroll)
+            .px_2()
+            .pb_3();
 
         if self.projects.is_empty() {
             let hover = theme.bg_hover;
@@ -81,22 +103,97 @@ impl Workspace {
             );
         }
         for (ix, project) in self.projects.iter().enumerate() {
-            nav = nav.children(self.render_project(project, ix == 0, query.as_deref(), theme, cx));
+            nav = nav.children(self.render_project(
+                project,
+                ix == 0,
+                query.as_deref(),
+                theme,
+                window,
+                cx,
+            ));
         }
 
-        div()
+        let column = div()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.render_actions(theme, cx))
+            .child(nav)
+            .child(self.render_account_row(theme, cx));
+        div()
+            .flex()
             .flex_none()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(self.sidebar_width()))
             .h_full()
             .bg(theme.bg_sidebar)
             .rounded_bl(px(self.frame_radius))
             .border_r_1()
             .border_color(theme.border)
-            .child(self.render_actions(theme, cx))
-            .child(nav)
-            .child(self.render_account_row(theme, cx))
+            .when(self.rail && !self.projects.is_empty(), |bar| {
+                bar.child(self.render_rail(theme, window, cx))
+            })
+            .child(column)
+    }
+
+    /// Remembers chats that just appeared; new sub-chats draw their branch in.
+    pub(super) fn note_new_chats(&mut self, now: Instant) {
+        let ids: std::collections::HashSet<String> =
+            self.chats.iter().map(|c| c.id.clone()).collect();
+        if let Some(known) = &self.known_chats {
+            for chat in &self.chats {
+                if chat.origin.is_subchat() && !known.contains(&chat.id) {
+                    self.born.insert(chat.id.clone(), now);
+                }
+            }
+        }
+        self.born.retain(|_, t| now.saturating_duration_since(*t) < graph::DRAW_IN * 4);
+        self.known_chats = Some(ids);
+    }
+
+    /// A turn ended: unless the user was looking at the chat, its dot goes
+    /// green until it is opened.
+    pub(super) fn note_turn_end(&mut self, chat_id: &str, before: ChatStatus, after: ChatStatus) {
+        let was_working =
+            matches!(before, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting);
+        let finished = matches!(after, ChatStatus::Idle | ChatStatus::Done);
+        let watched = !self.overview && self.panes.iter().any(|p| p.chat_id == chat_id);
+        if was_working && finished && !watched {
+            self.unseen.insert(chat_id.to_string());
+        } else if matches!(after, ChatStatus::Running | ChatStatus::Queued) {
+            self.unseen.remove(chat_id);
+        }
+    }
+
+    /// Something in the graph is moving (a branch drawing in, a fold).
+    pub(super) fn graph_animating(&self, now: Instant, cx: &gpui::App) -> bool {
+        status::motion(cx)
+            && (self.born.values().any(|t| now.saturating_duration_since(*t) < graph::DRAW_IN)
+                || self.folds.values().any(|f| f.is_animating(now)))
+    }
+
+    /// Folds a parent's sub-chats away or back.
+    fn toggle_fold(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let motion = status::motion(cx);
+        let fold = self.folds.entry(chat_id.to_string()).or_insert_with(|| Fold::new(true, now));
+        let open = !fold.open;
+        if motion {
+            fold.set(open, now);
+        } else {
+            *fold = Fold::new(open, now);
+        }
+        cx.notify();
+    }
+
+    /// The smoke run: fold `planet`'s sub-chats away.
+    pub fn demo_fold(&mut self, planet: &str, cx: &mut Context<Self>) {
+        if let Some(id) = self.chats.iter().find(|c| c.planet_name == planet).map(|c| c.id.clone())
+        {
+            self.folds.insert(id, Fold::new(false, Instant::now()));
+        }
+        cx.notify();
     }
 
     /// The lowercase search text, when the search box is open and not empty.
@@ -386,6 +483,7 @@ impl Workspace {
         first: bool,
         query: Option<&str>,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let chats: Vec<&Chat> = self
@@ -415,6 +513,10 @@ impl Workspace {
             .pr_1()
             .rounded(px(6.))
             .cursor_pointer();
+        let id_for_menu = project.id.clone();
+        let id_for_right_click = project.id.clone();
+        let menu_open = self.project_menu.as_deref() == Some(project.id.as_str());
+        let avatar = self.project_avatar(&project.id);
         let header = focus::tab_stop(header, theme.focus_ring)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.collapsed.remove(&id_for_toggle) {
@@ -422,6 +524,14 @@ impl Workspace {
                 }
                 cx.notify();
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_project_menu(&id_for_right_click, cx);
+                }),
+            )
+            .child(div().flex_none().mr(px(6.)).child(bhippi_ui::avatars::avatar(&avatar, 18.)))
             .child(
                 div()
                     .flex()
@@ -463,6 +573,25 @@ impl Workspace {
                     })),
             )
             .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        icon_button(format!("project-more-{}", project.id), Icon::Ellipsis, theme)
+                            .when(!menu_open, |b| {
+                                b.invisible().group_hover(group.clone(), |s| s.visible())
+                            })
+                            .tooltip(bhippi_ui_tooltip("More", theme))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_project_menu(&id_for_menu, cx);
+                            })),
+                    )
+                    .when(menu_open, |more| {
+                        more.child(self.render_project_menu(project, theme, cx))
+                    }),
+            )
+            .child(
                 icon_button(format!("new-chat-{}", project.id), Icon::Plus, theme)
                     .invisible()
                     .group_hover(group, |s| s.visible())
@@ -500,9 +629,8 @@ impl Workspace {
                     .child("No chats yet"),
             );
         }
-        for chat in chats {
-            section = section.child(self.render_chat_row(chat, theme, cx));
-        }
+        section =
+            section.children(self.render_chat_tree(&chats, query.is_some(), theme, window, cx));
         section = section.children(self.render_archived_worktrees(&project.id, theme, cx));
         Some(section)
     }
@@ -557,12 +685,91 @@ impl Workspace {
             )
     }
 
+    /// A project's chats as a graph: parents, then their sub-chats on
+    /// branches; folded parents keep their sub-chats out of sight.
+    fn render_chat_tree(
+        &self,
+        chats: &[&Chat],
+        searching: bool,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let now = Instant::now();
+        // While searching, matches show flat (their parents may not match).
+        let rows: Vec<TreeRow<'_>> = if searching {
+            chats
+                .iter()
+                .map(|c| TreeRow { chat: c, depth: 0, children: 0, descendants: 0 })
+                .collect()
+        } else {
+            tree::tree_rows(chats)
+        };
+        let rows = tree::visible(&rows, |id| {
+            self.folds.get(id).is_none_or(|f| f.open || f.is_animating(now))
+        });
+        let depths: Vec<usize> = rows.iter().map(|r| r.depth).collect();
+        let graphs = graph::layout(&depths);
+        let live = tree::live_trees(&rows, |c| self.chat_dot(c));
+        let ctx = TreeCtx { rows: &rows, graphs: &graphs, live: &live, now };
+        self.tree_range(&ctx, 0, rows.len(), theme, window, cx).0
+    }
+
+    /// Rows `start..end` (whole subtrees), with each parent's sub-chats in
+    /// a box that folds by height. Returns the elements and their height.
+    fn tree_range(
+        &self,
+        ctx: &TreeCtx<'_, '_>,
+        start: usize,
+        end: usize,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> (Vec<AnyElement>, f32) {
+        let mut out = Vec::new();
+        let mut height = 0.;
+        let mut i = start;
+        while i < end {
+            let row = ctx.rows[i];
+            let mut next = i + 1;
+            while next < end && ctx.rows[next].depth > row.depth {
+                next += 1;
+            }
+            out.push(self.render_chat_row(ctx, i, theme, window, cx).into_any_element());
+            height += CHAT_ROW_H;
+            if next > i + 1 {
+                let (kids, natural) = self.tree_range(ctx, i + 1, next, theme, window, cx);
+                let open = self.folds.get(&row.chat.id).map_or(1., |f| f.value(ctx.now));
+                let shown = natural * open;
+                out.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .h(px(shown))
+                        .overflow_hidden()
+                        .when(open < 1., |d| d.opacity(0.35 + 0.65 * open))
+                        .children(kids)
+                        .into_any_element(),
+                );
+                height += shown;
+            }
+            i = next;
+        }
+        (out, height)
+    }
+
     fn render_chat_row(
         &self,
-        chat: &Chat,
+        ctx: &TreeCtx<'_, '_>,
+        ix: usize,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let row = ctx.rows[ix];
+        let chat = row.chat;
+        let row_graph: RowGraph = ctx.graphs[ix].clone();
         let (open, focused) = self.open_chats();
         let on_screen = open.contains(&chat.id);
         let active = focused.as_deref() == Some(chat.id.as_str()) && !self.overview;
@@ -570,12 +777,15 @@ impl Workspace {
         let group: SharedString = format!("chat-{}", chat.id).into();
         let id_for_select = chat.id.clone();
         let id_for_menu = chat.id.clone();
-        let dot = match chat.status {
-            ChatStatus::Running | ChatStatus::Queued => Some(theme.accent),
-            ChatStatus::Waiting => Some(theme.warn),
-            ChatStatus::Error => Some(theme.danger),
-            ChatStatus::Idle | ChatStatus::Done => None,
-        };
+        let id_for_fold = chat.id.clone();
+        let dot = self.chat_dot(chat);
+        let in_tree = row.depth > 0 || row.children > 0;
+        let motion = status::motion(cx);
+        // A new sub-chat's branch draws itself in; its dot follows.
+        let grow = graph::draw_in(self.born.get(&chat.id).copied(), ctx.now, motion);
+        let line =
+            if ctx.live[ix] { Rgba { a: 0.85, ..theme.accent_green } } else { theme.graph_line };
+        let folded = row.children > 0 && self.folds.get(&chat.id).is_some_and(|f| !f.open);
 
         let more = div()
             .relative()
@@ -599,15 +809,70 @@ impl Workspace {
             )
             .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx)));
 
+        // A parent's fold toggle: a chevron, with the count while folded.
+        let fold_toggle = (row.children > 0).then(|| {
+            let hover = theme.bg_active;
+            div()
+                .id(SharedString::from(format!("fold-{}", chat.id)))
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .h(px(20.))
+                .px(px(4.))
+                .rounded(px(RADIUS_SM))
+                .text_size(px(11.))
+                .text_color(theme.text_faint)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(bhippi_ui_tooltip(
+                    if folded { "Show sub-chats" } else { "Hide sub-chats" },
+                    theme,
+                ))
+                .when(folded, |d| d.child(format!("{}", row.descendants)))
+                .child(
+                    icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown })
+                        .size(px(12.))
+                        .text_color(theme.text_faint),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_fold(&id_for_fold, cx);
+                }))
+        });
+
+        let lines = (row_graph.branch || row_graph.rail_down || !row_graph.through.is_empty())
+            .then(|| {
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, (), window, _| {
+                        graph::paint_row(&row_graph, bounds, line, |_| line, grow, window);
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+            });
+        let dot_size = 2. * graph::DOT_R;
+        let node = div()
+            .absolute()
+            .left(px(graph::lane_x(row.depth) - graph::DOT_R))
+            .top(px(CHAT_ROW_H / 2. - graph::DOT_R))
+            .when(grow < 1., |d| d.opacity(((grow - 0.6) / 0.4).clamp(0., 1.)))
+            .child(status::dot(dot, dot_size, in_tree, theme, window, cx));
+
         let row_id = SharedString::from(format!("chat-row-{}", chat.id));
-        let row = div()
+        let row_el = div()
             .id(row_id.clone())
             .group(group.clone())
+            .relative()
             .flex()
+            .flex_none()
             .items_center()
             .gap_2()
             .h(px(CHAT_ROW_H))
-            .pl(px(10.))
+            .pl(px(graph::gutter(row.depth)))
             .pr_1()
             .rounded(px(RADIUS))
             .cursor_pointer()
@@ -615,8 +880,8 @@ impl Workspace {
             // No fill at rest: only the selected chat has one. Chats open in
             // other panes get brighter text instead.
             .when(active, |s| s.bg(theme.bg_active));
-        let row = focus::tab_stop(row, theme.focus_ring);
-        self.hover_fade(row, row_id, !active, theme, cx)
+        let row_el = focus::tab_stop(row_el, theme.focus_ring);
+        self.hover_fade(row_el, row_id, !active, theme, cx)
             // Click shows the chat; Ctrl+click opens it beside the others.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                 let mode =
@@ -625,6 +890,21 @@ impl Workspace {
                 this.open_chat(&id_for_select, mode, window, cx);
                 cx.notify();
             }))
+            .children(lines)
+            .child(node)
+            // The selected chat: a short green tick at the edge, like a branch tip.
+            .when(active, |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left(px(1.))
+                        .top(px(CHAT_ROW_H / 2. - 7.))
+                        .w(px(2.))
+                        .h(px(14.))
+                        .rounded_full()
+                        .bg(theme.accent_green),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -650,9 +930,7 @@ impl Workspace {
                         .child("from Orchestrator"),
                 )
             })
-            .when_some(dot, |row, color| {
-                row.child(div().flex_none().size(px(7.)).rounded_full().bg(color))
-            })
+            .children(fold_toggle)
             .child(more)
     }
 
@@ -665,8 +943,8 @@ impl Workspace {
     ) -> impl IntoElement {
         let item =
             |id: String, glyph: Icon, label: &'static str| menu_item(id, glyph, label, "", theme);
-        let (split_id, archive_id, handoff_id, worktree_id) =
-            (chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone());
+        let (split_id, archive_id, handoff_id, worktree_id, sub_id) =
+            (chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone());
         let archived = chat.archived;
         let remove_worktree = super::worktree_ui::can_remove_worktree(chat).then(|| {
             item(format!("remove-worktree-{}", chat.id), Icon::Trash, "Remove worktree…").on_click(
@@ -704,6 +982,13 @@ impl Workspace {
                                     this.chat_menu = None;
                                     this.open_chat(&split_id, OpenMode::Split, window, cx);
                                     cx.notify();
+                                })),
+                        )
+                        .child(
+                            item(format!("subchat-{}", chat.id), Icon::Branch, "New sub-chat…")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_subchat(&sub_id, "", window, cx);
                                 })),
                         )
                         .child(
@@ -850,22 +1135,29 @@ impl Workspace {
     }
 }
 
-pub(super) fn status_dot(status: ChatStatus, theme: &Theme) -> impl IntoElement {
-    let color = match status {
-        ChatStatus::Idle => theme.text_faint,
-        ChatStatus::Queued => theme.text_muted,
-        ChatStatus::Running => theme.accent,
-        ChatStatus::Waiting => theme.warn,
-        ChatStatus::Error => theme.danger,
-        ChatStatus::Done => theme.success,
-    };
-    div().flex_none().size(px(7.)).rounded_full().bg(color)
+/// What one row of the chat graph needs from the whole tree.
+struct TreeCtx<'r, 'c> {
+    rows: &'r [TreeRow<'c>],
+    graphs: &'r [RowGraph],
+    /// Whether each row's tree has a chat working (its lines go green).
+    live: &'r [bool],
+    now: Instant,
+}
+
+/// The dot for `dot` everywhere outside the graph (idle as a hollow ring).
+pub(super) fn status_dot(
+    dot: Dot,
+    theme: &Theme,
+    window: &Window,
+    cx: &mut gpui::App,
+) -> AnyElement {
+    status::dot(dot, 7., true, theme, window, cx)
 }
 
 /// One row of any sidebar menu (a chat's ⋯, Add project, the Bhippi OS
 /// menu): 30 px, icon in the muted colour, label, and keys or a note in the
 /// faint colour on the right.
-fn menu_item(
+pub(super) fn menu_item(
     id: impl Into<SharedString>,
     glyph: Icon,
     label: &'static str,
@@ -990,15 +1282,16 @@ fn small_button(
 
 /// A one-line tooltip in the app's theme.
 pub(super) fn bhippi_ui_tooltip(
-    text: &'static str,
+    text: impl Into<SharedString>,
     theme: &Theme,
 ) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
     let theme = *theme;
-    move |_, cx| cx.new(|_| Tooltip { text, theme }).into()
+    let text: SharedString = text.into();
+    move |_, cx| cx.new(|_| Tooltip { text: text.clone(), theme }).into()
 }
 
 struct Tooltip {
-    text: &'static str,
+    text: SharedString,
     theme: Theme,
 }
 
@@ -1015,6 +1308,6 @@ impl Render for Tooltip {
             .font_family(bhippi_ui::theme::FONT_UI)
             .text_size(px(12.))
             .text_color(self.theme.text)
-            .child(self.text)
+            .child(self.text.clone())
     }
 }

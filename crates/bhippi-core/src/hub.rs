@@ -18,6 +18,9 @@ use bhippi_store::{NewHandoff, StoreError};
 use crate::app_nav::{AppView, NavTarget};
 use crate::brief::{BriefInput, agent_brief_prompt, build_brief, finish_agent_brief};
 use crate::orchestrator::{Budget, OrchestratorSettings, usage_cost};
+use crate::subchats::{
+    SpawnRefusal, SubChatSettings, SubChatWorkspace, Tree, check_spawn, child_brief,
+};
 use crate::{ChatCommand, ChatSettings, ChatTarget, Inner, chat_cwd, lock, prepare_worktree};
 
 /// Something the UI should catch up on.
@@ -58,6 +61,40 @@ pub enum Placement {
     Shared,
     /// The same folder (and worktree branch) as this chat.
     SameAs(String),
+    /// Its own git worktree when the project is a git repository (else the
+    /// project folder), whatever else runs there.
+    OwnWorktree,
+}
+
+/// A sub-chat to start under a chat ([`ChatHub::spawn_subchat`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SubChatRequest {
+    pub parent_chat_id: String,
+    pub brief: String,
+    /// `None`: the parent's agent.
+    pub agent_id: Option<String>,
+    /// `None`: the parent's model when the agent is the same, else the agent's default.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// `None`: the parent's mode. Bypass is only kept when the parent has it.
+    pub mode: Option<PermissionMode>,
+    pub workspace: SubChatWorkspace,
+    /// Started by the parent's agent (its results go back to it), not the user.
+    pub by_agent: bool,
+}
+
+/// What [`ChatHub::wait_for`] saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitOutcome {
+    /// The chats as they stand, in the order asked for.
+    pub chats: Vec<Chat>,
+    /// False when the time ran out first.
+    pub finished: bool,
+}
+
+/// Whether a chat is between turns (finished, failed or never started).
+pub fn is_settled(status: ChatStatus) -> bool {
+    matches!(status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error)
 }
 
 /// What [`ChatHub::create_chat`] needs.
@@ -179,11 +216,12 @@ impl ChatHub {
             }
             chat
         };
-        if new.placement == Placement::Auto {
+        if matches!(new.placement, Placement::Auto | Placement::OwnWorktree) {
             let others = lock(&self.inner.store).count_active_chats_in_project(&project.id)?;
             let root = lock(&self.inner.worktrees_root).clone();
+            let wanted = new.placement == Placement::OwnWorktree || others > 1;
             if let Some(root) = root
-                && others > 1
+                && wanted
                 && bhippi_git::is_repo(Path::new(&project.path))
                 && let Err(err) = prepare_worktree(&self.inner.store, &chat, &project, &root)
             {
@@ -251,15 +289,148 @@ impl ChatHub {
         Ok(chats)
     }
 
-    /// What the chats an Orchestrator run (`lead_chat_id`) started have cost
-    /// so far, in US dollars, from their usage events.
+    /// What the chats below `lead_chat_id` (an Orchestrator run's chats and
+    /// their sub-chats, or a chat's sub-chats) have cost so far, in US
+    /// dollars, from their usage events.
     pub fn run_spent(&self, lead_chat_id: &str) -> f64 {
         let store = lock(&self.inner.store);
-        let children = store.children(lead_chat_id, ChatOrigin::Orchestrator).unwrap_or_default();
-        children
+        let links = store.chat_links().unwrap_or_default();
+        let below = Tree::new(&links).descendants(lead_chat_id);
+        below
             .iter()
             .map(|id| usage_cost(&store.events_of_type(id, "usage").unwrap_or_default()))
             .sum()
+    }
+
+    /// The spending of the whole tree `chat_id` belongs to (from its top
+    /// chat down) against Settings › Orchestrator's budget.
+    pub fn tree_budget(&self, chat_id: &str) -> Budget {
+        let root = {
+            let store = lock(&self.inner.store);
+            let links = store.chat_links().unwrap_or_default();
+            Tree::new(&links).root(chat_id)
+        };
+        self.run_budget(&root)
+    }
+
+    pub fn subchat_settings(&self) -> SubChatSettings {
+        SubChatSettings::load(&lock(&self.inner.store))
+    }
+
+    /// Whether `chat_id` is below `ancestor` in the chat tree.
+    pub fn is_below(&self, ancestor: &str, chat_id: &str) -> bool {
+        let links = lock(&self.inner.store).chat_links().unwrap_or_default();
+        Tree::new(&links).is_below(ancestor, chat_id)
+    }
+
+    /// Why `parent_chat_id` may not start a sub-chat now, if it may not.
+    pub fn spawn_refusal(&self, parent_chat_id: &str) -> Option<SpawnRefusal> {
+        let settings = self.subchat_settings();
+        let (depth, open) = {
+            let links = lock(&self.inner.store).chat_links().unwrap_or_default();
+            let tree = Tree::new(&links);
+            (tree.depth(parent_chat_id), tree.open_subchats(parent_chat_id))
+        };
+        check_spawn(&settings, depth, open, self.tree_budget(parent_chat_id)).err()
+    }
+
+    /// Starts a sub-chat under a chat: a planet-named chat in the same
+    /// project, linked to its parent, that gets the brief (framed with who
+    /// asked and how to report) as its first message. Refused past the
+    /// limits (switch, depth, sub-chats per chat, the tree's budget).
+    /// Creating a worktree runs git; call off the UI thread.
+    pub fn spawn_subchat(&self, request: SubChatRequest) -> Result<Chat, HubError> {
+        let parent = self.chat(&request.parent_chat_id)?;
+        if parent.archived {
+            return Err(HubError::Invalid(format!("{} is archived", parent.planet_name)));
+        }
+        let brief = request.brief.trim();
+        if brief.is_empty() {
+            return Err(HubError::Invalid("the brief is empty".into()));
+        }
+        if let Some(refusal) = self.spawn_refusal(&parent.id) {
+            return Err(HubError::Invalid(refusal.message()));
+        }
+        let agent_id = request.agent_id.clone().unwrap_or_else(|| parent.agent_id.clone());
+        let model = match &request.model {
+            Some(model) => Some(model.clone()),
+            None if agent_id == parent.agent_id => parent.model.clone(),
+            None => None,
+        };
+        let effort = request.effort.clone().or_else(|| {
+            (agent_id == parent.agent_id && request.model.is_none())
+                .then(|| parent.effort.clone())
+                .flatten()
+        });
+        let mode = match request.mode {
+            // Bypass only where the user already allowed it.
+            Some(PermissionMode::FullAuto) if parent.mode != PermissionMode::FullAuto => {
+                parent.mode
+            }
+            Some(mode) => mode,
+            None => parent.mode,
+        };
+        let origin = if request.by_agent { ChatOrigin::SubChat } else { ChatOrigin::SubChatUser };
+        let placement = match request.workspace {
+            SubChatWorkspace::Shared => Placement::SameAs(parent.id.clone()),
+            SubChatWorkspace::Worktree => Placement::OwnWorktree,
+        };
+        let chat = self.create_chat(NewChat {
+            project_id: parent.project_id.clone(),
+            agent_id,
+            model,
+            effort,
+            mode,
+            origin,
+            parent_chat_id: Some(parent.id.clone()),
+            placement,
+        })?;
+        let branch = (request.workspace == SubChatWorkspace::Worktree)
+            .then(|| chat.branch.clone())
+            .flatten();
+        let text = child_brief(&parent.planet_name, request.by_agent, brief, branch.as_deref());
+        self.send(&chat.id, &text)?;
+        Ok(chat)
+    }
+
+    /// Marks a sub-chat's pending result as seen by its parent's agent, so
+    /// it is not delivered to it again.
+    pub fn collect_result(&self, chat_id: &str) {
+        let store = lock(&self.inner.store);
+        if store.result_state(chat_id).ok().flatten() == Some(bhippi_store::ResultState::Pending) {
+            let _ = store.set_result_state(chat_id, Some(bhippi_store::ResultState::Collected));
+        }
+    }
+
+    /// Blocks until the chats are settled (all of them, or with `any` the
+    /// first), or `timeout` passes. Sleeps between status changes instead
+    /// of polling. Call off the UI thread.
+    pub fn wait_for(
+        &self,
+        chat_ids: &[String],
+        any: bool,
+        timeout: Duration,
+    ) -> Result<WaitOutcome, HubError> {
+        let deadline = Instant::now() + timeout;
+        let (seq_lock, changed) = &self.inner.status_seq;
+        loop {
+            // Read the counter first, so a change during the check is not missed.
+            let seen = *lock(seq_lock);
+            let chats =
+                chat_ids.iter().map(|id| self.chat(id)).collect::<Result<Vec<_>, HubError>>()?;
+            let settled = chats.iter().filter(|c| is_settled(c.status)).count();
+            let done = if any { settled > 0 || chats.is_empty() } else { settled == chats.len() };
+            let now = Instant::now();
+            if done || now >= deadline {
+                return Ok(WaitOutcome { chats, finished: done });
+            }
+            let guard = lock(seq_lock);
+            if *guard == seen {
+                // Woken by a status change, or every few seconds to re-check.
+                let wait = (deadline - now).min(Duration::from_secs(5));
+                let _ = changed.wait_timeout(guard, wait);
+            }
+        }
     }
 
     /// The run's spending against Settings › Orchestrator's budget.

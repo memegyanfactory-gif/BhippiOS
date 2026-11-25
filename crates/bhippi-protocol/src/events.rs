@@ -321,6 +321,17 @@ pub enum AgentEvent {
         /// False when its first turn ended in an error.
         ok: bool,
     },
+    /// Written by the core in a chat when one of its sub-chats finished a
+    /// turn: "Venus finished: …", or that it stopped with an error.
+    SubChatReport {
+        /// The sub-chat's id and planet name.
+        chat_id: String,
+        chat_name: String,
+        /// The first lines of its reply (empty when it gave none).
+        summary: String,
+        /// False when its turn ended in an error.
+        ok: bool,
+    },
     /// A subagent or background command started. Sent again for the same
     /// `task_id` when more is known (its model, or that it can be stopped);
     /// later values replace earlier ones.
@@ -397,6 +408,7 @@ impl AgentEvent {
             Self::AccountResumed { .. } => "account-resumed",
             Self::Handoff { .. } => "handoff",
             Self::HandoffReport { .. } => "handoff-report",
+            Self::SubChatReport { .. } => "sub-chat-report",
             Self::TaskStarted { .. } => "task-started",
             Self::TaskEvent { .. } => "task-event",
             Self::TaskEnded { .. } => "task-ended",
@@ -467,6 +479,12 @@ mod tests {
                 status: TaskStatus::Failed,
                 duration_ms: Some(1200),
                 summary: None,
+            },
+            AgentEvent::SubChatReport {
+                chat_id: "c".into(),
+                chat_name: "Venus".into(),
+                summary: "Done.".into(),
+                ok: true,
             },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];

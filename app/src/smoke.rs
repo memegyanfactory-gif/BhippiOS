@@ -57,6 +57,13 @@
 //!   `settings-voice-devices` (Settings › Voice with made-up microphones and
 //!   speakers; nothing is listed or opened), `settings-voice-model` (the
 //!   local Whisper model as if a third downloaded; nothing is downloaded),
+//!   Sub-chats and the graph theme: `subchat-tree` (a made-up tree under
+//!   Sun with a working, a waiting, a done and a failed sub-chat; nothing
+//!   runs in them), `subchat-folded` (the same, folded), `subchat-dialog`
+//!   ("New sub-chat" over Sun), `status-dots` (every dot state on the
+//!   chats, in memory), `status-dots-overview` (the same in Mission
+//!   Control), `project-rail` (the rail with the first project focused),
+//!   `avatar-picker` (the picker for the first project), `settings-subchats`.
 //!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
 //!   in the transcript, the Background tasks list and one subagent's steps),
 //!   `sidebar-states` (the default panes with Earth's row hovered),
@@ -125,6 +132,30 @@ pub fn run(
                         workspace.demo_subagents(what.trim_start_matches('-'), window, cx);
                     }
                     "sidebar-empty" => workspace.demo_no_projects(cx),
+                    // Sub-chats and the graph: a made-up tree under Sun (nothing
+                    // runs in it), every dot state, the rail, the avatar picker.
+                    "subchat-tree" => {
+                        workspace.demo_subchat_tree("Sun", window, cx);
+                        workspace.set_overview(false, cx);
+                    }
+                    "subchat-folded" => {
+                        workspace.demo_subchat_tree("Sun", window, cx);
+                        workspace.demo_fold("Sun", cx);
+                    }
+                    "subchat-dialog" => workspace.demo_subchat_dialog("Sun", window, cx),
+                    "status-dots" => workspace.demo_status_dots(cx),
+                    "status-dots-overview" => {
+                        workspace.demo_status_dots(cx);
+                        workspace.set_overview(true, cx);
+                    }
+                    "project-rail" => {
+                        workspace.set_rail(true, cx);
+                        let first = workspace.projects().first().map(|p| p.id.clone());
+                        if let Some(first) = first {
+                            workspace.focus_project(&first, cx);
+                        }
+                    }
+                    "avatar-picker" => workspace.demo_avatar_picker(cx),
                     // The newest chat (unstarted) on an agent that cannot run:
                     // Codex signed out, Gemini not installed (on this PC).
                     "chat-signed-out" | "chat-not-installed" => {
@@ -376,6 +407,10 @@ pub fn run(
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
                 "settings-chats" => shell.open_settings(Section::Chats, cx),
+                "settings-subchats" => {
+                    shell.open_settings(Section::Chats, cx);
+                    shell.scroll_settings_to_bottom();
+                }
                 "settings-permissions" => shell.open_settings(Section::Permissions, cx),
                 "settings-bypass" => {
                     shell.open_settings(Section::Permissions, cx);
