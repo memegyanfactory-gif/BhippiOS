@@ -2,8 +2,10 @@
 //! bar, a few quiet widgets and a dock; projects open as a window on top.
 
 mod accounts;
+mod apps;
 pub mod art;
 mod browser_window;
+pub mod computer;
 mod desktop;
 mod dock;
 pub mod double_tap;
@@ -166,6 +168,10 @@ pub struct Shell {
     orchestrator: orchestrator::OrchestratorState,
     /// Voice: the mic, wake word and dictation (Settings › Voice).
     voice: voice_ui::VoiceState,
+    /// Windows apps in the dock and the launcher.
+    apps: apps::AppsState,
+    /// The Orchestrator's computer use.
+    computer: computer::ComputerState,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -275,6 +281,8 @@ impl Shell {
             error: None,
             orchestrator: orchestrator::OrchestratorState::default(),
             voice: voice_ui::VoiceState::default(),
+            apps: apps::AppsState::default(),
+            computer: computer::ComputerState::default(),
             _subscriptions: subscriptions,
         };
         this.load_settings();
@@ -687,6 +695,9 @@ impl Render for Shell {
             .then(|| self.render_browser_window(window, self.browser_fx.value(now), cx));
         self.place_browser(now, cx);
         let dock = self.render_dock(window, cx);
+        let launcher = self.render_launcher(cx);
+        let app_menu = self.render_app_menu(window, cx);
+        let computer_strip = self.render_computer_strip(cx);
         let orchestrator = self.render_orchestrator(window, cx);
         let intro = self.render_intro(window, cx);
         let theme = active_theme(window, cx);
@@ -718,18 +729,21 @@ impl Render for Shell {
                     bhippi_browser::reclaim_focus(web.hwnd);
                 }
             }))
-            .when(!self.window_open && !self.browser_open, |root| {
+            .when(!self.window_open && !self.browser_open && !self.apps.launcher_open, |root| {
                 root.child(self.render_widgets(window, cx))
             })
             .children(project_window)
             .children(browser_window)
+            .children(launcher)
             .child(dock)
+            .children(app_menu)
             .child(self.render_menu_bar(cx))
             .children(picker_panel)
             .children(settings_window)
             .children(menu_panel)
             .children(self.render_error(cx))
             .children(orchestrator)
+            .children(computer_strip)
             .children(intro)
     }
 }

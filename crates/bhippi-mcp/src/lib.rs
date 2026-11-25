@@ -14,12 +14,14 @@
 
 pub mod bridge;
 pub mod chats;
+pub mod computer;
 pub mod http;
 pub mod rpc;
 mod scripts;
 pub mod tools;
 
 pub use chats::{AllTools, ChatOps, ChatTools, CoreChatOps};
+pub use computer::{ComputerOps, ComputerTools};
 pub use http::McpServer;
 pub use rpc::{Caller, ToolOutput, ToolSet};
 pub use tools::{BrowserOps, BrowserTools};

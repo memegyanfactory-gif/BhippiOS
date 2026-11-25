@@ -1012,6 +1012,8 @@ impl Workspace {
                     self.refresh_pane_headers(cx);
                 }
             }
+            // Project chats keep the mic off ("coming soon").
+            ChatViewEvent::Mic => {}
         }
         cx.notify();
     }

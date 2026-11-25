@@ -197,6 +197,20 @@ pub fn folder_tile_svg(colour: u32) -> String {
     tile_svg(top, colour, &glyph)
 }
 
+/// The launcher's tile: a blue squircle with a 3×3 grid of white squares.
+pub fn launcher_tile_svg() -> String {
+    let mut glyph = String::new();
+    for row in 0..3 {
+        for col in 0..3 {
+            let (x, y) = (35 + col * 22, 33 + row * 22);
+            glyph.push_str(&format!(
+                r##"<rect x="{x}" y="{y}" width="14" height="14" rx="4" fill="#fff" fill-opacity="0.95"/>"##
+            ));
+        }
+    }
+    tile_svg(0x8fb8ff, 0x3a6fe0, &glyph)
+}
+
 /// The light tile a project's own icon sits on.
 pub fn plain_tile_svg() -> String {
     tile_svg(0xffffff, 0xe6eaf1, "")
@@ -212,7 +226,8 @@ fn builtin_art(key: &DockKey) -> Option<&'static str> {
         DockKey::Terminal => "terminal",
         DockKey::Browser => "browser",
         DockKey::Settings => "settings",
-        DockKey::Divider | DockKey::Project(_) => return None,
+        DockKey::Launcher => "apps",
+        DockKey::Divider(_) | DockKey::Project(_) | DockKey::App(_) => return None,
     })
 }
 
@@ -228,8 +243,13 @@ pub enum DockKey {
     Projects,
     Terminal,
     Browser,
+    /// The grid of Windows apps.
+    Launcher,
     Settings,
-    Divider,
+    /// A divider; the number tells the dividers apart.
+    Divider(u8),
+    /// A Windows app, by its id (the path, lower case).
+    App(String),
     Project(String),
 }
 
@@ -270,7 +290,7 @@ impl DockState {
         Some((start + left + ICON / 2., vh - BOTTOM - PAD - ICON / 2.))
     }
 
-    fn bounce(&mut self, key: DockKey) {
+    pub(super) fn bounce(&mut self, key: DockKey) {
         self.bounces.insert(key, Instant::now());
     }
 
@@ -291,7 +311,7 @@ impl DockState {
 }
 
 fn slot_width(key: &DockKey) -> f32 {
-    if *key == DockKey::Divider { DIVIDER } else { ICON }
+    if matches!(key, DockKey::Divider(_)) { DIVIDER } else { ICON }
 }
 
 struct Item {
@@ -331,11 +351,25 @@ impl Shell {
                 self.browser_open || (window && workspace.is_side_shown(PaneTab::Browser)),
                 0,
             ),
+            builtin(DockKey::Launcher, "Apps", self.apps.launcher_open, 0),
             builtin(DockKey::Settings, "Settings", self.settings_open, 0),
         ];
+        // Windows apps after a divider, then the projects after another.
+        if !self.apps.list.is_empty() {
+            items.push(Item { key: DockKey::Divider(0), label: "".into(), open: false, badge: 0 });
+        }
+        for app in &self.apps.list {
+            let id = app.id();
+            items.push(Item {
+                open: self.apps.running.contains_key(&id),
+                key: DockKey::App(id),
+                label: app.name.clone().into(),
+                badge: 0,
+            });
+        }
         let projects = workspace.projects();
         if !projects.is_empty() {
-            items.push(Item { key: DockKey::Divider, label: "".into(), open: false, badge: 0 });
+            items.push(Item { key: DockKey::Divider(1), label: "".into(), open: false, badge: 0 });
         }
         for project in projects {
             let (mut busy, mut waiting) = (false, 0);
@@ -424,12 +458,24 @@ impl Shell {
                 self.open_project(&id, window, cx);
                 !was_open
             }
-            DockKey::Divider => false,
+            DockKey::Launcher => {
+                self.apps.launcher_open = !self.apps.launcher_open;
+                self.apps.launcher_open
+            }
+            DockKey::App(id) => {
+                let id = id.clone();
+                self.activate_app(&id, cx)
+            }
+            DockKey::Divider(_) => false,
         };
         if opens {
             self.dock.bounce(key.clone());
         }
         cx.notify();
+    }
+
+    pub(super) fn dock_bounce_app(&mut self, id: &str) {
+        self.dock.bounce(DockKey::App(id.to_string()));
     }
 
     fn on_dock_pointer(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -462,7 +508,8 @@ impl Shell {
             self.dock.keys = keys;
         }
         let widths: Vec<f32> = self.dock.keys.iter().map(slot_width).collect();
-        let magnifies: Vec<bool> = self.dock.keys.iter().map(|k| *k != DockKey::Divider).collect();
+        let magnifies: Vec<bool> =
+            self.dock.keys.iter().map(|k| !matches!(k, DockKey::Divider(_))).collect();
         let origin = (vw - rest_width(&widths)).max(0.) / 2.;
 
         // Follow the pointer: targets from its distance, eased towards each frame.
@@ -549,7 +596,7 @@ impl Shell {
         let mut label = None;
         for (i, item) in items.into_iter().enumerate() {
             let (left, size) = (origin + row.lefts[i], row.widths[i]);
-            if item.key == DockKey::Divider {
+            if matches!(item.key, DockKey::Divider(_)) {
                 band = band.child(
                     div()
                         .absolute()
@@ -601,6 +648,7 @@ impl Shell {
     ) -> AnyElement {
         let id = SharedString::from(match &item.key {
             DockKey::Project(id) => format!("dock-project-{id}"),
+            DockKey::App(id) => format!("dock-app-{id}"),
             other => format!("dock-{other:?}").to_lowercase(),
         });
         let group = id.clone();
@@ -647,6 +695,7 @@ impl Shell {
                     .into_any_element(),
                 None => div().into_any_element(),
             },
+            DockKey::App(id) => self.dock_app_art(id, size),
             key => match builtin_art(key) {
                 Some(name) => img(art::dock_icon(name)).size_full().into_any_element(),
                 None => div().into_any_element(),
@@ -654,6 +703,10 @@ impl Shell {
         };
 
         let key = item.key.clone();
+        let app_id = match &item.key {
+            DockKey::App(id) => Some(id.clone()),
+            _ => None,
+        };
         // The press darkening sits exactly on the tile (inset 9/128, corner 25/128).
         let tile_inset = size * 9. / 128.;
         div()
@@ -678,6 +731,15 @@ impl Shell {
             )
             .when(item.badge > 0, |icon| icon.child(badge(item.badge, size)))
             .on_click(cx.listener(move |this, _, window, cx| this.activate_dock(&key, window, cx)))
+            .when_some(app_id, |icon, id| {
+                icon.on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        this.apps.menu = Some((id.clone(), left + size / 2.));
+                        cx.notify();
+                    }),
+                )
+            })
             .into_any_element()
     }
 }

@@ -5,6 +5,7 @@
 //! - `os/brand/bhippi-mark.svg`: the Bhippi mark
 //! - `os/folder-<rrggbb>.svg`: a project folder tile in that colour
 //! - `os/tile.svg`: the light tile a project's own icon sits on
+//! - `os/dock/apps.svg`: the launcher's tile
 //!
 //! Everything else goes to [`bhippi_ui::icons::Assets`].
 
@@ -12,7 +13,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, ImageSource, Resource, Result, SharedString};
 
-use super::dock::{folder_tile_svg, plain_tile_svg};
+use super::dock::{folder_tile_svg, launcher_tile_svg, plain_tile_svg};
 
 const DOCK: [(&str, &[u8]); 7] = [
     ("home", include_bytes!("../../../crates/bhippi-ui/assets/dock/home.svg")),
@@ -50,6 +51,9 @@ fn load_os(path: &str) -> Option<Cow<'static, [u8]>> {
     let name = path.strip_prefix("os/")?;
     if name == "brand/bhippi-mark.svg" {
         return Some(Cow::Borrowed(MARK));
+    }
+    if name == "dock/apps.svg" {
+        return Some(Cow::Owned(launcher_tile_svg().into_bytes()));
     }
     if name == "tile.svg" {
         return Some(Cow::Owned(plain_tile_svg().into_bytes()));
@@ -90,6 +94,7 @@ mod tests {
         }
         assert!(AppAssets.load("os/brand/bhippi-mark.svg").unwrap().is_some());
         assert!(AppAssets.load("os/tile.svg").unwrap().is_some());
+        assert!(AppAssets.load("os/dock/apps.svg").unwrap().unwrap().starts_with(b"<svg"));
         assert!(AppAssets.load("os/folder-4f8ff0.svg").unwrap().is_some());
         assert!(AppAssets.load("os/folder-zz.svg").unwrap().is_none());
         assert!(AppAssets.load("os/dock/nope.svg").unwrap().is_none());

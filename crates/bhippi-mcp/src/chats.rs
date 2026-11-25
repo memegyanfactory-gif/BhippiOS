@@ -338,6 +338,8 @@ pub struct AllTools {
     pub browser: Option<crate::BrowserTools>,
     /// Read per request, so the setting applies at once.
     pub browser_enabled: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Computer use (the Orchestrator only, while the user has it on).
+    pub computer: Option<crate::ComputerTools>,
 }
 
 impl ToolSet for AllTools {
@@ -346,15 +348,28 @@ impl ToolSet for AllTools {
         if let Some(browser) = self.browser.as_ref().filter(|_| (self.browser_enabled)()) {
             tools.extend(browser.list(caller));
         }
+        if let Some(computer) = &self.computer {
+            tools.extend(computer.list(caller));
+        }
         tools
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
-        self.chats.instructions(caller)
+        let parts: Vec<String> = [
+            self.chats.instructions(caller),
+            self.computer.as_ref().and_then(|c| c.instructions(caller)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join("\n\n"))
     }
 
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         if let Some(output) = self.chats.call(caller, name, args) {
+            return Some(output);
+        }
+        if let Some(output) = self.computer.as_ref().and_then(|c| c.call(caller, name, args)) {
             return Some(output);
         }
         let browser = self.browser.as_ref()?;

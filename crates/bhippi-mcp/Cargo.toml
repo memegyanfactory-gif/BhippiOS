@@ -12,6 +12,8 @@ bhippi-protocol.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 bhippi-core.workspace = true
+bhippi-computer.workspace = true
+base64 = "0.22"
 
 [dev-dependencies]
 bhippi-store.workspace = true

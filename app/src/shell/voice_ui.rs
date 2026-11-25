@@ -102,6 +102,8 @@ impl Shell {
                 self.orchestrator.listening = true;
             }
             VoiceEvent::Wake(WakeEvent::End) => {
+                // "Chamunda end" also takes the PC back from the Orchestrator.
+                self.stop_computer("\"Chamunda end\"", cx);
                 if let Some(service) = &self.voice.service {
                     service.stop_speaking();
                 }

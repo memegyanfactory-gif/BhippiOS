@@ -16,17 +16,19 @@ pub enum Section {
     Accounts,
     Orchestrator,
     Voice,
+    ComputerUse,
     Desktop,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
         Self::Orchestrator,
         Self::Voice,
+        Self::ComputerUse,
         Self::Desktop,
         Self::About,
     ];
@@ -38,6 +40,7 @@ impl Section {
             Self::Accounts => "Accounts",
             Self::Orchestrator => "Orchestrator",
             Self::Voice => "Voice",
+            Self::ComputerUse => "Computer use",
             Self::Desktop => "Desktop",
             Self::About => "About",
         }
@@ -128,6 +131,7 @@ impl Shell {
             Section::Accounts => self.render_accounts(window, cx),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
+            Section::ComputerUse => self.render_computer_settings(cx),
             Section::Desktop => self.render_desktop_settings(window, cx),
             Section::About => self.render_about(),
         };
@@ -405,6 +409,7 @@ impl Shell {
         };
         let _ = window;
         let device = config.use_device_location;
+        let apps = self.render_apps_settings(cx);
         div()
             .flex()
             .flex_col()
@@ -432,6 +437,7 @@ impl Shell {
                     this.set_weather(None, Some(!device), cx);
                 })),
             ))
+            .child(apps)
             .into_any_element()
     }
 

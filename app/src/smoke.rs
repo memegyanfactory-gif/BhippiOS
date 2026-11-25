@@ -17,6 +17,11 @@
 //!   `settings-voice`: Settings › Voice (`settings-voice-wake`: its wake
 //!   word and dictation part); `voice-listening`: the bubble
 //!   listening, with a made-up level stream (the mic is never opened).
+//!   `settings-apps`, `apps-launcher`, `apps-menu`: Windows apps in the
+//!   dock with a made-up list (system programs, for real icons; nothing is
+//!   launched). `settings-computer`: Settings › Computer use (left off);
+//!   `computer-banner`: the in-control strip as it would look (no
+//!   screenshot is taken and no input is sent).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -169,6 +174,32 @@ pub fn run(
                     shell.close_window(cx);
                     shell.open_orchestrator(window, cx);
                     shell.demo_voice(cx);
+                }
+                // Windows apps with a made-up list; nothing is launched.
+                "settings-apps" => {
+                    shell.open_settings(Section::Desktop, cx);
+                    shell.demo_apps(true, window, cx);
+                    shell.scroll_settings_to_bottom();
+                }
+                "apps-launcher" => {
+                    shell.close_window(cx);
+                    shell.demo_apps(false, window, cx);
+                    shell.open_launcher(cx);
+                }
+                "apps-menu" => {
+                    shell.close_window(cx);
+                    shell.demo_apps(false, window, cx);
+                    shell.demo_app_menu(cx);
+                }
+                // Computer use: its settings (left off), and the in-control
+                // strip as it would look; nothing is captured or sent.
+                "settings-computer" => {
+                    shell.demo_allow_list(cx);
+                    shell.open_settings(Section::ComputerUse, cx);
+                }
+                "computer-banner" => {
+                    shell.close_window(cx);
+                    shell.demo_computer(cx);
                 }
                 "settings-accounts" => {
                     // One extra sign-in for Claude, inside the throwaway data folder.
@@ -778,6 +809,15 @@ fn orchestrator_check(
         if !tools.iter().any(|t| t == needed) {
             return Err(format!("tools/list lacks {needed}: {tools:?}"));
         }
+    }
+    // Computer use is off by default: no computer tools, and a call is refused
+    // before anything is captured or sent.
+    if tools.iter().any(|t| t.starts_with("computer_")) {
+        return Err(format!("computer tools listed while off: {tools:?}"));
+    }
+    match call(30, "computer_click", json!({ "x": 1, "y": 1 })) {
+        Err(err) if err.contains("off") => {}
+        other => return Err(format!("computer_click while off: {other:?}")),
     }
     let projects = call(3, "project_list", json!({}))?;
     if !projects.contains(project) {

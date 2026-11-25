@@ -172,6 +172,8 @@ fn main() -> Result<()> {
             // `project_create` from the Orchestrator uses the Projects folder setting.
             let root_store = store.clone();
             let projects_root = Arc::new(move || shell::projects_root(&root_store));
+            // Computer use for the Orchestrator: off until Settings › Computer use.
+            let computer = shell::computer::controller(store.clone());
             // The browser's tabs are child windows of this window.
             let (web, mcp) = browser::start(
                 &data_dir,
@@ -179,6 +181,7 @@ fn main() -> Result<()> {
                 store.clone(),
                 &core,
                 projects_root,
+                Some(computer.clone()),
             );
             let workspace = cx.new(|cx| {
                 Workspace::new(store, core, updates, default_agent, &data_dir, window, cx)
@@ -187,6 +190,8 @@ fn main() -> Result<()> {
                 let mut shell =
                     Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx);
                 shell.set_mcp(mcp);
+                shell.set_computer(computer, window, cx);
+                shell.load_dock_apps(cx);
                 // The smoke run never starts voice, so it never opens the mic.
                 if !smoke_run {
                     shell.start_voice(window, cx);

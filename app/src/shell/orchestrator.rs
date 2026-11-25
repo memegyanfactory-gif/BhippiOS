@@ -132,6 +132,12 @@ impl Shell {
         if key == "escape" && plain && self.orchestrator.open {
             self.close_orchestrator(cx);
             cx.stop_propagation();
+        } else if key == "escape" && plain && (self.apps.launcher_open || self.apps.menu.is_some())
+        {
+            self.apps.launcher_open = false;
+            self.apps.menu = None;
+            cx.notify();
+            cx.stop_propagation();
         } else if key == "escape" && plain && self.workspace.read(cx).is_handoff_open() {
             self.workspace.update(cx, |w, cx| w.close_handoff(cx));
             cx.stop_propagation();
@@ -383,6 +389,8 @@ impl Shell {
                 });
                 self.open_window(cx);
             }
+            // The composer's own mic does what the pill's mic does.
+            ChatViewEvent::Mic => self.press_mic(cx),
             ChatViewEvent::Close | ChatViewEvent::Activated => {}
         }
         cx.notify();
@@ -521,6 +529,10 @@ impl Shell {
         let mic_on = self.orchestrator.listening;
         if mic_on {
             window.request_animation_frame();
+        }
+        // The composer's mic mirrors the pill's.
+        if let Some(view) = &self.orchestrator.view {
+            view.update(cx, |view, cx| view.set_mic(Some(mic_on), cx));
         }
         let mic_ready = self.voice.settings.input || self.voice.service.is_none();
         let listening_label =

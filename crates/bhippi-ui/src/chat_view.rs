@@ -77,6 +77,9 @@ pub enum ChatViewEvent {
     OpenChat {
         chat_id: String,
     },
+    /// The composer's mic was pressed (only when the host turned it on with
+    /// [`ChatView::set_mic`]).
+    Mic,
 }
 
 struct CachedMarkdown {
@@ -128,6 +131,9 @@ pub struct ChatView {
     mode_focus: FocusHandle,
     /// The popover the current mouse-down closed from outside, if any.
     dismissed: Option<(picker::Popup, gpui::Point<gpui::Pixels>)>,
+    /// The composer's mic: `None` while the host has no voice for it
+    /// ("coming soon"), else whether it is listening.
+    mic: Option<bool>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -197,6 +203,7 @@ impl ChatView {
             picker_scroll: ScrollHandle::new(),
             mode_focus: cx.focus_handle(),
             dismissed: None,
+            mic: None,
             _subscriptions: subscriptions,
         }
     }
@@ -244,6 +251,15 @@ impl ChatView {
     pub fn set_header_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.show_header != visible {
             self.show_header = visible;
+            cx.notify();
+        }
+    }
+
+    /// Turns the composer's mic on (`Some(listening)`): pressing it emits
+    /// [`ChatViewEvent::Mic`]. `None` shows it as coming soon.
+    pub fn set_mic(&mut self, mic: Option<bool>, cx: &mut Context<Self>) {
+        if self.mic != mic {
+            self.mic = mic;
             cx.notify();
         }
     }
@@ -747,12 +763,29 @@ impl ChatView {
                             .tooltip(picker::tooltip("Attach files (coming soon)")),
                     )
                     .child(div().flex_1().min_w_0().py(px(5.)).px_1().child(self.input.clone()))
-                    .child(
-                        icon_button("dictate", Icon::Mic, theme)
+                    .child(match self.mic {
+                        None => icon_button("dictate", Icon::Mic, theme)
                             .size(px(32.))
                             .rounded(px(9.))
                             .tooltip(picker::tooltip("Dictation (coming soon)")),
-                    )
+                        Some(listening) => icon_button(
+                            "dictate",
+                            if listening { Icon::Stop } else { Icon::Mic },
+                            theme,
+                        )
+                        .size(px(32.))
+                        .rounded(px(9.))
+                        .when(listening, |b| b.bg(gpui::rgba(0xf0606040)))
+                        .tooltip(picker::tooltip(if listening {
+                            "Stop listening and send"
+                        } else {
+                            "Talk to the Orchestrator"
+                        }))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(ChatViewEvent::Mic);
+                        })),
+                    })
                     .child(button)
                     .children(popover),
             )

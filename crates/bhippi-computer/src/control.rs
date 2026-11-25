@@ -1,0 +1,300 @@
+//! The raw computer-use actions on Windows: a screenshot of the primary
+//! monitor (GDI), mouse and keyboard through `SendInput`, and what is
+//! under or in front of them. Nothing here checks the guard rails; the
+//! [`crate::Controller`] does that before calling in.
+//!
+//! `SendInput` limits (Windows' own, documented): input is not delivered
+//! to windows of a process with a higher integrity level (elevated /
+//! administrator apps) nor to the secure desktop (UAC prompts, Ctrl+Alt+Del,
+//! the lock screen); Bhippi refuses those targets before sending anything.
+
+use windows::Win32::Foundation::{HWND, POINT};
+use windows::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HALFTONE, HGDIOBJ, ReleaseDC, SRCCOPY,
+    SelectObject, SetStretchBltMode, StretchBlt,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBD_EVENT_FLAGS, KEYBDINPUT,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSE_EVENT_FLAGS,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
+    MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_ESCAPE,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GA_ROOT, GetAncestor, GetForegroundWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
+    WindowFromPoint,
+};
+
+use crate::guard::Target;
+use crate::win;
+
+/// The primary monitor's size in pixels (its top-left is 0,0).
+pub fn primary_size() -> (u32, u32) {
+    // SAFETY: plain metric queries.
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    (w.max(1) as u32, h.max(1) as u32)
+}
+
+/// A screenshot of the primary monitor scaled to `size`, as RGBA.
+pub fn capture_primary(size: (u32, u32)) -> Result<Vec<u8>, String> {
+    let (sw, sh) = primary_size();
+    let (w, h) = (size.0.max(1) as i32, size.1.max(1) as i32);
+    // SAFETY: GDI objects created here are released on every path below.
+    unsafe {
+        let screen = GetDC(None);
+        if screen.is_invalid() {
+            return Err("Could not read the screen.".into());
+        }
+        let memory = CreateCompatibleDC(Some(screen));
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let dib = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0);
+        let result = match dib {
+            Ok(dib) if !bits.is_null() => {
+                let old = SelectObject(memory, HGDIOBJ(dib.0));
+                SetStretchBltMode(memory, HALFTONE);
+                let ok = StretchBlt(
+                    memory,
+                    0,
+                    0,
+                    w,
+                    h,
+                    Some(screen),
+                    0,
+                    0,
+                    sw as i32,
+                    sh as i32,
+                    SRCCOPY | CAPTUREBLT,
+                )
+                .as_bool();
+                let len = (w * h * 4) as usize;
+                let mut pixels = std::slice::from_raw_parts(bits.cast::<u8>(), len).to_vec();
+                SelectObject(memory, old);
+                let _ = DeleteObject(HGDIOBJ(dib.0));
+                if ok {
+                    for px in pixels.as_chunks_mut::<4>().0 {
+                        px.swap(0, 2);
+                        px[3] = 255;
+                    }
+                    Ok(pixels)
+                } else {
+                    Err("Could not copy the screen (is the desktop locked?).".to_string())
+                }
+            }
+            Ok(dib) => {
+                let _ = DeleteObject(HGDIOBJ(dib.0));
+                Err("Could not make a screenshot buffer.".into())
+            }
+            Err(err) => Err(format!("Could not make a screenshot buffer: {}", err.message())),
+        };
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        result
+    }
+}
+
+/// RGBA pixels to PNG bytes.
+pub fn encode_png(rgba: Vec<u8>, size: (u32, u32)) -> Result<Vec<u8>, String> {
+    let image = image::RgbaImage::from_raw(size.0, size.1, rgba).ok_or("bad screenshot size")?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+fn root_of(window: HWND) -> Option<HWND> {
+    if window.is_invalid() {
+        return None;
+    }
+    // SAFETY: a plain query on a window handle.
+    let root = unsafe { GetAncestor(window, GA_ROOT) };
+    Some(if root.is_invalid() { window } else { root })
+}
+
+/// The foreground window (where keys go).
+pub fn foreground() -> Option<isize> {
+    // SAFETY: a plain query.
+    root_of(unsafe { GetForegroundWindow() }).map(|w| w.0 as isize)
+}
+
+/// The top-level window under a screen point (where a click lands).
+pub fn window_at(x: i32, y: i32) -> Option<isize> {
+    // SAFETY: a plain query.
+    root_of(unsafe { WindowFromPoint(POINT { x, y }) }).map(|w| w.0 as isize)
+}
+
+/// What the guard rails need to know about a window.
+pub fn target(raw: isize) -> Target {
+    let window = win::hwnd(raw);
+    let pid = win::pid_of(window);
+    Target {
+        exe: win::exe_of_pid(pid).map(|p| p.to_string_lossy().into_owned()),
+        elevated: win::is_elevated(pid),
+        title: win::title_of(window),
+    }
+}
+
+/// Whether the focused control is a password field (UI Automation).
+/// `None` when UI Automation cannot tell.
+pub fn focused_is_password() -> Option<bool> {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
+    let _com = win::ComGuard::init();
+    // SAFETY: COM calls on an initialised apartment.
+    unsafe {
+        let automation: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let element = automation.GetFocusedElement().ok()?;
+        element.CurrentIsPassword().ok().map(|b| b.as_bool())
+    }
+}
+
+/// Esc is held right now.
+pub fn esc_down() -> bool {
+    // SAFETY: a plain key-state query.
+    (unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } as u16 & 0x8000) != 0
+}
+
+fn send(inputs: &[INPUT]) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: a slice of fully initialised inputs.
+    let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err("Windows blocked the input (an elevated window or the secure desktop is in front)."
+            .into())
+    }
+}
+
+fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouseData: data as u32,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: VIRTUAL_KEY(vk),
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}
+
+/// Moves the pointer to a point on the primary monitor.
+pub fn move_to(x: i32, y: i32) -> Result<(), String> {
+    let (ax, ay) = crate::guard::to_absolute((x, y), primary_size());
+    send(&[mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+impl Button {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "" | "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "middle" => Some(Self::Middle),
+            _ => None,
+        }
+    }
+}
+
+/// Moves to a point and clicks `count` times.
+pub fn click(x: i32, y: i32, button: Button, count: u32) -> Result<(), String> {
+    let (ax, ay) = crate::guard::to_absolute((x, y), primary_size());
+    let (down, up) = match button {
+        Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    };
+    let mut inputs = vec![mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)];
+    for _ in 0..count.clamp(1, 3) {
+        inputs.push(mouse(down, 0, 0, 0));
+        inputs.push(mouse(up, 0, 0, 0));
+    }
+    send(&inputs)
+}
+
+/// Scrolls at a point: `dy` notches down (negative: up), `dx` right.
+pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
+    let (ax, ay) = crate::guard::to_absolute((x, y), primary_size());
+    let mut inputs = vec![mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)];
+    if dy != 0 {
+        inputs.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, -dy.clamp(-50, 50) * 120));
+    }
+    if dx != 0 {
+        inputs.push(mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx.clamp(-50, 50) * 120));
+    }
+    send(&inputs)
+}
+
+/// Types text as Unicode key presses (Enter for line breaks).
+pub fn type_text(text: &str) -> Result<(), String> {
+    let mut inputs = Vec::with_capacity(text.len() * 2);
+    for unit in text.replace("\r\n", "\n").encode_utf16() {
+        if unit == u16::from(b'\n') {
+            inputs.push(key(0x0D, 0, KEYBD_EVENT_FLAGS(0)));
+            inputs.push(key(0x0D, 0, KEYEVENTF_KEYUP));
+        } else {
+            inputs.push(key(0, unit, KEYEVENTF_UNICODE));
+            inputs.push(key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        }
+    }
+    for chunk in inputs.chunks(64) {
+        send(chunk)?;
+    }
+    Ok(())
+}
+
+/// Keys that need the extended flag (arrows, navigation, right-hand keys).
+fn extended(vk: u16) -> bool {
+    matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0x5D)
+}
+
+/// Presses each combo: keys down in order, up in reverse.
+pub fn press(combos: &[crate::keys::Combo]) -> Result<(), String> {
+    for combo in combos {
+        let flag =
+            |vk: u16| if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+        let mut inputs: Vec<INPUT> = combo.keys.iter().map(|vk| key(*vk, 0, flag(*vk))).collect();
+        inputs.extend(combo.keys.iter().rev().map(|vk| key(*vk, 0, flag(*vk) | KEYEVENTF_KEYUP)));
+        send(&inputs)?;
+    }
+    Ok(())
+}

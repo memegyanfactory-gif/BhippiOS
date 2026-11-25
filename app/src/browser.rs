@@ -11,7 +11,9 @@ use std::sync::{Arc, PoisonError};
 
 use bhippi_browser::{BrowserHost, PhysRect, TabId, TabInfo, TabOwner};
 use bhippi_core::{Core, SharedStore};
-use bhippi_mcp::{AllTools, BrowserTools, ChatTools, CoreChatOps, McpServer};
+use bhippi_mcp::{
+    AllTools, BrowserTools, ChatOps, ChatTools, ComputerTools, CoreChatOps, McpServer,
+};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{Theme, active_theme};
 use bhippi_ui::{TextInput, TextInputEvent};
@@ -59,6 +61,7 @@ pub fn start(
     store: SharedStore,
     core: &Core,
     projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
+    computer: Option<bhippi_computer::Controller>,
 ) -> (Option<WebServices>, Option<Arc<McpServer>>) {
     let host = match BrowserHost::start(data_dir.join("browser-profile"), hwnd) {
         Ok(host) => Some(host),
@@ -67,7 +70,7 @@ pub fn start(
             None
         }
     };
-    let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root);
+    let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root, computer);
     let web = host.map(|host| {
         if let Some(server) = &mcp {
             host.block_internal(server.host_port());
@@ -91,18 +94,25 @@ fn start_mcp(
     store: SharedStore,
     core: &Core,
     projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
+    computer: Option<bhippi_computer::Controller>,
 ) -> Option<Arc<McpServer>> {
     let names_store = store.clone();
     let names = Arc::new(move |chat_id: &str| {
         let store = names_store.lock().unwrap_or_else(PoisonError::into_inner);
         store.chat(chat_id).ok().flatten().map(|c| c.planet_name)
     });
-    let ops = CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), projects_root);
+    let ops = Arc::new(CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), projects_root));
     let browser_store = store.clone();
+    let lead = ops.clone();
     let tools = Arc::new(AllTools {
-        chats: ChatTools::new(Arc::new(ops)),
+        chats: ChatTools::new(ops),
         browser: host.map(|host| BrowserTools::new(Arc::new(host))),
         browser_enabled: Arc::new(move || agent_tools_enabled(&browser_store)),
+        computer: computer.map(|controller| {
+            let lead: Arc<dyn Fn(&str) -> bool + Send + Sync> =
+                Arc::new(move |chat: &str| lead.is_orchestrator(chat));
+            ComputerTools::new(Arc::new(controller), lead)
+        }),
     });
     let server = match McpServer::start(tools, names) {
         Ok(server) => Arc::new(server),
