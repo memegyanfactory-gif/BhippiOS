@@ -347,6 +347,15 @@ impl Store {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// Ids of the chats (archived too) `parent_chat_id` started with this origin.
+    pub fn children(&self, parent_chat_id: &str, origin: ChatOrigin) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id FROM chats WHERE parent_chat_id = ?1 AND origin = ?2 ORDER BY rowid",
+        )?;
+        let rows = stmt.query_map(params![parent_chat_id, origin.as_str()], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Puts a chat in the same worktree as another (a handoff continuing on
     /// the same branch). A shared source leaves the chat shared.
     pub fn share_workspace(&self, chat_id: &str, with_chat_id: &str) -> Result<()> {
@@ -415,6 +424,16 @@ impl Store {
             params![status.as_str(), chat_id],
         )?;
         Ok(())
+    }
+
+    /// Handoffs to the chat that are still `sent` (it has not finished a turn on them).
+    pub fn pending_handoffs_to(&self, chat_id: &str) -> Result<Vec<Handoff>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {HANDOFF_COLUMNS} FROM handoffs WHERE to_chat_id = ?1 AND status = 'sent'
+             ORDER BY created_at, rowid"
+        ))?;
+        let rows = stmt.query_map([chat_id], handoff_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn set_handoff_status(&self, id: &str, status: HandoffStatus) -> Result<()> {
@@ -737,6 +756,36 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+    /// The chat's events stored after sequence number `after_seq`, in order.
+    pub fn events_after(&self, chat_id: &str, after_seq: i64) -> Result<Vec<AgentEvent>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload FROM events WHERE chat_id = ?1 AND seq > ?2 ORDER BY seq")?;
+        let rows = stmt.query_map(params![chat_id, after_seq], |r| r.get::<_, String>(0))?;
+        let mut events = Vec::new();
+        for payload in rows {
+            if let Ok(event) = serde_json::from_str(&payload?) {
+                events.push(event);
+            }
+        }
+        Ok(events)
+    }
+
+    /// The chat's events of one type (`AgentEvent::type_name`), in order.
+    pub fn events_of_type(&self, chat_id: &str, type_name: &str) -> Result<Vec<AgentEvent>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT payload FROM events WHERE chat_id = ?1 AND type = ?2 ORDER BY seq")?;
+        let rows = stmt.query_map(params![chat_id, type_name], |r| r.get::<_, String>(0))?;
+        let mut events = Vec::new();
+        for payload in rows {
+            if let Ok(event) = serde_json::from_str(&payload?) {
+                events.push(event);
+            }
+        }
+        Ok(events)
     }
 
     /// The chat's events stored before sequence number `before_seq`, in order.

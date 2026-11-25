@@ -1,7 +1,9 @@
 //! Spoken replies: Windows speech synthesis (`Windows.Media.SpeechSynthesis`,
 //! the local voices in Settings › Time & language › Speech) played with
-//! `PlaySound`. A small thread does the work so the voice loop never waits;
-//! a new reply or [`Speaker::stop`] cuts the current one off.
+//! `PlaySound` on the Windows default output, or through `cpal` on the
+//! speaker chosen in Settings › Voice. A small thread does the work so the
+//! voice loop never waits; a new reply or [`Speaker::stop`] cuts the current
+//! one off.
 
 use std::sync::mpsc;
 
@@ -69,8 +71,17 @@ fn strip_inline(line: &str) -> String {
 }
 
 enum Command {
-    Speak(String),
+    /// The text, and the output device by name (`None`: the Windows default).
+    Speak(String, Option<String>),
     Stop,
+}
+
+/// What is playing, kept alive until it ends or is replaced.
+enum Playing {
+    /// A WAV in memory that `PlaySound` reads.
+    Sound(#[allow(dead_code)] Vec<u8>),
+    /// An output stream on a chosen device.
+    Stream(#[allow(dead_code)] cpal::Stream),
 }
 
 /// Reads text aloud on its own thread.
@@ -86,18 +97,29 @@ impl Speaker {
             #[cfg(windows)]
             crate::windows_stt::init_com();
             // The sound being played; PlaySound reads it until it ends or is stopped.
-            let mut playing: Option<Vec<u8>> = None;
+            let mut playing: Option<Playing> = None;
             while let Ok(command) = rx.recv() {
                 stop_sound();
                 playing = None;
-                if let Command::Speak(text) = command {
-                    match synthesize(&text) {
-                        Ok(wav) => {
-                            play(&wav);
-                            playing = Some(wav);
+                if let Command::Speak(text, device) = command {
+                    let wav = match synthesize(&text) {
+                        Ok(wav) => wav,
+                        Err(err) => {
+                            on_error(err.to_string());
+                            continue;
                         }
-                        Err(err) => on_error(err.to_string()),
+                    };
+                    if let Some(name) = device {
+                        match play_on(&wav, &name) {
+                            Ok(stream) => {
+                                playing = Some(Playing::Stream(stream));
+                                continue;
+                            }
+                            Err(err) => on_error(format!("{err} Playing on the default speaker.")),
+                        }
                     }
+                    play(&wav);
+                    playing = Some(Playing::Sound(wav));
                 }
             }
             stop_sound();
@@ -106,8 +128,10 @@ impl Speaker {
         Self { tx }
     }
 
-    pub fn speak(&self, text: &str) {
-        let _ = self.tx.send(Command::Speak(text.to_string()));
+    /// Reads `text` aloud on the output device called `device` (the
+    /// Windows default when `None` or when that device is gone).
+    pub fn speak(&self, text: &str, device: Option<String>) {
+        let _ = self.tx.send(Command::Speak(text.to_string(), device));
     }
 
     pub fn stop(&self) {
@@ -138,6 +162,96 @@ pub fn synthesize(text: &str) -> Result<Vec<u8>, VoiceError> {
 #[cfg(not(windows))]
 pub fn synthesize(_: &str) -> Result<Vec<u8>, VoiceError> {
     Err(VoiceError::Unavailable("Speech synthesis needs Windows.".into()))
+}
+
+/// Plays a synthesised WAV on the output device called `name`, through
+/// cpal (shared mode), converted to the device's rate and channels. The
+/// sound plays while the returned stream is kept.
+fn play_on(wav: &[u8], name: &str) -> Result<cpal::Stream, VoiceError> {
+    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    let fail = |e: String| VoiceError::Synthesis(e);
+    let decoded = crate::wav::decode(wav)
+        .ok_or_else(|| fail("the voice gave an unreadable sound.".into()))?;
+    let host = cpal::default_host();
+    let devices: Vec<cpal::Device> =
+        host.output_devices().map_err(|e| fail(e.to_string()))?.collect();
+    let names: Vec<String> = devices.iter().map(crate::capture::device_name).collect();
+    let ix = crate::capture::pick_device(&names, Some(name))
+        .ok_or_else(|| fail(format!("The speaker \"{name}\" was not found.")))?;
+    let device = &devices[ix];
+    let config = device.default_output_config().map_err(|e| fail(e.to_string()))?;
+    let format = config.sample_format();
+    let config: cpal::StreamConfig = config.into();
+    let mut source = Playback::new(&decoded, config.sample_rate, config.channels);
+    let on_error = |err: cpal::Error| eprintln!("speaker: {err}");
+    let stream = match format {
+        cpal::SampleFormat::F32 => device.build_output_stream(
+            config,
+            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| source.fill(out, |s| s),
+            on_error,
+            None,
+        ),
+        cpal::SampleFormat::I16 => device.build_output_stream(
+            config,
+            move |out: &mut [i16], _: &cpal::OutputCallbackInfo| {
+                source.fill(out, |s| (s.clamp(-1., 1.) * f32::from(i16::MAX)) as i16)
+            },
+            on_error,
+            None,
+        ),
+        other => {
+            return Err(fail(format!("the speaker's sample format {other} is not supported.")));
+        }
+    }
+    .map_err(|e| fail(e.to_string()))?;
+    stream.play().map_err(|e| fail(e.to_string()))?;
+    Ok(stream)
+}
+
+/// A decoded sound turned into a device's rate and channel count as it is
+/// read (linear interpolation; mono copied to every channel, other layouts
+/// mixed down first), then silence.
+pub(crate) struct Playback {
+    mono: Vec<f32>,
+    /// Source samples per device frame.
+    step: f64,
+    pos: f64,
+    channels: usize,
+}
+
+impl Playback {
+    pub(crate) fn new(decoded: &crate::wav::Decoded, rate: u32, channels: u16) -> Self {
+        let source_channels = usize::from(decoded.channels.max(1));
+        let mono = decoded
+            .samples
+            .chunks(source_channels)
+            .map(|frame| frame.iter().sum::<f32>() / frame.len() as f32)
+            .collect();
+        Self {
+            mono,
+            step: f64::from(decoded.rate.max(1)) / f64::from(rate.max(1)),
+            pos: 0.,
+            channels: usize::from(channels.max(1)),
+        }
+    }
+
+    /// The next device frame's sample, or `None` once the sound has ended.
+    fn next_sample(&mut self) -> Option<f32> {
+        let i = self.pos as usize;
+        let a = *self.mono.get(i)?;
+        let b = self.mono.get(i + 1).copied().unwrap_or(a);
+        let t = (self.pos - i as f64) as f32;
+        self.pos += self.step;
+        Some(a + (b - a) * t)
+    }
+
+    /// Fills an interleaved output buffer.
+    pub(crate) fn fill<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T) {
+        for frame in out.chunks_mut(self.channels) {
+            let sample = convert(self.next_sample().unwrap_or(0.));
+            frame.iter_mut().for_each(|s| *s = sample);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -179,6 +293,25 @@ mod tests {
             speakable(reply, 500),
             "Done I created Atlas and started a Codex chat. cargo build passes"
         );
+    }
+
+    #[test]
+    fn playback_follows_the_device_rate_and_channels() {
+        let decoded =
+            crate::wav::Decoded { samples: vec![0., 1., 0., -1.], rate: 24_000, channels: 1 };
+        // 48 kHz stereo: every source sample becomes two frames, each on both channels.
+        let mut playback = Playback::new(&decoded, 48_000, 2);
+        let mut out = vec![9f32; 20];
+        playback.fill(&mut out, |s| s);
+        assert_eq!(&out[..4], [0., 0., 0.5, 0.5]);
+        assert_eq!(&out[4..8], [1., 1., 0.5, 0.5]);
+        // After the sound: silence.
+        assert!(out[16..].iter().all(|s| *s == 0.));
+        let stereo = crate::wav::Decoded { samples: vec![1., 0.], rate: 8_000, channels: 2 };
+        let mut down = Playback::new(&stereo, 8_000, 1);
+        let mut one = [0i16; 2];
+        down.fill(&mut one, |s| (s * 100.) as i16);
+        assert_eq!(one, [50, 0]);
     }
 
     #[test]

@@ -1,0 +1,215 @@
+//! What the app is showing ([`AppView`], kept up to date by the UI for the
+//! Orchestrator's `app_state`) and where `app_navigate` can take the user
+//! ([`NavTarget`]).
+
+/// Settings pages, by the name the settings window shows.
+pub const SETTINGS_SECTIONS: [&str; 17] = [
+    "General",
+    "Agents",
+    "Accounts",
+    "Chats",
+    "Permissions",
+    "Terminal",
+    "Browser",
+    "Git",
+    "MCP servers",
+    "Notifications",
+    "Keyboard",
+    "Orchestrator",
+    "Voice",
+    "Computer use",
+    "Desktop",
+    "Updates",
+    "About",
+];
+
+/// The settings page called `name` (any case, `-`/`_` as spaces; "mcp" for
+/// "MCP servers"), by its proper name.
+pub fn settings_section(name: &str) -> Option<&'static str> {
+    let wanted: String = name
+        .trim()
+        .chars()
+        .map(|c| if c == '-' || c == '_' { ' ' } else { c.to_ascii_lowercase() })
+        .collect();
+    let wanted = wanted.split_whitespace().collect::<Vec<_>>().join(" ");
+    let wanted = match wanted.as_str() {
+        "mcp" => "mcp servers",
+        "computer" => "computer use",
+        "update" => "updates",
+        other => other,
+    };
+    SETTINGS_SECTIONS.into_iter().find(|s| s.eq_ignore_ascii_case(wanted))
+}
+
+/// Where `app_navigate` goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavTarget {
+    /// The desktop: the projects window is put away.
+    Desktop,
+    /// Every chat at a glance.
+    MissionControl,
+    /// Settings, on a page (its proper name) or where it was.
+    Settings(Option<String>),
+    /// A project, by name (or, once resolved, by id).
+    Project(String),
+    /// A chat, by planet name, title or id.
+    Chat(String),
+}
+
+/// Reads an `app_navigate` target: `desktop`, `mission control`,
+/// `settings`, `settings voice` (or `settings:voice`, `settings › Voice`,
+/// `settings/voice`), `project Shop` (or `project:Shop`), `chat Venus`.
+pub fn parse_nav_target(target: &str) -> Result<NavTarget, String> {
+    let text = target.trim();
+    let lower = text.to_ascii_lowercase();
+    let simple = lower.replace(['-', '_'], " ");
+    match simple.split_whitespace().collect::<Vec<_>>().join(" ").as_str() {
+        "" => return Err(NAV_HELP.into()),
+        "desktop" | "home" => return Ok(NavTarget::Desktop),
+        "mission control" | "missioncontrol" | "overview" => return Ok(NavTarget::MissionControl),
+        "settings" => return Ok(NavTarget::Settings(None)),
+        _ => {}
+    }
+    // "<kind><separator><name>": a space, ':', '/', '>' or '›' between them.
+    let (kind, rest) = match text.find(|c: char| c.is_whitespace() || ":/>›".contains(c)) {
+        Some(at) => (&text[..at], &text[at..]),
+        None => return Err(format!("Unknown target \"{text}\". {NAV_HELP}")),
+    };
+    let name = rest.trim_start_matches(|c: char| c.is_whitespace() || ":/>›".contains(c)).trim();
+    if name.is_empty() {
+        return Err(format!("\"{text}\" needs a name. {NAV_HELP}"));
+    }
+    match kind.to_ascii_lowercase().as_str() {
+        "settings" | "setting" => match settings_section(name) {
+            Some(section) => Ok(NavTarget::Settings(Some(section.to_string()))),
+            None => Err(format!(
+                "There is no settings page \"{name}\". Pages: {}.",
+                SETTINGS_SECTIONS.join(", ")
+            )),
+        },
+        "project" => Ok(NavTarget::Project(name.to_string())),
+        "chat" => Ok(NavTarget::Chat(name.to_string())),
+        _ => Err(format!("Unknown target \"{text}\". {NAV_HELP}")),
+    }
+}
+
+const NAV_HELP: &str = "Targets: \"desktop\", \"mission control\", \"settings\", \"settings \
+<page>\", \"project <name>\", \"chat <name>\".";
+
+/// What the user is looking at, as the UI last reported it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AppView {
+    /// Bhippi is the active window.
+    pub active: bool,
+    /// "desktop", "projects window", "mission control", "settings" or "browser".
+    pub screen: String,
+    /// The settings page, while settings are open.
+    pub settings_section: Option<String>,
+    /// The projects window's focused chat and its project.
+    pub project: Option<String>,
+    pub chat: Option<String>,
+    /// Chats side by side in the projects window, left to right.
+    pub panes: Vec<String>,
+    /// Side panes (Session, Diff, Files, Terminal, Browser), top to bottom.
+    pub side_panes: Vec<String>,
+    /// The Orchestrator bubble is open.
+    pub orchestrator_open: bool,
+}
+
+impl AppView {
+    /// The lines `app_state` starts with.
+    pub fn describe(&self) -> String {
+        let mut lines = Vec::new();
+        let screen = if self.screen.is_empty() { "desktop" } else { self.screen.as_str() };
+        let mut first = format!("Showing: {screen}");
+        if let Some(section) = &self.settings_section {
+            first.push_str(&format!(" › {section}"));
+        }
+        if !self.active {
+            first.push_str(" (Bhippi is not the active window)");
+        }
+        lines.push(first);
+        if let Some(chat) = &self.chat {
+            let project = self.project.as_deref().unwrap_or("?");
+            lines.push(format!("Focused chat: {chat} in {project}"));
+        }
+        if !self.panes.is_empty() {
+            lines.push(format!("Chats on screen: {}", self.panes.join(", ")));
+        }
+        if !self.side_panes.is_empty() {
+            lines.push(format!("Side panes: {}", self.side_panes.join(", ")));
+        }
+        lines.push(format!(
+            "Orchestrator bubble: {}",
+            if self.orchestrator_open { "open" } else { "closed" }
+        ));
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn simple_targets() {
+        assert_eq!(parse_nav_target(" Desktop "), Ok(NavTarget::Desktop));
+        assert_eq!(parse_nav_target("mission control"), Ok(NavTarget::MissionControl));
+        assert_eq!(parse_nav_target("Mission-Control"), Ok(NavTarget::MissionControl));
+        assert_eq!(parse_nav_target("settings"), Ok(NavTarget::Settings(None)));
+    }
+
+    #[test]
+    fn settings_pages_by_any_spelling() {
+        let page = |p: &str| Ok(NavTarget::Settings(Some(p.to_string())));
+        assert_eq!(parse_nav_target("settings voice"), page("Voice"));
+        assert_eq!(parse_nav_target("settings:computer-use"), page("Computer use"));
+        assert_eq!(parse_nav_target("Settings › MCP servers"), page("MCP servers"));
+        assert_eq!(parse_nav_target("settings/mcp"), page("MCP servers"));
+        assert_eq!(parse_nav_target("settings > orchestrator"), page("Orchestrator"));
+        let err = parse_nav_target("settings wallpaper").unwrap_err();
+        assert!(err.contains("no settings page \"wallpaper\"") && err.contains("Voice"), "{err}");
+        for name in SETTINGS_SECTIONS {
+            assert_eq!(settings_section(name), Some(name));
+        }
+    }
+
+    #[test]
+    fn projects_and_chats_keep_their_names() {
+        assert_eq!(
+            parse_nav_target("project Invoice Tracker"),
+            Ok(NavTarget::Project("Invoice Tracker".into()))
+        );
+        assert_eq!(parse_nav_target("project: Shop"), Ok(NavTarget::Project("Shop".into())));
+        assert_eq!(parse_nav_target("chat Venus"), Ok(NavTarget::Chat("Venus".into())));
+        assert_eq!(parse_nav_target("CHAT:venus"), Ok(NavTarget::Chat("venus".into())));
+    }
+
+    #[test]
+    fn bad_targets_explain_themselves() {
+        for bad in ["", "kitchen", "project", "chat:  ", "window Shop"] {
+            let err = parse_nav_target(bad).unwrap_err();
+            assert!(err.contains("Targets:") || err.contains("needs a name"), "{bad:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_view_reads_as_lines() {
+        let view = AppView {
+            active: false,
+            screen: "projects window".into(),
+            settings_section: None,
+            project: Some("Shop".into()),
+            chat: Some("Venus".into()),
+            panes: vec!["Venus".into(), "Mars".into()],
+            side_panes: vec!["Diff".into()],
+            orchestrator_open: true,
+        };
+        assert_eq!(
+            view.describe(),
+            "Showing: projects window (Bhippi is not the active window)\nFocused chat: Venus in \
+             Shop\nChats on screen: Venus, Mars\nSide panes: Diff\nOrchestrator bubble: open"
+        );
+        assert!(AppView::default().describe().starts_with("Showing: desktop (Bhippi"));
+    }
+}

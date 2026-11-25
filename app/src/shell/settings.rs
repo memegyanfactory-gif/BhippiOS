@@ -834,10 +834,10 @@ pub(super) fn toggle(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
 }
 
 impl Shell {
-    /// Settings › Orchestrator: its agent and model, the spawn limit, and
-    /// double-tap Ctrl.
+    /// Settings › Orchestrator: its agent and model, the spawn limit, the
+    /// cost budget per run, and double-tap Ctrl (in Bhippi or everywhere).
     fn render_orchestrator_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        use bhippi_core::orchestrator::OrchestratorSettings;
+        use bhippi_core::orchestrator::{MAX_BUDGET_CENTS, OrchestratorSettings, usd};
         let settings = OrchestratorSettings::load(
             &self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         );
@@ -845,7 +845,7 @@ impl Shell {
         let save = |change: Box<dyn Fn(&mut OrchestratorSettings)>| {
             move |this: &mut Shell,
                   _: &gpui::ClickEvent,
-                  _: &mut Window,
+                  window: &mut Window,
                   cx: &mut Context<Shell>| {
                 let store = this.store.clone();
                 let store = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -857,11 +857,12 @@ impl Shell {
                     this.error = Some(format!("Could not save: {err}").into());
                 }
                 this.sync_orchestrator_settings();
+                this.sync_ctrl_hook(window, cx);
                 cx.notify();
             }
         };
 
-        let mut agents = div().flex().flex_wrap().gap_1();
+        let mut agents = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.));
         for agent in
             workspace.agents().iter().filter(|a| a.install.is_some() || a.id == settings.agent)
         {
@@ -878,7 +879,7 @@ impl Shell {
                 })))),
             );
         }
-        let mut models = div().flex().flex_wrap().gap_1().child(
+        let mut models = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.)).child(
             button("orch-model-default", "Default")
                 .when(settings.model.is_none(), |b| b.bg(rgba(0xffffff33)))
                 .on_click(cx.listener(save(Box::new(|s| s.model = None)))),
@@ -902,6 +903,31 @@ impl Shell {
         }
         let limit = settings.max_children;
         let double = settings.double_ctrl;
+        let everywhere = settings.double_ctrl_everywhere;
+        let budget = settings.budget_cents;
+        // $1 steps up to $20, then $5 steps; down to 0 (no limit).
+        let budget_step = |cents: u32, up: bool| -> u32 {
+            let step = if cents > 2_000 || (up && cents == 2_000) { 500 } else { 100 };
+            if up {
+                (cents / 100 * 100 + step).min(MAX_BUDGET_CENTS)
+            } else {
+                cents.saturating_sub(if cents.is_multiple_of(100) { step } else { cents % 100 })
+            }
+        };
+        let budget_label =
+            if budget == 0 { "No limit".to_string() } else { usd(f64::from(budget) / 100.) };
+        let scope = |id: &'static str, label: &'static str, on: bool, value: bool| {
+            button(id, label)
+                .when(on, |b| b.bg(rgba(0xffffff33)))
+                .on_click(cx.listener(save(Box::new(move |s| s.double_ctrl_everywhere = value))))
+        };
+        let hook_note = match (&self.orchestrator.hook_error, everywhere && double) {
+            (Some(err), _) => Some(err.clone()),
+            (None, true) if !self.orchestrator.hook_allowed => {
+                Some("Not in this session (the smoke run never installs the hook).".to_string())
+            }
+            _ => None,
+        };
 
         div()
             .flex()
@@ -942,10 +968,57 @@ impl Shell {
                     ))))),
             ))
             .child(setting_row(
+                "Budget per run",
+                "What the chats one Orchestrator run starts may cost in total, from their usage \
+                 reports. When it is reached, the run can no longer start or message chats until \
+                 you raise it or start a new run.",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(button("orch-budget-down", "−").on_click(cx.listener(save(Box::new(
+                        move |s| s.budget_cents = budget_step(s.budget_cents, false),
+                    )))))
+                    .child(
+                        div()
+                            .min_w(px(72.))
+                            .flex()
+                            .justify_center()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(budget_label),
+                    )
+                    .child(button("orch-budget-up", "+").on_click(cx.listener(save(Box::new(
+                        move |s| s.budget_cents = budget_step(s.budget_cents, true),
+                    ))))),
+            ))
+            .child(setting_row(
                 "Double-tap Ctrl",
-                "Two quick taps of Ctrl open or close the Orchestrator while Bhippi is in front.",
+                "Two quick taps of Ctrl open or close the Orchestrator.",
                 toggle("orch-double-ctrl", double)
                     .on_click(cx.listener(save(Box::new(|s| s.double_ctrl = !s.double_ctrl)))),
+            ))
+            .child(setting_row(
+                "Where",
+                "Everywhere also works while another app is in front: Bhippi comes forward with \
+                 the Orchestrator open. It needs a keyboard hook, which sees every key press; \
+                 Bhippi only checks whether Ctrl went down or up alone, and never records or \
+                 stores any key.",
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_end()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .when(!double, |row| row.opacity(0.5))
+                            .child(scope("orch-ctrl-app", "In Bhippi only", !everywhere, false))
+                            .child(scope("orch-ctrl-everywhere", "Everywhere", everywhere, true)),
+                    )
+                    .children(hook_note.map(|text| {
+                        div().text_size(px(12.)).text_color(rgba(0xffffff80)).child(text)
+                    })),
             ))
             .into_any_element()
     }
@@ -981,6 +1054,15 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_navigate_knows_every_settings_page() {
+        for section in Section::ALL {
+            let name = bhippi_core::app_nav::settings_section(section.label());
+            assert_eq!(name, Some(section.label()), "{section:?}");
+        }
+        assert_eq!(bhippi_core::app_nav::SETTINGS_SECTIONS.len(), Section::ALL.len());
+    }
 
     #[test]
     fn every_word_must_match() {

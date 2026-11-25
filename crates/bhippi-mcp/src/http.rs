@@ -153,6 +153,11 @@ fn serve_connection(stream: TcpStream, ctx: &Ctx) {
         let close = request.header("connection").is_some_and(|c| c.eq_ignore_ascii_case("close"));
         let response = respond(ctx, &request);
         if write_response(&mut writer, &response, close).is_err() || close {
+            // End the connection now (FIN), not when the last handle to the
+            // socket closes: a child process started while it was accepted
+            // can hold a copy, and its exit would reset the connection
+            // before the client has read the answer.
+            let _ = writer.shutdown(std::net::Shutdown::Write);
             return;
         }
     }

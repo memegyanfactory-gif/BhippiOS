@@ -9,6 +9,7 @@ pub mod computer;
 mod desktop;
 mod dock;
 pub mod double_tap;
+pub mod global_ctrl;
 mod intro;
 pub mod menu;
 mod motion;
@@ -215,6 +216,7 @@ impl Shell {
             cx.subscribe_in(&workspace, window, |this, _, event: &WorkspaceEvent, window, cx| {
                 match event {
                     WorkspaceEvent::ShowProject(_) => this.open_window(cx),
+                    WorkspaceEvent::Navigate(target) => this.navigate(target.clone(), cx),
                     WorkspaceEvent::NewProject => {
                         this.close_window(cx);
                         this.start_new_project(window, cx);
@@ -752,6 +754,7 @@ impl Render for Shell {
         }
         let now = Instant::now();
         self.sync_motion(now);
+        self.publish_app_view(cx);
         let fx = [
             &self.window_fx,
             &self.browser_fx,

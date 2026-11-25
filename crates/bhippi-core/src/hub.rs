@@ -8,13 +8,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use bhippi_protocol::{
     AgentEvent, Chat, ChatOrigin, ChatStatus, Handoff, HandoffDirection, PermissionMode, Project,
 };
 use bhippi_store::{NewHandoff, StoreError};
 
-use crate::brief::{BriefInput, build_brief};
+use crate::app_nav::{AppView, NavTarget};
+use crate::brief::{BriefInput, agent_brief_prompt, build_brief, finish_agent_brief};
+use crate::orchestrator::{Budget, OrchestratorSettings, usage_cost};
 use crate::{ChatCommand, ChatSettings, ChatTarget, Inner, chat_cwd, lock, prepare_worktree};
 
 /// Something the UI should catch up on.
@@ -26,6 +29,9 @@ pub enum HubNotice {
     ProjectsChanged,
     /// Bring this project's window to the front (`project_open`).
     ShowProject(String),
+    /// Show this (`app_navigate`, `project_continue`). Projects and chats
+    /// are given by id.
+    Navigate(NavTarget),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,10 +73,16 @@ pub struct NewChat {
     pub placement: Placement,
 }
 
-/// A handoff to a new chat in the source chat's project.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A handoff: to a new chat (in the source chat's project or another), or
+/// to an existing chat.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct HandoffRequest {
     pub from_chat_id: String,
+    /// An existing chat to continue the work; `None` makes a new chat (and
+    /// the agent, model, effort, mode and workspace fields apply).
+    pub to_chat_id: Option<String>,
+    /// The new chat's project; `None` is the source chat's project.
+    pub project_id: Option<String>,
     pub agent_id: String,
     pub model: Option<String>,
     pub effort: Option<String>,
@@ -80,9 +92,12 @@ pub struct HandoffRequest {
     pub brief_md: String,
     pub files: Vec<String>,
     /// Continue in the source chat's folder and branch (the default), or let
-    /// the new chat get its own worktree.
+    /// the new chat get its own worktree. Ignored for another project.
     pub same_workspace: bool,
 }
+
+/// How long the source chat's agent gets to write a brief.
+pub const AGENT_BRIEF_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffOutcome {
@@ -205,6 +220,54 @@ impl ChatHub {
         Ok(())
     }
 
+    /// Stops the chat's current turn (see [`crate::Core::interrupt`]).
+    pub fn interrupt(&self, chat_id: &str) {
+        let sender = lock(&self.inner.chats).get(chat_id).cloned();
+        if let Some(sender) = sender {
+            let _ = sender.try_send(ChatCommand::Interrupt);
+        }
+    }
+
+    /// What the UI last said it shows.
+    pub fn app_view(&self) -> AppView {
+        lock(&self.inner.app_view).clone()
+    }
+
+    /// Records what the UI shows (cheap when nothing changed).
+    pub fn set_app_view(&self, view: &AppView) {
+        let mut current = lock(&self.inner.app_view);
+        if *current != *view {
+            *current = view.clone();
+        }
+    }
+
+    /// Chats that are running, queued or waiting for the user, newest first.
+    pub fn active_chats(&self) -> Result<Vec<Chat>, HubError> {
+        let mut chats = lock(&self.inner.store).list_chats()?;
+        chats.retain(|c| {
+            matches!(c.status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting)
+        });
+        chats.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+        Ok(chats)
+    }
+
+    /// What the chats an Orchestrator run (`lead_chat_id`) started have cost
+    /// so far, in US dollars, from their usage events.
+    pub fn run_spent(&self, lead_chat_id: &str) -> f64 {
+        let store = lock(&self.inner.store);
+        let children = store.children(lead_chat_id, ChatOrigin::Orchestrator).unwrap_or_default();
+        children
+            .iter()
+            .map(|id| usage_cost(&store.events_of_type(id, "usage").unwrap_or_default()))
+            .sum()
+    }
+
+    /// The run's spending against Settings › Orchestrator's budget.
+    pub fn run_budget(&self, lead_chat_id: &str) -> Budget {
+        let cents = OrchestratorSettings::load(&lock(&self.inner.store)).budget_cents;
+        Budget::new(self.run_spent(lead_chat_id), cents)
+    }
+
     pub fn status(&self, chat_id: &str) -> Result<ChatStatus, HubError> {
         Ok(self.chat(chat_id)?.status)
     }
@@ -247,31 +310,119 @@ impl ChatHub {
         Ok(BriefDraft { brief, files })
     }
 
-    /// Hands a chat's work to a new chat in the same project: makes the
-    /// chat (same folder and branch unless asked otherwise), records the
-    /// handoff, marks both chats ("Handed off to" / "Continued from") and
-    /// sends the brief as the new chat's first message.
+    /// Asks the chat's own agent to write its handoff brief: a one-off turn
+    /// in the chat with [`agent_brief_prompt`], waiting up to `timeout` for
+    /// the reply. The changed files git sees (and the note) are added when
+    /// the reply leaves them out. Blocks; call off the UI thread. Fails when
+    /// the chat is busy, errs, or does not answer in time (the turn is then
+    /// stopped), so the caller can fall back to [`Self::draft_brief`].
+    pub fn agent_brief(
+        &self,
+        chat_id: &str,
+        note: Option<&str>,
+        timeout: Duration,
+    ) -> Result<BriefDraft, HubError> {
+        let chat = self.chat(chat_id)?;
+        if matches!(chat.status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting) {
+            return Err(HubError::Invalid(format!("{} is busy", chat.planet_name)));
+        }
+        let draft = self.draft_brief(chat_id, None)?;
+        let since = lock(&self.inner.store).last_event_seq(chat_id)?;
+        self.send(chat_id, &agent_brief_prompt(&chat.planet_name, note))?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            std::thread::sleep(Duration::from_millis(100));
+            let events = lock(&self.inner.store).events_after(chat_id, since)?;
+            let mut reply = None;
+            let mut started = false;
+            for event in &events {
+                match event {
+                    AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => {
+                        reply = Some(text.clone());
+                    }
+                    AgentEvent::Status { status: ChatStatus::Running } => started = true,
+                    AgentEvent::Status { status: ChatStatus::Error } => {
+                        return Err(HubError::Invalid(format!(
+                            "{} stopped with an error",
+                            chat.planet_name
+                        )));
+                    }
+                    AgentEvent::Status { status: ChatStatus::Idle | ChatStatus::Done }
+                        if started =>
+                    {
+                        let brief = reply.as_deref().and_then(|r| {
+                            finish_agent_brief(r, &chat.planet_name, &draft.files, note)
+                        });
+                        return brief
+                            .map(|brief| BriefDraft { brief, files: draft.files.clone() })
+                            .ok_or_else(|| {
+                                HubError::Invalid(format!("{} gave no brief", chat.planet_name))
+                            });
+                    }
+                    _ => {}
+                }
+            }
+            if Instant::now() >= deadline {
+                self.interrupt(chat_id);
+                return Err(HubError::Invalid(format!(
+                    "{} did not answer within {} s",
+                    chat.planet_name,
+                    timeout.as_secs()
+                )));
+            }
+        }
+    }
+
+    /// Hands a chat's work on: to a new chat (in the same project unless
+    /// another is given; same folder and branch unless asked otherwise) or
+    /// to an existing chat. Records the handoff, marks both chats ("Handed
+    /// off to" / "Continued from") and sends the brief to the other chat.
     pub fn handoff(&self, request: HandoffRequest) -> Result<HandoffOutcome, HubError> {
         let source = self.chat(&request.from_chat_id)?;
         let brief = request.brief_md.trim();
         if brief.is_empty() {
             return Err(HubError::Invalid("the brief is empty".into()));
         }
-        let placement = if request.same_workspace {
-            Placement::SameAs(source.id.clone())
-        } else {
-            Placement::Auto
+        let chat = match &request.to_chat_id {
+            Some(to) => {
+                let chat = self.chat(to)?;
+                if chat.id == source.id {
+                    return Err(HubError::Invalid("a chat cannot hand off to itself".into()));
+                }
+                if chat.archived {
+                    return Err(HubError::Invalid(format!("{} is archived", chat.planet_name)));
+                }
+                if matches!(
+                    chat.status,
+                    ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting
+                ) {
+                    return Err(HubError::Invalid(format!(
+                        "{} is busy; hand off once it has finished its turn",
+                        chat.planet_name
+                    )));
+                }
+                chat
+            }
+            None => {
+                let project_id = request.project_id.clone().unwrap_or(source.project_id.clone());
+                let same_project = project_id == source.project_id;
+                let placement = if request.same_workspace && same_project {
+                    Placement::SameAs(source.id.clone())
+                } else {
+                    Placement::Auto
+                };
+                self.create_chat(NewChat {
+                    project_id,
+                    agent_id: request.agent_id.clone(),
+                    model: request.model.clone(),
+                    effort: request.effort.clone(),
+                    mode: request.mode.unwrap_or(source.mode),
+                    origin: ChatOrigin::Handoff,
+                    parent_chat_id: Some(source.id.clone()),
+                    placement,
+                })?
+            }
         };
-        let chat = self.create_chat(NewChat {
-            project_id: source.project_id.clone(),
-            agent_id: request.agent_id.clone(),
-            model: request.model.clone(),
-            effort: request.effort.clone(),
-            mode: request.mode.unwrap_or(source.mode),
-            origin: ChatOrigin::Handoff,
-            parent_chat_id: Some(source.id.clone()),
-            placement,
-        })?;
         let handoff = lock(&self.inner.store).add_handoff(NewHandoff {
             from_chat_id: source.id.clone(),
             to_chat_id: chat.id.clone(),

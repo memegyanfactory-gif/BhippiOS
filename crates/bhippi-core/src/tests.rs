@@ -1603,12 +1603,10 @@ fn a_handoff_links_both_chats_and_sends_the_brief_first() {
         .handoff(HandoffRequest {
             from_chat_id: source.clone(),
             agent_id: "scripted".into(),
-            model: None,
-            effort: None,
-            mode: None,
             brief_md: format!("  {}  ", draft.brief),
             files: vec!["src/parser.rs".into()],
             same_workspace: true,
+            ..Default::default()
         })
         .unwrap();
     let target = outcome.chat.clone();
@@ -1630,10 +1628,21 @@ fn a_handoff_links_both_chats_and_sends_the_brief_first() {
     assert!(
         matches!(&received[1], AgentEvent::UserMessage { text, .. } if text.starts_with("# Handoff from Sun"))
     );
+    wait_stored(&h.store, &source, |events| {
+        events.iter().any(|e| matches!(e, AgentEvent::HandoffReport { .. }))
+    });
     let sent = lock(&h.store).list_events(&source).unwrap();
-    assert!(
-        matches!(sent.last(), Some(AgentEvent::Handoff { direction: HandoffDirection::To, chat_name, .. }) if chat_name == "Mercury")
-    );
+    assert!(sent.iter().any(|e| matches!(e, AgentEvent::Handoff { direction: HandoffDirection::To, chat_name, .. } if chat_name == "Mercury")));
+    // Once Mercury's first turn ended, Sun got a report with its reply.
+    let report = sent.iter().find_map(|e| match e {
+        AgentEvent::HandoffReport { chat_name, summary, ok, chat_id, .. } => {
+            Some((chat_name.clone(), summary.clone(), *ok, chat_id.clone()))
+        }
+        _ => None,
+    });
+    let (name, summary, ok, report_chat) = report.expect("a report in the source chat");
+    assert_eq!((name.as_str(), ok, report_chat.as_str()), ("Mercury", true, target.id.as_str()));
+    assert!(summary.starts_with("Hello, # Handoff from Sun"), "{summary}");
     // The new chat's first turn ended, so the handoff is done.
     let stored = lock(&h.store).handoff(&outcome.handoff.id).unwrap().unwrap();
     assert_eq!(stored.status, bhippi_protocol::HandoffStatus::Done);
@@ -1644,14 +1653,146 @@ fn a_handoff_links_both_chats_and_sends_the_brief_first() {
     let empty = HandoffRequest {
         from_chat_id: source,
         agent_id: "scripted".into(),
-        model: None,
-        effort: None,
-        mode: None,
         brief_md: "   ".into(),
-        files: Vec::new(),
         same_workspace: true,
+        ..Default::default()
     };
     assert!(matches!(hub.handoff(empty), Err(HubError::Invalid(_))));
+}
+
+#[test]
+fn a_handoff_can_go_to_an_existing_chat_or_another_project() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("build the parser");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let hub = h.core.hub();
+    let source = h.target.chat_id.clone();
+    let project = hub.chat(&source).unwrap().project_id;
+    let existing = lock(&h.store).create_chat(&project, "scripted").unwrap();
+
+    // To itself, or to an unknown chat: refused.
+    let to = |chat: &str| HandoffRequest {
+        from_chat_id: source.clone(),
+        to_chat_id: Some(chat.to_string()),
+        brief_md: "# Handoff from Sun\n\n## Goal\nparse".into(),
+        ..Default::default()
+    };
+    assert!(matches!(hub.handoff(to(&source)), Err(HubError::Invalid(_))));
+    assert!(matches!(hub.handoff(to("nope")), Err(HubError::UnknownChat(_))));
+
+    let outcome = hub.handoff(to(&existing.id)).unwrap();
+    assert_eq!(outcome.chat.id, existing.id);
+    // The existing chat keeps its origin; it gets the link and the brief.
+    assert_eq!(outcome.chat.origin, ChatOrigin::User);
+    wait_stored(&h.store, &existing.id, replied);
+    let received = lock(&h.store).list_events(&existing.id).unwrap();
+    assert!(matches!(&received[0], AgentEvent::Handoff { direction: HandoffDirection::From, .. }));
+    assert!(
+        matches!(&received[1], AgentEvent::UserMessage { text, .. } if text.starts_with("# Handoff"))
+    );
+    wait_stored(&h.store, &source, |events| {
+        events.iter().any(|e| matches!(e, AgentEvent::HandoffReport { chat_name, ok: true, .. } if *chat_name == existing.planet_name))
+    });
+
+    // A new chat in another project works in that project's folder.
+    let other = lock(&h.store).add_project(r"D:\Projects\other-app").unwrap();
+    let outcome = hub
+        .handoff(HandoffRequest {
+            from_chat_id: source.clone(),
+            project_id: Some(other.id.clone()),
+            agent_id: "scripted".into(),
+            brief_md: "# Handoff from Sun\n\n## Goal\nport it".into(),
+            same_workspace: true,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(outcome.chat.project_id, other.id);
+    assert_eq!(outcome.chat.origin, ChatOrigin::Handoff);
+    wait_stored(&h.store, &outcome.chat.id, replied);
+    let starts = lock(&h.starts);
+    assert_eq!(starts.last().unwrap().cwd, Path::new(r"D:\Projects\other-app"));
+}
+
+#[test]
+fn the_chats_own_agent_can_write_the_brief() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("build the parser");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let hub = h.core.hub();
+    let source = h.target.chat_id.clone();
+    // The scripted agent answers "Hello, <first line of the prompt>".
+    let draft = hub.agent_brief(&source, Some("Mind the tests"), Duration::from_secs(10)).unwrap();
+    assert!(
+        draft.brief.starts_with("# Handoff from Sun\n\nHello, Bhippi: the user"),
+        "{}",
+        draft.brief
+    );
+    assert!(draft.brief.contains("## How to verify"), "{}", draft.brief);
+    // The note was in the prompt the agent answered, so it is not added twice.
+    assert_eq!(draft.brief.matches("Mind the tests").count(), 1, "{}", draft.brief);
+    let events = lock(&h.store).list_events(&source).unwrap();
+    assert!(events.iter().any(
+        |e| matches!(e, AgentEvent::UserMessage { text, .. } if text.contains("## How to verify"))
+    ));
+}
+
+#[test]
+fn a_busy_or_silent_agent_does_not_write_the_brief() {
+    let h = harness(ScriptedAdapter::new(Script::Hold));
+    let hub = h.core.hub();
+    let source = h.target.chat_id.clone();
+    let err = hub.agent_brief(&source, None, Duration::from_millis(400)).unwrap_err();
+    assert!(err.to_string().contains("did not answer within"), "{err}");
+    // Still held open, so the chat is busy: no second try.
+    let err = hub.agent_brief(&source, None, Duration::from_millis(400)).unwrap_err();
+    assert!(err.to_string().contains("busy"), "{err}");
+}
+
+#[test]
+fn a_run_spends_what_its_chats_report() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let hub = h.core.hub();
+    let lead = h.target.chat_id.clone();
+    let project = hub.chat(&lead).unwrap().project_id;
+    let usage = |cost| AgentEvent::Usage {
+        input_tokens: None,
+        output_tokens: None,
+        cache_tokens: None,
+        cost_usd: Some(cost),
+        context_used: None,
+        context_limit: None,
+    };
+    let mut spawned = Vec::new();
+    for _ in 0..2 {
+        let chat = hub
+            .create_chat(NewChat {
+                project_id: project.clone(),
+                agent_id: "scripted".into(),
+                model: None,
+                effort: None,
+                mode: PermissionMode::Auto,
+                origin: ChatOrigin::Orchestrator,
+                parent_chat_id: Some(lead.clone()),
+                placement: Placement::Shared,
+            })
+            .unwrap();
+        spawned.push(chat.id);
+    }
+    {
+        let mut store = lock(&h.store);
+        store.append_event(&spawned[0], &usage(1.25)).unwrap();
+        store.append_event(&spawned[1], &usage(2.5)).unwrap();
+        store.append_event(&spawned[1], &usage(1.25)).unwrap();
+        // The lead's own spending is not the run's chats'.
+        store.append_event(&lead, &usage(9.)).unwrap();
+    }
+    assert!((hub.run_spent(&lead) - 5.).abs() < 1e-9);
+    assert!(hub.run_budget(&lead).is_reached(), "$5.00 of the default $5.00");
+    crate::orchestrator::OrchestratorSettings { budget_cents: 0, ..Default::default() }
+        .save(&lock(&h.store))
+        .unwrap();
+    assert!(!hub.run_budget(&lead).is_reached());
+    assert_eq!(hub.run_spent("nobody"), 0.);
 }
 
 #[test]

@@ -27,8 +27,8 @@ use crate::markdown::{
 use crate::text_input::{TextInput, TextInputEvent};
 use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font, ui_prefs};
 use crate::transcript::{
-    AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, HandoffLink, ToolCall,
-    ToolState, Transcript, TranscriptItem,
+    AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, HandoffLink, HandoffReport,
+    ToolCall, ToolState, Transcript, TranscriptItem,
 };
 
 const KEY_CONTEXT: &str = "BhippiChatView";
@@ -1172,7 +1172,26 @@ impl ChatView {
                 if message.text.is_empty() {
                     return div().into_any_element();
                 }
-                user_bubble(&message.text, &theme, ui_prefs(cx).chat_text_size).into_any_element()
+                match &message.brief_from {
+                    // A handoff brief: a formatted card, not a bubble.
+                    Some(from) => {
+                        let key = format!("brief:{}", message.message_id);
+                        let parsed = self.markdown.entry(key.clone()).or_default();
+                        parsed.update(&message.text, true);
+                        let style = MarkdownStyle {
+                            theme,
+                            font: font(FONT_UI),
+                            mono: mono_font(cx),
+                            font_size: px(ui_prefs(cx).chat_text_size - 1.),
+                            code_font_size: px(ui_prefs(cx).chat_text_size - 3.),
+                            line_height: 1.5,
+                        };
+                        let body = render_markdown(&format!("md-{key}"), parsed.blocks(), &style);
+                        brief_card(from, body, &theme).into_any_element()
+                    }
+                    None => user_bubble(&message.text, &theme, ui_prefs(cx).chat_text_size)
+                        .into_any_element(),
+                }
             }
             TranscriptItem::Assistant(message) => {
                 if message.text.trim().is_empty() {
@@ -1286,6 +1305,14 @@ impl ChatView {
             TranscriptItem::Handoff(link) => {
                 let chat_id = link.chat_id.clone();
                 handoff_card(link, ix, &theme)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatViewEvent::OpenChat { chat_id: chat_id.clone() });
+                    }))
+                    .into_any_element()
+            }
+            TranscriptItem::HandoffReport(report) => {
+                let chat_id = report.chat_id.clone();
+                report_card(report, ix, &theme)
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ChatViewEvent::OpenChat { chat_id: chat_id.clone() });
                     }))
@@ -1724,7 +1751,7 @@ fn account_change(change: &AccountChange, theme: &Theme) -> impl IntoElement {
 fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     let (lead, detail) = match link.direction {
         bhippi_protocol::HandoffDirection::To => {
-            ("Handed off to", "A new chat continues this work with the brief. Open it")
+            ("Handed off to", "It continues this work from the brief. Open it")
         }
         bhippi_protocol::HandoffDirection::From => {
             ("Continued from", "The brief below was written from that chat. Open it")
@@ -1776,6 +1803,116 @@ fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<
                         ),
                 )
                 .child(div().text_size(px(12.)).text_color(theme.text_faint).child(detail)),
+        )
+        .child(icon(Icon::ChevronRight).text_color(theme.text_faint))
+}
+
+/// The brief a handoff started this chat with: a bordered card with a
+/// "Handoff brief" header and the brief as formatted markdown.
+fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .w_full()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.bg_raised)
+        .overflow_hidden()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py(px(8.))
+                .border_b_1()
+                .border_color(theme.border)
+                .child(icon(Icon::File).size(px(14.)).text_color(theme.accent))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child("Handoff brief"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.text_faint)
+                        .child(format!("from {from} · the work continues here")),
+                ),
+        )
+        .child(div().px_4().py_3().min_w_0().child(body))
+}
+
+/// "Venus finished: …" in a handoff's source chat; opens the other chat.
+fn report_card(report: &HandoffReport, ix: usize, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let (glyph, color) = if report.ok {
+        (Icon::CircleCheck, theme.success)
+    } else {
+        (Icon::AlertCircle, theme.danger)
+    };
+    let title = if report.ok {
+        format!("{} finished", report.chat_name)
+    } else {
+        format!("{} stopped with an error", report.chat_name)
+    };
+    let summary = report.summary.trim().to_string();
+    let hover = theme.bg_hover;
+    div()
+        .id(SharedString::from(format!("handoff-report-{ix}")))
+        .flex()
+        .items_start()
+        .gap_3()
+        .w_full()
+        .px_3()
+        .py(px(10.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded(px(8.))
+                .bg(theme.bg_active)
+                .child(icon(glyph).text_color(color)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title),
+                )
+                .when(!summary.is_empty(), |col| {
+                    col.child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(relative(1.45))
+                            .text_color(theme.text_muted)
+                            .child(summary),
+                    )
+                })
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(theme.text_faint)
+                        .child(format!("Report from the handoff · Open {}", report.chat_name)),
+                ),
         )
         .child(icon(Icon::ChevronRight).text_color(theme.text_faint))
 }

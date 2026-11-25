@@ -5,10 +5,15 @@
 //!
 //! Closing the bubble never stops anything: the lead agent and the chats it
 //! started keep running, and reopening shows the same run.
+//!
+//! With Double-tap Ctrl set to Everywhere, a low-level keyboard hook (see
+//! [`super::global_ctrl`]) catches the double tap in other apps too; it then
+//! replaces the in-app path so one double tap never counts twice.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use bhippi_core::app_nav::{AppView, NavTarget};
 use bhippi_core::orchestrator::OrchestratorSettings;
 use bhippi_core::{NewChat, Placement};
 use bhippi_protocol::{ChatOrigin, ChatStatus, PermissionMode};
@@ -22,6 +27,7 @@ use gpui::{
 };
 
 use super::double_tap::{DoubleTap, Input};
+use super::global_ctrl::GlobalCtrl;
 use super::motion::Presence;
 use super::voice::{NoVoice, VoiceInput};
 use super::{Shell, art, glass};
@@ -43,6 +49,14 @@ pub(crate) struct OrchestratorState {
     pub double_tap: DoubleTap,
     /// Double-tap Ctrl is on (Settings › Orchestrator), cached.
     pub double_ctrl: bool,
+    /// ... and works while other apps are in front (Everywhere), cached.
+    pub double_ctrl_everywhere: bool,
+    /// This session may install the keyboard hook (not the smoke run).
+    pub hook_allowed: bool,
+    /// The installed keyboard hook, while Everywhere is on.
+    pub hook: Option<GlobalCtrl>,
+    /// Why the hook could not be installed.
+    pub hook_error: Option<String>,
     pub voice: Box<dyn VoiceInput>,
     /// The mic is listening for the bubble.
     pub listening: bool,
@@ -68,6 +82,10 @@ impl Default for OrchestratorState {
             view: None,
             double_tap: DoubleTap::default(),
             double_ctrl: true,
+            double_ctrl_everywhere: false,
+            hook_allowed: false,
+            hook: None,
+            hook_error: None,
             voice: Box::new(NoVoice),
             listening: false,
             transcribing: false,
@@ -193,11 +211,83 @@ impl Shell {
 
     /// A lone Ctrl tap (see [`init`]): two in a row toggle the bubble.
     fn on_ctrl_tap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The keyboard hook sees these taps too and acts on them.
+        if self.orchestrator.hook.is_some() {
+            return;
+        }
         if self.orchestrator.double_tap.input(Input::Tap, Instant::now())
             && self.orchestrator.double_ctrl
         {
             self.toggle_orchestrator(window, cx);
         }
+    }
+
+    /// Tells the Orchestrator's `app_state` what is on screen (each frame;
+    /// the hub keeps it only when it changed).
+    pub(super) fn publish_app_view(&self, cx: &Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let (panes, focused) = workspace.open_chats();
+        let name = |id: &str| workspace.chats().iter().find(|c| c.id == id);
+        let focused = focused.as_deref().and_then(name);
+        let project = focused.and_then(|c| {
+            workspace.projects().iter().find(|p| p.id == c.project_id).map(|p| p.name.clone())
+        });
+        let screen = if self.settings_open {
+            "settings"
+        } else if self.browser_open {
+            "browser"
+        } else if self.window_open && workspace.is_overview() {
+            "mission control"
+        } else if self.window_open {
+            "projects window"
+        } else {
+            "desktop"
+        };
+        let in_window = self.window_open && !workspace.is_overview();
+        let view = AppView {
+            active: self.app_active,
+            screen: screen.into(),
+            settings_section: self.settings_open.then(|| self.settings.section.label().to_string()),
+            project: project.filter(|_| in_window),
+            chat: focused.map(|c| c.display_name().to_string()).filter(|_| in_window),
+            panes: if in_window {
+                panes.iter().filter_map(|id| name(id)).map(|c| c.display_name().into()).collect()
+            } else {
+                Vec::new()
+            },
+            side_panes: if in_window && panes.len() <= 1 {
+                workspace.side_tabs().iter().map(|t| t.label().to_string()).collect()
+            } else {
+                Vec::new()
+            },
+            orchestrator_open: self.orchestrator.open,
+        };
+        workspace.hub().set_app_view(&view);
+    }
+
+    /// The Orchestrator's `app_navigate` for what the workspace does not
+    /// show itself: the desktop, Mission Control, a settings page.
+    pub(super) fn navigate(&mut self, target: NavTarget, cx: &mut Context<Self>) {
+        match target {
+            NavTarget::Desktop => {
+                self.settings_open = false;
+                self.browser_open = false;
+                self.close_window(cx);
+            }
+            NavTarget::MissionControl => self.open_mission_control(cx),
+            NavTarget::Settings(section) => {
+                let current = self.settings.section;
+                let section = section
+                    .and_then(|name| {
+                        super::settings::Section::ALL.into_iter().find(|s| s.label() == name)
+                    })
+                    .unwrap_or(current);
+                self.open_settings(section, cx);
+            }
+            // Opened by the workspace, which then asks for the window.
+            NavTarget::Project(_) | NavTarget::Chat(_) => self.open_window(cx),
+        }
+        cx.notify();
     }
 
     pub fn is_orchestrator_open(&self) -> bool {
@@ -267,6 +357,80 @@ impl Shell {
             &self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         self.orchestrator.double_ctrl = settings.double_ctrl;
+        self.orchestrator.double_ctrl_everywhere = settings.double_ctrl_everywhere;
+    }
+
+    /// Lets this session install the keyboard hook for Double-tap Ctrl
+    /// Everywhere (the smoke run never calls this), and removes it on quit.
+    pub fn allow_global_ctrl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.orchestrator.hook_allowed = true;
+        cx.on_app_quit(|this, _| {
+            this.orchestrator.hook = None;
+            async {}
+        })
+        .detach();
+        self.sync_ctrl_hook(window, cx);
+    }
+
+    /// Re-reads Settings › Orchestrator and installs or removes the hook.
+    pub fn apply_orchestrator_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_orchestrator_settings();
+        self.sync_ctrl_hook(window, cx);
+    }
+
+    /// Whether the keyboard hook is installed now.
+    pub fn global_ctrl_installed(&self) -> bool {
+        self.orchestrator.hook.is_some()
+    }
+
+    /// Installs or removes the keyboard hook to match the settings.
+    pub(super) fn sync_ctrl_hook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let o = &mut self.orchestrator;
+        let want = o.hook_allowed && o.double_ctrl && o.double_ctrl_everywhere;
+        if !want {
+            // Dropping it unhooks and ends its thread.
+            o.hook = None;
+            o.hook_error = None;
+            return;
+        }
+        if o.hook.is_some() {
+            return;
+        }
+        let (fired, taps) = async_channel::bounded(4);
+        match GlobalCtrl::install(fired) {
+            Ok(hook) => {
+                o.hook = Some(hook);
+                o.hook_error = None;
+                o.double_tap.reset();
+                cx.spawn_in(window, async move |this, cx| {
+                    while taps.recv().await.is_ok() {
+                        let handled = this.update_in(cx, |this, window, cx| {
+                            this.on_global_double_ctrl(window, cx);
+                        });
+                        if handled.is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
+            Err(err) => o.hook_error = Some(err),
+        }
+    }
+
+    /// A double tap seen by the keyboard hook, in Bhippi or in another app:
+    /// brings Bhippi forward with the bubble open (or closes the bubble when
+    /// Bhippi is already in front with it open).
+    fn on_global_double_ctrl(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.orchestrator.open && window.is_window_active() {
+            self.close_orchestrator(cx);
+            return;
+        }
+        window.activate_window();
+        if !self.orchestrator.open {
+            self.open_orchestrator(window, cx);
+        }
+        cx.notify();
     }
 
     /// Starts a new run: a fresh Orchestrator chat.
@@ -485,6 +649,14 @@ impl Shell {
             .hub()
             .with_store(|s| OrchestratorSettings::load(s))
             .max_children;
+        let budget = chat.as_ref().map(|c| self.workspace.read(cx).hub().run_budget(&c.id));
+        let reached = budget.is_some_and(|b| b.is_reached());
+        let budget_text = budget.map(|b| match b {
+            bhippi_core::orchestrator::Budget::Unlimited { spent } => {
+                format!(" · {}", bhippi_core::orchestrator::usd(spent))
+            }
+            b => format!(" · {}", b.describe()),
+        });
         let working = matches!(status, ChatStatus::Running | ChatStatus::Queued);
         let (status_text, dot) = match status {
             ChatStatus::Running | ChatStatus::Queued => ("Working…", rgba(0xf5b400ff)),
@@ -520,12 +692,28 @@ impl Shell {
             .border_color(theme.border)
             .child(img(art::mark()).size(px(18.)))
             .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(14.)).child("Orchestrator"))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_faint)
-                    .child(format!("{spawned} of {max} chats this run")),
-            )
+            .child(div().text_size(px(12.)).text_color(theme.text_faint).child(format!(
+                "{spawned} of {max} chats{}",
+                budget_text.clone().unwrap_or_default()
+            )))
+            .when(reached, |header| {
+                header.child(
+                    div()
+                        .id("orch-budget-reached")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .h(px(22.))
+                        .px_2()
+                        .rounded(px(6.))
+                        .bg(rgba(0xf5b40026))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgba(0xf5b400ff))
+                        .child(icon(Icon::AlertCircle).size(px(13.)).text_color(rgba(0xf5b400ff)))
+                        .child("Budget reached"),
+                )
+            })
             .child(div().flex_1())
             .child(
                 header_button("orch-new-run", Icon::Plus, "New run", &theme).on_click(
@@ -623,6 +811,14 @@ impl Shell {
                 .child(div().text_color(glass::faint()).child("·"))
                 .children(logo)
                 .child(div().text_color(glass::muted()).child(agent_name))
+                .when(reached, |pill| {
+                    pill.child(div().text_color(glass::faint()).child("·")).child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgba(0xf5b400ff))
+                            .child("Budget reached"),
+                    )
+                })
             })
             .when(mic_on, |pill| {
                 pill.child(div().w(px(2.)))
@@ -668,6 +864,10 @@ impl Shell {
         let hint_text: SharedString = if mic_on {
             let engine = self.orchestrator.voice.name();
             format!("Pause to send · press the mic to send now · {engine} speech").into()
+        } else if reached {
+            "Budget reached: the run can't start or message chats · raise it in Settings › \
+             Orchestrator or start a new run"
+                .into()
         } else {
             "Double-tap Ctrl or Esc to close · work keeps running".into()
         };

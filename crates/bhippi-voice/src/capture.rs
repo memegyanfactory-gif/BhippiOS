@@ -19,14 +19,24 @@ impl Mic {
         &self.name
     }
 
-    /// Opens the default input device. `on_frame` gets each 20 ms frame of
-    /// 16 kHz mono audio; `on_error` hears about a lost device.
+    /// Opens the input device called `device` (the default when `None` or
+    /// when no device has that name any more). `on_frame` gets each 20 ms
+    /// frame of 16 kHz mono audio; `on_error` hears about a lost device.
     pub fn open(
+        device: Option<&str>,
         on_frame: impl FnMut(Vec<f32>) + Send + 'static,
         on_error: impl FnMut(String) + Send + 'static,
     ) -> Result<Self, VoiceError> {
         let host = cpal::default_host();
-        let device = host.default_input_device().ok_or(VoiceError::NoMicrophone)?;
+        let chosen = device.and_then(|wanted| {
+            let devices: Vec<cpal::Device> = host.input_devices().ok()?.collect();
+            let names: Vec<String> = devices.iter().map(device_name).collect();
+            pick_device(&names, Some(wanted)).map(|ix| devices[ix].clone())
+        });
+        let device = match chosen {
+            Some(device) => device,
+            None => host.default_input_device().ok_or(VoiceError::NoMicrophone)?,
+        };
         let name = device
             .description()
             .map(|d| d.name().to_string())
@@ -62,6 +72,47 @@ impl Mic {
 pub fn default_device_name() -> Option<String> {
     let device = cpal::default_host().default_input_device()?;
     device.description().ok().map(|d| d.name().to_string())
+}
+
+/// The names of the input devices (microphones), without opening any.
+pub fn input_devices() -> Vec<String> {
+    let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
+    unique(devices.map(|d| device_name(&d)).collect())
+}
+
+/// The names of the output devices (speakers, headphones), without opening any.
+pub fn output_devices() -> Vec<String> {
+    let Ok(devices) = cpal::default_host().output_devices() else { return Vec::new() };
+    unique(devices.map(|d| device_name(&d)).collect())
+}
+
+pub(crate) fn device_name(device: &cpal::Device) -> String {
+    device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Audio device".into())
+}
+
+/// Names in order, each once.
+fn unique(names: Vec<String>) -> Vec<String> {
+    let mut seen = Vec::new();
+    for name in names {
+        if !seen.contains(&name) {
+            seen.push(name);
+        }
+    }
+    seen
+}
+
+/// Which of `names` is the saved device `wanted`: the exact name, else the
+/// same name in another case (Windows sometimes changes it). `None` when
+/// nothing was chosen or the device is gone (the default is used then).
+pub fn pick_device(names: &[String], wanted: Option<&str>) -> Option<usize> {
+    let wanted = wanted?.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    names
+        .iter()
+        .position(|n| n == wanted)
+        .or_else(|| names.iter().position(|n| n.eq_ignore_ascii_case(wanted)))
 }
 
 fn build<T>(
@@ -100,6 +151,27 @@ where
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_saved_device_is_found_by_name() {
+        let names: Vec<String> =
+            ["Microphone (Realtek)", "Headset (USB)"].map(String::from).to_vec();
+        assert_eq!(pick_device(&names, Some("Headset (USB)")), Some(1));
+        assert_eq!(pick_device(&names, Some("headset (usb)")), Some(1));
+        assert_eq!(pick_device(&names, Some("Gone")), None);
+        assert_eq!(pick_device(&names, Some("  ")), None);
+        assert_eq!(pick_device(&names, None), None);
+        assert_eq!(unique(vec!["a".into(), "b".into(), "a".into()]), ["a", "b"]);
+    }
+
+    /// Lists the devices (nothing is opened). Run by hand only.
+    #[test]
+    #[ignore = "reads this PC's audio devices"]
+    fn devices_are_listed() {
+        eprintln!("inputs: {:?}", input_devices());
+        eprintln!("outputs: {:?}", output_devices());
+        assert!(!output_devices().is_empty());
+    }
+
     /// Opens the real default mic for one second (nothing is kept) and checks
     /// that 16 kHz frames arrive. Run by hand only.
     #[test]
@@ -107,6 +179,7 @@ mod tests {
     fn the_default_mic_delivers_frames() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mic = Mic::open(
+            None,
             move |frame| {
                 let _ = tx.send(frame);
             },

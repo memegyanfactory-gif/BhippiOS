@@ -241,6 +241,9 @@ fn main() -> Result<()> {
                 // The smoke run never starts voice, so it never opens the mic.
                 if !smoke_run {
                     shell.start_voice(window, cx);
+                    // Double-tap Ctrl Everywhere's keyboard hook (if turned on);
+                    // never in the smoke run.
+                    shell.allow_global_ctrl(window, cx);
                 }
                 // Offline (BHIPPI_OFFLINE) and the smoke run make no requests.
                 shell.start_updates(startup, smoke_run, cx);

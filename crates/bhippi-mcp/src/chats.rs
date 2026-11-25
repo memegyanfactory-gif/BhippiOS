@@ -1,6 +1,8 @@
 //! Chat tools: `handoff_create` for every chat, and the Orchestrator's
-//! tools (`project_list`, `project_create`, `project_open`, `chat_spawn`,
-//! `chat_send`, `chat_status`, `chat_result`) for its own chat only.
+//! tools (`project_list`, `project_create`, `project_open`,
+//! `project_continue`, `chat_spawn`, `chat_send`, `chat_status`,
+//! `chat_result`, `app_state`, `app_navigate`) for its own chat only.
+//! `chat_spawn` and `chat_send` stop when the run's cost budget is reached.
 //!
 //! [`ChatTools`] parses arguments, applies the guard rails and words the
 //! answers; [`ChatOps`] does the work. [`CoreChatOps`] is the real one, over
@@ -9,7 +11,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use bhippi_core::orchestrator::OrchestratorSettings;
+use bhippi_core::app_nav::{AppView, NavTarget, parse_nav_target};
+use bhippi_core::orchestrator::{Budget, OrchestratorSettings};
 use bhippi_core::{ChatHub, HandoffRequest, HubNotice, NewChat, Placement};
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, PermissionMode};
 use serde_json::{Value, json};
@@ -72,6 +75,19 @@ pub struct HandoffArgs {
     pub note: Option<String>,
     /// The caller's own brief; `None` lets Bhippi write one from the transcript.
     pub brief: Option<String>,
+    /// An existing chat to hand the work to (id or planet name).
+    pub to_chat: Option<String>,
+    /// Another project for the new chat (name or folder).
+    pub project: Option<String>,
+}
+
+/// What `project_continue` found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContinueInfo {
+    pub project: ProjectInfo,
+    /// The project's most recent chat with its latest reply; `None` when the
+    /// project had no chat yet (a new one was opened).
+    pub chat: Option<(ChatInfo, Option<String>)>,
 }
 
 /// What the chat tools need. `chat` arguments are a chat id or a planet name.
@@ -90,6 +106,16 @@ pub trait ChatOps: Send + Sync {
     /// The chat's latest finished reply.
     fn result(&self, chat: &str) -> Result<(ChatInfo, Option<String>), String>;
     fn handoff(&self, from_chat_id: &str, args: HandoffArgs) -> Result<ChatInfo, String>;
+    /// The run's spending against its budget (`lead` is the Orchestrator chat).
+    fn budget(&self, lead: &str) -> Budget;
+    /// What the user is looking at.
+    fn app_view(&self) -> AppView;
+    /// Chats that are running, queued or waiting for the user.
+    fn active_chats(&self) -> Vec<ChatInfo>;
+    /// Shows `target` (names are resolved); says what is shown.
+    fn navigate(&self, target: NavTarget) -> Result<String, String>;
+    /// Opens a project and its most recent chat.
+    fn continue_project(&self, name: &str) -> Result<ContinueInfo, String>;
 }
 
 /// The chat tools over any [`ChatOps`].
@@ -97,15 +123,30 @@ pub struct ChatTools {
     ops: Arc<dyn ChatOps>,
 }
 
-const ORCHESTRATION: [&str; 7] = [
+const ORCHESTRATION: [&str; 10] = [
     "project_list",
     "project_create",
     "project_open",
+    "project_continue",
     "chat_spawn",
     "chat_send",
     "chat_status",
     "chat_result",
+    "app_state",
+    "app_navigate",
 ];
+
+/// "idle", "running", … and what it means for the caller.
+fn state_line(chat: &ChatInfo) -> String {
+    match chat.status {
+        ChatStatus::Running | ChatStatus::Queued => format!("{} is still working.", chat.name),
+        ChatStatus::Waiting => {
+            format!("{} is waiting for the user (an approval or a question).", chat.name)
+        }
+        ChatStatus::Error => format!("{} stopped with an error.", chat.name),
+        ChatStatus::Idle | ChatStatus::Done => format!("{} has finished its turn.", chat.name),
+    }
+}
 
 fn text_arg(args: &Value, key: &str) -> Option<String> {
     args.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from)
@@ -135,15 +176,19 @@ impl ChatTools {
     fn handoff_tool() -> Value {
         tool(
             "handoff_create",
-            "Hand your work to a new chat in the same project, for example to switch to another \
-             agent or model. Bhippi writes a brief from this conversation (goal, latest requests, \
-             decisions, tasks, changed files) unless you pass your own, starts the new chat in the \
-             same folder and branch, and links both chats. Use it when the user asks for a handoff.",
+            "Hand your work to another chat, for example to switch to another agent or model. \
+             By default a new chat in the same project, same folder and branch; or an existing \
+             chat (`to_chat`), or a new chat in another project (`project`). Bhippi writes a \
+             brief from this conversation (goal, latest requests, decisions, tasks, changed \
+             files) unless you pass your own, and links both chats; you get a short report here \
+             when the other chat finishes its first turn. Use it when the user asks for a handoff.",
             json!({
-                "agent": { "type": "string", "description": "Agent id for the new chat: claude, codex, gemini, opencode, … Default: your own agent." },
-                "model": { "type": "string", "description": "Model id for the new chat. Default: the agent's default." },
+                "agent": { "type": "string", "description": "Agent id for a new chat: claude, codex, gemini, opencode, … Default: your own agent." },
+                "model": { "type": "string", "description": "Model id for a new chat. Default: the agent's default." },
                 "note": { "type": "string", "description": "A note added to the brief." },
                 "brief": { "type": "string", "description": "Your own brief in markdown, instead of Bhippi's." },
+                "to_chat": { "type": "string", "description": "An existing chat (id or planet name) to continue the work instead of a new one. It must not be busy." },
+                "project": { "type": "string", "description": "Another project (name) for the new chat. Default: this chat's project." },
             }),
             &[],
         )
@@ -171,10 +216,18 @@ impl ChatTools {
                 &["name"],
             ),
             tool(
+                "project_continue",
+                "Pick up a project where it was left: shows the project with its most recent chat \
+                 and returns that chat's status and latest reply. Continue the work with chat_send.",
+                json!({ "project": { "type": "string", "description": "Project name (see project_list)." } }),
+                &["project"],
+            ),
+            tool(
                 "chat_spawn",
                 "Start a new agent chat in a project and send it a brief as its first message. \
                  Returns the chat id. The chat shows in the project's sidebar, marked as started by \
-                 the Orchestrator. There is a limit on chats per Orchestrator run.",
+                 the Orchestrator. There is a limit on chats per Orchestrator run and a cost \
+                 budget for them.",
                 json!({
                     "project": { "type": "string", "description": "Project name (see project_list)." },
                     "agent": { "type": "string", "description": "Agent id: claude, codex, gemini, opencode, … Default: the user's default agent." },
@@ -201,6 +254,21 @@ impl ChatTools {
                 json!({ "chat": chat_arg() }),
                 &["chat"],
             ),
+            tool(
+                "app_state",
+                "What Bhippi is showing (desktop, projects window, Mission Control, settings; \
+                 the focused project and chat, the chats and side panes on screen), the chats \
+                 that are running or waiting for the user, and this run's spending.",
+                json!({}),
+                &[],
+            ),
+            tool(
+                "app_navigate",
+                "Show something to the user: \"desktop\", \"mission control\", \"settings\", \
+                 \"settings <page>\" (e.g. \"settings voice\"), \"project <name>\" or \"chat <name>\".",
+                json!({ "target": { "type": "string", "description": "What to show, e.g. \"project Invoice Tracker\", \"chat Venus\", \"settings orchestrator\"." } }),
+                &["target"],
+            ),
         ]
     }
 
@@ -214,10 +282,13 @@ impl ChatTools {
             model: text_arg(args, "model"),
             note: text_arg(args, "note"),
             brief: text_arg(args, "brief"),
+            to_chat: text_arg(args, "to_chat"),
+            project: text_arg(args, "project"),
         };
         let chat = self.ops.handoff(from, request)?;
         Ok(format!(
-            "Handed off to {}. The brief was sent as its first message; it continues on its own.\n{}",
+            "Handed off to {}. The brief was sent to it; it continues on its own, and a short \
+             report appears in this chat when it finishes its first turn.\n{}",
             chat.name,
             chat.line()
         ))
@@ -248,7 +319,59 @@ impl ChatTools {
                 let project = self.ops.open_project(&required(args, "name", name)?)?;
                 Ok(format!("Showing {} to the user.", project.name))
             }
+            "project_continue" => {
+                let found = self.ops.continue_project(&required(args, "project", name)?)?;
+                let project = &found.project;
+                Ok(match found.chat {
+                    None => format!(
+                        "{} has no chats yet; a new chat is open in it. Start work there with \
+                         chat_spawn.",
+                        project.name
+                    ),
+                    Some((chat, reply)) => {
+                        let reply = match reply {
+                            Some(reply) => format!("Its latest reply:\n\n{reply}"),
+                            None => "It has not replied yet.".into(),
+                        };
+                        format!(
+                            "Showing {} with its latest chat, {}.\n{}\n{} {reply}",
+                            project.name,
+                            chat.name,
+                            chat.line(),
+                            state_line(&chat)
+                        )
+                    }
+                })
+            }
+            "app_state" => {
+                let view = self.ops.app_view();
+                let active = self.ops.active_chats();
+                let mut out = view.describe();
+                if active.is_empty() {
+                    out.push_str("\nNo chat is running or waiting.");
+                } else {
+                    out.push_str("\nRunning or waiting:");
+                    for chat in &active {
+                        out.push_str(&format!("\n- {}", chat.line()));
+                    }
+                }
+                let (used, max) = (self.ops.children(me), self.ops.max_children());
+                let budget = self.ops.budget(me);
+                out.push_str(&format!(
+                    "\nThis run: {used} of {max} chats started, spent {}{}.",
+                    budget.describe(),
+                    if budget.is_reached() { " (budget reached)" } else { "" }
+                ));
+                Ok(out)
+            }
+            "app_navigate" => {
+                let target = parse_nav_target(&required(args, "target", name)?)?;
+                self.ops.navigate(target)
+            }
             "chat_spawn" => {
+                if let Some(refusal) = self.ops.budget(me).refusal(name) {
+                    return Err(refusal);
+                }
                 let (used, max) = (self.ops.children(me), self.ops.max_children());
                 if used >= max {
                     return Err(format!(
@@ -273,6 +396,9 @@ impl ChatTools {
                 ))
             }
             "chat_send" => {
+                if let Some(refusal) = self.ops.budget(me).refusal(name) {
+                    return Err(refusal);
+                }
                 let chat = self
                     .ops
                     .send(&required(args, "chat", name)?, &required(args, "text", name)?)?;
@@ -281,21 +407,7 @@ impl ChatTools {
             "chat_status" => Ok(self.ops.chat(&required(args, "chat", name)?)?.line()),
             "chat_result" => {
                 let (chat, reply) = self.ops.result(&required(args, "chat", name)?)?;
-                let state = match chat.status {
-                    ChatStatus::Running | ChatStatus::Queued => {
-                        format!("{} is still working.", chat.name)
-                    }
-                    ChatStatus::Waiting => {
-                        format!(
-                            "{} is waiting for the user (an approval or a question).",
-                            chat.name
-                        )
-                    }
-                    ChatStatus::Error => format!("{} stopped with an error.", chat.name),
-                    ChatStatus::Idle | ChatStatus::Done => {
-                        format!("{} has finished its turn.", chat.name)
-                    }
-                };
+                let state = state_line(&chat);
                 Ok(match reply {
                     Some(reply) => format!("{state} Its latest reply:\n\n{reply}"),
                     None => format!("{state} It has not replied yet."),
@@ -548,6 +660,11 @@ impl ChatOps for CoreChatOps {
         let source = self.hub.chat(from_chat_id).map_err(|e| e.to_string())?;
         let agent = args.agent.unwrap_or_else(|| source.agent_id.clone());
         self.check_agent(&agent)?;
+        let to_chat = args.to_chat.as_deref().map(|c| self.find_chat(c)).transpose()?;
+        let project_id = match args.project.as_deref() {
+            Some(name) => Some(self.find_project(name)?.id),
+            None => None,
+        };
         let draft =
             self.hub.draft_brief(&source.id, args.note.as_deref()).map_err(|e| e.to_string())?;
         let brief = match args.brief {
@@ -566,6 +683,8 @@ impl ChatOps for CoreChatOps {
             .hub
             .handoff(HandoffRequest {
                 from_chat_id: source.id,
+                to_chat_id: to_chat.map(|c| c.id),
+                project_id,
                 agent_id: agent,
                 model,
                 effort: None,
@@ -576,6 +695,73 @@ impl ChatOps for CoreChatOps {
             })
             .map_err(|e| e.to_string())?;
         Ok(self.info(&outcome.chat))
+    }
+
+    fn budget(&self, lead: &str) -> Budget {
+        self.hub.run_budget(lead)
+    }
+
+    fn app_view(&self) -> AppView {
+        self.hub.app_view()
+    }
+
+    fn active_chats(&self) -> Vec<ChatInfo> {
+        let hidden = self.orchestrator_project_id();
+        let chats = self.hub.active_chats().unwrap_or_default();
+        chats
+            .iter()
+            .filter(|c| Some(&c.project_id) != hidden.as_ref())
+            .map(|c| self.info(c))
+            .collect()
+    }
+
+    fn navigate(&self, target: NavTarget) -> Result<String, String> {
+        let (resolved, said) = match target {
+            NavTarget::Desktop => (NavTarget::Desktop, "Showing the desktop.".to_string()),
+            NavTarget::MissionControl => {
+                (NavTarget::MissionControl, "Showing Mission Control.".to_string())
+            }
+            NavTarget::Settings(section) => {
+                let said = match &section {
+                    Some(page) => format!("Showing Settings › {page}."),
+                    None => "Showing Settings.".to_string(),
+                };
+                (NavTarget::Settings(section), said)
+            }
+            NavTarget::Project(name) => {
+                let project = self.find_project(&name)?;
+                let said = format!("Showing {}.", project.name);
+                (NavTarget::Project(project.id), said)
+            }
+            NavTarget::Chat(name) => {
+                let chat = self.find_chat(&name)?;
+                if chat.archived {
+                    return Err(format!("{} is archived.", chat.planet_name));
+                }
+                if self.orchestrator_project_id().is_some_and(|id| id == chat.project_id) {
+                    return Err("That is the Orchestrator's own chat; it is already open.".into());
+                }
+                let info = self.info(&chat);
+                (NavTarget::Chat(chat.id), format!("Showing {} in {}.", info.name, info.project))
+            }
+        };
+        self.hub.notify(HubNotice::Navigate(resolved));
+        Ok(said)
+    }
+
+    fn continue_project(&self, name: &str) -> Result<ContinueInfo, String> {
+        let project = self.find_project(name)?;
+        let chats = self.hub.with_store(|s| s.chats_in_project(&project.id)).unwrap_or_default();
+        let latest = chats.into_iter().filter(|c| !c.archived).max_by_key(|c| c.updated_at);
+        let info = self.project_info(&project);
+        let Some(chat) = latest else {
+            // Opening a project without chats starts one, as the sidebar does.
+            self.hub.notify(HubNotice::Navigate(NavTarget::Project(project.id)));
+            return Ok(ContinueInfo { project: info, chat: None });
+        };
+        self.hub.notify(HubNotice::Navigate(NavTarget::Chat(chat.id.clone())));
+        let reply = self.hub.last_reply(&chat.id).map_err(|e| e.to_string())?;
+        Ok(ContinueInfo { project: info, chat: Some((self.info(&chat), reply)) })
     }
 }
 
@@ -701,7 +887,10 @@ mod tests {
         let s = setup();
         let listed = s.tools.list(&s.lead);
         assert_eq!(names(&listed)[..2], ["handoff_create", "project_list"]);
-        assert_eq!(listed.len(), 8);
+        assert_eq!(listed.len(), 11);
+        for name in ["project_continue", "app_state", "app_navigate"] {
+            assert!(names(&listed).contains(&name), "{name}");
+        }
 
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
@@ -813,6 +1002,214 @@ mod tests {
         let seen: Vec<HubNotice> = std::iter::from_fn(|| notices.try_recv().ok()).collect();
         assert!(seen.contains(&HubNotice::ProjectsChanged));
         assert!(seen.iter().any(|n| matches!(n, HubNotice::ShowProject(_))));
+    }
+
+    fn usage(cost: f64) -> bhippi_protocol::AgentEvent {
+        AgentEvent::Usage {
+            input_tokens: None,
+            output_tokens: None,
+            cache_tokens: None,
+            cost_usd: Some(cost),
+            context_used: None,
+            context_limit: None,
+        }
+    }
+
+    #[test]
+    fn spawning_and_sending_stop_when_the_budget_is_reached() {
+        let s = setup();
+        OrchestratorSettings { budget_cents: 100, ..Default::default() }
+            .save(&s.store.lock().unwrap())
+            .unwrap();
+        let (error, text) =
+            call(&s.tools, &s.lead, "chat_spawn", json!({ "project": "Shop", "brief": "one" }));
+        assert!(!error, "{text}");
+        let mercury = wait_for_reply(&s.tools, &s.lead, "Mercury");
+        assert!(mercury.contains("Echo: one"));
+        let id = s
+            .hub
+            .with_store(|st| st.list_chats())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.planet_name == "Mercury")
+            .unwrap()
+            .id;
+        s.store.lock().unwrap().append_event(&id, &usage(0.6)).unwrap();
+        let (_, state) = call(&s.tools, &s.lead, "app_state", json!({}));
+        assert!(state.contains("This run: 1 of 6 chats started, spent $0.60 of $1.00."), "{state}");
+        s.store.lock().unwrap().append_event(&id, &usage(0.4)).unwrap();
+
+        for (tool, args) in [
+            ("chat_spawn", json!({ "project": "Shop", "brief": "two" })),
+            ("chat_send", json!({ "chat": "Mercury", "text": "more" })),
+        ] {
+            let (error, text) = call(&s.tools, &s.lead, tool, args);
+            assert!(error && text.starts_with("Budget reached"), "{tool}: {text}");
+            assert!(text.contains("$1.00 of its $1.00") && text.contains(tool), "{text}");
+        }
+        // Checking on chats still works.
+        let (error, _) = call(&s.tools, &s.lead, "chat_result", json!({ "chat": "Mercury" }));
+        assert!(!error);
+        let (_, state) = call(&s.tools, &s.lead, "app_state", json!({}));
+        assert!(state.ends_with("spent $1.00 of $1.00 (budget reached)."), "{state}");
+        // No limit: spawning works again.
+        OrchestratorSettings { budget_cents: 0, ..Default::default() }
+            .save(&s.store.lock().unwrap())
+            .unwrap();
+        let (error, text) =
+            call(&s.tools, &s.lead, "chat_spawn", json!({ "project": "Shop", "brief": "three" }));
+        assert!(!error, "{text}");
+    }
+
+    #[test]
+    fn app_state_says_what_is_shown_and_running() {
+        let s = setup();
+        s.hub.set_app_view(&AppView {
+            active: true,
+            screen: "projects window".into(),
+            project: Some("Shop".into()),
+            chat: Some("Mercury".into()),
+            panes: vec!["Mercury".into()],
+            side_panes: vec!["Session".into()],
+            ..Default::default()
+        });
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
+        let busy = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
+        s.store.lock().unwrap().set_chat_status(&busy.id, ChatStatus::Waiting).unwrap();
+        let (error, text) = call(&s.tools, &s.lead, "app_state", json!({}));
+        assert!(!error, "{text}");
+        assert!(
+            text.starts_with("Showing: projects window\nFocused chat: Mercury in Shop"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Running or waiting:\n- Mercury — project Shop, Echo, waiting"),
+            "{text}"
+        );
+        // The lead itself (in the hidden project) is not listed even while it runs.
+        let lead = s.lead.chat_id.clone().unwrap();
+        s.store.lock().unwrap().set_chat_status(&lead, ChatStatus::Running).unwrap();
+        let (_, text) = call(&s.tools, &s.lead, "app_state", json!({}));
+        assert_eq!(text.matches("\n- ").count(), 1, "{text}");
+    }
+
+    #[test]
+    fn app_navigate_resolves_names_and_tells_the_ui() {
+        let s = setup();
+        let notices = s._core.notices();
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].clone();
+        let venus = {
+            let mut store = s.store.lock().unwrap();
+            store.create_chat(&project.id, "echo").unwrap()
+        };
+        let cases = [
+            ("desktop", "Showing the desktop.", NavTarget::Desktop),
+            ("mission control", "Showing Mission Control.", NavTarget::MissionControl),
+            (
+                "settings voice",
+                "Showing Settings › Voice.",
+                NavTarget::Settings(Some("Voice".into())),
+            ),
+            ("project shop", "Showing Shop.", NavTarget::Project(project.id.clone())),
+            (
+                &format!("chat {}", venus.planet_name),
+                &format!("Showing {} in Shop.", venus.planet_name),
+                NavTarget::Chat(venus.id.clone()),
+            ),
+        ];
+        for (target, said, notice) in cases {
+            let (error, text) =
+                call(&s.tools, &s.lead, "app_navigate", json!({ "target": target }));
+            assert!(!error && text == said, "{target}: {text}");
+            let seen: Vec<HubNotice> = std::iter::from_fn(|| notices.try_recv().ok()).collect();
+            assert!(seen.contains(&HubNotice::Navigate(notice)), "{target}: {seen:?}");
+        }
+        for (target, problem) in [
+            ("project Nowhere", "Projects: Shop"),
+            ("chat Pluto", "no chat"),
+            ("settings wallpaper", "no settings page"),
+            ("kitchen", "Targets:"),
+        ] {
+            let (error, text) =
+                call(&s.tools, &s.lead, "app_navigate", json!({ "target": target }));
+            assert!(error && text.contains(problem), "{target}: {text}");
+        }
+        let lead = s.lead.chat_id.clone().unwrap();
+        let (error, text) =
+            call(&s.tools, &s.lead, "app_navigate", json!({ "target": format!("chat {lead}") }));
+        assert!(error && text.contains("Orchestrator's own chat"), "{text}");
+    }
+
+    #[test]
+    fn project_continue_opens_the_latest_chat() {
+        let s = setup();
+        let notices = s._core.notices();
+        let (error, text) =
+            call(&s.tools, &s.lead, "project_continue", json!({ "project": "Shop" }));
+        assert!(!error && text.starts_with("Shop has no chats yet"), "{text}");
+        assert!(
+            std::iter::from_fn(|| notices.try_recv().ok())
+                .any(|n| matches!(n, HubNotice::Navigate(NavTarget::Project(_))))
+        );
+
+        call(&s.tools, &s.lead, "chat_spawn", json!({ "project": "Shop", "brief": "Build it" }));
+        wait_for_reply(&s.tools, &s.lead, "Mercury");
+        let (error, text) =
+            call(&s.tools, &s.lead, "project_continue", json!({ "project": "shop" }));
+        assert!(!error, "{text}");
+        assert!(text.starts_with("Showing Shop with its latest chat, Mercury."), "{text}");
+        assert!(
+            text.contains("Mercury has finished its turn.") && text.ends_with("Echo: Build it"),
+            "{text}"
+        );
+        let mercury = s
+            .hub
+            .with_store(|st| st.list_chats())
+            .unwrap()
+            .into_iter()
+            .find(|c| c.planet_name == "Mercury")
+            .unwrap();
+        assert!(
+            std::iter::from_fn(|| notices.try_recv().ok())
+                .any(|n| n == HubNotice::Navigate(NavTarget::Chat(mercury.id.clone())))
+        );
+        let (error, text) =
+            call(&s.tools, &s.lead, "project_continue", json!({ "project": "Nowhere" }));
+        assert!(error && text.contains("no project"), "{text}");
+    }
+
+    #[test]
+    fn a_chat_hands_off_to_an_existing_chat() {
+        let s = setup();
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
+        let (source, other) = {
+            let mut store = s.store.lock().unwrap();
+            (
+                store.create_chat(&project, "echo").unwrap(),
+                store.create_chat(&project, "echo").unwrap(),
+            )
+        };
+        s.hub.send(&source.id, "Plan the database").unwrap();
+        wait_for_reply(&s.tools, &s.lead, &source.id);
+        let caller = Caller { chat_id: Some(source.id.clone()), name: source.planet_name.clone() };
+        let (error, text) =
+            call(&s.tools, &caller, "handoff_create", json!({ "to_chat": other.planet_name }));
+        assert!(!error, "{text}");
+        assert!(text.starts_with(&format!("Handed off to {}.", other.planet_name)), "{text}");
+        wait_for_reply(&s.tools, &s.lead, &other.id);
+        // The source gets a report once the other chat finished its turn.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let events = s.store.lock().unwrap().list_events(&source.id).unwrap();
+            if events.iter().any(|e| matches!(e, AgentEvent::HandoffReport { ok: true, .. })) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no report");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (error, text) =
+            call(&s.tools, &caller, "handoff_create", json!({ "project": "Nowhere" }));
+        assert!(error && text.contains("no project"), "{text}");
     }
 
     #[test]

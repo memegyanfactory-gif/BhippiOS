@@ -191,7 +191,8 @@ impl Worker {
                 Msg::Speak(text) => {
                     let text = speakable(&text, SPEAK_LIMIT);
                     if !text.is_empty() {
-                        self.speaker().speak(&text);
+                        let device = self.config.settings.speaker.clone();
+                        self.speaker().speak(&text, device);
                     }
                     Vec::new()
                 }
@@ -238,6 +239,10 @@ impl Worker {
             self.engine = None;
         }
         self.mic_failed = false;
+        // Another microphone: the open one closes, and the next need opens the new one.
+        if config.settings.mic != self.config.settings.mic {
+            self.close_mic();
+        }
         self.pipeline.set_config(config.pipeline());
         self.config = config;
 
@@ -330,6 +335,7 @@ impl Worker {
             let (frames, failures) = (self.tx.clone(), self.tx.clone());
             let failed = Arc::new(Mutex::new(false));
             let opened = Mic::open(
+                self.config.settings.mic.as_deref(),
                 move |frame| {
                     let _ = frames.send(Msg::Audio(frame));
                 },

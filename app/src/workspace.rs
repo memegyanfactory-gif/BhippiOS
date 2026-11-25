@@ -155,6 +155,10 @@ pub enum WorkspaceEvent {
     },
     /// The sidebar's empty state asked for a new project.
     NewProject,
+    /// The Orchestrator's `app_navigate`: show the desktop, Mission Control
+    /// or a settings page (projects and chats are opened here first, then
+    /// arrive as `ShowProject`).
+    Navigate(bhippi_core::app_nav::NavTarget),
 }
 
 /// One chat on screen, with its own live view.
@@ -403,7 +407,34 @@ impl Workspace {
                 self.open_project(&project_id, window, cx);
                 cx.emit(WorkspaceEvent::ShowProject(project_id));
             }
+            HubNotice::Navigate(target) => {
+                use bhippi_core::app_nav::NavTarget;
+                self.reload(window, cx);
+                match target {
+                    NavTarget::Project(project_id) => {
+                        self.open_project(&project_id, window, cx);
+                        cx.emit(WorkspaceEvent::ShowProject(project_id));
+                    }
+                    NavTarget::Chat(chat_id) => {
+                        let project = self.chats.iter().find(|c| c.id == chat_id);
+                        let project_id = project.map(|c| c.project_id.clone()).unwrap_or_default();
+                        self.open_chat(&chat_id, OpenMode::Replace, window, cx);
+                        cx.emit(WorkspaceEvent::ShowProject(project_id));
+                    }
+                    NavTarget::MissionControl => {
+                        self.set_overview(true, cx);
+                        cx.emit(WorkspaceEvent::Navigate(NavTarget::MissionControl));
+                    }
+                    other => cx.emit(WorkspaceEvent::Navigate(other)),
+                }
+                cx.notify();
+            }
         }
+    }
+
+    /// The side column's panes, top to bottom.
+    pub fn side_tabs(&self) -> &[PaneTab] {
+        &self.side
     }
 
     pub(crate) fn agent_name(&self, id: &str) -> String {

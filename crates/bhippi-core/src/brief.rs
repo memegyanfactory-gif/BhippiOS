@@ -162,6 +162,88 @@ pub fn build_brief(input: &BriefInput<'_>) -> String {
     out
 }
 
+/// The one-off message that asks a chat's own agent to write its handoff brief.
+pub fn agent_brief_prompt(source_name: &str, note: Option<&str>) -> String {
+    let mut prompt = format!(
+        "Bhippi: the user is handing this chat's work to another agent. Write the handoff \
+         brief for that agent now, from what you know of this conversation and the code. Reply \
+         with the brief only, in markdown, starting with the line \"{BRIEF_TITLE}{source_name}\" \
+         and then these sections: ## Goal, ## Done, ## Left to do, ## Key files, ## Decisions, \
+         ## How to verify. Be short and factual. Do not change any files for this."
+    );
+    if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty()) {
+        prompt.push_str(&format!("\n\nThe user's note for the next agent: {note}"));
+    }
+    prompt
+}
+
+/// The brief from an agent's reply to [`agent_brief_prompt`]: given the
+/// title if it left it out, with the changed files git sees (and the user's
+/// note) added when the reply does not list them. `None` for an empty reply.
+pub fn finish_agent_brief(
+    reply: &str,
+    source_name: &str,
+    changed_files: &[String],
+    note: Option<&str>,
+) -> Option<String> {
+    let reply = reply.trim();
+    if reply.is_empty() {
+        return None;
+    }
+    let mut brief = if reply.starts_with(BRIEF_TITLE) {
+        reply.to_string()
+    } else {
+        format!("{BRIEF_TITLE}{source_name}\n\n{reply}")
+    };
+    if !changed_files.is_empty() && !brief.contains("## Changed files") {
+        let files: Vec<String> = changed_files.iter().take(MAX_FILES).cloned().collect();
+        section(&mut brief, "Changed files", &bullets(&files));
+    }
+    if let Some(note) = note.map(str::trim).filter(|n| !n.is_empty())
+        && !brief.contains(note)
+    {
+        section(&mut brief, "Note from the user", note);
+    }
+    Some(brief.trim_end().to_string())
+}
+
+/// The longest report summary, in characters.
+const MAX_REPORT: usize = 180;
+
+/// The first lines of a reply, for the report card in the source chat:
+/// markdown marks and code dropped, at most two lines and about 180 characters.
+pub fn report_summary(reply: &str) -> String {
+    let mut lines = Vec::new();
+    let mut in_code = false;
+    for line in reply.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        let plain = trimmed.trim_start_matches(['#', '>', '-', '*', ' ']).replace("**", "");
+        let plain = plain.replace('`', "");
+        if in_code || plain.trim().is_empty() {
+            continue;
+        }
+        lines.push(one_paragraph(&plain));
+        if lines.len() == 2 {
+            break;
+        }
+    }
+    clip(&lines.join(" "), MAX_REPORT)
+}
+
+/// What the report card says: "Venus finished: …".
+pub fn report_text(chat_name: &str, summary: &str, ok: bool) -> String {
+    match (ok, summary.trim()) {
+        (false, "") => format!("{chat_name} stopped with an error."),
+        (false, summary) => format!("{chat_name} stopped with an error: {summary}"),
+        (true, "") => format!("{chat_name} finished without a reply."),
+        (true, summary) => format!("{chat_name} finished: {summary}"),
+    }
+}
+
 /// The goal section of a message that is itself a brief.
 fn goal_of_brief(text: &str) -> Option<&str> {
     if !text.starts_with(BRIEF_TITLE) {
@@ -246,6 +328,43 @@ mod tests {
     use bhippi_protocol::{FileChange, PlanItem};
 
     use super::*;
+
+    #[test]
+    fn report_text_reads_naturally() {
+        assert_eq!(
+            report_text("Venus", "Added the page.", true),
+            "Venus finished: Added the page."
+        );
+        assert_eq!(report_text("Venus", " ", true), "Venus finished without a reply.");
+        assert_eq!(report_text("Mars", "", false), "Mars stopped with an error.");
+        assert_eq!(report_text("Mars", "no auth", false), "Mars stopped with an error: no auth");
+    }
+
+    #[test]
+    fn report_summary_keeps_the_first_lines() {
+        let reply = "## Done\n\nI added **checkout** to `shop.rs`.\n```rust\nfn x() {}\n```\n- tests pass\n- third";
+        assert_eq!(report_summary(reply), "Done I added checkout to shop.rs.");
+        let long = "word ".repeat(100);
+        let summary = report_summary(&long);
+        assert!(summary.ends_with('…') && summary.chars().count() <= MAX_REPORT + 1, "{summary}");
+        assert_eq!(report_summary("  \n\n"), "");
+    }
+
+    #[test]
+    fn an_agent_brief_gets_its_title_files_and_note() {
+        let files = vec!["src/a.rs".to_string()];
+        let brief =
+            finish_agent_brief("## Goal\nShip it", "Sun", &files, Some("Use SQLite")).unwrap();
+        assert!(brief.starts_with("# Handoff from Sun\n\n## Goal\nShip it"), "{brief}");
+        assert!(brief.contains("## Changed files\n- src/a.rs"), "{brief}");
+        assert!(brief.ends_with("## Note from the user\nUse SQLite"), "{brief}");
+        let own = "# Handoff from Sun\n## Goal\nx\n## Changed files\n- b.rs";
+        assert_eq!(finish_agent_brief(own, "Sun", &files, None).unwrap(), own);
+        assert_eq!(finish_agent_brief("  ", "Sun", &files, None), None);
+        let prompt = agent_brief_prompt("Sun", Some("be quick"));
+        assert!(prompt.contains("# Handoff from Sun") && prompt.contains("## How to verify"));
+        assert!(prompt.ends_with("The user's note for the next agent: be quick"));
+    }
 
     fn user(text: &str) -> AgentEvent {
         AgentEvent::UserMessage { message_id: "u".into(), text: text.into() }

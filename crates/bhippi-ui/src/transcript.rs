@@ -27,6 +27,19 @@ pub enum TranscriptItem {
     AccountChange(AccountChange),
     /// A link to the chat this one handed work to, or continues from.
     Handoff(HandoffLink),
+    /// "Venus finished: …": the chat this one handed work to finished its first turn.
+    HandoffReport(HandoffReport),
+}
+
+/// The report a handoff's source chat gets back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoffReport {
+    pub handoff_id: String,
+    pub chat_id: String,
+    pub chat_name: String,
+    /// The first lines of its reply.
+    pub summary: String,
+    pub ok: bool,
 }
 
 /// "Handed off to Venus" / "Continued from Mercury".
@@ -42,6 +55,9 @@ pub struct HandoffLink {
 pub struct UserMessage {
     pub message_id: String,
     pub text: String,
+    /// The message is a handoff brief from this chat (shown as a brief card,
+    /// not a bubble): the first message after a "Continued from" link.
+    pub brief_from: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -174,6 +190,8 @@ pub struct Transcript {
     index: HashMap<Key, usize>,
     last_user_ix: Option<usize>,
     plan_ix: Option<usize>,
+    /// A "Continued from" link was just added: the next user message is its brief.
+    brief_from_next: Option<String>,
 }
 
 impl Transcript {
@@ -353,15 +371,32 @@ impl Transcript {
                 None,
                 TranscriptItem::AccountChange(AccountChange::Resumed { account: account.clone() }),
             )),
-            AgentEvent::Handoff { handoff_id, direction, chat_id, chat_name } => Some(self.push(
-                None,
-                TranscriptItem::Handoff(HandoffLink {
-                    handoff_id: handoff_id.clone(),
-                    direction: *direction,
-                    chat_id: chat_id.clone(),
-                    chat_name: chat_name.clone(),
-                }),
-            )),
+            AgentEvent::Handoff { handoff_id, direction, chat_id, chat_name } => {
+                if *direction == HandoffDirection::From {
+                    self.brief_from_next = Some(chat_name.clone());
+                }
+                Some(self.push(
+                    None,
+                    TranscriptItem::Handoff(HandoffLink {
+                        handoff_id: handoff_id.clone(),
+                        direction: *direction,
+                        chat_id: chat_id.clone(),
+                        chat_name: chat_name.clone(),
+                    }),
+                ))
+            }
+            AgentEvent::HandoffReport { handoff_id, chat_id, chat_name, summary, ok } => {
+                Some(self.push(
+                    None,
+                    TranscriptItem::HandoffReport(HandoffReport {
+                        handoff_id: handoff_id.clone(),
+                        chat_id: chat_id.clone(),
+                        chat_name: chat_name.clone(),
+                        summary: summary.clone(),
+                        ok: *ok,
+                    }),
+                ))
+            }
             AgentEvent::Error { message, fatal } => Some(self.push(
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
@@ -380,6 +415,7 @@ impl Transcript {
         let item = TranscriptItem::User(UserMessage {
             message_id: message_id.to_string(),
             text: text.to_string(),
+            brief_from: self.brief_from_next.take(),
         });
         let ix = self.push(Some(key), item);
         self.last_user_ix = Some(ix);
@@ -581,7 +617,8 @@ impl Transcript {
                 TranscriptItem::Error(_)
                 | TranscriptItem::AccountNotice(_)
                 | TranscriptItem::AccountChange(_)
-                | TranscriptItem::Handoff(_) => continue,
+                | TranscriptItem::Handoff(_)
+                | TranscriptItem::HandoffReport(_) => continue,
             };
             self.index.insert(key, ix);
         }
@@ -698,7 +735,11 @@ mod tests {
         assert_eq!(t.len(), 2);
         assert_eq!(
             t.items()[0],
-            TranscriptItem::User(UserMessage { message_id: "u1".into(), text: "hi".into() })
+            TranscriptItem::User(UserMessage {
+                message_id: "u1".into(),
+                text: "hi".into(),
+                brief_from: None
+            })
         );
         assert_eq!(assistant_texts(&t), vec![("m1", "Hello", false)]);
     }
@@ -1104,6 +1145,52 @@ mod tests {
             &t.items()[3],
             TranscriptItem::Handoff(HandoffLink { direction: HandoffDirection::To, chat_id, .. })
                 if chat_id == "c2"
+        ));
+    }
+
+    #[test]
+    fn the_message_after_continued_from_is_the_brief() {
+        let user = |id: &str, text: &str| AgentEvent::UserMessage {
+            message_id: id.into(),
+            text: text.into(),
+        };
+        let events = [
+            user("u0", "earlier"),
+            AgentEvent::Handoff {
+                handoff_id: "h1".into(),
+                direction: HandoffDirection::From,
+                chat_id: "c1".into(),
+                chat_name: "Sun".into(),
+            },
+            user("u1", "# Handoff from Sun"),
+            user("u2", "thanks"),
+            // Replaying the same message keeps its mark.
+            user("u1", "# Handoff from Sun"),
+        ];
+        let t = Transcript::from_events(&events);
+        let briefs: Vec<Option<&str>> = t
+            .items()
+            .iter()
+            .filter_map(|i| match i {
+                TranscriptItem::User(m) => Some(m.brief_from.as_deref()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(briefs, [None, Some("Sun"), None]);
+    }
+
+    #[test]
+    fn a_report_becomes_its_own_card() {
+        let t = Transcript::from_events(&[AgentEvent::HandoffReport {
+            handoff_id: "h1".into(),
+            chat_id: "c2".into(),
+            chat_name: "Venus".into(),
+            summary: "Added the page.".into(),
+            ok: true,
+        }]);
+        assert!(matches!(
+            &t.items()[0],
+            TranscriptItem::HandoffReport(r) if r.chat_name == "Venus" && r.ok && r.summary == "Added the page."
         ));
     }
 }

@@ -16,6 +16,8 @@ const DICTATION: &str = "voice.dictation";
 const DICTATION_SHORTCUT: &str = "voice.dictation_shortcut";
 const ENGINE: &str = "voice.engine";
 const SILENCE_MS: &str = "voice.silence_ms";
+const MIC: &str = "voice.mic";
+const SPEAKER: &str = "voice.speaker";
 
 pub const DEFAULT_SILENCE_MS: u32 = 800;
 pub const MIN_SILENCE_MS: u32 = 300;
@@ -71,6 +73,10 @@ pub struct VoiceSettings {
     pub engine: Engine,
     /// Quiet time that ends an utterance (auto-send delay).
     pub silence_ms: u32,
+    /// The microphone by name; `None` follows the Windows default.
+    pub mic: Option<String>,
+    /// Where spoken replies play, by name; `None` follows the Windows default.
+    pub speaker: Option<String>,
 }
 
 impl Default for VoiceSettings {
@@ -85,6 +91,8 @@ impl Default for VoiceSettings {
             dictation_shortcut: false,
             engine: Engine::Windows,
             silence_ms: DEFAULT_SILENCE_MS,
+            mic: None,
+            speaker: None,
         }
     }
 }
@@ -110,6 +118,8 @@ impl VoiceSettings {
             silence_ms: get(SILENCE_MS)
                 .and_then(|v| v.parse().ok())
                 .map_or(defaults.silence_ms, |v: u32| v.clamp(MIN_SILENCE_MS, MAX_SILENCE_MS)),
+            mic: get(MIC).filter(|d| !d.trim().is_empty()),
+            speaker: get(SPEAKER).filter(|d| !d.trim().is_empty()),
         }
     }
 
@@ -123,7 +133,9 @@ impl VoiceSettings {
         store.set_setting(DICTATION, flag(self.dictation))?;
         store.set_setting(DICTATION_SHORTCUT, flag(self.dictation_shortcut))?;
         store.set_setting(ENGINE, self.engine.id())?;
-        store.set_setting(SILENCE_MS, &self.silence_ms.to_string())
+        store.set_setting(SILENCE_MS, &self.silence_ms.to_string())?;
+        store.set_setting(MIC, self.mic.as_deref().unwrap_or(""))?;
+        store.set_setting(SPEAKER, self.speaker.as_deref().unwrap_or(""))
     }
 
     /// Something needs the mic open all the time (wake word or voice dictation).
@@ -160,10 +172,17 @@ mod tests {
             dictation_shortcut: true,
             engine: Engine::Deepgram,
             silence_ms: 1200,
+            mic: Some("Microphone (USB Audio Device)".into()),
+            speaker: Some("Headphones (Realtek® Audio)".into()),
         };
         chosen.save(&store).unwrap();
         assert_eq!(VoiceSettings::load(&store), chosen);
         assert!(chosen.always_listening());
+        // Back to the Windows defaults.
+        let defaults = VoiceSettings { mic: None, speaker: None, ..chosen };
+        defaults.save(&store).unwrap();
+        let loaded = VoiceSettings::load(&store);
+        assert_eq!((loaded.mic, loaded.speaker), (None, None));
     }
 
     #[test]

@@ -46,6 +46,14 @@
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
+//!   Phase 6 second half: `budget-reached` (the bubble after the run's
+//!   chats spent its budget, made small for the run), `handoff-existing`
+//!   (the dialog handing Sun to the existing chat Mercury), `handoff-report`
+//!   (Sun with the "… finished" report cards), `brief-card` (Mercury, which
+//!   got Sun's agent-written brief, showing the "Handoff brief" card),
+//!   `settings-voice-devices` (Settings › Voice with made-up microphones and
+//!   speakers; nothing is listed or opened). The run never installs the
+//!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -236,6 +244,29 @@ pub fn run(
                             workspace.open_handoff(&id, window, cx);
                         }
                     }
+                    "handoff-existing" => {
+                        let sun = workspace.chats().iter().find(|c| c.planet_name == "Sun");
+                        if let (Some(sun), Some(mercury)) = (sun.map(|c| c.id.clone()), &mercury) {
+                            workspace.show_alone_with_tab(&sun, "session", window, cx);
+                            workspace.open_handoff(&sun, window, cx);
+                            workspace.set_handoff_destination(None, Some(mercury.clone()), cx);
+                        }
+                    }
+                    "handoff-report" => {
+                        let sun = workspace.chats().iter().find(|c| c.planet_name == "Sun");
+                        if let Some(id) = sun.map(|c| c.id.clone()) {
+                            workspace.show_alone_with_tab(&id, "session", window, cx);
+                        }
+                    }
+                    "brief-card" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                            // Scrolled to the brief Sun's agent wrote.
+                            if let Some(view) = workspace.chat_view(id).cloned() {
+                                view.update(cx, |v, cx| v.scroll_to_bottom(cx));
+                            }
+                        }
+                    }
                     "handoff-card" | "handoff-source" => {
                         let target = handoff_target.clone().filter(|_| show == "handoff-card");
                         let sun = workspace.chats().iter().find(|c| c.planet_name == "Sun");
@@ -273,6 +304,21 @@ pub fn run(
             });
             let _ = window.update(cx, |shell, window, cx| match show.as_str() {
                 "desktop" => shell.close_window(cx),
+                "budget-reached" => {
+                    // The run's chats spent $0.25 (a "usage" turn); a $0.20 budget is reached.
+                    let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut settings =
+                        bhippi_core::orchestrator::OrchestratorSettings::load(&locked);
+                    settings.budget_cents = 20;
+                    let _ = settings.save(&locked);
+                    drop(locked);
+                    shell.close_window(cx);
+                    shell.open_orchestrator(window, cx);
+                }
+                "settings-voice-devices" => {
+                    shell.demo_voice_devices();
+                    shell.open_settings(Section::Voice, cx);
+                }
                 "orchestrator" => {
                     shell.close_window(cx);
                     shell.open_orchestrator(window, cx);
@@ -690,6 +736,12 @@ async fn check(
             }
             Err(err) => failures.push(format!("handoff: {err}")),
         }
+        // Sun's own agent writes the brief, and the work goes to the
+        // existing chat Mercury, which reports back to Sun.
+        match handoff_existing_check(window, store, &chat_ids[0], &chat_ids[1], &timer, cx).await {
+            Ok(report) => handoff["existing"] = report,
+            Err(err) => failures.push(format!("handoff to an existing chat: {err}")),
+        }
     }
 
     // The Orchestrator: open the bubble (its run uses the demo agent here),
@@ -720,8 +772,9 @@ async fn check(
         match (opened, endpoint) {
             (Some((true, Some(lead))), Some((host, token))) => {
                 let lead_id = lead.clone();
+                let check_store = store.clone();
                 let task = cx.background_executor().spawn(async move {
-                    orchestrator_check(&host, &token, &lead_id, "Demo Project")
+                    orchestrator_check(&host, &token, &lead_id, "Demo Project", &check_store)
                 });
                 match task.await {
                     Ok(report) => orchestrator = report,
@@ -745,6 +798,30 @@ async fn check(
             other => failures.push(format!("the Orchestrator did not open: {other:?}")),
         }
         let _ = window.update(cx, |shell, _, cx| shell.close_orchestrator(cx));
+
+        // Double-tap Ctrl Everywhere turned on: the smoke run still never
+        // installs the keyboard hook.
+        let hook = window.update(cx, |shell, window, cx| {
+            let saved = {
+                let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut settings = bhippi_core::orchestrator::OrchestratorSettings::load(&locked);
+                settings.double_ctrl_everywhere = true;
+                settings.save(&locked).is_ok()
+            };
+            shell.apply_orchestrator_settings(window, cx);
+            let installed = shell.global_ctrl_installed();
+            let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut settings = bhippi_core::orchestrator::OrchestratorSettings::load(&locked);
+            settings.double_ctrl_everywhere = false;
+            let _ = settings.save(&locked);
+            drop(locked);
+            shell.apply_orchestrator_settings(window, cx);
+            (saved, installed)
+        });
+        match hook {
+            Ok((true, false)) => orchestrator["hookInstalled"] = serde_json::json!(false),
+            other => failures.push(format!("the keyboard hook in the smoke run: {other:?}")),
+        }
     }
 
     // The desktop: Today counts what just happened; a new project gets a folder and a repo.
@@ -985,6 +1062,117 @@ async fn handoff_check(
     Ok((report, target))
 }
 
+/// "Let <agent> write the brief" in the dialog on Sun (the demo agent
+/// answers), then the handoff to the existing chat Mercury: Mercury gets
+/// the brief as a brief card, and Sun gets a report once Mercury finished.
+async fn handoff_existing_check(
+    window: WindowHandle<Shell>,
+    store: &SharedStore,
+    source: &str,
+    target: &str,
+    timer: &impl Fn(u64) -> gpui::Task<()>,
+    cx: &mut AsyncApp,
+) -> Result<serde_json::Value, String> {
+    let (source_id, target_id) = (source.to_string(), target.to_string());
+    ws(window, cx, |w, window, cx| w.open_handoff(&source_id, window, cx))
+        .map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        timer(100).await;
+        let state = ws(window, cx, |w, _, cx| w.handoff_draft(cx)).map_err(|e| e.to_string())?;
+        match state {
+            Some((false, brief)) if !brief.is_empty() => break,
+            Some(_) if Instant::now() < deadline => {}
+            other => return Err(format!("the brief was not drafted: {other:?}")),
+        }
+    }
+    ws(window, cx, |w, _, cx| w.ask_agent_for_brief(cx)).map_err(|e| e.to_string())?;
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let written = loop {
+        timer(100).await;
+        let state = ws(window, cx, |w, _, _| w.handoff_agent_state()).map_err(|e| e.to_string())?;
+        match state {
+            Some((false, Some(result))) => break result,
+            Some(_) if Instant::now() < deadline => {}
+            other => return Err(format!("the agent did not write the brief: {other:?}")),
+        }
+    };
+    let brief = ws(window, cx, |w, _, cx| w.handoff_draft(cx).map(|d| d.1))
+        .map_err(|e| e.to_string())?
+        .unwrap_or_default();
+    if written.is_err() || !brief.starts_with("# Handoff from Sun") || !brief.contains("fake") {
+        return Err(format!("the agent's brief: {written:?}: {brief}"));
+    }
+    let destination = target_id.clone();
+    let chosen = ws(window, cx, |w, window, cx| {
+        w.set_handoff_destination(None, Some(destination), cx);
+        let chosen = w.handoff_destination();
+        w.send_handoff(window, cx);
+        chosen
+    })
+    .map_err(|e| e.to_string())?;
+    if chosen.as_ref().and_then(|c| c.1.as_deref()) != Some(target) {
+        return Err(format!("Mercury could not be picked: {chosen:?}"));
+    }
+    // Mercury gets the link and the brief, replies, and Sun gets the report.
+    let deadline = Instant::now() + Duration::from_secs(40);
+    let (target_events, report) = loop {
+        timer(150).await;
+        let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let target_events = locked.list_events(target).unwrap_or_default();
+        let source_events = locked.list_events(source).unwrap_or_default();
+        drop(locked);
+        let report = source_events.iter().find_map(|e| match e {
+            AgentEvent::HandoffReport { chat_id, summary, ok, chat_name, .. }
+                if chat_id == target =>
+            {
+                Some((chat_name.clone(), summary.clone(), *ok))
+            }
+            _ => None,
+        });
+        if let Some(report) = report {
+            break (target_events, report);
+        }
+        if Instant::now() > deadline {
+            let types: Vec<&str> = source_events.iter().map(AgentEvent::type_name).collect();
+            return Err(format!("no report in Sun: {types:?}"));
+        }
+    };
+    let got_brief = target_events.windows(2).any(|pair| {
+        matches!(&pair[0], AgentEvent::Handoff { direction: bhippi_protocol::HandoffDirection::From, chat_name, .. } if chat_name == "Sun")
+            && matches!(&pair[1], AgentEvent::UserMessage { text, .. } if *text == brief.trim())
+    });
+    if !got_brief || report.0 != "Mercury" || !report.2 {
+        return Err(format!("Mercury got the brief {got_brief}; report {report:?}"));
+    }
+    // On screen: Mercury shows the brief as a card, Sun the report card.
+    timer(300).await;
+    let cards = ws(window, cx, |w, window, cx| {
+        let brief_card = w.chat_view(&target_id).map(|v| {
+            v.read(cx).transcript().items().iter().any(|i| {
+                matches!(i, bhippi_ui::TranscriptItem::User(m) if m.brief_from.as_deref() == Some("Sun"))
+            })
+        });
+        w.open_chat(&source_id, OpenMode::Replace, window, cx);
+        let report_card = w.chat_view(&source_id).map(|v| {
+            v.read(cx).transcript().items().iter().any(|i| {
+                matches!(i, bhippi_ui::TranscriptItem::HandoffReport(r) if r.chat_name == "Mercury")
+            })
+        });
+        (brief_card, report_card)
+    })
+    .map_err(|e| e.to_string())?;
+    if cards != (Some(true), Some(true)) {
+        return Err(format!("cards on screen (brief, report): {cards:?}"));
+    }
+    Ok(serde_json::json!({
+        "agentBrief": written.ok(),
+        "briefLines": brief.lines().count(),
+        "to": "Mercury",
+        "report": bhippi_core::brief::report_text(&report.0, &report.1, report.2),
+    }))
+}
+
 /// Uses the Orchestrator's MCP tools over HTTP as its agent would:
 /// tools/list has them, chat_spawn starts a demo chat, chat_result returns
 /// its reply. A plain chat's path must not offer them.
@@ -993,6 +1181,7 @@ fn orchestrator_check(
     token: &str,
     lead: &str,
     project: &str,
+    store: &SharedStore,
 ) -> Result<serde_json::Value, String> {
     use serde_json::{Value, json};
     let path = format!("/mcp/{lead}");
@@ -1006,7 +1195,8 @@ fn orchestrator_check(
     };
     let call = |id: u64, name: &str, args: Value| -> Result<String, String> {
         let reply = post(json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call",
-            "params": { "name": name, "arguments": args } }))?;
+            "params": { "name": name, "arguments": args } }))
+        .map_err(|e| format!("{name}: {e}"))?;
         let text = reply["result"]["content"][0]["text"].as_str().unwrap_or_default().to_string();
         if reply["result"]["isError"] == true {
             return Err(format!("{name}: {text}"));
@@ -1034,6 +1224,9 @@ fn orchestrator_check(
         "chat_status",
         "chat_result",
         "handoff_create",
+        "project_continue",
+        "app_state",
+        "app_navigate",
     ] {
         if !tools.iter().any(|t| t == needed) {
             return Err(format!("tools/list lacks {needed}: {tools:?}"));
@@ -1092,11 +1285,106 @@ fn orchestrator_check(
     if plain_tools.contains(&"chat_spawn") || !plain_tools.contains(&"handoff_create") {
         return Err(format!("a plain chat's tools: {plain_tools:?}"));
     }
+
+    // app_navigate moves the UI and app_state reports it (published each frame).
+    let wait_state = |id: u64, wanted: &str| -> Result<String, String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let state = call(id, "app_state", json!({}))?;
+            if state.contains(wanted) {
+                return Ok(state);
+            }
+            if Instant::now() > deadline {
+                return Err(format!("app_state never showed {wanted:?}: {state}"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let shown = call(8, "app_navigate", json!({ "target": format!("project {project}") }))?;
+    if shown != format!("Showing {project}.") {
+        return Err(format!("app_navigate project: {shown}"));
+    }
+    let state_project = wait_state(9, &format!("in {project}"))?;
+    let settings = call(10, "app_navigate", json!({ "target": "settings voice" }))?;
+    let state_settings = wait_state(11, "Showing: settings › Voice")?;
+    call(12, "app_navigate", json!({ "target": "desktop" }))?;
+    let state_desktop = wait_state(13, "Showing: desktop")?;
+    if !state_desktop.contains("This run: 1 of 6 chats started, spent $0.00 of $5.00.") {
+        return Err(format!("app_state's run line: {state_desktop}"));
+    }
+    match call(14, "app_navigate", json!({ "target": "kitchen" })) {
+        Err(err) if err.contains("Targets:") => {}
+        other => return Err(format!("app_navigate to nowhere: {other:?}")),
+    }
+    // project_continue shows the project's latest chat (the one just spawned) and its reply.
+    let continued = call(15, "project_continue", json!({ "project": project }))?;
+    if !continued.starts_with(&format!("Showing {project} with its latest chat"))
+        || !continued.contains("has finished its turn")
+        || !continued.contains("latest reply")
+    {
+        return Err(format!("project_continue: {continued}"));
+    }
+    let state_continued = wait_state(16, "Showing: projects window")?;
+
+    // The budget: $0.20 for this run; a "usage" turn of the demo agent costs
+    // $0.25, after which spawning and sending are refused.
+    let set_budget = |cents: u32| {
+        let locked = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = bhippi_core::orchestrator::OrchestratorSettings::load(&locked);
+        settings.budget_cents = cents;
+        let _ = settings.save(&locked);
+    };
+    set_budget(20);
+    let costly = call(
+        17,
+        "chat_spawn",
+        json!({ "project": project, "agent": DEMO_AGENT, "brief": "Report your usage" }),
+    )?;
+    let costly_id = costly
+        .split("[chat id ")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap_or_default()
+        .to_string();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        std::thread::sleep(Duration::from_millis(150));
+        let result = call(18, "chat_result", json!({ "chat": costly_id }))?;
+        if result.contains("has finished") {
+            break;
+        }
+        if Instant::now() > deadline {
+            return Err(format!("the usage chat never finished: {result}"));
+        }
+    }
+    let refused_spawn = call(19, "chat_spawn", json!({ "project": project, "brief": "more" }));
+    let refused_send = call(20, "chat_send", json!({ "chat": chat, "text": "more" }));
+    let budget_state = call(21, "app_state", json!({}))?;
+    set_budget(bhippi_core::orchestrator::DEFAULT_BUDGET_CENTS);
+    match (&refused_spawn, &refused_send) {
+        (Err(a), Err(b)) if a.contains("Budget reached") && b.contains("Budget reached") => {}
+        other => return Err(format!("the budget did not stop the run: {other:?}")),
+    }
+    if !budget_state.contains("spent $0.25 of $0.20 (budget reached)") {
+        return Err(format!("app_state after the budget: {budget_state}"));
+    }
+    let line = |text: &str, prefix: &str| {
+        text.lines().find(|l| l.starts_with(prefix)).unwrap_or_default().to_string()
+    };
     Ok(json!({
         "tools": tools.len(),
         "spawned": spawned.lines().next(),
         "status": status,
         "result": result.lines().next(),
+        "navigate": [shown, settings],
+        "appState": [
+            line(&state_project, "Focused chat"),
+            line(&state_settings, "Showing"),
+            line(&state_desktop, "Showing"),
+            line(&state_continued, "Focused chat"),
+        ],
+        "projectContinue": continued.lines().next(),
+        "budget": refused_spawn.err().map(|e| e.chars().take(80).collect::<String>()),
     }))
 }
 

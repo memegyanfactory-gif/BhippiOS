@@ -282,6 +282,18 @@ pub enum AgentEvent {
         chat_id: String,
         chat_name: String,
     },
+    /// Written by the core in the source chat of a handoff once the chat
+    /// it handed to finished its first turn: "Venus finished: …".
+    HandoffReport {
+        handoff_id: String,
+        /// The chat that took the work over, and its planet name.
+        chat_id: String,
+        chat_name: String,
+        /// The first lines of its reply (empty when it gave none).
+        summary: String,
+        /// False when its first turn ended in an error.
+        ok: bool,
+    },
     Error {
         message: String,
         #[serde(default)]
@@ -321,6 +333,7 @@ impl AgentEvent {
             Self::NoAccountAvailable { .. } => "no-account-available",
             Self::AccountResumed { .. } => "account-resumed",
             Self::Handoff { .. } => "handoff",
+            Self::HandoffReport { .. } => "handoff-report",
             Self::Error { .. } => "error",
         }
     }
@@ -358,6 +371,13 @@ mod tests {
                 direction: HandoffDirection::To,
                 chat_id: "c".into(),
                 chat_name: "Venus".into(),
+            },
+            AgentEvent::HandoffReport {
+                handoff_id: "h".into(),
+                chat_id: "c".into(),
+                chat_name: "Venus".into(),
+                summary: "Done.".into(),
+                ok: true,
             },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];

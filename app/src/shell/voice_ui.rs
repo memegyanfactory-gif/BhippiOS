@@ -35,7 +35,17 @@ pub struct VoiceState {
     pub deepgram_saved: bool,
     /// The default microphone's name, read once when Settings › Voice opens.
     pub mic_name: Option<Option<String>>,
+    /// Microphones and speakers by name, read once when Settings › Voice
+    /// opens (listing opens nothing).
+    pub devices: Option<AudioDevices>,
     pub key_input: Option<Entity<TextInput>>,
+}
+
+/// The audio devices Settings › Voice offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AudioDevices {
+    pub inputs: Vec<String>,
+    pub outputs: Vec<String>,
 }
 
 impl Shell {
@@ -320,6 +330,10 @@ impl Shell {
         if self.voice.mic_name.is_none() && self.voice.service.is_some() {
             // Reads the device list only; nothing is opened.
             self.voice.mic_name = Some(bhippi_voice::capture::default_device_name());
+            self.voice.devices = Some(AudioDevices {
+                inputs: bhippi_voice::capture::input_devices(),
+                outputs: bhippi_voice::capture::output_devices(),
+            });
         }
         let save = |change: fn(&mut VoiceSettings)| {
             move |this: &mut Shell,
@@ -432,13 +446,16 @@ impl Shell {
                 },
             ));
 
-        let mic = match self.voice.mic_name.clone().flatten() {
-            Some(name) => format!("Uses the Windows default microphone: {name}."),
-            None if self.voice.service.is_none() => {
+        let mic = match (&s.mic, self.voice.mic_name.clone().flatten()) {
+            (Some(chosen), _) => format!("Uses the microphone {chosen}."),
+            (None, Some(name)) => format!("Uses the Windows default microphone: {name}."),
+            (None, None) if self.voice.service.is_none() && self.voice.devices.is_none() => {
                 "Voice is not running in this session.".to_string()
             }
-            None => "No microphone found.".to_string(),
+            (None, None) => "No microphone found.".to_string(),
         };
+        let mic_choices = self.device_choices(true, s.mic.as_deref(), cx);
+        let speaker_choices = self.device_choices(false, s.speaker.as_deref(), cx);
 
         div()
             .flex()
@@ -451,6 +468,18 @@ impl Shell {
                  for that). {mic} Windows shows its own mic icon in the taskbar whenever \
                  the mic is open."
             )))
+            .child(setting_row(
+                "Microphone",
+                "What the Orchestrator's mic, the wake word and dictation listen to. A device \
+                 that is unplugged falls back to the Windows default.",
+                mic_choices,
+            ))
+            .child(setting_row(
+                "Speaker",
+                "Where spoken replies play. Bhippi plays them on the chosen device itself \
+                 (Windows' own speech playback can only use the default output).",
+                speaker_choices,
+            ))
             .child(setting_row(
                 "Voice input",
                 "The Orchestrator's mic button records you and sends what you say when you pause.",
@@ -529,6 +558,99 @@ impl Shell {
                     .on_click(cx.listener(save(|s| s.dictation_shortcut = !s.dictation_shortcut))),
             ))
             .into_any_element()
+    }
+
+    /// "System default" and every device, as buttons; the saved one is lit.
+    /// A saved device that is not plugged in shows too, marked.
+    fn device_choices(
+        &self,
+        input: bool,
+        chosen: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(devices) = &self.voice.devices else {
+            return div()
+                .text_color(glass::muted())
+                .child("Voice is not running in this session.")
+                .into_any_element();
+        };
+        let names = if input { &devices.inputs } else { &devices.outputs };
+        let kind = if input { "mic" } else { "speaker" };
+        let mut row = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.)).child(
+            button(SharedString::from(format!("voice-{kind}-default")), "System default")
+                .when(chosen.is_none(), |b| b.bg(rgba(0xffffff33)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_voice_device(input, None);
+                    cx.notify();
+                })),
+        );
+        let mut shown: Vec<String> = names.clone();
+        if let Some(saved) = chosen
+            && bhippi_voice::capture::pick_device(names, Some(saved)).is_none()
+        {
+            shown.push(saved.to_string());
+        }
+        for (ix, name) in shown.iter().enumerate() {
+            let missing = ix >= names.len();
+            let selected = chosen.is_some_and(|c| c.eq_ignore_ascii_case(name));
+            let label = if missing { format!("{name} (not connected)") } else { name.clone() };
+            let pick = name.clone();
+            row = row.child(
+                button(SharedString::from(format!("voice-{kind}-{ix}")), label)
+                    .when(selected, |b| b.bg(rgba(0xffffff33)))
+                    .when(missing, |b| b.opacity(0.6))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_voice_device(input, Some(pick.clone()));
+                        cx.notify();
+                    })),
+            );
+        }
+        if names.is_empty() {
+            row = row.child(div().text_color(glass::muted()).child(if input {
+                "No microphone found."
+            } else {
+                "No speaker found."
+            }));
+        }
+        row.into_any_element()
+    }
+
+    /// Saves the microphone (`input`) or speaker; `None` is the Windows default.
+    fn set_voice_device(&mut self, input: bool, name: Option<String>) {
+        let store = self.store.clone();
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = VoiceSettings::load(&store);
+        if input {
+            settings.mic = name;
+        } else {
+            settings.speaker = name;
+        }
+        let saved = settings.save(&store);
+        drop(store);
+        if let Err(err) = saved {
+            self.error = Some(format!("Could not save: {err}").into());
+        }
+        self.apply_voice_settings();
+    }
+
+    /// Made-up devices for the smoke run's screenshot (nothing is listed or opened).
+    pub fn demo_voice_devices(&mut self) {
+        self.voice.devices = Some(AudioDevices {
+            inputs: vec!["Microphone (Realtek(R) Audio)".into(), "Headset (USB Audio)".into()],
+            outputs: vec![
+                "Speakers (Realtek(R) Audio)".into(),
+                "Headset (USB Audio)".into(),
+                "Monitor (NVIDIA High Definition Audio)".into(),
+            ],
+        });
+        let store = self.store.clone();
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = VoiceSettings::load(&store);
+        settings.mic = Some("Headset (USB Audio)".into());
+        settings.speaker = Some("Bluetooth Speaker".into());
+        let _ = settings.save(&store);
+        drop(store);
+        self.load_voice_settings();
     }
 
     fn edit_deepgram_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {

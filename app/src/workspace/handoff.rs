@@ -1,8 +1,10 @@
-//! The "Hand off…" dialog: pick the agent and model that continue a chat's
-//! work, add a note, edit the brief Bhippi drafted, and send it to a new
-//! chat in the same project.
+//! The "Hand off…" dialog: pick where a chat's work continues (a new chat in
+//! this project or another one, or an existing chat), the agent and model of
+//! a new chat, add a note, edit the brief Bhippi drafted (or let the chat's
+//! own agent write it), and send it.
 
-use bhippi_core::{BriefDraft, HandoffRequest, HubError};
+use bhippi_core::{AGENT_BRIEF_TIMEOUT, BriefDraft, HandoffRequest, HubError};
+use bhippi_protocol::ChatStatus;
 use bhippi_ui::TextInput;
 use bhippi_ui::composer::model_label;
 use bhippi_ui::icons::{Icon, icon};
@@ -19,6 +21,17 @@ use super::{OpenMode, Workspace};
 pub(super) struct HandoffDialog {
     from_chat_id: String,
     from_name: String,
+    from_project_id: String,
+    /// The source chat's agent id (for "Let <agent> write the brief").
+    from_agent: String,
+    /// The project the work goes to.
+    project_id: String,
+    /// An existing chat that continues the work; `None` makes a new chat.
+    to_chat: Option<String>,
+    /// The source chat's agent is writing the brief.
+    agent_writing: bool,
+    /// What happened to the agent's brief (written, or why Bhippi's was kept).
+    agent_result: Option<Result<String, String>>,
     /// The source chat's worktree branch, if it has one.
     branch: Option<String>,
     agent_id: String,
@@ -58,7 +71,7 @@ impl Workspace {
         let brief = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Writing the brief…", cx);
-            input.set_max_lines(9, cx);
+            input.set_max_lines(7, cx);
             input
         });
         // Enter in the note sends; the brief takes Shift+Enter for new lines.
@@ -78,6 +91,12 @@ impl Workspace {
         self.handoff = Some(HandoffDialog {
             from_chat_id: chat.id.clone(),
             from_name: chat.planet_name.clone(),
+            from_project_id: chat.project_id.clone(),
+            from_agent: chat.agent_id.clone(),
+            project_id: chat.project_id.clone(),
+            to_chat: None,
+            agent_writing: false,
+            agent_result: None,
             branch: chat.branch.clone(),
             agent_id: chat.agent_id.clone(),
             model: chat.model.clone(),
@@ -124,6 +143,100 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Where the work goes: a project (`None`: the source's) and an existing
+    /// chat in it (`None`: a new chat).
+    pub fn set_handoff_destination(
+        &mut self,
+        project_id: Option<String>,
+        to_chat: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dialog) = &mut self.handoff else { return };
+        dialog.project_id = project_id.unwrap_or_else(|| dialog.from_project_id.clone());
+        dialog.to_chat = to_chat.filter(|id| {
+            self.chats.iter().any(|c| c.id == *id && c.project_id == dialog.project_id)
+        });
+        dialog.error = None;
+        cx.notify();
+    }
+
+    /// The open dialog's destination: (project id, existing chat id).
+    pub fn handoff_destination(&self) -> Option<(String, Option<String>)> {
+        let dialog = self.handoff.as_ref()?;
+        Some((dialog.project_id.clone(), dialog.to_chat.clone()))
+    }
+
+    /// Whether the agent's brief is being written, and how it went.
+    pub fn handoff_agent_state(&self) -> Option<(bool, Option<Result<String, String>>)> {
+        let dialog = self.handoff.as_ref()?;
+        Some((dialog.agent_writing, dialog.agent_result.clone()))
+    }
+
+    /// "Let <agent> write the brief": a one-off turn in the source chat asks
+    /// its agent for the brief, which replaces the text when it arrives.
+    /// On failure or timeout Bhippi's brief stays.
+    pub fn ask_agent_for_brief(&mut self, cx: &mut Context<Self>) {
+        let Some(dialog) = &mut self.handoff else { return };
+        if dialog.drafting || dialog.sending || dialog.agent_writing {
+            return;
+        }
+        let busy = self.chats.iter().find(|c| c.id == dialog.from_chat_id).is_some_and(|c| {
+            matches!(c.status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting)
+        });
+        let agent = self
+            .agents
+            .iter()
+            .find(|a| a.id == dialog.from_agent)
+            .map_or_else(|| dialog.from_agent.clone(), |a| a.display_name.clone());
+        if busy {
+            dialog.agent_result =
+                Some(Err(format!("{} is busy; Bhippi's brief is kept.", dialog.from_name)));
+            cx.notify();
+            return;
+        }
+        dialog.agent_writing = true;
+        dialog.agent_result = None;
+        dialog.error = None;
+        let note = dialog.note.read(cx).text().trim().to_string();
+        let note = (!note.is_empty()).then_some(note);
+        let (hub, id) = (self.core.hub(), dialog.from_chat_id.clone());
+        let task = cx.background_spawn(async move {
+            hub.agent_brief(&id, note.as_deref(), AGENT_BRIEF_TIMEOUT)
+        });
+        let chat_id = dialog.from_chat_id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                let Some(dialog) = this.handoff.as_mut().filter(|d| d.from_chat_id == chat_id)
+                else {
+                    return;
+                };
+                dialog.agent_writing = false;
+                match result {
+                    Ok(draft) => {
+                        if !draft.files.is_empty() {
+                            dialog.files = draft.files;
+                        }
+                        dialog.brief.update(cx, |input, cx| {
+                            input.set_text(draft.brief, cx);
+                            input.scroll_to_start(cx);
+                        });
+                        dialog.agent_result = Some(Ok(format!("Written by {agent}.")));
+                    }
+                    Err(err) => {
+                        dialog.agent_result = Some(Err(format!(
+                            "{agent} could not write it ({err}); Bhippi's brief is kept."
+                        )));
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
     pub fn close_handoff(&mut self, cx: &mut Context<Self>) {
         self.handoff = None;
         cx.notify();
@@ -146,7 +259,7 @@ impl Workspace {
     /// Sends the brief to a new chat; on success shows that chat.
     pub fn send_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dialog) = &mut self.handoff else { return };
-        if dialog.drafting || dialog.sending {
+        if dialog.drafting || dialog.sending || dialog.agent_writing {
             return;
         }
         let mut brief = dialog.brief.read(cx).text().trim().to_string();
@@ -161,8 +274,11 @@ impl Workspace {
         }
         dialog.sending = true;
         dialog.error = None;
+        let other_project = dialog.project_id != dialog.from_project_id;
         let request = HandoffRequest {
             from_chat_id: dialog.from_chat_id.clone(),
+            to_chat_id: dialog.to_chat.clone(),
+            project_id: other_project.then(|| dialog.project_id.clone()),
             agent_id: dialog.agent_id.clone(),
             model: dialog.model.clone(),
             effort: None,
@@ -294,6 +410,69 @@ impl Workspace {
             }
         }
 
+        // Where: a project, then a new chat or one of its chats.
+        let other_project = dialog.project_id != dialog.from_project_id;
+        let mut projects = div().flex().flex_wrap().gap_1p5().flex_1();
+        let mut ordered: Vec<_> = self.projects.iter().collect();
+        ordered.sort_by_key(|p| p.id != dialog.from_project_id);
+        for project in ordered.into_iter().take(8) {
+            let selected = project.id == dialog.project_id;
+            let id = project.id.clone();
+            projects = projects.child(
+                chip(SharedString::from(format!("handoff-project-{}", project.id)), selected)
+                    .child(icon(Icon::Folder).size(px(13.)).text_color(theme.text_faint))
+                    .child(project.name.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_handoff_destination(Some(id.clone()), None, cx);
+                    })),
+            );
+        }
+        let mut targets = div().flex().flex_wrap().gap_1p5().flex_1().child(
+            chip("handoff-to-new".into(), dialog.to_chat.is_none())
+                .child(icon(Icon::Plus).size(px(13.)).text_color(theme.text_faint))
+                .child("New chat")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let project = this.handoff.as_ref().map(|d| d.project_id.clone());
+                    this.set_handoff_destination(project, None, cx);
+                })),
+        );
+        let existing = self
+            .chats
+            .iter()
+            .filter(|c| c.project_id == dialog.project_id && c.id != dialog.from_chat_id)
+            .take(8);
+        for chat in existing {
+            let selected = dialog.to_chat.as_deref() == Some(chat.id.as_str());
+            let busy = matches!(
+                chat.status,
+                ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting
+            );
+            let (id, project) = (chat.id.clone(), chat.project_id.clone());
+            targets = targets.child(
+                chip(SharedString::from(format!("handoff-to-{}", chat.id)), selected)
+                    .child(div().size(px(7.)).rounded_full().bg(if busy {
+                        gpui::rgba(0xf5b400ff)
+                    } else {
+                        theme.text_faint
+                    }))
+                    .child(chat.display_name().to_string())
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(theme.text_faint)
+                            .child(self.agent_name(&chat.agent_id)),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_handoff_destination(Some(project.clone()), Some(id.clone()), cx);
+                    })),
+            );
+        }
+        let to_existing = dialog.to_chat.clone();
+        let existing_name = to_existing
+            .as_deref()
+            .and_then(|id| self.chats.iter().find(|c| c.id == id))
+            .map(|c| c.display_name().to_string());
+
         let same = dialog.same_workspace;
         let place = match (&dialog.branch, same) {
             (Some(branch), true) => format!("Same folder and branch ({branch})"),
@@ -349,9 +528,85 @@ impl Workspace {
             1 => "1 changed file is listed in the brief.".to_string(),
             n => format!("{n} changed files are listed in the brief."),
         };
-        let busy = dialog.drafting || dialog.sending;
+        let busy = dialog.drafting || dialog.sending || dialog.agent_writing;
         let send_label = if dialog.sending { "Handing off…" } else { "Hand off" };
         let target_name = self.agent_name(&dialog.agent_id);
+        let project_name = self
+            .projects
+            .iter()
+            .find(|p| p.id == dialog.project_id)
+            .map_or_else(|| "this project".to_string(), |p| p.name.clone());
+        let intro = match &existing_name {
+            Some(name) => format!(
+                "{name} continues the work: it gets the brief below as its next message, and \
+                 both chats link to each other. A short report comes back here when it finishes."
+            ),
+            None if other_project => format!(
+                "A new planet-named chat in {project_name} continues the work with {target_name}, \
+                 in its own folder. It starts with the brief below; both chats link to each other."
+            ),
+            None => format!(
+                "A new planet-named chat in this project continues the work with {target_name}. \
+                 It starts with the brief below; both chats link to each other."
+            ),
+        };
+        let source_agent = self.agent_name(&dialog.from_agent);
+        let writer_label = if dialog.agent_writing {
+            format!("{source_agent} is writing the brief…")
+        } else {
+            format!("Let {source_agent} write the brief")
+        };
+        let writer = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .pl(px(72.))
+            .child(
+                div()
+                    .id("handoff-agent-brief")
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .h(px(26.))
+                    .px_2p5()
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(12.))
+                    .text_color(theme.text_muted)
+                    .when(dialog.agent_writing || dialog.drafting, |b| b.opacity(0.6))
+                    .when(!dialog.agent_writing && !dialog.drafting, |b| {
+                        let hover = theme.bg_hover;
+                        b.cursor_pointer().hover(move |s| s.bg(hover))
+                    })
+                    .child(
+                        icon(if dialog.agent_writing { Icon::Loader } else { Icon::Message })
+                            .size(px(13.))
+                            .text_color(theme.accent),
+                    )
+                    .child(writer_label)
+                    .on_click(cx.listener(|this, _, _, cx| this.ask_agent_for_brief(cx))),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(match &dialog.agent_result {
+                        Some(Err(_)) => theme.danger,
+                        Some(Ok(_)) => theme.success,
+                        None => theme.text_faint,
+                    })
+                    .child(match &dialog.agent_result {
+                        Some(Ok(text) | Err(text)) => text.clone(),
+                        None if dialog.agent_writing => format!(
+                            "A one-off turn in {} asks for the goal, what is done and left, key \
+                             files, decisions and how to verify.",
+                            dialog.from_name
+                        ),
+                        None => "Or edit Bhippi's draft below.".to_string(),
+                    }),
+            );
 
         let card = div()
             .id("handoff-dialog")
@@ -361,6 +616,7 @@ impl Workspace {
             .gap_3()
             .w(px(620.))
             .max_h(relative_h())
+            .overflow_y_scroll()
             .p_5()
             .rounded(px(12.))
             .bg(theme.popover)
@@ -392,15 +648,19 @@ impl Workspace {
                             .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
                     ),
             )
-            .child(div().text_size(px(13.)).text_color(theme.text_muted).child(format!(
-                "A new planet-named chat in this project continues the work with {target_name}. \
-                 It starts with the brief below; both chats link to each other."
-            )))
-            .child(div().flex().gap_2().child(label("Agent")).child(agents))
-            .child(div().flex().gap_2().child(label("Model")).child(models))
-            .child(div().flex().gap_2().child(label("Folder")).child(toggle))
+            .child(div().text_size(px(13.)).text_color(theme.text_muted).child(intro))
+            .child(div().flex().gap_2().child(label("Project")).child(projects))
+            .child(div().flex().gap_2().child(label("To")).child(targets))
+            .when(to_existing.is_none(), |card| {
+                card.child(div().flex().gap_2().child(label("Agent")).child(agents))
+                    .child(div().flex().gap_2().child(label("Model")).child(models))
+            })
+            .when(to_existing.is_none() && !other_project, |card| {
+                card.child(div().flex().gap_2().child(label("Folder")).child(toggle))
+            })
             .child(div().flex().gap_2().child(label("Note")).child(field(&dialog.note, 34.)))
             .child(div().flex().gap_2().child(label("Brief")).child(field(&dialog.brief, 120.)))
+            .child(writer)
             .child(
                 div()
                     .flex()

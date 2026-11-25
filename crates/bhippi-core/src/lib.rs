@@ -38,6 +38,7 @@ use bhippi_protocol::{
 use bhippi_store::{NewAccount, Store};
 
 pub mod accounts;
+pub mod app_nav;
 pub mod brief;
 mod hub;
 pub mod orchestrator;
@@ -46,7 +47,8 @@ mod scheduler;
 mod worktree;
 
 pub use hub::{
-    BriefDraft, ChatHub, HandoffOutcome, HandoffRequest, HubError, HubNotice, NewChat, Placement,
+    AGENT_BRIEF_TIMEOUT, BriefDraft, ChatHub, HandoffOutcome, HandoffRequest, HubError, HubNotice,
+    NewChat, Placement,
 };
 
 pub use accounts::{
@@ -160,6 +162,8 @@ struct Inner {
     notices: (Sender<HubNotice>, Receiver<HubNotice>),
     /// Where per-chat worktrees go, for chats the hub creates.
     worktrees_root: Mutex<Option<PathBuf>>,
+    /// What the UI shows, for the Orchestrator's `app_state`.
+    app_view: Mutex<app_nav::AppView>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -214,6 +218,7 @@ impl Core {
             mcp: Mutex::new(None),
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),
+            app_view: Mutex::new(app_nav::AppView::default()),
         });
         runtime.spawn(announce_resets(inner.clone()));
         Ok((Self { runtime, inner }, updates_rx))
@@ -597,6 +602,38 @@ pub(crate) fn dispatch(
 
 /// A poisoned lock only means another thread panicked mid-call; the data
 /// (a map, or SQLite's own transactional state) is still sound.
+/// The report cards for handoffs `chat_id` has finished its first turn on:
+/// (source chat id, event), with the first lines of its latest reply.
+fn handoff_reports(
+    store: &Store,
+    chat_id: &str,
+    pending: &[bhippi_protocol::Handoff],
+    ok: bool,
+) -> Vec<(String, AgentEvent)> {
+    let Ok(Some(chat)) = store.chat(chat_id) else { return Vec::new() };
+    let reply = store.events_of_type(chat_id, "message-done").ok().and_then(|events| {
+        events.into_iter().rev().find_map(|e| match e {
+            AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => Some(text),
+            _ => None,
+        })
+    });
+    let summary = reply.as_deref().map(brief::report_summary).unwrap_or_default();
+    pending
+        .iter()
+        .filter_map(|handoff| {
+            let source = handoff.from_chat_id.clone()?;
+            let event = AgentEvent::HandoffReport {
+                handoff_id: handoff.id.clone(),
+                chat_id: chat.id.clone(),
+                chat_name: chat.planet_name.clone(),
+                summary: summary.clone(),
+                ok,
+            };
+            Some((source, event))
+        })
+        .collect()
+}
+
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -618,6 +655,8 @@ impl Inner {
     /// UI. Returns the stored sequence number.
     fn record(&self, chat_id: &str, event: AgentEvent) -> Option<i64> {
         let mut seq = None;
+        // Handoffs this chat has now taken up, to report back to their source.
+        let mut reports = Vec::new();
         {
             let mut store = lock(&self.store);
             // `MessageDone` carries the full text, so streaming deltas are not kept.
@@ -630,13 +669,22 @@ impl Inner {
             let side_effect = match &event {
                 AgentEvent::Status { status } => {
                     // A chat started by a handoff has taken it up once its first turn ends.
-                    let handoff = match status {
+                    let finished = match status {
                         ChatStatus::Idle | ChatStatus::Done => {
-                            store.finish_handoffs_to(chat_id, bhippi_protocol::HandoffStatus::Done)
+                            Some(bhippi_protocol::HandoffStatus::Done)
                         }
-                        ChatStatus::Error => store
-                            .finish_handoffs_to(chat_id, bhippi_protocol::HandoffStatus::Failed),
-                        _ => Ok(()),
+                        ChatStatus::Error => Some(bhippi_protocol::HandoffStatus::Failed),
+                        _ => None,
+                    };
+                    let handoff = match finished {
+                        Some(done) => store.pending_handoffs_to(chat_id).and_then(|pending| {
+                            if !pending.is_empty() {
+                                let ok = done == bhippi_protocol::HandoffStatus::Done;
+                                reports = handoff_reports(&store, chat_id, &pending, ok);
+                            }
+                            store.finish_handoffs_to(chat_id, done)
+                        }),
+                        None => Ok(()),
                     };
                     handoff.and_then(|()| store.set_chat_status(chat_id, *status))
                 }
@@ -650,6 +698,10 @@ impl Inner {
             }
         }
         let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq });
+        // "Venus finished: …" in each source chat.
+        for (source, report) in reports {
+            self.record(&source, report);
+        }
         seq
     }
 
