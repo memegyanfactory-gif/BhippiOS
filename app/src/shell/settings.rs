@@ -1038,28 +1038,24 @@ impl Shell {
     /// "Default mode for new chats": the five permission modes as buttons.
     pub(super) fn render_default_mode(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.workspace.read(cx).default_mode();
-        let mut choices = div().flex().gap_1();
-        for (mode, label, _) in bhippi_ui::composer::MODES {
-            choices = choices.child(
-                button(SharedString::from(format!("default-mode-{}", mode.as_str())), label)
-                    .when(mode == current, |b| b.bg(glass::selected()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let bypass = mode == bhippi_protocol::PermissionMode::FullAuto;
-                        if bypass && !crate::prefs::bypass_allowed(&this.store) {
-                            this.settings.confirm = Some(Confirm::AllowBypass);
-                        } else {
-                            this.workspace.update(cx, |w, _| w.set_default_mode(mode));
-                        }
-                        cx.notify();
-                    })),
-            );
-        }
+        let options =
+            bhippi_ui::composer::MODES.iter().map(|(mode, label, _)| (*mode, label.to_string()));
+        let choices = choices("default-mode", options, current, cx, |this, mode, cx| {
+            let bypass = mode == bhippi_protocol::PermissionMode::FullAuto;
+            if bypass && !crate::prefs::bypass_allowed(&this.store) {
+                this.settings.confirm = Some(Confirm::AllowBypass);
+            } else {
+                this.workspace.update(cx, |w, _| w.set_default_mode(mode));
+            }
+            cx.notify();
+        });
         let detail = if current == bhippi_protocol::PermissionMode::FullAuto {
             "Bypass permissions: agents run commands and change or delete files without asking."
         } else {
             "Each chat can still change its own mode under the composer."
         };
-        setting_block("Default mode for new chats", detail, choices)
+        // Wrapped so the pill hugs its options instead of filling the row.
+        setting_block("Default mode for new chats", detail, div().flex().child(choices))
     }
 }
 
