@@ -25,6 +25,17 @@
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
 //!   downloaded update and the menu bar badge (no network, no token read).
+//!   `settings-chats`, `settings-permissions` (`settings-bypass`: its
+//!   confirmation), `settings-terminal`, `settings-browser`, `settings-git`,
+//!   `settings-mcp` (two made-up servers), `settings-notifications`,
+//!   `settings-keyboard`, `settings-about`, `settings-search` ("scroll"
+//!   typed in the settings search). `palette` (Ctrl+K in the project
+//!   window), `palette-query` ("mer" typed), `palette-desktop` ("term" over
+//!   the desktop). Empty and error states: `bypass-confirm`,
+//!   `chat-signed-out` (Codex), `chat-not-installed` (Gemini),
+//!   `pane-terminal-missing` (a shell that does not exist),
+//!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
+//!   `sidebar-empty` (the first-start look, in memory only).
 
 use std::path::PathBuf;
 use std::sync::PoisonError;
@@ -59,9 +70,53 @@ pub fn run(
         if hold > 0 {
             let show = std::env::var("BHIPPI_SMOKE_SHOW").unwrap_or_default();
             let _ = ws(window, cx, |workspace, window, cx| {
+                let mercury = workspace
+                    .chats()
+                    .iter()
+                    .find(|c| c.planet_name == "Mercury")
+                    .map(|c| c.id.clone());
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
                     "agents" => workspace.open_agent_menu(),
+                    "bypass-confirm" => workspace.demo_bypass_confirm(),
+                    "sidebar-empty" => workspace.demo_no_projects(cx),
+                    // The newest chat (unstarted) on an agent that cannot run:
+                    // Codex signed out, Gemini not installed (on this PC).
+                    "chat-signed-out" | "chat-not-installed" => {
+                        let agent = if show == "chat-signed-out" { "codex" } else { "gemini" };
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.choose(&id, Some(agent), Some(None), Some(None), None, cx);
+                        }
+                    }
+                    // A shell that is not there: the Terminal pane's error state.
+                    "pane-terminal-missing" => {
+                        let missing = bhippi_terminal::ShellSpec {
+                            kind: bhippi_terminal::ShellKind::GitBash,
+                            program: PathBuf::from(r"C:\Bhippi\no-such-shell\bash.exe"),
+                            args: Vec::new(),
+                        };
+                        let prefs = bhippi_terminal::TerminalPrefs {
+                            shell: Some(missing),
+                            ..Default::default()
+                        };
+                        workspace.set_terminal_prefs(prefs, cx);
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "terminal", window, cx);
+                        }
+                    }
+                    // A page that cannot load (nothing listens on port 9):
+                    // Bhippi's error page instead of a blank pane.
+                    "pane-browser-offline" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "browser", window, cx);
+                            if let Some(web) = workspace.web() {
+                                let _ = web.read(cx).host().open_tab(
+                                    Some("http://127.0.0.1:9/"),
+                                    bhippi_browser::TabOwner::User,
+                                );
+                            }
+                        }
+                    }
                     pane if pane.starts_with("pane-") => {
                         // Mercury works in its own worktree; give it something to show.
                         // `pane-diff+terminal` stacks two panes.
@@ -164,6 +219,48 @@ pub fn run(
                 }
                 "picker" => shell.open_wallpaper_picker(cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
+                "settings-chats" => shell.open_settings(Section::Chats, cx),
+                "settings-permissions" => shell.open_settings(Section::Permissions, cx),
+                "settings-bypass" => {
+                    shell.open_settings(Section::Permissions, cx);
+                    shell.demo_settings_confirm();
+                }
+                "settings-terminal" => shell.open_settings(Section::Terminal, cx),
+                "settings-browser" => shell.open_settings(Section::Browser, cx),
+                "settings-git" => shell.open_settings(Section::Git, cx),
+                "settings-mcp" => {
+                    // One made-up server of each kind; nothing is started.
+                    let servers = [
+                        crate::prefs::parse_mcp_server(
+                            "files",
+                            "npx -y @modelcontextprotocol/server-filesystem D:\\Projects",
+                            &[],
+                        ),
+                        crate::prefs::parse_mcp_server("docs", "https://example.com/mcp", &[]),
+                    ];
+                    let servers: Vec<_> = servers.into_iter().filter_map(Result::ok).collect();
+                    let _ = crate::prefs::save_mcp_servers(&store, &servers);
+                    shell.open_settings(Section::McpServers, cx);
+                }
+                "settings-notifications" => shell.open_settings(Section::Notifications, cx),
+                "settings-keyboard" => shell.open_settings(Section::Keyboard, cx),
+                "settings-about" => shell.open_settings(Section::About, cx),
+                "settings-search" => {
+                    shell.open_settings(Section::General, cx);
+                    shell.demo_settings_search("scroll", cx);
+                }
+                "palette" => {
+                    shell.open_window(cx);
+                    shell.demo_palette("", window, cx);
+                }
+                "palette-query" => {
+                    shell.open_window(cx);
+                    shell.demo_palette("mer", window, cx);
+                }
+                "palette-desktop" => {
+                    shell.close_window(cx);
+                    shell.demo_palette("term", window, cx);
+                }
                 "settings-agents" => shell.open_settings(Section::Agents, cx),
                 "settings-desktop" => shell.open_settings(Section::Desktop, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),

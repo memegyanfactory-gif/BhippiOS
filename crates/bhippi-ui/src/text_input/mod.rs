@@ -52,6 +52,7 @@ actions!(
         Cut,
         Paste,
         Confirm,
+        ConfirmAlways,
         InsertNewline,
         ShowCharacterPalette,
     ]
@@ -93,6 +94,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-insert", Copy, context),
         KeyBinding::new("shift-insert", Paste, context),
         KeyBinding::new("enter", Confirm, context),
+        KeyBinding::new("ctrl-enter", ConfirmAlways, context),
         KeyBinding::new("shift-enter", InsertNewline, context),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
     ]);
@@ -436,7 +438,16 @@ impl TextInput {
         }
     }
 
-    fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {
+    fn confirm(&mut self, _: &Confirm, window: &mut Window, cx: &mut Context<Self>) {
+        // With "Ctrl+Enter sends", Enter adds a line in multi-line inputs.
+        if self.max_lines > 1 && crate::theme::ui_prefs(cx).ctrl_enter_sends {
+            self.replace_text_in_range(None, "\n", window, cx);
+        } else {
+            self.submit(cx);
+        }
+    }
+
+    fn confirm_always(&mut self, _: &ConfirmAlways, _: &mut Window, cx: &mut Context<Self>) {
         self.submit(cx);
     }
 
@@ -695,6 +706,7 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::confirm))
+            .on_action(cx.listener(Self::confirm_always))
             .on_action(cx.listener(Self::insert_newline))
             .on_action(cx.listener(Self::show_character_palette))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

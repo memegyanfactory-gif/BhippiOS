@@ -128,6 +128,14 @@ pub(crate) fn thread_config(servers: &[McpServerRef]) -> Option<Value> {
     let servers: Map<String, Value> = servers
         .iter()
         .map(|s| {
+            if s.url.is_empty()
+                && let Some(stdio) = &s.stdio
+            {
+                let env: Map<String, Value> =
+                    stdio.env.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+                let entry = json!({ "command": stdio.command, "args": stdio.args, "env": env });
+                return (s.name.clone(), entry);
+            }
             let mut entry = json!({ "url": s.url });
             if !s.headers.is_empty() {
                 let headers: Map<String, Value> =
@@ -731,5 +739,25 @@ mod tests {
         assert!(auth_hint("codex account authentication required to read rate limits"));
         assert!(auth_hint("401 Unauthorized"));
         assert!(!auth_hint("thread not found"));
+    }
+
+    #[test]
+    fn command_only_mcp_servers_become_command_entries() {
+        let config = thread_config(&[McpServerRef {
+            name: "files".into(),
+            url: String::new(),
+            headers: Vec::new(),
+            stdio: Some(bhippi_protocol::StdioServer {
+                command: "npx".into(),
+                args: vec!["server-files".into()],
+                env: vec![("ROOT".into(), "D:/x".into())],
+            }),
+        }]);
+        assert_eq!(
+            config,
+            Some(json!({ "mcp_servers": { "files": {
+                "command": "npx", "args": ["server-files"], "env": { "ROOT": "D:/x" }
+            }}}))
+        );
     }
 }

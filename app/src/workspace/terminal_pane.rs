@@ -28,7 +28,12 @@ impl Workspace {
         if self.terminals.is_some() {
             return;
         }
-        let tabs = cx.new(TerminalTabs::new);
+        let prefs = self.terminal_prefs.clone();
+        let tabs = cx.new(|cx| {
+            let mut tabs = TerminalTabs::new(cx);
+            tabs.set_prefs(prefs, cx);
+            tabs
+        });
         cx.subscribe(&tabs, |this, _, event: &TerminalTabsEvent, cx| {
             if let TerminalTabsEvent::SpawnFailed(message) = event {
                 this.error = Some(format!("Could not start the terminal: {message}").into());
@@ -46,7 +51,9 @@ impl Workspace {
         let Some(tabs) = self.terminals.clone() else { return };
         let result = tabs.update(cx, |tabs, cx| tabs.new_shell(dir, Vec::new(), window, cx));
         if let Err(err) = result {
-            self.error = Some(format!("Could not start a shell: {err}").into());
+            let message = tabs.read(cx).last_error().map(str::to_string);
+            self.error =
+                Some(message.unwrap_or_else(|| format!("Could not start a shell: {err}")).into());
         }
         cx.notify();
     }

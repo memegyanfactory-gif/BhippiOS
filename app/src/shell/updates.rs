@@ -267,7 +267,20 @@ impl Shell {
             this.update(cx, |this, cx| {
                 this.updates.downloading = false;
                 match result {
-                    Ok(path) => this.updates.ready = Some(path),
+                    Ok(path) => {
+                        this.updates.ready = Some(path);
+                        let version =
+                            this.updates.available.as_ref().map(|u| u.version.to_string());
+                        this.notify(
+                            crate::notify::NotifyKind::UpdateReady,
+                            "Bhippi update ready",
+                            &format!(
+                                "Version {} is ready. Restart Bhippi to update.",
+                                version.unwrap_or_default()
+                            ),
+                            false,
+                        );
+                    }
                     Err(err) => this.updates.download_error = Some(err.to_string()),
                 }
                 cx.notify();

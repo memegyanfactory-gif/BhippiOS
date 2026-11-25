@@ -125,6 +125,17 @@ pub enum OpenMode {
 pub enum WorkspaceEvent {
     /// Bring the project window up on this project (the Orchestrator's `project_open`).
     ShowProject(String),
+    /// Something the user may want a notification about.
+    Notify {
+        kind: crate::notify::NotifyKind,
+        /// The chat's name and project, for the toast.
+        title: String,
+        body: String,
+        /// The chat is in a pane on screen (not behind Mission Control).
+        on_screen: bool,
+    },
+    /// The sidebar's empty state asked for a new project.
+    NewProject,
 }
 
 /// One chat on screen, with its own live view.
@@ -203,6 +214,12 @@ pub struct Workspace {
     attached: HashMap<String, Entity<ChatView>>,
     /// The Orchestrator's workspace folder.
     orchestrator_dir: PathBuf,
+    /// The app's data folder (default home of worktrees).
+    data_dir: PathBuf,
+    /// Settings › Terminal, applied to the terminal tabs.
+    terminal_prefs: bhippi_terminal::TerminalPrefs,
+    /// The chat waiting for "Turn on Bypass permissions?" to be answered.
+    confirm_bypass: Option<String>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -217,7 +234,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let worktrees_root = data_dir.join("worktrees");
+        let worktrees_root = crate::prefs::worktrees_root(&store, data_dir);
         core.set_worktrees_root(worktrees_root.clone());
         // Chats and projects made outside the UI (handoffs, the Orchestrator).
         let notices = core.notices();
@@ -286,6 +303,9 @@ impl Workspace {
             handoff: None,
             attached: HashMap::new(),
             orchestrator_dir: crate::browser::orchestrator_dir(data_dir),
+            data_dir: data_dir.to_path_buf(),
+            terminal_prefs: bhippi_terminal::TerminalPrefs::default(),
+            confirm_bypass: None,
         };
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
@@ -299,6 +319,17 @@ impl Workspace {
             this.core.set_max_running(n);
         }
         this.reload(window, cx);
+        this.auto_archive(window, cx);
+        // Auto-archive also runs every few hours while the app stays open.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(6 * 3600)).await;
+                if this.update_in(cx, |this, window, cx| this.auto_archive(window, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         this.start_update_checks(cx);
         this.watch_accounts(cx);
         this
@@ -855,7 +886,9 @@ impl Workspace {
         };
         let others =
             self.chats.iter().filter(|c| c.project_id == project.id && c.id != chat.id).count();
-        if others == 0 || !bhippi_git::is_repo(std::path::Path::new(&project.path)) {
+        let mode = crate::prefs::workspace_mode(&self.store);
+        let is_repo = bhippi_git::is_repo(std::path::Path::new(&project.path));
+        if !crate::prefs::should_isolate(mode, others, is_repo) {
             return;
         }
         self.preparing.insert(chat.id.clone(), Vec::new());
@@ -999,7 +1032,13 @@ impl Workspace {
                 );
             }
             ChatViewEvent::ChooseMode(mode) => {
-                self.choose(chat_id, None, None, None, Some(*mode), cx);
+                if *mode == PermissionMode::FullAuto && !crate::prefs::bypass_allowed(&self.store) {
+                    // Opt-in first; the composer goes back to the chat's mode.
+                    self.confirm_bypass = Some(chat_id.to_string());
+                    self.push_composer_state(cx);
+                } else {
+                    self.choose(chat_id, None, None, None, Some(*mode), cx);
+                }
             }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 self.open_provider_setup(agent_id, cx);
@@ -1022,7 +1061,9 @@ impl Workspace {
         if let AgentEvent::Status { status } = &update.event
             && let Some(chat) = self.chats.iter_mut().find(|c| c.id == update.chat_id)
         {
+            let before = chat.status;
             chat.status = *status;
+            self.notify_status(&update.chat_id, before, *status, cx);
         }
         if let Some(line) = activity_line(&update.event) {
             self.activity.entry(update.chat_id.clone()).or_default().last_line = Some(line);
@@ -1051,6 +1092,206 @@ impl Workspace {
             self.push_composer_state(cx);
         }
         cx.notify();
+    }
+
+    /// Tells the shell when a chat finished or started waiting for the user,
+    /// so it can show a notification if nobody is looking.
+    fn notify_status(
+        &mut self,
+        chat_id: &str,
+        before: bhippi_protocol::ChatStatus,
+        after: bhippi_protocol::ChatStatus,
+        cx: &mut Context<Self>,
+    ) {
+        use bhippi_protocol::ChatStatus as S;
+
+        use crate::notify::NotifyKind;
+        let kind = match (before, after) {
+            (S::Running, S::Idle | S::Done | S::Error) => NotifyKind::ChatDone,
+            (b, S::Waiting) if b != S::Waiting => NotifyKind::Approval,
+            _ => return,
+        };
+        let Some((chat, project)) = self.chat_and_project(chat_id) else { return };
+        let name = chat.display_name().to_string();
+        let title = format!("{name} · {}", project.name);
+        let body = match (kind, after) {
+            (NotifyKind::Approval, _) => format!("{name} is waiting for your approval."),
+            (_, S::Error) => format!("{name} stopped with an error."),
+            _ => self
+                .activity
+                .get(chat_id)
+                .and_then(|a| a.last_line.clone())
+                .unwrap_or_else(|| format!("{name} finished.")),
+        };
+        let on_screen = !self.overview && self.panes.iter().any(|p| p.chat_id == chat_id);
+        cx.emit(WorkspaceEvent::Notify { kind, title, body, on_screen });
+    }
+
+    /// Archives chats untouched for longer than Settings › Chats › Auto-archive.
+    pub fn auto_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) -> usize {
+        let days = crate::prefs::auto_archive_days(&self.store);
+        let now = chrono::Utc::now().timestamp_millis();
+        let due = crate::prefs::archive_due(&self.chats, days, now);
+        for chat_id in &due {
+            self.core.close_chat(chat_id);
+            self.with_store(|store| store.archive_chat(chat_id));
+            self.activity.remove(chat_id);
+        }
+        if !due.is_empty() {
+            self.reload(window, cx);
+        }
+        due.len()
+    }
+
+    /// Moves new worktrees to `root` (`None`: back to the data folder).
+    pub fn set_worktrees_root(&mut self, root: Option<PathBuf>) {
+        let value = root.as_ref().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        self.with_store(|store| store.set_setting(crate::prefs::WORKTREES_ROOT_KEY, &value));
+        self.worktrees_root = root.unwrap_or_else(|| self.data_dir.join("worktrees"));
+        self.core.set_worktrees_root(self.worktrees_root.clone());
+    }
+
+    pub fn worktrees_root(&self) -> &Path {
+        &self.worktrees_root
+    }
+
+    /// Applies Settings › Terminal to the terminal tabs (now and when created).
+    pub fn set_terminal_prefs(
+        &mut self,
+        prefs: bhippi_terminal::TerminalPrefs,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tabs) = &self.terminals {
+            let p = prefs.clone();
+            tabs.update(cx, |tabs, cx| tabs.set_prefs(p, cx));
+        }
+        self.terminal_prefs = prefs;
+    }
+
+    /// The project of the focused chat (the palette's "New chat").
+    pub fn focused_project_id(&self) -> Option<String> {
+        let chat = self.focused_chat_id()?;
+        self.chats.iter().find(|c| c.id == chat).map(|c| c.project_id.clone())
+    }
+
+    /// The Bypass permissions question is open (Esc closes it).
+    pub fn is_bypass_confirm_open(&self) -> bool {
+        self.confirm_bypass.is_some()
+    }
+
+    pub fn close_bypass_confirm(&mut self, cx: &mut Context<Self>) {
+        self.confirm_bypass = None;
+        cx.notify();
+    }
+
+    /// The smoke run's first-start look: no projects or chats on screen
+    /// (only in memory; nothing is removed).
+    pub fn demo_no_projects(&mut self, cx: &mut Context<Self>) {
+        self.projects.clear();
+        self.chats.clear();
+        self.panes.clear();
+        self.side.clear();
+        cx.notify();
+    }
+
+    /// The smoke run's view of the question.
+    pub fn demo_bypass_confirm(&mut self) {
+        self.confirm_bypass = self.focused_chat_id();
+    }
+
+    fn render_bypass_confirm(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let chat_id = self.confirm_bypass.clone()?;
+        let hover = theme.bg_hover;
+        let danger = theme.danger;
+        let button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .px_3()
+                .py_1p5()
+                .rounded(px(6.))
+                .text_size(px(13.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child(label)
+        };
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000066))
+                .child(
+                    div()
+                        .id("bypass-confirm")
+                        .w(px(440.))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .rounded(px(12.))
+                        .bg(theme.popover)
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_lg()
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Turn on Bypass permissions?"),
+                        )
+                        .child(div().text_size(px(13.)).text_color(theme.text_muted).child(
+                            "Agents in Bypass mode run commands and change or delete files \
+                             without asking you first, including outside the project. Only use \
+                             it in folders that are backed up or that you can afford to lose.",
+                        ))
+                        .child(div().text_size(px(12.)).text_color(theme.text_faint).child(
+                            "This is asked once. Settings › Permissions can turn it off again.",
+                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .justify_end()
+                                .gap_2()
+                                .child(
+                                    button("bypass-cancel", "Cancel")
+                                        .bg(theme.bg_raised)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .hover(move |s| s.bg(hover))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.close_bypass_confirm(cx)
+                                        })),
+                                )
+                                .child(
+                                    button("bypass-allow", "Turn on and use")
+                                        .bg(danger)
+                                        .text_color(gpui::rgba(0xffffffff))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.with_store(|s| {
+                                                s.set_setting(
+                                                    crate::prefs::BYPASS_ALLOWED_KEY,
+                                                    "on",
+                                                )
+                                            });
+                                            this.confirm_bypass = None;
+                                            this.choose(
+                                                &chat_id,
+                                                None,
+                                                None,
+                                                None,
+                                                Some(PermissionMode::FullAuto),
+                                                cx,
+                                            );
+                                            cx.notify();
+                                        })),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Fills in Mission Control's "last line" for chats that have not reported
@@ -1157,6 +1398,7 @@ impl Render for Workspace {
             })
             .children(self.render_error(&theme, cx))
             .children(self.render_handoff(&theme, cx))
+            .children(self.render_bypass_confirm(&theme, cx))
     }
 }
 

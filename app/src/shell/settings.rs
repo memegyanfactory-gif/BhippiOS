@@ -14,6 +14,14 @@ pub enum Section {
     General,
     Agents,
     Accounts,
+    Chats,
+    Permissions,
+    Terminal,
+    Browser,
+    Git,
+    McpServers,
+    Notifications,
+    Keyboard,
     Orchestrator,
     Voice,
     ComputerUse,
@@ -23,10 +31,18 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 17] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
+        Self::Chats,
+        Self::Permissions,
+        Self::Terminal,
+        Self::Browser,
+        Self::Git,
+        Self::McpServers,
+        Self::Notifications,
+        Self::Keyboard,
         Self::Orchestrator,
         Self::Voice,
         Self::ComputerUse,
@@ -40,6 +56,14 @@ impl Section {
             Self::General => "General",
             Self::Agents => "Agents",
             Self::Accounts => "Accounts",
+            Self::Chats => "Chats",
+            Self::Permissions => "Permissions",
+            Self::Terminal => "Terminal",
+            Self::Browser => "Browser",
+            Self::Git => "Git",
+            Self::McpServers => "MCP servers",
+            Self::Notifications => "Notifications",
+            Self::Keyboard => "Keyboard",
             Self::Orchestrator => "Orchestrator",
             Self::Voice => "Voice",
             Self::ComputerUse => "Computer use",
@@ -48,6 +72,82 @@ impl Section {
             Self::About => "About",
         }
     }
+
+    /// Words for the settings search: the rows on the page and what people
+    /// may call them.
+    pub const fn keywords(self) -> &'static str {
+        match self {
+            Self::General => {
+                "theme appearance light dark system text size font send key enter ctrl \
+                 launch at sign-in startup projects folder"
+            }
+            Self::Agents => "claude codex gemini install update sign in version cli models",
+            Self::Accounts => "accounts sign-in api key priority auto-switch limits fallback",
+            Self::Chats => {
+                "workspace worktree shared folder concurrency chats running at once limit \
+                 queue auto-archive archive"
+            }
+            Self::Permissions => "default mode auto manual accept edits plan bypass full-auto",
+            Self::Terminal => "shell pwsh powershell cmd git bash font text size scrollback",
+            Self::Browser => {
+                "homepage clear browsing data cookies cache browser tools agents downloads"
+            }
+            Self::Git => "worktree location folder branch prefix github",
+            Self::McpServers => "mcp servers add remove command url tools",
+            Self::Notifications => "notifications toast chat finished approval update ready",
+            Self::Keyboard => "keyboard shortcuts keys hotkeys bindings",
+            Self::Orchestrator => "orchestrator agent model chats per run double-tap ctrl",
+            Self::Voice => "voice mic speech dictation wake word deepgram speak replies",
+            Self::ComputerUse => "computer use allow list apps control screenshot",
+            Self::Desktop => "wallpaper weather city location apps dock",
+            Self::Updates => "updates version channel beta token check release notes",
+            Self::About => "about version licenses logs diagnostics export",
+        }
+    }
+}
+
+/// True when every word of `query` appears in `text` (case-insensitive).
+pub fn text_matches(query: &str, text: &str) -> bool {
+    let text = text.to_lowercase();
+    query.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
+}
+
+/// The sections a settings search shows: those whose name, keywords or row
+/// text match. An empty query shows them all.
+pub fn matching_sections(query: &str) -> Vec<Section> {
+    if query.trim().is_empty() {
+        return Section::ALL.to_vec();
+    }
+    Section::ALL
+        .into_iter()
+        .filter(|s| text_matches(query, &format!("{} {}", s.label(), s.keywords())))
+        .collect()
+}
+
+thread_local! {
+    /// The search while a page draws: rows that do not match are left out.
+    static ROW_QUERY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Whether a row with this title and detail shows under the current search.
+pub(super) fn row_visible(title: &str, detail: &str) -> bool {
+    ROW_QUERY.with(|q| {
+        q.borrow().as_deref().is_none_or(|query| text_matches(query, &format!("{title} {detail}")))
+    })
+}
+
+/// Which text field of a settings page is being edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    Homepage,
+    BranchPrefix,
+}
+
+/// Settings › MCP servers' "Add server" form.
+pub struct McpForm {
+    pub name: Entity<TextInput>,
+    pub target: Entity<TextInput>,
+    pub error: Option<String>,
 }
 
 /// Settings window state kept by the shell.
@@ -57,6 +157,25 @@ pub struct SettingsState {
     pub new_account: Option<super::accounts::NewAccount>,
     /// The section body's scroll position.
     pub scroll: ScrollHandle,
+    pub nav_scroll: ScrollHandle,
+    /// The search box above the section list.
+    pub search: Option<Entity<TextInput>>,
+    /// A text field being edited, with its input.
+    pub edit: Option<(Field, Entity<TextInput>)>,
+    pub mcp_form: Option<McpForm>,
+    /// Shells found on this PC (Settings › Terminal).
+    pub shells: Vec<bhippi_terminal::ShellSpec>,
+    /// A question waiting for an answer on the page.
+    pub confirm: Option<Confirm>,
+    /// A one-line result ("Browsing data cleared", "Saved to …").
+    pub notice: Option<(Section, String)>,
+}
+
+/// Questions settings pages ask before acting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    AllowBypass,
+    ClearBrowsingData,
 }
 
 impl Default for SettingsState {
@@ -66,6 +185,13 @@ impl Default for SettingsState {
             city_input: None,
             new_account: None,
             scroll: ScrollHandle::new(),
+            nav_scroll: ScrollHandle::new(),
+            search: None,
+            edit: None,
+            mcp_form: None,
+            shells: Vec::new(),
+            confirm: None,
+            notice: None,
         }
     }
 }
@@ -80,6 +206,8 @@ impl Shell {
     pub fn open_settings(&mut self, section: Section, cx: &mut Context<Self>) {
         self.settings_open = true;
         self.settings.section = section;
+        self.settings.confirm = None;
+        self.settings.notice = None;
         self.settings.scroll.set_offset(gpui::Point::default());
         if section == Section::Updates {
             self.saw_update_settings();
@@ -93,6 +221,9 @@ impl Shell {
     pub fn close_settings(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
         self.settings.city_input = None;
+        self.settings.edit = None;
+        self.settings.mcp_form = None;
+        self.settings.confirm = None;
         self.voice.key_input = None;
         self.close_update_inputs();
         cx.notify();
@@ -103,17 +234,39 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let search = self.ensure_settings_search(cx);
+        let query = search.read(cx).text().trim().to_string();
+        let shown = matching_sections(&query);
+        // The page on screen is always one the search shows.
+        let current = if shown.contains(&self.settings.section) {
+            self.settings.section
+        } else {
+            shown.first().copied().unwrap_or(self.settings.section)
+        };
         let mut nav = div()
+            .id("settings-nav")
             .flex()
             .flex_col()
             .gap_0p5()
-            .w(px(180.))
-            .p_3()
-            .border_r_1()
-            .border_color(glass::edge());
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.settings.nav_scroll)
+            .px_3()
+            .pb_3();
         let update_dot = self.update_badge().is_some();
-        for section in Section::ALL {
-            let selected = self.settings.section == section;
+        if shown.is_empty() {
+            nav = nav.child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_size(px(12.))
+                    .text_color(glass::muted())
+                    .child(format!("No settings match \"{query}\".")),
+            );
+        }
+        for section in shown.iter().copied() {
+            let selected = current == section;
             nav = nav.child(
                 div()
                     .id(SharedString::from(format!("settings-{}", section.label())))
@@ -134,6 +287,9 @@ impl Shell {
                         this.settings.section = section;
                         this.settings.scroll.set_offset(gpui::Point::default());
                         this.settings.city_input = None;
+                        this.settings.edit = None;
+                        this.settings.confirm = None;
+                        this.settings.notice = None;
                         if section == Section::Updates {
                             this.saw_update_settings();
                         }
@@ -142,17 +298,60 @@ impl Shell {
             );
         }
 
-        let body = match self.settings.section {
+        let nav = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(196.))
+            .border_r_1()
+            .border_color(glass::edge())
+            .child(
+                div().p_3().child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .rounded(px(6.))
+                        .bg(rgba(0xffffff12))
+                        .border_1()
+                        .border_color(glass::edge())
+                        .text_size(px(13.))
+                        .child(
+                            bhippi_ui::icons::icon(bhippi_ui::icons::Icon::Search)
+                                .size(px(14.))
+                                .text_color(glass::muted()),
+                        )
+                        .child(div().flex_1().min_w_0().child(search.clone())),
+                ),
+            )
+            .child(nav);
+
+        // Rows that do not match the search are left out, unless the
+        // section's own name matched.
+        let filter_rows = !query.is_empty() && !text_matches(&query, current.label());
+        ROW_QUERY.with(|q| *q.borrow_mut() = filter_rows.then(|| query.clone()));
+        let body = match current {
             Section::General => self.render_general(cx),
             Section::Agents => self.render_agents(cx),
             Section::Accounts => self.render_accounts(window, cx),
+            Section::Chats => self.render_chats_settings(cx),
+            Section::Permissions => self.render_permissions_settings(cx),
+            Section::Terminal => self.render_terminal_settings(cx),
+            Section::Browser => self.render_browser_settings(cx),
+            Section::Git => self.render_git_settings(cx),
+            Section::McpServers => self.render_mcp_settings(cx),
+            Section::Notifications => self.render_notification_settings(cx),
+            Section::Keyboard => self.render_keyboard_settings(),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
             Section::ComputerUse => self.render_computer_settings(cx),
             Section::Desktop => self.render_desktop_settings(window, cx),
             Section::Updates => self.render_update_settings(cx),
-            Section::About => self.render_about(),
+            Section::About => self.render_about(cx),
         };
+        ROW_QUERY.with(|q| *q.borrow_mut() = None);
 
         let title_bar = div()
             .flex()
@@ -215,12 +414,67 @@ impl Shell {
     }
 
     fn render_general(&self, cx: &mut Context<Self>) -> AnyElement {
-        let limit = self.workspace.read(cx).max_running();
+        use crate::prefs::{CHAT_TEXT_SIZE_KEY, SEND_KEY_KEY, THEME_KEY, ThemePref};
+        let theme = crate::prefs::theme_pref(&self.store);
+        let ui = crate::prefs::ui_prefs_from(&self.store);
+        let launch = super::settings_pages::launch_at_signin();
         div()
             .flex()
             .flex_col()
             .gap_5()
             .child(heading("General"))
+            .child(setting_row(
+                "Theme",
+                "The project window, chats and panes. The desktop follows the wallpaper.",
+                choices(
+                    "theme",
+                    ThemePref::ALL.map(|t| (t, t.label().to_string())),
+                    theme,
+                    cx,
+                    |this, t, cx| {
+                        this.save_setting(THEME_KEY, t.as_str());
+                        crate::prefs::apply_ui(&this.store, cx);
+                    },
+                ),
+            ))
+            .child(setting_row(
+                "Chat text size",
+                "Agent replies and your messages, in points.",
+                choices(
+                    "chat-size",
+                    bhippi_ui::theme::UiPrefs::CHAT_TEXT_SIZES.map(|s| (s as u32, format!("{s}"))),
+                    ui.chat_text_size as u32,
+                    cx,
+                    |this, size, cx| {
+                        this.save_setting(CHAT_TEXT_SIZE_KEY, &size.to_string());
+                        crate::prefs::apply_ui(&this.store, cx);
+                    },
+                ),
+            ))
+            .child(setting_row(
+                "Send with",
+                "Enter sends and Shift+Enter adds a line, or Ctrl+Enter sends and Enter adds a line.",
+                choices(
+                    "send-key",
+                    [(false, "Enter".to_string()), (true, "Ctrl+Enter".to_string())],
+                    ui.ctrl_enter_sends,
+                    cx,
+                    |this, ctrl, cx| {
+                        this.save_setting(SEND_KEY_KEY, if ctrl { "ctrl-enter" } else { "enter" });
+                        crate::prefs::apply_ui(&this.store, cx);
+                    },
+                ),
+            ))
+            .child(setting_row(
+                "Launch at sign-in",
+                "Start Bhippi when you sign in to Windows.",
+                toggle("launch-at-signin", launch).on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(err) = super::settings_pages::set_launch_at_signin(!launch) {
+                        this.error = Some(format!("Could not change sign-in start: {err}").into());
+                    }
+                    cx.notify();
+                })),
+            ))
             .child(setting_row(
                 "Projects folder",
                 "New projects are created here.",
@@ -237,50 +491,6 @@ impl Shell {
                         button("projects-root", "Change…")
                             .on_click(cx.listener(|this, _, _, cx| this.pick_projects_root(cx))),
                     ),
-            ))
-            .child(self.render_default_mode(cx))
-            .child({
-                let key = crate::browser::AGENT_TOOLS_KEY;
-                let on = self.setting(key).is_none_or(|v| v != "off");
-                setting_row(
-                    "Browser tools for agents",
-                    "Agents can open, read, click and type in the built-in browser through \
-                     Bhippi's MCP server. Applies from the agent's next tool call.",
-                    button("agent-browser-tools", if on { "On" } else { "Off" }).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.save_setting(key, if on { "off" } else { "on" });
-                            cx.notify();
-                        }),
-                    ),
-                )
-            })
-            .child(setting_row(
-                "Chats running at once",
-                "Messages beyond this wait as Queued and start in order.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(button("limit-down", "−").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let n = limit.saturating_sub(1).max(1);
-                            this.workspace.update(cx, |w, _| w.set_max_running(n));
-                            cx.notify();
-                        },
-                    )))
-                    .child(
-                        div()
-                            .w(px(28.))
-                            .flex()
-                            .justify_center()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(limit.to_string()),
-                    )
-                    .child(button("limit-up", "+").on_click(cx.listener(move |this, _, _, cx| {
-                        let n = (limit + 1).min(16);
-                        this.workspace.update(cx, |w, _| w.set_max_running(n));
-                        cx.notify();
-                    }))),
             ))
             .into_any_element()
     }
@@ -459,20 +669,6 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_about(&self) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(heading("About"))
-            .child(div().child(concat!("Bhippi OS ", env!("CARGO_PKG_VERSION"))))
-            .child(note("Your chats and settings are stored on this PC. Agent sign-ins stay with each agent's own CLI."))
-            .when_some(self.assets.clone(), |d, assets| {
-                d.child(note(&format!("Wallpapers: {}", assets.join("wallpapers").display())))
-            })
-            .into_any_element()
-    }
-
     fn edit_city(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.weather.config().city;
         let input = cx.new(|cx| {
@@ -526,7 +722,10 @@ pub(super) fn setting_row(
     title: &'static str,
     detail: &'static str,
     control: impl IntoElement,
-) -> impl IntoElement {
+) -> AnyElement {
+    if !row_visible(title, detail) {
+        return div().into_any_element();
+    }
     div()
         .flex()
         .items_center()
@@ -545,6 +744,59 @@ pub(super) fn setting_row(
                 .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail)),
         )
         .child(div().flex_none().child(control))
+        .into_any_element()
+}
+
+/// A row for content wider than a control (lists, forms): title and detail
+/// above, the content below.
+pub(super) fn setting_block(
+    title: &'static str,
+    detail: &'static str,
+    content: impl IntoElement,
+) -> AnyElement {
+    if !row_visible(title, detail) {
+        return div().into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .px_4()
+        .py_3()
+        .rounded(px(8.))
+        .bg(rgba(ROW))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail)),
+        )
+        .child(content)
+        .into_any_element()
+}
+
+/// A row of choices, the current one highlighted.
+pub(super) fn choices<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    options: impl IntoIterator<Item = (T, String)>,
+    current: T,
+    cx: &mut Context<Shell>,
+    on_pick: impl Fn(&mut Shell, T, &mut Context<Shell>) + Clone + 'static,
+) -> impl IntoElement {
+    let mut row = div().flex().gap_1();
+    for (ix, (value, label)) in options.into_iter().enumerate() {
+        let on_pick = on_pick.clone();
+        row = row.child(
+            button(SharedString::from(format!("{id}-{ix}")), label)
+                .when(value == current, |b| b.bg(rgba(0xffffff33)))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    on_pick(this, value, cx);
+                    cx.notify();
+                })),
+        );
+    }
+    row
 }
 
 pub(super) fn button(
@@ -697,7 +949,7 @@ impl Shell {
     }
 
     /// "Default mode for new chats": the five permission modes as buttons.
-    fn render_default_mode(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_default_mode(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.workspace.read(cx).default_mode();
         let mut choices = div().flex().gap_1();
         for (mode, label, _) in bhippi_ui::composer::MODES {
@@ -705,7 +957,12 @@ impl Shell {
                 button(SharedString::from(format!("default-mode-{}", mode.as_str())), label)
                     .when(mode == current, |b| b.bg(rgba(0xffffff33)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.workspace.update(cx, |w, _| w.set_default_mode(mode));
+                        let bypass = mode == bhippi_protocol::PermissionMode::FullAuto;
+                        if bypass && !crate::prefs::bypass_allowed(&this.store) {
+                            this.settings.confirm = Some(Confirm::AllowBypass);
+                        } else {
+                            this.workspace.update(cx, |w, _| w.set_default_mode(mode));
+                        }
                         cx.notify();
                     })),
             );
@@ -715,6 +972,40 @@ impl Shell {
         } else {
             "Each chat can still change its own mode under the composer."
         };
-        setting_row("Default mode for new chats", detail, choices)
+        setting_block("Default mode for new chats", detail, choices)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_word_must_match() {
+        assert!(text_matches("branch git", "Git: worktree location, branch prefix"));
+        assert!(text_matches("  ", "anything"));
+        assert!(!text_matches("branch svn", "Git: branch prefix"));
+        assert!(text_matches("SCROLL", "Scrollback"));
+    }
+
+    #[test]
+    fn search_narrows_the_sections() {
+        assert_eq!(matching_sections("").len(), Section::ALL.len());
+        assert_eq!(matching_sections("scrollback"), [Section::Terminal]);
+        assert_eq!(matching_sections("homepage"), [Section::Browser]);
+        assert_eq!(matching_sections("mcp"), [Section::McpServers]);
+        assert!(matching_sections("bypass").contains(&Section::Permissions));
+        assert!(matching_sections("zzzz").is_empty());
+        // Section names match too.
+        assert_eq!(matching_sections("keyboard"), [Section::Keyboard]);
+    }
+
+    #[test]
+    fn rows_hide_while_a_search_is_active() {
+        ROW_QUERY.with(|q| *q.borrow_mut() = Some("scroll".into()));
+        assert!(row_visible("Scrollback", "Lines kept above the screen"));
+        assert!(!row_visible("Text size", "In points"));
+        ROW_QUERY.with(|q| *q.borrow_mut() = None);
+        assert!(row_visible("Text size", "In points"));
     }
 }

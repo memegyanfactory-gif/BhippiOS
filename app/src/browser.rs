@@ -123,8 +123,12 @@ fn start_mcp(
     };
     let provided = server.clone();
     let bridge = std::env::current_exe().ok();
+    let extra_store = store.clone();
     core.set_mcp_provider(Some(Arc::new(move |chat_id: &str| {
-        vec![provided.server_ref(chat_id, bridge.as_deref())]
+        // Bhippi's own server, then the ones added in Settings › MCP servers.
+        let mut servers = vec![provided.server_ref(chat_id, bridge.as_deref())];
+        servers.extend(crate::prefs::mcp_servers(&extra_store).iter().map(|s| s.to_ref()));
+        servers
     })));
     Some(server)
 }

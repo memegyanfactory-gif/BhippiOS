@@ -180,37 +180,36 @@ pub(crate) fn usage_from_prompt(result: &Value) -> Option<AgentEvent> {
 /// an agent accepts only when it advertises `mcpCapabilities.http`; otherwise
 /// a server's stdio bridge is passed instead (every ACP agent takes stdio).
 pub(crate) fn mcp_servers(servers: &[McpServerRef], http_supported: bool) -> Value {
+    let stdio_entry = |server: &McpServerRef| {
+        let stdio = server.stdio.as_ref()?;
+        let env: Vec<Value> =
+            stdio.env.iter().map(|(name, value)| json!({ "name": name, "value": value })).collect();
+        Some(json!({
+            "name": server.name,
+            "command": stdio.command,
+            "args": stdio.args,
+            "env": env,
+        }))
+    };
     if !http_supported {
-        return Value::Array(
-            servers
-                .iter()
-                .filter_map(|server| {
-                    let stdio = server.stdio.as_ref()?;
-                    let env: Vec<Value> = stdio
-                        .env
-                        .iter()
-                        .map(|(name, value)| json!({ "name": name, "value": value }))
-                        .collect();
-                    Some(json!({
-                        "name": server.name,
-                        "command": stdio.command,
-                        "args": stdio.args,
-                        "env": env,
-                    }))
-                })
-                .collect(),
-        );
+        return Value::Array(servers.iter().filter_map(stdio_entry).collect());
     }
     Value::Array(
         servers
             .iter()
-            .map(|server| {
+            .filter_map(|server| {
+                // A command-only server (one the user added) has no URL.
+                if server.url.is_empty() {
+                    return stdio_entry(server);
+                }
                 let headers: Vec<Value> = server
                     .headers
                     .iter()
                     .map(|(name, value)| json!({ "name": name, "value": value }))
                     .collect();
-                json!({ "type": "http", "name": server.name, "url": server.url, "headers": headers })
+                Some(
+                    json!({ "type": "http", "name": server.name, "url": server.url, "headers": headers }),
+                )
             })
             .collect(),
     )
@@ -417,6 +416,21 @@ mod tests {
         );
         let http_only = [McpServerRef { stdio: None, ..servers[0].clone() }];
         assert_eq!(mcp_servers(&http_only, false), json!([]));
+        // A user's command-only server goes as stdio even when HTTP works.
+        let command_only = [McpServerRef {
+            name: "files".into(),
+            url: String::new(),
+            headers: Vec::new(),
+            stdio: Some(bhippi_protocol::StdioServer {
+                command: "npx".into(),
+                args: vec!["-y".into(), "server-files".into()],
+                env: Vec::new(),
+            }),
+        }];
+        assert_eq!(
+            mcp_servers(&command_only, true),
+            json!([{ "name": "files", "command": "npx", "args": ["-y", "server-files"], "env": [] }])
+        );
     }
 
     #[test]

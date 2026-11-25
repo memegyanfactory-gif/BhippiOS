@@ -25,6 +25,39 @@ pub enum WorktreeError {
     UncommittedChanges(PathBuf),
 }
 
+/// Setting: the prefix of branches made for chats (Settings › Git).
+pub const BRANCH_PREFIX_KEY: &str = "git.branch_prefix";
+/// Branches are `bhippi/<planet>` unless the user picks another prefix.
+pub const DEFAULT_BRANCH_PREFIX: &str = "bhippi/";
+
+/// A usable branch prefix from what the user typed: spaces and characters
+/// git refuses become `-`, no leading `/` or `.`, no `..`; empty means no
+/// prefix at all. A prefix that is not a folder (`wip-`) is kept as is.
+pub fn normalize_branch_prefix(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.trim().chars() {
+        let bad = ch.is_whitespace()
+            || ch.is_control()
+            || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | '@' | '{' | '}');
+        out.push(if bad { '-' } else { ch });
+    }
+    while out.contains("..") {
+        out = out.replace("..", ".");
+    }
+    while out.contains("//") {
+        out = out.replace("//", "/");
+    }
+    out.trim_start_matches(['/', '.', '-']).to_string()
+}
+
+/// The saved branch prefix, or [`DEFAULT_BRANCH_PREFIX`].
+pub fn branch_prefix(store: &SharedStore) -> String {
+    match lock(store).get_setting(BRANCH_PREFIX_KEY) {
+        Ok(Some(saved)) => normalize_branch_prefix(&saved),
+        _ => DEFAULT_BRANCH_PREFIX.to_string(),
+    }
+}
+
 /// A worktree made for a chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatWorktree {
@@ -93,11 +126,12 @@ pub fn prepare_worktree(
     }
 
     let dir = project_worktrees_dir(worktrees_root, project);
+    let prefix = branch_prefix(store);
     let name = pick_name(&slug(&chat.planet_name), |name| {
-        Ok(dir.join(name).exists() || bhippi_git::branch_exists(&repo, &format!("bhippi/{name}"))?)
+        Ok(dir.join(name).exists() || bhippi_git::branch_exists(&repo, &format!("{prefix}{name}"))?)
     })?;
     let path = dir.join(&name);
-    let branch = format!("bhippi/{name}");
+    let branch = format!("{prefix}{name}");
 
     bhippi_git::create_worktree(&repo, &path, &branch, None)?;
     if let Err(err) = lock(store).set_chat_worktree(&chat.id, &path, &branch) {
@@ -356,5 +390,28 @@ mod tests {
         ));
         assert_eq!(lock(&store).chat_workspace(&chat.id).unwrap().mode, WorkspaceMode::Shared);
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn branch_prefixes_are_cleaned() {
+        assert_eq!(normalize_branch_prefix("bhippi/"), "bhippi/");
+        assert_eq!(normalize_branch_prefix("  my team/ "), "my-team/");
+        assert_eq!(normalize_branch_prefix("/a..b//c~"), "a.b/c-");
+        assert_eq!(normalize_branch_prefix(""), "");
+        assert_eq!(normalize_branch_prefix("wip-"), "wip-");
+    }
+
+    #[test]
+    fn worktree_branches_use_the_saved_prefix() {
+        let tmp = TempDir::new();
+        let repo = repo(&tmp, true);
+        let mut store = Store::open_in_memory().unwrap();
+        let project = store.add_project(repo.to_str().unwrap()).unwrap();
+        let chat = store.create_chat(&project.id, "demo").unwrap();
+        store.set_setting(BRANCH_PREFIX_KEY, "agents/").unwrap();
+        let store = shared(store);
+        let wt = prepare_worktree(&store, &chat, &project, &tmp.0.join("wts")).unwrap();
+        assert!(wt.branch.starts_with("agents/"), "{}", wt.branch);
+        assert!(bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
     }
 }

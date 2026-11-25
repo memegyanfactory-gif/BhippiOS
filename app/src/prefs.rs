@@ -1,0 +1,446 @@
+//! Settings keys and the pure rules behind them (Settings › General, Chats,
+//! Permissions, Terminal, Browser, Git, MCP servers). Values live in the
+//! store's settings table; this module parses them and applies the ones the
+//! UI reads while drawing.
+
+use std::path::PathBuf;
+use std::sync::PoisonError;
+
+use bhippi_core::SharedStore;
+use bhippi_protocol::{Chat, ChatStatus, McpServerRef, StdioServer};
+use bhippi_terminal::{ShellKind, ShellSpec, TerminalPrefs};
+use bhippi_ui::theme::{Theme, UiPrefs, set_theme_override, set_ui_prefs};
+use serde::{Deserialize, Serialize};
+
+pub const THEME_KEY: &str = "ui.theme";
+pub const CHAT_TEXT_SIZE_KEY: &str = "ui.chat_text_size";
+pub const SEND_KEY_KEY: &str = "ui.send_key";
+pub const WORKSPACE_MODE_KEY: &str = "chats.workspace_mode";
+pub const AUTO_ARCHIVE_KEY: &str = "chats.auto_archive_days";
+pub const BYPASS_ALLOWED_KEY: &str = "permissions.bypass_allowed";
+pub const TERMINAL_SHELL_KEY: &str = "terminal.shell";
+pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
+pub const TERMINAL_SCROLLBACK_KEY: &str = "terminal.scrollback";
+pub const BROWSER_HOMEPAGE_KEY: &str = "browser.homepage";
+pub const WORKTREES_ROOT_KEY: &str = "git.worktrees_root";
+pub const MCP_SERVERS_KEY: &str = "mcp.servers";
+
+/// Choices for auto-archive, in days (0 = never).
+pub const AUTO_ARCHIVE_CHOICES: [u32; 5] = [0, 7, 14, 30, 90];
+/// Choices for the terminal's scrollback, in lines.
+pub const SCROLLBACK_CHOICES: [usize; 4] = [1_000, 5_000, 10_000, 50_000];
+/// Choices for the terminal's text size.
+pub const TERMINAL_FONT_CHOICES: [f32; 5] = [11., 12., 13., 14., 16.];
+
+pub fn get(store: &SharedStore, key: &str) -> Option<String> {
+    store.lock().unwrap_or_else(PoisonError::into_inner).get_setting(key).ok().flatten()
+}
+
+pub fn set(store: &SharedStore, key: &str, value: &str) -> Result<(), String> {
+    store
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .set_setting(key, value)
+        .map_err(|e| e.to_string())
+}
+
+/// Light, dark, or whatever Windows uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemePref {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemePref {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "light" => Self::Light,
+            "dark" => Self::Dark,
+            _ => Self::System,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "System",
+            Self::Light => "Light",
+            Self::Dark => "Dark",
+        }
+    }
+
+    /// The next one in System → Light → Dark order (the palette's "Switch theme").
+    pub fn next(self) -> Self {
+        match self {
+            Self::System => Self::Light,
+            Self::Light => Self::Dark,
+            Self::Dark => Self::System,
+        }
+    }
+
+    fn theme(self) -> Option<Theme> {
+        match self {
+            Self::System => None,
+            Self::Light => Some(Theme::light()),
+            Self::Dark => Some(Theme::dark()),
+        }
+    }
+}
+
+pub fn theme_pref(store: &SharedStore) -> ThemePref {
+    get(store, THEME_KEY).map_or(ThemePref::System, |v| ThemePref::parse(&v))
+}
+
+pub fn ui_prefs_from(store: &SharedStore) -> UiPrefs {
+    let size = get(store, CHAT_TEXT_SIZE_KEY)
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|s| (10. ..=24.).contains(s))
+        .unwrap_or(UiPrefs::CHAT_TEXT_SIZE);
+    UiPrefs {
+        chat_text_size: size,
+        ctrl_enter_sends: get(store, SEND_KEY_KEY).as_deref() == Some("ctrl-enter"),
+    }
+}
+
+/// Applies the theme and UI preferences to every window.
+pub fn apply_ui(store: &SharedStore, cx: &mut gpui::App) {
+    set_theme_override(theme_pref(store).theme(), cx);
+    set_ui_prefs(ui_prefs_from(store), cx);
+}
+
+/// Where a chat works when it is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WorkspaceModePref {
+    /// The first chat in a project shares its folder; later ones get worktrees.
+    #[default]
+    Auto,
+    /// Every chat works in the project folder.
+    Shared,
+    /// Every chat gets its own worktree (git projects only).
+    Worktree,
+}
+
+impl WorkspaceModePref {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Shared, Self::Worktree];
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "shared" => Self::Shared,
+            "worktree" => Self::Worktree,
+            _ => Self::Auto,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Shared => "shared",
+            Self::Worktree => "worktree",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Automatic",
+            Self::Shared => "Shared folder",
+            Self::Worktree => "Own worktree",
+        }
+    }
+}
+
+pub fn workspace_mode(store: &SharedStore) -> WorkspaceModePref {
+    get(store, WORKSPACE_MODE_KEY)
+        .map_or_else(WorkspaceModePref::default, |v| WorkspaceModePref::parse(&v))
+}
+
+/// Whether a new chat should get its own worktree, given how many other
+/// chats the project has and whether it is a git repository.
+pub fn should_isolate(mode: WorkspaceModePref, other_chats: usize, is_repo: bool) -> bool {
+    is_repo
+        && match mode {
+            WorkspaceModePref::Auto => other_chats > 0,
+            WorkspaceModePref::Shared => false,
+            WorkspaceModePref::Worktree => true,
+        }
+}
+
+pub fn auto_archive_days(store: &SharedStore) -> u32 {
+    get(store, AUTO_ARCHIVE_KEY).and_then(|v| v.parse().ok()).unwrap_or(0)
+}
+
+/// Chats untouched for `days` (by `updated_at`, in ms) that may be archived:
+/// not pinned, not already archived, and not running, queued or waiting.
+pub fn archive_due(chats: &[Chat], days: u32, now_ms: i64) -> Vec<String> {
+    if days == 0 {
+        return Vec::new();
+    }
+    let cutoff = now_ms - i64::from(days) * 86_400_000;
+    chats
+        .iter()
+        .filter(|c| !c.archived && !c.pinned && c.updated_at < cutoff)
+        .filter(|c| {
+            !matches!(c.status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting)
+        })
+        .map(|c| c.id.clone())
+        .collect()
+}
+
+/// Bypass permissions is off until the user confirms it once.
+pub fn bypass_allowed(store: &SharedStore) -> bool {
+    get(store, BYPASS_ALLOWED_KEY).as_deref() == Some("on")
+}
+
+/// Settings › Terminal, with the saved shell resolved against what is installed.
+pub fn terminal_prefs(store: &SharedStore, installed: &[ShellSpec]) -> TerminalPrefs {
+    let saved = get(store, TERMINAL_SHELL_KEY).and_then(|v| ShellKind::parse(&v));
+    let font = get(store, TERMINAL_FONT_KEY)
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|s| (8. ..=28.).contains(s))
+        .unwrap_or(TerminalPrefs::FONT_SIZE);
+    let scrollback = get(store, TERMINAL_SCROLLBACK_KEY)
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| (100..=200_000).contains(n))
+        .unwrap_or(bhippi_terminal::terminal::DEFAULT_SCROLLBACK);
+    TerminalPrefs {
+        shell: bhippi_terminal::shells::pick(saved, installed),
+        font_size: font,
+        scrollback,
+    }
+}
+
+/// The browser's homepage as typed (normalised by the browser), if any.
+pub fn homepage(store: &SharedStore) -> Option<String> {
+    get(store, BROWSER_HOMEPAGE_KEY).filter(|h| !h.trim().is_empty())
+}
+
+/// Where chat worktrees go: the saved folder, else `<data>/worktrees`.
+pub fn worktrees_root(store: &SharedStore, data_dir: &std::path::Path) -> PathBuf {
+    get(store, WORKTREES_ROOT_KEY)
+        .filter(|p| !p.trim().is_empty())
+        .map_or_else(|| data_dir.join("worktrees"), PathBuf::from)
+}
+
+/// An MCP server the user added (Settings › MCP servers): a command the
+/// agent starts, or an HTTP URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtraMcpServer {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub url: String,
+}
+
+impl ExtraMcpServer {
+    /// What the agents get: HTTP when there is a URL, else a command.
+    pub fn to_ref(&self) -> McpServerRef {
+        McpServerRef {
+            name: self.name.clone(),
+            url: self.url.clone(),
+            headers: Vec::new(),
+            stdio: (self.url.is_empty() && !self.command.is_empty()).then(|| StdioServer {
+                command: self.command.clone(),
+                args: self.args.clone(),
+                env: Vec::new(),
+            }),
+        }
+    }
+
+    /// One line for the list: the URL, or the command and its arguments.
+    pub fn target(&self) -> String {
+        if !self.url.is_empty() {
+            return self.url.clone();
+        }
+        let mut parts = vec![quote(&self.command)];
+        parts.extend(self.args.iter().map(|a| quote(a)));
+        parts.join(" ")
+    }
+}
+
+fn quote(part: &str) -> String {
+    if part.contains(' ') { format!("\"{part}\"") } else { part.to_string() }
+}
+
+pub fn mcp_servers(store: &SharedStore) -> Vec<ExtraMcpServer> {
+    get(store, MCP_SERVERS_KEY)
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_mcp_servers(store: &SharedStore, servers: &[ExtraMcpServer]) -> Result<(), String> {
+    let json = serde_json::to_string(servers).map_err(|e| e.to_string())?;
+    set(store, MCP_SERVERS_KEY, &json)
+}
+
+/// Splits a command line on spaces, keeping "quoted parts" together.
+pub fn split_command_line(line: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let mut quoted = false;
+    let mut started = false;
+    for ch in line.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                started = true;
+            }
+            c if c.is_whitespace() && !quoted => {
+                if started {
+                    parts.push(std::mem::take(&mut current));
+                    started = false;
+                }
+            }
+            c => {
+                current.push(c);
+                started = true;
+            }
+        }
+    }
+    if started {
+        parts.push(current);
+    }
+    parts
+}
+
+/// A new server from the form's two fields, or why it cannot be added.
+/// `target` is an `http(s)://` URL or a command line.
+pub fn parse_mcp_server(
+    name: &str,
+    target: &str,
+    existing: &[ExtraMcpServer],
+) -> Result<ExtraMcpServer, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the server a name.".into());
+    }
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("Use letters, digits, - and _ in the name.".into());
+    }
+    if name.eq_ignore_ascii_case("bhippi") {
+        return Err("\"bhippi\" is Bhippi's own server; pick another name.".into());
+    }
+    if existing.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
+        return Err(format!("A server named \"{name}\" is already in the list."));
+    }
+    let target = target.trim();
+    if target.is_empty() {
+        return Err("Enter a command (e.g. npx -y @scope/server) or an http(s) URL.".into());
+    }
+    let lower = target.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        if target.contains(' ') {
+            return Err("A URL cannot contain spaces.".into());
+        }
+        return Ok(ExtraMcpServer {
+            name: name.into(),
+            command: String::new(),
+            args: Vec::new(),
+            url: target.into(),
+        });
+    }
+    let mut parts = split_command_line(target).into_iter();
+    let command = parts.next().unwrap_or_default();
+    Ok(ExtraMcpServer { name: name.into(), command, args: parts.collect(), url: String::new() })
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_protocol::{ChatOrigin, PermissionMode, WorkspaceMode};
+
+    use super::*;
+
+    fn chat(id: &str, updated_at: i64, status: ChatStatus, pinned: bool) -> Chat {
+        Chat {
+            id: id.into(),
+            project_id: "p".into(),
+            planet_name: "Sun".into(),
+            title: None,
+            agent_id: "demo".into(),
+            model: None,
+            effort: None,
+            mode: PermissionMode::Auto,
+            status,
+            workspace: WorkspaceMode::Shared,
+            branch: None,
+            pinned,
+            archived: false,
+            created_at: 0,
+            updated_at,
+            parent_chat_id: None,
+            origin: ChatOrigin::default(),
+        }
+    }
+
+    #[test]
+    fn isolation_follows_the_mode() {
+        use WorkspaceModePref::*;
+        assert!(!should_isolate(Auto, 0, true));
+        assert!(should_isolate(Auto, 1, true));
+        assert!(!should_isolate(Shared, 3, true));
+        assert!(should_isolate(Worktree, 0, true));
+        assert!(!should_isolate(Worktree, 0, false));
+        assert_eq!(WorkspaceModePref::parse("nonsense"), Auto);
+    }
+
+    #[test]
+    fn auto_archive_skips_recent_pinned_and_busy_chats() {
+        let day = 86_400_000;
+        let now = 100 * day;
+        let chats = [
+            chat("old", now - 40 * day, ChatStatus::Idle, false),
+            chat("recent", now - 2 * day, ChatStatus::Done, false),
+            chat("pinned", now - 40 * day, ChatStatus::Idle, true),
+            chat("waiting", now - 40 * day, ChatStatus::Waiting, false),
+            chat("errored", now - 31 * day, ChatStatus::Error, false),
+        ];
+        assert_eq!(archive_due(&chats, 30, now), ["old", "errored"]);
+        assert!(archive_due(&chats, 0, now).is_empty());
+    }
+
+    #[test]
+    fn mcp_servers_parse_commands_and_urls() {
+        let server =
+            parse_mcp_server("files", r#"npx -y "@scope/server files" D:\x"#, &[]).unwrap();
+        assert_eq!(server.command, "npx");
+        assert_eq!(server.args, ["-y", "@scope/server files", r"D:\x"]);
+        let reference = server.to_ref();
+        assert!(reference.url.is_empty());
+        assert_eq!(reference.stdio.as_ref().map(|s| s.command.as_str()), Some("npx"));
+        assert_eq!(server.target(), r#"npx -y "@scope/server files" D:\x"#);
+
+        let web = parse_mcp_server("docs", "https://example.com/mcp", &[]).unwrap();
+        assert_eq!(web.to_ref().url, "https://example.com/mcp");
+        assert!(web.to_ref().stdio.is_none());
+
+        assert!(parse_mcp_server("", "npx x", &[]).is_err());
+        assert!(parse_mcp_server("bad name", "npx x", &[]).is_err());
+        assert!(parse_mcp_server("bhippi", "npx x", &[]).is_err());
+        assert!(parse_mcp_server("Files", "npx y", std::slice::from_ref(&server)).is_err());
+        assert!(parse_mcp_server("x", "   ", &[]).is_err());
+
+        let json = serde_json::to_string(&[server.clone(), web.clone()]).unwrap();
+        let back: Vec<ExtraMcpServer> = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, [server, web]);
+    }
+
+    #[test]
+    fn theme_and_command_lines() {
+        assert_eq!(ThemePref::parse("dark"), ThemePref::Dark);
+        assert_eq!(ThemePref::Dark.next(), ThemePref::System);
+        assert_eq!(split_command_line("  a  \"b c\" d "), ["a", "b c", "d"]);
+        assert_eq!(split_command_line("\"\""), [""]);
+    }
+}

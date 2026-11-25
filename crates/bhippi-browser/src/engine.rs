@@ -16,10 +16,11 @@ use std::sync::{Arc, mpsc};
 use raw_window_handle::{
     HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
 };
+use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_WEB_ERROR_STATUS;
 use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
 use webview2_com::{
     CallDevToolsProtocolMethodCompletedHandler, DevToolsProtocolEventReceivedEventHandler,
-    take_pwstr,
+    NavigationCompletedEventHandler, take_pwstr,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -190,6 +191,7 @@ impl Engine {
             },
             Command::Capture { id, reply } => self.capture(id, reply),
             Command::Event(id, event) => self.on_event(id, event),
+            Command::ClearData(reply) => self.clear_data(reply),
             Command::Shutdown => {}
         }
     }
@@ -268,6 +270,7 @@ impl Engine {
         match builder.build_as_child(&Parent(self.parent)) {
             Ok(view) => {
                 watch_console(&view.webview(), self.tx.clone(), id);
+                watch_failures(&view.webview(), self.tx.clone(), id);
                 self.views.insert(id, view);
                 // It may have been asked to show before it existed.
                 if let Some((shown, rect)) = self.shown
@@ -355,7 +358,11 @@ impl Engine {
                 let nav = history(view);
                 self.shared.update_tab(id, |t| {
                     t.loading = true;
-                    if !url.is_empty() {
+                    // The error page itself loads as a blank document; the
+                    // tab keeps showing the address that failed.
+                    if t.failed.is_some() && is_error_document(&url) {
+                    } else if !url.is_empty() {
+                        t.failed = None;
                         t.url = url;
                     }
                     if let Some((back, forward)) = nav {
@@ -368,7 +375,8 @@ impl Engine {
                 self.shared.update_tab(id, |t| {
                     t.loading = false;
                     t.loads += 1;
-                    if !url.is_empty() {
+                    if t.failed.is_some() && is_error_document(&url) {
+                    } else if !url.is_empty() {
                         t.url = url;
                     }
                     if let Some((back, forward)) = nav {
@@ -408,6 +416,25 @@ impl Engine {
                 });
             }
             TabEvent::Console(entry) => self.shared.push_console(id, entry),
+            TabEvent::Failed(status) => {
+                let Some(failure) = crate::LoadFailure::from_status(status) else { return };
+                let url = lock(&self.shared.table)
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.url.clone())
+                    .unwrap_or_default();
+                self.shared.update_tab(id, |t| {
+                    t.loading = false;
+                    t.failed = Some(failure);
+                    t.title = failure.title().to_string();
+                });
+                if let Some(view) = view {
+                    let page = crate::error_page(&url, failure);
+                    // SAFETY: a COM call on the thread that owns the web view.
+                    let _ = unsafe { view.webview().NavigateToString(&HSTRING::from(page)) };
+                }
+            }
             TabEvent::Captured => {
                 if self.shown.map(|(t, _)| t) != Some(id)
                     && let Some(view) = self.views.get(&id)
@@ -416,6 +443,51 @@ impl Engine {
                 }
             }
         }
+    }
+}
+
+impl Engine {
+    /// Clears the profile's browsing data through any web view (they share
+    /// one profile); with no tab open, a hidden blank one is made for it.
+    fn clear_data(&mut self, reply: Sender<Result<(), String>>) {
+        let result = match self.views.values().next() {
+            Some(view) => view.clear_all_browsing_data().map_err(|e| e.to_string()),
+            None => WebViewBuilder::new_with_web_context(&mut self.context)
+                .with_url(crate::BLANK)
+                .with_visible(false)
+                .build_as_child(&Parent(self.parent))
+                .and_then(|view| view.clear_all_browsing_data())
+                .map_err(|e| e.to_string()),
+        };
+        let _ = reply.send(result);
+    }
+}
+
+/// The error page loads as `about:blank` or a `data:` document.
+fn is_error_document(url: &str) -> bool {
+    url.is_empty() || url.starts_with("about:blank") || url.starts_with("data:")
+}
+
+/// Reports navigations that fail (offline, unknown host, refused…).
+fn watch_failures(webview: &ICoreWebView2, tx: Sender<Command>, id: TabId) {
+    let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let mut ok = windows_core::BOOL::default();
+        let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+        // SAFETY: reading the event's fields.
+        unsafe {
+            args.IsSuccess(&mut ok)?;
+            args.WebErrorStatus(&mut status)?;
+        }
+        if !ok.as_bool() {
+            let _ = tx.send(Command::Event(id, TabEvent::Failed(status.0)));
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    // SAFETY: a COM call on the thread that owns the web view.
+    unsafe {
+        let _ = webview.add_NavigationCompleted(&handler, &mut token);
     }
 }
 

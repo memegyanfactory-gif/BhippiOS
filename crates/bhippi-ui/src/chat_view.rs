@@ -19,11 +19,11 @@ use gpui::{
 };
 
 use crate::activity::{self, Span, ToolSummary};
-use crate::composer::{ComposerChoice, PickerState, ProviderOption};
+use crate::composer::{ComposerChoice, PickerState, ProviderOption, ProviderStatus};
 use crate::icons::{Icon, icon};
 use crate::markdown::{self, Block, MarkdownStyle, render_markdown};
 use crate::text_input::{TextInput, TextInputEvent};
-use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font};
+use crate::theme::{FONT_UI, Theme, active_theme, mono_family, mono_font, ui_prefs};
 use crate::transcript::{
     AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, HandoffLink, ToolCall,
     ToolState, Transcript, TranscriptItem,
@@ -517,7 +517,7 @@ impl Render for ChatView {
         }
 
         let body = if self.transcript.is_empty() {
-            self.render_empty(&theme).into_any_element()
+            self.render_empty(&theme, cx).into_any_element()
         } else {
             list(
                 self.list_state.clone(),
@@ -553,6 +553,7 @@ impl Render for ChatView {
             .when(self.show_header, |view| view.child(self.render_header(&theme, cx)))
             .child(body)
             .children(self.render_working(&theme))
+            .children(self.render_provider_notice(&theme, cx))
             .child(self.render_composer(&theme, window, cx))
     }
 }
@@ -650,9 +651,14 @@ impl ChatView {
             })
     }
 
-    fn render_empty(&self, theme: &Theme) -> impl IntoElement {
+    fn render_empty(&self, theme: &Theme, cx: &App) -> impl IntoElement {
         let title =
             if self.chat_name.is_empty() { "New chat".into() } else { self.chat_name.clone() };
+        let hint = if ui_prefs(cx).ctrl_enter_sends {
+            "Send a message to start. Ctrl+Enter sends, Enter adds a line."
+        } else {
+            "Send a message to start. Enter sends, Shift+Enter adds a line."
+        };
         div()
             .flex()
             .flex_col()
@@ -663,12 +669,64 @@ impl ChatView {
             .gap_2()
             .px_6()
             .child(div().text_size(px(24.)).font_weight(FontWeight::MEDIUM).child(title))
-            .child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(theme.text_muted)
-                    .child("Send a message to start. Enter sends, Shift+Enter adds a line."),
-            )
+            .child(div().text_size(px(14.)).text_color(theme.text_muted).child(hint))
+    }
+
+    /// The chat's agent cannot run: not installed, signed out, or broken.
+    /// Says so above the composer with the action that fixes it.
+    fn render_provider_notice(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let choice = self.picker.choice()?;
+        let provider = self.picker.providers().iter().find(|p| p.id == choice.agent_id)?;
+        let (message, action) = provider_notice(provider)?;
+        let agent_id = provider.id.to_string();
+        let hover = theme.bg_hover;
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .justify_center()
+                .w_full()
+                .px_6()
+                .pb_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .w_full()
+                        .max_w(px(COLUMN_WIDTH))
+                        .px_4()
+                        .py_2p5()
+                        .rounded(px(10.))
+                        .bg(theme.warn_soft)
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(13.))
+                        .child(icon(Icon::Info).size(px(16.)).text_color(theme.warn))
+                        .child(div().flex_1().min_w_0().child(message))
+                        .child(
+                            div()
+                                .id("provider-notice-action")
+                                .flex_none()
+                                .px_3()
+                                .py_1()
+                                .rounded(px(6.))
+                                .bg(theme.bg_raised)
+                                .border_1()
+                                .border_color(theme.border)
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .child(action)
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    cx.emit(ChatViewEvent::OpenProviderSetup {
+                                        agent_id: agent_id.clone(),
+                                    });
+                                })),
+                        ),
+                )
+                .into_any_element(),
+        )
     }
 
     /// "• • •  6m 17s · 130.1K tokens ›" while a turn runs.
@@ -813,7 +871,7 @@ impl ChatView {
                 if message.text.is_empty() {
                     return div().into_any_element();
                 }
-                user_bubble(&message.text, &theme).into_any_element()
+                user_bubble(&message.text, &theme, ui_prefs(cx).chat_text_size).into_any_element()
             }
             TranscriptItem::Assistant(message) => {
                 if message.text.trim().is_empty() {
@@ -826,8 +884,8 @@ impl ChatView {
                     theme,
                     font: font(FONT_UI),
                     mono: mono_font(cx),
-                    font_size: px(15.),
-                    code_font_size: px(13.),
+                    font_size: px(ui_prefs(cx).chat_text_size),
+                    code_font_size: px(ui_prefs(cx).chat_text_size - 2.),
                     line_height: 1.55,
                 };
                 render_markdown(&id, &blocks, &style).into_any_element()
@@ -941,7 +999,23 @@ impl ChatView {
     }
 }
 
-fn user_bubble(text: &str, theme: &Theme) -> impl IntoElement {
+/// What the notice above the composer says for a provider that cannot run,
+/// and its button; `None` when it is ready.
+pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static str)> {
+    let name = &provider.name;
+    match &provider.status {
+        ProviderStatus::Ready => None,
+        ProviderStatus::NotInstalled { .. } => {
+            Some((format!("{name} is not installed on this PC."), "Install"))
+        }
+        ProviderStatus::SignedOut => {
+            Some((format!("You are signed out of {name}. Sign in to send messages."), "Sign in"))
+        }
+        ProviderStatus::Error(err) => Some((format!("{name} cannot start: {err}"), "Set up")),
+    }
+}
+
+fn user_bubble(text: &str, theme: &Theme, size: f32) -> impl IntoElement {
     div().flex().justify_end().w_full().child(
         div()
             .max_w(relative(0.7))
@@ -949,7 +1023,7 @@ fn user_bubble(text: &str, theme: &Theme) -> impl IntoElement {
             .py(px(10.))
             .rounded(px(12.))
             .bg(theme.user_bubble)
-            .text_size(px(15.))
+            .text_size(px(size))
             .line_height(relative(1.55))
             .child(text.to_string()),
     )
@@ -1604,6 +1678,23 @@ fn elapsed_label(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_notices_offer_the_fix() {
+        let provider = |status| ProviderOption {
+            id: "codex".into(),
+            name: "Codex".into(),
+            status,
+            update: None,
+            models: Vec::new(),
+        };
+        assert_eq!(provider_notice(&provider(ProviderStatus::Ready)), None);
+        let (text, action) = provider_notice(&provider(ProviderStatus::SignedOut)).unwrap();
+        assert!(text.contains("signed out of Codex"), "{text}");
+        assert_eq!(action, "Sign in");
+        let missing = ProviderStatus::NotInstalled { install_page: "https://x".into() };
+        assert_eq!(provider_notice(&provider(missing)).map(|n| n.1), Some("Install"));
+    }
 
     #[test]
     fn tail_lines_keeps_the_end() {

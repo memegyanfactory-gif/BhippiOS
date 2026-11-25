@@ -13,6 +13,7 @@
 //! own MCP server are blocked ([`url_rules::check_url`]), new windows open
 //! as tabs, and downloads are refused (the tab shows a notice instead).
 
+pub mod error_page;
 pub mod url_rules;
 
 #[cfg(windows)]
@@ -24,6 +25,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
+pub use error_page::{LoadFailure, error_page};
 pub use url_rules::{BLANK, Blocked, check_url, data_url, normalize_input, short_label};
 
 /// How many console messages each tab keeps.
@@ -63,6 +65,9 @@ pub struct TabInfo {
     pub notice: Option<String>,
     /// Why the tab's web view could not be created, if it failed.
     pub error: Option<String>,
+    /// The last load failed (offline, unknown host…); the tab shows Bhippi's
+    /// error page and `url` keeps the address that failed.
+    pub failed: Option<LoadFailure>,
 }
 
 impl TabInfo {
@@ -116,6 +121,8 @@ pub(crate) enum Command {
         reply: mpsc::Sender<Result<String, String>>,
     },
     /// A PNG screenshot (`Page.captureScreenshot`), painting the tab off screen first if it is hidden.
+    /// Deletes cookies, cache and site data of the browser profile.
+    ClearData(mpsc::Sender<Result<(), String>>),
     Capture {
         id: TabId,
         reply: mpsc::Sender<Result<String, String>>,
@@ -135,6 +142,8 @@ pub(crate) enum TabEvent {
     Console(ConsoleEntry),
     /// A screenshot of a hidden tab finished; hide it again.
     Captured,
+    /// A navigation failed with this WebView2 web error status.
+    Failed(i32),
 }
 
 #[derive(Default)]
@@ -154,6 +163,8 @@ pub(crate) struct Shared {
     /// `127.0.0.1:port` pairs pages may not reach (the app's own servers).
     pub internal: Mutex<Vec<String>>,
     placement: Mutex<Option<Option<(TabId, PhysRect)>>>,
+    /// What a new tab the user opens shows (`None`: a blank page).
+    homepage: Mutex<Option<String>>,
 }
 
 pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -211,6 +222,7 @@ impl BrowserHost {
             commands: Mutex::new(tx.clone()),
             internal: Mutex::new(Vec::new()),
             placement: Mutex::new(None),
+            homepage: Mutex::new(None),
         });
         #[cfg(windows)]
         {
@@ -263,10 +275,33 @@ impl BrowserHost {
         Ok(url)
     }
 
-    /// Opens a tab on `input` (or a blank page) and makes it the active one.
+    /// Sets the page new tabs the user opens start on (`None`: blank).
+    pub fn set_homepage(&self, homepage: Option<String>) {
+        *lock(&self.shared.homepage) = homepage.filter(|h| !h.trim().is_empty());
+    }
+
+    pub fn homepage(&self) -> Option<String> {
+        lock(&self.shared.homepage).clone()
+    }
+
+    /// Deletes cookies, cache, history and site data (sign-ins included) of
+    /// the browser profile. Waits up to 20 s for WebView2 to finish.
+    pub fn clear_browsing_data(&self) -> Result<(), String> {
+        let (reply, done) = mpsc::channel();
+        self.shared.send(Command::ClearData(reply));
+        done.recv_timeout(Duration::from_secs(20))
+            .unwrap_or_else(|_| Err("The browser did not answer.".into()))
+    }
+
+    /// Opens a tab on `input` (or, for the user, the homepage; else a blank
+    /// page) and makes it the active one.
     pub fn open_tab(&self, input: Option<&str>, owner: TabOwner) -> Result<TabId, Blocked> {
-        let url = match input {
-            Some(input) => self.resolve(input)?,
+        let homepage = match owner {
+            TabOwner::User => self.homepage(),
+            TabOwner::Agent { .. } => None,
+        };
+        let url = match input.map(str::to_string).or(homepage) {
+            Some(input) => self.resolve(&input)?,
             None => BLANK.to_string(),
         };
         let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst);
@@ -283,6 +318,7 @@ impl BrowserHost {
                 loads: 0,
                 notice: None,
                 error: None,
+                failed: None,
             });
             table.active = Some(id);
         }
@@ -317,6 +353,7 @@ impl BrowserHost {
         };
         self.shared.update_tab(id, |t| {
             t.notice = None;
+            t.failed = None;
             t.loading = true;
             t.url = url.clone();
         });

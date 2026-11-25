@@ -120,15 +120,57 @@ impl Shell {
     /// key breaks a half-done double tap. Returns the subscription to keep.
     pub(super) fn watch_double_ctrl(cx: &mut Context<Self>) -> Subscription {
         let shell = cx.entity().downgrade();
-        cx.intercept_keystrokes(move |event: &KeystrokeEvent, _, cx: &mut App| {
+        cx.intercept_keystrokes(move |event: &KeystrokeEvent, window, cx: &mut App| {
             let key = event.keystroke.key.clone();
-            let plain = !event.keystroke.modifiers.modified();
-            shell.update(cx, |shell, cx| shell.on_key_down(&key, plain, cx)).ok();
+            let modifiers = event.keystroke.modifiers;
+            let plain = !modifiers.modified();
+            // Ctrl+K: the command palette, wherever the focus is.
+            let ctrl_k = key == "k"
+                && modifiers.control
+                && !modifiers.shift
+                && !modifiers.alt
+                && !modifiers.platform;
+            shell.update(cx, |shell, cx| shell.on_key_down(&key, plain, ctrl_k, window, cx)).ok();
         })
     }
 
-    fn on_key_down(&mut self, key: &str, plain: bool, cx: &mut Context<Self>) {
+    fn on_key_down(
+        &mut self,
+        key: &str,
+        plain: bool,
+        ctrl_k: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.orchestrator.double_tap.input(Input::Key, Instant::now());
+        if ctrl_k && self.intro.is_none() {
+            self.toggle_palette(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if plain && self.palette_key(key, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" && plain && self.workspace.read(cx).is_bypass_confirm_open() {
+            self.workspace.update(cx, |w, cx| w.close_bypass_confirm(cx));
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape"
+            && plain
+            && self.settings_open
+            && (self.settings.edit.is_some()
+                || self.settings.confirm.is_some()
+                || self.settings.mcp_form.is_some())
+        {
+            self.settings.edit = None;
+            self.settings.confirm = None;
+            self.settings.mcp_form = None;
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if key == "escape" && plain && self.orchestrator.open {
             self.close_orchestrator(cx);
             cx.stop_propagation();

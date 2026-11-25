@@ -7,6 +7,7 @@
 
 pub mod frame;
 pub mod keys;
+pub mod shells;
 pub mod terminal;
 
 pub use frame::Palette;
@@ -14,7 +15,8 @@ pub use terminal::{ExitStatus, Terminal, TerminalOptions, TerminalSize};
 pub mod tabs;
 pub mod view;
 
-pub use tabs::{TabId, TerminalTabs, TerminalTabsEvent};
+pub use shells::{ShellKind, ShellSpec, detect_shells};
+pub use tabs::{TabId, TerminalPrefs, TerminalTabs, TerminalTabsEvent};
 pub use view::{TerminalView, TerminalViewEvent, palette_for};
 
 /// Registers the terminal key bindings. Call once at startup.

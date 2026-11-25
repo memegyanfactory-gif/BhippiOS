@@ -397,6 +397,17 @@ pub(crate) fn mcp_config(servers: &[McpServerRef]) -> Option<String> {
     let servers: Map<String, Value> = servers
         .iter()
         .map(|s| {
+            // A server that is only a command (one the user added).
+            if s.url.is_empty()
+                && let Some(stdio) = &s.stdio
+            {
+                let env: Map<String, Value> =
+                    stdio.env.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
+                let entry = json!({
+                    "type": "stdio", "command": stdio.command, "args": stdio.args, "env": env,
+                });
+                return (s.name.clone(), entry);
+            }
             let headers: Map<String, Value> =
                 s.headers.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect();
             let mut entry = json!({ "type": "http", "url": s.url });
@@ -779,6 +790,24 @@ mod tests {
             value,
             json!({ "mcpServers": { "bhippi": {
                 "type": "http", "url": "http://127.0.0.1:1/mcp", "headers": { "Authorization": "Bearer x" }
+            }}})
+        );
+        let config = mcp_config(&[McpServerRef {
+            name: "files".into(),
+            url: String::new(),
+            headers: Vec::new(),
+            stdio: Some(bhippi_protocol::StdioServer {
+                command: "npx".into(),
+                args: vec!["server-files".into()],
+                env: Vec::new(),
+            }),
+        }])
+        .unwrap_or_default();
+        let value: Value = serde_json::from_str(&config).unwrap_or_default();
+        assert_eq!(
+            value,
+            json!({ "mcpServers": { "files": {
+                "type": "stdio", "command": "npx", "args": ["server-files"], "env": {}
             }}})
         );
     }

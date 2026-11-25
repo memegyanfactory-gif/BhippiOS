@@ -21,13 +21,53 @@ impl Workspace {
         let mut nav = div().id("project-nav").flex_1().min_h_0().overflow_y_scroll().px_2().pb_3();
 
         if self.projects.is_empty() {
+            let hover = theme.bg_hover;
+            let button = |id: &'static str, glyph: Icon, label: &'static str| {
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .rounded(px(6.))
+                    .bg(theme.bg_raised)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(13.))
+                    .text_color(theme.text)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(icon(glyph).size(px(15.)).text_color(theme.text_muted))
+                    .child(label)
+            };
             nav = nav.child(
                 div()
-                    .px_2p5()
-                    .py_6()
-                    .text_size(px(13.))
-                    .text_color(theme.text_muted)
-                    .child("Add a project folder to start your first chat."),
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .mx_1()
+                    .mt_4()
+                    .p_3()
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("No projects yet"),
+                    )
+                    .child(div().text_size(px(12.)).text_color(theme.text_muted).child(
+                        "A project is a folder the agents work in. Add one you already have, \
+                         or start a new one in your Projects folder.",
+                    ))
+                    .child(button("empty-add-project", Icon::FolderPlus, "Add a folder…").on_click(
+                        cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
+                    ))
+                    .child(button("empty-new-project", Icon::Plus, "New project").on_click(
+                        cx.listener(|_, _, _, cx| cx.emit(super::WorkspaceEvent::NewProject)),
+                    )),
             );
         }
         for (ix, project) in self.projects.iter().enumerate() {

@@ -1,0 +1,187 @@
+//! Windows toast notifications (Settings › Notifications): a chat finished,
+//! a chat needs an approval, an update is ready. Only when Bhippi is not
+//! already showing that chat to the user.
+
+use bhippi_core::SharedStore;
+
+/// What a notification is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotifyKind {
+    ChatDone,
+    Approval,
+    UpdateReady,
+}
+
+impl NotifyKind {
+    pub const ALL: [Self; 3] = [Self::ChatDone, Self::Approval, Self::UpdateReady];
+
+    /// The setting that turns it on or off (all on by default).
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::ChatDone => "notify.chat_done",
+            Self::Approval => "notify.approval",
+            Self::UpdateReady => "notify.update",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ChatDone => "A chat finished",
+            Self::Approval => "A chat needs your approval",
+            Self::UpdateReady => "An update is ready",
+        }
+    }
+
+    pub const fn detail(self) -> &'static str {
+        match self {
+            Self::ChatDone => "When an agent finishes its turn in a chat you are not looking at.",
+            Self::Approval => "When an agent waits for you to allow a command or an edit.",
+            Self::UpdateReady => "When a new version of Bhippi has downloaded.",
+        }
+    }
+}
+
+pub fn enabled(store: &SharedStore, kind: NotifyKind) -> bool {
+    crate::prefs::get(store, kind.key()).is_none_or(|v| v != "off")
+}
+
+/// What the user can see right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Visibility {
+    /// Bhippi is the active (foreground) window.
+    pub app_active: bool,
+    /// The projects window is open (not minimised into the dock).
+    pub window_open: bool,
+    /// The chat is in one of the panes on screen (not Mission Control).
+    pub chat_on_screen: bool,
+}
+
+/// Whether to show a toast: the kind is on and the user is not already
+/// looking at what it is about.
+pub fn should_notify(kind: NotifyKind, enabled: bool, seen: Visibility) -> bool {
+    if !enabled {
+        return false;
+    }
+    match kind {
+        NotifyKind::ChatDone | NotifyKind::Approval => {
+            !(seen.app_active && seen.window_open && seen.chat_on_screen)
+        }
+        NotifyKind::UpdateReady => !seen.app_active,
+    }
+}
+
+/// The app's id for toasts (registered under HKCU the first time).
+pub const APP_ID: &str = "BhippiOS";
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+/// The toast's XML: a title line and a body line.
+pub fn toast_xml(title: &str, body: &str) -> String {
+    let body: String = body.chars().take(200).collect();
+    format!(
+        "<toast><visual><binding template=\"ToastGeneric\"><text>{}</text><text>{}</text>\
+         </binding></visual></toast>",
+        escape(title),
+        escape(&body)
+    )
+}
+
+/// Shows a toast off the UI thread. Errors are only logged: a missing toast
+/// should never get in the way.
+pub fn show_toast(title: String, body: String) {
+    std::thread::spawn(move || {
+        if let Err(err) = toast(&title, &body) {
+            eprintln!("notification failed: {err}");
+        }
+    });
+}
+
+#[cfg(windows)]
+fn toast(title: &str, body: &str) -> Result<(), String> {
+    use windows::Data::Xml::Dom::XmlDocument;
+    use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+    use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+    use windows::core::HSTRING;
+
+    register_app_id()?;
+    // SAFETY: initialises COM for this short-lived thread.
+    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    let run = || -> windows::core::Result<()> {
+        let xml = XmlDocument::new()?;
+        xml.LoadXml(&HSTRING::from(toast_xml(title, body)))?;
+        let toast = ToastNotification::CreateToastNotification(&xml)?;
+        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(APP_ID))?.Show(&toast)
+    };
+    run().map_err(|e| e.message().to_string())
+}
+
+/// An unpackaged app needs its id registered with a display name before
+/// Windows shows its toasts.
+#[cfg(windows)]
+fn register_app_id() -> Result<(), String> {
+    let key = windows_registry::CURRENT_USER
+        .create(format!(r"Software\Classes\AppUserModelId\{APP_ID}"))
+        .map_err(|e| e.message().to_string())?;
+    if key.get_string("DisplayName").is_err() {
+        key.set_string("DisplayName", "Bhippi OS").map_err(|e| e.message().to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn toast(_: &str, _: &str) -> Result<(), String> {
+    Err("notifications need Windows".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOOKING: Visibility =
+        Visibility { app_active: true, window_open: true, chat_on_screen: true };
+
+    #[test]
+    fn no_toast_for_the_chat_on_screen() {
+        assert!(!should_notify(NotifyKind::ChatDone, true, LOOKING));
+        assert!(!should_notify(NotifyKind::Approval, true, LOOKING));
+    }
+
+    #[test]
+    fn toasts_when_the_chat_is_out_of_sight() {
+        let elsewhere = Visibility { chat_on_screen: false, ..LOOKING };
+        let minimised = Visibility { window_open: false, ..LOOKING };
+        let other_app = Visibility { app_active: false, ..LOOKING };
+        for seen in [elsewhere, minimised, other_app] {
+            assert!(should_notify(NotifyKind::ChatDone, true, seen));
+            assert!(should_notify(NotifyKind::Approval, true, seen));
+        }
+    }
+
+    #[test]
+    fn turned_off_means_never() {
+        let away = Visibility { app_active: false, window_open: false, chat_on_screen: false };
+        for kind in NotifyKind::ALL {
+            assert!(!should_notify(kind, false, away));
+        }
+    }
+
+    #[test]
+    fn update_toasts_only_while_another_app_is_in_front() {
+        assert!(!should_notify(NotifyKind::UpdateReady, true, LOOKING));
+        let away = Visibility { app_active: false, ..LOOKING };
+        assert!(should_notify(NotifyKind::UpdateReady, true, away));
+    }
+
+    #[test]
+    fn toast_text_is_escaped() {
+        let xml = toast_xml("Mars <done>", "R&D \"ok\"");
+        assert!(xml.contains("Mars &lt;done&gt;"));
+        assert!(xml.contains("R&amp;D &quot;ok&quot;"));
+    }
+}

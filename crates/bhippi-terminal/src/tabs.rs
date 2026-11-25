@@ -8,7 +8,8 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 
-use crate::terminal::{ExitStatus, Terminal, TerminalOptions};
+use crate::shells::ShellSpec;
+use crate::terminal::{DEFAULT_SCROLLBACK, ExitStatus, Terminal, TerminalOptions};
 use crate::view::{TerminalView, TerminalViewEvent};
 
 /// Identifies a tab for the lifetime of its `TerminalTabs`.
@@ -25,6 +26,27 @@ pub enum TerminalTabsEvent {
     Activated(TabId),
     /// Starting a program failed (the message is ready to show).
     SpawnFailed(String),
+}
+
+/// Settings › Terminal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TerminalPrefs {
+    /// The shell "+" starts; `None` for Windows PowerShell.
+    pub shell: Option<ShellSpec>,
+    /// Text size in pixels.
+    pub font_size: f32,
+    /// Lines kept above the screen.
+    pub scrollback: usize,
+}
+
+impl TerminalPrefs {
+    pub const FONT_SIZE: f32 = 13.;
+}
+
+impl Default for TerminalPrefs {
+    fn default() -> Self {
+        Self { shell: None, font_size: Self::FONT_SIZE, scrollback: DEFAULT_SCROLLBACK }
+    }
 }
 
 struct Tab {
@@ -46,6 +68,9 @@ pub struct TerminalTabs {
     /// Where "+" opens a shell: the cwd/env of the last `new_shell`.
     default_cwd: Option<PathBuf>,
     default_env: Vec<(String, String)>,
+    prefs: TerminalPrefs,
+    /// Why the last tab could not start, shown while no tab is open.
+    last_error: Option<String>,
     focus_handle: FocusHandle,
 }
 
@@ -68,8 +93,30 @@ impl TerminalTabs {
             next_id: 1,
             default_cwd: None,
             default_env: Vec::new(),
+            prefs: TerminalPrefs::default(),
+            last_error: None,
             focus_handle: cx.focus_handle(),
         }
+    }
+
+    /// Applies Settings › Terminal: new tabs use the shell and scrollback;
+    /// the font size applies to open tabs too.
+    pub fn set_prefs(&mut self, prefs: TerminalPrefs, cx: &mut Context<Self>) {
+        let size = px(prefs.font_size);
+        for tab in &self.tabs {
+            tab.view.update(cx, |view, cx| view.set_font_size(size, cx));
+        }
+        self.prefs = prefs;
+        cx.notify();
+    }
+
+    pub fn prefs(&self) -> &TerminalPrefs {
+        &self.prefs
+    }
+
+    /// Why the last tab could not start, until one starts.
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
     }
 
     /// Sets where the "+" button opens shells.
@@ -88,8 +135,19 @@ impl TerminalTabs {
     ) -> anyhow::Result<TabId> {
         self.default_cwd = cwd.clone();
         self.default_env = env.clone();
-        let options = TerminalOptions::shell(cwd, env);
-        self.open(options, None, "PowerShell".into(), window, cx)
+        let (options, title) = match &self.prefs.shell {
+            Some(spec) => (
+                TerminalOptions::program(
+                    spec.program.to_string_lossy(),
+                    spec.args.clone(),
+                    cwd,
+                    env,
+                ),
+                spec.title(),
+            ),
+            None => (TerminalOptions::shell(cwd, env), "PowerShell"),
+        };
+        self.open(options, None, title.into(), window, cx)
     }
 
     /// Opens `program args…` (e.g. an agent's own CLI) in a tab titled `title`.
@@ -117,8 +175,23 @@ impl TerminalTabs {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<TabId> {
-        let terminal = Terminal::spawn(options)?;
-        let view = cx.new(|cx| TerminalView::new(terminal, window, cx));
+        let options = TerminalOptions { scrollback: self.prefs.scrollback, ..options };
+        let program = options.program.clone();
+        let terminal = match Terminal::spawn(options) {
+            Ok(terminal) => terminal,
+            Err(err) => {
+                self.last_error = Some(spawn_error(&fallback_title, program.as_deref(), &err));
+                cx.notify();
+                return Err(err);
+            }
+        };
+        self.last_error = None;
+        let size = px(self.prefs.font_size);
+        let view = cx.new(|cx| {
+            let mut view = TerminalView::new(terminal, window, cx);
+            view.set_font_size(size, cx);
+            view
+        });
         let id = TabId(self.next_id);
         self.next_id += 1;
         let subscription = cx.subscribe(&view, move |this, _, event, cx| {
@@ -231,6 +304,20 @@ impl TerminalTabs {
             cx.emit(TerminalTabsEvent::SpawnFailed(format!("{err:#}")));
         }
     }
+}
+
+/// A short message for a program that would not start: a missing file is
+/// named plainly; anything else gives the first line of the error.
+pub fn spawn_error(name: &str, program: Option<&str>, err: &anyhow::Error) -> String {
+    if let Some(program) = program {
+        let path = Path::new(program);
+        if path.is_absolute() && !path.exists() {
+            return format!("{name} is not installed here: {program} was not found.");
+        }
+    }
+    let message = err.to_string();
+    let first = message.lines().next().unwrap_or_default();
+    format!("Could not start {name}: {first}")
 }
 
 /// A short tab title from what a program set: shells often set their full
@@ -362,7 +449,23 @@ impl Render for TerminalTabs {
                 .font_family(FONT_UI)
                 .text_size(px(13.))
                 .text_color(theme.text_faint)
-                .child("No terminals open. Press + to start PowerShell."),
+                .child(match &self.last_error {
+                    Some(err) => div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_1()
+                        .max_w(px(420.))
+                        .px_4()
+                        .child(div().text_color(theme.danger).child(err.clone()))
+                        .child(
+                            "Press + to try again, or pick another shell in Settings › Terminal.",
+                        ),
+                    None => div().child(format!(
+                        "No terminals open. Press + to start {}.",
+                        self.prefs.shell.as_ref().map_or("PowerShell", |s| s.title())
+                    )),
+                }),
         };
 
         div().track_focus(&self.focus_handle).size_full().flex().flex_col().child(strip).child(body)
@@ -371,7 +474,20 @@ impl Render for TerminalTabs {
 
 #[cfg(test)]
 mod tests {
-    use super::display_title;
+    use super::{display_title, spawn_error};
+
+    #[test]
+    fn spawn_errors_name_a_missing_shell() {
+        let err = anyhow::anyhow!("CreateProcessW failed\nmore detail");
+        assert_eq!(
+            spawn_error("Git Bash", Some(r"C:\Nowhere\bash.exe"), &err),
+            r"Git Bash is not installed here: C:\Nowhere\bash.exe was not found."
+        );
+        assert_eq!(
+            spawn_error("PowerShell", None, &err),
+            "Could not start PowerShell: CreateProcessW failed"
+        );
+    }
 
     #[test]
     fn titles_from_paths_are_shortened() {

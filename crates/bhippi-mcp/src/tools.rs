@@ -391,6 +391,7 @@ fn missing_tab(id: TabId) -> TabInfo {
         loads: 0,
         notice: None,
         error: None,
+        failed: None,
     }
 }
 

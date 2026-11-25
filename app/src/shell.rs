@@ -13,7 +13,9 @@ mod intro;
 pub mod menu;
 mod motion;
 pub mod orchestrator;
+mod palette;
 pub mod settings;
+mod settings_pages;
 mod updates;
 pub mod voice;
 mod voice_ui;
@@ -175,6 +177,10 @@ pub struct Shell {
     updates: updates::UpdatesState,
     /// The Orchestrator's computer use.
     computer: computer::ComputerState,
+    /// The command palette (Ctrl+K).
+    palette: palette::PaletteState,
+    /// No notifications (the smoke run).
+    quiet: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -199,8 +205,17 @@ impl Shell {
                 cx.notify();
             }),
             // The Orchestrator's project_open brings the project window up.
-            cx.subscribe(&workspace, |this, _, event: &WorkspaceEvent, cx| match event {
-                WorkspaceEvent::ShowProject(_) => this.open_window(cx),
+            cx.subscribe_in(&workspace, window, |this, _, event: &WorkspaceEvent, window, cx| {
+                match event {
+                    WorkspaceEvent::ShowProject(_) => this.open_window(cx),
+                    WorkspaceEvent::NewProject => {
+                        this.close_window(cx);
+                        this.start_new_project(window, cx);
+                    }
+                    WorkspaceEvent::Notify { kind, title, body, on_screen } => {
+                        this.notify(*kind, title, body, *on_screen);
+                    }
+                }
             }),
             Self::watch_double_ctrl(cx),
         ];
@@ -287,9 +302,18 @@ impl Shell {
             apps: apps::AppsState::default(),
             computer: computer::ComputerState::default(),
             updates: updates::UpdatesState::default(),
+            palette: palette::PaletteState::default(),
+            quiet: false,
             _subscriptions: subscriptions,
         };
         this.load_settings();
+        // Settings › General, Terminal and Browser take effect at once.
+        crate::prefs::apply_ui(&this.store, cx);
+        this.settings.shells = bhippi_terminal::detect_shells();
+        this.apply_terminal_prefs(cx);
+        if let Some(web) = &this.web {
+            web.host.set_homepage(crate::prefs::homepage(&this.store));
+        }
         this.apply_wallpaper(cx);
         this.refresh_today();
         this.start_weather(cx);
@@ -351,6 +375,35 @@ impl Shell {
     /// The MCP server agents reach Bhippi's tools through.
     pub fn mcp(&self) -> Option<&Arc<bhippi_mcp::McpServer>> {
         self.mcp.as_ref()
+    }
+
+    /// No notifications from this run (the smoke run).
+    pub fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
+    }
+
+    /// Shows a Windows notification unless it is off or the user is
+    /// already looking at what it is about.
+    fn notify(
+        &mut self,
+        kind: crate::notify::NotifyKind,
+        title: &str,
+        body: &str,
+        on_screen: bool,
+    ) {
+        let seen = crate::notify::Visibility {
+            app_active: self.app_active,
+            window_open: self.window_open,
+            chat_on_screen: on_screen,
+        };
+        let enabled = crate::notify::enabled(&self.store, kind);
+        if !crate::notify::should_notify(kind, enabled, seen) {
+            return;
+        }
+        crate::diagnostics::log(&format!("notification ({kind:?}): {title}"));
+        if !self.quiet {
+            crate::notify::show_toast(title.to_string(), body.to_string());
+        }
     }
 
     /// Where new projects are created, for this run only (not saved).
@@ -595,7 +648,7 @@ impl Shell {
         Ok(path)
     }
 
-    fn start_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn start_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Project name", cx);
@@ -704,6 +757,7 @@ impl Render for Shell {
         let computer_strip = self.render_computer_strip(cx);
         let orchestrator = self.render_orchestrator(window, cx);
         let intro = self.render_intro(window, cx);
+        let palette = self.render_palette(window, cx);
         let theme = active_theme(window, cx);
         let backdrop = match (&self.video, &self.wallpaper) {
             (Some(video), _) => div().absolute().inset_0().child(video.clone()).into_any_element(),
@@ -748,6 +802,7 @@ impl Render for Shell {
             .children(self.render_error(cx))
             .children(orchestrator)
             .children(computer_strip)
+            .children(palette)
             .children(intro)
     }
 }

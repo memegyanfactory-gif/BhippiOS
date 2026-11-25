@@ -57,7 +57,8 @@ pub use accounts::{
 pub use scheduler::DEFAULT_MAX_RUNNING;
 use scheduler::{Request, Scheduler};
 pub use worktree::{
-    ChatWorktree, WorktreeError, chat_cwd, pick_name, prepare_worktree, project_worktrees_dir,
+    BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, WorktreeError, branch_prefix, chat_cwd,
+    normalize_branch_prefix, pick_name, prepare_worktree, project_worktrees_dir,
     remove_chat_worktree, slug,
 };
 

@@ -172,3 +172,38 @@ pub fn mono_font(cx: &App) -> Font {
     mono.fallbacks = Some(FontFallbacks::from_fonts(vec![FONT_MONO_FALLBACK.to_string()]));
     mono
 }
+
+/// Choices from Settings › General that views read while drawing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UiPrefs {
+    /// Size of chat prose and user bubbles, in pixels.
+    pub chat_text_size: f32,
+    /// Ctrl+Enter sends and Enter adds a line (in multi-line inputs).
+    pub ctrl_enter_sends: bool,
+}
+
+impl UiPrefs {
+    /// The default chat text size.
+    pub const CHAT_TEXT_SIZE: f32 = 15.;
+    /// The sizes Settings offers.
+    pub const CHAT_TEXT_SIZES: [f32; 5] = [13., 14., 15., 16., 18.];
+}
+
+impl Default for UiPrefs {
+    fn default() -> Self {
+        Self { chat_text_size: Self::CHAT_TEXT_SIZE, ctrl_enter_sends: false }
+    }
+}
+
+impl Global for UiPrefs {}
+
+/// Sets the UI preferences and redraws every window.
+pub fn set_ui_prefs(prefs: UiPrefs, cx: &mut App) {
+    cx.set_global(prefs);
+    cx.refresh_windows();
+}
+
+/// The current UI preferences (defaults until set).
+pub fn ui_prefs(cx: &App) -> UiPrefs {
+    cx.try_global::<UiPrefs>().copied().unwrap_or_default()
+}

@@ -2,7 +2,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod browser;
+mod diagnostics;
+mod fuzzy;
+mod notify;
+mod prefs;
 mod shell;
+mod shortcuts;
 mod smoke;
 mod workspace;
 
@@ -140,6 +145,10 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     }
     let launch = parse_launch()?;
+    diagnostics::init(&launch.data_dir);
+    if !launch.smoke {
+        diagnostics::log(&format!("Bhippi OS {} started", env!("CARGO_PKG_VERSION")));
+    }
     let startup = update_startup(launch.smoke);
     let store =
         Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
@@ -217,6 +226,7 @@ fn main() -> Result<()> {
                 let mut shell =
                     Shell::new(shell_store, workspace, assets, web, !smoke_run, window, cx);
                 shell.set_mcp(mcp);
+                shell.set_quiet(smoke_run);
                 shell.set_computer(computer, window, cx);
                 shell.load_dock_apps(cx);
                 // The smoke run never starts voice, so it never opens the mic.

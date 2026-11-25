@@ -29,3 +29,13 @@ async-channel.workspace = true
 serde_json.workspace = true
 gpui.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+serde.workspace = true
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.5"
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "UI_Notifications",
+    "Win32_System_Com",
+] }
