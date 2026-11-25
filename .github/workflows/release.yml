@@ -24,6 +24,10 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Local Whisper's build: the runner's own LLVM and CMake (these override
+  # the PC-specific paths in .cargo/config.toml, which does not force them).
+  LIBCLANG_PATH: 'C:/Program Files/LLVM/bin'
+  CMAKE: cmake
 
 jobs:
   release:
