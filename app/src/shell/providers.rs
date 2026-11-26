@@ -1,0 +1,818 @@
+//! Settings › Providers: every agent CLI with its status and a switch for
+//! chats, and per agent a detail view: install, update and sign-in (in a
+//! terminal on the page), its chat models, the model and effort new chats
+//! start with, its accounts and account switching.
+
+use bhippi_core::AgentInfo;
+use bhippi_terminal::TerminalTabs;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit;
+use bhippi_ui::logos::provider_logo;
+use bhippi_ui::theme::{
+    CARD_PAD, ICON_SM, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, TEXT_META,
+    TEXT_TITLE, TEXT_UI,
+};
+use gpui::{
+    AnyElement, ClickEvent, Context, FontWeight, Rgba, SharedString, Window, div, img, prelude::*,
+    px,
+};
+
+use super::settings::{
+    Section, button, dot, icon_button, note, note_row, page, pick_button, section, setting_block,
+    setting_row, toggle,
+};
+use super::{Shell, glass};
+use crate::prefs;
+
+/// Where an agent CLI stands, as the Providers list shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderState {
+    /// Not found on this PC.
+    Missing,
+    /// Found, but its sign-in is missing or expired.
+    SignInNeeded,
+    /// A newer CLI is out (or an update the user started is running).
+    UpdateAvailable,
+    Updating,
+    /// Found and signed in (or nothing says otherwise).
+    Ready {
+        signed_in: bool,
+    },
+}
+
+impl ProviderState {
+    pub fn of(
+        installed: bool,
+        logged_in: Option<bool>,
+        models_error: Option<&str>,
+        update: bool,
+        updating: bool,
+    ) -> Self {
+        if !installed {
+            return Self::Missing;
+        }
+        if updating {
+            return Self::Updating;
+        }
+        let signed_out = logged_in == Some(false)
+            || models_error.is_some_and(|e| e.to_lowercase().contains("sign in"));
+        if signed_out {
+            Self::SignInNeeded
+        } else if update {
+            Self::UpdateAvailable
+        } else {
+            Self::Ready { signed_in: logged_in == Some(true) }
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Missing => "Missing CLI",
+            Self::SignInNeeded => "Sign in needed",
+            Self::UpdateAvailable => "Update available",
+            Self::Updating => "Updating…",
+            Self::Ready { signed_in: true } => "Signed in",
+            Self::Ready { signed_in: false } => "Ready",
+        }
+    }
+
+    /// Can run chats now (an update does not stop it).
+    pub const fn connected(self) -> bool {
+        matches!(self, Self::Ready { .. } | Self::UpdateAvailable | Self::Updating)
+    }
+
+    fn color(self) -> Rgba {
+        match self {
+            Self::Missing => glass::faint(),
+            Self::SignInNeeded => glass::warn(),
+            Self::UpdateAvailable | Self::Updating => glass::accent(),
+            Self::Ready { .. } => glass::success(),
+        }
+    }
+}
+
+/// "N connected · M in chat" for the Connections card.
+pub fn connections_summary(states: &[(ProviderState, bool)]) -> String {
+    let connected = states.iter().filter(|(s, _)| s.connected()).count();
+    let in_chat = states.iter().filter(|(s, on)| s.connected() && *on).count();
+    format!("{CONNECTIONS} · {connected} connected · {in_chat} in chat")
+}
+
+/// The title of the card listing every agent CLI.
+const CONNECTIONS: &str = "Connections";
+
+/// The command that starts an agent's interactive CLI.
+fn cli_program(agent_id: &str) -> Option<&'static str> {
+    Some(match agent_id {
+        "claude" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        "antigravity" => "agy",
+        "grok" => "grok",
+        "kimi" => "kimi",
+        "gemini" => "gemini",
+        _ => return None,
+    })
+}
+
+/// The command line that signs an agent's own CLI in.
+fn sign_in_command(agent_id: &str) -> Option<String> {
+    let program = cli_program(agent_id)?;
+    Some(match agent_id {
+        "codex" => format!("{program} login"),
+        _ => program.to_string(),
+    })
+}
+
+/// A provider's logo on its tile (or its first letter), `size` square.
+pub(super) fn logo_tile(name: &str, size: f32) -> AnyElement {
+    let theme = glass::theme();
+    match provider_logo(name) {
+        Some(logo) => div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px(RADIUS_SM))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when_some(logo.tile, |d, c| d.bg(c))
+            .child(img(logo.image.clone()).size(px(if logo.tile.is_some() {
+                size * 0.64
+            } else {
+                size
+            })))
+            .into_any_element(),
+        None => div()
+            .flex_none()
+            .size(px(size))
+            .rounded(px(RADIUS_SM))
+            .bg(theme.bg_active)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(TEXT_META))
+            .child(name.chars().next().unwrap_or('?').to_string())
+            .into_any_element(),
+    }
+}
+
+impl Shell {
+    /// The agents Providers lists (the demo agent only when it is installed).
+    fn provider_agents(&self, cx: &gpui::App) -> Vec<AgentInfo> {
+        self.workspace
+            .read(cx)
+            .agents()
+            .iter()
+            .filter(|a| a.id != crate::workspace::DEMO_AGENT)
+            .cloned()
+            .collect()
+    }
+
+    fn provider_state(&self, agent: &AgentInfo, cx: &gpui::App) -> ProviderState {
+        let extras = self.workspace.read(cx).agent_extras(&agent.id);
+        let models_error = extras
+            .and_then(|e| e.models.as_ref())
+            .and_then(|m| m.as_ref().err())
+            .map(String::as_str);
+        ProviderState::of(
+            agent.install.is_some(),
+            agent.install.as_ref().and_then(|i| i.logged_in),
+            models_error,
+            extras.is_some_and(|e| e.update_available().is_some()),
+            extras.is_some_and(|e| e.updating),
+        )
+    }
+
+    pub(super) fn render_providers(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let agents = self.provider_agents(cx);
+        if let Some(id) = self.settings.provider.clone()
+            && let Some(agent) = agents.iter().find(|a| a.id == id)
+        {
+            return self.render_provider_detail(agent, window, cx);
+        }
+        let off = prefs::providers_off(&self.store);
+        let states: Vec<(ProviderState, bool)> =
+            agents.iter().map(|a| (self.provider_state(a, cx), !off.contains(&a.id))).collect();
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if agents.is_empty() {
+            rows.push(note_row("Looking for agent CLIs on this PC…"));
+        }
+        for (agent, (state, on)) in agents.iter().zip(&states) {
+            rows.push(self.render_provider_row(agent, *state, *on, cx));
+        }
+        let refresh = icon_button("providers-refresh", Icon::Refresh, "Refresh")
+            .tooltip(kit::tooltip("Look for agent CLIs again and ask them for their models"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.workspace.update(cx, |w, cx| w.redetect_agents(cx));
+                this.settings.notice =
+                    Some((Section::Providers, "Looking for agent CLIs again…".into()));
+                cx.notify();
+            }))
+            .into_any_element();
+        page(Section::Providers, Some(refresh))
+            .children(self.page_notice(Section::Providers))
+            .child(section(
+                connections_summary(&states),
+                std::iter::once(note_row(
+                    "Bhippi uses the agent CLIs you already have and your own sign-in for each. \
+                     None is required. The switch takes an agent out of the chat pickers; \
+                     click a row for its sign-in, models and accounts.",
+                ))
+                .chain(rows),
+            ))
+            .child(self.render_account_switching(cx))
+            .into_any_element()
+    }
+
+    fn render_provider_row(
+        &self,
+        agent: &AgentInfo,
+        state: ProviderState,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = glass::theme();
+        let hover = theme.bg_hover;
+        let id = agent.id.clone();
+        let toggle_id = agent.id.clone();
+        let version = agent.install.as_ref().and_then(|i| i.version.clone());
+        let lit = super::settings::row_matches(&agent.display_name, state.label());
+        div()
+            .id(SharedString::from(format!("provider-row-{}", agent.id)))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_LG))
+            .px(px(CARD_PAD))
+            .py(px(SPACE_XL))
+            .cursor_pointer()
+            .when(lit, |r| r.bg(glass::tint(theme.accent, 0.08)))
+            .hover(move |s| s.bg(hover))
+            .child(logo_tile(&agent.display_name, 32.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(SPACE_XS))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_UI))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(agent.display_name.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(dot(state.color()))
+                            .child(state.label())
+                            .children(version.map(|v| format!("· {v}"))),
+                    ),
+            )
+            .child(icon(Icon::ChevronRight).size(px(ICON_SM)).text_color(theme.text_faint))
+            .child(
+                toggle(SharedString::from(format!("provider-on-{}", agent.id)), on)
+                    .tooltip(kit::tooltip(if on {
+                        "Offered in chats"
+                    } else {
+                        "Not offered in chats"
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.set_provider_on(&toggle_id, !on, cx);
+                    })),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.provider = Some(id.clone());
+                this.settings.scroll.set_offset(gpui::Point::default());
+                cx.notify();
+            }))
+            .into_any_element()
+    }
+
+    fn set_provider_on(&mut self, agent_id: &str, on: bool, cx: &mut Context<Self>) {
+        if let Err(err) = prefs::set_provider_on(&self.store, agent_id, on) {
+            self.error = Some(format!("Could not save: {err}").into());
+        }
+        self.workspace.update(cx, |w, cx| w.providers_changed(cx));
+        cx.notify();
+    }
+
+    /// Opens (or reuses) the detail view's terminal and runs `command` in a
+    /// new tab there, through cmd so the window stays open when it ends.
+    fn run_in_provider_terminal(
+        &mut self,
+        agent_id: &str,
+        title: String,
+        command: String,
+        env: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_program_in_provider_terminal(
+            agent_id,
+            title,
+            "cmd.exe".into(),
+            vec!["/k".into(), command],
+            env,
+            window,
+            cx,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_program_in_provider_terminal(
+        &mut self,
+        agent_id: &str,
+        title: String,
+        program: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tabs = match &self.settings.provider_terminal {
+            Some((id, tabs)) if id == agent_id => tabs.clone(),
+            _ => {
+                let prefs = prefs::terminal_prefs(&self.store, &self.settings.shells);
+                let tabs = cx.new(|cx| {
+                    let mut tabs = TerminalTabs::new(cx);
+                    tabs.set_prefs(prefs, cx);
+                    tabs
+                });
+                self.settings.provider_terminal = Some((agent_id.to_string(), tabs.clone()));
+                tabs
+            }
+        };
+        let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
+        let result = tabs
+            .update(cx, |tabs, cx| tabs.new_program(title, program, args, home, env, window, cx));
+        match result {
+            Ok(_) => tabs.update(cx, |tabs, cx| tabs.focus_active(window, cx)),
+            Err(err) => self.error = Some(format!("Could not start the terminal: {err}").into()),
+        }
+        cx.notify();
+    }
+
+    /// Install: npm's install in the terminal when the CLI comes from npm,
+    /// else the vendor's install page in the browser.
+    fn install_provider(&mut self, agent_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = bhippi_services::cli_source(agent_id) else { return };
+        match source.npm_package {
+            Some(package) => self.run_in_provider_terminal(
+                agent_id,
+                "Install".into(),
+                format!("npm install -g {package}"),
+                Vec::new(),
+                window,
+                cx,
+            ),
+            None => cx.open_url(source.install_page),
+        }
+    }
+
+    fn sign_in_provider(&mut self, agent_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(command) = sign_in_command(agent_id) else {
+            self.workspace.update(cx, |w, cx| w.open_provider_setup(agent_id, cx));
+            return;
+        };
+        self.run_in_provider_terminal(agent_id, "Sign in".into(), command, Vec::new(), window, cx);
+        self.settings.notice = Some((
+            Section::Providers,
+            "Finish signing in in the terminal below, then press Detect again.".into(),
+        ));
+    }
+
+    /// A separate sign-in (profile account) in the detail view's terminal,
+    /// with that account's environment.
+    pub(super) fn sign_in_account_here(
+        &mut self,
+        account_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let command = match self.workspace.read(cx).core().sign_in_command(account_id) {
+            Ok(command) => command,
+            Err(err) => {
+                self.error = Some(format!("Cannot sign this account in: {err}").into());
+                cx.notify();
+                return;
+            }
+        };
+        let Some(agent_id) = self.settings.provider.clone() else { return };
+        let hint = command.hint.clone().unwrap_or_else(|| {
+            "Finish signing in in the terminal below, then press \"Signed in\".".into()
+        });
+        self.run_program_in_provider_terminal(
+            &agent_id,
+            "Sign in".into(),
+            command.program,
+            command.args,
+            command.env,
+            window,
+            cx,
+        );
+        self.settings.notice = Some((Section::Providers, hint));
+    }
+
+    fn render_provider_detail(
+        &mut self,
+        agent: &AgentInfo,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = glass::theme();
+        let state = self.provider_state(agent, cx);
+        let on = prefs::provider_on(&self.store, &agent.id);
+        let installed = agent.install.is_some();
+        let version = agent.install.as_ref().and_then(|i| i.version.clone());
+
+        let back = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .child(
+                kit::icon_button_sm("provider-back", Icon::ArrowLeft, &theme)
+                    .tooltip(kit::tooltip("Back to Providers (Esc)"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.settings.provider = None;
+                        cx.notify();
+                    })),
+            )
+            .child(div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child("Providers"));
+
+        let id = agent.id.clone();
+        let action =
+            |label: &'static str,
+             glyph: Icon,
+             key: &str,
+             run: fn(&mut Shell, &str, &mut Window, &mut Context<Shell>)| {
+                let id = id.clone();
+                icon_button(SharedString::from(format!("provider-{key}-{id}")), glyph, label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        run(this, &id, window, cx)
+                    }))
+            };
+        let mut actions = div().flex().items_center().gap(px(SPACE_MD));
+        match state {
+            ProviderState::Missing => {
+                actions =
+                    actions.child(action("Install", Icon::Upload, "install", |this, id, w, cx| {
+                        this.install_provider(id, w, cx)
+                    }))
+            }
+            ProviderState::UpdateAvailable => {
+                actions =
+                    actions.child(action("Update", Icon::Refresh, "update", |this, id, _, cx| {
+                        let id = id.to_string();
+                        this.workspace.update(cx, |w, cx| w.open_provider_setup(&id, cx));
+                    }))
+            }
+            _ => {}
+        }
+        if installed && cli_program(&agent.id).is_some() {
+            actions = actions
+                .child(action("Sign in", Icon::ExternalLink, "sign-in", |this, id, w, cx| {
+                    this.sign_in_provider(id, w, cx)
+                }))
+                .child(action("Open terminal", Icon::Terminal, "terminal", |this, id, w, cx| {
+                    if let Some(program) = cli_program(id) {
+                        this.run_in_provider_terminal(
+                            id,
+                            program.to_string(),
+                            program.to_string(),
+                            Vec::new(),
+                            w,
+                            cx,
+                        );
+                    }
+                }));
+        }
+        let header = kit::card(&theme).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_LG))
+                .p(px(CARD_PAD))
+                .child(logo_tile(&agent.display_name, 36.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(SPACE_XS))
+                        .child(
+                            div()
+                                .text_size(px(TEXT_TITLE))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(agent.display_name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(SPACE_SM))
+                                .text_size(px(TEXT_UI))
+                                .text_color(theme.text_muted)
+                                .child(dot(state.color()))
+                                .child(state.label())
+                                .children(version.clone().map(|v| format!("· version {v}"))),
+                        ),
+                )
+                .child(actions),
+        );
+
+        let terminal = self.render_provider_terminal(&agent.id, cx);
+        let models = self.render_provider_models(agent, cx);
+        let accounts = self.render_provider_accounts(&agent.id, cx);
+        let toggle_id = agent.id.clone();
+        page_without_header()
+            .child(back)
+            .child(header)
+            .children(self.page_notice(Section::Providers))
+            .children(terminal)
+            .child(section(
+                "In chats",
+                [setting_row(
+                    "Use in chats",
+                    "Off: new chats cannot pick this agent. Chats that already use it keep it.",
+                    toggle(SharedString::from(format!("provider-detail-on-{}", agent.id)), on)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_provider_on(&toggle_id, !on, cx)
+                        })),
+                )],
+            ))
+            .child(models)
+            .child(accounts)
+            .child(self.render_account_switching(cx))
+            .into_any_element()
+    }
+
+    /// The terminal under the header while one was opened for this agent.
+    fn render_provider_terminal(
+        &self,
+        agent_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let (id, tabs) = self.settings.provider_terminal.as_ref()?;
+        if id != agent_id {
+            return None;
+        }
+        let theme = glass::theme();
+        Some(
+            kit::card(&theme)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .px(px(CARD_PAD))
+                        .py(px(SPACE_LG))
+                        .border_b_1()
+                        .border_color(theme.border)
+                        .child(icon(Icon::Terminal).size(px(ICON_SM)).text_color(theme.text_muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(TEXT_UI))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Terminal"),
+                        )
+                        .child(
+                            icon_button("provider-terminal-detect", Icon::Refresh, "Detect again")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.workspace.update(cx, |w, cx| w.redetect_agents(cx));
+                                    this.settings.notice = Some((
+                                        Section::Providers,
+                                        "Looking for the agent CLIs again…".into(),
+                                    ));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(button("provider-terminal-close", "Close").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.settings.provider_terminal = None;
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(div().h(px(320.)).bg(theme.bg_sidebar).child(tabs.clone()))
+                .into_any_element(),
+        )
+    }
+
+    /// The agent's chat models (refresh), and the model and effort new chats
+    /// start with.
+    fn render_provider_models(&self, agent: &AgentInfo, cx: &mut Context<Self>) -> AnyElement {
+        let workspace = self.workspace.read(cx);
+        let id = agent.id.clone();
+        let listed = workspace.agent_extras(&agent.id).and_then(|e| e.models.clone());
+        let models = match &listed {
+            Some(Ok(list)) => list.clone(),
+            _ => Vec::new(),
+        };
+        let installed = agent.install.is_some();
+        let refresh_id = agent.id.clone();
+        let mut chips = div().flex().flex_wrap().gap(px(SPACE_XS));
+        match &listed {
+            _ if !installed => chips = chips.child(note("Install the CLI to see its models.")),
+            None => chips = chips.child(note("Asking the CLI for its models…")),
+            Some(Err(why)) => chips = chips.child(note(why.clone())),
+            Some(Ok(list)) if list.is_empty() => chips = chips.child(note("It listed no models.")),
+            Some(Ok(list)) => {
+                for model in list {
+                    chips = chips.child(kit::chip(
+                        None,
+                        if model.is_default {
+                            format!("{} · default", bhippi_ui::composer::model_label(model))
+                        } else {
+                            bhippi_ui::composer::model_label(model).to_string()
+                        },
+                        &glass::theme(),
+                    ));
+                }
+            }
+        }
+        let refresh = icon_button("provider-refresh-models", Icon::Refresh, "Refresh models")
+            .when(!installed, |b| b.opacity(0.5))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let id = refresh_id.clone();
+                this.workspace.update(cx, |w, cx| w.refresh_agent_models(&id, cx));
+            }));
+
+        let (model, effort) = prefs::agent_defaults(&self.store, &agent.id);
+        let pick = |model: Option<String>, efforts: Vec<String>, current: Option<String>| {
+            let id = id.clone();
+            cx.listener(move |this: &mut Shell, _: &ClickEvent, _, cx| {
+                let effort = prefs::effort_for_model(&efforts, current.as_deref());
+                if let Err(err) = prefs::save_agent_defaults(
+                    &this.store,
+                    &id,
+                    model.as_deref(),
+                    effort.as_deref(),
+                ) {
+                    this.error = Some(format!("Could not save: {err}").into());
+                }
+                cx.notify();
+            })
+        };
+        let default_model = models.iter().find(|m| m.is_default);
+        let mut model_row =
+            div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(460.));
+        model_row = model_row.child(
+            pick_button(format!("default-model-{id}-cli"), "CLI default", model.is_none())
+                .on_click(pick(
+                    None,
+                    default_model.map(|m| m.reasoning_efforts.clone()).unwrap_or_default(),
+                    effort.clone(),
+                )),
+        );
+        for (ix, m) in models.iter().filter(|m| !m.is_default).enumerate() {
+            model_row = model_row.child(
+                pick_button(
+                    format!("default-model-{id}-{ix}"),
+                    bhippi_ui::composer::model_label(m),
+                    model.as_deref() == Some(m.id.as_str()),
+                )
+                .on_click(pick(
+                    Some(m.id.clone()),
+                    m.reasoning_efforts.clone(),
+                    effort.clone(),
+                )),
+            );
+        }
+        // A saved model the CLI no longer lists still shows, chosen.
+        if let Some(saved) = model.as_ref().filter(|m| !models.iter().any(|x| &x.id == *m)) {
+            model_row = model_row.child(pick_button(
+                format!("default-model-{id}-saved"),
+                saved.clone(),
+                true,
+            ));
+        }
+        let chosen = match &model {
+            Some(m) => models.iter().find(|x| &x.id == m),
+            None => default_model,
+        };
+        let efforts = chosen.map(|m| m.reasoning_efforts.clone()).unwrap_or_default();
+        let mut effort_row =
+            div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(460.));
+        if efforts.is_empty() {
+            effort_row = effort_row.child(note("This model has no effort levels."));
+        } else {
+            let save_effort = |value: Option<String>| {
+                let (id, model) = (id.clone(), model.clone());
+                cx.listener(move |this: &mut Shell, _: &ClickEvent, _, cx| {
+                    if let Err(err) = prefs::save_agent_defaults(
+                        &this.store,
+                        &id,
+                        model.as_deref(),
+                        value.as_deref(),
+                    ) {
+                        this.error = Some(format!("Could not save: {err}").into());
+                    }
+                    cx.notify();
+                })
+            };
+            effort_row = effort_row.child(
+                pick_button(format!("default-effort-{id}-none"), "Default", effort.is_none())
+                    .on_click(save_effort(None)),
+            );
+            for (ix, e) in efforts.iter().enumerate() {
+                effort_row = effort_row.child(
+                    pick_button(
+                        format!("default-effort-{id}-{ix}"),
+                        bhippi_ui::composer::effort_label(e),
+                        effort.as_deref() == Some(e.as_str()),
+                    )
+                    .on_click(save_effort(Some(e.clone()))),
+                );
+            }
+        }
+        let mut rows = vec![setting_block(
+            "Chat models",
+            "What the CLI offers; each chat picks from these under the composer.",
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_LG))
+                .child(chips)
+                .child(div().flex().child(refresh)),
+        )];
+        if installed {
+            rows.push(setting_row(
+                "Default model",
+                "The model new chats with this agent start with.",
+                model_row,
+            ));
+            rows.push(setting_row(
+                "Default effort",
+                "How hard the model thinks in new chats, where it has levels.",
+                effort_row,
+            ));
+        }
+        section("Models", rows)
+    }
+}
+
+/// A column of cards like `page`, without the header card (the detail view
+/// draws its own).
+fn page_without_header() -> gpui::Div {
+    div().flex().flex_col().gap(px(bhippi_ui::theme::CARD_GAP))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_follow_install_sign_in_and_updates() {
+        assert_eq!(ProviderState::of(false, None, None, true, false), ProviderState::Missing);
+        assert_eq!(
+            ProviderState::of(true, Some(false), None, true, false),
+            ProviderState::SignInNeeded
+        );
+        assert_eq!(
+            ProviderState::of(true, None, Some("Please sign in first"), false, false),
+            ProviderState::SignInNeeded
+        );
+        assert_eq!(
+            ProviderState::of(true, Some(true), None, true, false),
+            ProviderState::UpdateAvailable
+        );
+        assert_eq!(ProviderState::of(true, Some(true), None, true, true), ProviderState::Updating);
+        assert_eq!(ProviderState::of(true, Some(true), None, false, false).label(), "Signed in");
+        assert_eq!(ProviderState::of(true, None, None, false, false).label(), "Ready");
+        assert_eq!(ProviderState::Missing.label(), "Missing CLI");
+    }
+
+    #[test]
+    fn the_summary_counts_connected_and_in_chat() {
+        let states = [
+            (ProviderState::Ready { signed_in: true }, true),
+            (ProviderState::UpdateAvailable, false),
+            (ProviderState::SignInNeeded, true),
+            (ProviderState::Missing, true),
+        ];
+        assert_eq!(connections_summary(&states), "Connections · 2 connected · 1 in chat");
+        assert_eq!(connections_summary(&[]), "Connections · 0 connected · 0 in chat");
+    }
+
+    #[test]
+    fn sign_in_commands() {
+        assert_eq!(sign_in_command("codex").as_deref(), Some("codex login"));
+        assert_eq!(sign_in_command("claude").as_deref(), Some("claude"));
+        assert_eq!(sign_in_command("antigravity").as_deref(), Some("agy"));
+        assert_eq!(sign_in_command("unknown"), None);
+    }
+}

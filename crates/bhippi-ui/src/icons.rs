@@ -85,10 +85,15 @@ pub enum Icon {
     Dock,
     Pencil,
     Zap,
+    Key,
+    Shield,
+    Bell,
+    Keyboard,
+    Lock,
 }
 
 impl Icon {
-    pub const ALL: [Self; 69] = [
+    pub const ALL: [Self; 74] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -158,6 +163,11 @@ impl Icon {
         Self::Dock,
         Self::Pencil,
         Self::Zap,
+        Self::Key,
+        Self::Shield,
+        Self::Bell,
+        Self::Keyboard,
+        Self::Lock,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -232,6 +242,11 @@ impl Icon {
             Self::Dock => "dock",
             Self::Pencil => "pencil",
             Self::Zap => "zap",
+            Self::Key => "key",
+            Self::Shield => "shield",
+            Self::Bell => "bell",
+            Self::Keyboard => "keyboard",
+            Self::Lock => "lock",
         }
     }
 
@@ -392,6 +407,21 @@ impl Icon {
                 r#"<path d="M16.9 3.6a2.1 2.1 0 0 1 3 3L8.5 18 4 19.5 5.5 15Z"/><path d="m14.5 6 3 3"/>"#
             }
             Self::Zap => r#"<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>"#,
+            Self::Key => {
+                r#"<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3"/><path d="m16 7 3 3"/><path d="m18.5 4.5 2 2"/>"#
+            }
+            Self::Shield => {
+                r#"<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6Z"/>"#
+            }
+            Self::Bell => {
+                r#"<path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9Z"/><path d="M10.3 20a2 2 0 0 0 3.4 0"/>"#
+            }
+            Self::Keyboard => {
+                r#"<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M6 9h.01"/><path d="M10 9h.01"/><path d="M14 9h.01"/><path d="M18 9h.01"/><path d="M8 15h8"/>"#
+            }
+            Self::Lock => {
+                r#"<rect width="16" height="11" x="4" y="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>"#
+            }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

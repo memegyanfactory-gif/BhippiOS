@@ -61,6 +61,35 @@ impl Workspace {
         }
     }
 
+    /// Asks one installed agent for its models again (Settings › Providers ›
+    /// Refresh models). The list shows "Loading" until it answers.
+    pub fn refresh_agent_models(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        if !self.agents.iter().any(|a| a.id == agent_id && a.install.is_some()) {
+            return;
+        }
+        self.extras.entry(agent_id.to_string()).or_default().models = None;
+        let models = self.core.list_models(agent_id);
+        let id = agent_id.to_string();
+        cx.spawn(async move |this, cx| {
+            if let Ok(result) = models.recv().await {
+                this.update(cx, |this, cx| {
+                    this.extras.entry(id).or_default().models = Some(result);
+                    this.push_composer_state(cx);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// An agent was switched on or off for chats: the composers' pickers follow.
+    pub fn providers_changed(&mut self, cx: &mut Context<Self>) {
+        self.push_composer_state(cx);
+        cx.notify();
+    }
+
     fn check_agent_update(&mut self, agent: &AgentInfo, cx: &mut Context<Self>) {
         let version = agent.install.as_ref().and_then(|i| i.version.clone());
         let (Some(version), false) = (version, offline() || agent.id == DEMO_AGENT) else {
@@ -163,7 +192,7 @@ impl Workspace {
     }
 
     /// Detects agents again (after an update or install) and refreshes everything.
-    pub(super) fn redetect_agents(&mut self, cx: &mut Context<Self>) {
+    pub fn redetect_agents(&mut self, cx: &mut Context<Self>) {
         let detection = self.core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {

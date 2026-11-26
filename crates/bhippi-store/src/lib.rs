@@ -346,6 +346,16 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Archived chats, most recently touched first, in projects the user sees.
+    pub fn archived_chats(&self) -> Result<Vec<Chat>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE archived = 1 AND {VISIBLE_PROJECT}
+             ORDER BY updated_at DESC, rowid DESC"
+        ))?;
+        let rows = stmt.query_map([], chat_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// One project's chats that are not archived, oldest first (hidden projects too).
     pub fn chats_in_project(&self, project_id: &str) -> Result<Vec<Chat>> {
         let mut stmt = self.conn.prepare(&format!(
@@ -909,6 +919,12 @@ impl Store {
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
+        Ok(())
+    }
+
+    /// Forgets a setting, so its default applies again.
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }
 
@@ -1514,6 +1530,23 @@ mod tests {
         store.set_setting("theme", "dark").unwrap();
         store.set_setting("theme", "light").unwrap();
         assert_eq!(store.get_setting("theme").unwrap().as_deref(), Some("light"));
+        store.delete_setting("theme").unwrap();
+        assert_eq!(store.get_setting("theme").unwrap(), None);
+        store.delete_setting("never-set").unwrap();
+    }
+
+    #[test]
+    fn archived_chats_are_listed_newest_first() {
+        let (mut store, project) = store_with_project();
+        let kept = store.create_chat(&project.id, "claude").unwrap();
+        let old = store.create_chat(&project.id, "claude").unwrap();
+        assert!(store.archived_chats().unwrap().is_empty());
+        store.archive_chat(&old.id).unwrap();
+        let archived = store.archived_chats().unwrap();
+        assert_eq!(archived.len(), 1);
+        assert_eq!(archived[0].id, old.id);
+        assert!(archived[0].archived);
+        assert!(store.list_chats().unwrap().iter().any(|c| c.id == kept.id));
     }
 
     #[test]

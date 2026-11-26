@@ -16,6 +16,7 @@ mod new_project;
 pub mod orchestrator;
 mod organize;
 mod palette;
+mod providers;
 pub mod settings;
 mod settings_extra;
 mod settings_pages;
@@ -56,7 +57,10 @@ pub fn projects_root(store: &SharedStore) -> PathBuf {
 
 /// The surfaces Settings, dialogs and notices are drawn with, taken from the
 /// current theme (set at the start of each frame), so every page follows
-/// Light / Dark like the rest of the app. Named by role, not colour.
+/// Light / Dark like the rest of the app. Named by role, not colour. Settings
+/// now builds on `bhippi_ui::kit`; some roles stay for pages still to move
+/// onto it (dialogs, a pet page), so unused ones are allowed.
+#[allow(dead_code)]
 pub(crate) mod glass {
     use std::cell::Cell;
 
@@ -455,7 +459,8 @@ impl Shell {
             NavTarget::Settings(section) => {
                 let current = self.settings.section;
                 let section = section
-                    .and_then(|name| settings::Section::ALL.into_iter().find(|s| s.label() == name))
+                    .and_then(|name| bhippi_core::app_nav::settings_section(&name))
+                    .and_then(settings::Section::from_label)
                     .unwrap_or(current);
                 self.open_settings(section, cx);
             }

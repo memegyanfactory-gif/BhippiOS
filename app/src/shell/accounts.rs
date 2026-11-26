@@ -1,18 +1,20 @@
-//! Settings → Accounts: several accounts per agent, the order they are tried
-//! in, and automatic switching when one hits its limit.
+//! Settings › Providers › accounts: several accounts per agent, the order
+//! they are tried in, and automatic switching when one hits its limit.
 
 use bhippi_core::{AccountState, AccountStatus};
 use bhippi_protocol::{AccountKind, SwitchStrategy};
 use bhippi_ui::TextInput;
+use bhippi_ui::icons::Icon;
+use bhippi_ui::theme::{CARD_PAD, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_META};
 use chrono::{Local, TimeZone};
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgba,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::settings::{button, heading, note, setting_row, toggle};
+use super::settings::{
+    button, choices, dot, icon_button, input_box, note, note_row, section, setting_row, toggle,
+};
 use super::{Shell, glass};
 
-/// An account being added from the Accounts section.
+/// An account being added on a provider's detail view.
 pub struct NewAccount {
     pub agent_id: String,
     pub kind: AccountKind,
@@ -21,162 +23,138 @@ pub struct NewAccount {
     pub key: Option<Entity<TextInput>>,
 }
 
-/// One installed agent's accounts, as the section shows them.
-struct AgentAccounts {
-    id: String,
-    name: String,
-    kinds: Vec<AccountKind>,
-    accounts: Vec<AccountStatus>,
-}
-
 impl Shell {
-    pub(super) fn render_accounts(
-        &mut self,
-        _window: &mut Window,
+    /// Switch accounts automatically, and which one goes next (for every agent).
+    pub(super) fn render_account_switching(&self, cx: &mut Context<Self>) -> AnyElement {
+        let core = self.workspace.read(cx).core();
+        let auto = core.auto_switch();
+        let strategy = core.switch_strategy();
+        section(
+            "Account switching",
+            [
+                note_row(
+                    "Add more accounts for an agent and Bhippi moves a chat to the next one when \
+                     an account hits its limit, then uses it again once it resets. Some \
+                     providers' terms limit using several personal accounts to get around plan \
+                     limits; check them for the accounts you add.",
+                ),
+                setting_row(
+                    "Switch accounts automatically",
+                    "When an account hits a usage or rate limit.",
+                    toggle("auto-switch", auto).on_click(cx.listener(move |this, _, _, cx| {
+                        let result = this.workspace.read(cx).core().set_auto_switch(!auto);
+                        this.report(result.map_err(|e| e.to_string()), cx);
+                    })),
+                ),
+                setting_row(
+                    "Which account goes next",
+                    "Among accounts that are ready.",
+                    choices(
+                        "strategy",
+                        SwitchStrategy::ALL.map(|s| (s, strategy_label(s).to_string())),
+                        strategy,
+                        cx,
+                        |this, s, cx| {
+                            let result = this.workspace.read(cx).core().set_switch_strategy(s);
+                            this.report(result.map_err(|e| e.to_string()), cx);
+                        },
+                    ),
+                ),
+            ],
+        )
+    }
+
+    /// One agent's accounts in the order they are tried, with add, remove,
+    /// move up or down, sign in and on/off.
+    pub(super) fn render_provider_accounts(
+        &self,
+        agent_id: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let workspace = self.workspace.read(cx);
+        let installed = workspace.agents().iter().any(|a| a.id == agent_id && a.install.is_some());
+        if !installed {
+            return section("Accounts", [note_row("Install the CLI to add accounts.")]);
+        }
         let core = workspace.core();
-        let auto = core.auto_switch();
-        let strategy = core.switch_strategy();
-        let agents: Vec<AgentAccounts> = workspace
-            .agents()
-            .iter()
-            .filter(|a| a.install.is_some() && a.id != crate::workspace::DEMO_AGENT)
-            .map(|a| AgentAccounts {
-                id: a.id.clone(),
-                name: a.display_name.clone(),
-                kinds: core.account_support(&a.id).kinds(),
-                accounts: core.accounts(&a.id),
-            })
-            .collect();
-
-        let mut strategies = div().flex().gap_1();
-        for s in SwitchStrategy::ALL {
-            strategies = strategies.child(
-                button(SharedString::from(format!("strategy-{}", s.as_str())), strategy_label(s))
-                    .when(s == strategy, |b| b.bg(glass::selected()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let result = this.workspace.read(cx).core().set_switch_strategy(s);
-                        this.report(result.map_err(|e| e.to_string()), cx);
-                    })),
-            );
-        }
-
-        let mut body = super::settings::page()
-            .child(heading("Accounts"))
-            .child(note(
-                "Add more accounts for an agent and Bhippi moves a chat to the next one when an \
-                 account hits its limit, then uses it again once it resets. Some providers' terms \
-                 limit using several personal accounts to get around plan limits; check them for \
-                 the accounts you add.",
-            ))
-            .child(setting_row(
-                "Switch accounts automatically",
-                "When an account hits a usage or rate limit.",
-                toggle("auto-switch", auto).on_click(cx.listener(move |this, _, _, cx| {
-                    let result = this.workspace.read(cx).core().set_auto_switch(!auto);
-                    this.report(result.map_err(|e| e.to_string()), cx);
-                })),
-            ))
-            .child(setting_row(
-                "Which account goes next",
-                "Among accounts that are ready.",
-                strategies,
-            ));
-
-        if agents.is_empty() {
-            body = body.child(note("No agent CLI is installed yet. Install one in Agents first."));
-        }
-        for agent in &agents {
-            body = body.child(self.render_agent_accounts(agent, cx));
-        }
-        body.into_any_element()
-    }
-
-    fn render_agent_accounts(
-        &self,
-        agent: &AgentAccounts,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .rounded(px(8.))
-            .bg(glass::row())
-            .border_1()
-            .border_color(glass::edge())
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(agent.name.clone()));
-
-        if agent.accounts.is_empty() {
-            card = card.child(note(
+        let kinds = core.account_support(agent_id).kinds();
+        let accounts: Vec<AccountStatus> = core.accounts(agent_id);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if accounts.is_empty() {
+            rows.push(note_row(
                 "Uses the CLI's own sign-in. Add an account to switch between several.",
             ));
         }
-        let order: Vec<String> = agent.accounts.iter().map(|s| s.account.id.clone()).collect();
-        for (ix, status) in agent.accounts.iter().enumerate() {
-            card = card.child(self.render_account_row(status, ix, &order, cx));
+        let order: Vec<String> = accounts.iter().map(|s| s.account.id.clone()).collect();
+        for (ix, status) in accounts.iter().enumerate() {
+            rows.push(self.render_account_row(status, ix, &order, cx));
         }
 
-        if agent.kinds.len() == 1 {
-            return card.child(note(
+        if kinds.len() == 1 {
+            rows.push(note_row(
                 "This agent only supports its own sign-in, so there is nothing to switch to.",
             ));
+            return section("Accounts", rows);
         }
 
-        let adding = self.settings.new_account.as_ref().filter(|n| n.agent_id == agent.id);
-        if let Some(new) = adding {
-            let mut form =
-                div().flex().items_center().gap_2().mt_2().child(field(new.label.clone(), 180.));
+        let adding = self.settings.new_account.as_ref().filter(|n| n.agent_id == agent_id);
+        let footer = if let Some(new) = adding {
+            let mut form = div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(input_box(new.label.clone(), 180.));
             if let Some(key) = &new.key {
-                form = form.child(field(key.clone(), 260.));
+                form = form.child(input_box(key.clone(), 280.));
             }
-            form = form
-                .child(
-                    button("account-save", "Add")
-                        .on_click(cx.listener(|this, _, _, cx| this.save_new_account(cx))),
-                )
+            form =
+                form.child(button("account-save", "Add").on_click(
+                    cx.listener(|this, _, window, cx| this.save_new_account(window, cx)),
+                ))
                 .child(button("account-cancel", "Cancel").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.settings.new_account = None;
                         cx.notify();
                     },
                 )));
-            card = card.child(form);
-            if new.key.is_some() {
-                card = card.child(note(
-                    "The key is kept in Windows Credential Manager, never in Bhippi's database. It is visible while you type it.",
-                ));
+            div().flex().flex_col().gap(px(SPACE_MD)).child(form).when(new.key.is_some(), |col| {
+                col.child(note(
+                    "The key is kept in Windows Credential Manager, never in Bhippi's \
+                         database. It is visible while you type it.",
+                ))
+            })
+        } else {
+            let mut actions = div().flex().gap(px(SPACE_MD));
+            if kinds.contains(&AccountKind::Profile) {
+                let id = agent_id.to_string();
+                actions = actions.child(
+                    icon_button(
+                        SharedString::from(format!("add-profile-{agent_id}")),
+                        Icon::Plus,
+                        "Another sign-in",
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start_new_account(&id, AccountKind::Profile, window, cx)
+                    })),
+                );
             }
-            return card;
-        }
-
-        let mut actions = div().flex().gap_2().mt_2();
-        if agent.kinds.contains(&AccountKind::Profile) {
-            let id = agent.id.clone();
-            actions = actions.child(
-                button(
-                    SharedString::from(format!("add-profile-{}", agent.id)),
-                    "+ Another sign-in",
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.start_new_account(&id, AccountKind::Profile, window, cx)
-                })),
-            );
-        }
-        if agent.kinds.contains(&AccountKind::ApiKey) {
-            let id = agent.id.clone();
-            actions = actions.child(
-                button(SharedString::from(format!("add-key-{}", agent.id)), "+ API key").on_click(
-                    cx.listener(move |this, _, window, cx| {
+            if kinds.contains(&AccountKind::ApiKey) {
+                let id = agent_id.to_string();
+                actions = actions.child(
+                    icon_button(
+                        SharedString::from(format!("add-key-{agent_id}")),
+                        Icon::Key,
+                        "API key",
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         this.start_new_account(&id, AccountKind::ApiKey, window, cx)
-                    }),
-                ),
-            );
-        }
-        card.child(actions)
+                    })),
+                );
+            }
+            div().flex().flex_col().child(actions)
+        };
+        rows.push(div().px(px(CARD_PAD)).py(px(SPACE_LG)).child(footer).into_any_element());
+        section("Accounts", rows)
     }
 
     fn render_account_row(
@@ -185,7 +163,7 @@ impl Shell {
         ix: usize,
         order: &[String],
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let account = &status.account;
         let id = account.id.clone();
         let (state_text, state_colour) = match &status.state {
@@ -211,20 +189,35 @@ impl Shell {
         let mut row = div()
             .flex()
             .items_center()
-            .gap_2()
-            .px_2()
-            .py_1p5()
-            .rounded(px(6.))
-            .child(div().w(px(20.)).text_color(glass::faint()).child(format!("{}.", ix + 1)))
+            .gap(px(SPACE_MD))
+            .px(px(CARD_PAD))
+            .py(px(SPACE_LG))
+            .child(
+                div()
+                    .w(px(20.))
+                    .text_size(px(TEXT_META))
+                    .text_color(glass::faint())
+                    .child(format!("{}.", ix + 1)),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .flex_1()
-                    .child(account.label.clone())
-                    .child(div().text_size(px(12.)).text_color(glass::muted()).child(kind)),
-            )
-            .child(div().text_size(px(12.)).text_color(state_colour).child(state_text));
+                    .min_w_0()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(account.label.clone()))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_XS + 2.))
+                            .text_size(px(TEXT_META))
+                            .text_color(glass::muted())
+                            .child(dot(state_colour))
+                            .child(state_text)
+                            .child(format!("· {kind}")),
+                    ),
+            );
 
         // Move up or down in the order accounts are tried.
         for (label, target) in
@@ -233,23 +226,26 @@ impl Shell {
             let Some(target) = target else { continue };
             let (ids, agent) = (order.to_vec(), agent.clone());
             row = row.child(
-                button(SharedString::from(format!("move-{label}-{id}")), label).on_click(
-                    cx.listener(move |this, _, _, cx| {
+                button(SharedString::from(format!("move-{label}-{id}")), label)
+                    .tooltip(bhippi_ui::kit::tooltip(if label == "↑" {
+                        "Try earlier"
+                    } else {
+                        "Try later"
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         let mut ids = ids.clone();
                         ids.swap(ix, target);
                         let result = this.workspace.read(cx).core().reorder_accounts(&agent, &ids);
                         this.report(result.map_err(|e| e.to_string()), cx);
-                    }),
-                ),
+                    })),
             );
         }
         if account.kind == AccountKind::Profile {
             let (a, b) = (id.clone(), id.clone());
             row = row
                 .child(button(SharedString::from(format!("signin-{id}")), "Sign in").on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        let account = a.clone();
-                        this.workspace.update(cx, |w, cx| w.sign_in_account(&account, cx));
+                    cx.listener(move |this, _, window, cx| {
+                        this.sign_in_account_here(&a, window, cx)
                     }),
                 ))
                 .child(button(SharedString::from(format!("signedin-{id}")), "Signed in").on_click(
@@ -269,13 +265,12 @@ impl Shell {
             ));
         }
         let a = id.clone();
-        row =
-            row.child(small_toggle(SharedString::from(format!("enable-{id}")), enabled).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    let result = this.workspace.read(cx).core().set_account_enabled(&a, !enabled);
-                    this.report(result.map_err(|e| e.to_string()), cx);
-                }),
-            ));
+        row = row.child(toggle(SharedString::from(format!("enable-{id}")), enabled).on_click(
+            cx.listener(move |this, _, _, cx| {
+                let result = this.workspace.read(cx).core().set_account_enabled(&a, !enabled);
+                this.report(result.map_err(|e| e.to_string()), cx);
+            }),
+        ));
         if account.kind != AccountKind::Default {
             let a = id.clone();
             row = row.child(button(SharedString::from(format!("remove-{id}")), "Remove").on_click(
@@ -285,7 +280,7 @@ impl Shell {
                 }),
             ));
         }
-        row
+        row.into_any_element()
     }
 
     fn start_new_account(
@@ -311,7 +306,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn save_new_account(&mut self, cx: &mut Context<Self>) {
+    fn save_new_account(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(new) = self.settings.new_account.take() else { return };
         let label = new.label.read(cx).text().trim().to_string();
         let label = if label.is_empty() { "Another account".to_string() } else { label };
@@ -346,9 +341,7 @@ impl Shell {
         };
         match result {
             // A new separate sign-in is useless until it is signed in, so start that now.
-            Ok(Some(account_id)) => {
-                self.workspace.update(cx, |w, cx| w.sign_in_account(&account_id, cx))
-            }
+            Ok(Some(account_id)) => self.sign_in_account_here(&account_id, window, cx),
             Ok(None) => {}
             Err(err) => self.error = Some(format!("Could not add the account: {err}").into()),
         }
@@ -370,30 +363,4 @@ fn strategy_label(s: SwitchStrategy) -> &'static str {
         SwitchStrategy::RoundRobin => "Take turns",
         SwitchStrategy::LeastRecentlyUsed => "Least used",
     }
-}
-
-fn field(input: Entity<TextInput>, width: f32) -> impl IntoElement {
-    div()
-        .w(px(width))
-        .px_2()
-        .py_1()
-        .rounded(px(6.))
-        .bg(glass::control())
-        .border_1()
-        .border_color(glass::edge())
-        .child(input)
-}
-
-fn small_toggle(id: SharedString, on: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .w(px(30.))
-        .h(px(18.))
-        .p(px(2.))
-        .rounded_full()
-        .cursor_pointer()
-        .bg(if on { glass::accent() } else { glass::control_hover() })
-        .flex()
-        .when(on, |d| d.justify_end())
-        .child(div().size(px(14.)).rounded_full().bg(rgba(0xffffffff)))
 }

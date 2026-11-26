@@ -1,6 +1,7 @@
 //! Bhippi's own updates in the shell: the check on start and every 6 hours,
-//! the background download, "Update and restart", Settings › Updates, and the
-//! title bar badge. The work itself is in `bhippi-updater`.
+//! the background download, "Update and restart", the Updates card on
+//! Settings › About (and the update token on Secrets), and the title bar
+//! badge. The work itself is in `bhippi-updater`.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -8,6 +9,10 @@ use std::time::Duration;
 use bhippi_core::{KeyringSecrets, SecretStore};
 use bhippi_protocol::ChatStatus;
 use bhippi_ui::TextInput;
+use bhippi_ui::icons::Icon;
+use bhippi_ui::theme::{
+    CARD_PAD, ROW_PAD_Y, SPACE_LG, SPACE_MD, SPACE_XL, SPACE_XS, TEXT_META, TEXT_UI,
+};
 use bhippi_updater::apply::{self, StartupState};
 use bhippi_updater::verify::PUBLIC_KEY_HEX;
 use bhippi_updater::{
@@ -16,11 +21,12 @@ use bhippi_updater::{
 };
 use chrono::{Local, TimeZone};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, Rgba, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, AppContext as _, Context, Entity, FontWeight, Rgba, Window, div, prelude::*, px,
 };
 
-use super::settings::{button, heading, note, toggle};
+use super::settings::{
+    button, choices, icon_button, note, note_row, section, setting_block, setting_row, toggle,
+};
 use super::{Shell, glass};
 
 const CHANNEL_KEY: &str = "updates.channel";
@@ -60,7 +66,7 @@ pub struct UpdatesState {
     pub token_input: Option<Entity<TextInput>>,
     /// The token field shows what was typed (the eye button), else bullets.
     pub token_revealed: bool,
-    /// Settings › Updates › Install updates when Bhippi quits.
+    /// Settings › About › Install updates when Bhippi quits.
     pub install_on_quit: bool,
     /// The update was installed while quitting (so quitting must not do it twice).
     pub installed_on_quit: bool,
@@ -80,7 +86,7 @@ pub struct UpdatesState {
 }
 
 impl Shell {
-    fn load_update_settings(&mut self) {
+    pub(super) fn load_update_settings(&mut self) {
         self.updates.channel = Channel::parse(&self.setting(CHANNEL_KEY).unwrap_or_default());
         self.updates.auto_download = self.setting(AUTO_KEY).is_none_or(|v| v != "off");
         self.updates.last_check = self.setting(LAST_CHECK_KEY).and_then(|v| v.parse().ok());
@@ -511,7 +517,7 @@ impl Shell {
                 .child(div().size(px(7.)).rounded_full().bg(glass::accent()))
                 .child(div().text_size(px(12.)).text_color(theme.text).child(label))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.open_settings(super::settings::Section::Updates, cx)
+                    this.open_settings(super::settings::Section::About, cx)
                 }))
                 .into_any_element(),
         )
@@ -539,11 +545,24 @@ impl Shell {
         &self.updates.check
     }
 
-    /// Settings › Updates.
-    pub(super) fn render_update_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// The Check for updates card's second line: the version, or what the
+    /// check is doing or found.
+    pub(super) fn update_card_text(&self) -> String {
         let s = &self.updates;
-        let offline = s.check == CheckState::Offline;
+        match (&s.check, &s.available) {
+            (_, Some(update)) if s.ready.is_some() => format!("Update {} ready", update.version),
+            (_, _) if s.downloading => "Downloading…".to_string(),
+            (CheckState::Checking, _) => "Checking…".to_string(),
+            (_, Some(update)) => format!("{} available", update.version),
+            (CheckState::UpToDate(_), _) => format!("Up to date · v{CURRENT_VERSION}"),
+            (CheckState::Failed(_), _) => format!("Check failed · v{CURRENT_VERSION}"),
+            _ => format!("Current v{CURRENT_VERSION}"),
+        }
+    }
 
+    /// Settings › Secrets › Update token.
+    pub(super) fn render_update_token_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.updates;
         let token_status: (String, Option<Rgba>) = match (&s.token_test, s.token_testing) {
             (_, true) => ("Testing…".into(), None),
             (Some(Ok(repo)), _) => {
@@ -551,16 +570,16 @@ impl Shell {
             }
             (Some(Err(why)), _) => (why.clone(), Some(glass::danger())),
             (None, _) if s.token_saved && self.using_github_token() => {
-                ("Not set: using your GitHub sign-in (Settings › Git) instead".into(), None)
+                ("Not set: using your GitHub token instead".into(), None)
             }
             (None, _) if s.token_saved => ("Saved in Windows Credential Manager".into(), None),
             (None, _) => ("Not set".into(), None),
         };
-        let token_control = match &s.token_input {
+        let control = match &s.token_input {
             Some(input) => div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(SPACE_MD))
                 .child(super::settings_extra::secret_field(
                     input.clone(),
                     300.,
@@ -585,7 +604,7 @@ impl Shell {
             None => div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(SPACE_MD))
                 .child(
                     button("update-token-set", if s.token_saved { "Replace…" } else { "Add…" })
                         .on_click(
@@ -604,19 +623,61 @@ impl Shell {
                 })
                 .into_any_element(),
         };
-
-        let channels = Channel::ALL.into_iter().fold(div().flex().gap_1(), |row, channel| {
-            row.child(
-                button(
-                    SharedString::from(format!("update-channel-{}", channel.as_str())),
-                    channel.label(),
-                )
-                .when(s.channel == channel, |b| b.bg(glass::selected()))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_update_channel(channel, cx))),
+        let detail = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .text_size(px(TEXT_META))
+            .text_color(glass::muted())
+            .child(format!(
+                "For Bhippi's own updates from the private {OWNER}/{REPO} repo: a fine-grained \
+                 token with Contents: Read-only on this repo only. Sent only to api.github.com."
+            ))
+            .child(
+                div().text_color(token_status.1.unwrap_or_else(glass::text)).child(token_status.0),
+            );
+        // A row whose description has a coloured status line under it.
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XL))
+            .px(px(CARD_PAD))
+            .py(px(ROW_PAD_Y))
+            .when(super::settings::row_matches("Update token", "github token updates"), |r| {
+                r.bg(glass::tint(glass::accent(), 0.08))
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(SPACE_XS))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_UI))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Update token"),
+                    )
+                    .child(detail),
             )
-        });
-        let auto = s.auto_download;
+            .child(div().flex_none().child(control))
+            .into_any_element()
+    }
 
+    /// Settings › About › Updates: the channel, automatic download, install
+    /// on quit, the last check, and the update or what's new when there is one.
+    pub(super) fn render_update_rows(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.updates;
+        let offline = s.check == CheckState::Offline;
+        let channel = choices(
+            "update-channel",
+            Channel::ALL.map(|c| (c, c.label().to_string())),
+            s.channel,
+            cx,
+            |this, channel, cx| this.set_update_channel(channel, cx),
+        );
+        let auto = s.auto_download;
         let checked = s
             .last_check
             .and_then(|ms| Local.timestamp_millis_opt(ms).single())
@@ -632,45 +693,16 @@ impl Shell {
             CheckState::Skipped => "Not checked in this run".to_string(),
         };
         let failed = matches!(s.check, CheckState::Failed(_));
-
-        super::settings::page()
-            .child(heading("Updates"))
-            .child(note(&format!(
+        let install_on_quit = s.install_on_quit;
+        let mut rows = vec![
+            note_row(format!(
                 "Bhippi updates itself from the private {OWNER}/{REPO} repo's GitHub Releases, \
                  checking on start and every 6 hours. Each download is checked against its \
                  SHA-256 and Bhippi's release signature before anything is replaced, and a \
-                 version that fails to start is rolled back."
-            )))
-            .child(row(
-                "Current version",
-                SharedString::from(format!(
-                    "Bhippi OS {CURRENT_VERSION} · {} channel",
-                    s.channel.label()
-                )),
-                div(),
-            ))
-            .child(row(
-                "GitHub token",
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        "A fine-grained token with Contents: Read-only on this repo only. Kept \
-                         in Windows Credential Manager and sent only to api.github.com.",
-                    )
-                    .child(
-                        div()
-                            .mt_1()
-                            .text_color(match token_status.1 {
-                                Some(color) => color,
-                                None => glass::text(),
-                            })
-                            .child(token_status.0),
-                    ),
-                token_control,
-            ))
-            .child(row("Channel", "Beta also installs pre-releases.", channels))
-            .child(row(
+                 version that fails to start is rolled back. The token is under Secrets."
+            )),
+            setting_row("Channel", "Beta also installs pre-releases.", channel),
+            setting_row(
                 "Download updates automatically",
                 "Downloads in the background; installing always waits for you.",
                 toggle("update-auto", auto).on_click(cx.listener(move |this, _, _, cx| {
@@ -681,12 +713,12 @@ impl Shell {
                     }
                     cx.notify();
                 })),
-            ))
-            .child(row(
+            ),
+            setting_row(
                 "Install updates when Bhippi quits",
                 "A downloaded update is put in place as Bhippi closes; the next start runs the \
                  new version. Off: it waits for \"Update and restart\".",
-                toggle("update-on-quit", s.install_on_quit).on_click(cx.listener(
+                toggle("update-on-quit", install_on_quit).on_click(cx.listener(
                     move |this, _, _, cx| {
                         let on = !this.updates.install_on_quit;
                         this.updates.install_on_quit = on;
@@ -694,32 +726,33 @@ impl Shell {
                         cx.notify();
                     },
                 )),
-            ))
-            .child(row(
+            ),
+            setting_row(
                 "Last check",
-                SharedString::from(checked.unwrap_or_else(|| "Never".into())),
+                checked.unwrap_or_else(|| "Never".into()),
                 div()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap(px(SPACE_LG))
                     .child(
                         div()
                             .max_w(px(320.))
-                            .text_size(px(12.))
+                            .text_size(px(TEXT_META))
                             .text_color(if failed { glass::danger() } else { glass::muted() })
                             .child(status),
                     )
                     .when(!offline, |row| {
                         row.child(
-                            button("update-check", "Check now").on_click(
+                            icon_button("update-check", Icon::Refresh, "Check now").on_click(
                                 cx.listener(|this, _, _, cx| this.check_updates(true, cx)),
                             ),
                         )
                     }),
-            ))
-            .children(self.render_update_card(cx))
-            .children(self.render_whats_new())
-            .into_any_element()
+            ),
+        ];
+        rows.extend(self.render_update_card(cx));
+        rows.extend(self.render_whats_new());
+        section("Updates", rows)
     }
 
     fn render_update_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -734,16 +767,12 @@ impl Shell {
             _ => (0., mb(done)),
         });
         let action = if s.ready.is_some() {
-            button("update-apply", "Update and restart")
+            icon_button("update-apply", Icon::Refresh, "Update and restart")
                 .bg(glass::accent())
                 .on_click(cx.listener(|this, _, _, cx| this.apply_update(cx)))
                 .into_any_element()
         } else if s.downloading {
-            div()
-                .text_size(px(12.))
-                .text_color(glass::muted())
-                .child("Downloading…")
-                .into_any_element()
+            note("Downloading…").into_any_element()
         } else {
             button("update-download", "Download")
                 .on_click(cx.listener(|this, _, _, cx| this.download_update(cx)))
@@ -754,18 +783,15 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .gap_3()
-                .px_4()
-                .py_3()
-                .rounded(px(8.))
-                .bg(glass::tint(glass::accent(), 0.12))
-                .border_1()
-                .border_color(glass::tint(glass::accent(), 0.33))
+                .gap(px(SPACE_LG))
+                .px(px(CARD_PAD))
+                .py(px(SPACE_XL))
+                .bg(glass::tint(glass::accent(), 0.10))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_3()
+                        .gap(px(SPACE_LG))
                         .child(
                             div()
                                 .flex()
@@ -776,23 +802,21 @@ impl Shell {
                                     update.version,
                                     if update.prerelease { " (beta)" } else { "" }
                                 )))
-                                .child(div().text_size(px(12.)).text_color(glass::muted()).child(
-                                    if s.ready.is_some() {
-                                        "Downloaded and verified (SHA-256 and signature). Restarts \
-                                         Bhippi; open chats are kept."
-                                            .to_string()
-                                    } else {
-                                        format!(
-                                            "Published {}",
-                                            update
-                                                .published_at
-                                                .as_deref()
-                                                .unwrap_or("recently")
-                                                .get(..10)
-                                                .unwrap_or("recently")
-                                        )
-                                    },
-                                )),
+                                .child(note(if s.ready.is_some() {
+                                    "Downloaded and verified (SHA-256 and signature). Restarts \
+                                     Bhippi; open chats are kept."
+                                        .to_string()
+                                } else {
+                                    format!(
+                                        "Published {}",
+                                        update
+                                            .published_at
+                                            .as_deref()
+                                            .unwrap_or("recently")
+                                            .get(..10)
+                                            .unwrap_or("recently")
+                                    )
+                                })),
                         )
                         .child(action),
                 )
@@ -801,7 +825,7 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .gap_3()
+                            .gap(px(SPACE_LG))
                             .child(
                                 div().flex_1().h(px(6.)).rounded_full().bg(glass::edge()).child(
                                     div()
@@ -811,14 +835,16 @@ impl Shell {
                                         .bg(glass::accent()),
                                 ),
                             )
-                            .child(div().text_size(px(12.)).text_color(glass::muted()).child(text)),
+                            .child(note(text)),
                     )
                 })
                 .when_some(s.download_error.clone(), |card, err| {
-                    card.child(div().text_size(px(12.)).text_color(glass::danger()).child(err))
+                    card.child(
+                        div().text_size(px(TEXT_META)).text_color(glass::danger()).child(err),
+                    )
                 })
                 .when(!notes.is_empty(), |card| {
-                    card.child(div().text_size(px(13.)).text_color(glass::text()).child(notes))
+                    card.child(div().text_size(px(TEXT_UI)).text_color(glass::text()).child(notes))
                 })
                 .into_any_element(),
         )
@@ -826,65 +852,23 @@ impl Shell {
 
     fn render_whats_new(&self) -> Option<AnyElement> {
         let (version, notes) = self.updates.whats_new.as_ref()?;
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .px_4()
-                .py_3()
-                .rounded(px(8.))
-                .bg(glass::row())
-                .border_1()
-                .border_color(glass::edge())
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("What's new in {version}")),
-                )
-                .child(note(&if notes.is_empty() {
-                    "No release notes were published.".to_string()
-                } else {
-                    trimmed_notes(notes)
-                }))
-                .into_any_element(),
-        )
+        Some(setting_block(
+            format!("What's new in {version}"),
+            "",
+            note(if notes.is_empty() {
+                "No release notes were published.".to_string()
+            } else {
+                trimmed_notes(notes)
+            }),
+        ))
     }
 
-    /// Settings › Updates was opened: the what's-new badge has done its job.
+    /// Settings › About was opened: the what's-new badge has done its job.
     pub(super) fn saw_update_settings(&mut self) {
         if self.updates.whats_new.is_some() {
             self.updates.whats_new_seen = true;
         }
     }
-}
-
-/// A setting row with text that is not fixed.
-fn row(
-    title: impl Into<SharedString>,
-    detail: impl IntoElement,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap_4()
-        .px_4()
-        .py_3()
-        .rounded(px(8.))
-        .bg(glass::row())
-        .border_1()
-        .border_color(glass::edge())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .child(div().font_weight(FontWeight::MEDIUM).child(title.into()))
-                .child(div().text_size(px(12.)).text_color(glass::muted()).child(detail)),
-        )
-        .child(div().flex_none().child(control))
 }
 
 /// Release notes as plain lines, markdown markers dropped, kept short.

@@ -250,24 +250,11 @@ impl Shell {
             self.workspace.update(cx, |w, cx| w.close_avatar_picker(cx));
         } else if self.workspace.read(cx).is_bypass_confirm_open() {
             self.workspace.update(cx, |w, cx| w.close_bypass_confirm(cx));
-        } else if self.settings_open
-            && (self.settings.edit.is_some()
-                || self.settings.confirm.is_some()
-                || self.settings.mcp_form.is_some()
-                || self.settings.rule_input.is_some()
-                || self.settings.github.pat_input.is_some()
-                || self.settings.github.client_input.is_some())
-        {
-            self.settings.edit = None;
-            self.settings.confirm = None;
-            self.settings.mcp_form = None;
-            self.settings.rule_input = None;
-            self.settings.rule_error = None;
-            self.settings.github.pat_input = None;
-            self.settings.github.client_input = None;
-            cx.notify();
         } else if self.settings_open {
-            self.close_settings(cx);
+            // A question, form or detail view first; then Settings itself.
+            if !self.settings_escape(cx) {
+                self.close_settings(cx);
+            }
         } else if self.workspace.read(cx).is_handoff_open() {
             self.workspace.update(cx, |w, cx| w.close_handoff(cx));
         } else {

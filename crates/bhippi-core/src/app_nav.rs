@@ -3,28 +3,31 @@
 //! ([`NavTarget`]).
 
 /// Settings pages, by the name Settings shows.
-pub const SETTINGS_SECTIONS: [&str; 17] = [
+pub const SETTINGS_SECTIONS: [&str; 19] = [
     "General",
-    "Agents",
-    "Accounts",
-    "Models & Keys",
-    "Chats",
-    "Permissions",
-    "Terminal",
-    "Browser",
-    "Git",
+    "Projects",
+    "Archived chats",
+    "Providers",
     "MCP servers",
-    "Notifications",
-    "Keyboard",
+    "Computer use",
     "Orchestrator",
     "Voice",
-    "Computer use",
-    "Updates",
+    "Browser",
+    "Terminal",
+    "Git",
+    "Notifications",
+    "Permissions",
+    "Secrets",
+    "Rules",
+    "Shortcuts",
+    "Privacy & Security",
+    "Feedback",
     "About",
 ];
 
 /// The settings page called `name` (any case, `-`/`_` as spaces; "mcp" for
-/// "MCP servers"), by its proper name.
+/// "MCP servers"; the names of pages that were merged, like "Agents" or
+/// "Updates", for the page they are on now), by its proper name.
 pub fn settings_section(name: &str) -> Option<&'static str> {
     let wanted: String = name
         .trim()
@@ -35,8 +38,15 @@ pub fn settings_section(name: &str) -> Option<&'static str> {
     let wanted = match wanted.as_str() {
         "mcp" => "mcp servers",
         "computer" => "computer use",
-        "update" => "updates",
-        "models" | "keys" | "models and keys" | "models keys" | "api keys" => "models & keys",
+        "update" | "updates" | "version" => "about",
+        "agents" | "agent" | "accounts" | "account" | "models" | "models & keys"
+        | "models and keys" | "models keys" | "provider" => "providers",
+        "keys" | "api keys" | "tokens" | "secret" => "secrets",
+        "keyboard" | "keys and shortcuts" | "shortcut" => "shortcuts",
+        "chats" | "project" => "projects",
+        "archive" | "archived" => "archived chats",
+        "allow rules" | "rule" => "rules",
+        "privacy" | "security" | "privacy and security" => "privacy & security",
         other => other,
     };
     SETTINGS_SECTIONS.into_iter().find(|s| s.eq_ignore_ascii_case(wanted))
@@ -175,6 +185,28 @@ mod tests {
         assert!(err.contains("no settings page \"wallpaper\"") && err.contains("Voice"), "{err}");
         for name in SETTINGS_SECTIONS {
             assert_eq!(settings_section(name), Some(name));
+        }
+    }
+
+    #[test]
+    fn old_page_names_reach_their_new_pages() {
+        for (old, new) in [
+            ("agents", "Providers"),
+            ("Accounts", "Providers"),
+            ("Models & Keys", "Providers"),
+            ("models", "Providers"),
+            ("keyboard", "Shortcuts"),
+            ("Updates", "About"),
+            ("update", "About"),
+            ("chats", "Projects"),
+            ("api keys", "Secrets"),
+            ("tokens", "Secrets"),
+            ("allow rules", "Rules"),
+            ("privacy", "Privacy & Security"),
+            ("security", "Privacy & Security"),
+            ("archive", "Archived chats"),
+        ] {
+            assert_eq!(settings_section(old), Some(new), "{old}");
         }
     }
 

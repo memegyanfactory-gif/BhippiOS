@@ -1,13 +1,17 @@
-//! Settings pages: Chats, Permissions, Terminal, Browser, Git, MCP servers,
-//! Notifications, Keyboard and About, plus the settings search box.
+//! Settings pages: Projects, Archived chats, Permissions, Terminal, Browser,
+//! Git, MCP servers, Notifications, Privacy & Security, Feedback and About,
+//! plus the settings search box.
 
 use bhippi_terminal::ShellKind;
+use bhippi_ui::icons::Icon;
+use bhippi_ui::theme::{CARD_PAD, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_META, TEXT_UI};
 use bhippi_ui::{TextInput, TextInputEvent};
+use chrono::{Local, TimeZone};
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 
 use super::settings::{
-    Confirm, Field, McpForm, Section, button, choices, heading, note, setting_block, setting_row,
-    toggle,
+    Confirm, Field, McpForm, Section, button, choices, danger_button, icon_button, input_box, note,
+    note_row, page, plain_section, section, setting_block, setting_row, stepper, toggle,
 };
 use super::{Shell, glass};
 use crate::notify::NotifyKind;
@@ -66,20 +70,19 @@ const LICENSES: &[(&str, &str)] = &[
     ("image, zip", "MIT or Apache-2.0; MIT"),
 ];
 
-fn input_box(input: Entity<TextInput>, width: f32) -> impl IntoElement {
-    div()
-        .w(px(width))
-        .px_2()
-        .py_1()
-        .rounded(px(6.))
-        .bg(glass::control())
-        .border_1()
-        .border_color(glass::edge())
-        .child(input)
+/// A path or value shown beside its buttons, cut short when long.
+fn value_text(text: impl Into<SharedString>) -> gpui::Div {
+    let text: SharedString = text.into();
+    div().max_w(px(300.)).truncate().text_color(glass::muted()).child(text)
+}
+
+/// Controls side by side.
+fn controls() -> gpui::Div {
+    div().flex().items_center().gap(px(SPACE_MD))
 }
 
 impl Shell {
-    /// The search box above the section list, made on first use.
+    /// The search box above the page list, made on first use.
     pub(super) fn ensure_settings_search(&mut self, cx: &mut Context<Self>) -> Entity<TextInput> {
         if let Some(search) = &self.settings.search {
             return search.clone();
@@ -181,11 +184,8 @@ impl Shell {
             Some((editing, input)) if *editing == field => {
                 input_box(input.clone(), 280.).into_any_element()
             }
-            _ => div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(div().max_w(px(280.)).text_color(glass::muted()).child(shown))
+            _ => controls()
+                .child(value_text(shown))
                 .child(button(id, "Change").on_click(
                     cx.listener(move |this, _, window, cx| this.edit_field(field, window, cx)),
                 ))
@@ -193,24 +193,9 @@ impl Shell {
         }
     }
 
-    /// A line under a page's heading with the result of the last action.
-    fn page_notice(&self, section: Section) -> Option<impl IntoElement> {
-        let (at, text) = self.settings.notice.as_ref()?;
-        (*at == section).then(|| {
-            div()
-                .px_3()
-                .py_2()
-                .rounded(px(8.))
-                .bg(glass::tint(glass::accent(), 0.15))
-                .text_size(px(13.))
-                .child(text.clone())
-        })
-    }
-
-    pub(super) fn render_chats_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_projects_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let mode = prefs::workspace_mode(&self.store);
         let limit = self.workspace.read(cx).max_running();
-        let days = prefs::auto_archive_days(&self.store);
         let mode_detail = match mode {
             WorkspaceModePref::Auto => {
                 "The first chat in a project works in its folder; later chats in a git project \
@@ -223,87 +208,60 @@ impl Shell {
                 "Every chat in a git project gets its own worktree and branch, even the first."
             }
         };
-        super::settings::page()
-            .child(heading("Chats"))
-            .children(self.page_notice(Section::Chats))
-            .child(setting_row(
-                "Default workspace",
-                mode_detail,
-                choices(
-                    "ws-mode",
-                    WorkspaceModePref::ALL.map(|m| (m, m.label().to_string())),
-                    mode,
-                    cx,
-                    |this, m, _| this.save_setting(prefs::WORKSPACE_MODE_KEY, m.as_str()),
-                ),
+        page(Section::Projects, None)
+            .children(self.page_notice(Section::Projects))
+            .child(section(
+                "Projects",
+                [setting_row(
+                    "Projects folder",
+                    "New projects are created here.",
+                    controls().child(value_text(self.projects_root.display().to_string())).child(
+                        icon_button("projects-root", Icon::Folder, "Change…")
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_projects_root(cx))),
+                    ),
+                )],
             ))
-            .child(setting_row(
-                "Chats running at once",
-                "Messages beyond this wait as Queued and start in order.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(button("limit-down", "−").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            let n = limit.saturating_sub(1).max(1);
-                            this.workspace.update(cx, |w, _| w.set_max_running(n));
-                            cx.notify();
-                        },
-                    )))
-                    .child(
-                        div()
-                            .w(px(28.))
-                            .flex()
-                            .justify_center()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(limit.to_string()),
-                    )
-                    .child(button("limit-up", "+").on_click(cx.listener(move |this, _, _, cx| {
-                        let n = (limit + 1).min(16);
-                        this.workspace.update(cx, |w, _| w.set_max_running(n));
-                        cx.notify();
-                    }))),
-            ))
-            .child(setting_row(
-                "Auto-archive",
-                "Archive chats untouched for this long (pinned, running and waiting chats are \
-                 kept). Checked at start and every few hours; archived chats keep their history.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(choices(
-                        "archive-days",
-                        prefs::AUTO_ARCHIVE_CHOICES.map(|d| {
-                            (d, if d == 0 { "Never".to_string() } else { format!("{d} days") })
-                        }),
-                        days,
-                        cx,
-                        |this, d, _| this.save_setting(prefs::AUTO_ARCHIVE_KEY, &d.to_string()),
-                    ))
-                    .when(days > 0, |row| {
-                        row.child(button("archive-now", "Archive now").on_click(cx.listener(
-                            |this, _, window, cx| {
-                                let n =
-                                    this.workspace.update(cx, |w, cx| w.auto_archive(window, cx));
-                                let text = match n {
-                                    0 => "No chats were old enough to archive.".to_string(),
-                                    1 => "Archived 1 chat.".to_string(),
-                                    n => format!("Archived {n} chats."),
-                                };
-                                this.settings.notice = Some((Section::Chats, text));
+            .child(section(
+                "Chats",
+                [
+                    setting_row(
+                        "Default workspace",
+                        mode_detail,
+                        choices(
+                            "ws-mode",
+                            WorkspaceModePref::ALL.map(|m| (m, m.label().to_string())),
+                            mode,
+                            cx,
+                            |this, m, _| this.save_setting(prefs::WORKSPACE_MODE_KEY, m.as_str()),
+                        ),
+                    ),
+                    setting_row(
+                        "Chats running at once",
+                        "Messages beyond this wait as Queued and start in order.",
+                        stepper(
+                            "limit",
+                            limit.to_string(),
+                            28.,
+                            cx.listener(move |this, _, _, cx| {
+                                let n = limit.saturating_sub(1).max(1);
+                                this.workspace.update(cx, |w, _| w.set_max_running(n));
                                 cx.notify();
-                            },
-                        )))
-                    }),
+                            }),
+                            cx.listener(move |this, _, _, cx| {
+                                let n = (limit + 1).min(16);
+                                this.workspace.update(cx, |w, _| w.set_max_running(n));
+                                cx.notify();
+                            }),
+                        ),
+                    ),
+                ],
             ))
             .child(self.render_subchat_settings(cx))
             .into_any_element()
     }
 
-    /// Settings › Chats: sub-chats (on/off, how many, how deep).
-    fn render_subchat_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Settings › Projects › Sub-chats (on/off, how many, how deep).
+    fn render_subchat_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         use bhippi_core::subchats::SubChatSettings;
         let settings = SubChatSettings::load(
             &self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -322,41 +280,158 @@ impl Shell {
             }
         };
         let enabled = settings.enabled;
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(heading("Sub-chats"))
-            .child(setting_row(
-                "Let chats start sub-chats",
-                "Agents may split their work into sub-chats in the same project (subchat_spawn); \
-                 they show under their chat in the sidebar and report back. Off: only you can                  start one (a chat's ⋯ menu or /subchat).",
-                toggle("subchats-enabled", enabled).on_click(cx.listener(move |this, _, _, cx| {
-                    save(|s, v| s.enabled = v == 1, usize::from(!enabled))(this, cx);
-                })),
-            ))
-            .child(setting_row(
-                "Sub-chats per chat",
-                "How many sub-chats one chat may have open at once.",
-                choices(
-                    "subchats-max",
-                    [1usize, 2, 3, 4, 6, 8].map(|n| (n, n.to_string())),
-                    settings.max_children,
-                    cx,
-                    move |this, n, cx| save(|s, v| s.max_children = v, n)(this, cx),
+        section(
+            "Sub-chats",
+            [
+                setting_row(
+                    "Let chats start sub-chats",
+                    "Agents may split their work into sub-chats in the same project \
+                     (subchat_spawn); they show under their chat in the sidebar and report back. \
+                     Off: only you can start one (a chat's ⋯ menu or /subchat).",
+                    toggle("subchats-enabled", enabled).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            save(|s, v| s.enabled = v == 1, usize::from(!enabled))(this, cx);
+                        },
+                    )),
                 ),
-            ))
-            .child(setting_row(
-                "Nesting depth",
-                "1: only top-level chats start sub-chats. 2: a sub-chat may start its own.",
-                choices(
-                    "subchats-depth",
-                    [1usize, 2, 3].map(|n| (n, n.to_string())),
-                    settings.max_depth,
-                    cx,
-                    move |this, n, cx| save(|s, v| s.max_depth = v, n)(this, cx),
+                setting_row(
+                    "Sub-chats per chat",
+                    "How many sub-chats one chat may have open at once.",
+                    choices(
+                        "subchats-max",
+                        [1usize, 2, 3, 4, 6, 8].map(|n| (n, n.to_string())),
+                        settings.max_children,
+                        cx,
+                        move |this, n, cx| save(|s, v| s.max_children = v, n)(this, cx),
+                    ),
                 ),
+                setting_row(
+                    "Nesting depth",
+                    "1: only top-level chats start sub-chats. 2: a sub-chat may start its own.",
+                    choices(
+                        "subchats-depth",
+                        [1usize, 2, 3].map(|n| (n, n.to_string())),
+                        settings.max_depth,
+                        cx,
+                        move |this, n, cx| save(|s, v| s.max_depth = v, n)(this, cx),
+                    ),
+                ),
+            ],
+        )
+    }
+
+    /// Settings › Archived chats: auto-archive, and the chats put away.
+    pub(super) fn render_archived_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let days = prefs::auto_archive_days(&self.store);
+        let archived = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .archived_chats()
+            .unwrap_or_default();
+        let workspace = self.workspace.read(cx);
+        let project_name = |id: &str| {
+            workspace
+                .projects()
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default()
+        };
+        const SHOWN: usize = 50;
+        let mut list = div().flex().flex_col();
+        if archived.is_empty() {
+            list = list.child(note("No archived chats."));
+        }
+        for (ix, chat) in archived.iter().take(SHOWN).enumerate() {
+            let when = Local
+                .timestamp_millis_opt(chat.updated_at)
+                .single()
+                .map(|t| t.format("%-d %b %Y").to_string())
+                .unwrap_or_default();
+            list = list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_LG))
+                    .py(px(SPACE_MD))
+                    .when(ix > 0, |r| r.border_t_1().border_color(glass::edge()))
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(chat.display_name().to_string()),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(220.))
+                            .truncate()
+                            .text_size(px(TEXT_META))
+                            .text_color(glass::muted())
+                            .child(project_name(&chat.project_id)),
+                    )
+                    .child(
+                        div()
+                            .w(px(96.))
+                            .flex()
+                            .justify_end()
+                            .text_size(px(TEXT_META))
+                            .text_color(glass::faint())
+                            .child(when),
+                    ),
+            );
+        }
+        if archived.len() > SHOWN {
+            list = list.child(
+                div()
+                    .pt(px(SPACE_MD))
+                    .child(note(format!("And {} older.", archived.len() - SHOWN))),
+            );
+        }
+        let count = archived.len();
+        page(Section::ArchivedChats, None)
+            .children(self.page_notice(Section::ArchivedChats))
+            .child(section(
+                "Auto-archive",
+                [setting_row(
+                    "Auto-archive",
+                    "Archive chats untouched for this long (pinned, running and waiting chats are \
+                     kept). Checked at start and every few hours; archived chats keep their \
+                     history.",
+                    controls()
+                        .child(choices(
+                            "archive-days",
+                            prefs::AUTO_ARCHIVE_CHOICES.map(|d| {
+                                (d, if d == 0 { "Never".to_string() } else { format!("{d} days") })
+                            }),
+                            days,
+                            cx,
+                            |this, d, _| this.save_setting(prefs::AUTO_ARCHIVE_KEY, &d.to_string()),
+                        ))
+                        .when(days > 0, |row| {
+                            row.child(button("archive-now", "Archive now").on_click(cx.listener(
+                                |this, _, window, cx| {
+                                    let n = this
+                                        .workspace
+                                        .update(cx, |w, cx| w.auto_archive(window, cx));
+                                    let text = match n {
+                                        0 => "No chats were old enough to archive.".to_string(),
+                                        1 => "Archived 1 chat.".to_string(),
+                                        n => format!("Archived {n} chats."),
+                                    };
+                                    this.settings.notice = Some((Section::ArchivedChats, text));
+                                    cx.notify();
+                                },
+                            )))
+                        }),
+                )],
             ))
+            .child(section(
+                format!("Archived chats · {count}"),
+                [setting_block(
+                    "Archived chats",
+                    "Newest first. Their history and worktrees are kept.",
+                    list,
+                )],
+            ))
+            .into_any_element()
     }
 
     pub(super) fn render_permissions_settings(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -366,11 +441,11 @@ impl Shell {
             div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .px_4()
-                .py_3()
-                .rounded(px(8.))
-                .bg(glass::tint(glass::danger(), 0.15))
+                .gap(px(SPACE_MD))
+                .px(px(CARD_PAD))
+                .py(px(SPACE_LG))
+                .rounded(px(bhippi_ui::theme::RADIUS_LG))
+                .bg(glass::tint(glass::danger(), 0.12))
                 .border_1()
                 .border_color(glass::tint(glass::danger(), 0.4))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child("Turn on Bypass permissions?"))
@@ -380,16 +455,14 @@ impl Shell {
                      backed up or that you can afford to lose.",
                 ))
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(button("bypass-yes", "Turn on").bg(glass::danger()).on_click(
-                            cx.listener(|this, _, _, cx| {
+                    controls()
+                        .child(danger_button("bypass-yes", "Turn on").on_click(cx.listener(
+                            |this, _, _, cx| {
                                 this.save_setting(prefs::BYPASS_ALLOWED_KEY, "on");
                                 this.settings.confirm = None;
                                 cx.notify();
-                            }),
-                        ))
+                            },
+                        )))
                         .child(button("bypass-no", "Cancel").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.settings.confirm = None;
@@ -398,37 +471,56 @@ impl Shell {
                         ))),
                 )
         });
-        super::settings::page()
-            .child(heading("Permissions"))
-            .child(self.render_default_mode(cx))
-            .child(setting_row(
-                "Allow Bypass permissions",
-                "Off: the Bypass mode asks for confirmation before any chat can use it. On: \
-                 chats can switch to it from the mode menu.",
-                toggle("allow-bypass", allowed).on_click(cx.listener(move |this, _, _, cx| {
-                    if allowed {
-                        this.save_setting(prefs::BYPASS_ALLOWED_KEY, "off");
-                        // New chats no longer start in Bypass.
-                        let workspace = this.workspace.clone();
-                        workspace.update(cx, |w, _| {
-                            if w.default_mode() == bhippi_protocol::PermissionMode::FullAuto {
-                                w.set_default_mode(bhippi_protocol::PermissionMode::Auto);
-                            }
-                        });
-                    } else {
-                        this.settings.confirm = Some(Confirm::AllowBypass);
-                    }
-                    cx.notify();
-                })),
-            ))
+        page(Section::Permissions, None)
             .children(confirm)
-            .child(self.render_allow_rules(cx))
+            .child(section(
+                "Modes",
+                [
+                    self.render_default_mode(cx),
+                    setting_row(
+                        "Allow Bypass permissions",
+                        "Off: the Bypass mode asks for confirmation before any chat can use it. \
+                         On: chats can switch to it from the mode menu.",
+                        toggle("allow-bypass", allowed).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                if allowed {
+                                    this.save_setting(prefs::BYPASS_ALLOWED_KEY, "off");
+                                    // New chats no longer start in Bypass.
+                                    let workspace = this.workspace.clone();
+                                    workspace.update(cx, |w, _| {
+                                        if w.default_mode()
+                                            == bhippi_protocol::PermissionMode::FullAuto
+                                        {
+                                            w.set_default_mode(
+                                                bhippi_protocol::PermissionMode::Auto,
+                                            );
+                                        }
+                                    });
+                                } else {
+                                    this.settings.confirm = Some(Confirm::AllowBypass);
+                                }
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                ],
+            ))
+            .child(plain_section([setting_row(
+                "Allow rules",
+                "Tools and commands a project's chats may use without asking.",
+                icon_button("permissions-open-rules", Icon::ListTodo, "Open Rules").on_click(
+                    cx.listener(|this, _, _, cx| this.select_section(Section::Rules, cx)),
+                ),
+            )]))
             .into_any_element()
     }
 
     /// Re-reads Settings › Terminal and hands it to the terminal tabs.
     pub(super) fn apply_terminal_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = prefs::terminal_prefs(&self.store, &self.settings.shells);
+        if let Some((_, tabs)) = &self.settings.provider_terminal {
+            tabs.update(cx, |tabs, cx| tabs.set_prefs(prefs.clone(), cx));
+        }
         self.workspace.update(cx, |w, cx| w.set_terminal_prefs(prefs, cx));
     }
 
@@ -452,71 +544,82 @@ impl Shell {
                 .child("No shell found. Install PowerShell 7 or Git for Windows.")
                 .into_any_element(),
         };
-        super::settings::page()
-            .child(heading("Terminal"))
-            .child(setting_row(
-                "Shell",
-                "What the Terminal pane's + starts. Open tabs keep their shell.",
-                shell_control,
-            ))
-            .when(!missing.is_empty() && super::settings::row_visible("Shell", ""), |page| {
-                page.child(note(&format!("Not found on this PC: {}.", missing.join(", "))))
-            })
-            .child(setting_row(
-                "Text size",
-                "In points; applies to open tabs at once.",
-                choices(
-                    "term-font",
-                    prefs::TERMINAL_FONT_CHOICES.map(|s| (s as u32, format!("{s}"))),
-                    current.font_size as u32,
-                    cx,
-                    |this, size, cx| {
-                        this.save_setting(prefs::TERMINAL_FONT_KEY, &size.to_string());
-                        this.apply_terminal_prefs(cx);
-                    },
-                ),
-            ))
-            .child(setting_row(
-                "Cursor",
-                "Its shape in every tab, open ones too. Programs such as vim may still \
-                 change it while they run.",
-                choices(
-                    "term-cursor",
-                    bhippi_terminal::CursorShapePref::ALL.map(|s| (s, s.label().to_string())),
-                    current.cursor.shape,
-                    cx,
-                    |this, shape, cx| {
-                        this.save_setting(prefs::TERMINAL_CURSOR_KEY, shape.as_str());
-                        this.apply_terminal_prefs(cx);
-                    },
-                ),
-            ))
-            .child(setting_row(
-                "Blinking cursor",
-                "The cursor blinks while the terminal has focus.",
-                toggle("term-cursor-blink", current.cursor.blink).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        let on =
-                            prefs::terminal_prefs(&this.store, &this.settings.shells).cursor.blink;
-                        this.save_setting(prefs::TERMINAL_BLINK_KEY, if on { "off" } else { "on" });
-                        this.apply_terminal_prefs(cx);
-                        cx.notify();
-                    },
-                )),
-            ))
-            .child(setting_row(
-                "Scrollback",
-                "Lines kept above the screen in new tabs.",
-                choices(
-                    "scrollback",
-                    prefs::SCROLLBACK_CHOICES.map(|n| (n, format!("{n}"))),
-                    current.scrollback,
-                    cx,
-                    |this, n, cx| {
-                        this.save_setting(prefs::TERMINAL_SCROLLBACK_KEY, &n.to_string());
-                        this.apply_terminal_prefs(cx);
-                    },
-                ),
+        let shell_detail = if missing.is_empty() {
+            "What the Terminal panel's + starts. Open tabs keep their shell.".to_string()
+        } else {
+            format!(
+                "What the Terminal panel's + starts. Open tabs keep their shell. Not found on \
+                 this PC: {}.",
+                missing.join(", ")
+            )
+        };
+        page(Section::Terminal, None)
+            .child(section("Shell", [setting_row("Shell", shell_detail, shell_control)]))
+            .child(section(
+                "Text and cursor",
+                [
+                    setting_row(
+                        "Text size",
+                        "In points; applies to open tabs at once.",
+                        choices(
+                            "term-font",
+                            prefs::TERMINAL_FONT_CHOICES.map(|s| (s as u32, format!("{s}"))),
+                            current.font_size as u32,
+                            cx,
+                            |this, size, cx| {
+                                this.save_setting(prefs::TERMINAL_FONT_KEY, &size.to_string());
+                                this.apply_terminal_prefs(cx);
+                            },
+                        ),
+                    ),
+                    setting_row(
+                        "Cursor",
+                        "Its shape in every tab, open ones too. Programs such as vim may still \
+                         change it while they run.",
+                        choices(
+                            "term-cursor",
+                            bhippi_terminal::CursorShapePref::ALL
+                                .map(|s| (s, s.label().to_string())),
+                            current.cursor.shape,
+                            cx,
+                            |this, shape, cx| {
+                                this.save_setting(prefs::TERMINAL_CURSOR_KEY, shape.as_str());
+                                this.apply_terminal_prefs(cx);
+                            },
+                        ),
+                    ),
+                    setting_row(
+                        "Blinking cursor",
+                        "The cursor blinks while the terminal has focus.",
+                        toggle("term-cursor-blink", current.cursor.blink).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let on = prefs::terminal_prefs(&this.store, &this.settings.shells)
+                                    .cursor
+                                    .blink;
+                                this.save_setting(
+                                    prefs::TERMINAL_BLINK_KEY,
+                                    if on { "off" } else { "on" },
+                                );
+                                this.apply_terminal_prefs(cx);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                    setting_row(
+                        "Scrollback",
+                        "Lines kept above the screen in new tabs.",
+                        choices(
+                            "scrollback",
+                            prefs::SCROLLBACK_CHOICES.map(|n| (n, format!("{n}"))),
+                            current.scrollback,
+                            cx,
+                            |this, n, cx| {
+                                this.save_setting(prefs::TERMINAL_SCROLLBACK_KEY, &n.to_string());
+                                this.apply_terminal_prefs(cx);
+                            },
+                        ),
+                    ),
+                ],
             ))
             .into_any_element()
     }
@@ -525,108 +628,77 @@ impl Shell {
         let homepage = prefs::homepage(&self.store).unwrap_or_else(|| "Blank page".into());
         let key = crate::browser::AGENT_TOOLS_KEY;
         let tools_on = self.setting(key).is_none_or(|v| v != "off");
-        let asking = self.settings.confirm == Some(Confirm::ClearBrowsingData);
         let has_browser = self.web.is_some();
-        let clear_control = if asking {
-            div()
-                .flex()
-                .gap_2()
-                .child(button("clear-data-yes", "Clear everything").bg(glass::danger()).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.settings.confirm = None;
-                        let result = match &this.web {
-                            Some(web) => web.host.clear_browsing_data(),
-                            None => Err("The browser is not running.".into()),
-                        };
-                        let text = match result {
-                            Ok(()) => "Browsing data cleared. Sites will ask you to sign in again."
-                                .to_string(),
-                            Err(err) => format!("Could not clear browsing data: {err}"),
-                        };
-                        this.settings.notice = Some((Section::Browser, text));
-                        cx.notify();
-                    }),
-                ))
-                .child(button("clear-data-no", "Cancel").on_click(cx.listener(|this, _, _, cx| {
-                    this.settings.confirm = None;
-                    cx.notify();
-                })))
-                .into_any_element()
-        } else {
-            button("clear-data", "Clear…")
-                .when(!has_browser, |b| b.opacity(0.5))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if has_browser {
-                        this.settings.confirm = Some(Confirm::ClearBrowsingData);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element()
-        };
-        super::settings::page()
-            .child(heading("Browser"))
+        let custom_downloads = prefs::get(&self.store, prefs::BROWSER_DOWNLOADS_DIR_KEY)
+            .is_some_and(|v| !v.is_empty());
+        page(Section::Browser, None)
             .children(self.page_notice(Section::Browser))
             .when(!has_browser, |page| {
-                page.child(note(
+                page.child(super::settings::notice_strip(
                     "The built-in browser is off on this PC (WebView2 could not start), so \
                      these settings have no effect until it starts.",
                 ))
             })
-            .child(setting_row(
-                "Homepage",
-                "What a new tab you open shows. Agents' tabs always start blank. Empty for a blank page.",
-                self.field_control(Field::Homepage, homepage, "homepage-edit", cx),
-            ))
-            .child(setting_row(
-                "Browser tools for agents",
-                "Agents can open, read, click and type in the built-in browser through \
-                 Bhippi's MCP server. Applies from the agent's next tool call.",
-                toggle("agent-browser-tools", tools_on).on_click(cx.listener(move |this, _, _, cx| {
-                    this.save_setting(key, if tools_on { "off" } else { "on" });
-                    cx.notify();
-                })),
-            ))
-            .child(setting_row(
-                "Clear browsing data",
-                "Deletes cookies, cache, history and site data of Bhippi's browser, which signs \
-                 you out of sites. Your own Chrome or Edge is not touched.",
-                clear_control,
-            ))
-            .child(setting_row(
-                "Downloads folder",
-                "Every download asks first (Save or Cancel) and is saved here. Agents can never \
-                 accept a download.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .max_w(px(300.))
-                            .text_color(glass::muted())
-                            .child(prefs::downloads_dir(&self.store).display().to_string()),
-                    )
-                    .child(
-                        button("downloads-dir", "Change…")
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_downloads_dir(cx))),
-                    )
-                    .when(
-                        prefs::get(&self.store, prefs::BROWSER_DOWNLOADS_DIR_KEY)
-                            .is_some_and(|v| !v.is_empty()),
-                        |row| {
-                            row.child(button("downloads-dir-reset", "Reset").on_click(
-                                cx.listener(|this, _, _, cx| {
-                                    this.save_setting(prefs::BROWSER_DOWNLOADS_DIR_KEY, "");
-                                    if let Some(web) = &this.web {
-                                        web.host.set_downloads_dir(prefs::downloads_dir(&this.store));
-                                    }
-                                    cx.notify();
-                                }),
-                            ))
-                        },
+            .child(section(
+                "Browsing",
+                [
+                    setting_row(
+                        "Homepage",
+                        "What a new tab you open shows. Agents' tabs always start blank. Empty \
+                         for a blank page.",
+                        self.field_control(Field::Homepage, homepage, "homepage-edit", cx),
                     ),
+                    setting_row(
+                        "Downloads folder",
+                        "Every download asks first (Save or Cancel) and is saved here. Agents \
+                         can never accept a download.",
+                        controls()
+                            .child(value_text(
+                                prefs::downloads_dir(&self.store).display().to_string(),
+                            ))
+                            .child(icon_button("downloads-dir", Icon::Folder, "Change…").on_click(
+                                cx.listener(|this, _, _, cx| this.pick_downloads_dir(cx)),
+                            ))
+                            .when(custom_downloads, |row| {
+                                row.child(button("downloads-dir-reset", "Reset").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.save_setting(prefs::BROWSER_DOWNLOADS_DIR_KEY, "");
+                                        if let Some(web) = &this.web {
+                                            web.host.set_downloads_dir(prefs::downloads_dir(
+                                                &this.store,
+                                            ));
+                                        }
+                                        cx.notify();
+                                    }),
+                                ))
+                            }),
+                    ),
+                ],
             ))
-            .child(self.render_allowed_sites(cx))
+            .child(section(
+                "Agents in the browser",
+                [
+                    setting_row(
+                        "Browser tools for agents",
+                        "Agents can open, read, click and type in the built-in browser through \
+                         Bhippi's MCP server. Applies from the agent's next tool call.",
+                        toggle("agent-browser-tools", tools_on).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.save_setting(key, if tools_on { "off" } else { "on" });
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                    self.render_allowed_sites(cx),
+                ],
+            ))
+            .child(plain_section([setting_row(
+                "Cookies and history",
+                "Clearing the browser's data is under Privacy & Security.",
+                icon_button("browser-open-privacy", Icon::Lock, "Privacy & Security").on_click(
+                    cx.listener(|this, _, _, cx| this.select_section(Section::Privacy, cx)),
+                ),
+            )]))
             .into_any_element()
     }
 
@@ -637,9 +709,9 @@ impl Shell {
             Some(web) => web.host.sites().always(),
             None => prefs::allowed_sites(&self.store),
         };
-        let mut list = div().flex().flex_col().gap_1().min_w(px(240.));
+        let mut list = div().flex().flex_col().gap(px(SPACE_XS)).min_w(px(240.));
         if sites.is_empty() {
-            list = list.child(div().text_color(glass::muted()).child("None yet"));
+            list = list.child(note("None yet"));
         }
         for (ix, site) in sites.into_iter().enumerate() {
             let remove_site = site.clone();
@@ -648,7 +720,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap(px(SPACE_LG))
                     .child(div().child(site))
                     .child(button(format!("allowed-site-remove-{ix}"), "Remove").on_click(
                         cx.listener(move |this, _, _, cx| {
@@ -702,34 +774,40 @@ impl Shell {
             prefs::get(&self.store, prefs::WORKTREES_ROOT_KEY).is_some_and(|v| !v.is_empty());
         let prefix = bhippi_core::branch_prefix(&self.store);
         let shown_prefix = if prefix.is_empty() { "(none)".to_string() } else { prefix.clone() };
-        super::settings::page()
-            .child(heading("Git"))
-            .child(setting_row(
-                "Worktree location",
-                "Where chats that get their own worktree keep it. Applies to new worktrees; \
-                 existing ones stay where they are.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(div().max_w(px(300.)).text_color(glass::muted()).child(root))
-                    .child(
-                        button("worktree-root", "Change…")
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_worktrees_root(cx))),
-                    )
-                    .when(custom, |row| {
-                        row.child(button("worktree-root-reset", "Reset").on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.workspace.update(cx, |w, _| w.set_worktrees_root(None));
-                                cx.notify();
-                            },
-                        )))
-                    }),
-            ))
-            .child(setting_row(
-                "Branch prefix",
-                "Branches made for chats are named <prefix><planet>, e.g. bhippi/mars.",
-                self.field_control(Field::BranchPrefix, shown_prefix, "branch-prefix-edit", cx),
+        page(Section::Git, None)
+            .child(section(
+                "Worktrees and branches",
+                [
+                    setting_row(
+                        "Worktree location",
+                        "Where chats that get their own worktree keep it. Applies to new \
+                         worktrees; existing ones stay where they are.",
+                        controls()
+                            .child(value_text(root))
+                            .child(icon_button("worktree-root", Icon::Folder, "Change…").on_click(
+                                cx.listener(|this, _, _, cx| this.pick_worktrees_root(cx)),
+                            ))
+                            .when(custom, |row| {
+                                row.child(button("worktree-root-reset", "Reset").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.workspace
+                                            .update(cx, |w, _| w.set_worktrees_root(None));
+                                        cx.notify();
+                                    }),
+                                ))
+                            }),
+                    ),
+                    setting_row(
+                        "Branch prefix",
+                        "Branches made for chats are named <prefix><planet>, e.g. bhippi/mars.",
+                        self.field_control(
+                            Field::BranchPrefix,
+                            shown_prefix,
+                            "branch-prefix-edit",
+                            cx,
+                        ),
+                    ),
+                ],
             ))
             .child(self.render_github(cx))
             .into_any_element()
@@ -806,80 +884,78 @@ impl Shell {
 
     pub(super) fn render_mcp_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let servers = prefs::mcp_servers(&self.store);
-        let row = |name: String, target: String, tag: &'static str| {
+        let server_row = |name: String, target: String, tag: &'static str| {
             div()
                 .flex()
                 .items_center()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded(px(8.))
-                .bg(glass::row())
-                .border_1()
-                .border_color(glass::edge())
+                .gap(px(SPACE_LG))
+                .px(px(CARD_PAD))
+                .py(px(SPACE_LG))
+                .child(super::settings::row_icon(Icon::Plug))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .flex_1()
                         .min_w_0()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(name))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                         .child(
                             div()
-                                .text_size(px(12.))
+                                .text_size(px(TEXT_META))
                                 .text_color(glass::muted())
-                                .overflow_hidden()
-                                .text_ellipsis()
-                                .whitespace_nowrap()
+                                .truncate()
                                 .child(target),
                         ),
                 )
-                .child(div().text_size(px(12.)).text_color(glass::faint()).child(tag))
+                .child(div().text_size(px(TEXT_META)).text_color(glass::faint()).child(tag))
         };
-        let mut list = div().flex().flex_col().gap_1().child(row(
-            "bhippi".into(),
-            "Bhippi's own tools: chats, handoff, browser (and computer use for the Orchestrator)"
-                .into(),
-            "built in",
-        ));
+        let mut rows = vec![
+            server_row(
+                "bhippi".into(),
+                "Bhippi's own tools: chats, handoff, browser (and computer use for the \
+                 Orchestrator)"
+                    .into(),
+                "built in",
+            )
+            .into_any_element(),
+        ];
         for (ix, server) in servers.iter().enumerate() {
             let name = server.name.clone();
             let kind = if server.url.is_empty() { "command" } else { "HTTP" };
-            list = list.child(row(server.name.clone(), server.target(), kind).child(
-                button(SharedString::from(format!("mcp-remove-{ix}")), "Remove").on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        let mut servers = prefs::mcp_servers(&this.store);
-                        servers.retain(|s| s.name != name);
-                        if let Err(err) = prefs::save_mcp_servers(&this.store, &servers) {
-                            this.error = Some(format!("Could not save: {err}").into());
-                        }
-                        cx.notify();
-                    }),
-                ),
-            ));
+            rows.push(
+                server_row(server.name.clone(), server.target(), kind)
+                    .child(
+                        button(SharedString::from(format!("mcp-remove-{ix}")), "Remove").on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                let mut servers = prefs::mcp_servers(&this.store);
+                                servers.retain(|s| s.name != name);
+                                if let Err(err) = prefs::save_mcp_servers(&this.store, &servers) {
+                                    this.error = Some(format!("Could not save: {err}").into());
+                                }
+                                cx.notify();
+                            }),
+                        ),
+                    )
+                    .into_any_element(),
+            );
         }
         let form = match &self.settings.mcp_form {
             Some(form) => div()
                 .flex()
                 .flex_col()
-                .gap_2()
+                .gap(px(SPACE_MD))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(input_box(form.name.clone(), 160.))
-                        .child(div().flex_1().child(input_box(form.target.clone(), 380.))),
+                    controls()
+                        .child(input_box(form.name.clone(), 180.))
+                        .child(div().flex_1().child(input_box(form.target.clone(), 420.))),
                 )
                 .when_some(form.error.clone(), |col, err| {
-                    col.child(div().text_size(px(12.)).text_color(glass::danger()).child(err))
+                    col.child(div().text_size(px(TEXT_META)).text_color(glass::danger()).child(err))
                 })
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
+                    controls()
                         .child(
-                            button("mcp-add-save", "Add server")
+                            icon_button("mcp-add-save", Icon::Plus, "Add server")
                                 .on_click(cx.listener(|this, _, _, cx| this.add_mcp_server(cx))),
                         )
                         .child(button("mcp-add-cancel", "Cancel").on_click(cx.listener(
@@ -892,38 +968,38 @@ impl Shell {
                 .into_any_element(),
             None => {
                 div()
-                    .child(button("mcp-add", "Add server…").on_click(
+                    .flex()
+                    .child(icon_button("mcp-add", Icon::Plus, "Add server…").on_click(
                         cx.listener(|this, _, window, cx| this.open_mcp_form(window, cx)),
                     ))
                     .into_any_element()
             }
         };
-        super::settings::page()
-            .child(heading("MCP servers"))
-            .child(note(
-                "Servers here are given to every agent that supports MCP (Claude, Codex and \
-                 the ACP agents), next to Bhippi's own. A command is started by the agent; a \
-                 URL is reached over HTTP. Applies to chats started or resumed after a change.",
+        page(Section::McpServers, None)
+            .child(section(
+                "Servers",
+                std::iter::once(note_row(
+                    "Servers here are given to every agent that supports MCP (Claude, Codex and \
+                     the ACP agents), next to Bhippi's own. A command is started by the agent; a \
+                     URL is reached over HTTP. Applies to chats started or resumed after a \
+                     change. Remove one to stop giving it to new sessions.",
+                ))
+                .chain(rows),
             ))
-            .child(setting_block("Servers", "Remove one to stop giving it to new sessions.", list))
-            .child(setting_block(
+            .child(plain_section([setting_block(
                 "Add a server",
                 "A name (letters, digits, - and _), then a command line or an http(s) URL.",
                 form,
-            ))
+            )]))
             .into_any_element()
     }
 
     pub(super) fn render_notification_settings(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut page = super::settings::page().child(heading("Notifications")).child(note(
-            "Windows notifications, shown only when you are not already looking at that \
-                 chat: Bhippi is in the background, the projects window is closed, or the chat \
-                 is not on screen.",
-        ));
+        let mut rows = Vec::new();
         for (ix, kind) in NotifyKind::ALL.into_iter().enumerate() {
             let on = crate::notify::enabled(&self.store, kind);
             let id: &'static str = ["notify-done", "notify-approval", "notify-update"][ix];
-            page = page.child(setting_row(
+            rows.push(setting_row(
                 kind.label(),
                 kind.detail(),
                 toggle(id, on).on_click(cx.listener(move |this, _, _, cx| {
@@ -932,92 +1008,233 @@ impl Shell {
                 })),
             ));
         }
-        page.child(setting_row(
-            "Try it",
-            "Shows a sample notification now.",
-            button("notify-test", "Send a test notification").on_click(cx.listener(
-                |_, _, _, _| {
-                    crate::notify::show_toast(
-                        "Bhippi OS".into(),
-                        "Notifications are working.".into(),
-                        None,
-                    );
-                },
-            )),
-        ))
-        .into_any_element()
+        page(Section::Notifications, None)
+            .child(section(
+                "When to notify",
+                std::iter::once(note_row(
+                    "Windows notifications, shown only when you are not already looking at that \
+                     chat: Bhippi is in the background, the window is closed, or the chat is not \
+                     on screen.",
+                ))
+                .chain(rows),
+            ))
+            .child(plain_section([setting_row(
+                "Try it",
+                "Shows a sample notification now.",
+                icon_button("notify-test", Icon::Bell, "Send a test notification").on_click(
+                    cx.listener(|_, _, _, _| {
+                        crate::notify::show_toast(
+                            "Bhippi OS".into(),
+                            "Notifications are working.".into(),
+                            None,
+                        );
+                    }),
+                ),
+            )]))
+            .into_any_element()
     }
 
-    pub(super) fn render_about(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Settings › Privacy & Security: where Bhippi keeps things, its logs,
+    /// and clearing the built-in browser's data.
+    pub(super) fn render_privacy_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let asking = self.settings.confirm == Some(Confirm::ClearBrowsingData);
+        let has_browser = self.web.is_some();
+        let clear_control = if asking {
+            controls()
+                .child(danger_button("clear-data-yes", "Clear everything").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.settings.confirm = None;
+                        let result = match &this.web {
+                            Some(web) => web.host.clear_browsing_data(),
+                            None => Err("The browser is not running.".into()),
+                        };
+                        let text = match result {
+                            Ok(()) => "Browsing data cleared. Sites will ask you to sign in again."
+                                .to_string(),
+                            Err(err) => format!("Could not clear browsing data: {err}"),
+                        };
+                        this.settings.notice = Some((Section::Privacy, text));
+                        cx.notify();
+                    },
+                )))
+                .child(button("clear-data-no", "Cancel").on_click(cx.listener(|this, _, _, cx| {
+                    this.settings.confirm = None;
+                    cx.notify();
+                })))
+                .into_any_element()
+        } else {
+            icon_button("clear-data", Icon::Trash, "Clear…")
+                .when(!has_browser, |b| b.opacity(0.5))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if has_browser {
+                        this.settings.confirm = Some(Confirm::ClearBrowsingData);
+                    } else {
+                        this.settings.notice =
+                            Some((Section::Privacy, "The browser is not running.".into()));
+                    }
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let data = crate::diagnostics::data_dir();
+        let data_text = data
+            .as_ref()
+            .map_or_else(|| "Not known in this run".to_string(), |d| d.display().to_string());
+        page(Section::Privacy, None)
+            .children(self.page_notice(Section::Privacy))
+            .child(section(
+                "On this PC",
+                [
+                    setting_row(
+                        "Data folder",
+                        "Projects, chats, settings and the browser profile are stored here. Agent \
+                         sign-ins stay with each agent's own CLI; keys and tokens are in Windows \
+                         Credential Manager (Secrets).",
+                        controls().child(value_text(data_text)).when_some(data, |row, dir| {
+                            row.child(
+                                icon_button("privacy-data", Icon::Folder, "Open")
+                                    .on_click(move |_, _, _| crate::diagnostics::reveal(&dir)),
+                            )
+                        }),
+                    ),
+                    setting_row(
+                        "Logs",
+                        "Bhippi's log file. Tokens and keys are never written to it.",
+                        icon_button("privacy-logs", Icon::Folder, "Open logs folder").on_click(
+                            cx.listener(|this, _, _, cx| this.open_logs(Section::Privacy, cx)),
+                        ),
+                    ),
+                    setting_row(
+                        "Network",
+                        "Bhippi contacts GitHub for its own updates and the services you turn on \
+                         (Deepgram, GitHub sign-in). Agents talk to their own providers. Nothing \
+                         else is sent, and there is no usage tracking.",
+                        div(),
+                    ),
+                ],
+            ))
+            .child(section(
+                "Built-in browser",
+                [setting_row(
+                    "Clear browsing data",
+                    "Deletes cookies, cache, history and site data of Bhippi's browser, which \
+                     signs you out of sites. Your own Chrome or Edge is not touched.",
+                    clear_control,
+                )],
+            ))
+            .into_any_element()
+    }
+
+    fn open_logs(&mut self, section: Section, cx: &mut Context<Self>) {
+        match crate::diagnostics::logs_dir() {
+            Some(dir) => crate::diagnostics::reveal(&dir),
+            None => {
+                self.settings.notice = Some((section, "The logs folder is not available.".into()))
+            }
+        }
+        cx.notify();
+    }
+
+    /// Settings › Feedback: diagnostics to paste into a report, all local.
+    pub(super) fn render_feedback(&self, cx: &mut Context<Self>) -> AnyElement {
+        page(Section::Feedback, None)
+            .children(self.page_notice(Section::Feedback))
+            .child(section(
+                "Report a problem",
+                [
+                    note_row(
+                        "Bhippi sends nothing by itself. Copy what it knows about this PC and \
+                         paste it into your message, or save it as a zip to attach. Tokens, keys \
+                         and passwords are removed; chats and the browser profile are not \
+                         included.",
+                    ),
+                    setting_row(
+                        "Copy diagnostics",
+                        "The version, agents, settings and counts of projects and chats, as text \
+                         on the clipboard.",
+                        icon_button("feedback-copy", Icon::File, "Copy")
+                            .on_click(cx.listener(|this, _, _, cx| this.copy_diagnostics(cx))),
+                    ),
+                    setting_row(
+                        "Save diagnostics",
+                        "The same, plus the logs, in a zip in your Downloads folder.",
+                        icon_button("export-diagnostics", Icon::Upload, "Save zip…")
+                            .on_click(cx.listener(|this, _, _, cx| this.export_diagnostics(cx))),
+                    ),
+                    setting_row(
+                        "Logs folder",
+                        "Bhippi's log file, for when something goes wrong.",
+                        icon_button("open-logs", Icon::Folder, "Open logs folder").on_click(
+                            cx.listener(|this, _, _, cx| this.open_logs(Section::Feedback, cx)),
+                        ),
+                    ),
+                ],
+            ))
+            .into_any_element()
+    }
+
+    /// Diagnostics as text on the clipboard (redacted, nothing sent).
+    fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
+        let report = self.diagnostics_report(cx);
+        let settings: String = report
+            .settings
+            .iter()
+            .map(|(k, v)| format!("{k} = {}\n", crate::diagnostics::redact_setting(k, v)))
+            .collect();
+        let text = crate::diagnostics::redact(&format!(
+            "{}\n[agents]\n{}\n[stats]\n{}\n[settings]\n{settings}",
+            report.about, report.agents, report.stats
+        ));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        self.settings.notice =
+            Some((Section::Feedback, "Diagnostics copied. Paste them into your message.".into()));
+        cx.notify();
+    }
+
+    pub(super) fn render_about(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut licenses = div().flex().flex_col();
-        for (name, license) in LICENSES {
+        for (ix, (name, license)) in LICENSES.iter().enumerate() {
             licenses = licenses.child(
                 div()
                     .flex()
                     .justify_between()
-                    .gap_4()
-                    .py_1()
-                    .border_b_1()
-                    .border_color(glass::edge())
-                    .text_size(px(13.))
+                    .gap(px(SPACE_LG))
+                    .py(px(SPACE_XS + 2.))
+                    .when(ix > 0, |r| r.border_t_1().border_color(glass::edge()))
+                    .text_size(px(TEXT_UI))
                     .child(*name)
                     .child(div().text_color(glass::muted()).child(*license)),
             );
         }
-        super::settings::page()
-            .child(heading("About"))
-            .children(self.page_notice(Section::About))
+        let version = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_LG))
+            .child(gpui::img(super::art::app_icon_large()).flex_none().size(px(40.)))
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(gpui::img(super::art::app_icon_large()).flex_none().size(px(64.)))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_0p5()
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Bhippi OS"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(glass::muted())
-                                    .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
-                            ),
-                    ),
-            )
-            .child(note(
-                "Your chats and settings are stored on this PC. Agent sign-ins stay with each \
-                 agent's own CLI.",
+                    .flex_col()
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Bhippi OS"))
+                    .child(note(concat!("Version ", env!("CARGO_PKG_VERSION")))),
+            );
+        let updates = self.render_update_rows(cx);
+        page(Section::About, None)
+            .children(self.page_notice(Section::About))
+            .child(section(
+                "Bhippi OS",
+                [setting_row(
+                    "Version",
+                    "Your chats and settings are stored on this PC. Agent sign-ins stay with \
+                     each agent's own CLI.",
+                    version,
+                )],
             ))
-            .child(setting_row(
-                "Logs",
-                "Bhippi's log file, for when something goes wrong.",
-                button("open-logs", "Open logs folder").on_click(cx.listener(|this, _, _, cx| {
-                    match crate::diagnostics::logs_dir() {
-                        Some(dir) => crate::diagnostics::reveal(&dir),
-                        None => {
-                            this.settings.notice =
-                                Some((Section::About, "The logs folder is not available.".into()))
-                        }
-                    }
-                    cx.notify();
-                })),
+            .child(updates)
+            .child(section(
+                "Licenses",
+                [setting_block("Licenses", "Open-source parts Bhippi is built from.", licenses)],
             ))
-            .child(setting_row(
-                "Export diagnostics",
-                "A zip with the version, settings, agents and logs, for a bug report. Tokens, \
-                 keys and passwords are removed; chats and the browser profile are not included.",
-                button("export-diagnostics", "Export…")
-                    .on_click(cx.listener(|this, _, _, cx| this.export_diagnostics(cx))),
-            ))
-            .child(setting_block("Licenses", "Open-source parts Bhippi is built from.", licenses))
             .into_any_element()
     }
 
@@ -1037,7 +1254,7 @@ impl Shell {
             }
             Err(err) => format!("Could not export diagnostics: {err}"),
         };
-        self.settings.notice = Some((Section::About, text));
+        self.settings.notice = Some((Section::Feedback, text));
         cx.notify();
     }
 
