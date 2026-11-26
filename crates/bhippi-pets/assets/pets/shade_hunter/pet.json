@@ -1,0 +1,136 @@
+{
+  "id": "shade_hunter",
+  "name": "Shade Hunter",
+  "kind": "character",
+  "personality": "calm",
+  "size": [
+    32,
+    32
+  ],
+  "anchor": [
+    16,
+    30
+  ],
+  "facing": "right",
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "run": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "sit": {
+      "file": "sit.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "jump": {
+      "file": "jump.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "fall": {
+      "file": "fall.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true
+    },
+    "dragged": {
+      "file": "dragged.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "land": {
+      "file": "land.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "happy": {
+      "file": "happy.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "alert": {
+      "file": "alert.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "summon": {
+      "file": "summon.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false
+    },
+    "kneel": {
+      "file": "kneel.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    }
+  },
+  "signature": [
+    "summon",
+    "kneel"
+  ],
+  "effects": {
+    "shadow_soldier": {
+      "file": "fx_shadow_soldier.png",
+      "frames": 4,
+      "size": [
+        9,
+        14
+      ],
+      "fps": 8,
+      "loop": true,
+      "anchor": [
+        4,
+        13
+      ],
+      "note": "walks right; flip for left"
+    },
+    "summon_ring": {
+      "file": "fx_summon_ring.png",
+      "frames": 6,
+      "size": [
+        32,
+        10
+      ],
+      "fps": 10,
+      "loop": false,
+      "anchor": [
+        16,
+        5
+      ]
+    }
+  }
+}

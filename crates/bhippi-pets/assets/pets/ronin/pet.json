@@ -1,0 +1,121 @@
+{
+  "id": "ronin",
+  "name": "Ronin",
+  "kind": "character",
+  "personality": "calm",
+  "size": [
+    32,
+    32
+  ],
+  "anchor": [
+    16,
+    30
+  ],
+  "facing": "right",
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "run": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "sit": {
+      "file": "sit.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "jump": {
+      "file": "jump.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "fall": {
+      "file": "fall.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true
+    },
+    "dragged": {
+      "file": "dragged.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "land": {
+      "file": "land.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "happy": {
+      "file": "happy.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "alert": {
+      "file": "alert.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "slash": {
+      "file": "slash.png",
+      "frames": 8,
+      "fps": 12,
+      "loop": false
+    },
+    "meditate": {
+      "file": "meditate.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    }
+  },
+  "signature": [
+    "slash",
+    "meditate"
+  ],
+  "effects": {
+    "slash_arc": {
+      "file": "fx_slash_arc.png",
+      "frames": 4,
+      "size": [
+        24,
+        24
+      ],
+      "fps": 12,
+      "loop": false,
+      "anchor": [
+        6,
+        12
+      ]
+    }
+  }
+}

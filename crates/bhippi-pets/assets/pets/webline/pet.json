@@ -1,0 +1,155 @@
+{
+  "id": "webline",
+  "name": "Webline",
+  "kind": "character",
+  "personality": "playful",
+  "size": [
+    32,
+    32
+  ],
+  "anchor": [
+    16,
+    30
+  ],
+  "facing": "right",
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "run": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "sit": {
+      "file": "sit.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "jump": {
+      "file": "jump.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "fall": {
+      "file": "fall.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true
+    },
+    "dragged": {
+      "file": "dragged.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "land": {
+      "file": "land.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "happy": {
+      "file": "happy.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "alert": {
+      "file": "alert.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "climb": {
+      "file": "climb.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "hang": {
+      "file": "hang.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true,
+      "anchor": [
+        16,
+        0
+      ]
+    },
+    "web_shoot": {
+      "file": "web_shoot.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "web_swing": {
+      "file": "web_swing.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true,
+      "anchor": [
+        16,
+        0
+      ]
+    }
+  },
+  "signature": [
+    "web_shoot",
+    "web_swing",
+    "climb",
+    "hang"
+  ],
+  "effects": {
+    "web": {
+      "file": "fx_web.png",
+      "frames": 1,
+      "size": [
+        8,
+        3
+      ],
+      "fps": 1,
+      "loop": true,
+      "tile": true,
+      "note": "1px web line tile; stretch/tile along the line"
+    },
+    "web_splat": {
+      "file": "fx_web_splat.png",
+      "frames": 4,
+      "size": [
+        11,
+        11
+      ],
+      "fps": 12,
+      "loop": false,
+      "anchor": [
+        5,
+        5
+      ]
+    }
+  }
+}

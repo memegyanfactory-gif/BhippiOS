@@ -1,0 +1,121 @@
+{
+  "id": "bhippi_bot",
+  "name": "Bhippi Bot",
+  "kind": "character",
+  "personality": "playful",
+  "size": [
+    32,
+    32
+  ],
+  "anchor": [
+    16,
+    30
+  ],
+  "facing": "right",
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "run": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "sit": {
+      "file": "sit.png",
+      "frames": 6,
+      "fps": 8,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "jump": {
+      "file": "jump.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "fall": {
+      "file": "fall.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true
+    },
+    "dragged": {
+      "file": "dragged.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "land": {
+      "file": "land.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "happy": {
+      "file": "happy.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "alert": {
+      "file": "alert.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "wave": {
+      "file": "wave.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "branch": {
+      "file": "branch.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false
+    }
+  },
+  "signature": [
+    "wave",
+    "branch"
+  ],
+  "effects": {
+    "node": {
+      "file": "fx_node.png",
+      "frames": 4,
+      "size": [
+        7,
+        7
+      ],
+      "fps": 8,
+      "loop": true,
+      "anchor": [
+        3,
+        3
+      ]
+    }
+  }
+}
