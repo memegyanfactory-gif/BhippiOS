@@ -98,6 +98,10 @@ impl System for WindowsSystem {
         }
         Ok(())
     }
+
+    fn refresh_icons(&self, exe: &Path) {
+        crate::system::refresh_shell_icons(exe);
+    }
 }
 
 #[cfg(not(windows))]
@@ -155,4 +159,31 @@ pub fn error(title: &str, text: &str) {
     }
     #[cfg(not(windows))]
     let _ = (title, text);
+}
+
+/// Asks Explorer to drop its cached icons for `exe` and re-read file
+/// associations, so the Start menu, desktop and taskbar pins show a changed
+/// app icon without a sign-out. Harmless when nothing changed.
+pub fn refresh_shell_icons(exe: &Path) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Shell::{
+            SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_IDLIST, SHCNF_PATHW,
+            SHChangeNotify,
+        };
+        use windows::core::HSTRING;
+        let path = HSTRING::from(exe.as_os_str());
+        // SAFETY: SHChangeNotify only reads the path string for the call.
+        unsafe {
+            SHChangeNotify(
+                SHCNE_UPDATEITEM,
+                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                Some(path.as_ptr().cast()),
+                None,
+            );
+            SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = exe;
 }

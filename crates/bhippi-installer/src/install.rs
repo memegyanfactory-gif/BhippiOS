@@ -39,6 +39,9 @@ pub trait System {
     fn set_run(&self, name: &str, command: Option<&str>) -> io::Result<()>;
     fn run_value(&self, name: &str) -> Option<String>;
     fn create_shortcut(&self, lnk: &Path, target: &Path, workdir: &Path) -> io::Result<()>;
+    /// Tells Windows the app's icon may have changed, so Explorer, the Start
+    /// menu and taskbar pins drop their cached copy of the old one.
+    fn refresh_icons(&self, _exe: &Path) {}
 }
 
 /// Where things go.
@@ -164,7 +167,9 @@ pub fn install(
         estimated_size_kb: u32::try_from(written / 1024).unwrap_or(u32::MAX),
         shortcut: shortcut.map(|s| s.display().to_string()).unwrap_or_default(),
     };
-    system.write_uninstall(&layout.reg_name, &entry)
+    system.write_uninstall(&layout.reg_name, &entry)?;
+    system.refresh_icons(&layout.exe());
+    Ok(())
 }
 
 /// Removes everything [`install`] made. The install folder itself is only
