@@ -81,6 +81,11 @@
 //!   (Terminal with the cursor rows), `approval-rule` (an approval card
 //!   answered by an allow rule), `session-pr` (the Session pane with a
 //!   made-up opened pull request).
+//!   Nexa restyle steps 1 and 2 (2026-11-26, added, not run): `topbar` (the
+//!   top bar with the Terminal panel lit and the appearance menu open),
+//!   `primitives` (a gallery of the shared components: cards, settings
+//!   rows, toggles, segmented controls, buttons, chips, count pills, status
+//!   dots, option tiles, a connector line and a popover).
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -423,6 +428,10 @@ pub fn run(
                     );
                     shell.dock_orchestrator(window, cx);
                 }
+                // The top bar with the Terminal panel lit and its appearance
+                // menu open; the shared components' gallery.
+                "topbar" => shell.demo_topbar(window, cx),
+                "primitives" => shell.demo_primitives(cx),
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
                 "settings-chats" => shell.open_settings(Section::Chats, cx),

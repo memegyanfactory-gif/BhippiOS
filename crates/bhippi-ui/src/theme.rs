@@ -159,26 +159,102 @@ pub fn active_theme(window: &Window, cx: &App) -> Theme {
         .unwrap_or_else(|| Theme::for_appearance(window.appearance()))
 }
 
-/// Corner radius of cards, dialogs and menus.
-pub const RADIUS: f32 = 8.;
-/// Corner radius of cards in the chat column (task list, approvals,
-/// notices), as the design reference draws them.
-pub const RADIUS_LG: f32 = 10.;
-/// Corner radius of small controls: buttons, fields, chips, tab pills.
+// Sizes. Measured from the Nexa reference frames at 100 % scale (see
+// `docs/nexa-restyle-plan.md`, "Measured values"); views take every size
+// from here, never from literals.
+
+/// Corner radius of tiny marks: checkboxes, keycaps, count pills' inner parts.
+pub const RADIUS_XS: f32 = 4.;
+/// Corner radius of small controls: buttons, fields, chips, tab pills, the
+/// selected segment of a segmented control, icon buttons' fill.
 pub const RADIUS_SM: f32 = 6.;
+/// Corner radius of menus, tooltips, dialogs and a segmented control's well.
+pub const RADIUS: f32 = 8.;
+/// Corner radius of cards (header cards, section cards, option tiles, the
+/// chat column's task list, approvals and notices).
+pub const RADIUS_LG: f32 = 10.;
+/// Corner radius of big sheets (Settings) and popovers that hold cards.
+pub const RADIUS_XL: f32 = 12.;
+/// Corner radius of the one working surface inside the window frame.
+pub const RADIUS_SURFACE: f32 = 14.;
+
+/// Spacing scale (gaps and padding).
+pub const SPACE_2XS: f32 = 2.;
+pub const SPACE_XS: f32 = 4.;
+pub const SPACE_SM: f32 = 6.;
+pub const SPACE_MD: f32 = 8.;
+pub const SPACE_LG: f32 = 12.;
+pub const SPACE_XL: f32 = 16.;
+pub const SPACE_2XL: f32 = 20.;
+pub const SPACE_3XL: f32 = 24.;
+
+/// Height of the window's top bar (icon groups and window buttons).
+pub const TOP_BAR_H: f32 = 40.;
+/// Gap between the working surface and the window edges and the sidebar.
+pub const SURFACE_GAP: f32 = SPACE_SM;
 /// Height of every pane's header strip (chats and tool panes alike, so
-/// their hairlines line up), the same as the title bar.
+/// their hairlines line up).
 pub const PANE_HEADER_H: f32 = 44.;
 /// Height of a pane's secondary toolbar (search, filter, tab strip).
 pub const TOOLBAR_H: f32 = 36.;
 /// Height of a tab pill in a pane's tab strip (terminals, files, browser).
 pub const TAB_H: f32 = 26.;
-/// Text sizes: UI labels, small meta, and headings (semibold).
-pub const TEXT_UI: f32 = 13.;
+
+/// Text sizes: small caps labels, small meta and descriptions, UI labels
+/// and row titles, headings and section titles (semibold), and the 20 px
+/// titles of header cards and dialogs.
+pub const TEXT_CAPS: f32 = 11.;
 pub const TEXT_META: f32 = 12.;
+pub const TEXT_UI: f32 = 13.;
 pub const TEXT_HEADING: f32 = 14.;
-/// Height of a dialog or toolbar button.
-pub const BUTTON_H: f32 = 28.;
+pub const TEXT_TITLE: f32 = 20.;
+
+/// Icon glyph sizes: regular (top bar, menus, header cards), small (pane
+/// headers, chips) and extra small (chevrons beside a label).
+pub const ICON: f32 = 16.;
+pub const ICON_SM: f32 = 14.;
+pub const ICON_XS: f32 = 12.;
+/// Hit box of an icon button (the top bar's, a 16 px glyph inside).
+pub const ICON_BUTTON: f32 = 28.;
+/// Hit box of a small icon button in pane headers and rows.
+pub const ICON_BUTTON_SM: f32 = 24.;
+/// Gap between neighbouring icon buttons in a group (33 px pitch, as measured).
+pub const ICON_BUTTON_GAP: f32 = 5.;
+/// Gap between the top bar's icon groups.
+pub const GROUP_GAP: f32 = SPACE_2XL;
+/// Width of each Windows caption button (minimise, maximise, close).
+pub const WINDOW_BUTTON_W: f32 = 46.;
+
+/// Height of a dialog, outline or toolbar button.
+pub const BUTTON_H: f32 = 30.;
+/// Height of a segmented control's well; its segments are 4 px shorter.
+pub const CONTROL_H: f32 = 32.;
+/// Height of a menu row and of a settings nav row.
+pub const MENU_ROW_H: f32 = 30.;
+/// Height of a chip (icon + text, outlined).
+pub const CHIP_H: f32 = 24.;
+/// Height of a count pill.
+pub const COUNT_PILL_H: f32 = 16.;
+/// A pill toggle: track width and height, and its knob.
+pub const TOGGLE_W: f32 = 32.;
+pub const TOGGLE_H: f32 = 18.;
+pub const TOGGLE_KNOB: f32 = 14.;
+/// A status dot beside a label.
+pub const STATUS_DOT: f32 = 6.;
+/// Padding inside cards, and the gap between stacked cards.
+pub const CARD_PAD: f32 = SPACE_2XL;
+pub const CARD_GAP: f32 = SPACE_3XL;
+/// Vertical padding of a settings row (title + description, control right).
+pub const ROW_PAD_Y: f32 = 18.;
+/// Padding inside a tooltip.
+pub const TOOLTIP_PAD_X: f32 = 10.;
+pub const TOOLTIP_PAD_Y: f32 = SPACE_SM;
+/// Widest a page's centred content column grows (Settings pages, galleries).
+pub const CONTENT_MAX_W: f32 = 980.;
+/// Side of a picker tile (icons, avatars).
+pub const TILE: f32 = 40.;
+/// Padding inside a popover (menus sit on it).
+pub const POPOVER_PAD: f32 = SPACE_SM;
 
 /// The one sans-serif family used for everything, prose included.
 pub const FONT_UI: &str = "Segoe UI";

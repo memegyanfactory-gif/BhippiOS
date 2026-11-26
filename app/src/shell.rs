@@ -18,6 +18,7 @@ mod palette;
 pub mod settings;
 mod settings_extra;
 mod settings_pages;
+mod top_bar;
 mod updates;
 pub mod voice;
 mod voice_ui;
@@ -30,10 +31,10 @@ use std::time::{Duration, Instant};
 use bhippi_core::SharedStore;
 use bhippi_core::app_nav::NavTarget;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_UI, Theme, active_theme};
+use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_UI, active_theme};
 use gpui::{
-    AnyWindowHandle, Context, Entity, FontWeight, Rgba, SharedString, Subscription, Window,
-    WindowBounds, WindowControlArea, div, prelude::*, px, rgba,
+    AnyWindowHandle, Context, Entity, SharedString, Subscription, Window, WindowBounds, div,
+    prelude::*, px,
 };
 
 use self::motion::Presence;
@@ -43,11 +44,8 @@ use crate::workspace::{PaneTab, Workspace, WorkspaceEvent};
 const PROJECTS_ROOT_KEY: &str = "projects_root";
 /// Where new projects are created unless the user picks another folder.
 pub const DEFAULT_PROJECTS_ROOT: &str = r"D:\Projects";
-/// Windows 11 rounds a window's corners by this much; the workspace's
-/// bottom corners follow (square when maximised).
-const WINDOW_RADIUS: f32 = 8.;
-/// Height of the title bar.
-pub(crate) const TITLE_BAR_HEIGHT: f32 = 44.;
+/// Height of the top bar.
+pub(crate) const TITLE_BAR_HEIGHT: f32 = bhippi_ui::theme::TOP_BAR_H;
 
 /// The Projects folder: the saved setting, else [`DEFAULT_PROJECTS_ROOT`].
 pub fn projects_root(store: &SharedStore) -> PathBuf {
@@ -71,6 +69,11 @@ pub(crate) mod glass {
     /// The theme for this frame.
     pub fn set(theme: Theme) {
         THEME.set(theme);
+    }
+
+    /// The whole theme for this frame (for the shared components).
+    pub fn theme() -> Theme {
+        THEME.get()
     }
 
     fn t() -> Theme {
@@ -175,6 +178,12 @@ pub struct Shell {
     /// Where the window last was while not minimised, saved on quit (not in
     /// the smoke and benchmark runs).
     bounds: Option<WindowBounds>,
+    /// The top bar's open drop-down menu.
+    bar_menu: Option<top_bar::BarMenu>,
+    /// When a click outside last closed that menu.
+    bar_menu_closed_at: Option<Instant>,
+    /// The shared components' gallery (the smoke run's `primitives`).
+    gallery: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -265,6 +274,9 @@ impl Shell {
             palette: palette::PaletteState::default(),
             quiet: false,
             bounds: None,
+            bar_menu: None,
+            bar_menu_closed_at: None,
+            gallery: false,
             _subscriptions: subscriptions,
         };
         if remember_window {
@@ -323,10 +335,9 @@ impl Shell {
         }
     }
 
-    /// Square corners when maximised, Windows 11's rounded ones otherwise.
-    fn sync_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let radius = if window.is_maximized() { 0. } else { WINDOW_RADIUS - 1. };
-        self.workspace.update(cx, |w, cx| w.set_frame_radius(radius, cx));
+    /// Maximised or restored: the maximise button's glyph follows. (The
+    /// working surface is inset, so the window's own corners need nothing.)
+    fn sync_frame(&mut self, _: &Window, cx: &mut Context<Self>) {
         cx.notify();
     }
 
@@ -501,7 +512,7 @@ impl Render for Shell {
         });
         self.place_browser(now, cx);
         let theme = active_theme(window, cx);
-        let title_bar = self.render_title_bar(&theme, window, cx);
+        let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);
         let computer_strip = self.render_computer_strip(cx);
         let orchestrator = self.render_docked_orchestrator(window, cx);
@@ -540,6 +551,17 @@ impl Render for Shell {
                         .cached(gpui::StyleRefinement::default().size_full()),
                 ),
             )
+            .when(self.gallery, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top(px(TITLE_BAR_HEIGHT))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .child(bhippi_ui::kit::gallery(&theme, window, cx)),
+                )
+            })
             .children(orchestrator)
             .children(settings_sheet)
             .children(new_project)
@@ -551,153 +573,6 @@ impl Render for Shell {
 }
 
 impl Shell {
-    /// ≡ ⊟ ‹ › [chats | grid]  Title  ……  ● Mic  ● Update  ◔ ›_ ⊕ 🗀 ⋯  – ☐ ×
-    ///
-    /// Empty parts of the bar move the window (and double-click maximises);
-    /// the last three buttons are the real window's.
-    fn render_title_bar(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let workspace = self.workspace.read(cx);
-        let overview = workspace.is_overview();
-        let sidebar_collapsed = workspace.is_sidebar_collapsed();
-        let shown: Vec<PaneTab> =
-            PaneTab::ALL.into_iter().filter(|t| workspace.is_side_shown(*t)).collect();
-        let title = if overview {
-            "Mission Control".to_string()
-        } else {
-            workspace.focused_chat_title().unwrap_or_else(|| "Bhippi OS".to_string())
-        };
-
-        let mode_pill = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(2.))
-            .p(px(2.))
-            .rounded(px(8.))
-            .bg(theme.bg_hover)
-            .child(
-                bar_button("mode-chats", Icon::Message, !overview, theme)
-                    .w(px(30.))
-                    .h(px(24.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace.update(cx, |w, cx| w.set_overview(false, cx));
-                    })),
-            )
-            .child(
-                bar_button("mode-overview", Icon::Grid, overview, theme)
-                    .w(px(30.))
-                    .h(px(24.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace.update(cx, |w, cx| w.set_overview(true, cx));
-                    })),
-            );
-
-        let pane_toggle = |tab: PaneTab, glyph: Icon, cx: &mut Context<Self>| {
-            bar_button(tab.label(), glyph, shown.contains(&tab), theme).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.workspace.update(cx, |w, cx| w.toggle_side_tab(tab, window, cx));
-                },
-            ))
-        };
-
-        let maximize_glyph = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
-        div()
-            .id("title-bar")
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(TITLE_BAR_HEIGHT))
-            .pl_2()
-            .bg(theme.bg_sidebar)
-            .border_b_1()
-            .border_color(theme.border)
-            .text_color(theme.text)
-            .window_control_area(WindowControlArea::Drag)
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(2.))
-                    .child(bar_button("menu", Icon::Menu, false, theme).on_click(cx.listener(
-                        |this, _, _, cx| this.open_settings(settings::Section::General, cx),
-                    )))
-                    .child(
-                        bar_button("toggle-sidebar", Icon::PanelLeft, false, theme)
-                            .when(sidebar_collapsed, |b| b.bg(theme.bg_active))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.workspace.update(cx, |w, cx| w.toggle_sidebar(cx));
-                            })),
-                    )
-                    .child(bar_button("back", Icon::ChevronLeft, false, theme).opacity(0.5))
-                    .child(bar_button("forward", Icon::ChevronRight, false, theme).opacity(0.5))
-                    .child(div().w(px(6.)))
-                    .child(mode_pill),
-            )
-            .child(
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap_1()
-                    .ml_3()
-                    .h(px(28.))
-                    .px_2()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(icon(Icon::ChevronDown).size(px(14.)).text_color(theme.text_faint)),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.))
-                    .pr_2()
-                    .children(self.render_mic_indicator(theme, cx))
-                    .children(self.render_update_badge(theme, cx)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(2.))
-                    .pr_2()
-                    .child(pane_toggle(PaneTab::Session, Icon::PanelRight, cx))
-                    .child(pane_toggle(PaneTab::Terminal, Icon::Terminal, cx))
-                    .child(pane_toggle(PaneTab::Diff, Icon::Diff, cx))
-                    .child(pane_toggle(PaneTab::Browser, Icon::Globe, cx))
-                    .child(pane_toggle(PaneTab::Files, Icon::Folder, cx))
-                    .child(bar_button("more", Icon::Ellipsis, false, theme)),
-            )
-            .child(
-                window_control("win-min", Icon::Minimize, false, theme)
-                    .window_control_area(WindowControlArea::Min),
-            )
-            .child(
-                window_control("win-max", maximize_glyph, false, theme)
-                    .window_control_area(WindowControlArea::Max),
-            )
-            .child(
-                window_control("win-close", Icon::Close, true, theme)
-                    .window_control_area(WindowControlArea::Close),
-            )
-            .into_any_element()
-    }
-
     fn render_error(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let message = self.error.clone()?;
         Some(
@@ -786,63 +661,4 @@ fn restore_window(hwnd: isize) {
     }
     #[cfg(not(windows))]
     let _ = hwnd;
-}
-
-/// A 32×28 title-bar icon button; `active` gives it the subtle filled square.
-/// It takes the mouse from the title bar's drag area under it.
-fn bar_button(
-    id: &'static str,
-    glyph: Icon,
-    active: bool,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let (hover_bg, hover_text) = (theme.bg_hover, theme.text);
-    div()
-        .id(id)
-        .group(id)
-        .occlude()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .w(px(32.))
-        .h(px(28.))
-        .rounded(px(6.))
-        .cursor_pointer()
-        .when(active, |b| b.bg(theme.bg_active))
-        .when(!active, |b| b.hover(move |s| s.bg(hover_bg)))
-        .child(
-            icon(glyph)
-                .text_color(if active { theme.text } else { theme.text_muted })
-                .group_hover(id, move |s| s.text_color(hover_text)),
-        )
-}
-
-/// Minimize / maximize / close, Windows 11 style: 46 px wide, full height.
-/// Windows itself handles them (the caller gives each its control area).
-fn window_control(
-    id: &'static str,
-    glyph: Icon,
-    close: bool,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let hover_bg: Rgba = if close { rgba(0xc42b1cff) } else { theme.bg_hover };
-    let hover_text: Rgba = if close { rgba(0xffffffff) } else { theme.text };
-    div()
-        .id(id)
-        .group(id)
-        .occlude()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .w(px(46.))
-        .h_full()
-        .hover(move |s| s.bg(hover_bg))
-        .child(
-            icon(glyph)
-                .size(px(15.))
-                .text_color(theme.text_muted)
-                .group_hover(id, move |s| s.text_color(hover_text)),
-        )
 }

@@ -13,6 +13,8 @@
 //! - [`status`]: status dots (the breathing working dot) shared by every view.
 //! - [`graph`]: the commit-graph lines between chats and their sub-chats.
 //! - [`avatars`]: the 50 built-in project avatars and user pictures.
+//! - [`kit`]: the shared components (cards, rows, toggles, segmented
+//!   controls, chips, buttons, popovers, tooltips, dots, connector lines).
 
 pub mod activity;
 pub mod avatars;
@@ -24,6 +26,7 @@ pub mod focus;
 pub mod graph;
 pub mod hover;
 pub mod icons;
+pub mod kit;
 pub mod logos;
 pub mod markdown;
 pub mod status;

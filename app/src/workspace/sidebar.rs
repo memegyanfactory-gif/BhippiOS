@@ -270,29 +270,32 @@ impl Workspace {
             .child(agent_toggle)
             .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
 
-        let search_row =
-            match &self.search {
-                Some(input) => div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .h(px(34.))
-                    .px(px(10.))
-                    .rounded(px(8.))
-                    .bg(theme.bg_hover)
-                    .child(icon(Icon::Search).text_color(theme.text_muted))
-                    .child(div().flex_1().min_w_0().text_size(px(14.)).child(input.clone()))
-                    .child(icon_button("close-search", Icon::Close, theme).size(px(22.)).on_click(
-                        cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
-                    ))
-                    .into_any_element(),
-                None => {
-                    let row = action_row("search", Icon::Search, "Search", false, theme);
-                    self.hover_fade(row, "search", true, theme, cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
-                        .into_any_element()
-                }
-            };
+        let search_row = match &self.search {
+            Some(input) => div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .h(px(34.))
+                .px(px(10.))
+                .rounded(px(8.))
+                .bg(theme.bg_hover)
+                .child(icon(Icon::Search).text_color(theme.text_muted))
+                .child(div().flex_1().min_w_0().text_size(px(14.)).child(input.clone()))
+                .child(
+                    bhippi_ui::kit::icon_button_sm("close-search", Icon::Close, theme)
+                        .size(px(22.))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.toggle_search(window, cx)),
+                        ),
+                )
+                .into_any_element(),
+            None => {
+                let row = action_row("search", Icon::Search, "Search", false, theme);
+                self.hover_fade(row, "search", true, theme, cx)
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
+                    .into_any_element()
+            }
+        };
 
         let overview_row =
             action_row("overview", Icon::Grid, "Mission Control", overview_on, theme);
@@ -373,7 +376,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let item = |id: &'static str, glyph: Icon, label: &'static str, detail: &'static str| {
-            menu_item(id, glyph, label, detail, theme)
+            bhippi_ui::kit::menu_row(
+                id,
+                Some(glyph),
+                label,
+                (!detail.is_empty()).then(|| SharedString::from(detail)),
+                false,
+                theme,
+            )
         };
         div()
             .mx_1()
@@ -541,53 +551,70 @@ impl Workspace {
                     ),
             )
             .child(
-                icon_button(format!("filter-{}", project.id), Icon::Filter, theme)
-                    .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
-                    .tooltip(bhippi_ui_tooltip("Filter chats", theme))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        if this.search.is_none() {
-                            this.toggle_search(window, cx);
-                        }
-                    })),
+                bhippi_ui::kit::icon_button_sm(
+                    format!("filter-{}", project.id),
+                    Icon::Filter,
+                    theme,
+                )
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .tooltip(bhippi_ui::kit::tooltip("Filter chats"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    if this.search.is_none() {
+                        this.toggle_search(window, cx);
+                    }
+                })),
             )
             .child(
-                icon_button(format!("remove-{}", project.id), Icon::Close, theme)
-                    .invisible()
-                    .group_hover(group.clone(), |s| s.visible())
-                    .tooltip(bhippi_ui_tooltip("Remove project", theme))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.confirm_remove = Some(id_for_remove.clone());
-                        cx.notify();
-                    })),
+                bhippi_ui::kit::icon_button_sm(
+                    format!("remove-{}", project.id),
+                    Icon::Close,
+                    theme,
+                )
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .tooltip(bhippi_ui::kit::tooltip("Remove project"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.confirm_remove = Some(id_for_remove.clone());
+                    cx.notify();
+                })),
             )
             .child(
                 div()
                     .relative()
                     .flex_none()
                     .child(
-                        icon_button(format!("project-more-{}", project.id), Icon::Ellipsis, theme)
-                            .when(!menu_open, |b| {
-                                b.invisible().group_hover(group.clone(), |s| s.visible())
-                            })
-                            .tooltip(bhippi_ui_tooltip("More", theme))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.toggle_project_menu(&id_for_menu, cx);
-                            })),
+                        bhippi_ui::kit::icon_button_sm(
+                            format!("project-more-{}", project.id),
+                            Icon::Ellipsis,
+                            theme,
+                        )
+                        .when(!menu_open, |b| {
+                            b.invisible().group_hover(group.clone(), |s| s.visible())
+                        })
+                        .tooltip(bhippi_ui::kit::tooltip("More"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_project_menu(&id_for_menu, cx);
+                        })),
                     )
                     .when(menu_open, |more| {
                         more.child(self.render_project_menu(project, theme, cx))
                     }),
             )
             .child(
-                icon_button(format!("new-chat-{}", project.id), Icon::Plus, theme)
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .tooltip(bhippi_ui_tooltip("New chat (Ctrl+click: beside)", theme))
-                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                bhippi_ui::kit::icon_button_sm(
+                    format!("new-chat-{}", project.id),
+                    Icon::Plus,
+                    theme,
+                )
+                .invisible()
+                .group_hover(group, |s| s.visible())
+                .tooltip(bhippi_ui::kit::tooltip("New chat (Ctrl+click: beside)"))
+                .on_click(cx.listener(
+                    move |this, event: &gpui::ClickEvent, window, cx| {
                         cx.stop_propagation();
                         let mode = if event.modifiers().control {
                             OpenMode::Split
@@ -596,7 +623,8 @@ impl Workspace {
                         };
                         this.create_chat(&id_for_new, mode, window, cx);
                         cx.notify();
-                    })),
+                    },
+                )),
             );
 
         let mut section = div().mt(px(if first { 16. } else { 20. })).child(header);
@@ -782,21 +810,24 @@ impl Workspace {
             .relative()
             .flex_none()
             .child(
-                icon_button(format!("chat-more-{}", chat.id), Icon::Ellipsis, theme)
-                    .size(px(24.))
-                    .when(!active && !menu_open, |b| {
-                        b.invisible().group_hover(group.clone(), |s| s.visible())
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.chat_menu = if this.chat_menu.as_deref() == Some(id_for_menu.as_str())
-                        {
-                            None
-                        } else {
-                            Some(id_for_menu.clone())
-                        };
-                        cx.notify();
-                    })),
+                bhippi_ui::kit::icon_button_sm(
+                    format!("chat-more-{}", chat.id),
+                    Icon::Ellipsis,
+                    theme,
+                )
+                .size(px(24.))
+                .when(!active && !menu_open, |b| {
+                    b.invisible().group_hover(group.clone(), |s| s.visible())
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.chat_menu = if this.chat_menu.as_deref() == Some(id_for_menu.as_str()) {
+                        None
+                    } else {
+                        Some(id_for_menu.clone())
+                    };
+                    cx.notify();
+                })),
             )
             .when(menu_open, |more| more.child(self.render_chat_menu(chat, theme, cx)));
 
@@ -816,10 +847,11 @@ impl Workspace {
                 .text_color(theme.text_faint)
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .tooltip(bhippi_ui_tooltip(
-                    if folded { "Show sub-chats" } else { "Hide sub-chats" },
-                    theme,
-                ))
+                .tooltip(bhippi_ui::kit::tooltip(if folded {
+                    "Show sub-chats"
+                } else {
+                    "Hide sub-chats"
+                }))
                 .when(folded, |d| d.child(format!("{}", row.descendants)))
                 .child(
                     icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown })
@@ -932,8 +964,9 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let item =
-            |id: String, glyph: Icon, label: &'static str| menu_item(id, glyph, label, "", theme);
+        let item = |id: String, glyph: Icon, label: &'static str| {
+            bhippi_ui::kit::menu_row(id, Some(glyph), label, None, false, theme)
+        };
         let (split_id, archive_id, handoff_id, worktree_id, sub_id) =
             (chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone(), chat.id.clone());
         let archived = chat.archived;
@@ -1059,7 +1092,14 @@ impl Workspace {
     ) -> impl IntoElement {
         use bhippi_core::app_nav::NavTarget;
         let item = |id: &'static str, glyph: Icon, label: &'static str, keys: &'static str| {
-            menu_item(id, glyph, label, keys, theme)
+            bhippi_ui::kit::menu_row(
+                id,
+                Some(glyph),
+                label,
+                (!keys.is_empty()).then(|| SharedString::from(keys)),
+                false,
+                theme,
+            )
         };
         let settings = |id: &'static str, glyph: Icon, label: &'static str, keys, page: &str| {
             let page = page.to_string();
@@ -1131,34 +1171,6 @@ pub(super) fn status_dot(
     status::dot(dot, 7., true, theme, window, cx)
 }
 
-/// One row of any sidebar menu (a chat's ⋯, Add project, the Bhippi OS
-/// menu): 30 px, icon in the muted colour, label, and keys or a note in the
-/// faint colour on the right.
-pub(super) fn menu_item(
-    id: impl Into<SharedString>,
-    glyph: Icon,
-    label: &'static str,
-    keys: &'static str,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let hover_bg = theme.bg_hover;
-    div()
-        .id(id.into())
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(30.))
-        .px_2()
-        .rounded(px(6.))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .child(icon(glyph).text_color(theme.text_muted))
-        .child(div().flex_1().child(label))
-        .when(!keys.is_empty(), |row| {
-            row.child(div().text_size(px(12.)).text_color(theme.text_faint).child(keys))
-        })
-}
-
 /// A 34 px sidebar action: icon and label, no box. Reachable with Tab.
 fn action_row(
     id: &'static str,
@@ -1207,34 +1219,6 @@ impl Workspace {
     }
 }
 
-/// A small square icon button (24 px) with a hover background.
-pub(super) fn icon_button(
-    id: impl Into<SharedString>,
-    glyph: Icon,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let id = id.into();
-    let hover_bg = theme.bg_active;
-    let hover_text = theme.text;
-    div()
-        .id(id.clone())
-        .group(id.clone())
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(24.))
-        .rounded(px(6.))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .child(
-            icon(glyph)
-                .size(px(15.))
-                .text_color(theme.text_muted)
-                .group_hover(id, move |s| s.text_color(hover_text)),
-        )
-}
-
 fn small_button(
     id: impl Into<SharedString>,
     label: &'static str,
@@ -1255,36 +1239,4 @@ fn small_button(
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .child(label)
-}
-
-/// A one-line tooltip in the app's theme.
-pub(super) fn bhippi_ui_tooltip(
-    text: impl Into<SharedString>,
-    theme: &Theme,
-) -> impl Fn(&mut Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    let theme = *theme;
-    let text: SharedString = text.into();
-    move |_, cx| cx.new(|_| Tooltip { text: text.clone(), theme }).into()
-}
-
-struct Tooltip {
-    text: SharedString,
-    theme: Theme,
-}
-
-impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(self.theme.border)
-            .bg(self.theme.bg_raised)
-            .shadow_md()
-            .font_family(bhippi_ui::theme::FONT_UI)
-            .text_size(px(12.))
-            .text_color(self.theme.text)
-            .child(self.text.clone())
-    }
 }

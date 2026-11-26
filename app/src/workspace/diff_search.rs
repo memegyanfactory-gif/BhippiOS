@@ -14,7 +14,6 @@ use super::diff_model::{
     Match, find_matches, fold_hiding, split_offset, split_rows, unified_offset,
 };
 use super::diff_pane::{FILE_HEADER_H, FOLD_H, ROW_H, expand_tabs};
-use super::sidebar::{bhippi_ui_tooltip, icon_button};
 
 /// Approximate width of one character of the 12 px monospace text.
 const CHAR_W: f32 = 7.2;
@@ -238,22 +237,22 @@ impl Workspace {
                         .child(status),
                 )
                 .child(
-                    icon_button("diff-search-prev", Icon::ChevronUp, theme)
-                        .tooltip(bhippi_ui_tooltip("Previous (Shift+F3)", theme))
+                    bhippi_ui::kit::icon_button_sm("diff-search-prev", Icon::ChevronUp, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Previous (Shift+F3)"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.step_diff_hit(-1, window, cx)),
                         ),
                 )
                 .child(
-                    icon_button("diff-search-next", Icon::ChevronDown, theme)
-                        .tooltip(bhippi_ui_tooltip("Next (Enter, F3)", theme))
+                    bhippi_ui::kit::icon_button_sm("diff-search-next", Icon::ChevronDown, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Next (Enter, F3)"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.step_diff_hit(1, window, cx)),
                         ),
                 )
                 .child(
-                    icon_button("diff-search-close", Icon::Close, theme)
-                        .tooltip(bhippi_ui_tooltip("Close (Esc)", theme))
+                    bhippi_ui::kit::icon_button_sm("diff-search-close", Icon::Close, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Close (Esc)"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.close_diff_search(window, cx)),
                         ),

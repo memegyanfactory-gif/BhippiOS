@@ -378,7 +378,7 @@ impl Workspace {
                     .relative()
                     .flex_none()
                     .child(
-                        super::sidebar::icon_button(
+                        bhippi_ui::kit::icon_button_sm(
                             format!("archived-more-{id}"),
                             Icon::Ellipsis,
                             theme,

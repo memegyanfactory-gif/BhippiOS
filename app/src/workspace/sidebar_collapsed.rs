@@ -18,7 +18,7 @@ use bhippi_ui::theme::Theme;
 use gpui::{Context, SharedString, Window, deferred, div, prelude::*, px};
 
 use super::Workspace;
-use super::sidebar::{SIDEBAR_WIDTH, bhippi_ui_tooltip};
+use super::sidebar::SIDEBAR_WIDTH;
 
 /// Width of the collapsed sidebar.
 pub(super) const COLLAPSED_WIDTH: f32 = 52.;
@@ -49,10 +49,6 @@ impl Workspace {
             crate::prefs::get(&self.store, COLLAPSED_KEY).is_some_and(|v| v == "on");
         self.focus_one_project =
             crate::prefs::get(&self.store, super::avatar_ui::FOCUS_KEY).is_none_or(|v| v != "off");
-    }
-
-    pub fn is_sidebar_collapsed(&self) -> bool {
-        self.sidebar_collapsed
     }
 
     /// How open the sidebar is now (0 collapsed, 1 expanded).
@@ -154,10 +150,9 @@ impl Workspace {
             .w(px(width_at(open)))
             .h_full()
             .overflow_hidden()
+            // On the window's base: the working surface's own hairline
+            // separates it from the chats.
             .bg(theme.bg_sidebar)
-            .rounded_bl(px(self.frame_radius))
-            .border_r_1()
-            .border_color(theme.border)
             .children(expanded)
             .children(collapsed)
     }
@@ -177,10 +172,10 @@ impl Workspace {
         let mission_keys = crate::shortcuts::display_for(cx, crate::shortcuts::MISSION_CONTROL);
 
         let new_chat = rail_button("rail-new-chat", Icon::Plus, false, theme)
-            .tooltip(bhippi_ui_tooltip("New chat", theme))
+            .tooltip(bhippi_ui::kit::tooltip("New chat"))
             .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
         let search = rail_button("rail-search", Icon::Search, false, theme)
-            .tooltip(bhippi_ui_tooltip("Search chats", theme))
+            .tooltip(bhippi_ui::kit::tooltip("Search chats"))
             .on_click(cx.listener(|this, _, window, cx| {
                 this.set_sidebar_collapsed(false, cx);
                 if this.search.is_none() {
@@ -201,14 +196,14 @@ impl Workspace {
         });
         let overview = rail_button("rail-overview", Icon::Grid, overview_on, theme)
             .relative()
-            .tooltip(bhippi_ui_tooltip(format!("Mission Control ({mission_keys})"), theme))
+            .tooltip(bhippi_ui::kit::tooltip(format!("Mission Control ({mission_keys})")))
             .children(overview_dot)
             .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
         let add = div()
             .relative()
             .child(
                 rail_button("rail-add-project", Icon::FolderPlus, add_open, theme)
-                    .when(!add_open, |b| b.tooltip(bhippi_ui_tooltip("Add project", theme)))
+                    .when(!add_open, |b| b.tooltip(bhippi_ui::kit::tooltip("Add project")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let just_closed = this
                             .add_menu_closed_at
@@ -289,7 +284,7 @@ impl Workspace {
                 .rounded(px(10.))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
-                .tooltip(bhippi_ui_tooltip(project.name.clone(), theme))
+                .tooltip(bhippi_ui::kit::tooltip(project.name.clone()))
                 // The focused chat's project: a short green bar at the edge,
                 // like a branch tip.
                 .when(selected, |tile| {
@@ -327,7 +322,7 @@ impl Workspace {
             .border_t_1()
             .border_color(theme.border)
             .cursor_pointer()
-            .tooltip(bhippi_ui_tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION")), theme))
+            .tooltip(bhippi_ui::kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
             .when(menu_open, |row| row.bg(theme.bg_active))
             .when(!menu_open, |row| row.hover(move |s| s.bg(hover_bg)))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_app_menu(cx)))

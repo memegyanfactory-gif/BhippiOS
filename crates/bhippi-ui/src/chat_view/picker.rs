@@ -5,9 +5,9 @@
 
 use bhippi_protocol::{ChatStatus, PermissionMode};
 use gpui::{
-    AnyElement, AnyView, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding,
-    KeyDownEvent, MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored,
-    deferred, div, hsla, point, prelude::*, px, svg,
+    AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent,
+    MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
+    hsla, point, prelude::*, px, svg,
 };
 
 use super::{ChatView, ChatViewEvent};
@@ -16,7 +16,8 @@ use crate::composer::{
     RowKind, effort_label, mode_index, mode_label,
 };
 use crate::icons::{Icon, icon, ring_path, ring_track_path};
-use crate::theme::{BUTTON_H, FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, active_theme};
+use crate::kit::tooltip;
+use crate::theme::{BUTTON_H, FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
 
 const PICKER_CONTEXT: &str = "BhippiModelPicker";
 const MODE_CONTEXT: &str = "BhippiModeMenu";
@@ -1096,41 +1097,6 @@ fn empty_state(message: &'static str, theme: &Theme) -> impl IntoElement {
         .text_size(px(TEXT_UI))
         .text_color(theme.text_muted)
         .child(message)
-}
-
-/// A builder for `.tooltip(...)` showing one line of text.
-pub(super) fn tooltip(
-    text: impl Into<SharedString>,
-) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text = text.into();
-    move |window, cx| {
-        let theme = active_theme(window, cx);
-        let text = text.clone();
-        cx.new(|_| TextTooltip { text, theme }).into()
-    }
-}
-
-struct TextTooltip {
-    text: SharedString,
-    theme: Theme,
-}
-
-impl Render for TextTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .max_w(px(320.))
-            .px_2()
-            .py_1()
-            .rounded(px(RADIUS_SM))
-            .border_1()
-            .border_color(self.theme.border)
-            .bg(self.theme.bg_raised)
-            .shadow_md()
-            .font_family(FONT_UI)
-            .text_size(px(TEXT_META))
-            .text_color(self.theme.text)
-            .child(self.text.clone())
-    }
 }
 
 #[cfg(test)]

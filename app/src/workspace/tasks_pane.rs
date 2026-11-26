@@ -309,7 +309,7 @@ impl Workspace {
             Some(
                 hover_box("tasks-clear-box", theme)
                     .child(clear)
-                    .tooltip(super::sidebar::bhippi_ui_tooltip("Clear finished", theme))
+                    .tooltip(bhippi_ui::kit::tooltip("Clear finished"))
                     .into_any_element(),
             ),
             theme,
@@ -386,7 +386,7 @@ impl Workspace {
             hover_box(SharedString::from(format!("task-stop-{id}")), theme)
                 .bg(theme.bg_hover)
                 .child(div().size(px(8.)).rounded(px(1.5)).bg(theme.text))
-                .tooltip(super::sidebar::bhippi_ui_tooltip("Stop", theme))
+                .tooltip(bhippi_ui::kit::tooltip("Stop"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.core.stop_task(&chat, &task_id);
                     cx.notify();
@@ -1229,7 +1229,7 @@ fn stop_square(id: SharedString, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     hover_box(id, theme)
         .size(px(22.))
         .child(div().size(px(8.)).rounded(px(1.5)).bg(theme.text))
-        .tooltip(super::sidebar::bhippi_ui_tooltip("Stop", theme))
+        .tooltip(bhippi_ui::kit::tooltip("Stop"))
 }
 
 /// `icon  title  time`, a clickable row of the overview's Background tasks.

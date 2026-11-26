@@ -11,6 +11,7 @@ mod diff_search;
 mod file_tree;
 mod files;
 mod handoff;
+mod history;
 mod overview;
 pub mod pull_request;
 mod session_pane;
@@ -34,7 +35,7 @@ use bhippi_core::{
 };
 use bhippi_protocol::{AgentEvent, Chat, PermissionMode, Project, WorkspaceMode};
 use bhippi_store::Store;
-use bhippi_ui::theme::{FONT_UI, TEXT_META, Theme, active_theme};
+use bhippi_ui::theme::{FONT_UI, RADIUS_SURFACE, SURFACE_GAP, TEXT_META, Theme, active_theme};
 use bhippi_ui::{
     ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus, TextInput,
 };
@@ -96,6 +97,8 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
     ]);
 }
 
+pub use history::LayoutPreset;
+
 /// The panes the side column can show; up to two stack top and bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneTab {
@@ -105,11 +108,13 @@ pub enum PaneTab {
     Files,
     Terminal,
     Browser,
+    /// Token and cost usage (filled in by a later step; an empty state for now).
+    Usage,
 }
 
 impl PaneTab {
-    pub const ALL: [Self; 5] =
-        [Self::Session, Self::Diff, Self::Files, Self::Terminal, Self::Browser];
+    pub const ALL: [Self; 6] =
+        [Self::Session, Self::Diff, Self::Files, Self::Terminal, Self::Browser, Self::Usage];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -118,6 +123,7 @@ impl PaneTab {
             Self::Files => "Files",
             Self::Terminal => "Terminal",
             Self::Browser => "Browser",
+            Self::Usage => "Usage",
         }
     }
 
@@ -129,6 +135,7 @@ impl PaneTab {
             Self::Files => Icon::Folder,
             Self::Terminal => Icon::Terminal,
             Self::Browser => Icon::Globe,
+            Self::Usage => Icon::Gauge,
         }
     }
 
@@ -273,9 +280,6 @@ pub struct Workspace {
     search: Option<Entity<TextInput>>,
     /// The chat whose "⋯" menu is open.
     chat_menu: Option<String>,
-    /// Corner radius of the window frame around the workspace, so the
-    /// bottom corners follow it.
-    frame_radius: f32,
     /// The "Hand off…" dialog, while open.
     handoff: Option<handoff::HandoffDialog>,
     /// Views outside the panes that follow a chat (the Orchestrator bubble).
@@ -321,6 +325,10 @@ pub struct Workspace {
     avatar_picker: Option<avatar_ui::AvatarPicker>,
     /// The "New sub-chat" dialog, while open.
     subchat: Option<subchat_ui::SubChatDialog>,
+    /// The chats opened one after another (the top bar's back and forward).
+    history: history::NavHistory,
+    /// Back, forward or a layout preset is opening chats: not new visits.
+    navigating: bool,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -416,7 +424,6 @@ impl Workspace {
             collapsed: HashSet::new(),
             search: None,
             chat_menu: None,
-            frame_radius: 0.,
             handoff: None,
             attached: HashMap::new(),
             orchestrator_dir: crate::browser::orchestrator_dir(data_dir),
@@ -438,6 +445,8 @@ impl Workspace {
             project_menu: None,
             avatar_picker: None,
             subchat: None,
+            history: history::NavHistory::default(),
+            navigating: false,
         };
         this.load_sidebar_prefs();
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
@@ -626,7 +635,7 @@ impl Workspace {
     /// frame's when the pane is the bottom one of the side column, else 0.
     pub fn browser_corner_radius(&self) -> f32 {
         if self.is_side_shown(PaneTab::Browser) && self.side.last() == Some(&PaneTab::Browser) {
-            self.frame_radius
+            surface_inner_radius()
         } else {
             0.
         }
@@ -638,21 +647,6 @@ impl Workspace {
 
     pub fn is_overview(&self) -> bool {
         self.overview
-    }
-
-    /// The focused chat's name, for the window title bar.
-    pub fn focused_chat_title(&self) -> Option<String> {
-        let id = self.focused_chat_id()?;
-        self.chats.iter().find(|c| c.id == id).map(|c| c.display_name().to_string())
-    }
-
-    /// The corner radius of the frame the workspace sits in (0 when maximized).
-    pub fn set_frame_radius(&mut self, radius: f32, cx: &mut Context<Self>) {
-        if self.frame_radius != radius {
-            self.frame_radius = radius;
-            self.refresh_pane_headers(cx);
-            cx.notify();
-        }
     }
 
     /// Opens the agent drop-down in the sidebar.
@@ -866,6 +860,7 @@ impl Workspace {
         }
         let changed = self.focused != ix;
         self.focused = ix;
+        self.note_visit();
         if changed {
             self.refresh_pane_headers(cx);
         }
@@ -892,20 +887,18 @@ impl Workspace {
     /// window-frame corners for every pane.
     fn refresh_pane_headers(&mut self, cx: &mut Context<Self>) {
         let split = self.panes.len() > 1;
-        let radius = px(self.frame_radius);
-        let (rows, count) = (if self.panes.len() <= 2 { 1 } else { 2 }, self.panes.len());
+        let count = self.panes.len();
         let side = self.side_pane_shown();
         for (ix, pane) in self.panes.iter().enumerate() {
-            // Which panes touch the frame's bottom corners.
-            let (row, per_row) = if rows == 1 { (0, count) } else { (ix / 2, 2) };
-            let last_row = row + 1 == rows;
-            let col = if rows == 1 { ix } else { ix % 2 };
-            let row_len = if rows == 1 { count } else { (count - row * 2).min(per_row) };
-            let right = if last_row && col + 1 == row_len && !side { radius } else { px(0.) };
+            // Which of the working surface's rounded corners the pane touches.
+            let corners = pane_corners(ix, count, side);
+            let r = |on: bool| px(if on { surface_inner_radius() } else { 0. });
             pane.view.update(cx, |view, cx| {
-                view.set_header_visible(split, cx);
-                // The sidebar (wide or narrow) always holds the left corner.
-                view.set_bottom_corners(px(0.), right, cx);
+                // The chat's name, project and agent sit in its own header
+                // (the top bar holds only icons).
+                view.set_header_visible(true, cx);
+                view.set_top_corners(r(corners.top_left), r(corners.top_right), cx);
+                view.set_bottom_corners(r(corners.bottom_left), r(corners.bottom_right), cx);
             });
             let Some((chat, project)) = self.chat_and_project(&pane.chat_id) else { continue };
             let name = chat.display_name().to_string();
@@ -1257,6 +1250,7 @@ impl Workspace {
                     && ix != self.focused
                 {
                     self.focused = ix;
+                    self.note_visit();
                     self.refresh_pane_headers(cx);
                 }
             }
@@ -1408,6 +1402,17 @@ impl Workspace {
             tabs.update(cx, |tabs, cx| tabs.set_prefs(p, cx));
         }
         self.terminal_prefs = prefs;
+    }
+
+    /// The folder the focused chat works in (its worktree once known, else
+    /// its project's folder): the top bar's Files button opens it.
+    pub fn focused_project_path(&self) -> Option<PathBuf> {
+        let chat_id = self.focused_chat_id()?;
+        if let Some(cwd) = self.cwds.get(&chat_id) {
+            return Some(cwd.clone());
+        }
+        let (_, project) = self.chat_and_project(&chat_id)?;
+        Some(PathBuf::from(&project.path))
     }
 
     /// The project of the focused chat (the palette's "New chat").
@@ -1668,7 +1673,6 @@ fn plain_text(line: &str) -> String {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
-        let radius = px(self.frame_radius);
         let now = std::time::Instant::now();
         if self.hover_fx.is_animating(now)
             || self.graph_animating(now, cx)
@@ -1681,6 +1685,32 @@ impl Render for Workspace {
         }
         self.sync_session_view(cx);
 
+        // The one inset working surface: the chats (or Mission Control) and
+        // the side column, inside a hairline with rounded corners, a small
+        // gap from the window edges and the sidebar.
+        let surface = div()
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .ml(px(SURFACE_GAP))
+            .mr(px(SURFACE_GAP))
+            .mb(px(SURFACE_GAP))
+            .rounded(px(RADIUS_SURFACE))
+            .bg(theme.bg)
+            .border_1()
+            .border_color(theme.border)
+            .child(if self.overview {
+                self.render_overview(&theme, window, cx)
+            } else {
+                self.render_panes(&theme)
+            })
+            // Room for the chats matters more than the side pane when several are open.
+            .when(self.side_pane_shown(), |root| {
+                root.child(self.render_side_pane(&theme, window, cx))
+            });
+
         div()
             .key_context("Workspace")
             .on_action(cx.listener(Self::toggle_overview))
@@ -1690,21 +1720,12 @@ impl Render for Workspace {
             .relative()
             .flex()
             .size_full()
-            .bg(theme.bg)
-            .rounded_b(radius)
+            .bg(theme.bg_sidebar)
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
             .child(self.render_sidebar(&theme, window, cx))
-            .child(if self.overview {
-                self.render_overview(&theme, window, cx)
-            } else {
-                self.render_panes(&theme)
-            })
-            // Room for the chats matters more than the side pane when several are open.
-            .when(self.side_pane_shown(), |root| {
-                root.child(self.render_side_pane(&theme, window, cx))
-            })
+            .child(surface)
             .children(self.render_error(&theme, cx))
             .children(self.render_handoff(&theme, cx))
             .children(self.render_bypass_confirm(&theme, cx))
@@ -1777,9 +1798,70 @@ impl Workspace {
     }
 }
 
+/// The radius of a pane's corner that sits in a corner of the working
+/// surface (just inside its 1 px border).
+pub(crate) fn surface_inner_radius() -> f32 {
+    RADIUS_SURFACE - 1.
+}
+
+/// Which corners of the working surface a chat pane touches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct PaneCorners {
+    top_left: bool,
+    top_right: bool,
+    bottom_right: bool,
+    bottom_left: bool,
+}
+
+/// Pane `ix` of `count` (one row for up to two, a 2 x 2 grid for three or
+/// four); `side`: the side column holds the right-hand corners.
+fn pane_corners(ix: usize, count: usize, side: bool) -> PaneCorners {
+    let rows = if count <= 2 { 1 } else { 2 };
+    let (row, col) = if rows == 1 { (0, ix) } else { (ix / 2, ix % 2) };
+    let row_len = if rows == 1 { count } else { (count - row * 2).min(2) };
+    let (first_row, last_row) = (row == 0, row + 1 == rows);
+    let (first_col, last_col) = (col == 0, col + 1 == row_len);
+    PaneCorners {
+        top_left: first_row && first_col,
+        top_right: first_row && last_col && !side,
+        bottom_right: last_row && last_col && !side,
+        bottom_left: last_row && first_col,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn panes_round_the_surface_corners_they_touch() {
+        let all =
+            PaneCorners { top_left: true, top_right: true, bottom_right: true, bottom_left: true };
+        assert_eq!(pane_corners(0, 1, false), all);
+        // The side column takes the right-hand corners.
+        assert_eq!(
+            pane_corners(0, 1, true),
+            PaneCorners { top_left: true, bottom_left: true, ..PaneCorners::default() }
+        );
+        // Two side by side.
+        assert_eq!(
+            pane_corners(1, 2, false),
+            PaneCorners { top_right: true, bottom_right: true, ..PaneCorners::default() }
+        );
+        // Three: two on top, one below spanning the width.
+        assert_eq!(
+            pane_corners(0, 3, false),
+            PaneCorners { top_left: true, ..PaneCorners::default() }
+        );
+        assert_eq!(
+            pane_corners(2, 3, false),
+            PaneCorners { bottom_left: true, bottom_right: true, ..PaneCorners::default() }
+        );
+        assert_eq!(
+            pane_corners(3, 4, false),
+            PaneCorners { bottom_right: true, ..PaneCorners::default() }
+        );
+    }
 
     #[test]
     fn deltas_coalesce_per_chat_and_message() {

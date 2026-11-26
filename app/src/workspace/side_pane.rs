@@ -9,7 +9,6 @@ use gpui::{
     prelude::*, px, relative,
 };
 
-use super::sidebar::{bhippi_ui_tooltip, icon_button};
 use super::{PaneTab, Workspace};
 
 /// Narrowest and widest the side column can be dragged.
@@ -106,7 +105,8 @@ impl Workspace {
             .w(px(width.min(max_width)))
             .h_full()
             .bg(theme.panel)
-            .rounded_br(px(self.frame_radius))
+            .rounded_tr(px(super::surface_inner_radius()))
+            .rounded_br(px(super::surface_inner_radius()))
             .border_l_1()
             .border_color(theme.border)
             .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<WidthDrag>, _, cx| {
@@ -149,8 +149,8 @@ impl Workspace {
             PaneTab::Files => Some(self.files_header_actions(theme, cx)),
             PaneTab::Terminal => Some(self.terminal_header_actions(theme, cx)),
             PaneTab::Browser => self.web.clone().map(|web| {
-                icon_button("browser-pane-new-tab", Icon::Plus, theme)
-                    .tooltip(bhippi_ui_tooltip("New tab", theme))
+                bhippi_ui::kit::icon_button_sm("browser-pane-new-tab", Icon::Plus, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("New tab"))
                     .on_click(move |_, window, cx| {
                         web.update(cx, |web, cx| web.new_tab(None, window, cx));
                     })
@@ -188,11 +188,12 @@ impl Workspace {
             .children(actions)
             .when(count > 1, |h| {
                 h.child(
-                    icon_button(format!("side-swap-{ix}"), Icon::Switch, theme)
-                        .tooltip(bhippi_ui_tooltip(
-                            if ix == 0 { "Move to bottom" } else { "Move to top" },
-                            theme,
-                        ))
+                    bhippi_ui::kit::icon_button_sm(format!("side-swap-{ix}"), Icon::Switch, theme)
+                        .tooltip(bhippi_ui::kit::tooltip(if ix == 0 {
+                            "Move to bottom"
+                        } else {
+                            "Move to top"
+                        }))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.side.reverse();
                             this.side_split = 1. - this.side_split;
@@ -201,8 +202,8 @@ impl Workspace {
                 )
             })
             .child(
-                icon_button(format!("side-close-{ix}"), Icon::Close, theme)
-                    .tooltip(bhippi_ui_tooltip("Close", theme))
+                bhippi_ui::kit::icon_button_sm(format!("side-close-{ix}"), Icon::Close, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Close"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.toggle_side_tab(tab, window, cx);
                     })),
@@ -222,6 +223,10 @@ impl Workspace {
                     theme,
                 ),
             },
+            // Filled in by the usage step; one line until then.
+            PaneTab::Usage => {
+                bhippi_ui::empty::empty_state(Icon::Gauge, "No usage to show yet", "", theme)
+            }
         };
 
         div()
@@ -262,12 +267,13 @@ impl Workspace {
                         .shadow_lg()
                         .text_size(px(TEXT_UI))
                         .child(div().text_color(theme.danger).child(message))
-                        .child(icon_button("dismiss-error", Icon::Close, theme).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.error = None;
-                                cx.notify();
-                            }),
-                        )),
+                        .child(
+                            bhippi_ui::kit::icon_button_sm("dismiss-error", Icon::Close, theme)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.error = None;
+                                    cx.notify();
+                                })),
+                        ),
                 )
                 .into_any_element(),
         )

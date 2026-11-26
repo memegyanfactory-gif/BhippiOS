@@ -426,7 +426,7 @@ impl BrowserView {
             let id = tab.id;
             let selected = Some(id) == self.active;
             let agent = tab.owner.agent_name().map(|n| SharedString::from(n.to_string()));
-            let close = icon_button(
+            let close = bhippi_ui::kit::icon_button_sm(
                 SharedString::from(format!("browser-tab-close-{id}")),
                 Icon::Close,
                 theme,
@@ -450,7 +450,7 @@ impl BrowserView {
             );
         }
         strip.child(
-            icon_button("browser-new-tab", Icon::Plus, theme)
+            bhippi_ui::kit::icon_button_sm("browser-new-tab", Icon::Plus, theme)
                 .on_click(cx.listener(|this, _, window, cx| this.new_tab(None, window, cx))),
         )
     }
@@ -467,7 +467,7 @@ impl BrowserView {
         let id = tab.map(|t| t.id);
         let focused = self.url_input.focus_handle(cx).is_focused(window);
         let nav = |name: &'static str, glyph: Icon, enabled: bool| {
-            icon_button(name, glyph, theme).when(!enabled, |b| b.opacity(0.4))
+            bhippi_ui::kit::icon_button_sm(name, glyph, theme).when(!enabled, |b| b.opacity(0.4))
         };
         div()
             .flex()
@@ -561,9 +561,10 @@ impl BrowserView {
                     .child(icon(Icon::Info).size(px(14.)).text_color(theme.warn))
                     .child(div().flex_1().min_w_0().child(notice.clone()))
                     .child(
-                        icon_button("browser-notice-close", Icon::Close, theme).on_click(
-                            cx.listener(move |this, _, _, _| this.host.dismiss_notice(id)),
-                        ),
+                        bhippi_ui::kit::icon_button_sm("browser-notice-close", Icon::Close, theme)
+                            .on_click(
+                                cx.listener(move |this, _, _, _| this.host.dismiss_notice(id)),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -662,7 +663,7 @@ impl BrowserView {
                 let text = |t: String| div().flex_1().min_w_0().truncate().child(t);
                 let close = || {
                     let host = host.clone();
-                    icon_button(
+                    bhippi_ui::kit::icon_button_sm(
                         SharedString::from(format!("download-close-{id}")),
                         Icon::Close,
                         theme,
@@ -858,32 +859,6 @@ fn tab_chip(
             )
         })
         .child(div().flex_1().min_w_0().truncate().child(label))
-}
-
-fn icon_button(
-    id: impl Into<SharedString>,
-    glyph: Icon,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let id = id.into();
-    let (hover_bg, hover_text) = (theme.bg_active, theme.text);
-    div()
-        .id(id.clone())
-        .group(id.clone())
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(24.))
-        .rounded(px(RADIUS_SM))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover_bg))
-        .child(
-            icon(glyph)
-                .size(px(15.))
-                .text_color(theme.text_muted)
-                .group_hover(id, move |s| s.text_color(hover_text)),
-        )
 }
 
 fn empty_state(theme: &Theme) -> AnyElement {

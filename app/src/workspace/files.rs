@@ -149,22 +149,21 @@ impl Workspace {
 
     /// The Files pane's header buttons: collapse all folders, refresh.
     pub(super) fn files_header_actions(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        use super::sidebar::{bhippi_ui_tooltip, icon_button};
         div()
             .flex()
             .items_center()
             .gap(px(2.))
             .child(
-                icon_button("files-collapse", Icon::FoldVertical, theme)
-                    .tooltip(bhippi_ui_tooltip("Collapse folders", theme))
+                bhippi_ui::kit::icon_button_sm("files-collapse", Icon::FoldVertical, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Collapse folders"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.browser.open_dirs.clear();
                         cx.notify();
                     })),
             )
             .child(
-                icon_button("files-refresh", Icon::Refresh, theme)
-                    .tooltip(bhippi_ui_tooltip("Refresh", theme))
+                bhippi_ui::kit::icon_button_sm("files-refresh", Icon::Refresh, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.refresh_changes(cx);
                         this.refresh_browser(cx);

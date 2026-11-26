@@ -65,10 +65,20 @@ pub enum Icon {
     Eye,
     EyeOff,
     ExternalLink,
+    Settings,
+    Palette,
+    Layout,
+    ArrowRight,
+    Code,
+    Monitor,
+    Sun,
+    Moon,
+    Type,
+    Square,
 }
 
 impl Icon {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 61] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -120,6 +130,16 @@ impl Icon {
         Self::Eye,
         Self::EyeOff,
         Self::ExternalLink,
+        Self::Settings,
+        Self::Palette,
+        Self::Layout,
+        Self::ArrowRight,
+        Self::Code,
+        Self::Monitor,
+        Self::Sun,
+        Self::Moon,
+        Self::Type,
+        Self::Square,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -176,6 +196,16 @@ impl Icon {
             Self::Eye => "eye",
             Self::EyeOff => "eye-off",
             Self::ExternalLink => "external-link",
+            Self::Settings => "settings",
+            Self::Palette => "palette",
+            Self::Layout => "layout",
+            Self::ArrowRight => "arrow-right",
+            Self::Code => "code",
+            Self::Monitor => "monitor",
+            Self::Sun => "sun",
+            Self::Moon => "moon",
+            Self::Type => "type",
+            Self::Square => "square",
         }
     }
 
@@ -296,6 +326,28 @@ impl Icon {
             Self::ExternalLink => {
                 r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
             }
+            Self::Settings => {
+                r#"<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 3v2.5"/><path d="M12 18.5V21"/><path d="M3 12h2.5"/><path d="M18.5 12H21"/><path d="m5.6 5.6 1.8 1.8"/><path d="m16.6 16.6 1.8 1.8"/><path d="m5.6 18.4 1.8-1.8"/><path d="m16.6 7.4 1.8-1.8"/>"#
+            }
+            Self::Palette => {
+                r##"<path d="M12 3a9 9 0 0 0 0 18c1 0 1.7-.7 1.7-1.6 0-.5-.2-.9-.5-1.2a1.7 1.7 0 0 1 1.3-2.9H17a4 4 0 0 0 4-4c0-4.6-4-8.3-9-8.3Z"/><circle cx="7.5" cy="11" r="1.2" fill="#000" stroke="none"/><circle cx="10" cy="7" r="1.2" fill="#000" stroke="none"/><circle cx="14.5" cy="7" r="1.2" fill="#000" stroke="none"/>"##
+            }
+            Self::Layout => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 10h18"/><path d="M10 10v11"/>"#
+            }
+            Self::ArrowRight => r#"<path d="m12 5 7 7-7 7"/><path d="M5 12h14"/>"#,
+            Self::Code => {
+                r#"<path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 4-4 16"/>"#
+            }
+            Self::Monitor => {
+                r#"<rect width="18" height="12" x="3" y="4" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/>"#
+            }
+            Self::Sun => {
+                r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/>"#
+            }
+            Self::Moon => r#"<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>"#,
+            Self::Type => r#"<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/>"#,
+            Self::Square => r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

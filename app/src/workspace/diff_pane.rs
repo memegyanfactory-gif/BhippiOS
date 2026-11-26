@@ -16,7 +16,6 @@ use gpui::{
 
 use super::Workspace;
 use super::diff_model::{FileDiff, LineKind, Row, SplitRow, fold_rows, overlay, split_rows};
-use super::sidebar::{bhippi_ui_tooltip, icon_button};
 
 /// Unchanged lines kept next to each change.
 const CONTEXT: usize = 3;
@@ -85,9 +84,9 @@ impl Workspace {
                     )),
             )
             .child(
-                icon_button("diff-search", Icon::Search, theme)
+                bhippi_ui::kit::icon_button_sm("diff-search", Icon::Search, theme)
                     .when(self.changes.search.is_some(), |b| b.bg(theme.bg_active))
-                    .tooltip(bhippi_ui_tooltip("Find in diff (Ctrl+F)", theme))
+                    .tooltip(bhippi_ui::kit::tooltip("Find in diff (Ctrl+F)"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.changes.search.is_some() {
                             this.close_diff_search(window, cx);
@@ -97,24 +96,25 @@ impl Workspace {
                     })),
             )
             .child(
-                icon_button("diff-list", Icon::List, theme)
+                bhippi_ui::kit::icon_button_sm("diff-list", Icon::List, theme)
                     .when(!self.changes.hide_list, |b| b.bg(theme.bg_active))
-                    .tooltip(bhippi_ui_tooltip("Show files", theme))
+                    .tooltip(bhippi_ui::kit::tooltip("Show files"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.changes.hide_list = !this.changes.hide_list;
                         cx.notify();
                     })),
             )
             .child(
-                icon_button(
+                bhippi_ui::kit::icon_button_sm(
                     "diff-fold-all",
                     if all_collapsed { Icon::UnfoldVertical } else { Icon::FoldVertical },
                     theme,
                 )
-                .tooltip(bhippi_ui_tooltip(
-                    if all_collapsed { "Expand all files" } else { "Collapse all files" },
-                    theme,
-                ))
+                .tooltip(bhippi_ui::kit::tooltip(if all_collapsed {
+                    "Expand all files"
+                } else {
+                    "Collapse all files"
+                }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if all_collapsed {
                         this.changes.collapsed.clear();
@@ -125,8 +125,8 @@ impl Workspace {
                 })),
             )
             .child(
-                icon_button("diff-refresh", Icon::Refresh, theme)
-                    .tooltip(bhippi_ui_tooltip("Refresh", theme))
+                bhippi_ui::kit::icon_button_sm("diff-refresh", Icon::Refresh, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Refresh"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.refresh_changes(cx);
                         cx.notify();

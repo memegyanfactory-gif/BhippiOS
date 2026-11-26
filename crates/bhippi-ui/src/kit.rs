@@ -1,0 +1,839 @@
+//! The shared components every screen is built from, in the layout and
+//! spacing of the Nexa reference and Bhippi's own colours:
+//!
+//! - surfaces: [`card`], [`header_card`], [`section_card`], [`settings_row`],
+//!   [`popover`] (with [`popover_title`], [`menu_row`], [`menu_separator`]),
+//!   [`tooltip`];
+//! - controls: [`icon_button`] (lit when its panel is open),
+//!   [`icon_button_sm`], [`dropdown_button`], [`pill_toggle`], [`segmented`],
+//!   [`outline_button`], [`option_tile`];
+//! - marks: [`chip`], [`count_pill`], [`status_dot`], [`connector_line`].
+//!
+//! They are plain builders: callers add ids, click handlers and children.
+//! Every size comes from [`crate::theme`]. [`gallery`] lays them all out
+//! for the smoke run's `primitives` screen.
+
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{
+    AnyElement, AnyView, App, Bounds, Div, ElementId, FontWeight, Hsla, PathBuilder, Pixels, Rgba,
+    SharedString, Stateful, Window, canvas, div, point, prelude::*, px,
+};
+
+use crate::focus::tab_stop;
+use crate::graph::{ease_out, truncate};
+use crate::icons::{Icon, icon};
+use crate::status::{self, Dot};
+use crate::theme::{
+    BUTTON_H, CARD_PAD, CHIP_H, CONTROL_H, COUNT_PILL_H, FONT_UI, ICON, ICON_BUTTON,
+    ICON_BUTTON_SM, ICON_SM, ICON_XS, MENU_ROW_H, POPOVER_PAD, RADIUS, RADIUS_LG, RADIUS_SM,
+    ROW_PAD_Y, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATUS_DOT, TEXT_CAPS,
+    TEXT_HEADING, TEXT_META, TEXT_TITLE, TEXT_UI, TOGGLE_H, TOGGLE_KNOB, TOGGLE_W, TOOLTIP_PAD_X,
+    TOOLTIP_PAD_Y, Theme, active_theme,
+};
+
+// ---------------------------------------------------------------- surfaces
+
+/// A card: a hairline border round a panel fill, 10 px corners, no padding
+/// (sections and rows bring their own).
+pub fn card(theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(RADIUS_LG))
+        .bg(theme.panel)
+        .border_1()
+        .border_color(theme.border)
+}
+
+/// The card at the top of a page: icon, 20 px title, muted subtitle and an
+/// optional action (a button) at the right.
+pub fn header_card(
+    glyph: Icon,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    theme: &Theme,
+) -> Div {
+    let subtitle: SharedString = subtitle.into();
+    card(theme).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_LG))
+            .p(px(CARD_PAD))
+            .child(icon(glyph).size(px(ICON)).text_color(theme.text_muted))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(SPACE_2XS))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(title.into()),
+                    )
+                    .when(!subtitle.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(TEXT_UI))
+                                .text_color(theme.text_muted)
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .children(action),
+    )
+}
+
+/// A section card: a bold title, then rows separated by hairlines that run
+/// the card's full width.
+pub fn section_card(
+    title: Option<SharedString>,
+    rows: impl IntoIterator<Item = AnyElement>,
+    theme: &Theme,
+) -> Div {
+    let mut body = card(theme).when_some(title, |c, title| {
+        c.child(
+            div()
+                .px(px(CARD_PAD))
+                .pt(px(CARD_PAD))
+                .pb(px(SPACE_XS))
+                .text_size(px(TEXT_HEADING))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(title),
+        )
+    });
+    for (ix, row) in rows.into_iter().enumerate() {
+        body = body.when(ix > 0, |c| c.child(div().h(px(1.)).w_full().bg(theme.border))).child(row);
+    }
+    body
+}
+
+/// One settings row: title and muted description on the left, the control
+/// on the right.
+pub fn settings_row(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    control: impl IntoElement,
+    theme: &Theme,
+) -> Div {
+    let description: SharedString = description.into();
+    div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_XL))
+        .px(px(CARD_PAD))
+        .py(px(ROW_PAD_Y))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(SPACE_XS))
+                .child(
+                    div()
+                        .text_size(px(TEXT_UI))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(title.into()),
+                )
+                .when(!description.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(description),
+                    )
+                }),
+        )
+        .child(div().flex_none().child(control))
+}
+
+/// A floating panel for menus and pickers: popover fill, hairline, 8 px
+/// corners, a shadow. Clicks inside do not reach what is under it.
+pub fn popover(id: impl Into<SharedString>, theme: &Theme) -> Stateful<Div> {
+    div()
+        .id(ElementId::Name(id.into()))
+        .occlude()
+        .flex()
+        .flex_col()
+        .p(px(POPOVER_PAD))
+        .gap(px(SPACE_2XS))
+        .rounded(px(RADIUS))
+        .bg(theme.popover)
+        .border_1()
+        .border_color(theme.border)
+        .shadow_lg()
+        .font_family(FONT_UI)
+        .text_size(px(TEXT_UI))
+        .text_color(theme.text)
+}
+
+/// A popover's title row: small caps, faint.
+pub fn popover_title(text: impl Into<SharedString>, theme: &Theme) -> Div {
+    let text: SharedString = text.into();
+    div()
+        .px(px(SPACE_MD))
+        .pt(px(SPACE_XS))
+        .pb(px(SPACE_XS))
+        .text_size(px(TEXT_CAPS))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text_faint)
+        .child(SharedString::from(text.to_uppercase()))
+}
+
+/// A menu row: optional icon, label, optional trailing text (keys, a
+/// value), a check when `selected`.
+pub fn menu_row(
+    id: impl Into<SharedString>,
+    glyph: Option<Icon>,
+    label: impl Into<SharedString>,
+    trailing: Option<SharedString>,
+    selected: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = theme.bg_hover;
+    div()
+        .id(ElementId::Name(id.into()))
+        .flex()
+        .items_center()
+        .gap(px(SPACE_MD))
+        .h(px(MENU_ROW_H))
+        .px(px(SPACE_MD))
+        .rounded(px(RADIUS_SM))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .when_some(glyph, |row, glyph| {
+            row.child(icon(glyph).size(px(ICON)).text_color(theme.text_muted))
+        })
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .when_some(trailing, |row, trailing| {
+            row.child(div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(trailing))
+        })
+        .when(selected, |row| {
+            row.child(icon(Icon::Check).size(px(ICON_SM)).text_color(theme.accent_green))
+        })
+}
+
+/// A hairline between groups of menu rows.
+pub fn menu_separator(theme: &Theme) -> Div {
+    div().my(px(SPACE_XS)).h(px(1.)).w_full().bg(theme.border)
+}
+
+/// A builder for `.tooltip(...)`: one line in a small bordered box, in the
+/// theme of the window it shows in.
+pub fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    let text: SharedString = text.into();
+    move |window, cx| {
+        let theme = active_theme(window, cx);
+        let text = text.clone();
+        cx.new(|_| Tooltip { text, theme }).into()
+    }
+}
+
+struct Tooltip {
+    text: SharedString,
+    theme: Theme,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(320.))
+            .px(px(TOOLTIP_PAD_X))
+            .py(px(TOOLTIP_PAD_Y))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(self.theme.border)
+            .bg(self.theme.popover)
+            .shadow_md()
+            .font_family(FONT_UI)
+            .text_size(px(TEXT_META))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(self.theme.text)
+            .child(self.text.clone())
+    }
+}
+
+// ---------------------------------------------------------------- controls
+
+/// A 28 px icon button with a 16 px glyph. `lit` (its panel is open) gives
+/// it the filled rounded square with a hairline; otherwise it fills on hover.
+pub fn icon_button(
+    id: impl Into<SharedString>,
+    glyph: Icon,
+    lit: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    icon_box(id.into(), glyph, lit, ICON_BUTTON, ICON, theme)
+}
+
+/// A 24 px icon button with a 14 px glyph, for pane headers and rows.
+pub fn icon_button_sm(id: impl Into<SharedString>, glyph: Icon, theme: &Theme) -> Stateful<Div> {
+    icon_box(id.into(), glyph, false, ICON_BUTTON_SM, ICON_SM, theme)
+}
+
+fn icon_box(
+    id: SharedString,
+    glyph: Icon,
+    lit: bool,
+    side: f32,
+    glyph_size: f32,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let (hover_bg, hover_text) = (theme.bg_hover, theme.text);
+    div()
+        .id(id.clone())
+        .group(id.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(side))
+        .rounded(px(RADIUS_SM))
+        .border_1()
+        .cursor_pointer()
+        .when(lit, |b| b.bg(theme.bg_active).border_color(theme.window_border))
+        .when(!lit, |b| b.border_color(gpui::transparent_black()).hover(move |s| s.bg(hover_bg)))
+        .child(
+            icon(glyph)
+                .size(px(glyph_size))
+                .text_color(if lit { theme.text } else { theme.text_muted })
+                .group_hover(id, move |s| s.text_color(hover_text)),
+        )
+}
+
+/// An icon with a small ▾ after it: opens a menu (`open` while it is shown).
+pub fn dropdown_button(
+    id: impl Into<SharedString>,
+    glyph: Icon,
+    open: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    let (hover_bg, hover_text) = (theme.bg_hover, theme.text);
+    div()
+        .id(id.clone())
+        .group(id.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(SPACE_XS))
+        .h(px(ICON_BUTTON))
+        .px(px(SPACE_SM))
+        .rounded(px(RADIUS_SM))
+        .border_1()
+        .cursor_pointer()
+        .when(open, |b| b.bg(theme.bg_active).border_color(theme.window_border))
+        .when(!open, |b| b.border_color(gpui::transparent_black()).hover(move |s| s.bg(hover_bg)))
+        .child(
+            icon(glyph)
+                .size(px(ICON))
+                .text_color(if open { theme.text } else { theme.text_muted })
+                .group_hover(id.clone(), move |s| s.text_color(hover_text)),
+        )
+        .child(
+            icon(Icon::ChevronDown)
+                .size(px(ICON_XS))
+                .text_color(theme.text_faint)
+                .group_hover(id, move |s| s.text_color(hover_text)),
+        )
+}
+
+/// A pill toggle, 32 × 18 with a 14 px knob; the track takes the accent when on.
+pub fn pill_toggle(id: impl Into<SharedString>, on: bool, theme: &Theme) -> Stateful<Div> {
+    // The focus border is the 1 px of padding round the knob's 1 px margin.
+    let inset = (TOGGLE_H - TOGGLE_KNOB) / 2. - 1.;
+    tab_stop(div().id(ElementId::Name(id.into())), theme.focus_ring)
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(px(TOGGLE_W))
+        .h(px(TOGGLE_H))
+        .rounded_full()
+        .cursor_pointer()
+        .bg(if on { theme.accent } else { theme.bg_active })
+        .when(on, |d| d.justify_end())
+        .child(div().size(px(TOGGLE_KNOB)).m(px(inset)).rounded_full().bg(gpui::white()))
+}
+
+/// One option of a [`segmented`] control: text, an icon, or both.
+#[derive(Debug, Clone, Default)]
+pub struct Segment {
+    pub label: Option<SharedString>,
+    pub icon: Option<Icon>,
+    /// A tooltip, for icon-only segments.
+    pub hint: Option<SharedString>,
+}
+
+impl Segment {
+    pub fn label(label: impl Into<SharedString>) -> Self {
+        Self { label: Some(label.into()), ..Self::default() }
+    }
+
+    pub fn icon(glyph: Icon, hint: impl Into<SharedString>) -> Self {
+        Self { icon: Some(glyph), hint: Some(hint.into()), ..Self::default() }
+    }
+}
+
+/// A segmented control: the options in a 32 px well, the selected one on a
+/// filled segment with a hairline. `on_select` gets the clicked index. Give
+/// it a width to make the segments share it equally.
+pub fn segmented(
+    id: impl Into<SharedString>,
+    segments: impl IntoIterator<Item = Segment>,
+    selected: usize,
+    theme: &Theme,
+    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id: SharedString = id.into();
+    let on_select = Rc::new(on_select);
+    let mut well = div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_2XS))
+        .h(px(CONTROL_H))
+        .p(px(SPACE_2XS))
+        .rounded(px(RADIUS))
+        .bg(theme.bg_sidebar)
+        .border_1()
+        .border_color(theme.border);
+    for (ix, segment) in segments.into_iter().enumerate() {
+        let chosen = ix == selected;
+        let on_select = on_select.clone();
+        let text_color = if chosen { theme.text } else { theme.text_muted };
+        let hover_text = theme.text;
+        let item = div().id(SharedString::from(format!("{id}-{ix}")));
+        let item = tab_stop(item, theme.focus_ring)
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(SPACE_SM))
+            .h_full()
+            .px(px(SPACE_LG))
+            .rounded(px(RADIUS_SM))
+            .text_size(px(TEXT_UI))
+            .text_color(text_color)
+            .cursor_pointer()
+            .when(chosen, |b| b.bg(theme.bg_active).border_color(theme.window_border))
+            .when(!chosen, |b| b.hover(move |s| s.text_color(hover_text)))
+            .when_some(segment.icon, |b, glyph| {
+                b.child(icon(glyph).size(px(ICON_SM)).text_color(text_color))
+            })
+            .when_some(segment.label, |b, label| b.child(label))
+            .when_some(segment.hint, |b, hint| b.tooltip(tooltip(hint)))
+            .on_click(move |_, window, cx| on_select(&ix, window, cx));
+        well = well.child(item);
+    }
+    well
+}
+
+/// A button with a hairline and a quiet fill: optional icon, then the label.
+pub fn outline_button(
+    id: impl Into<SharedString>,
+    glyph: Option<Icon>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover_bg = theme.bg_active;
+    tab_stop(div().id(ElementId::Name(id.into())), theme.focus_ring)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .gap(px(SPACE_SM))
+        .h(px(BUTTON_H))
+        .px(px(SPACE_LG))
+        .rounded(px(RADIUS_SM))
+        .bg(theme.bg_hover)
+        .border_color(theme.border)
+        .text_size(px(TEXT_UI))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.text)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .when_some(glyph, |b, glyph| {
+            b.child(icon(glyph).size(px(ICON_SM)).text_color(theme.text_muted))
+        })
+        .child(label.into())
+}
+
+/// A bordered tile to pick among (avatars, looks, layouts); the selected
+/// one is ringed in the accent. Callers add the content.
+pub fn option_tile(id: impl Into<SharedString>, selected: bool, theme: &Theme) -> Stateful<Div> {
+    let hover = theme.window_border;
+    div()
+        .id(ElementId::Name(id.into()))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(SPACE_SM))
+        .p(px(SPACE_MD))
+        .rounded(px(RADIUS_LG))
+        .bg(theme.panel)
+        .cursor_pointer()
+        // A 2 px ring when selected, 1 px plus 1 px of padding otherwise, so
+        // the content never moves.
+        .when(selected, |t| t.border_2().border_color(theme.accent))
+        .when(!selected, |t| {
+            t.border_1().m(px(1.)).border_color(theme.border).hover(move |s| s.border_color(hover))
+        })
+}
+
+// ---------------------------------------------------------------- marks
+
+/// A chip: optional icon and text in a hairline outline (a folder path, a
+/// branch, a filter).
+pub fn chip(glyph: Option<Icon>, text: impl Into<SharedString>, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(SPACE_SM))
+        .h(px(CHIP_H))
+        .px(px(SPACE_MD))
+        .rounded(px(RADIUS_SM))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(TEXT_META))
+        .text_color(theme.text_muted)
+        .when_some(glyph, |c, glyph| {
+            c.child(icon(glyph).size(px(ICON_XS)).text_color(theme.text_faint))
+        })
+        .child(div().min_w_0().truncate().child(text.into()))
+}
+
+/// A small rounded count ("1", "12"); `tint` colours the number (a group's
+/// status colour), else muted.
+pub fn count_pill(count: usize, tint: Option<Rgba>, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(COUNT_PILL_H))
+        .min_w(px(COUNT_PILL_H))
+        .px(px(SPACE_XS + 1.))
+        .rounded_full()
+        .bg(theme.bg_active)
+        .text_size(px(TEXT_CAPS))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(tint.unwrap_or(theme.text_muted))
+        .child(count.to_string())
+}
+
+/// A 6 px status dot (working breathes; needs you, done, failed; idle is a
+/// hollow ring).
+pub fn status_dot(state: Dot, theme: &Theme, window: &Window, cx: &mut App) -> AnyElement {
+    status::dot(state, STATUS_DOT, true, theme, window, cx)
+}
+
+/// The thin connector between two points: down (or up) from `from`, round a
+/// rounded corner, then across to `to`, as a polyline in the same
+/// coordinates as the points.
+pub fn connector_points(from: (f32, f32), to: (f32, f32), radius: f32) -> Vec<(f32, f32)> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    if dx.abs() < 0.5 || dy.abs() < 0.5 {
+        return vec![from, to];
+    }
+    let r = radius.min(dx.abs()).min(dy.abs()).max(0.);
+    let (sx, sy) = (dx.signum(), dy.signum());
+    // The corner is at (from.x, to.y); the arc's centre is r in from both legs.
+    let corner_start = (from.0, to.1 - sy * r);
+    let mut points = vec![from, corner_start];
+    const STEPS: usize = 8;
+    for step in 1..=STEPS {
+        let a = step as f32 / STEPS as f32 * std::f32::consts::FRAC_PI_2;
+        points.push((from.0 + sx * r * (1. - a.cos()), to.1 - sy * r + sy * r * a.sin()));
+    }
+    points.push(to);
+    points
+}
+
+/// Width of the connector line.
+pub const CONNECTOR_W: f32 = 1.;
+/// The radius of its corner.
+pub const CONNECTOR_RADIUS: f32 = SPACE_MD;
+/// How long it takes to draw itself in.
+pub const CONNECTOR_DRAW_IN: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// How much of a connector shown since `since` is drawn at `now` (eased);
+/// 1 when done or motion is off.
+pub fn connector_progress(since: Option<Instant>, now: Instant, motion: bool) -> f32 {
+    match since {
+        Some(since) if motion => ease_out(
+            now.saturating_duration_since(since).as_secs_f32() / CONNECTOR_DRAW_IN.as_secs_f32(),
+        ),
+        _ => 1.,
+    }
+}
+
+/// A connector between two points given relative to the parent (which must
+/// be `relative()`), drawn up to `progress` (0–1) of its length. It fills
+/// the parent and takes no clicks.
+pub fn connector_line(
+    from: (f32, f32),
+    to: (f32, f32),
+    progress: f32,
+    color: impl Into<Hsla>,
+) -> AnyElement {
+    let color: Hsla = color.into();
+    let points = truncate(&connector_points(from, to, CONNECTOR_RADIUS), progress);
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |bounds: Bounds<Pixels>, _, window, _| {
+                    if points.len() < 2 {
+                        return;
+                    }
+                    let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
+                    let at = |(x, y): (f32, f32)| point(px(x0 + x), px(y0 + y));
+                    let mut path = PathBuilder::stroke(px(CONNECTOR_W));
+                    path.move_to(at(points[0]));
+                    for p in &points[1..] {
+                        path.line_to(at(*p));
+                    }
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------- gallery
+
+/// Every component above on one page, for the smoke run's `primitives`
+/// screen. Nothing in it does anything.
+pub fn gallery(theme: &Theme, window: &Window, cx: &mut App) -> AnyElement {
+    let label = |text: &'static str| {
+        div()
+            .text_size(px(TEXT_CAPS))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_faint)
+            .child(text)
+    };
+    let row = || div().flex().flex_wrap().items_center().gap(px(SPACE_LG));
+    let dots = [Dot::Working, Dot::Waiting, Dot::Done, Dot::Failed, Dot::Idle].map(|d| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .text_size(px(TEXT_META))
+            .text_color(theme.text_muted)
+            .child(status_dot(d, theme, window, cx))
+            .child(d.label())
+    });
+    let connector = div()
+        .relative()
+        .w(px(220.))
+        .h(px(64.))
+        .child(connector_line((12., 60.), (200., 8.), 1., theme.graph_line))
+        .child(
+            div()
+                .absolute()
+                .left(px(2.))
+                .top(px(48.))
+                .size(px(20.))
+                .rounded(px(RADIUS_SM))
+                .bg(theme.bg_active),
+        );
+    let tiles = (0..5).map(|ix| {
+        option_tile(SharedString::from(format!("gallery-tile-{ix}")), ix == 1, theme)
+            .size(px(crate::theme::TILE))
+            .child(icon(Icon::Folder).size(px(ICON)).text_color(theme.text_muted))
+    });
+    div()
+        .id("kit-gallery")
+        .size_full()
+        .overflow_y_scroll()
+        .bg(theme.bg)
+        .font_family(FONT_UI)
+        .text_color(theme.text)
+        .p(px(CARD_PAD))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(crate::theme::CARD_GAP))
+                .max_w(px(crate::theme::CONTENT_MAX_W))
+                .child(header_card(
+                    Icon::Layout,
+                    "Components",
+                    "The shared pieces every screen is built from.",
+                    Some(
+                        outline_button("gallery-action", Some(Icon::Refresh), "Refresh", theme)
+                            .into_any_element(),
+                    ),
+                    theme,
+                ))
+                .child(section_card(
+                    Some("Settings rows".into()),
+                    [
+                        settings_row(
+                            "Pill toggle",
+                            "On and off.",
+                            row()
+                                .child(pill_toggle("gallery-toggle-on", true, theme))
+                                .child(pill_toggle("gallery-toggle-off", false, theme)),
+                            theme,
+                        )
+                        .into_any_element(),
+                        settings_row(
+                            "Segmented control",
+                            "The selected segment is filled.",
+                            segmented(
+                                "gallery-seg",
+                                ["System", "Light", "Dark"].map(Segment::label),
+                                2,
+                                theme,
+                                |_, _, _| {},
+                            ),
+                            theme,
+                        )
+                        .into_any_element(),
+                        settings_row(
+                            "Icon segments",
+                            "Icons with tooltips.",
+                            segmented(
+                                "gallery-seg-icons",
+                                [
+                                    Segment::icon(Icon::Monitor, "System"),
+                                    Segment::icon(Icon::Sun, "Light"),
+                                    Segment::icon(Icon::Moon, "Dark"),
+                                ],
+                                0,
+                                theme,
+                                |_, _, _| {},
+                            )
+                            .w(px(180.)),
+                            theme,
+                        )
+                        .into_any_element(),
+                        settings_row(
+                            "Outline buttons",
+                            "With and without an icon.",
+                            row()
+                                .child(outline_button(
+                                    "gallery-b1",
+                                    Some(Icon::ExternalLink),
+                                    "Open",
+                                    theme,
+                                ))
+                                .child(outline_button("gallery-b2", None, "Change…", theme)),
+                            theme,
+                        )
+                        .into_any_element(),
+                    ],
+                    theme,
+                ))
+                .child(
+                    card(theme)
+                        .p(px(CARD_PAD))
+                        .gap(px(SPACE_XL))
+                        .child(label("Icon buttons"))
+                        .child(
+                            row()
+                                .child(icon_button("gallery-ib1", Icon::Settings, false, theme))
+                                .child(icon_button("gallery-ib2", Icon::Terminal, true, theme))
+                                .child(icon_button("gallery-ib3", Icon::Globe, false, theme))
+                                .child(dropdown_button("gallery-dd", Icon::Palette, false, theme))
+                                .child(icon_button_sm("gallery-ibs", Icon::Close, theme)),
+                        )
+                        .child(label("Chips and counts"))
+                        .child(
+                            row()
+                                .child(chip(Some(Icon::Folder), r"D:\Projects\Bhippi OS", theme))
+                                .child(chip(Some(Icon::Branch), "main", theme))
+                                .child(count_pill(1, Some(theme.accent_green), theme))
+                                .child(count_pill(12, None, theme)),
+                        )
+                        .child(label("Status dots"))
+                        .child(row().children(dots))
+                        .child(label("Option tiles"))
+                        .child(row().children(tiles))
+                        .child(label("Connector line"))
+                        .child(connector),
+                )
+                .child(
+                    popover("gallery-popover", theme)
+                        .w(px(240.))
+                        .child(popover_title("Appearance", theme))
+                        .child(menu_row(
+                            "gallery-m1",
+                            Some(Icon::Monitor),
+                            "System",
+                            None,
+                            true,
+                            theme,
+                        ))
+                        .child(menu_row("gallery-m2", Some(Icon::Sun), "Light", None, false, theme))
+                        .child(menu_separator(theme))
+                        .child(menu_row(
+                            "gallery-m3",
+                            Some(Icon::Type),
+                            "Chat text",
+                            Some("15".into()),
+                            false,
+                            theme,
+                        )),
+                ),
+        )
+        .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connectors_turn_one_rounded_corner() {
+        let points = connector_points((10., 100.), (60., 20.), 8.);
+        assert_eq!(points.first(), Some(&(10., 100.)));
+        assert_eq!(points.last(), Some(&(60., 20.)));
+        // Straight up to just below the corner, then round it.
+        assert_eq!(points[1], (10., 28.));
+        let end_of_arc = points[points.len() - 2];
+        assert!((end_of_arc.0 - 18.).abs() < 1e-3 && (end_of_arc.1 - 20.).abs() < 1e-3);
+        // Every point stays inside the box spanned by the two ends.
+        assert!(
+            points.iter().all(|&(x, y)| (10.0..=60.).contains(&x) && (20.0..=100.).contains(&y))
+        );
+    }
+
+    #[test]
+    fn straight_or_tight_connectors_still_join_the_points() {
+        assert_eq!(connector_points((0., 0.), (0., 50.), 8.), vec![(0., 0.), (0., 50.)]);
+        assert_eq!(connector_points((0., 5.), (40., 5.), 8.), vec![(0., 5.), (40., 5.)]);
+        // A corner bigger than the legs shrinks to fit.
+        let tight = connector_points((0., 0.), (4., 30.), 8.);
+        assert!(tight.iter().all(|&(x, _)| (0.0..=4.).contains(&x)));
+    }
+
+    #[test]
+    fn connectors_draw_in_and_respect_motion() {
+        let now = Instant::now();
+        assert_eq!(connector_progress(None, now, true), 1.);
+        assert_eq!(connector_progress(Some(now), now, false), 1.);
+        assert_eq!(connector_progress(Some(now), now, true), 0.);
+        let later = now + CONNECTOR_DRAW_IN;
+        assert!((connector_progress(Some(now), later, true) - 1.).abs() < 1e-6);
+    }
+}

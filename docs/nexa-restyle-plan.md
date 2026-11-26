@@ -157,3 +157,50 @@ Plan (Today/Calendar), Pet, Plugins, SSH machines, phone pairing, license key.
 Acceptance for each step: the Bhippi screenshot and the matching Nexa frame
 line up in structure and spacing (within a few pixels at the same window
 size), in Bhippi's colours, with no clipped text at 100/125/150 % scale.
+
+## Measured values
+
+Measured 2026-11-26 from `.smoke/nexa/*.png` (1888 × 1096 recordings, the
+window at x 8–1880, y 8–1088, 100 % scale) and the user's screenshots
+19 and 36 (1920 × 1080), by pixel profiles in Python/PIL. They are the
+tokens in `crates/bhippi-ui/src/theme.rs`; the components using them are
+in `crates/bhippi-ui/src/kit.rs`.
+
+| What | Nexa (measured) | Bhippi token |
+|---|---|---|
+| Top bar height | 40 px (y 8→48), no hairline under it; bar on the window base | `TOP_BAR_H` 40 |
+| Top-bar icon glyph | 14–16 px line icons | `ICON` 16 |
+| Top-bar lit toggle | 30 × 30 box, ~7 px radius, fill + 1 px lighter border | `ICON_BUTTON` 28 (as specified), `RADIUS_SM` 6, fill `bg_active` + `window_border` |
+| Toggle pitch in a group | 33 px (centre and right groups), 30 px back/forward | `ICON_BUTTON` + `ICON_BUTTON_GAP` 5 = 33 |
+| Gap between groups (left) | ~22 px (sidebar toggle → back, forward → appearance) | `GROUP_GAP` 20 |
+| Bar left padding | first icon box starts ~10 px in | `SPACE_MD` 8 + 1 px border |
+| Appearance / layout ▾ | icon + 12 px chevron, ~40 px wide | `dropdown_button`, `ICON_XS` 12 |
+| Window buttons | 46 px wide, full bar height | `WINDOW_BUTTON_W` 46 |
+| Tooltip | 31 px tall, 1 px border, ~8 px radius, ~10 px side padding, 12 px medium text, ~7 px under the bar | `RADIUS` 8, `TOOLTIP_PAD_X` 10, `TOOLTIP_PAD_Y` 6, `TEXT_META` 12 |
+| Working surface | one inset panel: 1 px hairline, top-left radius ~14 px; sidebar on the window base beside it; when maximised it runs flush to the right and bottom edges | `RADIUS_SURFACE` 14; `SURFACE_GAP` 6 (the brief asked for a small gap; set it to 0 for Nexa's flush edges) |
+| Card radius | ~10 px (header and section cards) | `RADIUS_LG` 10 |
+| Card padding | 20 px left (title and rows) | `CARD_PAD` 20 |
+| Gap between cards | 25 px (header card → section card) | `CARD_GAP` 24 |
+| Header card | 82 px tall; 14–16 px icon, ~14 px to the title; title 20 px semibold; subtitle 13 px muted | `header_card`: `ICON` 16, `SPACE_LG` 12, `TEXT_TITLE` 20, `TEXT_UI` 13 |
+| Section title | ~14 px semibold | `TEXT_HEADING` 14 |
+| Settings row | 74–75 px between hairlines; title 13 px semibold, description 12 px muted; ~18–22 px above the title, ~18 px under the description; hairlines run the card's full width | `settings_row`: `ROW_PAD_Y` 18, `TEXT_UI` 13, `TEXT_META` 12, gap `SPACE_XS` 4 |
+| Segmented control | well 32 px tall, ~8 px radius, 2 px inset; selected segment 28 px, ~6 px radius, filled with a 1 px lighter border; segments share the width | `CONTROL_H` 32, `RADIUS` 8, `SPACE_2XS` 2, `RADIUS_SM` 6 |
+| Pill toggle | 32 × 18 track, 14 px knob, 2 px inset | `TOGGLE_W` 32, `TOGGLE_H` 18, `TOGGLE_KNOB` 14 |
+| Buttons (Refresh, Download voice) | ~30 px tall, ~6 px radius | `BUTTON_H` 30, `RADIUS_SM` 6 |
+| Settings nav row | 30–31 px tall | `MENU_ROW_H` 30 |
+| Status dot beside a label | 6 px | `STATUS_DOT` 6 |
+| Small caps labels (WORKSPACE, SYSTEM) | ~11 px semibold | `TEXT_CAPS` 11 |
+| Settings content column | ~980 px | `CONTENT_MAX_W` 980 |
+| Icon picker tile | 40 px | `TILE` 40 |
+
+Other scale steps (not measured one by one, chosen to fit the above):
+spacing `SPACE_2XS` 2 · `SPACE_XS` 4 · `SPACE_SM` 6 · `SPACE_MD` 8 ·
+`SPACE_LG` 12 · `SPACE_XL` 16 · `SPACE_2XL` 20 · `SPACE_3XL` 24; radii
+`RADIUS_XS` 4 · `RADIUS_SM` 6 · `RADIUS` 8 · `RADIUS_LG` 10 · `RADIUS_XL` 12 ·
+`RADIUS_SURFACE` 14; chips `CHIP_H` 24; count pills `COUNT_PILL_H` 16.
+
+Colours were not taken from Nexa: its base 10/10/10, surface 17/17/17,
+cards 10/10/10 with 27/27/27 hairlines and white selected states map to
+Bhippi's `bg_sidebar` (base), `bg` (surface), `panel` (cards), `border`,
+`bg_active` + `window_border` (lit/selected) and `accent` (toggles on,
+selected tile ring).

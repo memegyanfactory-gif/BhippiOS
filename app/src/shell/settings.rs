@@ -692,8 +692,6 @@ impl Shell {
 pub(super) const PAGE_GAP: f32 = 12.;
 const ROW_PAD_X: f32 = 16.;
 const ROW_PAD_Y: f32 = 12.;
-/// Height of buttons and segmented controls.
-const CONTROL_H: f32 = 28.;
 
 /// A settings page: its heading, notes and rows, `PAGE_GAP` apart.
 pub(super) fn page() -> gpui::Div {
@@ -765,84 +763,42 @@ pub(super) fn setting_block(
         .into_any_element()
 }
 
-/// One pill-shaped segmented control: the options in a quiet well, the
-/// current one on a raised fill.
+/// A segmented control (the shared one): the options in a well, the
+/// current one on a filled segment.
 pub(super) fn choices<T: Copy + PartialEq + 'static>(
     id: &'static str,
     options: impl IntoIterator<Item = (T, String)>,
     current: T,
     cx: &mut Context<Shell>,
-    on_pick: impl Fn(&mut Shell, T, &mut Context<Shell>) + Clone + 'static,
+    on_pick: impl Fn(&mut Shell, T, &mut Context<Shell>) + 'static,
 ) -> impl IntoElement {
-    let mut row = div()
-        .flex()
-        .items_center()
-        .gap(px(2.))
-        .p(px(2.))
-        .rounded_full()
-        .bg(glass::well())
-        .border_1()
-        .border_color(glass::edge());
-    for (ix, (value, label)) in options.into_iter().enumerate() {
-        let on_pick = on_pick.clone();
-        let chosen = value == current;
-        let item = div().id(SharedString::from(format!("{id}-{ix}")));
-        row = row.child(
-            bhippi_ui::focus::tab_stop(item, glass::focus_ring())
-                .flex()
-                .items_center()
-                .h(px(CONTROL_H - 6.))
-                .px(px(12.))
-                .rounded_full()
-                .text_size(px(13.))
-                .cursor_pointer()
-                .when(chosen, |b| b.bg(glass::selected()).text_color(glass::text()))
-                .when(!chosen, |b| {
-                    b.text_color(glass::muted()).hover(|s| s.text_color(glass::text()))
-                })
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    on_pick(this, value, cx);
-                    cx.notify();
-                })),
-        );
-    }
-    row
+    let (values, labels): (Vec<T>, Vec<String>) = options.into_iter().unzip();
+    let selected = values.iter().position(|v| *v == current).unwrap_or(usize::MAX);
+    bhippi_ui::kit::segmented(
+        id,
+        labels.into_iter().map(bhippi_ui::kit::Segment::label),
+        selected,
+        &glass::theme(),
+        cx.listener(move |this, ix: &usize, _, cx| {
+            if let Some(value) = values.get(*ix) {
+                on_pick(this, *value, cx);
+                cx.notify();
+            }
+        }),
+    )
 }
 
-/// A plain button: a quiet fill and hairline, 28 px tall.
+/// A plain button (the shared outline button, without an icon).
 pub(super) fn button(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
 ) -> gpui::Stateful<gpui::Div> {
-    bhippi_ui::focus::tab_stop(div().id(id.into()), glass::focus_ring())
-        .flex()
-        .items_center()
-        .justify_center()
-        .h(px(CONTROL_H))
-        .px_3()
-        .rounded(px(6.))
-        .bg(glass::control())
-        .border_1()
-        .border_color(glass::edge())
-        .text_size(px(13.))
-        .cursor_pointer()
-        .hover(|s| s.bg(glass::control_hover()))
-        .child(label.into())
+    bhippi_ui::kit::outline_button(id, None, label, &glass::theme())
 }
 
+/// The shared pill toggle.
 pub(super) fn toggle(id: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
-    bhippi_ui::focus::tab_stop(div().id(id), glass::focus_ring())
-        .w(px(36.))
-        .h(px(20.))
-        // 1 px padding inside the focus border keeps the knob at 16 px.
-        .p(px(1.))
-        .rounded_full()
-        .cursor_pointer()
-        .bg(if on { glass::accent() } else { glass::control_hover() })
-        .flex()
-        .when(on, |d| d.justify_end())
-        .child(div().size(px(16.)).m(px(1.)).rounded_full().bg(rgba(0xffffffff)))
+    bhippi_ui::kit::pill_toggle(id, on, &glass::theme())
 }
 
 impl Shell {

@@ -226,7 +226,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let item = |id: String, glyph: Icon, label: &'static str| {
-            super::sidebar::menu_item(id, glyph, label, "", theme)
+            bhippi_ui::kit::menu_row(id, Some(glyph), label, None, false, theme)
         };
         let (new_id, avatar_id, remove_id) =
             (project.id.clone(), project.id.clone(), project.id.clone());

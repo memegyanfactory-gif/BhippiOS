@@ -129,6 +129,8 @@ pub struct ChatView {
     /// Bottom-left and bottom-right corner radii, so the background follows
     /// a rounded window frame.
     bottom_corners: (Pixels, Pixels),
+    /// Top-left and top-right corner radii (inside a rounded surface).
+    top_corners: (Pixels, Pixels),
     input: Entity<TextInput>,
     /// The transcript's list rows (see [`Row`]); the list is virtualized
     /// over these, so only rows on screen are laid out.
@@ -227,6 +229,7 @@ impl ChatView {
             show_header: true,
             compact: false,
             bottom_corners: (px(0.), px(0.)),
+            top_corners: (px(0.), px(0.)),
             input,
             list_state,
             rows: Vec::new(),
@@ -328,6 +331,14 @@ impl ChatView {
     pub fn set_bottom_corners(&mut self, left: Pixels, right: Pixels, cx: &mut Context<Self>) {
         if self.bottom_corners != (left, right) {
             self.bottom_corners = (left, right);
+            cx.notify();
+        }
+    }
+
+    /// Rounds the view's top corners to sit inside the rounded working surface.
+    pub fn set_top_corners(&mut self, left: Pixels, right: Pixels, cx: &mut Context<Self>) {
+        if self.top_corners != (left, right) {
+            self.top_corners = (left, right);
             cx.notify();
         }
     }
@@ -845,6 +856,7 @@ impl Render for ChatView {
                 .into_any_element()
         };
         let (bottom_left, bottom_right) = self.bottom_corners;
+        let (top_left, top_right) = self.top_corners;
 
         div()
             .key_context(KEY_CONTEXT)
@@ -861,6 +873,8 @@ impl Render for ChatView {
             .size_full()
             .min_w_0()
             .bg(theme.bg)
+            .rounded_tl(top_left)
+            .rounded_tr(top_right)
             .rounded_bl(bottom_left)
             .rounded_br(bottom_right)
             .text_color(theme.text)
@@ -973,7 +987,7 @@ impl ChatView {
             })
             .when(self.closable, |header| {
                 let close = crate::focus::tab_stop(
-                    icon_button("close-pane", Icon::Close, theme),
+                    crate::kit::icon_button("close-pane", Icon::Close, false, theme),
                     theme.focus_ring,
                 );
                 header.child(close.on_click(cx.listener(|_, _, _, cx| {
@@ -1167,22 +1181,23 @@ impl ChatView {
                     .on_click(cx.listener(|this, _, window, cx| this.focus_input(window, cx)))
                     .when(!compact, |row| {
                         row.child(
-                            icon_button("attach", Icon::Plus, theme)
+                            crate::kit::icon_button("attach", Icon::Plus, false, theme)
                                 .size(px(32.))
                                 .rounded(px(9.))
-                                .tooltip(picker::tooltip("Attach files (coming soon)")),
+                                .tooltip(crate::kit::tooltip("Attach files (coming soon)")),
                         )
                     })
                     .child(div().flex_1().min_w_0().py(px(5.)).px_1().child(self.input.clone()))
                     .child(match self.mic {
-                        None => icon_button("dictate", Icon::Mic, theme)
+                        None => crate::kit::icon_button("dictate", Icon::Mic, false, theme)
                             .size(px(32.))
                             .rounded(px(9.))
-                            .tooltip(picker::tooltip("Dictation (coming soon)")),
+                            .tooltip(crate::kit::tooltip("Dictation (coming soon)")),
                         Some(listening) => crate::focus::tab_stop(
-                            icon_button(
+                            crate::kit::icon_button(
                                 "dictate",
                                 if listening { Icon::Stop } else { Icon::Mic },
+                                false,
                                 theme,
                             ),
                             theme.focus_ring,
@@ -1190,7 +1205,7 @@ impl ChatView {
                         .size(px(32.))
                         .rounded(px(9.))
                         .when(listening, |b| b.bg(Hsla::from(theme.danger).opacity(0.25)))
-                        .tooltip(picker::tooltip(if listening {
+                        .tooltip(crate::kit::tooltip(if listening {
                             "Stop listening and send"
                         } else {
                             "Talk to the Orchestrator"
@@ -2284,27 +2299,6 @@ fn pill_button(
         .when_some(border, |button, border| button.border_1().border_color(border))
         .hover(|style| style.opacity(0.85))
         .child(label)
-}
-
-/// A square icon button with a hover background.
-fn icon_button(id: &'static str, glyph: Icon, theme: &Theme) -> Stateful<Div> {
-    let (hover_bg, hover_text) = (theme.bg_hover, theme.text);
-    div()
-        .id(id)
-        .group(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(28.))
-        .rounded(px(RADIUS_SM))
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg))
-        .child(
-            icon(glyph)
-                .text_color(theme.text_muted)
-                .group_hover(id, move |style| style.text_color(hover_text)),
-        )
 }
 
 /// The composer's send arrow or stop square.

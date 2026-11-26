@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="256" height="256">
+  <title>Bhippi OS (small sizes)</title>
+  <rect width="120" height="120" rx="28" fill="#141416"/>
+  <g fill="none" stroke="#E8E8EA" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 26 V94"/>
+    <path d="M40 28 H62 Q80 28 80 44 Q80 60 62 60 H40"/>
+    <path d="M40 60 H66 Q86 60 86 77 Q86 94 66 94 H40"/>
+  </g>
+  <circle cx="40" cy="26" r="11" fill="#3BE47A"/>
+</svg>
