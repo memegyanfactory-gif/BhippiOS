@@ -690,6 +690,69 @@ pub fn paint_connector_glow(
     }
 }
 
+/// Length of a polyline, in pixels.
+pub fn polyline_length(points: &[(f32, f32)]) -> f32 {
+    points.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum()
+}
+
+/// The point `dist` pixels along a polyline (clamped to its ends).
+pub fn point_along(points: &[(f32, f32)], dist: f32) -> Option<(f32, f32)> {
+    let first = *points.first()?;
+    let mut left = dist.max(0.);
+    for w in points.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let seg = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+        if left <= seg && seg > 0. {
+            let t = left / seg;
+            return Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+        }
+        left -= seg;
+    }
+    points.last().copied().or(Some(first))
+}
+
+/// Gap between the moving dots of a working connector, in pixels.
+pub const MARCH_SPACING: f32 = 7.;
+/// How fast the dots move towards the project, in pixels per second.
+pub const MARCH_SPEED: f32 = 22.;
+
+/// Where the moving dots sit along a line of `length` px at time `t`
+/// seconds, and how bright each is (they fade in at the start and out at the
+/// end, so the stream looks like it flows into the project).
+pub fn march_positions(length: f32, t: f32) -> Vec<(f32, f32)> {
+    if length <= 0. {
+        return Vec::new();
+    }
+    let offset = (t * MARCH_SPEED).rem_euclid(MARCH_SPACING);
+    let fade = (MARCH_SPACING * 2.).min(length / 3.).max(1.);
+    let mut out = Vec::new();
+    let mut d = offset;
+    while d <= length {
+        let alpha = (d / fade).min((length - d) / fade).clamp(0., 1.);
+        out.push((d, alpha));
+        d += MARCH_SPACING;
+    }
+    out
+}
+
+/// A working connector: small round dots marching along the line from its
+/// start (the project's tile) into its end (the project panel), each
+/// `MARCH_SPACING` apart, fading in and out at the ends.
+pub fn paint_connector_march(points: &[(f32, f32)], t: f32, color: Hsla, window: &mut Window) {
+    let length = polyline_length(points);
+    let r = 1.25;
+    for (d, alpha) in march_positions(length, t) {
+        let Some((x, y)) = point_along(points, d) else { continue };
+        window.paint_quad(
+            gpui::fill(
+                Bounds::new(point(px(x - r), px(y - r)), gpui::size(px(2. * r), px(2. * r))),
+                color.opacity(alpha),
+            )
+            .corner_radii(px(r)),
+        );
+    }
+}
+
 /// The short accent-green bar on the left edge of a selected row or tile
 /// (`height` is the row's), inside its 1 px border.
 pub fn selection_marker(height: f32, theme: &Theme) -> Div {
@@ -938,6 +1001,24 @@ impl<T: Styled + Sized> Ellipsis for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marching_dots_move_forward_and_fade_at_the_ends() {
+        let line = [(0., 0.), (0., 100.)];
+        assert_eq!(polyline_length(&line), 100.);
+        assert_eq!(point_along(&line, 50.), Some((0., 50.)));
+        assert_eq!(point_along(&line, 500.), Some((0., 100.)));
+        let a = march_positions(100., 0.);
+        let b = march_positions(100., 0.1);
+        // Same spacing, shifted forward a little.
+        assert!(b[0].0 > a[0].0 && b[0].0 - a[0].0 < MARCH_SPACING);
+        assert!(a.windows(2).all(|w| (w[1].0 - w[0].0 - MARCH_SPACING).abs() < 1e-4));
+        // Dim at the ends, full in the middle.
+        let mid = a.iter().find(|(d, _)| (*d - 50.).abs() < MARCH_SPACING).unwrap();
+        assert_eq!(mid.1, 1.);
+        assert!(a.first().unwrap().1 < 0.5 && a.last().unwrap().1 < 0.5);
+        assert!(march_positions(0., 1.).is_empty());
+    }
 
     #[test]
     fn connectors_turn_one_rounded_corner() {

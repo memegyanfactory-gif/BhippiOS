@@ -481,7 +481,11 @@ impl Workspace {
         let t = if motion { now.saturating_duration_since(epoch()).as_secs_f32() } else { 0. };
         let (alpha, glow) = connector_light(live, motion, t);
         let base = theme.accent_green;
-        let color = gpui::Rgba { a: base.a * panel * alpha, ..base };
+        // While a chat of the project works, the solid line steps back and a
+        // stream of dots flows along it into the project.
+        let marching = live && motion;
+        let line_alpha = if marching { 0.28 } else { alpha };
+        let color = gpui::Rgba { a: base.a * panel * line_alpha, ..base };
         let glow_color = gpui::Rgba { a: base.a * panel, ..base };
         canvas(
             |_, _, _| {},
@@ -503,6 +507,9 @@ impl Workspace {
                 let mid = (from.0 + to.0) / 2.;
                 let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
                 kit::paint_connector(&points, progress, color.into(), window);
+                if marching && progress >= 1. {
+                    kit::paint_connector_march(&points, t, glow_color.into(), window);
+                }
                 if let Some(head) = glow.filter(|_| progress >= 1.) {
                     kit::paint_connector_glow(&points, head, GLOW_LEN, glow_color.into(), window);
                 }
