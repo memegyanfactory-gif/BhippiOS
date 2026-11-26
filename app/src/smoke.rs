@@ -89,6 +89,10 @@
 //!   `primitives` (a gallery of the shared components: cards, settings
 //!   rows, toggles, segmented controls, buttons, chips, count pills, status
 //!   dots, option tiles, a connector line and a popover).
+//!   Nexa restyle step 4 (2026-11-26, added, not run): `panels-2`,
+//!   `panels-3`, `panels-4` (Mercury with Terminal; Terminal and Diff;
+//!   Session, Terminal and Diff, tiled by auto-fit) and `organize` (three
+//!   panels with the Organize popover open).
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -132,6 +136,18 @@ pub fn run(
                     .map(|c| c.id.clone());
                 match show.as_str() {
                     "overview" => workspace.set_overview(true, cx),
+                    // The panel system: Mercury with one, two or three tool
+                    // panels tiled by auto-fit; `organize` adds the popover.
+                    "panels-2" | "panels-3" | "panels-4" | "organize" => {
+                        let tabs = match show.as_str() {
+                            "panels-2" => "terminal",
+                            "panels-4" => "session+terminal+diff",
+                            _ => "terminal+diff",
+                        };
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, tabs, window, cx);
+                        }
+                    }
                     "agents" => workspace.open_agent_menu(),
                     "add-menu" => workspace.demo_sidebar_menu(true, cx),
                     "app-menu" => workspace.demo_sidebar_menu(false, cx),
@@ -452,6 +468,7 @@ pub fn run(
                 // menu open; the shared components' gallery.
                 "topbar" => shell.demo_topbar(window, cx),
                 "primitives" => shell.demo_primitives(cx),
+                "organize" => shell.demo_organize(cx),
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
                 "settings-chats" => shell.open_settings(Section::Chats, cx),

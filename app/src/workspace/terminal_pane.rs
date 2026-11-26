@@ -164,7 +164,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(web) = self.web.clone() else { return };
-        self.show_side_tab(super::PaneTab::Browser, window, cx);
+        self.show_panel(super::PaneTab::Browser, window, cx);
         web.update(cx, |web, cx| web.new_tab(Some(url), window, cx));
         cx.notify();
     }

@@ -1,0 +1,937 @@
+//! The panel system. Every tool (Session, Tasks, Diff, Files, Terminal,
+//! Browser, Usage, Mission Control) and every open chat is a panel; the
+//! panels tile the working surface by the rules in [`super::panel_layout`]
+//! (auto-fit by count, or a suggested layout), with hairline dividers that
+//! drag and reset, an eased move whenever the set changes, a pop-out
+//! window per tool, and the set remembered per project.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{
+    DIVIDER_GRIP, ICON_SM, PANE_HEADER_H, PANEL_ANIM_MS, PANEL_HEADER_PAD, PANEL_MIN_H,
+    PANEL_MIN_W, RADIUS, SPACE_SM, SPACE_XS, TEXT_UI, Theme,
+};
+use gpui::{
+    AnyElement, AnyWindowHandle, AppContext as _, Context, CursorStyle, DragMoveEvent, FontWeight,
+    MouseButton, SharedString, Window, canvas, div, prelude::*, px, relative,
+};
+
+use super::panel_layout::{
+    self as pl, Animator, Arrangement, Axis, Divider, EPS, Frame, Rect, SavedPanels, Sizes,
+};
+use super::{PaneTab, Workspace};
+
+/// Setting holding a project's open panels and layout.
+const PANELS_KEY: &str = "panels";
+/// Setting holding a project's named panel sets.
+const PANEL_SETS_KEY: &str = "panel_sets";
+
+/// One panel in the layout.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PanelKey {
+    /// A chat pane, by its pane's id (kept when another chat replaces it).
+    Chat(u64),
+    Tool(PaneTab),
+}
+
+/// The panel system's state.
+pub(super) struct Panels {
+    /// Open tool panels, in the order they were opened.
+    pub tools: Vec<PaneTab>,
+    /// The panel last clicked or opened (`None`: the focused chat).
+    pub focus: Option<PanelKey>,
+    /// The suggested layout chosen while auto-fit is off.
+    pub arrangement: Arrangement,
+    /// Tile by count (Organize › Auto-fit panels).
+    pub auto_fit: bool,
+    /// Dragged divider positions, for `sizes_for`.
+    pub sizes: Sizes,
+    /// The panel set the sizes were dragged for; a new set starts even.
+    sizes_for: Vec<PanelKey>,
+    anim: Animator<PanelKey>,
+    /// Take the next layout without moving (a divider drag).
+    snap: bool,
+    /// Tools in their own windows.
+    pub popped: HashMap<PaneTab, AnyWindowHandle>,
+    /// The working surface's size in px, as last laid out.
+    surface: Rc<Cell<(f32, f32)>>,
+    /// The project whose panels are loaded.
+    project: Option<String>,
+    /// What was last written for it.
+    saved_line: Option<String>,
+    /// Icon and title of every panel drawn, for one fading out.
+    meta: HashMap<PanelKey, (Icon, SharedString)>,
+    /// The surface corners each panel touched when the chats were last
+    /// told (they round their own).
+    corners_for: Vec<(PanelKey, [bool; 4])>,
+}
+
+impl Default for Panels {
+    fn default() -> Self {
+        Self {
+            tools: Vec::new(),
+            focus: None,
+            arrangement: Arrangement::ChatTools,
+            auto_fit: true,
+            sizes: Sizes::new(),
+            sizes_for: Vec::new(),
+            anim: Animator::new(Duration::from_millis(PANEL_ANIM_MS)),
+            snap: false,
+            popped: HashMap::new(),
+            surface: Rc::new(Cell::new((0., 0.))),
+            project: None,
+            saved_line: None,
+            meta: HashMap::new(),
+            corners_for: Vec::new(),
+        }
+    }
+}
+
+/// Dragging the divider after child `index` of split `split`.
+#[derive(Debug, Clone, Copy)]
+pub struct DividerDrag {
+    split: usize,
+    index: usize,
+}
+
+/// What follows the mouse while dragging a divider: nothing.
+struct NoGhost;
+
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl Workspace {
+    // ------------------------------------------------------------ the set
+
+    /// Every panel in the window, in layout order: the chats (the first is
+    /// the main one), then the tools in the order they were opened.
+    pub(super) fn panel_keys(&self) -> Vec<PanelKey> {
+        let chats = self.panes.iter().map(|p| PanelKey::Chat(p.uid));
+        let tools = self
+            .panels
+            .tools
+            .iter()
+            .filter(|t| !self.panels.popped.contains_key(t))
+            .map(|t| PanelKey::Tool(*t));
+        chats.chain(tools).collect()
+    }
+
+    /// The panel that has focus: the last clicked or opened one if still
+    /// there, else the focused chat, else the first.
+    pub(super) fn focused_panel(&self) -> Option<PanelKey> {
+        let keys = self.panel_keys();
+        let chat = self.panes.get(self.focused).map(|p| PanelKey::Chat(p.uid));
+        self.panels
+            .focus
+            .clone()
+            .filter(|k| keys.contains(k))
+            .or(chat)
+            .or_else(|| keys.first().cloned())
+    }
+
+    /// Open panels in the window (popped-out ones not counted).
+    pub fn panel_count(&self) -> usize {
+        self.panel_keys().len()
+    }
+
+    /// The suggested layout in use: auto-fit's choice for the count, or the
+    /// chosen one.
+    pub fn current_arrangement(&self) -> Arrangement {
+        if self.panels.auto_fit {
+            Arrangement::auto_for(self.panel_count())
+        } else {
+            self.panels.arrangement
+        }
+    }
+
+    pub fn auto_fit(&self) -> bool {
+        self.panels.auto_fit
+    }
+
+    /// Where every shown panel goes, and the dividers between them.
+    pub(super) fn target_layout(&self) -> (Vec<(PanelKey, Rect)>, Vec<Divider>) {
+        let mut keys = self.panel_keys();
+        if !self.panels.auto_fit && self.panels.arrangement == Arrangement::FullFocus {
+            keys = self.focused_panel().into_iter().collect();
+        }
+        let Some(node) = pl::tree(keys.len(), self.panels.arrangement, self.panels.auto_fit) else {
+            return (Vec::new(), Vec::new());
+        };
+        let (rects, dividers) = pl::layout(&node, keys.len(), &self.panels.sizes);
+        (keys.into_iter().zip(rects).collect(), dividers)
+    }
+
+    /// A panel's place once settled, if it is shown.
+    pub(super) fn panel_rect(&self, key: &PanelKey) -> Option<Rect> {
+        self.target_layout().0.into_iter().find(|(k, _)| k == key).map(|(_, r)| r)
+    }
+
+    /// A tool panel's width in px (0 when not shown here).
+    pub(super) fn tool_width(&self, tab: PaneTab) -> f32 {
+        let (w, _) = self.panels.surface.get();
+        self.panel_rect(&PanelKey::Tool(tab)).map_or(0., |r| r.w * w)
+    }
+
+    /// The open tool panels (in this window or their own).
+    pub fn side_tabs(&self) -> &[PaneTab] {
+        &self.panels.tools
+    }
+
+    /// `tab` is open (here or popped out): its top-bar toggle is lit.
+    pub fn is_panel_open(&self, tab: PaneTab) -> bool {
+        self.panels.tools.contains(&tab)
+    }
+
+    /// `tab` is drawn in this window now (open, not popped out, not hidden
+    /// by Full focus).
+    pub fn is_panel_visible(&self, tab: PaneTab) -> bool {
+        self.panel_rect(&PanelKey::Tool(tab)).is_some()
+    }
+
+    /// A chat is on screen in this window.
+    pub(super) fn is_chat_visible(&self, chat_id: &str) -> bool {
+        self.panes
+            .iter()
+            .find(|p| p.chat_id == chat_id)
+            .is_some_and(|p| self.panel_rect(&PanelKey::Chat(p.uid)).is_some())
+    }
+
+    /// Mission Control is the panel in focus (the sidebar lights its row
+    /// instead of the chat's).
+    pub(super) fn mission_focused(&self) -> bool {
+        self.focused_panel() == Some(PanelKey::Tool(PaneTab::Mission))
+    }
+
+    /// Opens `tab` (or focuses it when open; a popped-out one's window is
+    /// brought up).
+    pub fn show_panel(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panels.tools.contains(&tab) {
+            self.panels.tools.push(tab);
+        }
+        self.panels.focus = Some(PanelKey::Tool(tab));
+        if let Some(handle) = self.panels.popped.get(&tab) {
+            handle.update(cx, |_, window, _| window.activate_window()).ok();
+        }
+        self.prepare_tool(tab, window, cx);
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// The top bar's toggle: opens `tab`, or closes it when it is on
+    /// screen (one hidden by Full focus is brought forward instead).
+    pub fn toggle_panel(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
+        let on_screen = self.is_panel_visible(tab) || self.panels.popped.contains_key(&tab);
+        if self.is_panel_open(tab) && on_screen {
+            self.close_panel(tab, cx);
+        } else {
+            self.show_panel(tab, window, cx);
+        }
+    }
+
+    pub fn close_panel(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        self.panels.tools.retain(|t| *t != tab);
+        if let Some(handle) = self.panels.popped.remove(&tab) {
+            handle.update(cx, |_, window, _| window.remove_window()).ok();
+        }
+        if self.panels.focus == Some(PanelKey::Tool(tab)) {
+            self.panels.focus = None;
+        }
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// Whatever a tool needs before it is drawn (terminals, the file tree,
+    /// the changes).
+    fn prepare_tool(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
+        match tab {
+            PaneTab::Terminal => self.ensure_terminals(window, cx),
+            PaneTab::Files => self.refresh_browser(cx),
+            PaneTab::Mission => self.load_activity(),
+            _ => {}
+        }
+        if !matches!(tab, PaneTab::Browser | PaneTab::Mission | PaneTab::Usage) {
+            self.refresh_changes(cx);
+        }
+    }
+
+    /// Mission Control on or off (the top bar, the sidebar, Ctrl+Shift+O).
+    pub fn set_overview(&mut self, on: bool, cx: &mut Context<Self>) {
+        if on {
+            self.load_activity();
+            if !self.panels.tools.contains(&PaneTab::Mission) {
+                self.panels.tools.push(PaneTab::Mission);
+            }
+            self.panels.focus = Some(PanelKey::Tool(PaneTab::Mission));
+            if let Some(handle) = self.panels.popped.get(&PaneTab::Mission) {
+                handle.update(cx, |_, window, _| window.activate_window()).ok();
+            }
+            self.refresh_pane_headers(cx);
+            cx.notify();
+        } else {
+            self.close_panel(PaneTab::Mission, cx);
+        }
+    }
+
+    pub fn is_overview(&self) -> bool {
+        self.is_panel_open(PaneTab::Mission)
+    }
+
+    /// Picks a suggested layout (auto-fit turns off so it stays).
+    pub fn set_arrangement(&mut self, arrangement: Arrangement, cx: &mut Context<Self>) {
+        self.panels.arrangement = arrangement;
+        self.panels.auto_fit = false;
+        self.panels.sizes.clear();
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    pub fn set_auto_fit(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.panels.auto_fit != on {
+            self.panels.auto_fit = on;
+            if !on {
+                // Keep what is on screen.
+                self.panels.arrangement = Arrangement::auto_for(self.panel_count());
+            }
+            self.panels.sizes.clear();
+            self.refresh_pane_headers(cx);
+            cx.notify();
+        }
+    }
+
+    fn set_panel_focus(&mut self, key: PanelKey, cx: &mut Context<Self>) {
+        if self.panels.focus.as_ref() != Some(&key) {
+            self.panels.focus = Some(key);
+            cx.notify();
+        }
+    }
+
+    // ------------------------------------------------------------ dividers
+
+    fn drag_divider(&mut self, drag: DividerDrag, ux: f32, uy: f32, w: f32, h: f32) {
+        let (_, dividers) = self.target_layout();
+        let Some(d) = dividers.iter().find(|d| d.split == drag.split && d.index == drag.index)
+        else {
+            return;
+        };
+        let (at, min) = match d.axis {
+            Axis::Row => ((ux - d.area.x) / d.area.w, PANEL_MIN_W / (d.area.w * w).max(1.)),
+            Axis::Column => ((uy - d.area.y) / d.area.h, PANEL_MIN_H / (d.area.h * h).max(1.)),
+        };
+        let fracs = pl::fractions(&self.panels.sizes, d.split, d.count);
+        self.panels.sizes.insert(d.split, pl::set_boundary(&fracs, d.index, at, min));
+        self.panels.sizes_for = self.panel_keys();
+        self.panels.snap = true;
+    }
+
+    /// Double-click on a divider: its split back to even shares.
+    fn reset_divider(&mut self, split: usize, cx: &mut Context<Self>) {
+        self.panels.sizes.remove(&split);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ saving
+
+    fn saved_now(&self) -> SavedPanels {
+        SavedPanels {
+            tools: self.panels.tools.iter().map(|t| t.key().to_string()).collect(),
+            arrangement: self.panels.arrangement,
+            auto_fit: self.panels.auto_fit,
+            sizes: self.panels.sizes.clone(),
+        }
+    }
+
+    /// Writes the focused project's panels when they changed.
+    fn save_panels(&mut self) {
+        let Some(project) = self.panels.project.clone() else { return };
+        let line = self.saved_now().encode();
+        if self.panels.saved_line.as_deref() != Some(line.as_str()) {
+            self.with_store(|s| s.set_setting(&format!("{PANELS_KEY}:{project}"), &line));
+            self.panels.saved_line = Some(line);
+        }
+    }
+
+    /// When the focused chat is in another project, brings up that
+    /// project's panels (kept as they are when it has none saved).
+    pub(super) fn sync_project_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.focused_project_id();
+        if project == self.panels.project {
+            return;
+        }
+        self.panels.project = project.clone();
+        self.panels.saved_line = None;
+        let Some(project) = project else { return };
+        let saved = self
+            .with_store(|s| s.get_setting(&format!("{PANELS_KEY}:{project}")))
+            .flatten()
+            .and_then(|line| SavedPanels::decode(&line));
+        if let Some(saved) = saved {
+            self.apply_saved(saved, window, cx);
+        }
+    }
+
+    fn apply_saved(&mut self, saved: SavedPanels, window: &mut Window, cx: &mut Context<Self>) {
+        let tools: Vec<PaneTab> = saved
+            .tools
+            .iter()
+            .filter_map(|t| PaneTab::parse(t))
+            .filter(|t| *t != PaneTab::Browser || self.web.is_some())
+            .collect();
+        let closing: Vec<PaneTab> =
+            self.panels.tools.iter().copied().filter(|t| !tools.contains(t)).collect();
+        for tab in closing {
+            self.close_panel(tab, cx);
+        }
+        self.panels.tools = tools.clone();
+        for tab in tools {
+            self.prepare_tool(tab, window, cx);
+        }
+        self.panels.arrangement = saved.arrangement;
+        self.panels.auto_fit = saved.auto_fit;
+        self.panels.sizes = saved.sizes;
+        self.panels.sizes_for = self.panel_keys();
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// The focused project's named panel sets (Organize › Workspace).
+    pub fn panel_sets(&self) -> Vec<(String, SavedPanels)> {
+        let Some(project) = self.focused_project_id() else { return Vec::new() };
+        let text = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_setting(&format!("{PANEL_SETS_KEY}:{project}"))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        pl::decode_sets(&text)
+    }
+
+    fn write_panel_sets(&mut self, sets: &[(String, SavedPanels)]) {
+        let Some(project) = self.focused_project_id() else { return };
+        let text = pl::encode_sets(sets);
+        self.with_store(|s| s.set_setting(&format!("{PANEL_SETS_KEY}:{project}"), &text));
+    }
+
+    /// Saves the panels on screen as a named set (replacing one of the same
+    /// name).
+    pub fn save_panel_set(&mut self, cx: &mut Context<Self>) {
+        let mut sets = self.panel_sets();
+        let mut n = sets.len() + 1;
+        let name = loop {
+            let name = format!("Workspace {n}");
+            if !sets.iter().any(|(s, _)| *s == name) {
+                break name;
+            }
+            n += 1;
+        };
+        sets.push((name, self.saved_now()));
+        self.write_panel_sets(&sets);
+        cx.notify();
+    }
+
+    pub fn restore_panel_set(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((_, saved)) = self.panel_sets().into_iter().nth(ix) {
+            self.apply_saved(saved, window, cx);
+        }
+    }
+
+    pub fn delete_panel_set(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let mut sets = self.panel_sets();
+        if ix < sets.len() {
+            sets.remove(ix);
+            self.write_panel_sets(&sets);
+            cx.notify();
+        }
+    }
+
+    // ------------------------------------------------------------ pop-out
+
+    /// Tools that can live in their own window (the browser's page is a
+    /// child of the main window, so it stays).
+    pub(super) fn can_pop_out(tab: PaneTab) -> bool {
+        tab != PaneTab::Browser
+    }
+
+    pub fn pop_out(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        if !Self::can_pop_out(tab) || self.panels.popped.contains_key(&tab) {
+            return;
+        }
+        let workspace = cx.entity();
+        cx.defer(move |cx| {
+            let opened = super::popout::open(workspace.clone(), tab, cx);
+            workspace.update(cx, |this, cx| {
+                match opened {
+                    Ok(handle) => {
+                        this.panels.popped.insert(tab, handle);
+                    }
+                    Err(err) => {
+                        this.error =
+                            Some(format!("The panel could not open in a window: {err:#}").into());
+                    }
+                }
+                this.refresh_pane_headers(cx);
+                cx.notify();
+            });
+        });
+    }
+
+    /// The pop-out window's Dock button: back into the layout.
+    pub fn dock(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        self.panels.popped.remove(&tab);
+        self.panels.focus = Some(PanelKey::Tool(tab));
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// The pop-out window was closed: the panel closes with it.
+    pub fn popout_closed(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        if self.panels.popped.remove(&tab).is_some() {
+            self.close_panel(tab, cx);
+        }
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    /// The page corners of the Browser panel that sit on the surface's
+    /// rounded bottom corners (bottom-left, bottom-right).
+    pub fn browser_corner_radius(&self) -> (f32, f32) {
+        let Some(rect) = self.panel_rect(&PanelKey::Tool(PaneTab::Browser)) else {
+            return (0., 0.);
+        };
+        let [_, _, br, bl] = rect.corners();
+        let r = |on: bool| if on { super::surface_inner_radius() } else { 0. };
+        (r(bl), r(br))
+    }
+
+    /// Settles the layout for this frame: new sets start with even
+    /// dividers, the move to the new places starts, and the set is saved.
+    pub(super) fn sync_panels(
+        &mut self,
+        now: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = self.panel_keys();
+        if keys != self.panels.sizes_for {
+            self.panels.sizes.clear();
+            self.panels.sizes_for = keys;
+        }
+        let (target, _) = self.target_layout();
+        let corners: Vec<(PanelKey, [bool; 4])> =
+            target.iter().map(|(k, r)| (k.clone(), r.corners())).collect();
+        if corners != self.panels.corners_for {
+            self.panels.corners_for = corners;
+            self.refresh_pane_headers(cx);
+        }
+        let motion = bhippi_ui::status::motion(cx);
+        let snap = std::mem::take(&mut self.panels.snap);
+        self.panels.anim.set_target(target, now, motion && !snap);
+        if self.panels.anim.is_animating(now) {
+            window.request_animation_frame();
+        }
+        if !cx.has_active_drag() {
+            self.save_panels();
+        }
+    }
+
+    /// The working surface's panels.
+    pub(super) fn render_panel_surface(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let now = Instant::now();
+        let frames = self.panels.anim.frames(now);
+        if frames.is_empty() {
+            return self.render_welcome(theme);
+        }
+        let animating = self.panels.anim.is_animating(now);
+        let focused = self.focused_panel();
+        let split = frames.len() > 1;
+        let surface = self.panels.surface.clone();
+
+        let mut root = div()
+            .id("panel-surface")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .size_full()
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DividerDrag>, _, cx| {
+                let drag = *event.drag(cx);
+                let b = event.bounds;
+                let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+                if w > 0. && h > 0. {
+                    let ux = f32::from(event.event.position.x - b.left()) / w;
+                    let uy = f32::from(event.event.position.y - b.top()) / h;
+                    this.drag_divider(drag, ux, uy, w, h);
+                    cx.notify();
+                }
+            }))
+            // Measures the surface (the Diff panel puts its file list beside
+            // the diff when wide enough; dividers keep panels' minimums).
+            .child(
+                canvas(
+                    move |bounds, _, _| {
+                        surface.set((f32::from(bounds.size.width), f32::from(bounds.size.height)));
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            );
+
+        for frame in &frames {
+            let is_focused = !split || focused.as_ref() == Some(&frame.key);
+            root = root.child(self.render_panel_frame(frame, is_focused, theme, window, cx));
+        }
+        if !animating {
+            let (_, dividers) = self.target_layout();
+            for d in dividers {
+                root = root.child(divider_grip(d, theme, cx));
+            }
+        }
+        root.into_any_element()
+    }
+
+    fn render_welcome(&self, theme: &Theme) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .px_6()
+            .child(gpui::img(crate::shell::art::empty_chat()).flex_none().size(px(96.)).mb_2())
+            .child(
+                div()
+                    .text_size(px(24.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Welcome to Bhippi OS"),
+            )
+            .child(
+                div()
+                    .text_color(theme.text_muted)
+                    .child("Add a project, then press New to open a chat."),
+            )
+            .into_any_element()
+    }
+
+    /// One panel at its place in this frame. Its content is laid out at the
+    /// size it is moving to and clipped, so a move does not re-wrap text.
+    fn render_panel_frame(
+        &mut self,
+        frame: &Frame<PanelKey>,
+        focused: bool,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (r, t) = (frame.rect, frame.target);
+        let [tl, tr, br, bl] = t.corners();
+        let radius = px(super::surface_inner_radius());
+        let content = if frame.leaving {
+            let (glyph, title) = self
+                .panels
+                .meta
+                .get(&frame.key)
+                .cloned()
+                .unwrap_or((Icon::Message, SharedString::default()));
+            div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(header_strip(glyph, title, theme))
+                .into_any_element()
+        } else {
+            match &frame.key {
+                PanelKey::Chat(uid) => match self.panes.iter().find(|p| p.uid == *uid) {
+                    // Each chat view is cached: it is laid out again only when
+                    // it changed itself.
+                    Some(pane) => gpui::AnyView::from(pane.view.clone())
+                        .cached(gpui::StyleRefinement::default().size_full())
+                        .into_any_element(),
+                    None => div().into_any_element(),
+                },
+                PanelKey::Tool(tab) => self.render_tool_panel(*tab, focused, theme, window, cx),
+            }
+        };
+        let (sx, sy) = ((t.w / r.w.max(1e-3)).clamp(0.2, 5.), (t.h / r.h.max(1e-3)).clamp(0.2, 5.));
+        let key = frame.key.clone();
+        let is_tool = matches!(key, PanelKey::Tool(_));
+        div()
+            .absolute()
+            .left(relative(r.x))
+            .top(relative(r.y))
+            .w(relative(r.w))
+            .h(relative(r.h))
+            .overflow_hidden()
+            .opacity(frame.opacity)
+            .bg(if is_tool { theme.panel } else { theme.bg })
+            .when(t.x > EPS, |d| d.border_l_1())
+            .when(t.y > EPS, |d| d.border_t_1())
+            .border_color(theme.border)
+            .when(tl, |d| d.rounded_tl(radius))
+            .when(tr, |d| d.rounded_tr(radius))
+            .when(br, |d| d.rounded_br(radius))
+            .when(bl, |d| d.rounded_bl(radius))
+            .when(is_tool && !frame.leaving, |d| {
+                d.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| this.set_panel_focus(key.clone(), cx)),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(relative(sx))
+                    .h(relative(sy))
+                    .flex()
+                    .flex_col()
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    /// A tool's icon and title.
+    pub(super) fn panel_title(&self, tab: PaneTab) -> (Icon, SharedString) {
+        match tab {
+            PaneTab::Diff => (Icon::Branch, self.diff_title().into()),
+            other => (other.icon(), other.label().into()),
+        }
+    }
+
+    /// A tool's own header buttons.
+    pub(super) fn tool_actions(
+        &self,
+        tab: PaneTab,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        match tab {
+            PaneTab::Diff => Some(self.diff_header_actions(theme, cx)),
+            PaneTab::Files => Some(self.files_header_actions(theme, cx)),
+            PaneTab::Terminal => Some(self.terminal_header_actions(theme, cx)),
+            PaneTab::Browser => self.web.clone().map(|web| {
+                bhippi_ui::kit::icon_button_sm("browser-pane-new-tab", Icon::Plus, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("New tab"))
+                    .on_click(move |_, window, cx| {
+                        web.update(cx, |web, cx| web.new_tab(None, window, cx));
+                    })
+                    .into_any_element()
+            }),
+            _ => None,
+        }
+    }
+
+    /// A tool panel: its small header (icon, title, its buttons, pop out,
+    /// close) over its content.
+    fn render_tool_panel(
+        &mut self,
+        tab: PaneTab,
+        focused: bool,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (glyph, title) = self.panel_title(tab);
+        self.panels.meta.insert(PanelKey::Tool(tab), (glyph, title.clone()));
+        let actions = self.tool_actions(tab, theme, cx);
+        let key = tab.key();
+        let header = header_strip(glyph, title, theme)
+            .when(!focused, |h| h.text_color(theme.text_muted))
+            .children(actions)
+            .when(Self::can_pop_out(tab), |h| {
+                h.child(
+                    bhippi_ui::kit::icon_button_sm(
+                        SharedString::from(format!("panel-pop-{key}")),
+                        Icon::ExternalLink,
+                        theme,
+                    )
+                    .tooltip(bhippi_ui::kit::tooltip("Open in its own window"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.pop_out(tab, cx))),
+                )
+            })
+            .child(
+                bhippi_ui::kit::icon_button_sm(
+                    SharedString::from(format!("panel-close-{key}")),
+                    Icon::Close,
+                    theme,
+                )
+                .tooltip(bhippi_ui::kit::tooltip("Close"))
+                .on_click(cx.listener(move |this, _, _, cx| this.close_panel(tab, cx))),
+            );
+        let body = self.render_tool_body(tab, theme, window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+            .into_any_element()
+    }
+
+    /// A tool's content (the panel's, or its own window's).
+    pub(super) fn render_tool_body(
+        &mut self,
+        tab: PaneTab,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match tab {
+            PaneTab::Session => self.render_session(theme, window, cx),
+            PaneTab::Tasks => match self.focused_chat_id() {
+                Some(chat_id) => self.render_task_list(&chat_id, false, theme, cx),
+                None => bhippi_ui::empty::empty_state(
+                    Icon::ListTodo,
+                    "No chat open",
+                    "Open a chat to see its background tasks.",
+                    theme,
+                ),
+            },
+            PaneTab::Diff => self.render_diff(theme, window, cx),
+            PaneTab::Files => self.render_files(theme, window, cx),
+            PaneTab::Terminal => self.render_terminal(theme, cx),
+            PaneTab::Browser => match &self.web {
+                Some(web) => web.clone().into_any_element(),
+                None => super::diff_pane::empty_state(
+                    Icon::Globe,
+                    "The browser is unavailable",
+                    "WebView2 could not start on this PC, so the built-in browser is off.",
+                    theme,
+                ),
+            },
+            PaneTab::Mission => self.render_overview(theme, window, cx),
+            // Filled in by the usage step; one line until then.
+            PaneTab::Usage => {
+                bhippi_ui::empty::empty_state(Icon::Gauge, "No usage to show yet", "", theme)
+            }
+        }
+    }
+
+    pub(super) fn render_error(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let message = self.error.clone()?;
+        // Over the panels, clear of the browser's page: it is a native
+        // window that would hide a toast drawn under it.
+        let (left, width) = match self.panel_rect(&PanelKey::Tool(PaneTab::Browser)) {
+            Some(b) if b.y < EPS && b.x > EPS => (0., b.x),
+            Some(b) if b.y < EPS && b.right() < 1. - EPS => (b.right(), 1. - b.right()),
+            _ => (0., 1.),
+        };
+        Some(
+            div()
+                .absolute()
+                .top(px(8.))
+                .left_0()
+                .right_0()
+                .child(
+                    div()
+                        .relative()
+                        .left(relative(left))
+                        .w(relative(width))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .pl_4()
+                                .pr_2()
+                                .py_2()
+                                .rounded(px(RADIUS))
+                                .bg(theme.popover)
+                                .border_1()
+                                .border_color(theme.border)
+                                .shadow_lg()
+                                .text_size(px(TEXT_UI))
+                                .child(div().text_color(theme.danger).child(message))
+                                .child(
+                                    bhippi_ui::kit::icon_button_sm(
+                                        "dismiss-error",
+                                        Icon::Close,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, _, cx| {
+                                            this.error = None;
+                                            cx.notify();
+                                        },
+                                    )),
+                                ),
+                        ),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+/// A panel header's left part: icon and title, 16 px in; callers add
+/// their buttons at the right.
+pub(super) fn header_strip(glyph: Icon, title: SharedString, theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(SPACE_SM))
+        .h(px(PANE_HEADER_H))
+        .pl(px(PANEL_HEADER_PAD))
+        .pr(px(SPACE_SM))
+        .text_size(px(TEXT_UI))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(icon(glyph).size(px(ICON_SM)).text_color(theme.text_muted))
+        .child(div().min_w_0().truncate().child(title))
+        .child(div().flex_1().min_w(px(SPACE_XS)))
+}
+
+/// The invisible grip over a divider: drag to resize, double-click to
+/// even it out.
+fn divider_grip(d: Divider, theme: &Theme, cx: &mut Context<Workspace>) -> AnyElement {
+    let line = d.line();
+    let focus_ring = theme.focus_ring;
+    let drag = DividerDrag { split: d.split, index: d.index };
+    let split = d.split;
+    let grip = div()
+        .id(SharedString::from(format!("panel-divider-{}-{}", d.split, d.index)))
+        .absolute()
+        .hover(move |s| s.bg(gpui::Rgba { a: 0.5, ..focus_ring }))
+        .on_drag(drag, |_, _, _, cx| cx.new(|_| NoGhost))
+        .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                this.reset_divider(split, cx);
+            }
+        }));
+    let half = px(-DIVIDER_GRIP / 2.);
+    match d.axis {
+        Axis::Row => grip
+            .left(relative(line.x))
+            .ml(half)
+            .top(relative(line.y))
+            .h(relative(line.h))
+            .w(px(DIVIDER_GRIP))
+            .cursor(CursorStyle::ResizeColumn),
+        Axis::Column => grip
+            .top(relative(line.y))
+            .mt(half)
+            .left(relative(line.x))
+            .w(relative(line.w))
+            .h(px(DIVIDER_GRIP))
+            .cursor(CursorStyle::ResizeRow),
+    }
+    .into_any_element()
+}

@@ -89,7 +89,7 @@ impl Workspace {
     /// Re-reads the focused chat's changes and their diffs, off the UI thread.
     /// Also refreshes the Files tree when it is on screen.
     pub(super) fn refresh_changes(&mut self, cx: &mut Context<Self>) {
-        if self.is_side_shown(super::PaneTab::Files) {
+        if self.is_panel_open(super::PaneTab::Files) {
             self.refresh_browser(cx);
         }
         let Some(dir) = self.focused_dir() else {

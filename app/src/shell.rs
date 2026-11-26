@@ -14,11 +14,12 @@ pub mod keys;
 mod motion;
 mod new_project;
 pub mod orchestrator;
+mod organize;
 mod palette;
 pub mod settings;
 mod settings_extra;
 mod settings_pages;
-mod top_bar;
+pub(crate) mod top_bar;
 mod updates;
 pub mod voice;
 mod voice_ui;
@@ -182,6 +183,8 @@ pub struct Shell {
     bar_menu: Option<top_bar::BarMenu>,
     /// When a click outside last closed that menu.
     bar_menu_closed_at: Option<Instant>,
+    /// Organize's open tab (Layout or Workspace).
+    organize_tab: organize::OrganizeTab,
     /// The shared components' gallery (the smoke run's `primitives`).
     gallery: bool,
     _subscriptions: Vec<Subscription>,
@@ -276,6 +279,7 @@ impl Shell {
             bounds: None,
             bar_menu: None,
             bar_menu_closed_at: None,
+            organize_tab: organize::OrganizeTab::Layout,
             gallery: false,
             _subscriptions: subscriptions,
         };
@@ -471,11 +475,13 @@ impl Shell {
             || workspace.is_subchat_open()
             || workspace.is_avatar_picker_open()
             || self.palette.open
-            || self.new_project.is_some();
-        let allowed = !covered && workspace.is_side_shown(PaneTab::Browser);
-        // The page's bottom-right corner follows the window's when the
-        // Browser pane is at the bottom of the side column.
-        let corners = (0., workspace.browser_corner_radius());
+            || self.new_project.is_some()
+            // The top bar's menus open over the panels.
+            || self.bar_menu.is_some();
+        let allowed = !covered && workspace.is_panel_visible(PaneTab::Browser);
+        // The page's bottom corners follow the surface's where the Browser
+        // panel touches them.
+        let corners = workspace.browser_corner_radius();
         view.update(cx, |view, cx| {
             view.set_corner_radius(corners, cx);
             view.set_allowed(allowed, cx);

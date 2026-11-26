@@ -284,6 +284,27 @@ pub const PROJECT_TILE: f32 = 28.;
 /// Height of the sidebar's bottom bar (machine, settings, version, view).
 pub const SIDEBAR_BOTTOM_H: f32 = 44.;
 
+// Panels tiled in the working surface (Nexa's screenshots 32–38: a 1 px
+// hairline between panels, a ~44 px header with a 14 px icon and a 13 px
+// semibold title 16 px in, no hairline under the header).
+
+/// Narrowest and shortest a panel can be dragged.
+pub const PANEL_MIN_W: f32 = 240.;
+pub const PANEL_MIN_H: f32 = 140.;
+/// The invisible grip over a divider hairline.
+pub const DIVIDER_GRIP: f32 = 7.;
+/// How long panels take to move to their new places (ease-out cubic).
+pub const PANEL_ANIM_MS: u64 = 200;
+/// Left padding of a panel header (icon and title).
+pub const PANEL_HEADER_PAD: f32 = SPACE_XL;
+/// The Organize popover's width and its layout thumbnails.
+pub const ORGANIZE_W: f32 = 340.;
+pub const THUMB_W: f32 = 44.;
+pub const THUMB_H: f32 = 30.;
+/// A popped-out panel's window when it first opens.
+pub const POPOUT_W: f32 = 760.;
+pub const POPOUT_H: f32 = 560.;
+
 /// The one sans-serif family used for everything, prose included.
 pub const FONT_UI: &str = "Segoe UI";
 /// Kept for compatibility; Bhippi no longer draws serif text, so this is the UI family.

@@ -196,6 +196,21 @@ in `crates/bhippi-ui/src/kit.rs`.
 | Sidebar, full (screenshot 27) | nav rows x 12–184, 36 px tall on a 40 px pitch; connector x 195; panel from x 204 | `SIDEBAR_NAV_W` 196, `SIDEBAR_ROW_H` 36, `SIDEBAR_ROW_GAP` 4 |
 | Panel header card | ~33 px tall, ~8 px radius; chips 20–26 px; group label row with a hairline to the right; chat card 36 px | header `PROJECT_TILE` 28 + 4 px round it; `CHIP_H` 24; chat rows `SIDEBAR_ROW_H` |
 | Sidebar bottom bar | icons at y 1054 of 1080, ~26 px from the bottom | `SIDEBAR_BOTTOM_H` 44 |
+| Panel header (screenshots 34, 35) | ~44–47 px from the hairline above to the panel's own toolbar; 14 px icon at ~16 px in, 13 px semibold title ~4 px after it; no hairline under the header | `PANE_HEADER_H` 44, `PANEL_HEADER_PAD` 16, `ICON_SM` 14, `TEXT_UI` 13 |
+| Between panels | one 1 px hairline, no gap; panels square except where they meet the surface's rounded corner | panel borders (`border`), `surface_inner_radius()` |
+| Tiled panels (screenshots 32, 34, 35) | 3 panels: a column of two (Usage over the chat) beside one tall (Pad); 4 panels: three stacked on the left (~30 % wide) and the Editor tall on the right | Bhippi follows the brief instead: the main panel (the first chat) tall on the left, the rest stacked right; equal shares until a divider is dragged |
+
+Panel system (step 4, built 2026-11-26): `PANEL_MIN_W` 240 and
+`PANEL_MIN_H` 140 (drag limits), `DIVIDER_GRIP` 7 (the invisible grip over a
+hairline), `PANEL_ANIM_MS` 200 (ease-out cubic; new panels fade and scale in
+from 96 %, closed ones fade out), `ORGANIZE_W` 340, layout thumbnails
+`THUMB_W` × `THUMB_H` 44 × 30, pop-out windows `POPOUT_W` × `POPOUT_H`
+760 × 560. Code: `app/src/workspace/panel_layout.rs` (pure tiling, dividers,
+animation, saved sets; unit-tested), `panels.rs` (state, drawing,
+persistence), `popout.rs`, `app/src/shell/organize.rs`. Auto-fit rules: 1 =
+full, 2 = side by side, 3 = tall left + two stacked, 4 = 2 × 2, 5–6 = three
+columns in two rows, more = rows of four. Saved per project as the setting
+`panels:<project id>`; named sets as `panel_sets:<project id>`.
 
 Other scale steps (not measured one by one, chosen to fit the above):
 spacing `SPACE_2XS` 2 · `SPACE_XS` 4 · `SPACE_SM` 6 · `SPACE_MD` 8 ·

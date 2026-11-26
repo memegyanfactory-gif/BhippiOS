@@ -320,7 +320,7 @@ impl Shell {
             } else {
                 Vec::new()
             },
-            side_panes: if in_window && panes.len() <= 1 {
+            side_panes: if in_window {
                 workspace.side_tabs().iter().map(|t| t.label().to_string()).collect()
             } else {
                 Vec::new()

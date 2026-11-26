@@ -1,6 +1,5 @@
 //! The top bar's back and forward (the chats opened before and after the
-//! one on screen) and its layout presets (one chat, two side by side, a
-//! grid of four).
+//! one on screen) and its chat presets (one, two or four chats as panels).
 
 use gpui::{Context, Window};
 
@@ -84,15 +83,15 @@ impl LayoutPreset {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Single => "Single",
-            Self::SideBySide => "Side by side",
-            Self::Grid => "Grid",
+            Self::Single => "One chat",
+            Self::SideBySide => "Two chats",
+            Self::Grid => "Four chats",
         }
     }
 
     pub const fn detail(self) -> &'static str {
         match self {
-            Self::Single => "One chat, with its tools beside it",
+            Self::Single => "The focused chat, with its tools",
             Self::SideBySide => "Two chats next to each other",
             Self::Grid => "Up to four chats",
         }
@@ -211,7 +210,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.overview = false;
         let focused = self.focused_chat_id();
         let on_screen: Vec<String> = self.panes.iter().map(|p| p.chat_id.clone()).collect();
         let mut recent: Vec<&bhippi_protocol::Chat> = self.chats.iter().collect();

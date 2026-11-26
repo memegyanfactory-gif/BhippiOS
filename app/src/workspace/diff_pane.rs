@@ -232,7 +232,7 @@ impl Workspace {
             return body.into_any_element();
         }
         let list = self.render_diff_list(&files, theme, cx);
-        if self.side_width() >= LIST_BESIDE_MIN_WIDTH {
+        if self.tool_width(super::PaneTab::Diff) >= LIST_BESIDE_MIN_WIDTH {
             div()
                 .flex()
                 .flex_1()

@@ -198,12 +198,6 @@ impl Workspace {
         }
     }
 
-    /// The sidebar's width now (it animates between the states).
-    pub(super) fn sidebar_width(&self) -> f32 {
-        let (nav, panel) = self.sidebar_openness(Instant::now());
-        width_at(nav, panel)
-    }
-
     /// The widths are still changing.
     pub(super) fn sidebar_animating(&self, now: Instant) -> bool {
         self.sidebar_anim
@@ -496,7 +490,7 @@ impl Workspace {
         let busy =
             self.chats.iter().any(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued));
         let waiting = self.chats.iter().any(|c| c.status == ChatStatus::Waiting);
-        let overview_on = self.overview;
+        let overview_on = self.is_overview();
         let add_open = self.add_menu_open;
         let mission_keys = crate::shortcuts::display_for(cx, crate::shortcuts::MISSION_CONTROL);
 

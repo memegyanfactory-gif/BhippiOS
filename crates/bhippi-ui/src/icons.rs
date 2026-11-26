@@ -79,10 +79,14 @@ pub enum Icon {
     ChevronsRight,
     AlertTriangle,
     Upload,
+    /// Organize: one tall tile and two stacked (the panel layouts).
+    Tiles,
+    /// Dock a popped-out panel back into the window.
+    Dock,
 }
 
 impl Icon {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 67] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -148,6 +152,8 @@ impl Icon {
         Self::ChevronsRight,
         Self::AlertTriangle,
         Self::Upload,
+        Self::Tiles,
+        Self::Dock,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -218,6 +224,8 @@ impl Icon {
             Self::ChevronsRight => "chevrons-right",
             Self::AlertTriangle => "alert-triangle",
             Self::Upload => "upload",
+            Self::Tiles => "tiles",
+            Self::Dock => "dock",
         }
     }
 
@@ -367,6 +375,12 @@ impl Icon {
             }
             Self::Upload => {
                 r#"<path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>"#
+            }
+            Self::Tiles => {
+                r#"<rect width="8" height="18" x="3" y="3" rx="1.5"/><rect width="8" height="7.5" x="13" y="3" rx="1.5"/><rect width="8" height="7.5" x="13" y="13.5" rx="1.5"/>"#
+            }
+            Self::Dock => {
+                r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 10h-4V6"/><path d="m10 10 7-7"/><path d="M3 15h18"/>"#
             }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#

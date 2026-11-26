@@ -217,7 +217,7 @@ impl Workspace {
                         .child("View diff")
                         .child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_muted))
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.show_side_tab(PaneTab::Diff, window, cx);
+                            this.show_panel(PaneTab::Diff, window, cx);
                         })),
                 )
                 .into_any_element()

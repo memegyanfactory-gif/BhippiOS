@@ -149,9 +149,10 @@ impl Shell {
             A::ToggleSidebar,
             Some(crate::shortcuts::display_for(cx, crate::shortcuts::SIDEBAR).into()),
         ));
-        for tab in PaneTab::ALL {
+        // Mission Control has its own entry.
+        for tab in PaneTab::ALL.into_iter().filter(|t| *t != PaneTab::Mission) {
             items.push(action(
-                &format!("Toggle pane: {}", tab.label()),
+                &format!("Toggle panel: {}", tab.label()),
                 tab.icon(),
                 A::TogglePane(tab),
                 None,
@@ -337,7 +338,7 @@ impl Shell {
             A::NewProject => self.start_new_project(window, cx),
             A::Settings(section) => self.open_settings(section, cx),
             A::TogglePane(tab) => {
-                self.workspace.update(cx, |w, cx| w.toggle_side_tab(tab, window, cx));
+                self.workspace.update(cx, |w, cx| w.toggle_panel(tab, window, cx));
                 self.show_workspace(cx);
             }
             A::ToggleSidebar => {
@@ -352,7 +353,7 @@ impl Shell {
             A::MissionControl => self.open_mission_control(cx),
             A::Orchestrator => self.open_orchestrator(cx),
             A::OpenBrowser => {
-                self.workspace.update(cx, |w, cx| w.show_side_tab(PaneTab::Browser, window, cx));
+                self.workspace.update(cx, |w, cx| w.show_panel(PaneTab::Browser, window, cx));
                 self.show_workspace(cx);
             }
         }

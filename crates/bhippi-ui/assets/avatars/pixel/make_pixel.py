@@ -579,7 +579,7 @@ icon("panda", [
     ".wwkkkww",
     ".wkkwkww",
     ".wwkkkww",
-    ".wwwwwwk",
+    ".wwmwwwk",
     "..wwwwwk",
     "...wwwww",
     "....wwww",

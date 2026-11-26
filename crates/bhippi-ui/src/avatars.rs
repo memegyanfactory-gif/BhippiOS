@@ -236,6 +236,7 @@ mod tests {
         for avatar in [
             Avatar::Pixel(1),
             Avatar::Pixel(25),
+            Avatar::Pixel(50),
             Avatar::Builtin(1),
             Avatar::Builtin(50),
             Avatar::File(r"C:\x\a.png".into()),
@@ -243,7 +244,7 @@ mod tests {
             assert_eq!(Avatar::parse(&avatar.to_value()), Some(avatar));
         }
         for bad in
-            ["builtin:0", "builtin:51", "builtin:x", "pixel:0", "pixel:26", "file:", "other:3", ""]
+            ["builtin:0", "builtin:51", "builtin:x", "pixel:0", "pixel:51", "file:", "other:3", ""]
         {
             assert_eq!(Avatar::parse(bad), None, "{bad}");
         }
@@ -261,7 +262,11 @@ mod tests {
         assert!(seen.len() > 40, "defaults use most avatars ({})", seen.len());
         let pixels: std::collections::HashSet<u8> =
             (0..400).map(|i| pixel_default_for(&format!(r"D:\Projects\app-{i}"))).collect();
-        assert_eq!(pixels.len(), usize::from(PIXEL_DEFAULT_POOL), "defaults use every first-set icon");
+        assert_eq!(
+            pixels.len(),
+            usize::from(PIXEL_DEFAULT_POOL),
+            "defaults use every first-set icon"
+        );
         assert!(pixels.iter().all(|n| (1..=PIXEL_DEFAULT_POOL).contains(n)));
         assert_eq!(Avatar::default_for(r"D:\Shop"), Avatar::Pixel(pixel_default_for(r"d:\shop")));
         // A pinned value, so the default never changes between versions.
@@ -291,7 +296,7 @@ mod tests {
             let text = std::str::from_utf8(load(&pixel_path(n)).unwrap()).unwrap();
             assert!(text.starts_with("<svg") && text.contains("crispEdges"), "pixel {n}");
         }
-        assert!(load("avatars/pixel/00.svg").is_none() && load("avatars/pixel/26.svg").is_none());
+        assert!(load("avatars/pixel/00.svg").is_none() && load("avatars/pixel/51.svg").is_none());
         assert_eq!(pixel_path(7), "avatars/pixel/07.svg");
         assert!(load("icons/plus.svg").is_none());
         assert_eq!(builtin_path(7), "avatars/07.svg");

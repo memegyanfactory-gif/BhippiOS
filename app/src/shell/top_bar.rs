@@ -3,7 +3,8 @@
 //! - left: sidebar · back · forward · appearance ▾ · layout ▾
 //! - centre (panel toggles, lit while open): Settings · Usage · Editor ·
 //!   Tasks · Browser
-//! - right: Mission Control · Terminal · Files · Git, then the window buttons.
+//! - right: Organize · Mission Control · Terminal · Files · Git · Session,
+//!   then the window buttons.
 //!
 //! Empty parts of the bar move the window (double-click maximises); every
 //! button takes the mouse from that drag area.
@@ -13,8 +14,8 @@ use std::time::{Duration, Instant};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Segment};
 use bhippi_ui::theme::{
-    GROUP_GAP, ICON_BUTTON, ICON_BUTTON_GAP, ICON_SM, SPACE_MD, SPACE_SM, Theme, UiPrefs,
-    WINDOW_BUTTON_W,
+    GROUP_GAP, ICON_BUTTON, ICON_BUTTON_GAP, ICON_SM, ORGANIZE_W, SPACE_MD, SPACE_SM, Theme,
+    UiPrefs, WINDOW_BUTTON_W,
 };
 use gpui::{
     AnyElement, Context, Rgba, SharedString, Window, WindowControlArea, deferred, div, prelude::*,
@@ -23,15 +24,17 @@ use gpui::{
 
 use super::{Shell, TITLE_BAR_HEIGHT};
 use crate::prefs::{CHAT_TEXT_SIZE_KEY, THEME_KEY, ThemePref};
-use crate::workspace::{LayoutPreset, PaneTab};
+use crate::workspace::{Arrangement, LayoutPreset, PaneTab};
 
 /// The top bar's drop-down menus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BarMenu {
     /// Theme and chat text size.
     Appearance,
-    /// Layout presets.
+    /// Suggested layouts and chat presets.
     Layout,
+    /// The panels' layout and saved panel sets.
+    Organize,
 }
 
 /// Width of the top bar's menus.
@@ -59,8 +62,14 @@ impl Shell {
     /// The smoke run's `topbar` screen: the Terminal panel lit and the
     /// appearance menu open (nothing is saved).
     pub fn demo_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.workspace.update(cx, |w, cx| w.show_side_tab(PaneTab::Terminal, window, cx));
+        self.workspace.update(cx, |w, cx| w.show_panel(PaneTab::Terminal, window, cx));
         self.bar_menu = Some(BarMenu::Appearance);
+        cx.notify();
+    }
+
+    /// The smoke run's `organize` screen: the Organize popover open.
+    pub fn demo_organize(&mut self, cx: &mut Context<Self>) {
+        self.bar_menu = Some(BarMenu::Organize);
         cx.notify();
     }
 
@@ -73,13 +82,13 @@ impl Shell {
 
     /// Toggles a panel from the top bar, closing Settings so it is in view.
     fn toggle_panel(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.workspace.read(cx).is_side_shown(tab);
+        let shown = self.workspace.read(cx).is_panel_open(tab);
         if self.settings_open && shown {
             // The panel is open behind Settings: bring it forward instead.
             self.show_workspace(cx);
             return;
         }
-        self.workspace.update(cx, |w, cx| w.toggle_side_tab(tab, window, cx));
+        self.workspace.update(cx, |w, cx| w.toggle_panel(tab, window, cx));
         self.show_workspace(cx);
     }
 
@@ -90,10 +99,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let workspace = self.workspace.read(cx);
-        let overview = workspace.is_overview();
         let (can_back, can_forward) = (workspace.can_go_back(), workspace.can_go_forward());
         let shown: Vec<PaneTab> =
-            PaneTab::ALL.into_iter().filter(|t| workspace.is_side_shown(*t)).collect();
+            PaneTab::ALL.into_iter().filter(|t| workspace.is_panel_open(*t)).collect();
         let project_folder = workspace.focused_project_path();
         let settings_open = self.settings_open;
         let lit = move |tab: PaneTab| shown.contains(&tab) && !settings_open;
@@ -167,21 +175,20 @@ impl Shell {
             )
             .child(panel("bar-usage", Icon::Gauge, PaneTab::Usage, "Usage", cx))
             .child(panel("bar-editor", Icon::Code, PaneTab::Files, "Editor", cx))
-            .child(panel("bar-tasks", Icon::ListTodo, PaneTab::Session, "Background tasks", cx))
+            .child(panel("bar-tasks", Icon::ListTodo, PaneTab::Tasks, "Background tasks", cx))
             .child(panel("bar-browser", Icon::Globe, PaneTab::Browser, "Browser", cx));
 
         let has_folder = project_folder.is_some();
         let right = group()
             .children(self.render_mic_indicator(theme, cx))
             .children(self.render_update_badge(theme, cx))
+            .child(self.render_menu_button(BarMenu::Organize, theme, window, cx))
             .child(
-                kit::icon_button("bar-mission", Icon::Grid, overview && !self.settings_open, theme)
+                kit::icon_button("bar-mission", Icon::Grid, lit(PaneTab::Mission), theme)
                     .occlude()
                     .tooltip(kit::tooltip(format!("Mission Control ({mission_keys})")))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let on = !overview || this.settings_open;
-                        this.workspace.update(cx, |w, cx| w.set_overview(on, cx));
-                        this.show_workspace(cx);
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.toggle_panel(PaneTab::Mission, window, cx);
                     })),
             )
             .child(panel("bar-terminal", Icon::Terminal, PaneTab::Terminal, "Terminal", cx))
@@ -192,7 +199,8 @@ impl Shell {
                     }
                 },
             ))
-            .child(panel("bar-git", Icon::Branch, PaneTab::Diff, "Git changes", cx));
+            .child(panel("bar-git", Icon::Branch, PaneTab::Diff, "Git changes", cx))
+            .child(panel("bar-session", Icon::PanelRight, PaneTab::Session, "Session", cx));
 
         let maximize_glyph = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
         div()
@@ -240,8 +248,14 @@ impl Shell {
         let (id, glyph, hint) = match menu {
             BarMenu::Appearance => ("bar-appearance", Icon::Palette, "Appearance"),
             BarMenu::Layout => ("bar-layout", Icon::Layout, "Layout"),
+            BarMenu::Organize => ("bar-organize", Icon::Tiles, "Organize panels"),
         };
-        let button = kit::dropdown_button(id, glyph, open, theme)
+        let button = if menu == BarMenu::Organize {
+            kit::icon_button(id, glyph, open, theme)
+        } else {
+            kit::dropdown_button(id, glyph, open, theme)
+        };
+        let button = button
             .occlude()
             .when(!open, |b| b.tooltip(kit::tooltip(hint)))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_bar_menu(menu, cx)));
@@ -253,16 +267,23 @@ impl Shell {
                 let body = match menu {
                     BarMenu::Appearance => self.render_appearance_menu(theme, cx),
                     BarMenu::Layout => self.render_layout_menu(theme, window, cx),
+                    BarMenu::Organize => self.render_organize(theme, cx),
                 };
+                let organize = menu == BarMenu::Organize;
                 d.child(deferred(
-                    div().absolute().top(px(ICON_BUTTON + SPACE_SM)).left_0().child(
-                        kit::popover(format!("{id}-menu"), theme)
-                            .w(px(MENU_W))
-                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                                this.close_bar_menu(cx);
-                            }))
-                            .child(body),
-                    ),
+                    div()
+                        .absolute()
+                        .top(px(ICON_BUTTON + SPACE_SM))
+                        .when(organize, |d| d.right_0())
+                        .when(!organize, |d| d.left_0())
+                        .child(
+                            kit::popover(format!("{id}-menu"), theme)
+                                .w(px(if organize { ORGANIZE_W } else { MENU_W }))
+                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                    this.close_bar_menu(cx);
+                                }))
+                                .child(body),
+                        ),
                 ))
             })
             .into_any_element()
@@ -315,15 +336,36 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The layout presets (the panel system replaces these later).
+    /// The suggested layouts (as in Organize), then how many chats to show.
     fn render_layout_menu(
         &self,
         theme: &Theme,
         _window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let current = self.workspace.read(cx).layout_preset();
+        let workspace = self.workspace.read(cx);
+        let arrangement = workspace.current_arrangement();
+        let current = workspace.layout_preset();
         let mut rows = div().flex().flex_col().child(kit::popover_title("Layout", theme));
+        for choice in Arrangement::ALL {
+            rows = rows.child(
+                kit::menu_row(
+                    SharedString::from(format!("bar-arrange-{}", choice.key())),
+                    Some(super::organize::arrangement_icon(choice)),
+                    choice.label(),
+                    None,
+                    choice == arrangement,
+                    theme,
+                )
+                .tooltip(kit::tooltip(choice.detail()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace.update(cx, |w, cx| w.set_arrangement(choice, cx));
+                    this.bar_menu = None;
+                    this.show_workspace(cx);
+                })),
+            );
+        }
+        rows = rows.child(kit::menu_separator(theme)).child(kit::popover_title("Chats", theme));
         for preset in LayoutPreset::ALL {
             rows = rows.child(
                 kit::menu_row(
@@ -349,7 +391,7 @@ impl Shell {
 /// Minimise / maximise / close, Windows 11 style: 46 px wide, the bar's
 /// full height. Windows itself handles them (the caller gives each its
 /// control area).
-fn window_control(
+pub(crate) fn window_control(
     id: &'static str,
     glyph: Icon,
     close: bool,

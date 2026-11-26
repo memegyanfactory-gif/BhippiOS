@@ -200,7 +200,7 @@ impl Workspace {
         let was_working =
             matches!(before, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting);
         let finished = matches!(after, ChatStatus::Idle | ChatStatus::Done);
-        let watched = !self.overview && self.panes.iter().any(|p| p.chat_id == chat_id);
+        let watched = self.is_chat_visible(chat_id);
         if was_working && finished && !watched {
             self.unseen.insert(chat_id.to_string());
         } else if matches!(after, ChatStatus::Running | ChatStatus::Queued) {
@@ -287,7 +287,7 @@ impl Workspace {
             .filter(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued))
             .count();
         let waiting = self.chats.iter().filter(|c| c.status == ChatStatus::Waiting).count();
-        let overview_on = self.overview;
+        let overview_on = self.is_overview();
         let menu_open = self.app_menu_open;
 
         let logo_row = action_box("nav-logo", menu_open, theme)
@@ -629,7 +629,7 @@ impl Workspace {
         let row_graph: RowGraph = ctx.graphs[ix].clone();
         let (open, focused) = self.open_chats();
         let on_screen = open.contains(&chat.id);
-        let active = focused.as_deref() == Some(chat.id.as_str()) && !self.overview;
+        let active = focused.as_deref() == Some(chat.id.as_str()) && !self.mission_focused();
         let menu_open = self.chat_menu.as_deref() == Some(chat.id.as_str());
         let group: SharedString = format!("chat-{}", chat.id).into();
         let id_for_select = chat.id.clone();

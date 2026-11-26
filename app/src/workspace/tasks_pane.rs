@@ -113,7 +113,7 @@ impl Workspace {
             view,
             loaded: events.len(),
         };
-        self.show_side_tab(PaneTab::Session, window, cx);
+        self.show_panel(PaneTab::Session, window, cx);
         self.sync_tasks_ticker(cx);
         cx.notify();
     }
@@ -194,7 +194,7 @@ impl Workspace {
     }
 
     fn sync_tasks_ticker(&mut self, cx: &mut Context<Self>) {
-        let shown = self.is_side_shown(PaneTab::Session);
+        let shown = self.is_panel_open(PaneTab::Session) || self.is_panel_open(PaneTab::Tasks);
         let running =
             self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned()).is_some_and(|v| {
                 v.read(cx).transcript().tasks().iter().any(|t| t.state == TaskState::Running)
@@ -223,7 +223,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         match &self.tasks.view {
             SessionView::Overview => None,
-            SessionView::Tasks { chat_id } => Some(self.render_task_list(chat_id, theme, cx)),
+            SessionView::Tasks { chat_id } => Some(self.render_task_list(chat_id, true, theme, cx)),
             SessionView::Task { chat_id, task_id, view, .. } => {
                 Some(self.render_task_detail(chat_id, task_id, view, theme, cx))
             }
@@ -271,7 +271,15 @@ impl Workspace {
             .into_any_element()
     }
 
-    fn render_task_list(&self, chat_id: &str, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    /// The Background tasks list; `in_session`: inside the Session panel,
+    /// under a back/close row (the Tasks panel has its own header).
+    pub(super) fn render_task_list(
+        &self,
+        chat_id: &str,
+        in_session: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tasks: Vec<TaskInfo> = self
             .chat_view(chat_id)
             .map(|v| v.read(cx).transcript().tasks().to_vec())
@@ -304,17 +312,15 @@ impl Workspace {
                 cx.notify();
             }),
         );
-        let header = self.subview_header(
-            "Background tasks",
-            Some(
-                hover_box("tasks-clear-box", theme)
-                    .child(clear)
-                    .tooltip(bhippi_ui::kit::tooltip("Clear finished"))
-                    .into_any_element(),
-            ),
-            theme,
-            cx,
-        );
+        let clear = hover_box("tasks-clear-box", theme)
+            .child(clear)
+            .tooltip(bhippi_ui::kit::tooltip("Clear finished"))
+            .into_any_element();
+        let header = if in_session {
+            self.subview_header("Background tasks", Some(clear), theme, cx)
+        } else {
+            div().flex().flex_none().justify_end().px_2().pt_1().child(clear).into_any_element()
+        };
 
         let mut body = div().flex().flex_col().gap_3().p_3();
         body = body.child(section_label("Running", running.len(), theme));
@@ -1060,14 +1066,14 @@ impl Workspace {
         });
         match show {
             "tasks" => {
-                self.show_side_tab(PaneTab::Session, window, cx);
+                self.show_panel(PaneTab::Session, window, cx);
                 self.tasks.open.insert("steps:demo-a".into());
                 self.tasks.open.insert("finished".into());
                 self.tasks.open.insert("step:a-live".into());
                 self.open_task_list(&chat_id, cx);
             }
             "detail" => self.open_task(&chat_id, "demo-a", window, cx),
-            _ => self.show_side_tab(PaneTab::Session, window, cx),
+            _ => self.show_panel(PaneTab::Session, window, cx),
         }
         cx.notify();
     }

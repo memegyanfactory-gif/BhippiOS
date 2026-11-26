@@ -1,5 +1,5 @@
-//! The main window: sidebar, one to four chat panes, the side pane, and the
-//! Mission Control overview of every chat.
+//! The main window: the sidebar and the working surface, where the chats
+//! (one to four) and the tool panels tile themselves (`panels`).
 
 pub mod accounts_ui;
 pub mod agents;
@@ -13,10 +13,12 @@ mod files;
 mod handoff;
 mod history;
 mod overview;
+pub(crate) mod panel_layout;
+mod panels;
+mod popout;
 mod project_panel;
 pub mod pull_request;
 mod session_pane;
-mod side_pane;
 mod sidebar;
 mod sidebar_collapsed;
 mod subchat_ui;
@@ -99,33 +101,63 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
 }
 
 pub use history::LayoutPreset;
+pub use panel_layout::Arrangement;
+pub use panels::PanelKey;
 pub use sidebar_collapsed::SidebarMode;
 
-/// The panes the side column can show; up to two stack top and bottom.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The tool panels (besides the chats) the working surface can show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaneTab {
     /// The session overview: environment, context, changes, background tasks.
     Session,
+    /// The focused chat's background tasks.
+    Tasks,
     Diff,
     Files,
     Terminal,
     Browser,
     /// Token and cost usage (filled in by a later step; an empty state for now).
     Usage,
+    /// Every chat across every project at a glance.
+    Mission,
 }
 
 impl PaneTab {
-    pub const ALL: [Self; 6] =
-        [Self::Session, Self::Diff, Self::Files, Self::Terminal, Self::Browser, Self::Usage];
+    pub const ALL: [Self; 8] = [
+        Self::Session,
+        Self::Tasks,
+        Self::Diff,
+        Self::Files,
+        Self::Terminal,
+        Self::Browser,
+        Self::Usage,
+        Self::Mission,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Session => "Session",
+            Self::Tasks => "Background tasks",
             Self::Diff => "Diff",
             Self::Files => "Files",
             Self::Terminal => "Terminal",
             Self::Browser => "Browser",
             Self::Usage => "Usage",
+            Self::Mission => "Mission Control",
+        }
+    }
+
+    /// The name saved panel sets and the smoke run use.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::Tasks => "tasks",
+            Self::Diff => "diff",
+            Self::Files => "files",
+            Self::Terminal => "terminal",
+            Self::Browser => "browser",
+            Self::Usage => "usage",
+            Self::Mission => "mission",
         }
     }
 
@@ -133,34 +165,28 @@ impl PaneTab {
         use bhippi_ui::icons::Icon;
         match self {
             Self::Session => Icon::PanelRight,
+            Self::Tasks => Icon::ListTodo,
             Self::Diff => Icon::Diff,
             Self::Files => Icon::Folder,
             Self::Terminal => Icon::Terminal,
             Self::Browser => Icon::Globe,
             Self::Usage => Icon::Gauge,
+            Self::Mission => Icon::Grid,
         }
     }
 
     /// The smoke run's and tests' name for a pane ("session", "diff", …).
     pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|t| t.label().eq_ignore_ascii_case(name)).or(match name {
-            "context" | "overview" => Some(Self::Session),
-            _ => None,
-        })
+        Self::ALL
+            .into_iter()
+            .find(|t| t.key().eq_ignore_ascii_case(name) || t.label().eq_ignore_ascii_case(name))
+            .or(match name {
+                "context" | "overview" => Some(Self::Session),
+                "editor" => Some(Self::Files),
+                "git" => Some(Self::Diff),
+                _ => None,
+            })
     }
-}
-
-/// The side column after showing `tab`: kept as is when already there,
-/// added below a single pane, or replacing the bottom one of two.
-fn stack_with(side: &[PaneTab], tab: PaneTab) -> Vec<PaneTab> {
-    let mut side = side.to_vec();
-    if !side.contains(&tab) {
-        if side.len() >= 2 {
-            side.truncate(1);
-        }
-        side.push(tab);
-    }
-    side
 }
 
 /// How to open a chat that is not already on screen.
@@ -198,6 +224,8 @@ pub enum WorkspaceEvent {
 
 /// One chat on screen, with its own live view.
 struct Pane {
+    /// Its panel's id: stays when another chat replaces this one.
+    uid: u64,
     chat_id: String,
     view: Entity<ChatView>,
     /// Newest stored event the view was loaded with; older live updates are skipped.
@@ -240,15 +268,11 @@ pub struct Workspace {
     chats: Vec<Chat>,
     panes: Vec<Pane>,
     focused: usize,
-    /// Mission Control instead of the panes.
-    overview: bool,
+    /// The id the next chat pane gets.
+    next_pane_uid: u64,
     activity: HashMap<String, Activity>,
-    /// The side column's panes, top to bottom (at most two).
-    side: Vec<PaneTab>,
-    /// Share of the side column's height the top pane takes when two are stacked.
-    side_split: f32,
-    /// The side column's width once the user dragged it.
-    side_width: Option<f32>,
+    /// The tool panels, their layout and its animation.
+    panels: panels::Panels,
     changes: changes::ChangesState,
     browser: files::BrowserState,
     /// Session overview sections the user folded away.
@@ -427,11 +451,9 @@ impl Workspace {
             chats: Vec::new(),
             panes: Vec::new(),
             focused: 0,
-            overview: false,
+            next_pane_uid: 0,
             activity: HashMap::new(),
-            side: vec![PaneTab::Session],
-            side_split: 0.5,
-            side_width: None,
+            panels: panels::Panels::default(),
             changes: changes::ChangesState::default(),
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
@@ -563,11 +585,6 @@ impl Workspace {
         }
     }
 
-    /// The side column's panes, top to bottom.
-    pub fn side_tabs(&self) -> &[PaneTab] {
-        &self.side
-    }
-
     pub(crate) fn agent_name(&self, id: &str) -> String {
         self.agents
             .iter()
@@ -589,8 +606,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows one chat alone with the side column showing `tabs`, top to
-    /// bottom, joined by `+` ("diff+terminal"), for screenshots and tests.
+    /// Shows one chat alone with the tool panels `tabs`, joined by `+`
+    /// ("diff+terminal"), for screenshots and tests.
     pub fn show_alone_with_tab(
         &mut self,
         chat_id: &str,
@@ -603,48 +620,13 @@ impl Workspace {
             let other = usize::from(self.focused == 0);
             self.close_pane(other, window, cx);
         }
-        self.side.clear();
-        for tab in tabs.split('+').filter_map(PaneTab::parse).take(2) {
-            self.show_side_tab(tab, window, cx);
+        for tab in self.panels.tools.clone() {
+            self.close_panel(tab, cx);
         }
-    }
-
-    /// Shows `tab` in the side column: below a single pane, or in place of
-    /// the bottom one of two. Already shown panes stay where they are.
-    pub fn show_side_tab(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
-        self.overview = false;
-        self.side = stack_with(&self.side, tab);
-        match tab {
-            PaneTab::Terminal => self.ensure_terminals(window, cx),
-            PaneTab::Files => self.refresh_browser(cx),
-            _ => {}
+        self.panels.auto_fit = true;
+        for tab in tabs.split('+').filter_map(PaneTab::parse) {
+            self.show_panel(tab, window, cx);
         }
-        if tab != PaneTab::Browser {
-            self.refresh_changes(cx);
-        }
-        self.refresh_pane_headers(cx);
-        cx.notify();
-    }
-
-    /// The title bar's pane toggle: shows `tab`, or closes it when it is
-    /// already on screen.
-    pub fn toggle_side_tab(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_side_shown(tab) {
-            self.side.retain(|t| *t != tab);
-            self.refresh_pane_headers(cx);
-            cx.notify();
-        } else {
-            self.show_side_tab(tab, window, cx);
-        }
-    }
-
-    /// Whether `tab` is on screen in the side column.
-    pub fn is_side_shown(&self, tab: PaneTab) -> bool {
-        self.side_pane_shown() && self.side.contains(&tab)
-    }
-
-    fn side_pane_shown(&self) -> bool {
-        !self.side.is_empty() && self.panes.len() <= 1 && !self.overview
     }
 
     /// Gives the Browser pane the browser view. An agent's site prompt or a
@@ -657,8 +639,8 @@ impl Workspace {
     ) {
         cx.subscribe_in(&web, window, |this, _, event, window, cx| match event {
             crate::browser::BrowserViewEvent::NeedsAttention => {
-                if !this.is_side_shown(PaneTab::Browser) && this.panes.len() <= 1 {
-                    this.show_side_tab(PaneTab::Browser, window, cx);
+                if !this.is_panel_visible(PaneTab::Browser) {
+                    this.show_panel(PaneTab::Browser, window, cx);
                 }
             }
         })
@@ -666,22 +648,8 @@ impl Workspace {
         self.web = Some(web);
     }
 
-    /// The radius of the window corner the Browser pane's page touches: the
-    /// frame's when the pane is the bottom one of the side column, else 0.
-    pub fn browser_corner_radius(&self) -> f32 {
-        if self.is_side_shown(PaneTab::Browser) && self.side.last() == Some(&PaneTab::Browser) {
-            surface_inner_radius()
-        } else {
-            0.
-        }
-    }
-
     pub fn web(&self) -> Option<&Entity<crate::browser::BrowserView>> {
         self.web.as_ref()
-    }
-
-    pub fn is_overview(&self) -> bool {
-        self.overview
     }
 
     /// Opens the agent drop-down in the sidebar.
@@ -774,15 +742,6 @@ impl Workspace {
         self.panes.iter().find(|p| p.chat_id == chat_id).map(|p| &p.view)
     }
 
-    pub fn set_overview(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on {
-            self.load_activity();
-        }
-        self.overview = on;
-        self.refresh_pane_headers(cx);
-        cx.notify();
-    }
-
     /// Runs a store call; a failure is shown in the UI instead of being dropped.
     fn with_store<T>(
         &mut self,
@@ -845,7 +804,9 @@ impl Workspace {
         let subscription = cx.subscribe_in(&view, window, move |this, _, event, window, cx| {
             this.on_chat_view_event(&id, event, window, cx);
         });
-        Pane { chat_id: chat_id.to_string(), view, loaded_seq, _subscription: subscription }
+        let uid = self.next_pane_uid;
+        self.next_pane_uid += 1;
+        Pane { uid, chat_id: chat_id.to_string(), view, loaded_seq, _subscription: subscription }
     }
 
     /// Replaces the panes with these chats (up to four), each loaded fresh
@@ -871,7 +832,6 @@ impl Workspace {
             return;
         }
         self.unseen.remove(chat_id);
-        self.overview = false;
         if let Some(project) =
             self.chats.iter().find(|c| c.id == chat_id).map(|c| c.project_id.clone())
         {
@@ -881,7 +841,7 @@ impl Workspace {
             self.focus_pane(ix, window, cx);
             return;
         }
-        let pane = self.new_pane(chat_id, window, cx);
+        let mut pane = self.new_pane(chat_id, window, cx);
         if self.panes.is_empty() {
             self.panes.push(pane);
             self.focused = 0;
@@ -889,6 +849,8 @@ impl Workspace {
             self.panes.insert(self.focused + 1, pane);
             self.focused += 1;
         } else {
+            // The new chat takes the replaced one's panel (no re-layout).
+            pane.uid = self.panes[self.focused].uid;
             self.panes[self.focused] = pane;
         }
         self.refresh_pane_headers(cx);
@@ -901,7 +863,9 @@ impl Workspace {
         }
         let changed = self.focused != ix;
         self.focused = ix;
+        self.panels.focus = None;
         self.note_visit();
+        self.sync_project_panels(window, cx);
         if changed {
             self.refresh_pane_headers(cx);
         }
@@ -928,18 +892,19 @@ impl Workspace {
     /// window-frame corners for every pane.
     fn refresh_pane_headers(&mut self, cx: &mut Context<Self>) {
         let split = self.panes.len() > 1;
-        let count = self.panes.len();
-        let side = self.side_pane_shown();
+        let (layout, _) = self.target_layout();
         for (ix, pane) in self.panes.iter().enumerate() {
             // Which of the working surface's rounded corners the pane touches.
-            let corners = pane_corners(ix, count, side);
+            let key = PanelKey::Chat(pane.uid);
+            let [tl, tr, br, bl] =
+                layout.iter().find(|(k, _)| *k == key).map_or([false; 4], |(_, r)| r.corners());
             let r = |on: bool| px(if on { surface_inner_radius() } else { 0. });
             pane.view.update(cx, |view, cx| {
                 // The chat's name, project and agent sit in its own header
                 // (the top bar holds only icons).
                 view.set_header_visible(true, cx);
-                view.set_top_corners(r(corners.top_left), r(corners.top_right), cx);
-                view.set_bottom_corners(r(corners.bottom_left), r(corners.bottom_right), cx);
+                view.set_top_corners(r(tl), r(tr), cx);
+                view.set_bottom_corners(r(bl), r(br), cx);
             });
             let Some((chat, project)) = self.chat_and_project(&pane.chat_id) else { continue };
             let name = chat.display_name().to_string();
@@ -1287,11 +1252,13 @@ impl Workspace {
                 self.open_provider_setup(agent_id, cx);
             }
             ChatViewEvent::Activated => {
+                self.panels.focus = None;
                 if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id)
                     && ix != self.focused
                 {
                     self.focused = ix;
                     self.note_visit();
+                    self.sync_project_panels(window, cx);
                     self.refresh_pane_headers(cx);
                 }
             }
@@ -1394,7 +1361,7 @@ impl Workspace {
                 .and_then(|a| a.last_line.clone())
                 .unwrap_or_else(|| format!("{name} finished.")),
         };
-        let on_screen = !self.overview && self.panes.iter().any(|p| p.chat_id == chat_id);
+        let on_screen = self.is_chat_visible(chat_id);
         cx.emit(WorkspaceEvent::Notify {
             kind,
             title,
@@ -1478,7 +1445,7 @@ impl Workspace {
         self.projects.clear();
         self.chats.clear();
         self.panes.clear();
-        self.side.clear();
+        self.panels.tools.clear();
         cx.notify();
     }
 
@@ -1617,7 +1584,7 @@ impl Workspace {
 
     /// Fills in Mission Control's "last line" for chats that have not reported
     /// anything since the app started.
-    fn load_activity(&mut self) {
+    pub(super) fn load_activity(&mut self) {
         let missing: Vec<String> = self
             .chats
             .iter()
@@ -1651,7 +1618,7 @@ impl Workspace {
     }
 
     fn toggle_overview(&mut self, _: &ToggleOverview, _: &mut Window, cx: &mut Context<Self>) {
-        self.set_overview(!self.overview, cx);
+        self.set_overview(!self.is_overview(), cx);
     }
 
     fn close_focused_pane(&mut self, _: &ClosePane, window: &mut Window, cx: &mut Context<Self>) {
@@ -1722,14 +1689,15 @@ impl Render for Workspace {
         {
             window.request_animation_frame();
         }
-        if self.is_side_shown(PaneTab::Files) {
+        if self.is_panel_open(PaneTab::Files) {
             self.ensure_file_filter(cx);
         }
         self.sync_session_view(cx);
+        self.sync_panels(now, window, cx);
 
-        // The one inset working surface: the chats (or Mission Control) and
-        // the side column, inside a hairline with a rounded top-left corner,
-        // flush with the window's right and bottom edges (`SURFACE_GAP`).
+        // The one inset working surface: the chats and tool panels tiled,
+        // inside a hairline with a rounded top-left corner, flush with the
+        // window's right and bottom edges (`SURFACE_GAP`).
         let surface = div()
             .relative()
             .flex()
@@ -1743,15 +1711,7 @@ impl Render for Workspace {
             .bg(theme.bg)
             .border_1()
             .border_color(theme.border)
-            .child(if self.overview {
-                self.render_overview(&theme, window, cx)
-            } else {
-                self.render_panes(&theme)
-            })
-            // Room for the chats matters more than the side pane when several are open.
-            .when(self.side_pane_shown(), |root| {
-                root.child(self.render_side_pane(&theme, window, cx))
-            });
+            .child(self.render_panel_surface(&theme, window, cx));
 
         div()
             .key_context("Workspace")
@@ -1776,133 +1736,15 @@ impl Render for Workspace {
     }
 }
 
-impl Workspace {
-    fn render_panes(&self, theme: &Theme) -> AnyElement {
-        if self.panes.is_empty() {
-            return div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .px_6()
-                .child(gpui::img(crate::shell::art::empty_chat()).flex_none().size(px(96.)).mb_2())
-                .child(
-                    div()
-                        .text_size(px(24.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Welcome to Bhippi OS"),
-                )
-                .child(
-                    div()
-                        .text_color(theme.text_muted)
-                        .child("Add a project, then press New to open a chat."),
-                )
-                .into_any_element();
-        }
-
-        // Each chat view is cached: it is laid out again only when it changed
-        // itself, so text streaming into one pane leaves the others alone.
-        let pane = |pane: &Pane| {
-            div().flex_1().min_w_0().min_h_0().child(
-                gpui::AnyView::from(pane.view.clone())
-                    .cached(gpui::StyleRefinement::default().size_full()),
-            )
-        };
-        let divider = || div().flex_none().w(px(1.)).h_full().bg(theme.border);
-        let row = || div().flex().flex_1().min_h_0().w_full();
-
-        // One row for up to two panes; a 2x2 grid for three or four.
-        let rows: Vec<&[Pane]> = if self.panes.len() <= 2 {
-            vec![&self.panes[..]]
-        } else {
-            vec![&self.panes[..2], &self.panes[2..]]
-        };
-        let mut column = div().flex().flex_col().flex_1().min_w_0().h_full();
-        for (r, panes) in rows.into_iter().enumerate() {
-            if r > 0 {
-                column = column.child(div().flex_none().h(px(1.)).w_full().bg(theme.border));
-            }
-            let mut line = row();
-            for (i, p) in panes.iter().enumerate() {
-                if i > 0 {
-                    line = line.child(divider());
-                }
-                line = line.child(pane(p));
-            }
-            column = column.child(line);
-        }
-        column.into_any_element()
-    }
-}
-
 /// The radius of a pane's corner that sits in a corner of the working
 /// surface (just inside its 1 px border).
 pub(crate) fn surface_inner_radius() -> f32 {
     RADIUS_SURFACE - 1.
 }
 
-/// Which corners of the working surface a chat pane touches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct PaneCorners {
-    top_left: bool,
-    top_right: bool,
-    bottom_right: bool,
-    bottom_left: bool,
-}
-
-/// Pane `ix` of `count` (one row for up to two, a 2 x 2 grid for three or
-/// four); `side`: the side column holds the right-hand corners.
-fn pane_corners(ix: usize, count: usize, side: bool) -> PaneCorners {
-    let rows = if count <= 2 { 1 } else { 2 };
-    let (row, col) = if rows == 1 { (0, ix) } else { (ix / 2, ix % 2) };
-    let row_len = if rows == 1 { count } else { (count - row * 2).min(2) };
-    let (first_row, last_row) = (row == 0, row + 1 == rows);
-    let (first_col, last_col) = (col == 0, col + 1 == row_len);
-    PaneCorners {
-        top_left: first_row && first_col,
-        top_right: first_row && last_col && !side,
-        bottom_right: last_row && last_col && !side,
-        bottom_left: last_row && first_col,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn panes_round_the_surface_corners_they_touch() {
-        let all =
-            PaneCorners { top_left: true, top_right: true, bottom_right: true, bottom_left: true };
-        assert_eq!(pane_corners(0, 1, false), all);
-        // The side column takes the right-hand corners.
-        assert_eq!(
-            pane_corners(0, 1, true),
-            PaneCorners { top_left: true, bottom_left: true, ..PaneCorners::default() }
-        );
-        // Two side by side.
-        assert_eq!(
-            pane_corners(1, 2, false),
-            PaneCorners { top_right: true, bottom_right: true, ..PaneCorners::default() }
-        );
-        // Three: two on top, one below spanning the width.
-        assert_eq!(
-            pane_corners(0, 3, false),
-            PaneCorners { top_left: true, ..PaneCorners::default() }
-        );
-        assert_eq!(
-            pane_corners(2, 3, false),
-            PaneCorners { bottom_left: true, bottom_right: true, ..PaneCorners::default() }
-        );
-        assert_eq!(
-            pane_corners(3, 4, false),
-            PaneCorners { bottom_right: true, ..PaneCorners::default() }
-        );
-    }
 
     #[test]
     fn deltas_coalesce_per_chat_and_message() {
@@ -1980,21 +1822,14 @@ mod tests {
     }
 
     #[test]
-    fn side_panes_stack_two_high() {
-        use PaneTab::*;
-        assert_eq!(stack_with(&[], Diff), [Diff]);
-        assert_eq!(stack_with(&[Diff], Terminal), [Diff, Terminal]);
-        // Already shown: nothing moves.
-        assert_eq!(stack_with(&[Diff, Terminal], Diff), [Diff, Terminal]);
-        // A third replaces the bottom one.
-        assert_eq!(stack_with(&[Diff, Terminal], Files), [Diff, Files]);
-    }
-
-    #[test]
     fn pane_names_parse() {
         assert_eq!(PaneTab::parse("diff"), Some(PaneTab::Diff));
         assert_eq!(PaneTab::parse("Terminal"), Some(PaneTab::Terminal));
         assert_eq!(PaneTab::parse("context"), Some(PaneTab::Session));
         assert_eq!(PaneTab::parse("nope"), None);
+        // Every panel's saved name reads back.
+        for tab in PaneTab::ALL {
+            assert_eq!(PaneTab::parse(tab.key()), Some(tab));
+        }
     }
 }
