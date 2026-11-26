@@ -249,6 +249,13 @@ impl ChatHub {
             cwd,
             settings: ChatSettings { model: chat.model, effort: chat.effort, mode: chat.mode },
         };
+        // The chat's actor marks it running a moment later; until then it
+        // still reads as idle, and a `wait_for` straight after this send would
+        // take the old idle for "finished". Mark it queued now (the actor
+        // moves it on to Running, Queued or Error itself).
+        if is_settled(chat.status) {
+            let _ = lock(&self.inner.store).set_chat_status(&chat.id, ChatStatus::Queued);
+        }
         crate::dispatch(
             &self.inner,
             &self.runtime,
