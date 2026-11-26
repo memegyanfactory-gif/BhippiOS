@@ -64,6 +64,11 @@ name and marks (no Anthropic logo). Measurements are approximate, read from
   raised background with 8 px radius and a "⋯" button on the right; an
   unread/running chat shows a small blue dot at the right.
 - Bottom: account row (avatar circle + "Name · Org" + ⌄).
+- Collapsed (the title bar's sidebar button or Ctrl+B, 2026-11-26): one
+  52 px column instead, no separate rail: 36 px icon buttons (New chat,
+  Search, Mission Control, Add project) with tooltips, a hairline, one
+  avatar per project with a status dot, the app menu at the bottom. The
+  width eases out over 180 ms; the choice is remembered.
 
 ## Conversation column
 

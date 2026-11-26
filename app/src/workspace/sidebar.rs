@@ -1,7 +1,8 @@
 //! Sidebar: New / Search / Mission Control, projects with their chats, the
 //! agent picker (under New's chevron) and the version row. Chats with
-//! sub-chats show as a small commit graph (see [`bhippi_ui::graph`]); the
-//! project rail (avatars) sits at the far left when it is on.
+//! sub-chats show as a small commit graph (see [`bhippi_ui::graph`]).
+//! Collapsed, the sidebar is a narrow column of icons and project avatars
+//! instead (see `sidebar_collapsed`); it animates between the two widths.
 
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, Project};
 use std::time::Instant;
@@ -31,12 +32,8 @@ fn sidebar_text(theme: &Theme) -> gpui::Rgba {
 }
 
 impl Workspace {
-    /// The whole sidebar's width: the column, plus the rail when it is on.
-    pub(super) fn sidebar_width(&self) -> f32 {
-        if self.rail { SIDEBAR_WIDTH + super::avatar_ui::RAIL_W } else { SIDEBAR_WIDTH }
-    }
-
-    pub(super) fn render_sidebar(
+    /// The expanded sidebar's column (its frame is `render_sidebar`).
+    pub(super) fn render_expanded_sidebar(
         &self,
         theme: &Theme,
         window: &Window,
@@ -84,6 +81,7 @@ impl Workspace {
                     .rounded(px(8.))
                     .border_1()
                     .border_color(theme.border)
+                    .child(gpui::img(crate::shell::art::empty_folder()).flex_none().size(px(48.)))
                     .child(
                         div()
                             .text_size(px(14.))
@@ -113,28 +111,17 @@ impl Workspace {
             ));
         }
 
-        let column = div()
+        div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
+            .flex_none()
+            // Fixed width, so the rows do not reflow while the sidebar
+            // animates; the frame around it clips what does not fit.
+            .w(px(SIDEBAR_WIDTH - 1.))
             .h_full()
             .child(self.render_actions(theme, cx))
             .child(nav)
-            .child(self.render_account_row(theme, cx));
-        div()
-            .flex()
-            .flex_none()
-            .w(px(self.sidebar_width()))
-            .h_full()
-            .bg(theme.bg_sidebar)
-            .rounded_bl(px(self.frame_radius))
-            .border_r_1()
-            .border_color(theme.border)
-            .when(self.rail && !self.projects.is_empty(), |bar| {
-                bar.child(self.render_rail(theme, window, cx))
-            })
-            .child(column)
+            .child(self.render_account_row(theme, cx))
     }
 
     /// Remembers chats that just appeared; new sub-chats draw their branch in.
@@ -380,7 +367,11 @@ impl Workspace {
     }
 
     /// Under Add project: an existing folder, or a new one in the Projects folder.
-    fn render_add_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_add_menu(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let item = |id: &'static str, glyph: Icon, label: &'static str, detail: &'static str| {
             menu_item(id, glyph, label, detail, theme)
         };
@@ -1034,27 +1025,9 @@ impl Workspace {
             .cursor_pointer()
             .when(open, |row| row.bg(theme.bg_active))
             .when(!open, |row| row.hover(move |s| s.bg(hover_bg)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let just_closed = this
-                    .app_menu_closed_at
-                    .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(300));
-                this.app_menu_open = !this.app_menu_open && !just_closed;
-                cx.notify();
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_app_menu(cx)))
             .when(open, |row| row.child(self.render_app_menu(theme, cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(26.))
-                    .rounded_full()
-                    .bg(theme.bg_active)
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("B"),
-            )
+            .child(gpui::img(crate::shell::art::app_icon()).flex_none().size(px(26.)))
             .child(
                 div()
                     .flex()
@@ -1079,7 +1052,11 @@ impl Workspace {
     }
 
     /// The menu above the Bhippi OS row.
-    fn render_app_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_app_menu(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         use bhippi_core::app_nav::NavTarget;
         let item = |id: &'static str, glyph: Icon, label: &'static str, keys: &'static str| {
             menu_item(id, glyph, label, keys, theme)

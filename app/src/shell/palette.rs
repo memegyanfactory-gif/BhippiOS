@@ -143,7 +143,12 @@ impl Shell {
             A::SwitchTheme,
             None,
         ));
-        items.push(action("Toggle sidebar", Icon::PanelLeft, A::ToggleSidebar, None));
+        items.push(action(
+            "Collapse or expand the sidebar",
+            Icon::PanelLeft,
+            A::ToggleSidebar,
+            Some(crate::shortcuts::display_for(cx, crate::shortcuts::SIDEBAR).into()),
+        ));
         for tab in PaneTab::ALL {
             items.push(action(
                 &format!("Toggle pane: {}", tab.label()),

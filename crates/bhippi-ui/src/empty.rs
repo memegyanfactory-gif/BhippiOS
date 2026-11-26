@@ -1,13 +1,34 @@
 //! The one empty state every pane shows when it has nothing to draw: a
-//! faint 28 px icon, a 14 px title and a muted 13 px line, centred.
+//! faint 28 px icon (or a piece of the app's 3D art), a 14 px title and a
+//! muted 13 px line, centred.
 
-use gpui::{AnyElement, FontWeight, div, prelude::*, px};
+use gpui::{AnyElement, FontWeight, ImageSource, div, img, prelude::*, px};
 
 use crate::icons::{Icon, icon};
 use crate::theme::{TEXT_HEADING, TEXT_UI, Theme};
 
 /// A centred empty state; `detail` may be empty.
 pub fn empty_state(glyph: Icon, title: &str, detail: &str, theme: &Theme) -> AnyElement {
+    centred(
+        icon(glyph).size(px(28.)).text_color(theme.text_faint).into_any_element(),
+        title,
+        detail,
+        theme,
+    )
+}
+
+/// The same with a picture (`side` px square) instead of the icon.
+pub fn empty_state_art(
+    art: ImageSource,
+    side: f32,
+    title: &str,
+    detail: &str,
+    theme: &Theme,
+) -> AnyElement {
+    centred(img(art).flex_none().size(px(side)).into_any_element(), title, detail, theme)
+}
+
+fn centred(visual: AnyElement, title: &str, detail: &str, theme: &Theme) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -17,7 +38,7 @@ pub fn empty_state(glyph: Icon, title: &str, detail: &str, theme: &Theme) -> Any
         .justify_center()
         .gap_2()
         .p_6()
-        .child(icon(glyph).size(px(28.)).text_color(theme.text_faint))
+        .child(visual)
         .child(
             div()
                 .mt_1()

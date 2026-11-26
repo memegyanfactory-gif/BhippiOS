@@ -3,6 +3,7 @@
 
 mod browser;
 mod diagnostics;
+mod env_path;
 mod fuzzy;
 mod instance;
 mod notify;
@@ -130,6 +131,9 @@ fn main() -> Result<()> {
     if run_update_guard().is_some() {
         return Ok(());
     }
+    // A Start-menu launch carries Explorer's PATH from sign-in time; agent
+    // CLIs installed since then would look missing without this.
+    env_path::refresh();
     // The built-in browser's pages are native child windows. GPUI's default
     // DirectComposition surface is drawn above child windows and would hide
     // them, so the window uses a plain swap chain instead.

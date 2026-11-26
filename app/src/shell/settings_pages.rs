@@ -302,8 +302,8 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Settings › Chats: sub-chats (on/off, how many, how deep) and the
-    /// sidebar's project rail.
+    /// Settings › Chats: sub-chats (on/off, how many, how deep) and how the
+    /// collapsed sidebar opens a project.
     fn render_subchat_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use bhippi_core::subchats::SubChatSettings;
         let settings = SubChatSettings::load(
@@ -322,10 +322,7 @@ impl Shell {
                 cx.notify();
             }
         };
-        let (rail, focus) = {
-            let workspace = self.workspace.read(cx);
-            (workspace.rail_on(), workspace.rail_focus_on())
-        };
+        let focus = self.workspace.read(cx).focus_one_project_on();
         let enabled = settings.enabled;
         div()
             .flex()
@@ -364,21 +361,15 @@ impl Shell {
             ))
             .child(heading("Sidebar"))
             .child(setting_row(
-                "Project rail",
-                "A thin strip of project avatars at the sidebar's left edge; click one to jump to \
-                 that project and its chats.",
-                toggle("project-rail", rail).on_click(cx.listener(move |this, _, _, cx| {
-                    this.workspace.update(cx, |w, cx| w.set_rail(!rail, cx));
-                    cx.notify();
-                })),
-            ))
-            .child(setting_row(
                 "Focus one project",
-                "A rail click folds the other projects away.",
-                toggle("project-rail-focus", focus).on_click(cx.listener(move |this, _, _, cx| {
-                    this.workspace.update(cx, |w, cx| w.set_rail_focus(!focus, cx));
-                    cx.notify();
-                })),
+                "Clicking a project's avatar in the collapsed sidebar opens the sidebar on that \
+                 project and folds the other projects away.",
+                toggle("sidebar-focus-project", focus).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.workspace.update(cx, |w, cx| w.set_focus_one_project(!focus, cx));
+                        cx.notify();
+                    },
+                )),
             ))
     }
 
@@ -990,7 +981,31 @@ impl Shell {
         super::settings::page()
             .child(heading("About"))
             .children(self.page_notice(Section::About))
-            .child(div().child(concat!("Bhippi OS ", env!("CARGO_PKG_VERSION"))))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(gpui::img(super::art::app_icon_large()).flex_none().size(px(64.)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(16.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Bhippi OS"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(glass::muted())
+                                    .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                            ),
+                    ),
+            )
             .child(note(
                 "Your chats and settings are stored on this PC. Agent sign-ins stay with each \
                  agent's own CLI.",

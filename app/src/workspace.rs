@@ -16,6 +16,7 @@ pub mod pull_request;
 mod session_pane;
 mod side_pane;
 mod sidebar;
+mod sidebar_collapsed;
 mod subchat_ui;
 mod tasks_pane;
 mod terminal_pane;
@@ -56,6 +57,7 @@ actions!(
     workspace,
     [
         ToggleOverview,
+        ToggleSidebar,
         ClosePane,
         FocusNextPane,
         FindInDiff,
@@ -76,6 +78,15 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
     use crate::shortcuts::{self as s, binding};
     cx.bind_keys([
         binding(&keys(s::MISSION_CONTROL), "ctrl-shift-o", ToggleOverview, Some("Workspace")),
+        binding(&keys(s::SIDEBAR), "ctrl-b", ToggleSidebar, Some("Workspace")),
+        // Inside the Terminal pane the keys go to the shell (Ctrl+B is a
+        // shell and tmux key), not to the sidebar.
+        binding(
+            &keys(s::SIDEBAR),
+            "ctrl-b",
+            gpui::NoAction,
+            Some(bhippi_terminal::view::KEY_CONTEXT),
+        ),
         binding(&keys(s::CLOSE_PANE), "ctrl-w", ClosePane, Some("Workspace")),
         binding(&keys(s::NEXT_PANE), "ctrl-tab", FocusNextPane, Some("Workspace")),
         binding(&keys(s::FIND_IN_DIFF), "ctrl-f", FindInDiff, Some("DiffPane")),
@@ -250,8 +261,12 @@ pub struct Workspace {
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
-    /// The sidebar is shown (the title bar's toggle hides it).
-    sidebar_open: bool,
+    /// The sidebar is the narrow icon column (the title bar's toggle and
+    /// Ctrl+B switch it; remembered between runs).
+    sidebar_collapsed: bool,
+    /// The sidebar's width while it animates: when it started and the
+    /// width it started from.
+    sidebar_anim: Option<(std::time::Instant, f32)>,
     /// Projects whose chat list is folded away.
     collapsed: HashSet<String>,
     /// The sidebar's chat filter, while open.
@@ -292,11 +307,13 @@ pub struct Workspace {
     known_chats: Option<HashSet<String>>,
     /// Each project's avatar (the saved one or its default).
     avatars: HashMap<String, bhippi_ui::avatars::Avatar>,
-    /// The project rail at the sidebar's far left (Settings › Chats).
-    rail: bool,
-    /// A rail click folds the other projects away.
-    rail_focus: bool,
-    /// The project list's scroll position (the rail scrolls it).
+    /// Opening a project from the collapsed sidebar folds the other
+    /// projects away (Settings › Chats › Sidebar).
+    focus_one_project: bool,
+    /// When the collapsed sidebar's Add project menu last closed by a click
+    /// outside it (so that click on its button does not open it again).
+    add_menu_closed_at: Option<std::time::Instant>,
+    /// The project list's scroll position (the collapsed sidebar scrolls it).
     nav_scroll: gpui::ScrollHandle,
     /// The project whose ⋯ menu is open.
     project_menu: Option<String>,
@@ -394,7 +411,8 @@ impl Workspace {
             web: None,
             confirm_remove: None,
             error: None,
-            sidebar_open: true,
+            sidebar_collapsed: false,
+            sidebar_anim: None,
             collapsed: HashSet::new(),
             search: None,
             chat_menu: None,
@@ -414,8 +432,8 @@ impl Workspace {
             born: HashMap::new(),
             known_chats: None,
             avatars: HashMap::new(),
-            rail: true,
-            rail_focus: true,
+            focus_one_project: true,
+            add_menu_closed_at: None,
             nav_scroll: gpui::ScrollHandle::new(),
             project_menu: None,
             avatar_picker: None,
@@ -616,16 +634,6 @@ impl Workspace {
 
     pub fn web(&self) -> Option<&Entity<crate::browser::BrowserView>> {
         self.web.as_ref()
-    }
-
-    pub fn is_sidebar_open(&self) -> bool {
-        self.sidebar_open
-    }
-
-    pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_open = !self.sidebar_open;
-        self.refresh_pane_headers(cx);
-        cx.notify();
     }
 
     pub fn is_overview(&self) -> bool {
@@ -893,11 +901,11 @@ impl Workspace {
             let last_row = row + 1 == rows;
             let col = if rows == 1 { ix } else { ix % 2 };
             let row_len = if rows == 1 { count } else { (count - row * 2).min(per_row) };
-            let left = if last_row && col == 0 && !self.sidebar_open { radius } else { px(0.) };
             let right = if last_row && col + 1 == row_len && !side { radius } else { px(0.) };
             pane.view.update(cx, |view, cx| {
                 view.set_header_visible(split, cx);
-                view.set_bottom_corners(left, right, cx);
+                // The sidebar (wide or narrow) always holds the left corner.
+                view.set_bottom_corners(px(0.), right, cx);
             });
             let Some((chat, project)) = self.chat_and_project(&pane.chat_id) else { continue };
             let name = chat.display_name().to_string();
@@ -1662,7 +1670,10 @@ impl Render for Workspace {
         let theme = active_theme(window, cx);
         let radius = px(self.frame_radius);
         let now = std::time::Instant::now();
-        if self.hover_fx.is_animating(now) || self.graph_animating(now, cx) {
+        if self.hover_fx.is_animating(now)
+            || self.graph_animating(now, cx)
+            || self.sidebar_animating(now)
+        {
             window.request_animation_frame();
         }
         if self.is_side_shown(PaneTab::Files) {
@@ -1673,6 +1684,7 @@ impl Render for Workspace {
         div()
             .key_context("Workspace")
             .on_action(cx.listener(Self::toggle_overview))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
             .on_action(cx.listener(Self::close_focused_pane))
             .on_action(cx.listener(Self::focus_next_pane))
             .relative()
@@ -1683,7 +1695,7 @@ impl Render for Workspace {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .when(self.sidebar_open, |root| root.child(self.render_sidebar(&theme, window, cx)))
+            .child(self.render_sidebar(&theme, window, cx))
             .child(if self.overview {
                 self.render_overview(&theme, window, cx)
             } else {
@@ -1715,6 +1727,7 @@ impl Workspace {
                 .justify_center()
                 .gap_2()
                 .px_6()
+                .child(gpui::img(crate::shell::art::empty_chat()).flex_none().size(px(96.)).mb_2())
                 .child(
                     div()
                         .text_size(px(24.))

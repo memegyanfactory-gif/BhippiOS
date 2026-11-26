@@ -28,7 +28,8 @@ use crate::frame::{CellSpan, CursorKind, Frame, Palette, build_frame};
 use crate::keys::{KeyInput, encode_key, sgr_wheel};
 use crate::terminal::{ExitStatus, Terminal, TerminalOptions, TerminalSize};
 
-const KEY_CONTEXT: &str = "BhippiTerminal";
+/// The terminal's key context (other parts of the app keep their keys out of it).
+pub const KEY_CONTEXT: &str = "BhippiTerminal";
 /// Space between the pane edge and the grid.
 const PADDING: Pixels = px(8.);
 /// Upper bound on frame rate while output streams in.

@@ -1,7 +1,7 @@
 //! Project avatars in the sidebar: the project ⋯ menu ("Change avatar…"),
 //! the picker (the 50 built-in tiles, "Upload image…", "Remove"), saving a
-//! user's picture cropped to a square, and the project rail (one avatar per
-//! project at the sidebar's far left; a click focuses that project).
+//! user's picture cropped to a square, and focusing one project (a click on
+//! its avatar in the collapsed sidebar).
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -18,11 +18,10 @@ use gpui::{
 
 use super::Workspace;
 
-/// Settings keys (Settings › Chats › Sidebar).
-pub const RAIL_KEY: &str = "sidebar.rail";
-pub const RAIL_FOCUS_KEY: &str = "sidebar.rail_focus";
-/// Width of the project rail.
-pub const RAIL_W: f32 = 44.;
+/// Settings key (Settings › Chats › Sidebar): opening a project from the
+/// collapsed sidebar folds the others away. (The key's name is from when
+/// the project avatars had a rail of their own.)
+pub const FOCUS_KEY: &str = "sidebar.rail_focus";
 /// Side of a saved picture, in pixels.
 const PICTURE_SIDE: u32 = 256;
 
@@ -57,29 +56,13 @@ pub fn save_picture(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 impl Workspace {
-    /// Reads the sidebar settings (the rail and its focus mode).
-    pub(super) fn load_sidebar_prefs(&mut self) {
-        self.rail = crate::prefs::get(&self.store, RAIL_KEY).is_none_or(|v| v != "off");
-        self.rail_focus = crate::prefs::get(&self.store, RAIL_FOCUS_KEY).is_none_or(|v| v != "off");
+    pub fn focus_one_project_on(&self) -> bool {
+        self.focus_one_project
     }
 
-    pub fn rail_on(&self) -> bool {
-        self.rail
-    }
-
-    pub fn rail_focus_on(&self) -> bool {
-        self.rail_focus
-    }
-
-    pub fn set_rail(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.rail = on;
-        let _ = crate::prefs::set(&self.store, RAIL_KEY, if on { "on" } else { "off" });
-        cx.notify();
-    }
-
-    pub fn set_rail_focus(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.rail_focus = on;
-        let _ = crate::prefs::set(&self.store, RAIL_FOCUS_KEY, if on { "on" } else { "off" });
+    pub fn set_focus_one_project(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.focus_one_project = on;
+        let _ = crate::prefs::set(&self.store, FOCUS_KEY, if on { "on" } else { "off" });
         cx.notify();
     }
 
@@ -111,8 +94,9 @@ impl Workspace {
         Dot::of(chat.status, self.unseen.contains(&chat.id))
     }
 
-    /// The most pressing dot among a project's chats (for the rail).
-    fn project_dot(&self, project_id: &str) -> Option<Dot> {
+    /// The most pressing dot among a project's chats (for its avatar in the
+    /// collapsed sidebar).
+    pub(super) fn project_dot(&self, project_id: &str) -> Option<Dot> {
         let rank = |dot: Dot| match dot {
             Dot::Waiting => 4,
             Dot::Working => 3,
@@ -208,12 +192,12 @@ impl Workspace {
         .detach();
     }
 
-    /// A rail click: scroll to the project, unfold it and its sub-chats,
-    /// and (in focus mode) fold the other projects away.
+    /// Shows one project: scrolls to it, unfolds it and its sub-chats, and
+    /// (in focus mode) folds the other projects away.
     pub fn focus_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         let Some(ix) = self.projects.iter().position(|p| p.id == project_id) else { return };
         self.collapsed.remove(project_id);
-        if self.rail_focus {
+        if self.focus_one_project {
             let others: Vec<String> =
                 self.projects.iter().filter(|p| p.id != project_id).map(|p| p.id.clone()).collect();
             self.collapsed.extend(others);
@@ -232,77 +216,6 @@ impl Workspace {
         }
         self.nav_scroll.scroll_to_item(ix);
         cx.notify();
-    }
-
-    /// The thin strip of project avatars at the sidebar's far left.
-    pub(super) fn render_rail(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let focused = self.focused_project_id();
-        let mut rail = div()
-            .id("project-rail")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .gap(px(10.))
-            .w(px(RAIL_W))
-            .h_full()
-            .pt(px(12.))
-            .pb_3()
-            .overflow_y_scroll()
-            .border_r_1()
-            .border_color(theme.border);
-        for project in &self.projects {
-            let id = project.id.clone();
-            let selected = focused.as_deref() == Some(project.id.as_str());
-            let avatar = self.project_avatar(&project.id);
-            let badge = self.project_dot(&project.id).map(|dot| {
-                div()
-                    .absolute()
-                    .right(px(-2.))
-                    .bottom(px(-2.))
-                    .p(px(2.))
-                    .rounded_full()
-                    .bg(theme.bg_sidebar)
-                    .child(bhippi_ui::status::dot(dot, 8., false, theme, window, cx))
-            });
-            let hover = theme.bg_hover;
-            rail = rail.child(
-                div()
-                    .id(SharedString::from(format!("rail-{}", project.id)))
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .justify_center()
-                    .size(px(34.))
-                    .rounded(px(10.))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .tooltip(super::sidebar::bhippi_ui_tooltip(project.name.clone(), theme))
-                    // The selected project: a short green bar at the edge, like a branch tip.
-                    .when(selected, |tile| {
-                        tile.child(
-                            div()
-                                .absolute()
-                                .left(px(-5.))
-                                .top(px(9.))
-                                .w(px(3.))
-                                .h(px(16.))
-                                .rounded_full()
-                                .bg(theme.accent_green),
-                        )
-                    })
-                    .child(avatars::avatar(&avatar, 28.))
-                    .children(badge)
-                    .on_click(cx.listener(move |this, _, _, cx| this.focus_project(&id, cx))),
-            );
-        }
-        rail
     }
 
     /// The ⋯ menu of a project header.
@@ -433,7 +346,7 @@ impl Workspace {
                                             div()
                                                 .text_size(px(TEXT_META))
                                                 .text_color(theme.text_muted)
-                                                .child("Shown in the sidebar, the rail, Mission Control and the palette."),
+                                                .child("Shown in the sidebar (wide and collapsed), Mission Control and the palette."),
                                         ),
                                 ),
                         )

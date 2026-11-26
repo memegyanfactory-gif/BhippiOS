@@ -1,0 +1,159 @@
+# Restyle plan: Bhippi laid out like Nexa, in Bhippi's colours
+
+Decided 2026-11-26. Reference: the user's friend's app **Nexa** (v2.0.24).
+Reference pictures: `.smoke/nexa/*.png` (325 frames recorded from the Nexa
+window while the user clicked through it; not in git), overview sheet
+`.smoke/nexa-sheet.png`, and the user's screenshots 17–40 in the session.
+
+## Rules
+
+1. **Layout, spacing, components and motion follow Nexa. Colours stay
+   Bhippi's**: the current dark theme, its greys, the toxic-green accent
+   (#3BE47A) for status and small highlights. Where Nexa uses white for a
+   selected segment or primary button, Bhippi uses its own light/primary token.
+2. Bhippi's own name, logo, icons and wording. Nothing is taken from Nexa's
+   files: no logo, no icon images, no code. Icons are drawn for Bhippi.
+3. Only show what Bhippi really does. No dead buttons.
+4. Every size comes from shared theme tokens; no one-off values.
+5. Power limit: one build at a time, jobs = 6; background animation must be
+   cheap (low frame rate, paused when hidden or when Windows animations are off).
+
+## What Nexa looks like (the spec)
+
+### Frame and top bar (≈ 40 px)
+- Whole window near-black; the working area is one inset surface with a
+  hairline border and ~10 px radius; panels inside are separated by hairlines.
+- Top bar, three groups, 16 px line icons, 28 px hit boxes, tooltip under each:
+  - left: sidebar toggle · back · forward · appearance ▾ · layout presets ▾
+  - centre (panel toggles, lit when open): Settings · Usage · Pad · Editor · Plan · Browser
+  - right: Organize (grid) · Terminal · Files · Git · window buttons
+- A lit toggle has a rounded-square filled background.
+
+### Sidebar: three states
+1. **Full**: nav column with labels (logo row, Plugins, This Machine, New
+   thread, divider, "Projects", One project, Add project, then one row per
+   project: icon tile + name + count badge) and, beside it, the **project
+   panel**.
+2. **Rail + panel**: the nav column shrinks to icons only (≈ 56 px); the
+   project panel stays.
+3. **Rail only**: `«`/`»` hides the project panel too; the bottom utility icons
+   stack vertically.
+- **Connector**: a thin 1 px line with rounded corners runs from the selected
+   project's rail tile up to the project panel's header card.
+- **Project panel**: header card (icon tile 28 px, bold name, chevron).
+  Expanded header shows two chips under it: folder path, git branch.
+  Then groups with a coloured dot and a count pill ("● Active 1", then the
+  other states), a hairline to the right of the label, and thread rows as
+  rounded cards on a left guide line: title, state dot, spinner or warning icon.
+- **Bottom bar**: machine switcher (with badge) · settings · version/update
+  check · list view · filters. Machine popover: "RUN AGENTS ON" → Local, SSH
+  hosts, Add connection.
+- **Icon picker**: popover "Icon for <project>", 5×5 grid of 40 px tiles,
+  selected one ringed, "Upload image" button full width.
+
+### Home (no chat open)
+Centred: logo + small name, "What would you like to work on?" (≈ 22 px),
+machine chip, composer (≈ 600 px wide, 2 rows: text; then + · mode chip ·
+… · model chip · round send), three quick chips under it.
+
+### Chat
+- Header: provider logo · agent name · green dot · chat title ▾, project
+  (icon + name) on a second line; usage chips ("Week 52% · 5-hour 45%").
+- Messages in a centred column (≈ 760 px). User bubble right-aligned, rounded
+  18 px, soft grey. Time divider line with the time at the left.
+- Status line while working: logo + "Thinking deeply" (soft purple shimmer),
+  elapsed seconds right-aligned. Finished/failed turns collapse to one row
+  ("Failed after 46s" with warning icon and a chevron).
+- Error banner: full-width rounded strip, red tint and border, two small
+  outline buttons on the right.
+- Composer docked at the bottom, same component as home. While a turn runs:
+  placeholder "Queue after current task · Tab to steer", red stop button, mic.
+  Under it: mode chip (left) · connection state · model + effort chip · context ring.
+- Background: faint character rain in a few soft columns behind the chat.
+- Floating round logo button bottom-right (opens the Orchestrator in Bhippi).
+
+### Right column
+Three separate rounded cards with their own headers and chevrons:
+Environment (machine, project · path, branch, model · provider), Context,
+Changes. Close button on the first card.
+
+### Panels and auto-layout
+- Every tool is a **panel** with a small header (icon + title). Panels opened
+  from the top bar tile themselves into the working area next to the chat:
+  1 panel = full; 2 = side by side; 3 = one tall + two stacked; 4 = 2×2;
+  more = rows. Opening or closing a panel animates the others to their new
+  rectangles (≈ 200 ms ease-out). Dividers drag to resize; double-click resets.
+- **Organize** popover: "Auto-fit panels" toggle, Layout | Workspace tabs,
+  "Suggested layouts" as rows with a small thumbnail, name, description and
+  "Current" marker (Full focus, Side by side, Chat + tools, Grid).
+- A panel can pop out into its own window (Plan was shown popped out).
+
+### Settings (modal sheet, ≈ 1400 × 950, 12 px radius)
+- Left nav 210 px: logo + "Settings", SCOPE dropdown, search field, then
+  groups with small caps labels (WORKSPACE, SYSTEM), 30 px rows with 14 px
+  icons, selected row filled with a 2 px bar at its left; at the bottom two
+  outline cards (Check for updates + version, Reset all).
+- Content, centred column ≈ 980 px: a **header card** (icon, 20 px title,
+  subtitle, optional action button at right), then **section cards**: bold
+  section title, rows separated by hairlines; each row = title + muted
+  description on the left, control on the right.
+- Controls: pill toggle; segmented control with a filled selected segment;
+  outline buttons with an icon; option tiles (bordered cards, selected one
+  ringed); slider with value.
+- Providers page: one row per agent CLI: logo tile, name, status dot + text
+  ("Team connected", "Sign in needed", "Missing CLI"), chevron to details,
+  toggle. Detail view: install/update/sign-in actions with an embedded
+  terminal sheet, chat models, accounts, auto-switch.
+
+### Usage panel
+Tabs (Overview + one per provider), range dropdown, API value | Tokens
+segment; four stat cards with sparklines; plan-limits card per account;
+activity bar chart + donut; accounts table.
+
+## Mapping to Bhippi
+
+| Nexa | Bhippi |
+|---|---|
+| Top-bar panel toggles | Settings, Usage (new), Editor (Files pane + viewer), Browser, Tasks (Background tasks), Mission Control |
+| Right group | Organize (new), Terminal, Files, Git (Diff pane) |
+| Project panel groups | Active / Needs you / Done / Idle, with sub-chats on git-graph lines |
+| Machine switcher | "This computer" only for now (no SSH yet) |
+| Floating logo button | Opens the Orchestrator bubble |
+| Thinking line | Thinking / Editing <file> / Running <command> / Waiting for you, each with its own small animation |
+| Providers | Agents + Accounts + Models & Keys merged into one Providers page |
+| Icon picker | 25 new pixel-style icons drawn for Bhippi + upload (the 50 vector avatars stay available on a second page) |
+| Welcome | First-run screen: logo, "Welcome to Bhippi OS", Get started → agent setup |
+
+Not planned unless asked (Nexa has them, Bhippi doesn't): Pad (whiteboard),
+Plan (Today/Calendar), Pet, Plugins, SSH machines, phone pairing, license key.
+
+## Build order (one helper at a time)
+
+1. **Tokens and primitives**: spacing/radius/type scale to Nexa's values in
+   `bhippi-ui/theme.rs`, colours unchanged; shared components: card, header
+   card, settings row, pill toggle, segmented control, chip, outline button,
+   option tile, popover, tooltip, count pill, status dot, connector line.
+2. **Frame and top bar**: inset working surface, three icon groups, lit
+   toggles, tooltips.
+3. **Sidebar**: three states, connector line, project panel (header card,
+   chips, state groups, thread cards), bottom bar, icon picker. Builds on the
+   collapsible sidebar already in progress.
+4. **Panel system and auto-layout**: panel registry, tiling rules, animated
+   re-layout, drag dividers, Organize popover with suggested layouts, pop-out.
+   Chat, Terminal, Files/Editor, Diff, Browser, Session, Tasks and Usage all
+   become panels. The current "two stacked side panes" code is replaced.
+5. **Home and chat**: centred home, composer rework, chat header, time
+   dividers, status line with animations, collapsed finished/failed rows,
+   error banner, queue-while-working with Tab to steer, character-rain
+   background, floating button.
+6. **Right column cards** and **Usage panel** (from Bhippi's stored token and
+   cost events and account limits).
+7. **Settings** rebuilt on the new primitives: grouped nav, header cards,
+   section cards; Providers page with detail view.
+8. **Welcome screen**, empty states, light theme pass.
+9. **One final check**: fmt, clippy, tests, smoke, a screenshot of every
+   screen compared side by side with its Nexa frame; then publish an update.
+
+Acceptance for each step: the Bhippi screenshot and the matching Nexa frame
+line up in structure and spacing (within a few pixels at the same window
+size), in Bhippi's colours, with no clipped text at 100/125/150 % scale.

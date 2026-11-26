@@ -14,7 +14,7 @@
 //! - `release <version> [--dry-run] [--skip-checks]`: bumps the workspace
 //!   version, runs fmt, clippy and the tests, commits "Release vX.Y.Z" and
 //!   tags it locally; prints the push command, never pushes (see `release`).
-//! - `icon`: renders the Bhippi mark into the checked-in `.ico` (see `icon`).
+//! - `icon`: builds the checked-in `.ico` and in-app brand images from the 3D renders (see `icon`).
 
 use std::fs::{self, File};
 use std::io::{self, Write};

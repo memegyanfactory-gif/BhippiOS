@@ -94,10 +94,9 @@ impl Workspace {
             }
         }
 
-        let max_width = (f32::from(window.viewport_size().width)
-            - CHAT_MIN_WIDTH
-            - if self.sidebar_open { self.sidebar_width() } else { 0. })
-        .max(MIN_WIDTH);
+        let max_width =
+            (f32::from(window.viewport_size().width) - CHAT_MIN_WIDTH - self.sidebar_width())
+                .max(MIN_WIDTH);
         let focus_ring = theme.focus_ring;
         div()
             .relative()

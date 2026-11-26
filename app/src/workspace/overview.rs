@@ -34,8 +34,9 @@ impl Workspace {
             grid = grid.child(self.render_card(chat, theme, window, cx));
         }
         if self.chats.is_empty() {
-            grid = grid.child(super::diff_pane::empty_state(
-                Icon::Grid,
+            grid = grid.child(bhippi_ui::empty::empty_state_art(
+                crate::shell::art::empty_grid(),
+                64.,
                 "No chats yet",
                 "Press New in the sidebar to start one.",
                 theme,

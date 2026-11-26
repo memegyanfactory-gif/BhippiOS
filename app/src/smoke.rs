@@ -62,7 +62,9 @@
 //!   runs in them), `subchat-folded` (the same, folded), `subchat-dialog`
 //!   ("New sub-chat" over Sun), `status-dots` (every dot state on the
 //!   chats, in memory), `status-dots-overview` (the same in Mission
-//!   Control), `project-rail` (the rail with the first project focused),
+//!   Control), `sidebar-collapsed` (the narrow icon sidebar), `sidebar-expanded`
+//!   (the full one with the first project focused; both in memory, the
+//!   saved choice is left alone),
 //!   `avatar-picker` (the picker for the first project), `settings-subchats`.
 //!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
 //!   in the transcript, the Background tasks list and one subagent's steps),
@@ -148,7 +150,8 @@ pub fn run(
                     }
                     "sidebar-empty" => workspace.demo_no_projects(cx),
                     // Sub-chats and the graph: a made-up tree under Sun (nothing
-                    // runs in it), every dot state, the rail, the avatar picker.
+                    // runs in it), every dot state, the sidebar's two widths, the
+                    // avatar picker.
                     "subchat-tree" => {
                         workspace.demo_subchat_tree("Sun", window, cx);
                         workspace.set_overview(false, cx);
@@ -163,8 +166,9 @@ pub fn run(
                         workspace.demo_status_dots(cx);
                         workspace.set_overview(true, cx);
                     }
-                    "project-rail" => {
-                        workspace.set_rail(true, cx);
+                    "sidebar-collapsed" => workspace.demo_sidebar_collapsed(true, cx),
+                    "sidebar-expanded" => {
+                        workspace.demo_sidebar_collapsed(false, cx);
                         let first = workspace.projects().first().map(|p| p.id.clone());
                         if let Some(first) = first {
                             workspace.focus_project(&first, cx);

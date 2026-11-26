@@ -8475,7 +8475,7 @@ dependencies = [
  "bhippi-updater",
  "getrandom 0.3.4",
  "hex",
- "resvg",
+ "image",
  "zip",
 ]
 

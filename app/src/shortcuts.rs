@@ -63,6 +63,7 @@ pub const SETTINGS: &str = "settings";
 pub const HIDE: &str = "hide";
 pub const QUIT: &str = "quit";
 pub const MISSION_CONTROL: &str = "mission_control";
+pub const SIDEBAR: &str = "sidebar";
 pub const CLOSE_PANE: &str = "close_pane";
 pub const NEXT_PANE: &str = "next_pane";
 pub const FIND_IN_DIFF: &str = "find_in_diff";
@@ -85,6 +86,12 @@ pub const REBINDABLE: &[Rebindable] = &[
         what: "Mission Control",
         scope: Scope::ProjectWindow,
         default: "ctrl-shift-o",
+    },
+    Rebindable {
+        id: SIDEBAR,
+        what: "Collapse or expand the sidebar",
+        scope: Scope::ProjectWindow,
+        default: "ctrl-b",
     },
     Rebindable {
         id: CLOSE_PANE,
@@ -485,6 +492,11 @@ mod tests {
         assert!(matches!(check(&none, NEXT_PANE, &combo("alt-f4")), Err(Refusal::Conflict(_))));
         // Free keys are fine.
         assert_eq!(check(&none, PALETTE, &combo("ctrl-p")), Ok(()));
+        // Ctrl+B is the sidebar's in the project window.
+        assert_eq!(
+            check(&none, CLOSE_PANE, &combo("ctrl-b")),
+            Err(Refusal::Conflict("Collapse or expand the sidebar".into()))
+        );
         // The terminal and the orchestrator do not share keys.
         assert!(!Scope::Terminal.overlaps(Scope::Orchestrator));
         assert!(Scope::Chat.overlaps(Scope::ProjectWindow));

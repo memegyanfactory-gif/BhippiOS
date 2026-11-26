@@ -563,7 +563,7 @@ impl Shell {
     ) -> gpui::AnyElement {
         let workspace = self.workspace.read(cx);
         let overview = workspace.is_overview();
-        let sidebar_open = workspace.is_sidebar_open();
+        let sidebar_collapsed = workspace.is_sidebar_collapsed();
         let shown: Vec<PaneTab> =
             PaneTab::ALL.into_iter().filter(|t| workspace.is_side_shown(*t)).collect();
         let title = if overview {
@@ -629,7 +629,7 @@ impl Shell {
                     )))
                     .child(
                         bar_button("toggle-sidebar", Icon::PanelLeft, false, theme)
-                            .when(!sidebar_open, |b| b.bg(theme.bg_active))
+                            .when(sidebar_collapsed, |b| b.bg(theme.bg_active))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.workspace.update(cx, |w, cx| w.toggle_sidebar(cx));
                             })),
