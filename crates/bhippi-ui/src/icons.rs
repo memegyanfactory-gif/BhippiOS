@@ -21,7 +21,6 @@ pub enum Icon {
     ChevronLeft,
     ChevronRight,
     Close,
-    Menu,
     PanelLeft,
     PanelRight,
     ArrowUp,
@@ -93,7 +92,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 73] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -101,7 +100,6 @@ impl Icon {
         Self::ChevronLeft,
         Self::ChevronRight,
         Self::Close,
-        Self::Menu,
         Self::PanelLeft,
         Self::PanelRight,
         Self::ArrowUp,
@@ -180,7 +178,6 @@ impl Icon {
             Self::ChevronLeft => "chevron-left",
             Self::ChevronRight => "chevron-right",
             Self::Close => "x",
-            Self::Menu => "menu",
             Self::PanelLeft => "panel-left",
             Self::PanelRight => "panel-right",
             Self::ArrowUp => "arrow-up",
@@ -265,7 +262,6 @@ impl Icon {
             Self::ChevronLeft => r#"<path d="m15 18-6-6 6-6"/>"#,
             Self::ChevronRight => r#"<path d="m9 18 6-6-6-6"/>"#,
             Self::Close => r#"<path d="M18 6 6 18"/><path d="m6 6 12 12"/>"#,
-            Self::Menu => r#"<path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/>"#,
             Self::PanelLeft => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>"#
             }

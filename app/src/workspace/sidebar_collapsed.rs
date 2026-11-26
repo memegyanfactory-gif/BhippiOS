@@ -501,7 +501,7 @@ impl Workspace {
                 rail_button_with("rail-logo", self.app_menu_open, theme)
                     .tooltip(kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_app_menu(cx)))
-                    .child(gpui::img(crate::shell::art::mark()).flex_none().size(px(22.))),
+                    .child(gpui::img(crate::shell::art::mark_for(theme)).flex_none().size(px(22.))),
             )
             .when(self.app_menu_open, |d| d.child(self.render_app_menu(theme, cx)));
         let show_panel = (!self.sidebar_mode.panel_shown()).then(|| {

@@ -24,13 +24,19 @@ pub const SIZES: [u32; 6] = [16, 24, 32, 48, 64, 256];
 const SMALL_MAX: u32 = 24;
 
 /// In-app images: `(output name, source render, side in pixels)`.
-pub const APP_IMAGES: [(&str, &str, u32); 6] = [
+pub const APP_IMAGES: [(&str, &str, u32); 9] = [
     // The sidebar's app menu button (26 px).
     ("app-icon-64.png", "bhippi-icon.png", 64),
     // Settings › About (64 px).
     ("app-icon-128.png", "bhippi-icon.png", 128),
     // The Orchestrator pill and header (16 px).
     ("mark-3d-48.png", "bhippi-mark-3d.png", 48),
+    // The same in the light theme: a dark letter, the green ring deepened
+    // (made from the 3D render by recolouring, not a new render).
+    ("mark-3d-light-48.png", "bhippi-mark-3d-light.png", 48),
+    // The first-run welcome screen (64 px), dark and light.
+    ("mark-3d-128.png", "bhippi-mark-3d.png", 128),
+    ("mark-3d-light-128.png", "bhippi-mark-3d-light.png", 128),
     // The sidebar's "No projects yet" card (48 px).
     ("empty-folder-96.png", "empty-folder.png", 96),
     // The welcome screen when no chat is open (96 px).
@@ -165,7 +171,12 @@ mod tests {
 
     #[test]
     fn the_renders_are_square_with_a_transparent_corner() {
-        for name in ["bhippi-icon.png", "bhippi-icon-small.png", "bhippi-mark-3d.png"] {
+        for name in [
+            "bhippi-icon.png",
+            "bhippi-icon-small.png",
+            "bhippi-mark-3d.png",
+            "bhippi-mark-3d-light.png",
+        ] {
             let image = open(&render_path(&root(), name)).unwrap().into_rgba8();
             assert_eq!(image.width(), image.height(), "{name}");
             assert_eq!(image.get_pixel(0, 0)[3], 0, "{name}: the background is transparent");

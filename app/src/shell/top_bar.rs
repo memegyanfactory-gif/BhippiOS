@@ -38,12 +38,12 @@ pub(crate) enum BarMenu {
 }
 
 /// Width of the top bar's menus.
-const MENU_W: f32 = 260.;
+pub(super) const MENU_W: f32 = 260.;
 
 impl Shell {
     /// Opens a top-bar menu, or closes it when it is the one open. A click
     /// on its button right after a click outside closed it does not reopen it.
-    fn toggle_bar_menu(&mut self, menu: BarMenu, cx: &mut Context<Self>) {
+    pub(super) fn toggle_bar_menu(&mut self, menu: BarMenu, cx: &mut Context<Self>) {
         let just_closed =
             self.bar_menu_closed_at.is_some_and(|t| t.elapsed() < Duration::from_millis(250));
         self.bar_menu = if self.bar_menu == Some(menu) || just_closed { None } else { Some(menu) };
@@ -51,7 +51,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn close_bar_menu(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_bar_menu(&mut self, cx: &mut Context<Self>) {
         if self.bar_menu.is_some() {
             self.bar_menu = None;
             self.bar_menu_closed_at = Some(Instant::now());
@@ -327,7 +327,11 @@ impl Shell {
     }
 
     /// Theme (System, Light, Dark) and the chat text size.
-    fn render_appearance_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_appearance_menu(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let current = crate::prefs::theme_pref(&self.store);
         let size = crate::prefs::ui_prefs_from(&self.store).chat_text_size;
         let mut rows = div().flex().flex_col().child(kit::popover_title("Theme", theme));

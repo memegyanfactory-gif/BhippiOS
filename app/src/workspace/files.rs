@@ -187,6 +187,22 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The Editor with no file open (or a folder with no files), with a
+    /// way to the folder in Explorer.
+    fn render_files_empty(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let listed_empty = matches!(&self.browser.tree, Some(Ok(tree)) if tree.is_empty());
+        let dir = self.browser.dir.clone();
+        crate::empty_states::render(
+            crate::empty_states::files_empty(listed_empty),
+            theme,
+            cx.listener(move |_, _, _, _| {
+                if let Some(dir) = &dir {
+                    crate::diagnostics::reveal(dir);
+                }
+            }),
+        )
+    }
+
     /// Open files as tabs over the shown file, or the empty state.
     fn render_viewer(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Some(open) = self.browser.tabs.get(self.browser.active) else {
@@ -194,12 +210,7 @@ impl Workspace {
                 .flex()
                 .flex_1()
                 .min_w_0()
-                .child(empty_state(
-                    Icon::Folder,
-                    "Open files appear here",
-                    "Pick a file in the tree to read it here.",
-                    theme,
-                ))
+                .child(self.render_files_empty(theme, cx))
                 .into_any_element();
         };
 

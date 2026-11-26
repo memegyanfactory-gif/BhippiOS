@@ -557,7 +557,7 @@ impl Workspace {
         let now = Instant::now();
         let frames = self.panels.anim.frames(now);
         if frames.is_empty() {
-            return self.render_welcome(theme);
+            return self.render_no_panels(theme, cx);
         }
         let animating = self.panels.anim.is_animating(now);
         let focused = self.focused_panel();
@@ -607,30 +607,13 @@ impl Workspace {
         root.into_any_element()
     }
 
-    fn render_welcome(&self, theme: &Theme) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .px_6()
-            .child(gpui::img(crate::shell::art::empty_chat()).flex_none().size(px(96.)).mb_2())
-            .child(
-                div()
-                    .text_size(px(24.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Welcome to Bhippi OS"),
-            )
-            .child(
-                div()
-                    .text_color(theme.text_muted)
-                    .child("Add a project, then press New to open a chat."),
-            )
-            .into_any_element()
+    /// Every panel closed: the shared empty state, with a new chat.
+    fn render_no_panels(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        crate::empty_states::render(
+            crate::empty_states::EmptyKind::NoPanels,
+            theme,
+            cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)),
+        )
     }
 
     /// One panel at its place in this frame. Its content is laid out at the

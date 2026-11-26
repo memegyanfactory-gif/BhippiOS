@@ -8,7 +8,9 @@ use std::ops::Range;
 use bhippi_git::{Change, FileChange};
 use bhippi_ui::dialog::{self, ButtonKind};
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family};
+use bhippi_ui::theme::{
+    RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family, with_alpha as tint,
+};
 use gpui::{
     AnyElement, Context, FontWeight, HighlightStyle, Rgba, SharedString, Window, div, prelude::*,
     px, relative,
@@ -203,11 +205,10 @@ impl Workspace {
             None => return empty_state(Icon::Loader, "Looking for changes…", "", theme),
             Some(Err(message)) => return empty_state(Icon::AlertCircle, "No diff", message, theme),
             Some(Ok(files)) if files.is_empty() => {
-                return empty_state(
-                    Icon::CircleCheck,
-                    "No changes",
-                    "The working tree matches the last commit.",
+                return crate::empty_states::render(
+                    crate::empty_states::EmptyKind::NoChanges,
                     theme,
+                    cx.listener(|this, _, _, cx| this.refresh_changes(cx)),
                 );
             }
             Some(Ok(files)) => files.clone(),
@@ -823,10 +824,6 @@ fn name_colour(change: Change, theme: &Theme) -> Rgba {
         Change::Deleted => theme.diff_del,
         Change::Modified | Change::Renamed => theme.text,
     }
-}
-
-fn tint(colour: Rgba, alpha: f32) -> Rgba {
-    Rgba { a: alpha, ..colour }
 }
 
 /// Tabs as four spaces, so code lines up in the monospace column.

@@ -3,7 +3,7 @@
 
 use bhippi_ui::TextInput;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_META, TEXT_UI, active_theme};
+use bhippi_ui::theme::{FONT_UI, RADIUS, TEXT_META, active_theme};
 use gpui::{
     AnyElement, Context, Entity, FontWeight, MouseButton, ScrollHandle, SharedString, Window, div,
     prelude::*, px,
@@ -468,23 +468,20 @@ impl Shell {
             );
         }
         if rows.is_empty() {
-            list = list.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_1()
-                    .py_6()
-                    .text_size(px(TEXT_UI))
-                    .text_color(theme.text_muted)
-                    .child(format!("Nothing matches \"{}\"", query.trim()))
-                    .child(
-                        div()
-                            .text_size(px(TEXT_META))
-                            .text_color(theme.text_faint)
-                            .child("Try a project, a chat's planet name, or an action."),
-                    ),
-            );
+            list = list.child(crate::empty_states::render_with(
+                crate::empty_states::EmptyKind::NoResults,
+                Some(crate::empty_states::no_results_detail(&query)),
+                &theme,
+                cx.listener(|this, _, window, cx| {
+                    if let Some(input) = this.palette.input.clone() {
+                        input.update(cx, |input, cx| {
+                            input.set_text(String::new(), cx);
+                            input.focus(window);
+                        });
+                    }
+                    cx.notify();
+                }),
+            ));
         }
 
         let input = self.palette.input.clone()?;

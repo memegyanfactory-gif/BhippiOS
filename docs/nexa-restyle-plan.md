@@ -223,6 +223,24 @@ read from `Store::usage_since` / `limit_hits_since` over the
 `events_by_type_ts` index. Saved per project as the setting
 `panels:<project id>`; named sets as `panel_sets:<project id>`.
 
+Step 8 (built 2026-11-27): the first-run welcome screen is
+`app/src/shell/welcome.rs` (user's screenshot 17: the mark `WELCOME_MARK`
+64, title `TEXT_DISPLAY` 24, Get started `WELCOME_BUTTON_W` ×
+`WELCOME_BUTTON_H` 300 × 44 with `RADIUS_LG` corners, filled with the text
+colour; its own title bar; footer name and version). It shows until Get
+started is pressed (setting `welcome_done` = `1`), never in the smoke run
+unless forced (`welcome`), and Get started goes to Settings › Providers
+while no agent can run chats, else home. Empty states all come from
+`app/src/empty_states.rs` (which one, words, art, one action; tested)
+drawn by `bhippi_ui::empty::empty_view`. Light theme pass: status
+colours and links keep 4.5:1 on every light surface (success `#137a38`,
+warn `#8a5a00`, danger `#c42020`, link `#1d4ed8`, faint `#666666`,
+progress `#b07d00` for 3:1 graphics), dark danger `#f16464`; count pills
+fill white on light (`Theme::pill_fill`), the off toggle track is darker
+on light (`Theme::toggle_off`); the 3D mark has a light-theme version
+(`mark-3d-light-*.png`, the render recoloured: dark letter, deeper green
+ring) picked by `Theme::is_dark`. `theme::tests` checks all of it.
+
 Other scale steps (not measured one by one, chosen to fit the above):
 spacing `SPACE_2XS` 2 · `SPACE_XS` 4 · `SPACE_SM` 6 · `SPACE_MD` 8 ·
 `SPACE_LG` 12 · `SPACE_XL` 16 · `SPACE_2XL` 20 · `SPACE_3XL` 24; radii

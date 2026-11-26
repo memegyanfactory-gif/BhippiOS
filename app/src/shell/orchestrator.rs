@@ -803,7 +803,7 @@ impl Shell {
             .pl_3()
             .pr_1p5()
             .when(docked, |h| h.border_b_1().border_color(theme.border))
-            .child(img(art::mark()).flex_none().size(px(16.)))
+            .child(img(art::mark_for(theme)).flex_none().size(px(16.)))
             .child(
                 div()
                     .flex_none()

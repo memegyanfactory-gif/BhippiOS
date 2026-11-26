@@ -18,6 +18,27 @@ use gpui::{AnyElement, App, EntityId, Global, IntoElement, Rgba, Styled, Window,
 
 use crate::theme::Theme;
 
+/// A loader icon `size` px square that turns only while `spinning`
+/// (animation costs frames); `id` names its animation.
+pub fn spinner(
+    id: impl Into<gpui::SharedString>,
+    size: f32,
+    color: Rgba,
+    spinning: bool,
+) -> AnyElement {
+    use gpui::{Animation, AnimationExt as _, Transformation, percentage};
+    let base = crate::icons::icon(crate::icons::Icon::Loader).size(px(size)).text_color(color);
+    if !spinning {
+        return base.into_any_element();
+    }
+    base.with_animation(
+        id.into(),
+        Animation::new(Duration::from_millis(900)).repeat(),
+        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+    )
+    .into_any_element()
+}
+
 /// What a chat's dot says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dot {

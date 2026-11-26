@@ -27,17 +27,31 @@ const SEND_SIZE: f32 = 28.;
 /// The floating Orchestrator button.
 const FLOAT_SIZE: f32 = 36.;
 
-/// The Bhippi mark (Branch B, rendered in 3D), for the home screen, the
-/// thinking line and the floating button.
-pub fn mark_image() -> Arc<Image> {
-    static MARK: OnceLock<Arc<Image>> = OnceLock::new();
-    MARK.get_or_init(|| {
-        Arc::new(Image::from_bytes(
-            ImageFormat::Png,
-            include_bytes!("../../assets/brand/app/mark-3d-48.png").to_vec(),
-        ))
-    })
-    .clone()
+/// The Bhippi mark (Branch B, rendered in 3D), for the thinking line and
+/// the floating button: light on the dark theme, dark on the light one.
+pub fn mark_image(theme: &Theme) -> Arc<Image> {
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    if theme.is_dark() {
+        png(&DARK, include_bytes!("../../assets/brand/app/mark-3d-48.png"))
+    } else {
+        png(&LIGHT, include_bytes!("../../assets/brand/app/mark-3d-light-48.png"))
+    }
+}
+
+/// The same at 128 px, for the home screen's 40 px mark.
+pub fn mark_image_large(theme: &Theme) -> Arc<Image> {
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    if theme.is_dark() {
+        png(&DARK, include_bytes!("../../assets/brand/app/mark-3d-128.png"))
+    } else {
+        png(&LIGHT, include_bytes!("../../assets/brand/app/mark-3d-light-128.png"))
+    }
+}
+
+fn png(cell: &OnceLock<Arc<Image>>, bytes: &'static [u8]) -> Arc<Image> {
+    cell.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))).clone()
 }
 
 // The header.
@@ -290,7 +304,7 @@ impl ChatView {
             .justify_center()
             .px(px(SPACE_XL))
             .pb(px(48.))
-            .child(img(mark_image()).flex_none().size(px(40.)))
+            .child(img(mark_image_large(theme)).flex_none().size(px(40.)))
             .child(
                 div()
                     .mt(px(SPACE_XS))
@@ -534,7 +548,7 @@ impl ChatView {
             .shadow_md()
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(img(mark_image()).flex_none().size(px(18.)))
+            .child(img(mark_image(theme)).flex_none().size(px(18.)))
             .tooltip(tooltip("Open the Orchestrator"))
             .on_click(cx.listener(|_, _, _, cx| {
                 cx.stop_propagation();

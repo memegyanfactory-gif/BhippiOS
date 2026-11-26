@@ -80,10 +80,11 @@ fn day_label(day: i64) -> String {
         .unwrap_or_default()
 }
 
-/// The colour of the `ix`-th series.
+/// The colour of the `ix`-th series (the accent is not one: it is the
+/// same blue as links).
 fn series_color(ix: usize, theme: &Theme) -> Rgba {
     let palette =
-        [theme.accent_green, theme.link, theme.progress, theme.warn, theme.accent, theme.danger];
+        [theme.accent_green, theme.link, theme.progress, theme.warn, theme.thinking, theme.danger];
     palette[ix % palette.len()]
 }
 
@@ -278,11 +279,14 @@ impl Workspace {
             .child(self.usage_tabs(&tabs, theme, cx))
             .child(self.usage_title(&shown, theme, cx));
         if all.is_empty() && shown.is_empty() {
-            body = body.child(bhippi_ui::empty::empty_state(
-                Icon::Gauge,
-                "No usage yet",
-                "Token counts appear here as your chats finish turns.",
+            body = body.child(crate::empty_states::render(
+                crate::empty_states::EmptyKind::NoUsage,
                 theme,
+                cx.listener(|_, _, _, cx| {
+                    cx.emit(super::WorkspaceEvent::Navigate(
+                        bhippi_core::app_nav::NavTarget::Settings(Some("Providers".into())),
+                    ));
+                }),
             ));
             return body.into_any_element();
         }
@@ -636,7 +640,7 @@ impl Workspace {
         for group in &groups {
             let (name, line, account) = self.account_names(group);
             let (pill, pill_color) = match account {
-                Some(a) if a.needs_login => ("SIGN IN", theme.progress),
+                Some(a) if a.needs_login => ("SIGN IN", theme.warn),
                 Some(a) if !a.enabled => ("OFF", theme.text_faint),
                 Some(a) if a.is_exhausted(now) => ("USED UP", theme.danger),
                 _ => ("ACTIVE", theme.accent_green),
@@ -1281,4 +1285,27 @@ fn donut(segments: Vec<(f32, Rgba)>, track: Rgba) -> impl IntoElement {
         },
     )
     .size_full()
+}
+
+#[cfg(test)]
+mod tests {
+    use bhippi_ui::theme::contrast;
+
+    use super::*;
+
+    /// Chart series stay apart from each other and visible on the cards
+    /// (3:1 for graphics) in both themes.
+    #[test]
+    fn series_colours_are_distinct_and_visible() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let colors: Vec<Rgba> = (0..6).map(|ix| series_color(ix, &theme)).collect();
+            for (i, a) in colors.iter().enumerate() {
+                assert!(contrast(*a, theme.panel) >= 3., "series {i} on the card");
+                for b in &colors[i + 1..] {
+                    assert_ne!(a, b, "series {i} repeats a colour");
+                }
+            }
+            assert_eq!(series_color(6, &theme), series_color(0, &theme));
+        }
+    }
 }

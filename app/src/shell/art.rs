@@ -6,7 +6,10 @@
 //!   64 px one is served for anything that asks for it; Settings › About
 //!   shows the 128 px one)
 //! - `os/brand/mark-3d-48.png`: the Bhippi mark without its tile (the
-//!   sidebar's logo row and rail, the Orchestrator's pill and panel)
+//!   sidebar's logo row and rail, the Orchestrator's pill and panel);
+//!   `mark-3d-light-48.png` is the same for the light theme (a dark letter)
+//! - `os/brand/mark-3d-128.png`, `mark-3d-light-128.png`: the mark on the
+//!   first-run welcome screen
 //! - `os/brand/empty-*.png`: empty-state art (no projects, no chat open,
 //!   nothing in Mission Control)
 //!
@@ -31,12 +34,24 @@ macro_rules! brand {
 const APP_ICON: (&str, &[u8]) = brand!("app-icon-64.png");
 const APP_ICON_LARGE: (&str, &[u8]) = brand!("app-icon-128.png");
 const MARK: (&str, &[u8]) = brand!("mark-3d-48.png");
+const MARK_LIGHT: (&str, &[u8]) = brand!("mark-3d-light-48.png");
+const MARK_LARGE: (&str, &[u8]) = brand!("mark-3d-128.png");
+const MARK_LARGE_LIGHT: (&str, &[u8]) = brand!("mark-3d-light-128.png");
 const EMPTY_FOLDER: (&str, &[u8]) = brand!("empty-folder-96.png");
 const EMPTY_CHAT: (&str, &[u8]) = brand!("empty-chat-192.png");
 const EMPTY_GRID: (&str, &[u8]) = brand!("empty-grid-128.png");
 
-const ALL: [(&str, &[u8]); 6] =
-    [APP_ICON, APP_ICON_LARGE, MARK, EMPTY_FOLDER, EMPTY_CHAT, EMPTY_GRID];
+const ALL: [(&str, &[u8]); 9] = [
+    APP_ICON,
+    APP_ICON_LARGE,
+    MARK,
+    MARK_LIGHT,
+    MARK_LARGE,
+    MARK_LARGE_LIGHT,
+    EMPTY_FOLDER,
+    EMPTY_CHAT,
+    EMPTY_GRID,
+];
 
 fn source((path, _): (&'static str, &[u8])) -> ImageSource {
     ImageSource::Resource(Resource::Embedded(path.into()))
@@ -47,9 +62,20 @@ pub fn app_icon_large() -> ImageSource {
     source(APP_ICON_LARGE)
 }
 
-/// The Bhippi mark (planet and ring, no tile), up to 24 px.
+/// The Bhippi mark (Branch B, no tile), up to 24 px, light: for the
+/// Orchestrator's pill, which is dark in both themes.
 pub fn mark() -> ImageSource {
     source(MARK)
+}
+
+/// The mark up to 24 px in `theme`'s version (a dark letter on light).
+pub fn mark_for(theme: &bhippi_ui::theme::Theme) -> ImageSource {
+    source(if theme.is_dark() { MARK } else { MARK_LIGHT })
+}
+
+/// The mark up to 64 px (the welcome screen), in `theme`'s version.
+pub fn mark_large_for(theme: &bhippi_ui::theme::Theme) -> ImageSource {
+    source(if theme.is_dark() { MARK_LARGE } else { MARK_LARGE_LIGHT })
 }
 
 /// "No projects yet": an open folder (48 px).

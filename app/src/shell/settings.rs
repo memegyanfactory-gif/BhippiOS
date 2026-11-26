@@ -785,7 +785,7 @@ impl Shell {
             .gap(px(SPACE_MD))
             .h(px(52.))
             .px(px(SPACE_XL))
-            .child(img(super::art::mark()).flex_none().size(px(20.)))
+            .child(img(super::art::mark_for(&glass::theme())).flex_none().size(px(20.)))
             .child(
                 div()
                     .text_size(px(TEXT_HEADING))

@@ -24,6 +24,7 @@ pub(crate) mod top_bar;
 mod updates;
 pub mod voice;
 mod voice_ui;
+mod welcome;
 pub mod window_state;
 
 use std::path::PathBuf;
@@ -58,9 +59,8 @@ pub fn projects_root(store: &SharedStore) -> PathBuf {
 /// The surfaces Settings, dialogs and notices are drawn with, taken from the
 /// current theme (set at the start of each frame), so every page follows
 /// Light / Dark like the rest of the app. Named by role, not colour. Settings
-/// now builds on `bhippi_ui::kit`; some roles stay for pages still to move
-/// onto it (dialogs, a pet page), so unused ones are allowed.
-#[allow(dead_code)]
+/// now builds on `bhippi_ui::kit` (new pages take [`glass::theme`] and the
+/// kit's components); these are the roles its pages still read.
 pub(crate) mod glass {
     use std::cell::Cell;
 
@@ -84,10 +84,6 @@ pub(crate) mod glass {
     fn t() -> Theme {
         THEME.get()
     }
-    /// Sheets and dialogs.
-    pub fn surface() -> Rgba {
-        t().bg
-    }
     /// Menus, notices and cards that float.
     pub fn card() -> Rgba {
         t().popover
@@ -105,26 +101,6 @@ pub(crate) mod glass {
     pub fn faint() -> Rgba {
         t().text_faint
     }
-    /// A settings row (a card on the sheet).
-    pub fn row() -> Rgba {
-        t().bg_raised
-    }
-    /// A button's resting fill.
-    pub fn control() -> Rgba {
-        t().bg_hover
-    }
-    /// A button under the pointer, and the selected item of a list.
-    pub fn control_hover() -> Rgba {
-        t().bg_active
-    }
-    /// The chosen option among several.
-    pub fn selected() -> Rgba {
-        t().bg_active
-    }
-    /// The well a segmented control's options sit in.
-    pub fn well() -> Rgba {
-        t().bg_sidebar
-    }
     pub fn accent() -> Rgba {
         t().accent
     }
@@ -140,10 +116,7 @@ pub(crate) mod glass {
     }
     /// `colour` at `alpha` opacity, for soft tints behind notices.
     pub fn tint(colour: Rgba, alpha: f32) -> Rgba {
-        Rgba { a: alpha, ..colour }
-    }
-    pub fn focus_ring() -> Rgba {
-        t().focus_ring
+        bhippi_ui::theme::with_alpha(colour, alpha)
     }
 }
 
@@ -191,6 +164,8 @@ pub struct Shell {
     organize_tab: organize::OrganizeTab,
     /// The shared components' gallery (the smoke run's `primitives`).
     gallery: bool,
+    /// The first-run welcome screen covers the window (until Get started).
+    welcome: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -288,10 +263,15 @@ impl Shell {
             bar_menu_closed_at: None,
             organize_tab: organize::OrganizeTab::Layout,
             gallery: false,
+            welcome: false,
             _subscriptions: subscriptions,
         };
         if remember_window {
             this.bounds = Some(window.window_bounds());
+            // Never in the smoke and benchmark runs (their `welcome` screen
+            // forces it).
+            this.welcome =
+                welcome::should_show(&this.store.lock().unwrap_or_else(PoisonError::into_inner));
         }
         this.load_settings();
         this.sync_frame(window, cx);
@@ -485,7 +465,8 @@ impl Shell {
             || self.palette.open
             || self.new_project.is_some()
             // The top bar's menus open over the panels.
-            || self.bar_menu.is_some();
+            || self.bar_menu.is_some()
+            || self.welcome;
         let allowed = !covered && workspace.is_panel_visible(PaneTab::Browser);
         // The page's bottom corners follow the surface's where the Browser
         // panel touches them.
@@ -529,6 +510,25 @@ impl Render for Shell {
         let update_note = self.update_badge();
         self.workspace.update(cx, |w, cx| w.set_update_note(update_note, cx));
         let theme = active_theme(window, cx);
+        if self.welcome {
+            return div()
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .bg(theme.bg)
+                .font_family(FONT_UI)
+                .text_color(theme.text)
+                .key_context("BhippiShell")
+                .on_action(|_: &bhippi_ui::focus::FocusNext, window, cx| {
+                    bhippi_ui::focus::move_focus(true, window, cx)
+                })
+                .on_action(|_: &bhippi_ui::focus::FocusPrev, window, cx| {
+                    bhippi_ui::focus::move_focus(false, window, cx)
+                })
+                .child(self.render_welcome(&theme, cx))
+                .children(self.render_error(cx))
+                .into_any_element();
+        }
         let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);
         let computer_strip = self.render_computer_strip(cx);
@@ -586,6 +586,7 @@ impl Render for Shell {
             .children(computer_strip)
             .children(palette)
             .when(perf, |root| root.child(crate::perf::probe()))
+            .into_any_element()
     }
 }
 

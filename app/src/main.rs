@@ -3,6 +3,7 @@
 
 mod browser;
 mod diagnostics;
+mod empty_states;
 mod env_path;
 mod fuzzy;
 mod instance;

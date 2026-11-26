@@ -362,9 +362,11 @@ pub fn pill_toggle(id: impl Into<SharedString>, on: bool, theme: &Theme) -> Stat
         .h(px(TOGGLE_H))
         .rounded_full()
         .cursor_pointer()
-        .bg(if on { theme.accent } else { theme.bg_active })
+        .bg(if on { theme.accent } else { theme.toggle_off() })
         .when(on, |d| d.justify_end())
-        .child(div().size(px(TOGGLE_KNOB)).m(px(inset)).rounded_full().bg(gpui::white()))
+        .child(
+            div().size(px(TOGGLE_KNOB)).m(px(inset)).rounded_full().bg(gpui::white()).shadow_sm(),
+        )
 }
 
 /// One option of a [`segmented`] control: text, an icon, or both.
@@ -527,7 +529,8 @@ pub fn count_pill(count: usize, tint: Option<Rgba>, theme: &Theme) -> Div {
         .min_w(px(COUNT_PILL_H))
         .px(px(SPACE_XS + 1.))
         .rounded_full()
-        .bg(theme.bg_active)
+        .bg(theme.pill_fill())
+        .when(!theme.is_dark(), |p| p.border_1().border_color(theme.border))
         .text_size(px(TEXT_CAPS))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(tint.unwrap_or(theme.text_muted))

@@ -69,6 +69,25 @@ impl Theme {
         }
     }
 
+    /// A dark theme: light text on dark surfaces. Art and highlights that
+    /// come in two versions pick theirs by this.
+    pub fn is_dark(&self) -> bool {
+        contrast(self.bg, rgb(0x000000)) < contrast(self.bg, rgb(0xffffff))
+    }
+
+    /// The fill of a count pill: a step up from the sidebar on the dark
+    /// theme; white on the light one, where a grey fill would dim the
+    /// coloured counts below 4.5:1.
+    pub fn pill_fill(&self) -> Rgba {
+        if self.is_dark() { self.bg_hover } else { self.bg_raised }
+    }
+
+    /// A pill toggle's track while off: the white knob needs a darker
+    /// track than the light theme's selected-row grey to stand out.
+    pub fn toggle_off(&self) -> Rgba {
+        if self.is_dark() { self.bg_active } else { mix(self.bg_active, self.text_faint, 0.45) }
+    }
+
     pub fn light() -> Self {
         Self {
             bg: rgb(0xfafafa),
@@ -80,22 +99,25 @@ impl Theme {
             text: rgb(0x1d1d1d),
             // Secondary text keeps 4.5:1 on every light surface (WCAG AA).
             text_muted: rgb(0x555555),
-            text_faint: rgb(0x6b6b6b),
+            text_faint: rgb(0x666666),
             accent: rgb(0x2563eb),
-            success: rgb(0x16a34a),
-            warn: rgb(0xb7791f),
-            danger: rgb(0xdc2626),
+            // Status colours are read as text ("Signed in", "2 failed", +N
+            // counts), so they keep 4.5:1 on every light surface too.
+            success: rgb(0x137a38),
+            warn: rgb(0x8a5a00),
+            danger: rgb(0xc42020),
             code_bg: rgb(0xf2f2f2),
             code_border: rgb(0xe3e3e3),
             user_bubble: rgb(0xececec),
-            link: rgb(0x2563eb),
+            link: rgb(0x1d4ed8),
             selection: rgba(0x2563eb33),
-            danger_soft: rgba(0xdc262612),
-            warn_soft: rgba(0xb7791f14),
+            danger_soft: rgba(0xc4202012),
+            warn_soft: rgba(0x8a5a0014),
             panel: rgb(0xf6f6f6),
-            diff_add: rgb(0x16a34a),
-            diff_del: rgb(0xdc2626),
-            progress: rgb(0xd99a00),
+            diff_add: rgb(0x137a38),
+            diff_del: rgb(0xc42020),
+            // Deep enough for a ring or a chart line on light surfaces (3:1).
+            progress: rgb(0xb07d00),
             focus_ring: rgb(0x3b82f6),
             window_border: rgb(0xcfcfcf),
             popover: rgb(0xffffff),
@@ -121,17 +143,17 @@ impl Theme {
             accent: rgb(0x3b82f6),
             success: rgb(0x57d68d),
             warn: rgb(0xd7a35b),
-            danger: rgb(0xf06060),
+            danger: rgb(0xf16464),
             code_bg: rgb(0x1a1a1a),
             code_border: rgb(0x2e2e2e),
             user_bubble: rgb(0x2a2a2a),
             link: rgb(0x6aa3f8),
             selection: rgba(0x3b82f655),
-            danger_soft: rgba(0xf060601a),
+            danger_soft: rgba(0xf164641a),
             warn_soft: rgba(0xd7a35b14),
             panel: rgb(0x1e1e1e),
             diff_add: rgb(0x57d68d),
-            diff_del: rgb(0xf06060),
+            diff_del: rgb(0xf16464),
             progress: rgb(0xf5b400),
             focus_ring: rgb(0x3b82f6),
             window_border: rgb(0x3a3a3a),
@@ -214,6 +236,8 @@ pub const TEXT_META: f32 = 12.;
 pub const TEXT_UI: f32 = 13.;
 pub const TEXT_HEADING: f32 = 14.;
 pub const TEXT_TITLE: f32 = 20.;
+/// The one big line of a whole-window screen ("Welcome to Bhippi OS").
+pub const TEXT_DISPLAY: f32 = 24.;
 
 /// Icon glyph sizes: regular (top bar, menus, header cards), small (pane
 /// headers, chips) and extra small (chevrons beside a label).
@@ -323,6 +347,15 @@ pub const DONUT: f32 = 148.;
 /// The donut ring's thickness.
 pub const DONUT_RING: f32 = 12.;
 
+// The first-run welcome screen (Nexa's, user's screenshot 17: the mark
+// ~45 px, a 24 px title, a 300 × 44 button with ~10 px corners).
+
+/// The mark above the welcome title.
+pub const WELCOME_MARK: f32 = 64.;
+/// The welcome screen's Get started button.
+pub const WELCOME_BUTTON_W: f32 = 300.;
+pub const WELCOME_BUTTON_H: f32 = 44.;
+
 /// The one sans-serif family used for everything, prose included.
 pub const FONT_UI: &str = "Segoe UI";
 /// Kept for compatibility; Bhippi no longer draws serif text, so this is the UI family.
@@ -398,6 +431,11 @@ pub fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }
 }
 
+/// `colour` at `alpha` opacity (soft tints behind notices, diff lines).
+pub fn with_alpha(colour: Rgba, alpha: f32) -> Rgba {
+    Rgba { a: alpha, ..colour }
+}
+
 /// WCAG contrast ratio of two opaque colours (1 to 21).
 pub fn contrast(a: Rgba, b: Rgba) -> f32 {
     fn luminance(c: Rgba) -> f32 {
@@ -413,6 +451,25 @@ pub fn contrast(a: Rgba, b: Rgba) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_theme_knows_it_is_dark_or_light() {
+        assert!(Theme::dark().is_dark());
+        assert!(!Theme::light().is_dark());
+    }
+
+    /// The toxic green keeps its light variant: deeper, still green, and
+    /// apart from the plain success colour.
+    #[test]
+    fn the_green_has_a_light_variant() {
+        let (dark, light) = (Theme::dark(), Theme::light());
+        assert_ne!(dark.accent_green, light.accent_green);
+        for theme in [dark, light] {
+            let g = theme.accent_green;
+            assert!(g.g > g.r && g.g > g.b, "still green");
+            assert_ne!(g, theme.success);
+        }
+    }
 
     #[test]
     fn contrast_matches_known_values() {
@@ -448,6 +505,65 @@ mod tests {
                 let ratio = contrast(theme.accent_green, bg);
                 assert!(ratio >= 4.5, "{name}: green on {surface} is {ratio:.2}:1");
             }
+            // Status colours and links are read as text (a provider's
+            // "Signed in", "2 failed", +N / −N counts, the thinking line).
+            let status = [
+                ("success", theme.success),
+                ("warn", theme.warn),
+                ("danger", theme.danger),
+                ("diff add", theme.diff_add),
+                ("diff del", theme.diff_del),
+                ("link", theme.link),
+                ("thinking", theme.thinking),
+            ];
+            for (surface, bg) in surfaces {
+                for (role, fg) in status {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 4.5, "{name}: {role} on {surface} is {ratio:.2}:1");
+                }
+            }
+            // The user's bubble and the welcome screen's Get started button
+            // (the background's colour on a text-coloured fill).
+            let bubble = contrast(theme.text, theme.user_bubble);
+            assert!(bubble >= 4.5, "{name}: text on the user bubble is {bubble:.2}:1");
+            let primary = contrast(theme.bg, theme.text);
+            assert!(primary >= 4.5, "{name}: the primary button is {primary:.2}:1");
+            // Icons, rings and toggles in the accent are UI marks: 3:1.
+            for (surface, bg) in surfaces {
+                for (role, fg) in [("accent", theme.accent), ("focus ring", theme.focus_ring)] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 3., "{name}: {role} on {surface} is {ratio:.2}:1");
+                }
+            }
+            // Progress rings, chart lines and series colours are graphics: 3:1.
+            for (surface, bg) in surfaces {
+                for (role, fg) in [("progress", theme.progress), ("green", theme.accent_green)] {
+                    let ratio = contrast(fg, bg);
+                    assert!(ratio >= 3., "{name}: {role} on {surface} is {ratio:.2}:1");
+                }
+            }
+            // White on the filled buttons (primary, danger) and toggles.
+            for (role, fill) in [("accent", theme.accent), ("danger", theme.danger)] {
+                let ratio = contrast(rgb(0xffffff), fill);
+                assert!(ratio >= 3., "{name}: white on {role} is {ratio:.2}:1");
+            }
+            // Count pills: their coloured numbers on the pill's fill.
+            let tints = [
+                ("green", theme.accent_green),
+                ("warn", theme.warn),
+                ("muted", theme.text_muted),
+                ("faint", theme.text_faint),
+            ];
+            for (role, fg) in tints {
+                let ratio = contrast(fg, theme.pill_fill());
+                assert!(ratio >= 4.5, "{name}: {role} count on its pill is {ratio:.2}:1");
+            }
+            // Menu rows' trailing hints stay readable under the pointer.
+            let hint = contrast(theme.text_faint, theme.bg_hover);
+            assert!(hint >= 4.5, "{name}: faint on hover is {hint:.2}:1");
+            // A toggle's white knob shows on its off track.
+            let knob = contrast(rgb(0xffffff), theme.toggle_off());
+            assert!(knob >= 1.8, "{name}: the off toggle's knob is {knob:.2}:1");
             // Resting graph lines stay quiet but visible on the sidebar.
             let line = contrast(theme.graph_line, theme.bg_sidebar);
             assert!((1.3..3.).contains(&line), "{name}: graph line is {line:.2}:1");

@@ -50,6 +50,11 @@ impl Tree {
         root
     }
 
+    /// No files at all (a folder with nothing in it).
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && self.dirs.values().all(Tree::is_empty)
+    }
+
     fn sort(&mut self) {
         self.files.sort_by_key(|f| SortKey::new(f));
         self.files.dedup();
@@ -148,6 +153,12 @@ mod tests {
 
     fn names(rows: &[TreeRow]) -> Vec<String> {
         rows.iter().map(|r| format!("{}{}", "  ".repeat(r.depth), r.name)).collect()
+    }
+
+    #[test]
+    fn an_empty_folder_lists_nothing() {
+        assert!(Tree::new([]).is_empty());
+        assert!(!tree().is_empty());
     }
 
     #[test]

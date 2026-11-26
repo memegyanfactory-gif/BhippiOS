@@ -120,10 +120,23 @@ impl Workspace {
             .pb(px(SPACE_LG))
             .overflow_y_scroll();
         if chats.is_empty() {
-            body = body.child(faint_note(
-                if query.is_some() { "No matching chats" } else { "No chats yet" },
+            let searching = query.is_some();
+            let kind = crate::empty_states::chats_empty(searching);
+            let detail = query.as_deref().map(crate::empty_states::no_results_detail);
+            let project_id = project.id.clone();
+            body = body.child(div().flex().flex_none().child(crate::empty_states::render_with(
+                kind,
+                detail,
                 theme,
-            ));
+                cx.listener(move |this, _, window, cx| {
+                    if searching {
+                        this.search = None;
+                    } else {
+                        this.create_chat(&project_id, OpenMode::Replace, window, cx);
+                    }
+                    cx.notify();
+                }),
+            )));
         } else {
             body =
                 body.children(self.render_chat_groups(&chats, query.is_some(), theme, window, cx));
@@ -342,37 +355,13 @@ impl Workspace {
         out
     }
 
-    /// The panel with no project yet: what a project is, and the two ways
-    /// to add one.
+    /// The panel with no project yet: the shared empty state, adding one.
     fn render_no_projects(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let hover = theme.bg_active;
-        let button = |id: &'static str, glyph: Icon, label: &'static str| {
-            kit::outline_button(id, Some(glyph), label, theme).w_full().hover(move |s| s.bg(hover))
-        };
-        kit::card(theme)
-            .gap(px(SPACE_MD))
-            .p(px(SPACE_LG))
-            .child(gpui::img(crate::shell::art::empty_folder()).flex_none().size(px(48.)))
-            .child(
-                div()
-                    .text_size(px(TEXT_HEADING))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("No projects yet"),
-            )
-            .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(
-                "A project is a folder the agents work in. Add one you already have, \
-                 or start a new one in your Projects folder.",
-            ))
-            .child(
-                button("empty-add-project", Icon::Folder, "Open folder…").on_click(
-                    cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
-                ),
-            )
-            .child(
-                button("empty-new-project", Icon::Plus, "New project…").on_click(
-                    cx.listener(|_, _, _, cx| cx.emit(super::WorkspaceEvent::NewProject)),
-                ),
-            )
+        crate::empty_states::render(
+            crate::empty_states::EmptyKind::NoProjects,
+            theme,
+            cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
+        )
     }
 }
 

@@ -109,6 +109,8 @@
 //!   `settings-agents`, `settings-accounts` and `settings-models`
 //!   (Providers), `settings-chats` (Projects), `settings-keyboard`
 //!   (Shortcuts), `settings-allow-rules` (Rules), `settings-updates` (About).
+//!   Nexa restyle step 8 (2026-11-27, added, not run): `welcome` (the
+//!   first-run welcome screen, forced; Get started is not pressed).
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -513,6 +515,8 @@ pub fn run(
                 // menu open; the shared components' gallery.
                 "topbar" => shell.demo_topbar(window, cx),
                 "primitives" => shell.demo_primitives(cx),
+                // The first-run welcome screen, forced (nothing is saved).
+                "welcome" => shell.demo_welcome(cx),
                 "organize" => shell.demo_organize(cx),
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),

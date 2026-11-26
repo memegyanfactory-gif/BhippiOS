@@ -23,9 +23,8 @@ use bhippi_ui::theme::{
 };
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, Corner, FontWeight, MouseButton, Rgba,
-    SharedString, Transformation, Window, anchored, canvas, deferred, div, percentage, point,
-    prelude::*, px,
+    AnyElement, Context, Corner, FontWeight, MouseButton, Rgba, SharedString, Window, anchored,
+    canvas, deferred, div, point, prelude::*, px,
 };
 
 use super::sidebar_collapsed::{Anchor, anchor_probe, attention_badge};
@@ -292,7 +291,7 @@ impl Workspace {
 
         let logo_row = action_box("nav-logo", menu_open, theme)
             .tooltip(kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
-            .child(gpui::img(crate::shell::art::mark()).flex_none().size(px(22.)))
+            .child(gpui::img(crate::shell::art::mark_for(theme)).flex_none().size(px(22.)))
             .child(
                 div()
                     .flex_1()
@@ -957,16 +956,7 @@ pub(super) fn status_dot(
 
 /// A small spinner; it turns only while `spinning` (animation costs frames).
 fn spinner(id: &str, color: Rgba, spinning: bool) -> AnyElement {
-    let base = icon(Icon::Loader).size(px(ICON_SM - 2.)).text_color(color);
-    if !spinning {
-        return base.into_any_element();
-    }
-    base.with_animation(
-        SharedString::from(format!("sidebar-spin-{id}")),
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-    )
-    .into_any_element()
+    bhippi_ui::status::spinner(format!("sidebar-spin-{id}"), ICON_SM - 2., color, spinning)
 }
 
 /// The box of a nav row: 36 px, 8 px corners, the lit fill when `selected`.

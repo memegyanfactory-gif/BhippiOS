@@ -336,12 +336,23 @@ impl Render for BrowserView {
         let theme = active_theme(window, cx);
         self.input_focused = self.url_input.focus_handle(cx).is_focused(window);
         let active = self.active_tab().cloned();
-        let content = match &active {
-            None => {
+        let empty = crate::empty_states::browser_empty(
+            active.as_ref().map(|tab| tab.url.as_str()),
+            active.as_ref().is_some_and(|tab| matches!(tab.owner, TabOwner::User)),
+            active
+                .as_ref()
+                .is_some_and(|tab| tab.loading || tab.failed.is_some() || tab.error.is_some()),
+        );
+        let content = match (&active, empty) {
+            (_, Some(kind)) => {
                 self.host.hide();
-                empty_state(&theme)
+                self.render_empty(kind, &theme, cx)
             }
-            Some(tab) if tab.error.is_some() => {
+            (None, None) => {
+                self.host.hide();
+                div().into_any_element()
+            }
+            (Some(tab), None) if tab.error.is_some() => {
                 self.host.hide();
                 let detail = format!(
                     "{} WebView2 must be installed for the built-in browser.",
@@ -349,7 +360,7 @@ impl Render for BrowserView {
                 );
                 message_state(Icon::AlertCircle, "This tab could not start", &detail, &theme)
             }
-            Some(tab) => {
+            (Some(tab), None) => {
                 let (host, id, allowed) = (self.host.clone(), tab.id, self.allowed);
                 let corner = self.corner_radius;
                 // The page is a native window: place it over this area once laid out.
@@ -400,6 +411,28 @@ impl Render for BrowserView {
 }
 
 impl BrowserView {
+    /// No tab, or a blank tab of the user's: the shared empty state, with
+    /// a new tab or the address field.
+    fn render_empty(
+        &self,
+        kind: crate::empty_states::EmptyKind,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let no_tabs = kind == crate::empty_states::EmptyKind::NoTabs;
+        crate::empty_states::render(
+            kind,
+            theme,
+            cx.listener(move |this, _, window, cx| {
+                if no_tabs {
+                    this.new_tab(None, window, cx);
+                } else {
+                    this.url_input.update(cx, |i, _| i.focus(window));
+                }
+            }),
+        )
+    }
+
     fn render_tab_strip(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let mut strip = div()
             .id("browser-tabs")
@@ -852,22 +885,13 @@ fn tab_chip(
                     .px_1()
                     .rounded(px(RADIUS_SM))
                     .bg(theme.bg_hover)
-                    .text_color(theme.accent)
+                    .text_color(theme.link)
                     .text_size(px(TEXT_META))
                     .font_weight(FontWeight::MEDIUM)
                     .child(name),
             )
         })
         .child(div().flex_1().min_w_0().truncate().child(label))
-}
-
-fn empty_state(theme: &Theme) -> AnyElement {
-    message_state(
-        Icon::Globe,
-        "Browse with your agents",
-        "Type a URL or ask the agent to open a site. It can read, click, and type.",
-        theme,
-    )
 }
 
 /// What the address field shows for a URL: nothing for a blank tab or a

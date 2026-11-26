@@ -19,11 +19,10 @@ use bhippi_protocol::{
     PlanItemStatus, ToolKind,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, App, Context, Div, Entity, EventEmitter,
-    FocusHandle, Focusable, FontWeight, HighlightStyle, Hsla, KeyBinding, ListAlignment,
-    ListOffset, ListState, MouseButton, Pixels, ScrollHandle, SharedString, Stateful,
-    StyleRefinement, StyledText, Subscription, Task, Transformation, Window, actions, div, font,
-    list, percentage, prelude::*, px, relative,
+    AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, HighlightStyle, Hsla, KeyBinding, ListAlignment, ListOffset, ListState,
+    MouseButton, Pixels, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText,
+    Subscription, Task, Window, actions, div, font, list, prelude::*, px, relative,
 };
 
 pub use self::chrome::{HOME_TITLE, is_busy, mark_image};
@@ -2268,16 +2267,7 @@ fn plan_card(items: &[PlanItem], running: bool, theme: &Theme) -> impl IntoEleme
 
 /// A 16 px spinner; it turns only while `spinning` (animation costs frames).
 pub(super) fn spinner(id: &str, color: gpui::Rgba, spinning: bool) -> AnyElement {
-    let base = icon(Icon::Loader).text_color(color);
-    if !spinning {
-        return base.into_any_element();
-    }
-    base.with_animation(
-        SharedString::from(format!("spin-{id}")),
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
-    )
-    .into_any_element()
+    crate::status::spinner(format!("spin-{id}"), crate::theme::ICON, color, spinning)
 }
 
 fn error_notice(error: &ErrorNotice, theme: &Theme) -> impl IntoElement {

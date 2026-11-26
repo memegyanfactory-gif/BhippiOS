@@ -322,6 +322,22 @@ impl Workspace {
             div().flex().flex_none().justify_end().px_2().pt_1().child(clear).into_any_element()
         };
 
+        if running.is_empty() && finished.is_empty() {
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(header)
+                .child(crate::empty_states::render(
+                    crate::empty_states::EmptyKind::NoTasks,
+                    theme,
+                    cx.listener(|this, _, window, cx| {
+                        this.show_panel(super::PaneTab::Terminal, window, cx);
+                    }),
+                ))
+                .into_any_element();
+        }
         let mut body = div().flex().flex_col().gap_3().p_3();
         body = body.child(section_label("Running", running.len(), theme));
         if running.is_empty() {

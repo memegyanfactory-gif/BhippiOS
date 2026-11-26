@@ -159,7 +159,7 @@ pub(super) fn logo_tile(name: &str, size: f32) -> AnyElement {
 
 impl Shell {
     /// The agents Providers lists (the demo agent only when it is installed).
-    fn provider_agents(&self, cx: &gpui::App) -> Vec<AgentInfo> {
+    pub(super) fn provider_agents(&self, cx: &gpui::App) -> Vec<AgentInfo> {
         self.workspace
             .read(cx)
             .agents()
@@ -169,7 +169,7 @@ impl Shell {
             .collect()
     }
 
-    fn provider_state(&self, agent: &AgentInfo, cx: &gpui::App) -> ProviderState {
+    pub(super) fn provider_state(&self, agent: &AgentInfo, cx: &gpui::App) -> ProviderState {
         let extras = self.workspace.read(cx).agent_extras(&agent.id);
         let models_error = extras
             .and_then(|e| e.models.as_ref())

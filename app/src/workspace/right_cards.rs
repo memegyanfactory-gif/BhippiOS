@@ -415,7 +415,8 @@ fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> 
         .child(div().w(px(SPACE_2XS)))
 }
 
-fn muted(text: impl Into<SharedString>, theme: &Theme) -> AnyElement {
+/// A muted line of text (the cards' and the Session panel's "No … yet").
+pub(super) fn muted(text: impl Into<SharedString>, theme: &Theme) -> AnyElement {
     div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child(text.into()).into_any_element()
 }
 

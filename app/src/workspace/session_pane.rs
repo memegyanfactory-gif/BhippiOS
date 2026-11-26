@@ -12,6 +12,7 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family};
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, relative};
 
+use super::right_cards::muted;
 use super::{PaneTab, Workspace};
 
 /// The overview's sections, in order.
@@ -135,7 +136,7 @@ impl Workspace {
                             ));
                     } else {
                         context_body =
-                            context_body.child(muted("Not reported by this agent.".into(), theme));
+                            context_body.child(muted("Not reported by this agent.", theme));
                     }
                     let mut last = Vec::new();
                     if let Some(input) = usage.input_tokens {
@@ -156,8 +157,7 @@ impl Workspace {
                     }
                 }
                 None => {
-                    context_body =
-                        context_body.child(muted("Nothing yet: send a message.".into(), theme));
+                    context_body = context_body.child(muted("Nothing yet: send a message.", theme));
                 }
             }
         }
@@ -367,9 +367,9 @@ impl Workspace {
                 .child(button("Create PR").on_click(
                     cx.listener(move |this, _, _, cx| this.create_pull_request(&id, cx)),
                 )),
-            Some(PrState::Working) => div()
-                .flex()
-                .child(muted("Pushing the branch and opening a pull request…".into(), theme)),
+            Some(PrState::Working) => {
+                div().flex().child(muted("Pushing the branch and opening a pull request…", theme))
+            }
             Some(PrState::Opened { url, number, existed, note }) => {
                 let link = url.clone();
                 let label = if *existed {
@@ -388,7 +388,7 @@ impl Workspace {
                             .items_center()
                             .gap_1()
                             .text_size(px(TEXT_UI))
-                            .text_color(theme.accent)
+                            .text_color(theme.link)
                             .cursor_pointer()
                             .hover(|s| s.underline())
                             .child(label)
@@ -445,10 +445,6 @@ fn env_row(
 
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
-}
-
-fn muted(text: String, theme: &Theme) -> impl IntoElement {
-    div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child(text)
 }
 
 fn note(text: &'static str, theme: &Theme) -> AnyElement {

@@ -187,7 +187,7 @@ fn glyph(kind: LiveKind, t: f32, motion: bool, theme: &Theme) -> impl IntoElemen
     let boxed = div().relative().flex().flex_none().items_center().justify_center().size(px(16.));
     match kind {
         LiveKind::Thinking => {
-            boxed.child(img(super::chrome::mark_image()).flex_none().size(px(15.)))
+            boxed.child(img(super::chrome::mark_image(theme)).flex_none().size(px(15.)))
         }
         LiveKind::Editing => boxed.child(
             div()
@@ -237,7 +237,10 @@ fn shimmer_text(text: SharedString, t: f32, theme: &Theme) -> StyledText {
     let phase = (t / SHIMMER).fract();
     let centre = phase * (n + 10.) - 5.;
     let base: Rgba = theme.thinking;
-    let bright = mix(theme.thinking, gpui::rgb(0xffffff), 0.55);
+    // The band is lighter on the dark theme and deeper on the light one, so
+    // it stands out from the words either way.
+    let toward = if theme.is_dark() { gpui::rgb(0xffffff) } else { theme.text };
+    let bright = mix(theme.thinking, toward, 0.55);
     let highlights = chars
         .iter()
         .enumerate()
