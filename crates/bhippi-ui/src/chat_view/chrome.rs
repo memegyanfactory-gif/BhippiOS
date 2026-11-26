@@ -24,8 +24,15 @@ pub const HOME_COMPOSER_W: f32 = 600.;
 pub const HOME_TITLE: &str = "What would you like to work on?";
 /// The composer's round send and stop buttons.
 const SEND_SIZE: f32 = 28.;
+/// The gap between the controls in the composer's second row.
+const ROW_GAP: f32 = 2.;
 /// The floating Orchestrator button.
 const FLOAT_SIZE: f32 = 36.;
+/// Its distance from the working surface's bottom and right edges.
+const FLOAT_INSET: f32 = SPACE_XL;
+/// Room a chat in the surface's bottom-right corner keeps clear for it at
+/// the right of its composer (and under its home screen).
+pub const FLOAT_RESERVE: f32 = FLOAT_SIZE + FLOAT_INSET + SPACE_MD;
 
 /// The Bhippi mark (Branch B, rendered in 3D), for the thinking line and
 /// the floating button: light on the dark theme, dark on the light one.
@@ -160,11 +167,18 @@ impl ChatView {
                 .min_w_0()
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_faint)
-                .child(icon(Icon::Folder).size(px(ICON_XS)).text_color(theme.text_faint))
+                .child(
+                    icon(Icon::Folder).flex_none().size(px(ICON_XS)).text_color(theme.text_faint),
+                )
                 .child(div().truncate().max_w(px(220.)).child(self.project_name.clone()))
                 .when_some(self.branch.clone(), |row, branch| {
-                    row.child(div().px(px(2.)).child("·"))
-                        .child(icon(Icon::Branch).size(px(ICON_XS)).text_color(theme.text_faint))
+                    row.child(div().flex_none().px(px(2.)).child("·"))
+                        .child(
+                            icon(Icon::Branch)
+                                .flex_none()
+                                .size(px(ICON_XS))
+                                .text_color(theme.text_faint),
+                        )
                         .child(div().truncate().max_w(px(180.)).child(branch))
                 })
         });
@@ -190,7 +204,9 @@ impl ChatView {
             .pr(px(SPACE_MD))
             // The focused split pane: a 2 px accent line along the top.
             .when(self.highlighted, |header| {
-                header.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme.accent))
+                header.child(
+                    div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme.accent_green),
+                )
             })
             .child(
                 div()
@@ -199,6 +215,7 @@ impl ChatView {
                     .justify_center()
                     .gap(px(1.))
                     .min_w_0()
+                    .overflow_hidden()
                     .child(top_line)
                     .children(project_line),
             )
@@ -259,6 +276,37 @@ impl ChatView {
     }
 }
 
+/// How much of the home screen fits the space under the header.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct HomeFit {
+    /// No mark and name, tighter gaps.
+    small: bool,
+    /// The "This computer" chip.
+    machine: bool,
+    /// The question's text size, so it stays on one line.
+    title: f32,
+}
+
+impl HomeFit {
+    /// The full home needs about 440 px of height; a 22 px question needs
+    /// about 420 px of width (with the side padding), an 18 px one
+    /// about 340.
+    pub(super) fn new(w: f32, h: f32) -> Self {
+        // Not measured yet: the full home.
+        if w <= 0. || h <= 0. {
+            return Self { small: false, machine: true, title: 22. };
+        }
+        let title = if w >= 420. {
+            22.
+        } else if w >= 340. {
+            18.
+        } else {
+            16.
+        };
+        Self { small: h < 440. || w < 440., machine: h >= 320., title }
+    }
+}
+
 // The home screen.
 impl ChatView {
     /// Centred: the mark, "What would you like to work on?", the machine,
@@ -294,64 +342,114 @@ impl ChatView {
                     cx.emit(ChatViewEvent::Request(request.clone()));
                 }))
         };
+        // Sized to the space under the header (measured at the last paint;
+        // the first frame of a new view has none yet and gets the full home).
+        let (w, h) = self.home_size.get();
+        let fit = HomeFit::new(w, h);
+        let size = self.home_size.clone();
+        let entity = cx.entity_id();
+        let measure = gpui::canvas(
+            move |bounds, _, cx| {
+                let now = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                let old = size.replace(now);
+                if HomeFit::new(old.0, old.1) != HomeFit::new(now.0, now.1) {
+                    cx.notify(entity);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        let gap = if fit.small { SPACE_MD } else { SPACE_LG + 2. };
         div()
             .id("home")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .items_center()
-            .justify_center()
-            .px(px(SPACE_XL))
-            .pb(px(48.))
-            .child(img(mark_image_large(theme)).flex_none().size(px(40.)))
+            .w_full()
+            .overflow_hidden()
+            .child(measure)
             .child(
                 div()
-                    .mt(px(SPACE_XS))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_faint)
-                    .child("Bhippi OS"),
-            )
-            .child(
-                div()
-                    .mt(px(SPACE_XL + 2.))
-                    .text_size(px(22.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text)
-                    .text_center()
-                    .child(HOME_TITLE),
-            )
-            .child(
-                div()
-                    .id("home-machine")
-                    .mt(px(SPACE_LG))
-                    .child(crate::kit::chip(Some(Icon::Laptop), "This computer", theme))
-                    .tooltip(tooltip("Agents run on this computer")),
-            )
-            .child(div().mt(px(SPACE_LG + 2.)).w_full().max_w(px(HOME_COMPOSER_W)).child(composer))
-            .child(
-                div()
-                    .mt(px(SPACE_LG + 2.))
                     .flex()
-                    .flex_wrap()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
                     .justify_center()
-                    .gap(px(SPACE_MD))
-                    .child(chip("home-new-chat", Icon::Pencil, "New chat", ChatRequest::NewChat))
-                    .child(chip(
-                        "home-appearance",
-                        Icon::Palette,
-                        "Appearance",
-                        ChatRequest::Appearance,
-                    ))
-                    .child(chip(
-                        "home-terminal",
-                        Icon::Terminal,
-                        "Terminal",
-                        ChatRequest::Terminal,
-                    )),
+                    .px(px(SPACE_XL))
+                    .pt(px(SPACE_MD))
+                    .pb(px(if self.float_gap {
+                        FLOAT_RESERVE
+                    } else if fit.small {
+                        SPACE_XL
+                    } else {
+                        48.
+                    }))
+                    .when(!fit.small, |col| {
+                        col.child(img(mark_image_large(theme)).flex_none().size(px(40.))).child(
+                            div()
+                                .mt(px(SPACE_XS))
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_faint)
+                                .child("Bhippi OS"),
+                        )
+                    })
+                    .child(
+                        div()
+                            .when(!fit.small, |t| t.mt(px(SPACE_XL + 2.)))
+                            .max_w_full()
+                            .text_size(px(fit.title))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text)
+                            .text_center()
+                            .truncate()
+                            .child(HOME_TITLE),
+                    )
+                    .when(fit.machine, |col| {
+                        col.child(
+                            div()
+                                .id("home-machine")
+                                .mt(px(SPACE_LG))
+                                .child(crate::kit::chip(Some(Icon::Laptop), "This computer", theme))
+                                .tooltip(tooltip("Agents run on this computer")),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .mt(px(gap))
+                            .w_full()
+                            .max_w(px(HOME_COMPOSER_W))
+                            .child(composer),
+                    )
+                    .child(self.render_home_chips(gap, chip)),
             )
             .into_any_element()
+    }
+
+    fn render_home_chips(
+        &self,
+        gap: f32,
+        chip: impl Fn(&'static str, Icon, &'static str, ChatRequest) -> Stateful<Div>,
+    ) -> Div {
+        div()
+            .flex_none()
+            .mt(px(gap))
+            .w_full()
+            .max_w(px(HOME_COMPOSER_W))
+            .flex()
+            .flex_wrap()
+            .justify_center()
+            .gap(px(SPACE_MD))
+            .child(chip("home-new-chat", Icon::Pencil, "New chat", ChatRequest::NewChat))
+            .child(chip("home-appearance", Icon::Palette, "Appearance", ChatRequest::Appearance))
+            .child(chip("home-terminal", Icon::Terminal, "Terminal", ChatRequest::Terminal))
     }
 
     /// The small host's empty state (the Orchestrator bubble).
@@ -528,34 +626,30 @@ impl ChatView {
                 .children(chips),
         )
     }
+}
 
-    /// The round logo button at the bottom right: opens the Orchestrator.
-    pub(super) fn render_float_button(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let hover = theme.bg_hover;
-        div()
-            .id("open-orchestrator")
-            .absolute()
-            .right(px(SPACE_XL))
-            .bottom(px(96.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(FLOAT_SIZE))
-            .rounded_full()
-            .bg(theme.bg_raised)
-            .border_1()
-            .border_color(theme.window_border)
-            .shadow_md()
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .child(img(mark_image(theme)).flex_none().size(px(18.)))
-            .tooltip(tooltip("Open the Orchestrator"))
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.stop_propagation();
-                cx.emit(ChatViewEvent::Request(ChatRequest::Orchestrator));
-            }))
-            .into_any_element()
-    }
+/// The one round logo button at the bottom right of the working surface
+/// (the host places it and adds the click): opens the Orchestrator.
+pub fn float_button(theme: &Theme) -> Stateful<Div> {
+    let hover = theme.bg_hover;
+    div()
+        .id("open-orchestrator")
+        .absolute()
+        .right(px(FLOAT_INSET))
+        .bottom(px(FLOAT_INSET))
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(FLOAT_SIZE))
+        .rounded_full()
+        .bg(theme.bg_raised)
+        .border_1()
+        .border_color(theme.window_border)
+        .shadow_md()
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(img(mark_image(theme)).flex_none().size(px(18.)))
+        .tooltip(tooltip("Open the Orchestrator"))
 }
 
 // The composer.
@@ -575,6 +669,8 @@ impl ChatView {
             .items_center()
             .w_full()
             .when(!compact, |d| d.px_6().pt_1().pb(px(SPACE_LG)))
+            // Centred between equal margins, clear of the floating button.
+            .when(!compact && self.float_gap, |d| d.px(px(FLOAT_RESERVE)))
             .when(compact, |d| d.px_2().pb_2())
             .children(self.render_queue(theme, cx))
             .child(
@@ -639,6 +735,32 @@ impl ChatView {
         let popover = self.render_popover(theme, window, cx);
         let attach = (!compact).then(|| self.render_attach(theme, cx));
 
+        // The control row collapses to the box's width (measured at the
+        // last paint): the ring goes first, then the mode's word, then the
+        // model's name; +, mic and send always stay.
+        let (mode_chars, model_chars) = self.chip_chars();
+        let fit = ComposerFit::new(self.composer_w.get(), mode_chars, model_chars);
+        let measure = {
+            let width = self.composer_w.clone();
+            let entity = cx.entity_id();
+            gpui::canvas(
+                move |bounds, _, cx| {
+                    let now = f32::from(bounds.size.width);
+                    let old = width.replace(now);
+                    if ComposerFit::new(old, mode_chars, model_chars)
+                        != ComposerFit::new(now, mode_chars, model_chars)
+                    {
+                        cx.notify(entity);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+        };
+
         let border: Hsla =
             if focused { Hsla::from(theme.text_faint).opacity(0.7) } else { theme.border.into() };
         let frame = div()
@@ -699,22 +821,25 @@ impl ChatView {
             .pt(px(SPACE_MD + 2.))
             .pb(px(SPACE_SM))
             .px(px(SPACE_SM))
+            .child(measure)
             .child(div().min_w_0().px(px(SPACE_SM)).py(px(2.)).child(self.input.clone()))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(2.))
+                    .gap(px(ROW_GAP))
+                    .w_full()
+                    .min_w_0()
                     .h(px(SEND_SIZE + 2.))
                     .text_size(px(TEXT_UI))
                     .children(attach)
-                    .children(self.render_mode_chip(theme, cx))
+                    .children(self.render_mode_chip(fit.mode_label, theme, cx))
                     .children(connection)
-                    .child(div().flex_1())
-                    .children(self.render_model_chip(theme, cx))
-                    .children(self.render_context_ring(theme))
+                    .child(div().flex_1().min_w_0())
+                    .children(self.render_model_chip(fit.model_label, theme, cx))
+                    .when(fit.ring, |row| row.children(self.render_context_ring(theme)))
                     .child(mic)
-                    .child(div().w(px(2.)))
+                    .child(div().flex_none().w(px(ROW_GAP)))
                     .child(button),
             )
             .children(popover)
@@ -798,6 +923,54 @@ impl ChatView {
     }
 }
 
+/// What the composer's control row shows at a width, so it always fits
+/// inside the box: the context ring goes first, then the mode chip's word,
+/// then the model chip's name (each chip keeps its icon and chevron).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ComposerFit {
+    pub ring: bool,
+    pub mode_label: bool,
+    pub model_label: bool,
+}
+
+impl ComposerFit {
+    /// The box's padding and border, +, mic, send and the gaps between.
+    const FIXED: f32 = 2. * SPACE_SM + 2. + 3. * SEND_SIZE + 7. * ROW_GAP;
+    /// The context ring with its margins.
+    const RING: f32 = 16. + 12.;
+    /// A chip with only its icon and chevron (padding, icon, gap, chevron).
+    const MODE_ICON: f32 = 16. + 13. + 5. + 12.;
+    const MODEL_ICON: f32 = 16. + 14. + 5. + 12.;
+    /// One character of a chip's 13 px label, generously.
+    const CHAR: f32 = 7.5;
+
+    /// For a box `width` wide (0 before it was first measured: everything)
+    /// with labels of `mode_chars` and `model_chars` characters.
+    pub fn new(width: f32, mode_chars: usize, model_chars: usize) -> Self {
+        let full = Self { ring: true, mode_label: true, model_label: true };
+        if width <= 0. {
+            return full;
+        }
+        let label = |chars: usize| if chars == 0 { 0. } else { 5. + chars as f32 * Self::CHAR };
+        let need = |fit: Self| {
+            Self::FIXED
+                + if fit.ring { Self::RING } else { 0. }
+                + Self::MODE_ICON
+                + if fit.mode_label { label(mode_chars) } else { 0. }
+                + Self::MODEL_ICON
+                + if fit.model_label { label(model_chars) } else { 0. }
+        };
+        [
+            full,
+            Self { ring: false, ..full },
+            Self { ring: false, mode_label: false, model_label: true },
+        ]
+        .into_iter()
+        .find(|fit| need(*fit) <= width)
+        .unwrap_or(Self { ring: false, mode_label: false, model_label: false })
+    }
+}
+
 /// How the round button at the end of the composer looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ButtonLook {
@@ -840,4 +1013,40 @@ fn send_button(id: &'static str, glyph: Icon, theme: &Theme, look: ButtonLook) -
 /// Whether the chat's status means a turn is under way.
 pub fn is_busy(status: ChatStatus) -> bool {
     matches!(status, ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_composer_row_collapses_in_order() {
+        // "Auto" (4) and "Small" (5): full from about 311 px.
+        let fit = |w| ComposerFit::new(w, 4, 5);
+        let full = ComposerFit { ring: true, mode_label: true, model_label: true };
+        assert_eq!(fit(0.), full, "not measured yet");
+        assert_eq!(fit(600.), full);
+        assert_eq!(fit(311.), full);
+        // The ring goes first.
+        assert_eq!(fit(300.), ComposerFit { ring: false, ..full });
+        // Then the mode's word.
+        assert_eq!(fit(260.), ComposerFit { ring: false, mode_label: false, model_label: true });
+        // Then the model's name.
+        let icons = ComposerFit { ring: false, mode_label: false, model_label: false };
+        assert_eq!(fit(240.), icons);
+        assert_eq!(fit(120.), icons);
+        // A longer model name gives way sooner.
+        assert!(!ComposerFit::new(311., 4, 15).ring);
+    }
+
+    #[test]
+    fn the_home_screen_shrinks_in_small_panels() {
+        let big = HomeFit::new(900., 700.);
+        assert!(!big.small && big.machine && big.title == 22.);
+        assert!(HomeFit::new(340., 390.).small);
+        assert_eq!(HomeFit::new(340., 390.).title, 18.);
+        assert_eq!(HomeFit::new(300., 390.).title, 16.);
+        assert!(!HomeFit::new(500., 300.).machine);
+        assert_eq!(HomeFit::new(0., 0.), HomeFit::new(-1., 5.));
+    }
 }

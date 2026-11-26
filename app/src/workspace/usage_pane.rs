@@ -9,6 +9,7 @@
 //! an estimate at standard API rates ([`super::usage_prices`]), not a bill.
 //! The sums are in [`super::usage_data`].
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::collections::{HashMap, HashSet};
 
 use bhippi_protocol::{Account, AccountKind, ChatStatus};
@@ -725,7 +726,7 @@ impl Workspace {
                                         div()
                                             .flex_1()
                                             .min_w_0()
-                                            .truncate()
+                                            .ellipsis()
                                             .text_size(px(TEXT_UI))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .child(name),
@@ -949,7 +950,7 @@ impl Workspace {
                     .gap(px(SPACE_SM))
                     .text_size(px(TEXT_META))
                     .child(div().size(px(8.)).rounded(px(2.)).bg(color_of(ix, g)))
-                    .child(div().flex_1().min_w_0().truncate().child(self.group_name(g, breakdown)))
+                    .child(div().flex_1().min_w_0().ellipsis().child(self.group_name(g, breakdown)))
                     .child(div().child(ud::metric_text(g.totals.metric(metric), metric)))
                     .child(
                         div()

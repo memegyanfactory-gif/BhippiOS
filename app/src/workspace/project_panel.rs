@@ -15,6 +15,7 @@
 use bhippi_protocol::Chat;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::{
     ICON_SM, PROJECT_TILE, RADIUS, RADIUS_SM, SIDEBAR_PANEL_PAD_L, SIDEBAR_PANEL_PAD_R,
     SIDEBAR_PANEL_W, SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, STATUS_DOT,
@@ -197,7 +198,7 @@ impl Workspace {
             .relative()
             .flex_row()
             .items_center()
-            .gap(px(SPACE_MD))
+            .gap(px(SPACE_SM))
             .h(px(HEADER_H))
             .pl(px(SPACE_XS))
             .pr(px(SPACE_XS))
@@ -209,7 +210,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .ellipsis()
                     .text_size(px(TEXT_HEADING))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text)
@@ -365,6 +366,9 @@ impl Workspace {
     }
 }
 
+/// How strong the guide line's green is.
+const GUIDE_ALPHA: f32 = 0.35;
+
 /// Chat cards on a thin guide line down their left.
 fn guide_block(cards: Vec<AnyElement>, theme: &Theme) -> gpui::Div {
     div()
@@ -380,7 +384,8 @@ fn guide_block(cards: Vec<AnyElement>, theme: &Theme) -> gpui::Div {
                 .top(px(SPACE_XS))
                 .bottom(px(SPACE_XS))
                 .w(px(1.))
-                .bg(theme.border),
+                // The accent green, dimmed: one of its small, steady touches.
+                .bg(gpui::Rgba { a: GUIDE_ALPHA, ..theme.accent_green }),
         )
         .children(cards)
 }

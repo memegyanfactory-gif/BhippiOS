@@ -69,8 +69,10 @@ machine chip, composer (≈ 600 px wide, 2 rows: text; then + · mode chip ·
 - Composer docked at the bottom, same component as home. While a turn runs:
   placeholder "Queue after current task · Tab to steer", red stop button, mic.
   Under it: mode chip (left) · connection state · model + effort chip · context ring.
-- Background: faint character rain in a few soft columns behind the chat.
+- Background: plain panel surface. (Nexa has faint character rain; removed from Bhippi on 2026-11-27 at the user's request, for a clean, professional chat.)
 - Floating round logo button bottom-right (opens the Orchestrator in Bhippi).
+  Bhippi draws one for the whole working surface (in the right card column
+  when it shows; else a chat in the corner keeps its composer clear of it).
 
 ### Right column
 Three separate rounded cards with their own headers and chevrons:
@@ -252,3 +254,18 @@ cards 10/10/10 with 27/27/27 hairlines and white selected states map to
 Bhippi's `bg_sidebar` (base), `bg` (surface), `panel` (cards), `border`,
 `bg_active` + `window_border` (lit/selected) and `accent` (toggles on,
 selected tile ring).
+
+Final check fixes (2026-11-27): the accent is a setting, Settings › General
+› Accent (`ui.accent`): Toxic green (default) or Neutral (`Accent` in
+`theme.rs`; Neutral turns `accent_green` grey). Green goes only on small
+touches: the sidebar connector (drawn in, a slow breath at rest, a glow
+running along it every 3.5 s while a project's chat works; ≤30 fps, still
+with Windows' animations off), the panel's guide lines (35 %), a working
+chat's dash on its guide line, selection markers (project rows and rail
+tiles, the selected chat, Settings nav), the focused pane's top line, lit
+top-bar toggles' dot (`kit::toggle_button`), the send ring, meters and done
+dots. The composer's control row collapses to its width (`ComposerFit`:
+the context ring goes first, then the mode's word, then the model's name);
+home shrinks in small panels (`HomeFit`). Text cut in a flex row uses
+`kit::Ellipsis` (wrapping text clamped to one line, so GPUI measures it at
+its final width) where its box has a definite width.

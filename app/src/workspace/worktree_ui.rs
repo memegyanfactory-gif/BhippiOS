@@ -3,6 +3,7 @@
 //! "Also delete branch" is ticked, and refuses a worktree with uncommitted
 //! changes unless the user ticks "Discard them".
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::path::PathBuf;
 
 use bhippi_core::{WorktreeError, remove_chat_worktree_and_branch};
@@ -363,7 +364,7 @@ impl Workspace {
             .rounded(px(RADIUS))
             .text_size(px(TEXT_UI))
             .text_color(theme.text_muted)
-            .child(div().flex_1().min_w_0().truncate().child(chat.display_name().to_string()))
+            .child(div().flex_1().min_w_0().ellipsis().child(chat.display_name().to_string()))
             .children(chat.branch.clone().map(|b| {
                 div()
                     .flex_none()

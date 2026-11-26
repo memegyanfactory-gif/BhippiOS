@@ -180,9 +180,58 @@ pub fn set_theme_override(theme: Option<Theme>, cx: &mut App) {
 /// The theme views should paint with: the override if set, else the one
 /// matching the window's appearance.
 pub fn active_theme(window: &Window, cx: &App) -> Theme {
-    cx.try_global::<ThemeOverride>()
+    let theme = cx
+        .try_global::<ThemeOverride>()
         .and_then(|theme| theme.0)
-        .unwrap_or_else(|| Theme::for_appearance(window.appearance()))
+        .unwrap_or_else(|| Theme::for_appearance(window.appearance()));
+    ui_prefs(cx).accent.apply(theme)
+}
+
+/// Settings › General › Accent: Bhippi's toxic green in small touches (the
+/// default), or the plain greys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Accent {
+    /// `accent_green` on the connector and guide lines, selection markers,
+    /// the focused panel's top line, the send button's ring, lit toggles'
+    /// dots, meters and done dots: about 2–5 % of the screen, never fills.
+    #[default]
+    ToxicGreen,
+    /// The same places in the theme's muted grey.
+    Neutral,
+}
+
+impl Accent {
+    pub const ALL: [Self; 2] = [Self::ToxicGreen, Self::Neutral];
+
+    /// The stored value; anything unknown (or nothing) is the default.
+    pub fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("neutral") => Self::Neutral,
+            _ => Self::ToxicGreen,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ToxicGreen => "toxic-green",
+            Self::Neutral => "neutral",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::ToxicGreen => "Toxic green",
+            Self::Neutral => "Neutral",
+        }
+    }
+
+    /// The theme with this accent: Neutral turns the green touches grey.
+    pub fn apply(self, mut theme: Theme) -> Theme {
+        if self == Self::Neutral {
+            theme.accent_green = theme.text_muted;
+        }
+        theme
+    }
 }
 
 // Sizes. Measured from the Nexa reference frames at 100 % scale (see
@@ -390,8 +439,8 @@ pub struct UiPrefs {
     pub chat_text_size: f32,
     /// Ctrl+Enter sends and Enter adds a line (in multi-line inputs).
     pub ctrl_enter_sends: bool,
-    /// The faint character rain behind the chat (setting `chat_background`).
-    pub chat_background: bool,
+    /// Toxic green touches or plain greys.
+    pub accent: Accent,
 }
 
 impl UiPrefs {
@@ -406,7 +455,7 @@ impl Default for UiPrefs {
         Self {
             chat_text_size: Self::CHAT_TEXT_SIZE,
             ctrl_enter_sends: false,
-            chat_background: true,
+            accent: Accent::default(),
         }
     }
 }
@@ -451,6 +500,20 @@ pub fn contrast(a: Rgba, b: Rgba) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accent_is_toxic_green_by_default() {
+        assert_eq!(Accent::default(), Accent::ToxicGreen);
+        assert_eq!(UiPrefs::default().accent, Accent::ToxicGreen);
+        assert_eq!(Accent::parse(None), Accent::ToxicGreen);
+        assert_eq!(Accent::parse(Some("something old")), Accent::ToxicGreen);
+        for accent in Accent::ALL {
+            assert_eq!(Accent::parse(Some(accent.as_str())), accent);
+        }
+        let dark = Theme::dark();
+        assert_eq!(Accent::ToxicGreen.apply(dark).accent_green, rgb(0x3be47a));
+        assert_eq!(Accent::Neutral.apply(dark).accent_green, dark.text_muted);
+    }
 
     #[test]
     fn each_theme_knows_it_is_dark_or_light() {

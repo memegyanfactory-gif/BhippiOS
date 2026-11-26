@@ -1,14 +1,14 @@
 //! The chat column: header, virtualized transcript and composer, in the
 //! Nexa layout (home screen, folded turns, live status line, queue and
-//! steer, character rain) and Bhippi's colours.
+//! steer) and Bhippi's colours.
 
 mod chrome;
 mod picker;
 pub mod queue;
-pub mod rain;
 pub mod status_line;
 pub mod turns;
 
+use crate::kit::Ellipsis as _;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -25,9 +25,9 @@ use gpui::{
     Subscription, Task, Window, actions, div, font, list, prelude::*, px, relative,
 };
 
-pub use self::chrome::{HOME_TITLE, is_busy, mark_image};
+pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
+pub use self::picker::provider_mark;
 use self::queue::{ComposerAction, SendQueue};
-use self::rain::Rain;
 use self::status_line::StatusLine;
 use self::turns::{TurnClock, TurnSpan};
 use crate::activity::{self, Span, ToolSummary};
@@ -186,7 +186,7 @@ enum Extra {
 }
 
 /// The transcript list as a view of its own, drawn cached: the live status
-/// line and the rain redraw without laying the transcript out again. It
+/// line redraws without laying the transcript out again. It
 /// redraws whenever the chat view itself changes.
 struct TranscriptList {
     chat: gpui::WeakEntity<ChatView>,
@@ -234,6 +234,15 @@ pub struct ChatView {
     bottom_corners: (Pixels, Pixels),
     /// Top-left and top-right corner radii (inside a rounded surface).
     top_corners: (Pixels, Pixels),
+    /// The view sits in the working surface's bottom-right corner, under
+    /// the host's floating Orchestrator button: the composer keeps clear of it.
+    float_gap: bool,
+    /// The home screen's space under the header at the last paint (width,
+    /// height): a short or narrow panel gets the smaller home.
+    home_size: Rc<Cell<(f32, f32)>>,
+    /// The composer box's width at the last paint (its controls collapse
+    /// to fit).
+    composer_w: Rc<Cell<f32>>,
     input: Entity<TextInput>,
     /// The transcript's list rows (see [`Row`]); the list is virtualized
     /// over these, so only rows on screen are laid out.
@@ -270,8 +279,6 @@ pub struct ChatView {
     queue: SendQueue,
     /// The live line while a turn runs (its own view: it animates alone).
     status_line: Entity<StatusLine>,
-    /// The character rain behind the column (its own view).
-    rain: Entity<Rain>,
     /// The transcript list's cached view; made on the first draw.
     list_view: Option<Entity<TranscriptList>>,
     /// Shown as the home screen even with no chat behind it (the host
@@ -362,6 +369,9 @@ impl ChatView {
             compact: false,
             bottom_corners: (px(0.), px(0.)),
             top_corners: (px(0.), px(0.)),
+            float_gap: false,
+            home_size: Rc::new(Cell::new((0., 0.))),
+            composer_w: Rc::new(Cell::new(0.)),
             input,
             list_state,
             rows: Vec::new(),
@@ -379,7 +389,6 @@ impl ChatView {
             dividers: Vec::new(),
             queue: SendQueue::default(),
             status_line: cx.new(|_| StatusLine::new()),
-            rain: cx.new(|cx| Rain::new(rain_seed(), window, cx)),
             list_view: None,
             home: false,
             live: false,
@@ -486,6 +495,15 @@ impl ChatView {
     pub fn set_top_corners(&mut self, left: Pixels, right: Pixels, cx: &mut Context<Self>) {
         if self.top_corners != (left, right) {
             self.top_corners = (left, right);
+            cx.notify();
+        }
+    }
+
+    /// Keeps the composer clear of the host's floating Orchestrator button
+    /// (see the field).
+    pub fn set_float_gap(&mut self, gap: bool, cx: &mut Context<Self>) {
+        if self.float_gap != gap {
+            self.float_gap = gap;
             cx.notify();
         }
     }
@@ -1017,6 +1035,20 @@ impl ChatView {
         cx.notify();
     }
 
+    /// The newest group of tool calls while one of them runs: its key and
+    /// first item.
+    fn live_group(&self) -> Option<(String, usize)> {
+        let items = self.transcript.items();
+        let last = items.iter().rposition(|item| matches!(item, TranscriptItem::Tool(_)))?;
+        let group = activity::group_at(items, last)?;
+        // As the group's summary counts it: its newest call runs.
+        let running = matches!(
+            items.get(group.end - 1),
+            Some(TranscriptItem::Tool(tool)) if tool.state == ToolState::Running
+        );
+        running.then(|| group_key(items, group.start).map(|key| (key, group.start))).flatten()
+    }
+
     fn toggle(&mut self, key: &str, ix: usize, cx: &mut Context<Self>) {
         if !self.expanded.remove(key) {
             self.expanded.insert(key.to_string());
@@ -1319,12 +1351,8 @@ fn turn_key(span: &TurnSpan) -> String {
     format!("turn:{}", span.message_id)
 }
 
-/// A different rain for every chat view.
-fn rain_seed() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0x5EED);
-    rain::mix64(NEXT.fetch_add(1, Ordering::Relaxed))
-}
+/// Height of the fade at the top of the transcript, under the header.
+const TOP_FADE: f32 = 24.;
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1348,11 +1376,6 @@ impl Render for ChatView {
             }
         };
         let home = self.is_home();
-        let rain = (!self.compact && Rain::enabled(cx)).then(|| {
-            div().absolute().top_0().left_0().right_0().bottom_0().child(
-                AnyView::from(self.rain.clone()).cached(StyleRefinement::default().size_full()),
-            )
-        });
 
         let body =
             if self.transcript.is_empty() && self.compact {
@@ -1369,9 +1392,22 @@ impl Render for ChatView {
                     .flex_1()
                     .w_full()
                     .min_h_0()
+                    .overflow_hidden()
                     .child(div().flex().flex_col().flex_1().w_full().min_h_0().child(
                         AnyView::from(list_view).cached(StyleRefinement::default().size_full()),
                     ))
+                    // Lines scrolled up under the header fade out instead of
+                    // ending in a hard cut right under the project line.
+                    .when(self.show_header, |t| {
+                        let bg: Hsla = theme.bg.into();
+                        t.child(div().absolute().top_0().left_0().right_0().h(px(TOP_FADE)).bg(
+                            gpui::linear_gradient(
+                                180.,
+                                gpui::linear_color_stop(bg, 0.3),
+                                gpui::linear_color_stop(bg.opacity(0.), 1.),
+                            ),
+                        ))
+                    })
                     .children(scrollbar)
                     .into_any_element()
             };
@@ -1403,23 +1439,30 @@ impl Render for ChatView {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
-            .children(rain)
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .when(!home, |view| view.children(self.render_error_banner(&theme, cx)))
             .child(body)
             .when(status_shown, |view| {
                 view.child(
                     div().flex().flex_none().justify_center().w_full().px_6().child(
-                        div().w_full().max_w(px(COLUMN_WIDTH)).child(self.status_line.clone()),
+                        div()
+                            .id("live-status-row")
+                            .w_full()
+                            .max_w(px(COLUMN_WIDTH))
+                            .when(self.live_group().is_some(), |row| {
+                                row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some((key, ix)) = this.live_group() {
+                                        this.toggle(&key, ix, cx);
+                                    }
+                                }))
+                            })
+                            .child(self.status_line.clone()),
                     ),
                 )
             })
             .when(!self.read_only, |view| {
                 view.children(self.render_provider_notice(&theme, cx))
                     .when(!home, |view| view.child(self.render_composer(&theme, window, cx)))
-            })
-            .when(!self.compact && !self.read_only, |view| {
-                view.child(self.render_float_button(&theme, cx))
             })
     }
 }
@@ -1652,6 +1695,12 @@ impl ChatView {
                             _ => None,
                         }),
                     );
+                    // The running group says the same as the live status
+                    // line under the transcript: only that one line shows
+                    // (a click on it opens the group).
+                    if summary.running && !group_open && self.status_line.read(cx).is_shown() {
+                        return div().into_any_element();
+                    }
                     let line = tool_line(&summary, &group_key, group_open, &theme).on_click(
                         cx.listener(move |this, _, _, cx| {
                             this.toggle(&group_key, ix, cx);
@@ -1873,7 +1922,7 @@ impl ChatView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .truncate()
+                        .ellipsis()
                         .text_size(px(14.))
                         .text_color(theme.text)
                         .child(task.description.clone()),
@@ -2015,9 +2064,21 @@ fn tool_line(summary: &ToolSummary, id: &str, open: bool, theme: &Theme) -> Stat
         .text_color(theme.text_muted)
         .cursor_pointer()
         .hover(move |style| style.text_color(hover))
-        .when(summary.running, |line| line.child(spinner(id, theme.text_muted, true)))
-        .child(div().min_w_0().truncate().child(StyledText::new(text).with_highlights(highlights)))
-        .child(chevron(open, theme.text_faint).group_hover(group, move |s| s.text_color(hover)))
+        .when(summary.running, |line| {
+            line.child(div().flex_none().child(spinner(id, theme.text_muted, true)))
+        })
+        .child(
+            div()
+                .flex_shrink()
+                .min_w_0()
+                .ellipsis()
+                .child(StyledText::new(text).with_highlights(highlights)),
+        )
+        .child(
+            chevron(open, theme.text_faint)
+                .flex_none()
+                .group_hover(group, move |s| s.text_color(hover)),
+        )
 }
 
 /// A tool card; clicking the header calls `on_click` (which toggles it open).
@@ -2064,7 +2125,7 @@ fn tool_card(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .ellipsis()
                 .text_size(px(TEXT_UI))
                 .when(tool.kind == ToolKind::Bash, |title| {
                     title.font(mono.clone()).text_size(px(TEXT_META))
@@ -2418,9 +2479,10 @@ fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoEle
                 .py(px(8.))
                 .border_b_1()
                 .border_color(theme.border)
-                .child(icon(Icon::File).size(px(14.)).text_color(theme.accent))
+                .child(icon(Icon::File).flex_none().size(px(14.)).text_color(theme.accent))
                 .child(
                     div()
+                        .flex_none()
                         .text_size(px(TEXT_UI))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.text)
@@ -2428,6 +2490,9 @@ fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoEle
                 )
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
+                        .ellipsis()
                         .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(format!("from {from} · the work continues here")),

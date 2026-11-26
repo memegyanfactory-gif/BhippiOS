@@ -9,6 +9,7 @@
 //! Which cards are folded is remembered for every project; whether the
 //! column shows is saved with each project's panels.
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::collections::BTreeSet;
 
 use bhippi_ui::icons::{Icon, icon};
@@ -418,7 +419,7 @@ fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> 
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .ellipsis()
                 .text_size(px(TEXT_META))
                 .text_color(theme.text_muted)
                 .child(format!("· {s}"))

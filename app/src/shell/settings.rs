@@ -3,6 +3,7 @@
 //! updates and Reset all); on the right, the page: a header card, then
 //! section cards of rows, all from the shared components in `bhippi_ui::kit`.
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::path::PathBuf;
 
 use bhippi_core::SharedStore;
@@ -274,6 +275,7 @@ pub const ROWS: &[RowInfo] = {
     &[
         keyed(S::General, "Theme", "ui.theme"),
         keyed(S::General, "Chat text size", "ui.chat_text_size"),
+        keyed(S::General, "Accent", "ui.accent"),
         keyed(S::General, "Send with", "ui.send_key"),
         row(S::General, "Launch at sign-in"),
         keyed(S::Projects, "Projects folder", "projects_root"),
@@ -871,7 +873,7 @@ impl Shell {
                         .w(px(2.))
                         .h(px(16.))
                         .rounded_full()
-                        .bg(theme.accent),
+                        .bg(theme.accent_green),
                 )
             })
             .when(!selected, |s| s.text_color(theme.text_muted).hover(move |s| s.bg(hover)))
@@ -880,7 +882,7 @@ impl Shell {
             } else {
                 theme.text_muted
             }))
-            .child(div().flex_1().min_w_0().truncate().child(section.label()))
+            .child(div().flex_1().min_w_0().ellipsis().child(section.label()))
             .when(section == Section::About && update_dot, |row| {
                 row.child(div().size(px(6.)).rounded_full().bg(theme.accent))
             })
@@ -1130,7 +1132,8 @@ impl Shell {
     }
 
     fn render_general(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::prefs::{CHAT_TEXT_SIZE_KEY, SEND_KEY_KEY, THEME_KEY, ThemePref};
+        use crate::prefs::{ACCENT_KEY, CHAT_TEXT_SIZE_KEY, SEND_KEY_KEY, THEME_KEY, ThemePref};
+        use bhippi_ui::theme::Accent;
         let theme = crate::prefs::theme_pref(&self.store);
         let ui = crate::prefs::ui_prefs_from(&self.store);
         let launch = super::settings_pages::launch_at_signin();
@@ -1149,6 +1152,21 @@ impl Shell {
                             cx,
                             |this, t, cx| {
                                 this.save_setting(THEME_KEY, t.as_str());
+                                crate::prefs::apply_ui(&this.store, cx);
+                            },
+                        ),
+                    ),
+                    setting_row(
+                        "Accent",
+                        "Toxic green in small touches (lines, markers, meters, the send \
+                         ring), or plain greys.",
+                        choices(
+                            "accent",
+                            Accent::ALL.map(|a| (a, a.label().to_string())),
+                            ui.accent,
+                            cx,
+                            |this, accent, cx| {
+                                this.save_setting(ACCENT_KEY, accent.as_str());
                                 crate::prefs::apply_ui(&this.store, cx);
                             },
                         ),
@@ -1764,6 +1782,7 @@ mod tests {
         crate::prefs::THEME_KEY,
         crate::prefs::CHAT_TEXT_SIZE_KEY,
         crate::prefs::SEND_KEY_KEY,
+        crate::prefs::ACCENT_KEY,
         crate::prefs::WORKSPACE_MODE_KEY,
         crate::prefs::AUTO_ARCHIVE_KEY,
         crate::prefs::BYPASS_ALLOWED_KEY,

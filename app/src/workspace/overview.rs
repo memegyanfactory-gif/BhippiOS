@@ -2,6 +2,7 @@
 
 use bhippi_protocol::{Chat, ChatStatus};
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::status::Dot;
 use bhippi_ui::theme::{RADIUS, TEXT_META, TEXT_UI, Theme};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
@@ -131,7 +132,7 @@ impl Workspace {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .ellipsis()
                             .font_weight(FontWeight::MEDIUM)
                             .child(chat.display_name().to_string()),
                     )

@@ -2,6 +2,7 @@
 //! the files the user opens, as tabs, with line numbers. Changed files and
 //! the folders holding them are marked in amber.
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -486,7 +487,7 @@ impl Workspace {
                     .size(px(14.))
                     .text_color(if change.is_some() { colour } else { theme.text_muted }),
             )
-            .child(div().flex_1().min_w_0().truncate().text_color(colour).child(row.name))
+            .child(div().flex_1().min_w_0().ellipsis().text_color(colour).child(row.name))
             .map(|r| match change {
                 Some(Some(c)) => r.child(
                     div()

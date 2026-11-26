@@ -437,18 +437,52 @@ impl Workspace {
             .when(panel > 0., |d| d.child(self.render_connector(panel, theme, cx)))
     }
 
-    /// The line from the selected project's tile to the panel's header card.
-    fn render_connector(&self, panel: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let anchors = self.connector.clone();
-        let progress =
-            kit::connector_progress(self.connector_since, Instant::now(), status::motion(cx));
-        let live = self.panel_project_id().is_some_and(|id| {
+    /// Whether a chat of the panel's project is working.
+    pub(super) fn panel_project_live(&self) -> bool {
+        self.panel_project_id().is_some_and(|id| {
             self.chats.iter().any(|c| {
                 c.project_id == id && matches!(c.status, ChatStatus::Running | ChatStatus::Queued)
             })
+        })
+    }
+
+    /// Keeps the connector's light moving: ≈30 frames a second while its
+    /// glow travels (a project's chat is working), a few a second for the
+    /// idle pulse, none while the panel is hidden or Windows' animations
+    /// are off.
+    pub(super) fn ensure_connector_tick(&mut self, cx: &mut Context<Self>) {
+        let want = (status::motion(cx) && self.sidebar_mode.panel_shown())
+            .then(|| if self.panel_project_live() { GLOW_TICK } else { PULSE_TICK });
+        if self.connector_tick.as_ref().map(|(every, _)| *every) == want {
+            return;
+        }
+        self.connector_tick = want.map(|every| {
+            let task = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(every).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            });
+            (every, task)
         });
-        let base = if live { theme.accent_green } else { theme.text_faint };
-        let color = gpui::Rgba { a: base.a * panel * if live { 0.85 } else { 0.6 }, ..base };
+    }
+
+    /// The line from the selected project's tile to the panel's header card,
+    /// in the accent green: drawn in when shown, then a slow pulse; while a
+    /// chat of the project works, a glow runs along it every few seconds.
+    fn render_connector(&self, panel: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let anchors = self.connector.clone();
+        let now = Instant::now();
+        let motion = status::motion(cx);
+        let progress = kit::connector_progress(self.connector_since, now, motion);
+        let live = self.panel_project_live();
+        let t = if motion { now.saturating_duration_since(epoch()).as_secs_f32() } else { 0. };
+        let (alpha, glow) = connector_light(live, motion, t);
+        let base = theme.accent_green;
+        let color = gpui::Rgba { a: base.a * panel * alpha, ..base };
+        let glow_color = gpui::Rgba { a: base.a * panel, ..base };
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
@@ -469,6 +503,9 @@ impl Workspace {
                 let mid = (from.0 + to.0) / 2.;
                 let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
                 kit::paint_connector(&points, progress, color.into(), window);
+                if let Some(head) = glow.filter(|_| progress >= 1.) {
+                    kit::paint_connector_glow(&points, head, GLOW_LEN, glow_color.into(), window);
+                }
             },
         )
         .absolute()
@@ -620,7 +657,11 @@ impl Workspace {
                 .rounded(px(RADIUS))
                 .border_1()
                 .cursor_pointer()
-                .when(is_selected, |t| t.bg(theme.bg_active).border_color(theme.window_border))
+                .when(is_selected, |t| {
+                    t.bg(theme.bg_active)
+                        .border_color(theme.window_border)
+                        .child(kit::selection_marker(RAIL_TILE, theme))
+                })
                 .when(!is_selected, |t| {
                     t.border_color(gpui::transparent_black()).hover(move |s| s.bg(hover))
                 })
@@ -997,9 +1038,60 @@ fn rail_button_with(id: &'static str, selected: bool, theme: &Theme) -> gpui::St
     focus::tab_stop(button, theme.focus_ring)
 }
 
+/// The connector's redraw rate while its glow travels.
+const GLOW_TICK: std::time::Duration = std::time::Duration::from_millis(33);
+/// The redraw rate of its idle pulse.
+const PULSE_TICK: std::time::Duration = std::time::Duration::from_millis(200);
+/// One glow cycle: it travels for `GLOW_TRAVEL`, then rests.
+const GLOW_CYCLE: f32 = 3.5;
+const GLOW_TRAVEL: f32 = 1.2;
+/// The glow's length, as a share of the line.
+const GLOW_LEN: f32 = 0.22;
+/// One breath of the idle pulse.
+const PULSE_CYCLE: f32 = 6.;
+
+/// When the connector's light started (shared, so it never jumps).
+fn epoch() -> Instant {
+    static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    *EPOCH.get_or_init(Instant::now)
+}
+
+/// The connector's opacity and, while the glow travels, how far along the
+/// line its head is (0–1 plus its length, so it leaves at the end), `t`
+/// seconds into the light.
+pub(super) fn connector_light(live: bool, motion: bool, t: f32) -> (f32, Option<f32>) {
+    if !motion {
+        return (if live { 0.9 } else { 0.7 }, None);
+    }
+    if live {
+        let phase = t.rem_euclid(GLOW_CYCLE);
+        let head = (phase < GLOW_TRAVEL).then(|| phase / GLOW_TRAVEL * (1. + GLOW_LEN));
+        (0.85, head)
+    } else {
+        let breath = 0.5 - 0.5 * (t / PULSE_CYCLE * std::f32::consts::TAU).cos();
+        (0.5 + 0.3 * breath, None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_connector_glows_while_working_and_breathes_at_rest() {
+        // Still with Windows' animations off.
+        assert_eq!(connector_light(true, false, 1.), (0.9, None));
+        assert_eq!(connector_light(false, false, 1.).1, None);
+        // Working: the glow runs from the tile end, then rests.
+        assert_eq!(connector_light(true, true, 0.).1, Some(0.));
+        let mid = connector_light(true, true, GLOW_TRAVEL / 2.).1.unwrap();
+        assert!(mid > 0.4 && mid < 0.8);
+        assert_eq!(connector_light(true, true, GLOW_TRAVEL + 0.5).1, None);
+        assert_eq!(connector_light(true, true, GLOW_CYCLE).1, Some(0.));
+        // At rest: a gentle breath, never gone.
+        let (low, high) = (connector_light(false, true, 0.).0, connector_light(false, true, 3.).0);
+        assert!(low >= 0.5 && high <= 0.8 + 1e-6 && high > low);
+    }
 
     #[test]
     fn the_states_cycle_and_round_trip() {

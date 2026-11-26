@@ -9,6 +9,7 @@
 use bhippi_protocol::ToolKind;
 use bhippi_ui::TranscriptItem;
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family};
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, relative};
 
@@ -439,7 +440,7 @@ fn env_row(
         .child(icon(glyph).size(px(15.)).text_color(theme.text_muted))
         .child(div().flex_none().max_w(px(170.)).truncate().child(value))
         .children(secondary.filter(|s| !s.is_empty()).map(|s| {
-            div().flex_1().min_w_0().truncate().text_color(theme.text_faint).child(format!("· {s}"))
+            div().flex_1().min_w_0().ellipsis().text_color(theme.text_faint).child(format!("· {s}"))
         }))
 }
 

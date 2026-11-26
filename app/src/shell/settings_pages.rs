@@ -4,6 +4,7 @@
 
 use bhippi_terminal::ShellKind;
 use bhippi_ui::icons::Icon;
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::{CARD_PAD, SPACE_LG, SPACE_MD, SPACE_XS, TEXT_META, TEXT_UI};
 use bhippi_ui::{TextInput, TextInputEvent};
 use chrono::{Local, TimeZone};
@@ -357,7 +358,7 @@ impl Shell {
                     .py(px(SPACE_MD))
                     .when(ix > 0, |r| r.border_t_1().border_color(glass::edge()))
                     .child(
-                        div().flex_1().min_w_0().truncate().child(chat.display_name().to_string()),
+                        div().flex_1().min_w_0().ellipsis().child(chat.display_name().to_string()),
                     )
                     .child(
                         div()

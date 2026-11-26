@@ -138,7 +138,7 @@ impl Shell {
                      tab: PaneTab,
                      hint: &'static str,
                      cx: &mut Context<Self>| {
-            kit::icon_button(id, glyph, lit(tab), theme)
+            kit::toggle_button(id, glyph, lit(tab), theme)
                 .occlude()
                 .tooltip(kit::tooltip(hint))
                 .on_click(
@@ -185,7 +185,7 @@ impl Shell {
 
         let centre = group()
             .child(
-                kit::icon_button("bar-settings", Icon::Settings, self.settings_open, theme)
+                kit::toggle_button("bar-settings", Icon::Settings, self.settings_open, theme)
                     .occlude()
                     .tooltip(kit::tooltip("Settings"))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -208,7 +208,7 @@ impl Shell {
             .children(self.render_update_badge(theme, cx))
             .child(self.render_menu_button(BarMenu::Organize, theme, window, cx))
             .child(
-                kit::icon_button("bar-mission", Icon::Grid, lit(PaneTab::Mission), theme)
+                kit::toggle_button("bar-mission", Icon::Grid, lit(PaneTab::Mission), theme)
                     .occlude()
                     .tooltip(kit::tooltip(format!("Mission Control ({mission_keys})")))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -226,7 +226,7 @@ impl Shell {
             .child(panel("bar-git", Icon::Branch, PaneTab::Diff, "Git changes", cx))
             // The right card column beside the chat (not a tiled panel).
             .child(
-                kit::icon_button("bar-session", Icon::PanelRight, right_lit, theme)
+                kit::toggle_button("bar-session", Icon::PanelRight, right_lit, theme)
                     .occlude()
                     .tooltip(kit::tooltip("Session"))
                     .on_click(cx.listener(|this, _, _, cx| {

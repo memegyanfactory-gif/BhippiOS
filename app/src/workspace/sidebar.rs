@@ -9,6 +9,7 @@
 //! (see [`bhippi_ui::graph`]).
 
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus};
+use bhippi_ui::kit::Ellipsis as _;
 use std::time::{Duration, Instant};
 
 use bhippi_ui::focus;
@@ -133,7 +134,11 @@ impl Workspace {
             .rounded(px(RADIUS))
             .border_1()
             .cursor_pointer()
-            .when(selected, |r| r.bg(theme.bg_active).border_color(theme.window_border))
+            .when(selected, |r| {
+                r.bg(theme.bg_active)
+                    .border_color(theme.window_border)
+                    .child(kit::selection_marker(SIDEBAR_ROW_H, theme))
+            })
             .when(!selected, |r| r.border_color(gpui::transparent_black()));
         let row = focus::tab_stop(row, theme.focus_ring);
         self.hover_fade(row, key, !selected, theme, cx)
@@ -157,7 +162,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .ellipsis()
                     .text_size(px(TEXT_UI))
                     .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .text_color(if selected { theme.text } else { sidebar_text(theme) })
@@ -339,6 +344,9 @@ impl Workspace {
             .when(waiting > 0, |s| s.child(kit::count_pill(waiting, Some(theme.warn), theme)))
             .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
 
+        // Icon-only: the agent's logo and a chevron, so "New chat" keeps
+        // its whole label; the name is in the tooltip.
+        let agent_tip = format!("Agent for new chats: {}", self.agent_name(&self.default_agent));
         let agent_toggle = div()
             .id("agent-picker")
             .flex()
@@ -346,15 +354,15 @@ impl Workspace {
             .items_center()
             .gap(px(SPACE_2XS))
             .h(px(24.))
-            .pl(px(SPACE_SM))
-            .pr(px(SPACE_XS))
+            .pl(px(SPACE_XS))
+            .pr(px(SPACE_2XS))
             .rounded(px(RADIUS_SM))
-            .text_size(px(TEXT_META))
             .text_color(theme.text_faint)
             .cursor_pointer()
             .hover(|s| s.bg(theme.bg_active))
-            .tooltip(kit::tooltip("Agent for new chats"))
-            .child(div().max_w(px(64.)).truncate().child(self.agent_name(&self.default_agent)))
+            .when(self.agent_menu_open, |s| s.bg(theme.bg_active))
+            .tooltip(kit::tooltip(agent_tip))
+            .child(bhippi_ui::chat_view::provider_mark(&self.default_agent, ICON, theme))
             .child(
                 icon(if self.agent_menu_open { Icon::ChevronUp } else { Icon::ChevronDown })
                     .size(px(ICON_XS))
@@ -767,7 +775,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .ellipsis()
                     .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                     .text_color(if active || on_screen { theme.text } else { sidebar_text(theme) })
                     .child(chat.display_name().to_string()),
@@ -792,6 +800,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .h(px(CHAT_ROW_H))
+            .children(guide_mark(&chat.id, dot == Dot::Working, active, motion, theme))
             .children(lines)
             .children(node)
             .child(card)
@@ -990,7 +999,7 @@ fn action_row(
     action_box(id, selected, theme)
         .text_color(if selected { theme.text } else { sidebar_text(theme) })
         .child(icon(glyph).size(px(ICON)).text_color(theme.text_muted))
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().ellipsis().child(label))
 }
 
 impl Workspace {
@@ -1015,6 +1024,47 @@ impl Workspace {
             },
         ))
     }
+}
+
+/// Where the project panel's guide line runs, from a chat row's left edge.
+const GUIDE_X: f32 = SPACE_XS - 1. - (SPACE_LG - SPACE_2XS);
+/// The selected chat's mark on the guide line, and a working chat's dash.
+const GUIDE_MARK_H: f32 = 18.;
+const GUIDE_DASH_H: f32 = 10.;
+
+/// The accent on the guide line beside a chat: a dash running down it
+/// while the chat works, a short bar for the selected one.
+fn guide_mark(
+    chat_id: &str,
+    working: bool,
+    active: bool,
+    motion: bool,
+    theme: &Theme,
+) -> Option<gpui::AnyElement> {
+    let green = theme.accent_green;
+    let mark = |h: f32| {
+        div().absolute().left(px(GUIDE_X - 0.5)).w(px(2.)).h(px(h)).rounded(px(1.)).bg(green)
+    };
+    if working {
+        let travel = CHAT_ROW_H - GUIDE_DASH_H;
+        let dash = mark(GUIDE_DASH_H).top(px(travel / 2.));
+        return Some(if motion {
+            gpui::AnimationExt::with_animation(
+                dash,
+                SharedString::from(format!("guide-dash-{chat_id}")),
+                gpui::Animation::new(Duration::from_millis(1400)).repeat(),
+                move |dash, delta| {
+                    // Down the row, fading in and out at the ends.
+                    let fade = (delta * std::f32::consts::PI).sin();
+                    dash.top(px(delta * travel)).opacity(0.35 + 0.65 * fade)
+                },
+            )
+            .into_any_element()
+        } else {
+            dash.into_any_element()
+        });
+    }
+    active.then(|| mark(GUIDE_MARK_H).top(px((CHAT_ROW_H - GUIDE_MARK_H) / 2.)).into_any_element())
 }
 
 fn small_button(

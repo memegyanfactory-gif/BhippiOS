@@ -104,7 +104,8 @@
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
 //!   `settings-archived`, `settings-privacy`, `settings-feedback`,
-//!   `settings-reset` (the Reset all question; nothing is reset). The old
+//!   `settings-reset` (the Reset all question; nothing is reset),
+//!   `settings-pet` (Settings › Pet). The old
 //!   names still work and open the page that holds those settings now:
 //!   `settings-agents`, `settings-accounts` and `settings-models`
 //!   (Providers), `settings-chats` (Projects), `settings-keyboard`
@@ -633,6 +634,7 @@ pub fn run(
                 "settings-archived" => shell.open_settings(Section::ArchivedChats, cx),
                 "settings-privacy" => shell.open_settings(Section::Privacy, cx),
                 "settings-feedback" => shell.open_settings(Section::Feedback, cx),
+                "settings-pet" => shell.open_settings(Section::Pet, cx),
                 "settings-reset" => {
                     shell.open_settings(Section::General, cx);
                     shell.demo_reset_confirm();

@@ -5,6 +5,7 @@
 //!
 //! Also starts the browser engine and the MCP server that lets agents use it.
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
@@ -608,7 +609,7 @@ impl BrowserView {
                 .bg(theme.bg_raised)
                 .child(div().size(px(7.)).rounded_full().bg(theme.accent))
                 .child(
-                    div().flex_1().min_w_0().truncate().child(format!("{name} is using this tab")),
+                    div().flex_1().min_w_0().ellipsis().child(format!("{name} is using this tab")),
                 )
                 .child(
                     div()
@@ -693,7 +694,7 @@ impl BrowserView {
                             _ => theme.text_muted,
                         }),
                 );
-                let text = |t: String| div().flex_1().min_w_0().truncate().child(t);
+                let text = |t: String| div().flex_1().min_w_0().ellipsis().child(t);
                 let close = || {
                     let host = host.clone();
                     bhippi_ui::kit::icon_button_sm(
@@ -891,7 +892,7 @@ fn tab_chip(
                     .child(name),
             )
         })
-        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(div().flex_1().min_w_0().ellipsis().child(label))
 }
 
 /// What the address field shows for a URL: nothing for a blank tab or a

@@ -14,6 +14,7 @@
 //! Windows' animation effects off, just for the clock) redraw only it and
 //! the chat view's light chrome, never the transcript.
 
+use crate::kit::Ellipsis as _;
 use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
@@ -154,19 +155,21 @@ impl Render for StatusLine {
             .w_full()
             .text_size(px(TEXT_UI))
             .child(glyph(live.kind, t, motion, &theme))
+            // One line: the words give way (with an ellipsis) to the clock.
             .child(
                 div()
                     .flex()
+                    .flex_1()
                     .items_center()
                     .min_w_0()
+                    .overflow_hidden()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(div().min_w_0().truncate().child(label))
+                    .child(div().flex_shrink().min_w_0().ellipsis().child(label))
                     .when(live.kind == LiveKind::Editing, |row| row.child(caret(t, motion, &theme)))
                     .when(matches!(live.kind, LiveKind::Running | LiveKind::Queued), |row| {
                         row.child(dots(t, motion, &theme))
                     }),
             )
-            .child(div().flex_1())
             .child(div().flex_none().text_size(px(TEXT_META)).text_color(theme.text_faint).child(
                 match self.tokens {
                     Some(tokens) => format!(

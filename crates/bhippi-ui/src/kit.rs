@@ -214,7 +214,7 @@ pub fn menu_row(
         .when_some(glyph, |row, glyph| {
             row.child(icon(glyph).size(px(ICON)).text_color(theme.text_muted))
         })
-        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .child(div().flex_1().min_w_0().ellipsis().child(label.into()))
         .when_some(trailing, |row, trailing| {
             row.child(div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(trailing))
         })
@@ -277,6 +277,30 @@ pub fn icon_button(
 ) -> Stateful<Div> {
     icon_box(id.into(), glyph, lit, ICON_BUTTON, ICON, theme)
 }
+
+/// A top-bar toggle: an icon button that, while lit, has a small accent
+/// dot under its glyph.
+pub fn toggle_button(
+    id: impl Into<SharedString>,
+    glyph: Icon,
+    lit: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    icon_button(id, glyph, lit, theme).relative().when(lit, |b| {
+        b.child(
+            div()
+                .absolute()
+                .bottom(px(SPACE_2XS))
+                .left(px((ICON_BUTTON - LIT_DOT) / 2. - 1.))
+                .size(px(LIT_DOT))
+                .rounded_full()
+                .bg(theme.accent_green),
+        )
+    })
+}
+
+/// The lit toggle's dot.
+pub const LIT_DOT: f32 = 3.;
 
 /// A 24 px icon button with a 14 px glyph, for pane headers and rows.
 pub fn icon_button_sm(id: impl Into<SharedString>, glyph: Icon, theme: &Theme) -> Stateful<Div> {
@@ -514,7 +538,7 @@ pub fn chip(glyph: Option<Icon>, text: impl Into<SharedString>, theme: &Theme) -
         .when_some(glyph, |c, glyph| {
             c.child(icon(glyph).size(px(ICON_XS)).text_color(theme.text_faint))
         })
-        .child(div().min_w_0().truncate().child(text.into()))
+        .child(div().min_w_0().ellipsis().child(text.into()))
 }
 
 /// A small rounded count ("1", "12"); `tint` colours the number (a group's
@@ -631,6 +655,57 @@ pub fn paint_connector(points: &[(f32, f32)], progress: f32, color: Hsla, window
         );
     }
 }
+
+/// A brighter stretch travelling along a connector: the part from
+/// `head - length` to `head` (fractions of its length, cut to the line, so
+/// a head past 1 leaves at the end), 2 px over a soft 4 px halo.
+pub fn paint_connector_glow(
+    points: &[(f32, f32)],
+    head: f32,
+    length: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let (tail, head) = ((head - length).max(0.), head.min(1.));
+    if head <= tail {
+        return;
+    }
+    let mut seg = truncate(points, head);
+    seg.reverse();
+    let mut seg = truncate(&seg, (head - tail) / head);
+    seg.reverse();
+    if seg.len() < 2 {
+        return;
+    }
+    let at = |(x, y): (f32, f32)| point(px(x), px(y));
+    for (width, alpha) in [(4., 0.22), (2., 1.)] {
+        let mut path = PathBuilder::stroke(px(width));
+        path.move_to(at(seg[0]));
+        for p in &seg[1..] {
+            path.line_to(at(*p));
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color.opacity(alpha));
+        }
+    }
+}
+
+/// The short accent-green bar on the left edge of a selected row or tile
+/// (`height` is the row's), inside its 1 px border.
+pub fn selection_marker(height: f32, theme: &Theme) -> Div {
+    let h = SELECTION_MARKER_H.min(height - 2. * SPACE_SM);
+    div()
+        .absolute()
+        .left(px(-1.))
+        .top(px((height - h) / 2. - 1.))
+        .w(px(2.))
+        .h(px(h))
+        .rounded(px(1.))
+        .bg(theme.accent_green)
+}
+
+/// The selection marker's length.
+pub const SELECTION_MARKER_H: f32 = 16.;
 
 /// The dot at the end of a connector.
 pub const CONNECTOR_END_DOT: f32 = 4.;
@@ -844,6 +919,21 @@ pub fn gallery(theme: &Theme, window: &Window, cx: &mut App) -> AnyElement {
         )
         .into_any_element()
 }
+
+/// One line that ends in "…" when it is too long for its box.
+///
+/// GPUI's own `truncate()` sets `nowrap` and then measures the text only
+/// once per layout: in a flex row that first measure happens at the row's
+/// width, not the width the item ends up with, so the text is cut at the
+/// wrong place and its "…" falls outside the clip. Text that may wrap,
+/// clamped to one line, is measured again at its final width.
+pub trait Ellipsis: Styled + Sized {
+    fn ellipsis(self) -> Self {
+        self.overflow_hidden().text_ellipsis().line_clamp(1)
+    }
+}
+
+impl<T: Styled + Sized> Ellipsis for T {}
 
 #[cfg(test)]
 mod tests {

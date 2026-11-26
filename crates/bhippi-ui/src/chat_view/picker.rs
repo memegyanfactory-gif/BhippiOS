@@ -227,8 +227,21 @@ impl ChatView {
 impl ChatView {
     /// "Auto" with a bolt and a chevron: opens the permission-mode menu.
     /// Nothing before a choice is set.
+    /// The characters of the mode chip's word and the model chip's name
+    /// (with its effort and any "Unavailable" badge), for [`ComposerFit`].
+    pub(super) fn chip_chars(&self) -> (usize, usize) {
+        let mode = self.picker.choice().map_or(0, |c| mode_label(c.mode).chars().count());
+        let model = self.picker.chip().map_or(0, |chip| {
+            chip.model.chars().count()
+                + chip.effort.as_ref().map_or(0, |e| 1 + effort_label(e).chars().count())
+                + if chip.unavailable { 14 } else { 0 }
+        });
+        (mode, model)
+    }
+
     pub(super) fn render_mode_chip(
         &self,
+        label: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
@@ -248,9 +261,9 @@ impl ChatView {
             }))
             .text_color(color)
             .child(icon(Icon::Zap).size(px(13.)).text_color(color))
-            .child(mode_label(mode))
+            .when(label, |chip| chip.child(mode_label(mode)))
             .child(icon(Icon::ChevronDown).size(px(12.)).text_color(theme.text_faint))
-            .tooltip(tooltip("Permission mode"))
+            .tooltip(tooltip(format!("Permission mode: {}", mode_label(mode))))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {
@@ -264,6 +277,7 @@ impl ChatView {
     /// model picker (with its effort column). Nothing before a choice is set.
     pub(super) fn render_model_chip(
         &self,
+        label: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
@@ -280,16 +294,30 @@ impl ChatView {
                     this.open_model_picker(window, cx);
                 }
             }))
+            // The last to give way when the row is short of room.
+            .flex_shrink()
+            .min_w_0()
+            .overflow_hidden()
             .child(provider_mark(&agent_id, 14., theme))
-            .child(
-                div().max_w(px(200.)).truncate().text_color(theme.text).child(chip.model.clone()),
-            )
-            .when_some(chip.effort.clone(), |row, effort| {
+            .when(label, |row| {
                 row.child(
-                    div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)),
+                    div()
+                        .min_w_0()
+                        .max_w(px(200.))
+                        .truncate()
+                        .text_color(theme.text)
+                        .child(chip.model.clone()),
                 )
+                .when_some(chip.effort.clone(), |row, effort| {
+                    row.child(
+                        div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)),
+                    )
+                })
+                .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
             })
-            .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
+            .when(!label && chip.unavailable, |row| {
+                row.child(div().flex_none().size(px(6.)).rounded_full().bg(theme.danger))
+            })
             .child(icon(Icon::ChevronDown).size(px(12.)).text_color(theme.text_faint))
             .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
             .on_mouse_down(
@@ -1032,7 +1060,7 @@ fn mark_text(name: &str) -> String {
 }
 
 /// The provider's logo on a rounded tile, or a short letter mark when Bhippi has no logo for it.
-pub(super) fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
+pub fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
     if let Some(logo) = crate::logos::provider_logo(name) {
         let tile = div()
             .flex()

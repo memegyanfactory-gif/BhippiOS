@@ -316,6 +316,8 @@ pub struct Workspace {
     panel_project: Option<String>,
     /// When the connector to the panel's header card started drawing itself in.
     connector_since: Option<std::time::Instant>,
+    /// Redraws the connector's glow and pulse: (its interval, the task).
+    connector_tick: Option<(std::time::Duration, gpui::Task<()>)>,
     /// Where the connector's ends were laid out (filled in while drawing).
     connector: std::rc::Rc<sidebar_collapsed::ConnectorAnchors>,
     /// The panel's header card shows the folder and branch chips.
@@ -483,6 +485,7 @@ impl Workspace {
             sidebar_anim: None,
             panel_project: None,
             connector_since: None,
+            connector_tick: None,
             connector: std::rc::Rc::default(),
             panel_header_open: true,
             panel_flat: false,
@@ -911,15 +914,18 @@ impl Workspace {
         for (ix, pane) in self.panes.iter().enumerate() {
             // Which of the working surface's rounded corners the pane touches.
             let key = PanelKey::Chat(pane.uid);
-            let [tl, tr, br, bl] = layout
-                .iter()
-                .find(|(k, _)| *k == key)
-                .map_or([false; 4], |(_, r)| self.surface_corners(*r));
+            let rect = layout.iter().find(|(k, _)| *k == key).map(|(_, r)| *r);
+            let [tl, tr, br, bl] = rect.map_or([false; 4], |r| self.surface_corners(r));
+            // The floating Orchestrator button sits in the surface's
+            // bottom-right corner: in the right column when it shows, else
+            // over this pane, whose composer then keeps clear of it.
+            let under_float = br && rect.is_some_and(|r| r.corners()[2]);
             let r = |on: bool| px(if on { surface_inner_radius() } else { 0. });
             pane.view.update(cx, |view, cx| {
                 // The chat's name, project and agent sit in its own header
                 // (the top bar holds only icons).
                 view.set_header_visible(true, cx);
+                view.set_float_gap(under_float, cx);
                 view.set_top_corners(r(tl), r(tr), cx);
                 view.set_bottom_corners(r(bl), r(br), cx);
             });
@@ -1744,6 +1750,7 @@ impl Render for Workspace {
         }
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
+        self.ensure_connector_tick(cx);
 
         // The one inset working surface: the chats and tool panels tiled,
         // inside a hairline with a rounded top-left corner, flush with the
@@ -1762,7 +1769,15 @@ impl Render for Workspace {
             .border_1()
             .border_color(theme.border)
             .child(self.render_panel_surface(&theme, window, cx))
-            .children(self.render_right_column(&theme, cx));
+            .children(self.render_right_column(&theme, cx))
+            // One Orchestrator button for the whole surface, at its
+            // bottom-right corner (chats there keep their composer clear).
+            .child(bhippi_ui::chat_view::float_button(&theme).on_click(cx.listener(
+                |_, _, _, cx| {
+                    cx.stop_propagation();
+                    cx.emit(WorkspaceEvent::ChatRequest(ChatRequest::Orchestrator));
+                },
+            )));
 
         div()
             .key_context("Workspace")

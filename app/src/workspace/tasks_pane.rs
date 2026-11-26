@@ -4,6 +4,7 @@
 //! a chat) and a Bhippi terminal's live output. Each has a back arrow to
 //! the overview.
 
+use bhippi_ui::kit::Ellipsis as _;
 use std::time::Duration;
 
 use bhippi_protocol::TaskKind;
@@ -256,7 +257,7 @@ impl Workspace {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .ellipsis()
                     .text_size(px(TEXT_UI))
                     .font_weight(FontWeight::MEDIUM)
                     .child(title),
@@ -656,7 +657,7 @@ impl Workspace {
                             .size(px(13.))
                             .text_color(theme.text_faint),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(step.label.clone()))
+                    .child(div().flex_1().min_w_0().ellipsis().child(step.label.clone()))
                     .child(time)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         toggle(&mut this.tasks.open, &toggle_key);
@@ -690,7 +691,7 @@ impl Workspace {
             .when(agent, |r| r.cursor_pointer().hover(move |s| s.bg(hover)))
             .text_size(px(TEXT_UI))
             .child(div().size(px(8.)).flex_none().rounded_full().bg(task_color(task.state, theme)))
-            .child(div().flex_1().min_w_0().truncate().child(task.description.clone()))
+            .child(div().flex_1().min_w_0().ellipsis().child(task.description.clone()))
             .children(task.elapsed_ms(now).map(|ms| {
                 div()
                     .flex_none()
@@ -1276,7 +1277,7 @@ fn summary_row(
         .hover(move |s| s.bg(hover))
         .text_size(px(TEXT_UI))
         .child(icon(glyph).size(px(15.)).text_color(theme.text_muted))
-        .child(div().flex_1().min_w_0().truncate().child(title))
+        .child(div().flex_1().min_w_0().ellipsis().child(title))
         .children(time.map(|t| {
             div().flex_none().text_size(px(TEXT_META)).text_color(theme.text_muted).child(t)
         }))
