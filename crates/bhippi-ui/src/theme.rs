@@ -190,8 +190,10 @@ pub const SPACE_3XL: f32 = 24.;
 
 /// Height of the window's top bar (icon groups and window buttons).
 pub const TOP_BAR_H: f32 = 40.;
-/// Gap between the working surface and the window edges and the sidebar.
-pub const SURFACE_GAP: f32 = SPACE_SM;
+/// Gap between the working surface and the window's right and bottom edges:
+/// none, it runs flush to them like Nexa's (the sidebar keeps its own
+/// spacing on the left).
+pub const SURFACE_GAP: f32 = 0.;
 /// Height of every pane's header strip (chats and tool panes alike, so
 /// their hairlines line up).
 pub const PANE_HEADER_H: f32 = 44.;
@@ -255,6 +257,32 @@ pub const CONTENT_MAX_W: f32 = 980.;
 pub const TILE: f32 = 40.;
 /// Padding inside a popover (menus sit on it).
 pub const POPOVER_PAD: f32 = SPACE_SM;
+
+// The sidebar (measured from Nexa's frames and the user's screenshots 21,
+// 23 and 27 at 100 %: the rail's tiles at x 4–40, the connector at x 51,
+// the project panel's cards at x 60–258, the working surface at x 271; the
+// full nav column's rows at x 12–184, 36 px tall on a 40 px pitch).
+
+/// Width of the icon rail (the nav column with its labels hidden).
+pub const SIDEBAR_RAIL_W: f32 = 52.;
+/// Width of the nav column with labels.
+pub const SIDEBAR_NAV_W: f32 = 196.;
+/// Width of the project panel, with the connector's gutter on its left and
+/// the gap to the working surface on its right.
+pub const SIDEBAR_PANEL_W: f32 = 220.;
+/// The project panel's left gutter (the connector runs in it) and right gap.
+pub const SIDEBAR_PANEL_PAD_L: f32 = SPACE_XL;
+pub const SIDEBAR_PANEL_PAD_R: f32 = SPACE_LG;
+/// Height of a sidebar row: nav rows, project rows and chat cards.
+pub const SIDEBAR_ROW_H: f32 = 36.;
+/// Gap between nav rows (a 40 px pitch).
+pub const SIDEBAR_ROW_GAP: f32 = SPACE_XS;
+/// Side of a project's icon tile in the rail and the nav rows.
+pub const RAIL_TILE: f32 = 36.;
+/// Side of a project's icon tile in the project panel's header card.
+pub const PROJECT_TILE: f32 = 28.;
+/// Height of the sidebar's bottom bar (machine, settings, version, view).
+pub const SIDEBAR_BOTTOM_H: f32 = 44.;
 
 /// The one sans-serif family used for everything, prose included.
 pub const FONT_UI: &str = "Segoe UI";

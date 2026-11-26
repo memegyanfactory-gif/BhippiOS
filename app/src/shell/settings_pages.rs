@@ -302,8 +302,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// Settings › Chats: sub-chats (on/off, how many, how deep) and how the
-    /// collapsed sidebar opens a project.
+    /// Settings › Chats: sub-chats (on/off, how many, how deep).
     fn render_subchat_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         use bhippi_core::subchats::SubChatSettings;
         let settings = SubChatSettings::load(
@@ -322,7 +321,6 @@ impl Shell {
                 cx.notify();
             }
         };
-        let focus = self.workspace.read(cx).focus_one_project_on();
         let enabled = settings.enabled;
         div()
             .flex()
@@ -358,18 +356,6 @@ impl Shell {
                     cx,
                     move |this, n, cx| save(|s, v| s.max_depth = v, n)(this, cx),
                 ),
-            ))
-            .child(heading("Sidebar"))
-            .child(setting_row(
-                "Focus one project",
-                "Clicking a project's avatar in the collapsed sidebar opens the sidebar on that \
-                 project and folds the other projects away.",
-                toggle("sidebar-focus-project", focus).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.workspace.update(cx, |w, cx| w.set_focus_one_project(!focus, cx));
-                        cx.notify();
-                    },
-                )),
             ))
     }
 

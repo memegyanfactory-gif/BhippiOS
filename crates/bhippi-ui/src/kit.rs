@@ -580,6 +580,58 @@ pub fn connector_progress(since: Option<Instant>, now: Instant, motion: bool) ->
     }
 }
 
+/// The sidebar's connector: across from `from` to the column `mid_x`, round
+/// a corner, along it to `to`'s height, round another corner and across
+/// into `to` (a bracket, as from a rail tile up to the project panel's
+/// header card).
+pub fn bracket_points(
+    from: (f32, f32),
+    mid_x: f32,
+    to: (f32, f32),
+    radius: f32,
+) -> Vec<(f32, f32)> {
+    let mid = (mid_x, (from.1 + to.1) / 2.);
+    // Both halves start at the middle of the vertical leg; the first one is
+    // walked backwards so the whole line runs from `from` to `to`.
+    let mut points = connector_points(mid, from, radius);
+    points.reverse();
+    points.pop();
+    points.extend(connector_points(mid, to, radius));
+    points
+}
+
+/// Strokes a connector polyline (window coordinates) up to `progress` of
+/// its length, with a small dot where it arrives.
+pub fn paint_connector(points: &[(f32, f32)], progress: f32, color: Hsla, window: &mut Window) {
+    let points = truncate(points, progress);
+    if points.len() < 2 {
+        return;
+    }
+    let at = |(x, y): (f32, f32)| point(px(x), px(y));
+    let mut path = PathBuilder::stroke(px(CONNECTOR_W));
+    path.move_to(at(points[0]));
+    for p in &points[1..] {
+        path.line_to(at(*p));
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+    if progress >= 1. {
+        let (x, y) = points[points.len() - 1];
+        let r = CONNECTOR_END_DOT / 2.;
+        window.paint_quad(
+            gpui::fill(
+                Bounds::new(point(px(x - r), px(y - r)), gpui::size(px(2. * r), px(2. * r))),
+                color,
+            )
+            .corner_radii(px(r)),
+        );
+    }
+}
+
+/// The dot at the end of a connector.
+pub const CONNECTOR_END_DOT: f32 = 4.;
+
 /// A connector between two points given relative to the parent (which must
 /// be `relative()`), drawn up to `progress` (0–1) of its length. It fills
 /// the parent and takes no clicks.
@@ -590,7 +642,7 @@ pub fn connector_line(
     color: impl Into<Hsla>,
 ) -> AnyElement {
     let color: Hsla = color.into();
-    let points = truncate(&connector_points(from, to, CONNECTOR_RADIUS), progress);
+    let points = connector_points(from, to, CONNECTOR_RADIUS);
     div()
         .absolute()
         .inset_0()
@@ -598,19 +650,10 @@ pub fn connector_line(
             canvas(
                 |_, _, _| {},
                 move |bounds: Bounds<Pixels>, _, window, _| {
-                    if points.len() < 2 {
-                        return;
-                    }
                     let (x0, y0) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
-                    let at = |(x, y): (f32, f32)| point(px(x0 + x), px(y0 + y));
-                    let mut path = PathBuilder::stroke(px(CONNECTOR_W));
-                    path.move_to(at(points[0]));
-                    for p in &points[1..] {
-                        path.line_to(at(*p));
-                    }
-                    if let Ok(path) = path.build() {
-                        window.paint_path(path, color);
-                    }
+                    let shifted: Vec<(f32, f32)> =
+                        points.iter().map(|(x, y)| (x0 + x, y0 + y)).collect();
+                    paint_connector(&shifted, progress, color, window);
                 },
             )
             .size_full(),
@@ -825,6 +868,24 @@ mod tests {
         // A corner bigger than the legs shrinks to fit.
         let tight = connector_points((0., 0.), (4., 30.), 8.);
         assert!(tight.iter().all(|&(x, _)| (0.0..=4.).contains(&x)));
+    }
+
+    #[test]
+    fn the_sidebar_bracket_runs_from_tile_to_card() {
+        // From a rail tile low down, up a column, into a header card above.
+        let points = bracket_points((40., 355.), 51., (60., 112.), 8.);
+        assert_eq!(points.first(), Some(&(40., 355.)));
+        assert_eq!(points.last(), Some(&(60., 112.)));
+        // Right, round the corner, straight up the column, round, right.
+        assert!(
+            points.iter().all(|&(x, y)| (40.0..=60.).contains(&x) && (112.0..=355.).contains(&y))
+        );
+        assert!(points.iter().any(|&(x, y)| x == 51. && y < 300. && y > 150.));
+        // Monotonic: it never doubles back up or down.
+        assert!(points.windows(2).all(|w| w[1].1 <= w[0].1 + 1e-3));
+        // A tile level with the card is a straight line.
+        let flat = bracket_points((40., 100.), 51., (60., 100.), 8.);
+        assert!(flat.iter().all(|&(_, y)| (y - 100.).abs() < 1e-3));
     }
 
     #[test]

@@ -119,6 +119,103 @@ pub fn live_trees(rows: &[TreeRow<'_>], dot: impl Fn(&Chat) -> Dot) -> Vec<bool>
     roots.iter().map(|r| live.get(r).copied().unwrap_or(false)).collect()
 }
 
+/// The project panel's groups, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ChatGroup {
+    /// Something in the tree is working.
+    Active,
+    /// Something in the tree waits for the user or failed.
+    NeedsYou,
+    /// A finished turn nobody has looked at yet.
+    Done,
+    /// Nothing to report.
+    Idle,
+}
+
+impl ChatGroup {
+    pub const ALL: [Self; 4] = [Self::Active, Self::NeedsYou, Self::Done, Self::Idle];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Active => "Active",
+            Self::NeedsYou => "Needs you",
+            Self::Done => "Done",
+            Self::Idle => "Idle",
+        }
+    }
+
+    /// The settings value of a filter ("active", …).
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::NeedsYou => "needs-you",
+            Self::Done => "done",
+            Self::Idle => "idle",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|g| g.key() == key)
+    }
+
+    /// The group one chat's dot puts it in.
+    pub fn of(dot: Dot) -> Self {
+        match dot {
+            Dot::Working => Self::Active,
+            Dot::Waiting | Dot::Failed => Self::NeedsYou,
+            Dot::Done => Self::Done,
+            Dot::Idle => Self::Idle,
+        }
+    }
+
+    /// How much a group asks for attention: a tree goes to its chats' most
+    /// pressing group.
+    const fn urgency(self) -> u8 {
+        match self {
+            Self::NeedsYou => 3,
+            Self::Active => 2,
+            Self::Done => 1,
+            Self::Idle => 0,
+        }
+    }
+}
+
+/// The rows (a project's whole tree, unfolded) split into the panel's
+/// groups: each top-level chat moves with its sub-chats into the most
+/// pressing group of any chat in its tree. Returns the non-empty groups in
+/// [`ChatGroup::ALL`] order, each with its rows still parents-first.
+pub fn grouped<'a>(
+    rows: &[TreeRow<'a>],
+    dot: impl Fn(&Chat) -> Dot,
+) -> Vec<(ChatGroup, Vec<TreeRow<'a>>)> {
+    let roots = roots(rows);
+    let mut tree_group: HashMap<usize, ChatGroup> = HashMap::new();
+    for (ix, row) in rows.iter().enumerate() {
+        let group = ChatGroup::of(dot(row.chat));
+        let entry = tree_group.entry(roots[ix]).or_insert(group);
+        if group.urgency() > entry.urgency() {
+            *entry = group;
+        }
+    }
+    ChatGroup::ALL
+        .into_iter()
+        .filter_map(|group| {
+            let members: Vec<TreeRow<'a>> = rows
+                .iter()
+                .enumerate()
+                .filter(|(ix, _)| tree_group.get(&roots[*ix]) == Some(&group))
+                .map(|(_, row)| *row)
+                .collect();
+            (!members.is_empty()).then_some((group, members))
+        })
+        .collect()
+}
+
+/// How many top-level chats (with their sub-chats) are in each group.
+pub fn group_count(rows: &[TreeRow<'_>]) -> usize {
+    rows.iter().filter(|r| r.depth == 0).count()
+}
+
 #[cfg(test)]
 mod tests {
     use bhippi_protocol::{ChatOrigin, ChatStatus, PermissionMode, WorkspaceMode};
@@ -213,6 +310,47 @@ mod tests {
         let rows = tree_rows(&refs);
         let live = live_trees(&rows, |c| Dot::of(c.status, false));
         assert_eq!(live, [true, true, true, true, false, false, false]);
+    }
+
+    #[test]
+    fn trees_join_their_most_pressing_group() {
+        let mut chats = sample();
+        chats[3].status = ChatStatus::Waiting; // mars, deep under sun
+        chats[2].status = ChatStatus::Running; // moon
+        chats[6].status = ChatStatus::Done; // ceres
+        let refs: Vec<&Chat> = chats.iter().collect();
+        let rows = tree_rows(&refs);
+        let groups = grouped(&rows, |c| Dot::of(c.status, false));
+        let shape: Vec<(ChatGroup, Vec<String>, usize)> = groups
+            .iter()
+            .map(|(g, rows)| {
+                (*g, rows.iter().map(|r| r.chat.id.clone()).collect(), group_count(rows))
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                (ChatGroup::Active, vec!["moon".to_string()], 1),
+                (
+                    ChatGroup::NeedsYou,
+                    ["sun", "earth", "venus", "mars"].map(String::from).to_vec(),
+                    1
+                ),
+                (ChatGroup::Done, vec!["ceres".to_string()], 1),
+                (ChatGroup::Idle, vec!["pluto".to_string()], 1),
+            ]
+        );
+        // Empty groups are left out; failed chats need the user too.
+        let mut quiet = sample();
+        quiet[5].status = ChatStatus::Error;
+        let refs: Vec<&Chat> = quiet.iter().collect();
+        let rows = tree_rows(&refs);
+        let groups: Vec<ChatGroup> =
+            grouped(&rows, |c| Dot::of(c.status, false)).into_iter().map(|(g, _)| g).collect();
+        assert_eq!(groups, [ChatGroup::NeedsYou, ChatGroup::Idle]);
+        for group in ChatGroup::ALL {
+            assert_eq!(ChatGroup::from_key(group.key()), Some(group));
+        }
     }
 
     #[test]

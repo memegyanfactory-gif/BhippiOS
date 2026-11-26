@@ -13,6 +13,7 @@ mod files;
 mod handoff;
 mod history;
 mod overview;
+mod project_panel;
 pub mod pull_request;
 mod session_pane;
 mod side_pane;
@@ -98,6 +99,7 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
 }
 
 pub use history::LayoutPreset;
+pub use sidebar_collapsed::SidebarMode;
 
 /// The panes the side column can show; up to two stack top and bottom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,14 +270,36 @@ pub struct Workspace {
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
-    /// The sidebar is the narrow icon column (the title bar's toggle and
-    /// Ctrl+B switch it; remembered between runs).
-    sidebar_collapsed: bool,
-    /// The sidebar's width while it animates: when it started and the
-    /// width it started from.
-    sidebar_anim: Option<(std::time::Instant, f32)>,
-    /// Projects whose chat list is folded away.
-    collapsed: HashSet<String>,
+    /// The sidebar's state: full, rail with the project panel, or rail
+    /// only (the title bar's toggle and Ctrl+B cycle it; remembered).
+    sidebar_mode: sidebar_collapsed::SidebarMode,
+    /// The sidebar's widths while they animate: when it started and how
+    /// open the nav column and the project panel were then.
+    sidebar_anim: Option<(std::time::Instant, f32, f32)>,
+    /// The project the project panel shows (`None`: the focused chat's
+    /// project, else the first one).
+    panel_project: Option<String>,
+    /// When the connector to the panel's header card started drawing itself in.
+    connector_since: Option<std::time::Instant>,
+    /// Where the connector's ends were laid out (filled in while drawing).
+    connector: std::rc::Rc<sidebar_collapsed::ConnectorAnchors>,
+    /// The panel's header card shows the folder and branch chips.
+    panel_header_open: bool,
+    /// The panel lists chats as one list instead of by state.
+    panel_flat: bool,
+    /// The panel shows only this group of chats.
+    panel_filter: Option<tree::ChatGroup>,
+    /// The sidebar bottom bar's open popover.
+    bottom_menu: Option<sidebar_collapsed::BottomMenu>,
+    /// When a click outside last closed it (so that click on its button
+    /// does not open it again).
+    bottom_menu_closed_at: Option<std::time::Instant>,
+    /// Each project's checked-out branch, once read (`None`: detached or
+    /// not a repository).
+    branches: HashMap<String, Option<String>>,
+    /// What the title bar says about an update ("Update 0.2.0 ready"), set
+    /// by the shell; the sidebar's version button shows it.
+    update_note: Option<SharedString>,
     /// The sidebar's chat filter, while open.
     search: Option<Entity<TextInput>>,
     /// The chat whose "⋯" menu is open.
@@ -309,20 +333,21 @@ pub struct Workspace {
     born: HashMap<String, std::time::Instant>,
     /// Every chat id seen so far (`None` before the first load).
     known_chats: Option<HashSet<String>>,
-    /// Each project's avatar (the saved one or its default).
+    /// Each project's icon (the saved one or its default).
     avatars: HashMap<String, bhippi_ui::avatars::Avatar>,
-    /// Opening a project from the collapsed sidebar folds the other
-    /// projects away (Settings › Chats › Sidebar).
-    focus_one_project: bool,
     /// When the collapsed sidebar's Add project menu last closed by a click
     /// outside it (so that click on its button does not open it again).
     add_menu_closed_at: Option<std::time::Instant>,
-    /// The project list's scroll position (the collapsed sidebar scrolls it).
+    /// The nav column's project list (scrolled to a project when it is shown).
     nav_scroll: gpui::ScrollHandle,
+    /// The rail's project tiles.
+    rail_scroll: gpui::ScrollHandle,
     /// The project whose ⋯ menu is open.
     project_menu: Option<String>,
-    /// The "Change avatar" picker, for this project.
+    /// The icon picker, for this project.
     avatar_picker: Option<avatar_ui::AvatarPicker>,
+    /// When a click outside last closed it.
+    avatar_picker_closed_at: Option<std::time::Instant>,
     /// The "New sub-chat" dialog, while open.
     subchat: Option<subchat_ui::SubChatDialog>,
     /// The chats opened one after another (the top bar's back and forward).
@@ -419,9 +444,18 @@ impl Workspace {
             web: None,
             confirm_remove: None,
             error: None,
-            sidebar_collapsed: false,
+            sidebar_mode: sidebar_collapsed::SidebarMode::Full,
             sidebar_anim: None,
-            collapsed: HashSet::new(),
+            panel_project: None,
+            connector_since: None,
+            connector: std::rc::Rc::default(),
+            panel_header_open: true,
+            panel_flat: false,
+            panel_filter: None,
+            bottom_menu: None,
+            bottom_menu_closed_at: None,
+            branches: HashMap::new(),
+            update_note: None,
             search: None,
             chat_menu: None,
             handoff: None,
@@ -439,11 +473,12 @@ impl Workspace {
             born: HashMap::new(),
             known_chats: None,
             avatars: HashMap::new(),
-            focus_one_project: true,
             add_menu_closed_at: None,
             nav_scroll: gpui::ScrollHandle::new(),
+            rail_scroll: gpui::ScrollHandle::new(),
             project_menu: None,
             avatar_picker: None,
+            avatar_picker_closed_at: None,
             subchat: None,
             history: history::NavHistory::default(),
             navigating: false,
@@ -775,6 +810,7 @@ impl Workspace {
         self.note_new_chats(std::time::Instant::now());
         self.load_avatars();
         self.load_archived_worktrees();
+        self.refresh_panel_branch(cx);
         let chats = &self.chats;
         self.panes.retain(|pane| chats.iter().any(|c| c.id == pane.chat_id));
         self.focused = self.focused.min(self.panes.len().saturating_sub(1));
@@ -836,6 +872,11 @@ impl Workspace {
         }
         self.unseen.remove(chat_id);
         self.overview = false;
+        if let Some(project) =
+            self.chats.iter().find(|c| c.id == chat_id).map(|c| c.project_id.clone())
+        {
+            self.show_in_panel(&project, cx);
+        }
         if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id) {
             self.focus_pane(ix, window, cx);
             return;
@@ -1677,6 +1718,7 @@ impl Render for Workspace {
         if self.hover_fx.is_animating(now)
             || self.graph_animating(now, cx)
             || self.sidebar_animating(now)
+            || self.connector_animating(now, cx)
         {
             window.request_animation_frame();
         }
@@ -1686,8 +1728,8 @@ impl Render for Workspace {
         self.sync_session_view(cx);
 
         // The one inset working surface: the chats (or Mission Control) and
-        // the side column, inside a hairline with rounded corners, a small
-        // gap from the window edges and the sidebar.
+        // the side column, inside a hairline with a rounded top-left corner,
+        // flush with the window's right and bottom edges (`SURFACE_GAP`).
         let surface = div()
             .relative()
             .flex()
@@ -1731,7 +1773,6 @@ impl Render for Workspace {
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))
-            .children(self.render_avatar_picker(&theme, cx))
     }
 }
 

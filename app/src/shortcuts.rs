@@ -89,7 +89,7 @@ pub const REBINDABLE: &[Rebindable] = &[
     },
     Rebindable {
         id: SIDEBAR,
-        what: "Collapse or expand the sidebar",
+        what: "Change the sidebar (full, rail and panel, rail)",
         scope: Scope::ProjectWindow,
         default: "ctrl-b",
     },
@@ -495,7 +495,7 @@ mod tests {
         // Ctrl+B is the sidebar's in the project window.
         assert_eq!(
             check(&none, CLOSE_PANE, &combo("ctrl-b")),
-            Err(Refusal::Conflict("Collapse or expand the sidebar".into()))
+            Err(Refusal::Conflict("Change the sidebar (full, rail and panel, rail)".into()))
         );
         // The terminal and the orchestrator do not share keys.
         assert!(!Scope::Terminal.overlaps(Scope::Orchestrator));

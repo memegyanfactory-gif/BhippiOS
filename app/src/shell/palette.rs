@@ -144,7 +144,7 @@ impl Shell {
             None,
         ));
         items.push(action(
-            "Collapse or expand the sidebar",
+            "Change the sidebar (full, rail and panel, rail)",
             Icon::PanelLeft,
             A::ToggleSidebar,
             Some(crate::shortcuts::display_for(cx, crate::shortcuts::SIDEBAR).into()),

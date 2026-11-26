@@ -3,9 +3,10 @@
 //! `cargo xtask icon` to 2× the size it is shown at, so it stays sharp:
 //!
 //! - `os/brand/app-icon-64.png`, `app-icon-128.png`: the app icon (the
-//!   sidebar's app menu button, Settings › About)
+//!   64 px one is served for anything that asks for it; Settings › About
+//!   shows the 128 px one)
 //! - `os/brand/mark-3d-48.png`: the Bhippi mark without its tile (the
-//!   Orchestrator's pill and panel)
+//!   sidebar's logo row and rail, the Orchestrator's pill and panel)
 //! - `os/brand/empty-*.png`: empty-state art (no projects, no chat open,
 //!   nothing in Mission Control)
 //!
@@ -39,11 +40,6 @@ const ALL: [(&str, &[u8]); 6] =
 
 fn source((path, _): (&'static str, &[u8])) -> ImageSource {
     ImageSource::Resource(Resource::Embedded(path.into()))
-}
-
-/// The app icon for spots up to 32 px.
-pub fn app_icon() -> ImageSource {
-    source(APP_ICON)
 }
 
 /// The app icon for spots up to 64 px.

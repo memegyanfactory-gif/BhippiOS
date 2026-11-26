@@ -177,7 +177,7 @@ in `crates/bhippi-ui/src/kit.rs`.
 | Appearance / layout ▾ | icon + 12 px chevron, ~40 px wide | `dropdown_button`, `ICON_XS` 12 |
 | Window buttons | 46 px wide, full bar height | `WINDOW_BUTTON_W` 46 |
 | Tooltip | 31 px tall, 1 px border, ~8 px radius, ~10 px side padding, 12 px medium text, ~7 px under the bar | `RADIUS` 8, `TOOLTIP_PAD_X` 10, `TOOLTIP_PAD_Y` 6, `TEXT_META` 12 |
-| Working surface | one inset panel: 1 px hairline, top-left radius ~14 px; sidebar on the window base beside it; when maximised it runs flush to the right and bottom edges | `RADIUS_SURFACE` 14; `SURFACE_GAP` 6 (the brief asked for a small gap; set it to 0 for Nexa's flush edges) |
+| Working surface | one inset panel: 1 px hairline, top-left radius ~14 px; sidebar on the window base beside it; when maximised it runs flush to the right and bottom edges | `RADIUS_SURFACE` 14; `SURFACE_GAP` 0 (flush, step 3) |
 | Card radius | ~10 px (header and section cards) | `RADIUS_LG` 10 |
 | Card padding | 20 px left (title and rows) | `CARD_PAD` 20 |
 | Gap between cards | 25 px (header card → section card) | `CARD_GAP` 24 |
@@ -192,6 +192,10 @@ in `crates/bhippi-ui/src/kit.rs`.
 | Small caps labels (WORKSPACE, SYSTEM) | ~11 px semibold | `TEXT_CAPS` 11 |
 | Settings content column | ~980 px | `CONTENT_MAX_W` 980 |
 | Icon picker tile | 40 px | `TILE` 40 |
+| Sidebar, rail + panel (screenshot 23) | rail tiles x 4–40 (36 px, 40 px pitch); connector at x 51; panel cards x 60–258; surface at x 271 | `SIDEBAR_RAIL_W` 52, `RAIL_TILE` 36, `SIDEBAR_PANEL_W` 220 (`SIDEBAR_PANEL_PAD_L` 16, `SIDEBAR_PANEL_PAD_R` 12) |
+| Sidebar, full (screenshot 27) | nav rows x 12–184, 36 px tall on a 40 px pitch; connector x 195; panel from x 204 | `SIDEBAR_NAV_W` 196, `SIDEBAR_ROW_H` 36, `SIDEBAR_ROW_GAP` 4 |
+| Panel header card | ~33 px tall, ~8 px radius; chips 20–26 px; group label row with a hairline to the right; chat card 36 px | header `PROJECT_TILE` 28 + 4 px round it; `CHIP_H` 24; chat rows `SIDEBAR_ROW_H` |
+| Sidebar bottom bar | icons at y 1054 of 1080, ~26 px from the bottom | `SIDEBAR_BOTTOM_H` 44 |
 
 Other scale steps (not measured one by one, chosen to fit the above):
 spacing `SPACE_2XS` 2 · `SPACE_XS` 4 · `SPACE_SM` 6 · `SPACE_MD` 8 ·

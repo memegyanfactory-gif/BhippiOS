@@ -88,7 +88,7 @@ impl Section {
             }
             Self::Chats => {
                 "workspace worktree shared folder concurrency chats running at once limit \
-                 queue auto-archive archive sub-chats subchats nesting depth sidebar project \n                 collapsed avatars focus"
+                 queue auto-archive archive sub-chats subchats nesting depth"
             }
             Self::Permissions => {
                 "default mode auto manual accept edits plan bypass full-auto allow rules \

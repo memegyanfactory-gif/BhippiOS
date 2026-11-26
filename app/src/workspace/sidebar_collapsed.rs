@@ -1,113 +1,347 @@
-//! The sidebar's two widths. Expanded it is the full column (projects and
-//! chats, `sidebar.rs`); collapsed it is a narrow column of icons: New chat,
-//! Search, Mission Control and Add project at the top, one avatar per
-//! project under them (a dot when one of its chats is working, needs you or
-//! is done), and the Bhippi app menu at the bottom. The title bar's sidebar
-//! button and Ctrl+B (rebindable) switch between them; the width eases over
-//! 180 ms (no motion with Windows' animation effects off) and the choice is
-//! remembered.
+//! The sidebar's frame and its three states, laid out like Nexa's:
+//!
+//! - **Full**: the nav column with labels (`sidebar.rs`) beside the project
+//!   panel (`project_panel.rs`);
+//! - **Rail + panel**: the nav column shrinks to icons (the rail, drawn
+//!   here), the project panel stays;
+//! - **Rail only**: the panel is hidden too and the bottom bar's buttons
+//!   stack at the foot of the rail.
+//!
+//! The title bar's sidebar button and Ctrl+B (rebindable) cycle Full →
+//! Rail + panel → Rail → Full; the panel's « hides it and the rail's »
+//! brings it back. The widths ease over 180 ms (no motion with Windows'
+//! animation effects off) and the state is remembered.
+//!
+//! A thin connector with rounded corners joins the selected project's tile
+//! to the panel's header card; it draws itself in when the selection
+//! changes. Its ends are wherever the tile and the card were laid out this
+//! frame (probes inside them note their bounds), so it follows scrolling.
+//!
+//! The bottom bar: the machine button ("Run agents on" → This computer),
+//! Settings, the version (with the update badge; opens Settings › Updates)
+//! and, while the panel shows, the list-view toggle and the state filter.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use bhippi_core::app_nav::NavTarget;
 use bhippi_protocol::ChatStatus;
 use bhippi_ui::avatars;
 use bhippi_ui::focus;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::status;
-use bhippi_ui::theme::Theme;
-use gpui::{Context, SharedString, Window, deferred, div, prelude::*, px};
+use bhippi_ui::kit;
+use bhippi_ui::status::{self, Dot};
+use bhippi_ui::theme::{
+    ICON, ICON_BUTTON, RADIUS, RADIUS_SM, RAIL_TILE, SIDEBAR_BOTTOM_H, SIDEBAR_NAV_W,
+    SIDEBAR_PANEL_W, SIDEBAR_RAIL_W, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_CAPS,
+    TEXT_META, TEXT_UI, Theme,
+};
+use gpui::{
+    AnyElement, Bounds, Context, Corner, FontWeight, Pixels, SharedString, Window, anchored,
+    canvas, deferred, div, point, prelude::*, px,
+};
 
 use super::Workspace;
-use super::sidebar::SIDEBAR_WIDTH;
+use super::tree::ChatGroup;
 
-/// Width of the collapsed sidebar.
-pub(super) const COLLAPSED_WIDTH: f32 = 52.;
-/// How long the width takes to change.
+/// How long the widths take to change.
 const ANIMATION: Duration = Duration::from_millis(180);
-/// Settings key: the sidebar is collapsed ("on") or expanded.
+/// Settings key: the sidebar's state ("full", "rail-panel", "rail").
+pub const MODE_KEY: &str = "sidebar.mode";
+/// The older key (collapsed "on": the icon column alone), read once when
+/// there is no state saved yet.
 pub const COLLAPSED_KEY: &str = "sidebar.collapsed";
-/// Side of the collapsed sidebar's buttons and avatar tiles.
-const BUTTON: f32 = 36.;
+/// Settings key: the panel lists chats flat ("flat") or by state.
+pub const LIST_KEY: &str = "sidebar.list";
+/// Settings key: the panel's state filter (a group's key, or empty).
+pub const FILTER_KEY: &str = "sidebar.filter";
+/// A click on a menu's button right after a click outside closed it.
+pub(super) const MENU_REOPEN_GUARD: Duration = Duration::from_millis(300);
 
-/// How open the sidebar is (0 collapsed, 1 expanded) `elapsed` into a
-/// change towards `collapsed` that started at openness `from`; eased out.
-pub(super) fn openness(from: f32, collapsed: bool, elapsed: Duration) -> f32 {
-    let to = if collapsed { 0. } else { 1. };
+/// The sidebar's three states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarMode {
+    /// The nav column with labels, and the project panel.
+    Full,
+    /// The icon rail and the project panel.
+    RailPanel,
+    /// The icon rail alone.
+    Rail,
+}
+
+impl SidebarMode {
+    /// The next state for the sidebar button and Ctrl+B.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Full => Self::RailPanel,
+            Self::RailPanel => Self::Rail,
+            Self::Rail => Self::Full,
+        }
+    }
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::RailPanel => "rail-panel",
+            Self::Rail => "rail",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        [Self::Full, Self::RailPanel, Self::Rail].into_iter().find(|m| m.key() == key)
+    }
+
+    /// How open the nav column's labels and the project panel are (0–1).
+    pub const fn openness(self) -> (f32, f32) {
+        match self {
+            Self::Full => (1., 1.),
+            Self::RailPanel => (0., 1.),
+            Self::Rail => (0., 0.),
+        }
+    }
+
+    pub const fn panel_shown(self) -> bool {
+        !matches!(self, Self::Rail)
+    }
+}
+
+/// `from` eased towards `to`, `elapsed` into the change.
+pub(super) fn ease(from: f32, to: f32, elapsed: Duration) -> f32 {
     let t = (elapsed.as_secs_f32() / ANIMATION.as_secs_f32()).clamp(0., 1.);
     from + (to - from) * bhippi_ui::graph::ease_out(t)
 }
 
-/// The sidebar's width at `openness`.
-pub(super) fn width_at(openness: f32) -> f32 {
-    COLLAPSED_WIDTH + (SIDEBAR_WIDTH - COLLAPSED_WIDTH) * openness.clamp(0., 1.)
+/// The nav column's width when its labels are `nav` open.
+pub(super) fn nav_width(nav: f32) -> f32 {
+    SIDEBAR_RAIL_W + (SIDEBAR_NAV_W - SIDEBAR_RAIL_W) * nav.clamp(0., 1.)
+}
+
+/// The whole sidebar's width.
+pub(super) fn width_at(nav: f32, panel: f32) -> f32 {
+    nav_width(nav) + SIDEBAR_PANEL_W * panel.clamp(0., 1.)
+}
+
+/// Where the connector's two ends were laid out this frame, in window
+/// coordinates, and the nav list's visible area (a tile scrolled out of it
+/// gets no line).
+#[derive(Default)]
+pub struct ConnectorAnchors {
+    pub tile: Cell<Option<Bounds<Pixels>>>,
+    pub header: Cell<Option<Bounds<Pixels>>>,
+    pub list: Cell<Option<Bounds<Pixels>>>,
+}
+
+/// Which end a probe notes.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Anchor {
+    Tile,
+    Header,
+    List,
+}
+
+/// An invisible layer filling its parent (which must be `relative()`) that
+/// notes the parent's bounds for the connector.
+pub(super) fn anchor_probe(anchors: &Rc<ConnectorAnchors>, which: Anchor) -> impl IntoElement {
+    let anchors = anchors.clone();
+    canvas(
+        move |bounds, _, _| {
+            let cell = match which {
+                Anchor::Tile => &anchors.tile,
+                Anchor::Header => &anchors.header,
+                Anchor::List => &anchors.list,
+            };
+            cell.set(Some(bounds));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// The bottom bar's popovers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BottomMenu {
+    /// "Run agents on".
+    Machine,
+    /// Which chats the panel shows.
+    Filter,
 }
 
 impl Workspace {
-    /// Reads the sidebar settings: collapsed or not, and the focus mode.
+    /// Reads the sidebar's saved state, list view and filter.
     pub(super) fn load_sidebar_prefs(&mut self) {
-        self.sidebar_collapsed =
-            crate::prefs::get(&self.store, COLLAPSED_KEY).is_some_and(|v| v == "on");
-        self.focus_one_project =
-            crate::prefs::get(&self.store, super::avatar_ui::FOCUS_KEY).is_none_or(|v| v != "off");
+        let saved = crate::prefs::get(&self.store, MODE_KEY);
+        self.sidebar_mode = match saved.as_deref().and_then(SidebarMode::from_key) {
+            Some(mode) => mode,
+            None if crate::prefs::get(&self.store, COLLAPSED_KEY).is_some_and(|v| v == "on") => {
+                SidebarMode::Rail
+            }
+            None => SidebarMode::Full,
+        };
+        self.panel_flat = crate::prefs::get(&self.store, LIST_KEY).is_some_and(|v| v == "flat");
+        self.panel_filter =
+            crate::prefs::get(&self.store, FILTER_KEY).as_deref().and_then(ChatGroup::from_key);
     }
 
-    /// How open the sidebar is now (0 collapsed, 1 expanded).
-    fn sidebar_openness(&self, now: Instant) -> f32 {
+    /// How open the nav column's labels and the project panel are now.
+    pub(super) fn sidebar_openness(&self, now: Instant) -> (f32, f32) {
+        let (nav, panel) = self.sidebar_mode.openness();
         match self.sidebar_anim {
-            Some((start, from)) => {
-                openness(from, self.sidebar_collapsed, now.saturating_duration_since(start))
+            Some((start, nav_from, panel_from)) => {
+                let elapsed = now.saturating_duration_since(start);
+                (ease(nav_from, nav, elapsed), ease(panel_from, panel, elapsed))
             }
-            None if self.sidebar_collapsed => 0.,
-            None => 1.,
+            None => (nav, panel),
         }
     }
 
-    /// The sidebar's width now (it animates between the two widths).
+    /// The sidebar's width now (it animates between the states).
     pub(super) fn sidebar_width(&self) -> f32 {
-        width_at(self.sidebar_openness(Instant::now()))
+        let (nav, panel) = self.sidebar_openness(Instant::now());
+        width_at(nav, panel)
     }
 
-    /// The width is still changing.
+    /// The widths are still changing.
     pub(super) fn sidebar_animating(&self, now: Instant) -> bool {
-        self.sidebar_anim.is_some_and(|(start, _)| now.saturating_duration_since(start) < ANIMATION)
+        self.sidebar_anim
+            .is_some_and(|(start, _, _)| now.saturating_duration_since(start) < ANIMATION)
     }
 
-    /// Collapses or expands the sidebar, animated unless motion is off, and
-    /// remembers the choice.
-    pub fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        if collapsed == self.sidebar_collapsed {
+    /// The connector is still drawing itself in.
+    pub(super) fn connector_animating(&self, now: Instant, cx: &gpui::App) -> bool {
+        status::motion(cx)
+            && self.connector_since.is_some_and(|t| {
+                now.saturating_duration_since(t) < kit::CONNECTOR_DRAW_IN + ANIMATION
+            })
+    }
+
+    /// Changes the sidebar's state, animated unless motion is off, and
+    /// remembers it.
+    pub fn set_sidebar_mode(&mut self, mode: SidebarMode, cx: &mut Context<Self>) {
+        if mode == self.sidebar_mode {
             return;
         }
         let now = Instant::now();
-        let from = self.sidebar_openness(now);
-        self.sidebar_collapsed = collapsed;
-        self.sidebar_anim = status::motion(cx).then_some((now, from));
-        // Menus belong to one width; they close rather than jump.
+        let (nav, panel) = self.sidebar_openness(now);
+        let panel_returns = !self.sidebar_mode.panel_shown() && mode.panel_shown();
+        self.sidebar_mode = mode;
+        self.sidebar_anim = status::motion(cx).then_some((now, nav, panel));
+        if panel_returns {
+            self.connector_since = Some(now);
+        }
+        // Menus belong to one layout; they close rather than jump.
         self.app_menu_open = false;
         self.add_menu_open = false;
         self.agent_menu_open = false;
-        let _ = crate::prefs::set(&self.store, COLLAPSED_KEY, if collapsed { "on" } else { "off" });
+        self.bottom_menu = None;
+        self.avatar_picker = None;
+        let _ = crate::prefs::set(&self.store, MODE_KEY, mode.key());
         cx.notify();
     }
 
     /// The title bar's sidebar button, Ctrl+B and the palette.
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.set_sidebar_collapsed(!self.sidebar_collapsed, cx);
+        self.set_sidebar_mode(self.sidebar_mode.next(), cx);
     }
 
-    /// The smoke run: the sidebar collapsed or expanded at once, in memory
-    /// only (the saved choice is left alone).
-    pub fn demo_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
-        self.sidebar_collapsed = collapsed;
+    /// The smoke run: the sidebar in a state at once, in memory only (the
+    /// saved state is left alone).
+    pub fn demo_sidebar_mode(&mut self, mode: SidebarMode, cx: &mut Context<Self>) {
+        self.sidebar_mode = mode;
         self.sidebar_anim = None;
+        self.connector_since = None;
         cx.notify();
     }
 
-    /// A project avatar in the collapsed sidebar: the sidebar expands
-    /// showing that project with its chats and sub-chats.
-    fn open_project_from_collapsed(&mut self, project_id: &str, cx: &mut Context<Self>) {
-        self.set_sidebar_collapsed(false, cx);
-        self.focus_project(project_id, cx);
+    /// The smoke run's older names: collapsed is the rail alone.
+    pub fn demo_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.demo_sidebar_mode(if collapsed { SidebarMode::Rail } else { SidebarMode::Full }, cx);
+    }
+
+    /// The project the panel shows: the chosen one, else the focused chat's,
+    /// else the first.
+    pub(super) fn panel_project_id(&self) -> Option<String> {
+        self.panel_project
+            .as_ref()
+            .filter(|id| self.projects.iter().any(|p| &p.id == *id))
+            .cloned()
+            .or_else(|| self.focused_project_id())
+            .or_else(|| self.projects.first().map(|p| p.id.clone()))
+    }
+
+    /// Shows the project in the panel (the connector draws itself to it).
+    pub(super) fn show_in_panel(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        if self.panel_project_id().as_deref() == Some(project_id) {
+            self.panel_project = Some(project_id.to_string());
+            return;
+        }
+        self.panel_project = Some(project_id.to_string());
+        self.connector_since = status::motion(cx).then(Instant::now);
+        self.avatar_picker = None;
+        self.refresh_panel_branch(cx);
+        cx.notify();
+    }
+
+    /// A project's tile or row: shows it in the panel (bringing the panel
+    /// back if it was hidden).
+    pub(super) fn select_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        self.show_in_panel(project_id, cx);
+        if !self.sidebar_mode.panel_shown() {
+            self.set_sidebar_mode(SidebarMode::RailPanel, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reads the panel project's checked-out branch off the UI thread.
+    pub(super) fn refresh_panel_branch(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.panel_project_id() else { return };
+        let Some(path) = self.projects.iter().find(|p| p.id == id).map(|p| p.path.clone()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let branch = cx
+                .background_spawn(async move {
+                    bhippi_git::current_branch(std::path::Path::new(&path)).ok().flatten()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.branches.get(&id) != Some(&branch) {
+                    this.branches.insert(id, branch);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// How many of a project's chats want the user (waiting, failed, or
+    /// finished unseen) and the most pressing of their dots.
+    pub(super) fn project_attention(&self, project_id: &str) -> (usize, Option<Dot>) {
+        let dots: Vec<Dot> = self
+            .chats
+            .iter()
+            .filter(|c| c.project_id == project_id)
+            .map(|c| self.chat_dot(c))
+            .filter(|d| matches!(d, Dot::Waiting | Dot::Failed | Dot::Done))
+            .collect();
+        let rank = |d: &Dot| match d {
+            Dot::Waiting => 3,
+            Dot::Failed => 2,
+            _ => 1,
+        };
+        (dots.len(), dots.iter().copied().max_by_key(rank))
+    }
+
+    /// The shell's update note for the version button.
+    pub fn set_update_note(&mut self, note: Option<String>, cx: &mut Context<Self>) {
+        let note = note.map(SharedString::from);
+        if self.update_note != note {
+            self.update_note = note;
+            cx.notify();
+        }
     }
 
     /// Opens or closes the app menu (a click on its button right after a
@@ -118,48 +352,143 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The sidebar's frame: the expanded column, the collapsed one, or both
-    /// cross-fading while the width animates.
+    fn toggle_bottom_menu(&mut self, menu: BottomMenu, cx: &mut Context<Self>) {
+        let just_closed =
+            self.bottom_menu_closed_at.is_some_and(|t| t.elapsed() < MENU_REOPEN_GUARD);
+        self.bottom_menu =
+            if self.bottom_menu == Some(menu) || just_closed { None } else { Some(menu) };
+        cx.notify();
+    }
+
+    /// The smoke run: a bottom-bar popover open.
+    pub fn demo_bottom_menu(&mut self, filter: bool, cx: &mut Context<Self>) {
+        self.bottom_menu = Some(if filter { BottomMenu::Filter } else { BottomMenu::Machine });
+        cx.notify();
+    }
+
+    pub(super) fn set_panel_flat(&mut self, flat: bool, cx: &mut Context<Self>) {
+        self.panel_flat = flat;
+        let _ = crate::prefs::set(&self.store, LIST_KEY, if flat { "flat" } else { "grouped" });
+        cx.notify();
+    }
+
+    pub(super) fn set_panel_filter(&mut self, filter: Option<ChatGroup>, cx: &mut Context<Self>) {
+        self.panel_filter = filter;
+        let _ = crate::prefs::set(&self.store, FILTER_KEY, filter.map_or("", ChatGroup::key));
+        cx.notify();
+    }
+
+    /// The sidebar: the nav column (labels and rail cross-fading while it
+    /// animates), the project panel, the bottom bar and the connector.
     pub(super) fn render_sidebar(
         &self,
         theme: &Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let open = self.sidebar_openness(Instant::now());
-        let expanded = (open > 0.).then(|| {
-            div()
-                .h_full()
-                .when(open < 1., |d| d.opacity(open))
-                .child(self.render_expanded_sidebar(theme, window, cx))
-        });
-        let collapsed = (open < 1.).then(|| {
+        let (nav, panel) = self.sidebar_openness(Instant::now());
+        self.connector.tile.set(None);
+        self.connector.header.set(None);
+        self.connector.list.set(None);
+        // The connector's tile end is on whichever nav layout shows most.
+        let labels_lead = nav >= 0.5;
+        let full =
+            (nav > 0.).then(|| {
+                div()
+                    .h_full()
+                    .when(nav < 1., |d| d.opacity(nav))
+                    .child(self.render_expanded_sidebar(labels_lead, theme, window, cx))
+            });
+        let rail = (nav < 1.).then(|| {
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .h_full()
-                .when(open > 0., |d| d.opacity(1. - open))
-                .child(self.render_collapsed_sidebar(theme, window, cx))
+                .when(nav > 0., |d| d.opacity(1. - nav))
+                .child(self.render_rail(!labels_lead, theme, window, cx))
         });
+        let nav_column = div()
+            .relative()
+            .flex_none()
+            .w(px(nav_width(nav)))
+            .h_full()
+            .overflow_hidden()
+            .children(full)
+            .children(rail);
+        let panel_column = (panel > 0.).then(|| {
+            div().flex_none().w(px(SIDEBAR_PANEL_W * panel)).h_full().overflow_hidden().child(
+                div()
+                    .h_full()
+                    .when(panel < 1., |d| d.opacity(panel))
+                    .child(self.render_project_panel(theme, window, cx)),
+            )
+        });
+        let stacked = nav < 0.5 && panel < 0.5;
+
         div()
             .id("sidebar")
             .relative()
             .flex()
+            .flex_col()
             .flex_none()
-            .w(px(width_at(open)))
+            .w(px(width_at(nav, panel)))
             .h_full()
             .overflow_hidden()
             // On the window's base: the working surface's own hairline
             // separates it from the chats.
             .bg(theme.bg_sidebar)
-            .children(expanded)
-            .children(collapsed)
+            .child(div().flex().flex_1().min_h_0().child(nav_column).children(panel_column))
+            .child(self.render_bottom_bar(stacked, panel > 0.5, theme, cx))
+            .when(panel > 0., |d| d.child(self.render_connector(panel, theme, cx)))
     }
 
-    /// The narrow column: actions, project avatars, the app menu.
-    fn render_collapsed_sidebar(
+    /// The line from the selected project's tile to the panel's header card.
+    fn render_connector(&self, panel: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let anchors = self.connector.clone();
+        let progress =
+            kit::connector_progress(self.connector_since, Instant::now(), status::motion(cx));
+        let live = self.panel_project_id().is_some_and(|id| {
+            self.chats.iter().any(|c| {
+                c.project_id == id && matches!(c.status, ChatStatus::Running | ChatStatus::Queued)
+            })
+        });
+        let base = if live { theme.accent_green } else { theme.text_faint };
+        let color = gpui::Rgba { a: base.a * panel * if live { 0.85 } else { 0.6 }, ..base };
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let (Some(tile), Some(header)) = (anchors.tile.get(), anchors.header.get()) else {
+                    return;
+                };
+                let y = f32::from(tile.center().y);
+                if let Some(list) = anchors.list.get()
+                    && (y < f32::from(list.top()) || y > f32::from(list.bottom()))
+                {
+                    return;
+                }
+                let from = (f32::from(tile.right()), y);
+                let to = (f32::from(header.left()), f32::from(header.center().y));
+                if to.0 - from.0 < 6. {
+                    return;
+                }
+                let mid = (from.0 + to.0) / 2.;
+                let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
+                kit::paint_connector(&points, progress, color.into(), window);
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
+    }
+
+    /// The icon rail: Bhippi's mark (the app menu), Search, Mission Control,
+    /// New chat, Add project, then one tile per project.
+    fn render_rail(
         &self,
+        probes: bool,
         theme: &Theme,
         window: &Window,
         cx: &mut Context<Self>,
@@ -171,13 +500,27 @@ impl Workspace {
         let add_open = self.add_menu_open;
         let mission_keys = crate::shortcuts::display_for(cx, crate::shortcuts::MISSION_CONTROL);
 
-        let new_chat = rail_button("rail-new-chat", Icon::Plus, false, theme)
-            .tooltip(bhippi_ui::kit::tooltip("New chat"))
-            .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
-        let search = rail_button("rail-search", Icon::Search, false, theme)
-            .tooltip(bhippi_ui::kit::tooltip("Search chats"))
+        let logo = div()
+            .relative()
+            .flex_none()
+            .child(
+                rail_button_with("rail-logo", self.app_menu_open, theme)
+                    .tooltip(kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_app_menu(cx)))
+                    .child(gpui::img(crate::shell::art::mark()).flex_none().size(px(22.))),
+            )
+            .when(self.app_menu_open, |d| d.child(self.render_app_menu(theme, cx)));
+        let show_panel = (!self.sidebar_mode.panel_shown()).then(|| {
+            rail_button("rail-show-panel", Icon::ChevronsRight, false, theme)
+                .tooltip(kit::tooltip("Show project panel"))
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.set_sidebar_mode(SidebarMode::RailPanel, cx)),
+                )
+        });
+        let search = rail_button("rail-search", Icon::Search, self.search.is_some(), theme)
+            .tooltip(kit::tooltip("Search chats"))
             .on_click(cx.listener(|this, _, window, cx| {
-                this.set_sidebar_collapsed(false, cx);
+                this.set_sidebar_mode(SidebarMode::Full, cx);
                 if this.search.is_none() {
                     this.toggle_search(window, cx);
                 }
@@ -186,24 +529,27 @@ impl Workspace {
         let overview_dot = (busy || waiting).then(|| {
             div()
                 .absolute()
-                .top(px(6.))
-                .right(px(6.))
+                .top(px(SPACE_SM))
+                .right(px(SPACE_SM))
                 .size(px(7.))
                 .rounded_full()
                 .border_1()
                 .border_color(theme.bg_sidebar)
-                .bg(if waiting { theme.warn } else { theme.accent })
+                .bg(if waiting { theme.warn } else { theme.accent_green })
         });
         let overview = rail_button("rail-overview", Icon::Grid, overview_on, theme)
             .relative()
-            .tooltip(bhippi_ui::kit::tooltip(format!("Mission Control ({mission_keys})")))
+            .tooltip(kit::tooltip(format!("Mission Control ({mission_keys})")))
             .children(overview_dot)
             .on_click(cx.listener(move |this, _, _, cx| this.set_overview(!overview_on, cx)));
+        let new_chat = rail_button("rail-new-chat", Icon::Message, false, theme)
+            .tooltip(kit::tooltip("New chat"))
+            .on_click(cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)));
         let add = div()
             .relative()
             .child(
-                rail_button("rail-add-project", Icon::FolderPlus, add_open, theme)
-                    .when(!add_open, |b| b.tooltip(bhippi_ui::kit::tooltip("Add project")))
+                rail_button("rail-add-project", Icon::Plus, add_open, theme)
+                    .when(!add_open, |b| b.tooltip(kit::tooltip("Add project")))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let just_closed = this
                             .add_menu_closed_at
@@ -213,15 +559,13 @@ impl Workspace {
                     })),
             )
             .when(add_open, |add| {
-                // Beside the button, over the chats.
+                // Beside the button, over the panel.
                 add.child(deferred(
-                    div().absolute().top(px(-4.)).left(px(BUTTON + 8.)).child(
+                    div().absolute().top(px(-SPACE_XS)).left(px(RAIL_TILE + SPACE_MD)).child(
                         div()
                             .id("rail-add-menu")
                             .occlude()
                             .w(px(240.))
-                            .rounded(px(8.))
-                            .shadow_lg()
                             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                                 this.add_menu_open = false;
                                 this.add_menu_closed_at = Some(Instant::now());
@@ -237,41 +581,39 @@ impl Workspace {
             .flex_col()
             .flex_none()
             .items_center()
-            .gap(px(2.))
-            .pt_2()
-            .child(new_chat)
+            .gap(px(SPACE_XS))
+            .pt(px(SPACE_MD))
+            .child(logo)
+            .children(show_panel)
             .child(search)
             .child(overview)
+            .child(new_chat)
+            .child(div().flex_none().w(px(24.)).h(px(1.)).my(px(SPACE_MD)).bg(theme.border))
             .child(add);
 
-        // One avatar per project; the focused chat's project is marked.
-        let focused = self.focused_project_id();
+        let selected = self.panel_project_id();
         let mut projects = div()
             .id("rail-projects")
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .w_full()
             .items_center()
-            .gap(px(6.))
-            .pt(px(4.))
-            .pb_3()
-            .overflow_y_scroll();
+            .gap(px(SPACE_XS))
+            .pt(px(SPACE_XS))
+            .pb(px(SPACE_LG))
+            .overflow_y_scroll()
+            .track_scroll(&self.rail_scroll)
+            .when(probes, |d| d.child(anchor_probe(&self.connector, Anchor::List)));
         for project in &self.projects {
             let id = project.id.clone();
-            let selected = focused.as_deref() == Some(project.id.as_str()) && !self.overview;
+            let menu_id = project.id.clone();
+            let is_selected =
+                selected.as_deref() == Some(project.id.as_str()) && self.sidebar_mode.panel_shown();
             let avatar = self.project_avatar(&project.id);
-            let badge = self.project_dot(&project.id).map(|dot| {
-                div()
-                    .absolute()
-                    .right(px(1.))
-                    .bottom(px(1.))
-                    .p(px(2.))
-                    .rounded_full()
-                    .bg(theme.bg_sidebar)
-                    .child(status::dot(dot, 8., false, theme, window, cx))
-            });
+            let (count, dot) = self.project_attention(&project.id);
             let hover = theme.bg_hover;
             let tile = div()
                 .id(SharedString::from(format!("rail-{}", project.id)))
@@ -280,84 +622,369 @@ impl Workspace {
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .size(px(BUTTON))
-                .rounded(px(10.))
+                .size(px(RAIL_TILE))
+                .rounded(px(RADIUS))
+                .border_1()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .tooltip(bhippi_ui::kit::tooltip(project.name.clone()))
-                // The focused chat's project: a short green bar at the edge,
-                // like a branch tip.
-                .when(selected, |tile| {
-                    tile.child(
-                        div()
-                            .absolute()
-                            .left(px(-6.))
-                            .top(px(BUTTON / 2. - 8.))
-                            .w(px(3.))
-                            .h(px(16.))
-                            .rounded_full()
-                            .bg(theme.accent_green),
-                    )
+                .when(is_selected, |t| t.bg(theme.bg_active).border_color(theme.window_border))
+                .when(!is_selected, |t| {
+                    t.border_color(gpui::transparent_black()).hover(move |s| s.bg(hover))
                 })
-                .child(avatars::avatar(&avatar, 26.))
-                .children(badge)
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.open_project_from_collapsed(&id, cx)),
+                .tooltip(kit::tooltip(project.name.clone()))
+                .child(avatars::avatar(&avatar, RAIL_TILE - 8.))
+                .children(attention_badge(count, dot, theme))
+                .when(is_selected && probes, |t| {
+                    t.child(anchor_probe(&self.connector, Anchor::Tile))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.select_project(&id, cx)))
+                .on_mouse_down(
+                    gpui::MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.select_project(&menu_id, cx);
+                        this.toggle_project_menu(&menu_id, cx);
+                    }),
                 );
             projects = projects.child(focus::tab_stop(tile, theme.focus_ring));
         }
-
-        // The app menu (Settings, Updates, Keyboard shortcuts, About, Quit).
-        let menu_open = self.app_menu_open;
-        let hover_bg = theme.bg_hover;
-        let app_menu = div()
-            .id("rail-app-menu-button")
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w_full()
-            .h(px(52.))
-            .border_t_1()
-            .border_color(theme.border)
-            .cursor_pointer()
-            .tooltip(bhippi_ui::kit::tooltip(concat!("Bhippi OS v", env!("CARGO_PKG_VERSION"))))
-            .when(menu_open, |row| row.bg(theme.bg_active))
-            .when(!menu_open, |row| row.hover(move |s| s.bg(hover_bg)))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_app_menu(cx)))
-            .when(menu_open, |row| row.child(self.render_app_menu(theme, cx)))
-            .child(gpui::img(crate::shell::art::app_icon()).flex_none().size(px(26.)));
+        let _ = window;
 
         div()
             .id("sidebar-collapsed")
             .flex()
             .flex_col()
             .items_center()
-            .w(px(COLLAPSED_WIDTH - 1.))
+            .w(px(SIDEBAR_RAIL_W))
             .h_full()
             .child(actions)
-            .when(!self.projects.is_empty(), |col| {
-                col.child(div().flex_none().w(px(24.)).h(px(1.)).my(px(8.)).bg(theme.border))
-            })
             .child(projects)
-            .child(app_menu)
+    }
+
+    /// The bottom bar: one row under the nav column and panel, or (rail
+    /// only) a stack at the foot of the rail.
+    fn render_bottom_bar(
+        &self,
+        stacked: bool,
+        panel_shown: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let running = self
+            .chats
+            .iter()
+            .filter(|c| matches!(c.status, ChatStatus::Running | ChatStatus::Queued))
+            .count();
+        let machine_open = self.bottom_menu == Some(BottomMenu::Machine);
+        let filter_open = self.bottom_menu == Some(BottomMenu::Filter);
+        let machine = div()
+            .relative()
+            .flex_none()
+            .child(
+                kit::icon_button("sidebar-machine", Icon::Laptop, machine_open, theme)
+                    .relative()
+                    .when(!machine_open, |b| b.tooltip(kit::tooltip("This computer")))
+                    .when(running > 0, |b| {
+                        b.child(
+                            div()
+                                .absolute()
+                                .bottom(px(3.))
+                                .right(px(3.))
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(theme.accent_green),
+                        )
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_bottom_menu(BottomMenu::Machine, cx)
+                    })),
+            )
+            .when(machine_open, |d| d.child(self.render_machine_menu(running, theme, cx)));
+        let settings = kit::icon_button("sidebar-settings", Icon::Settings, false, theme)
+            .tooltip(kit::tooltip("Settings"))
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(super::WorkspaceEvent::Navigate(NavTarget::Settings(Some(
+                    "General".into(),
+                ))));
+            }));
+        let note = self.update_note.clone();
+        let version_text = concat!("v", env!("CARGO_PKG_VERSION"));
+        let hover = theme.bg_hover;
+        let version = div()
+            .id("sidebar-version")
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(SPACE_SM))
+            .h(px(ICON_BUTTON))
+            .min_w(px(ICON_BUTTON))
+            .when(!stacked, |b| b.px(px(SPACE_SM)))
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(kit::tooltip(match &note {
+                Some(note) => format!("{note} · Settings › Updates"),
+                None => format!("Bhippi OS {version_text} · Check for updates"),
+            }))
+            .child(
+                icon(if note.is_some() { Icon::Refresh } else { Icon::CircleCheck })
+                    .size(px(ICON - 2.))
+                    .text_color(if note.is_some() { theme.accent_green } else { theme.text_muted }),
+            )
+            .when(!stacked, |b| {
+                b.child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_muted)
+                        .child(version_text),
+                )
+            })
+            .when(note.is_some(), |b| {
+                b.child(
+                    div()
+                        .absolute()
+                        .top(px(3.))
+                        .left(px(16.))
+                        .size(px(7.))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.bg_sidebar)
+                        .bg(theme.accent_green),
+                )
+            })
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(super::WorkspaceEvent::Navigate(NavTarget::Settings(Some(
+                    "Updates".into(),
+                ))));
+            }));
+        let flat = self.panel_flat;
+        let view_toggle = kit::icon_button(
+            "sidebar-list-view",
+            if flat { Icon::List } else { Icon::ListTodo },
+            false,
+            theme,
+        )
+        .tooltip(kit::tooltip(if flat { "Group chats by state" } else { "Show chats as one list" }))
+        .on_click(cx.listener(move |this, _, _, cx| this.set_panel_flat(!flat, cx)));
+        let filtered = self.panel_filter.is_some();
+        let filter = div()
+            .relative()
+            .flex_none()
+            .child(
+                kit::icon_button("sidebar-filter", Icon::Filter, filter_open || filtered, theme)
+                    .when(!filter_open, |b| {
+                        b.tooltip(kit::tooltip(match self.panel_filter {
+                            Some(group) => format!("Showing {}", group.label()),
+                            None => "Filter chats".to_string(),
+                        }))
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_bottom_menu(BottomMenu::Filter, cx)
+                    })),
+            )
+            .when(filter_open, |d| d.child(self.render_filter_menu(theme, cx)));
+
+        let bar = div().flex().flex_none().items_center().gap(px(SPACE_2XS));
+        if stacked {
+            bar.flex_col()
+                .w(px(SIDEBAR_RAIL_W))
+                .py(px(SPACE_MD))
+                .gap(px(SPACE_XS))
+                .child(machine)
+                .child(settings)
+                .child(version)
+        } else {
+            bar.h(px(SIDEBAR_BOTTOM_H))
+                .w_full()
+                .px(px(SPACE_MD + SPACE_2XS))
+                .child(machine)
+                .child(settings)
+                .child(version)
+                .child(div().flex_1())
+                .when(panel_shown, |b| b.child(view_toggle).child(filter))
+        }
+    }
+
+    /// "Run agents on": this computer, the only machine Bhippi runs on.
+    fn render_machine_menu(
+        &self,
+        running: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let hover = theme.bg_hover;
+        popover_above(
+            kit::popover("machine-menu", theme)
+                .w(px(240.))
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.bottom_menu = None;
+                    this.bottom_menu_closed_at = Some(Instant::now());
+                    cx.notify();
+                }))
+                .child(kit::popover_title("Run agents on", theme))
+                .child(
+                    div()
+                        .id("machine-local")
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_MD))
+                        .px(px(SPACE_MD))
+                        .py(px(SPACE_SM))
+                        .rounded(px(RADIUS_SM))
+                        .bg(theme.bg_hover)
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(Icon::Laptop).size(px(ICON)).text_color(theme.text_muted))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_size(px(TEXT_UI))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Local"),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(TEXT_META))
+                                        .text_color(theme.text_muted)
+                                        .child("This computer"),
+                                ),
+                        )
+                        .when(running > 0, |row| {
+                            row.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(SPACE_XS))
+                                    .text_size(px(TEXT_META))
+                                    .text_color(theme.text_muted)
+                                    .child(div().size(px(6.)).rounded_full().bg(theme.accent_green))
+                                    .child(running.to_string()),
+                            )
+                        })
+                        .child(
+                            icon(Icon::Check).size(px(ICON - 2.)).text_color(theme.accent_green),
+                        ),
+                ),
+        )
+    }
+
+    /// Which chats the panel shows: all, or one state.
+    fn render_filter_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.panel_filter;
+        let mut menu = kit::popover("filter-menu", theme)
+            .w(px(200.))
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.bottom_menu = None;
+                this.bottom_menu_closed_at = Some(Instant::now());
+                cx.notify();
+            }))
+            .child(kit::popover_title("Show chats", theme))
+            .child(
+                kit::menu_row("filter-all", None, "All", None, current.is_none(), theme).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.bottom_menu = None;
+                        this.set_panel_filter(None, cx);
+                    }),
+                ),
+            );
+        for group in ChatGroup::ALL {
+            menu = menu.child(
+                kit::menu_row(
+                    SharedString::from(format!("filter-{}", group.key())),
+                    None,
+                    group.label(),
+                    None,
+                    current == Some(group),
+                    theme,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.bottom_menu = None;
+                    this.set_panel_filter(Some(group), cx);
+                })),
+            );
+        }
+        popover_above(menu)
     }
 }
 
-/// A click on a menu's button right after a click outside closed it.
-const MENU_REOPEN_GUARD: Duration = Duration::from_millis(300);
+/// A popover opening upwards from the top-left of its parent (which must
+/// be `relative()`).
+fn popover_above(content: impl IntoElement) -> impl IntoElement {
+    div().absolute().top_0().left_0().child(
+        deferred(
+            anchored()
+                .anchor(Corner::BottomLeft)
+                .offset(point(px(0.), px(-SPACE_SM)))
+                .snap_to_window_with_margin(px(SPACE_MD))
+                .child(content),
+        )
+        .with_priority(2),
+    )
+}
 
-/// A square icon button of the collapsed sidebar; `selected` gets the
-/// active fill. Reachable with Tab.
-fn rail_button(
+/// The colour of a group's dot and label in the panel.
+pub(super) fn group_color(group: ChatGroup, theme: &Theme) -> gpui::Rgba {
+    match group {
+        ChatGroup::Active => theme.accent_green,
+        ChatGroup::NeedsYou => theme.warn,
+        ChatGroup::Done => theme.text_muted,
+        ChatGroup::Idle => theme.text_faint,
+    }
+}
+
+/// The small count on a project's tile: how many chats want the user, in
+/// the colour of the most pressing.
+pub(super) fn attention_badge(count: usize, dot: Option<Dot>, theme: &Theme) -> Option<AnyElement> {
+    let color = dot.and_then(|d| d.color(theme))?;
+    (count > 0).then(|| {
+        div()
+            .absolute()
+            .top(px(-SPACE_XS))
+            .right(px(-SPACE_XS))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(15.))
+            .min_w(px(15.))
+            .px(px(3.))
+            .rounded_full()
+            .border_2()
+            .border_color(theme.bg_sidebar)
+            .bg(color)
+            .text_size(px(TEXT_CAPS - 1.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(theme.bg_sidebar)
+            .child(count.min(99).to_string())
+            .into_any_element()
+    })
+}
+
+/// A square button of the rail; `selected` gets the lit fill. Reachable
+/// with Tab.
+pub(super) fn rail_button(
     id: &'static str,
     glyph: Icon,
     selected: bool,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
-    let hover_bg = theme.bg_hover;
     let hover_text = theme.text;
+    rail_button_with(id, selected, theme).child(
+        icon(glyph)
+            .size(px(ICON))
+            .text_color(if selected { theme.text } else { theme.text_muted })
+            .group_hover(id, move |s| s.text_color(hover_text)),
+    )
+}
+
+/// The rail button's box, for callers that bring their own content.
+fn rail_button_with(id: &'static str, selected: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let hover_bg = theme.bg_hover;
     let button = div()
         .id(id)
         .group(id)
@@ -365,17 +992,14 @@ fn rail_button(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(BUTTON))
-        .rounded(px(8.))
+        .size(px(RAIL_TILE))
+        .rounded(px(RADIUS))
+        .border_1()
         .cursor_pointer()
-        .when(selected, |b| b.bg(theme.bg_active))
-        .when(!selected, |b| b.hover(move |s| s.bg(hover_bg)))
-        .child(
-            icon(glyph)
-                .size(px(16.))
-                .text_color(if selected { theme.text } else { theme.text_muted })
-                .group_hover(id, move |s| s.text_color(hover_text)),
-        );
+        .when(selected, |b| b.bg(theme.bg_active).border_color(theme.window_border))
+        .when(!selected, |b| {
+            b.border_color(gpui::transparent_black()).hover(move |s| s.bg(hover_bg))
+        });
     focus::tab_stop(button, theme.focus_ring)
 }
 
@@ -384,18 +1008,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_width_eases_between_the_two_sizes() {
-        assert_eq!(width_at(0.), COLLAPSED_WIDTH);
-        assert_eq!(width_at(1.), SIDEBAR_WIDTH);
-        // Collapsing from fully open: starts open, ends collapsed.
-        assert_eq!(openness(1., true, Duration::ZERO), 1.);
-        assert_eq!(openness(1., true, ANIMATION), 0.);
-        assert_eq!(openness(1., true, ANIMATION * 3), 0.);
+    fn the_states_cycle_and_round_trip() {
+        let mut mode = SidebarMode::Full;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen.push(mode);
+            assert_eq!(SidebarMode::from_key(mode.key()), Some(mode));
+            mode = mode.next();
+        }
+        assert_eq!(mode, SidebarMode::Full);
+        assert_eq!(seen, [SidebarMode::Full, SidebarMode::RailPanel, SidebarMode::Rail]);
+        assert_eq!(SidebarMode::from_key("wide"), None);
+        assert!(!SidebarMode::Rail.panel_shown() && SidebarMode::RailPanel.panel_shown());
+    }
+
+    #[test]
+    fn the_widths_ease_between_the_states() {
+        let (nav, panel) = SidebarMode::Full.openness();
+        assert_eq!(width_at(nav, panel), SIDEBAR_NAV_W + SIDEBAR_PANEL_W);
+        let (nav, panel) = SidebarMode::RailPanel.openness();
+        assert_eq!(width_at(nav, panel), SIDEBAR_RAIL_W + SIDEBAR_PANEL_W);
+        let (nav, panel) = SidebarMode::Rail.openness();
+        assert_eq!(width_at(nav, panel), SIDEBAR_RAIL_W);
+        // Rail + panel measures like Nexa's (the surface at x 271).
+        assert!((width_at(0., 1.) - 272.).abs() <= 2.);
+        assert_eq!(ease(1., 0., Duration::ZERO), 1.);
+        assert_eq!(ease(1., 0., ANIMATION), 0.);
+        assert_eq!(ease(1., 0., ANIMATION * 3), 0.);
         // Ease-out: more than half the way at half the time.
-        let half = openness(0., false, ANIMATION / 2);
+        let half = ease(0., 1., ANIMATION / 2);
         assert!(half > 0.75 && half < 1., "{half}");
         // A change reversed halfway starts from where the width was.
-        assert_eq!(openness(0.4, false, Duration::ZERO), 0.4);
-        assert!((openness(0.4, false, ANIMATION) - 1.).abs() < 1e-6);
+        assert_eq!(ease(0.4, 1., Duration::ZERO), 0.4);
+        assert!((ease(0.4, 1., ANIMATION) - 1.).abs() < 1e-6);
     }
 }

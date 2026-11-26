@@ -75,10 +75,14 @@ pub enum Icon {
     Moon,
     Type,
     Square,
+    ChevronsLeft,
+    ChevronsRight,
+    AlertTriangle,
+    Upload,
 }
 
 impl Icon {
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 65] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -140,6 +144,10 @@ impl Icon {
         Self::Moon,
         Self::Type,
         Self::Square,
+        Self::ChevronsLeft,
+        Self::ChevronsRight,
+        Self::AlertTriangle,
+        Self::Upload,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -206,6 +214,10 @@ impl Icon {
             Self::Moon => "moon",
             Self::Type => "type",
             Self::Square => "square",
+            Self::ChevronsLeft => "chevrons-left",
+            Self::ChevronsRight => "chevrons-right",
+            Self::AlertTriangle => "alert-triangle",
+            Self::Upload => "upload",
         }
     }
 
@@ -348,6 +360,14 @@ impl Icon {
             Self::Moon => r#"<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z"/>"#,
             Self::Type => r#"<path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/>"#,
             Self::Square => r#"<rect width="18" height="18" x="3" y="3" rx="2"/>"#,
+            Self::ChevronsLeft => r#"<path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/>"#,
+            Self::ChevronsRight => r#"<path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/>"#,
+            Self::AlertTriangle => {
+                r#"<path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4"/><path d="M12 17h.01"/>"#
+            }
+            Self::Upload => {
+                r#"<path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>"#
+            }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

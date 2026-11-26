@@ -511,6 +511,9 @@ impl Render for Shell {
                 .child(self.render_settings(window, cx))
         });
         self.place_browser(now, cx);
+        // The sidebar's version button shows the same update note as Settings.
+        let update_note = self.update_badge();
+        self.workspace.update(cx, |w, cx| w.set_update_note(update_note, cx));
         let theme = active_theme(window, cx);
         let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);

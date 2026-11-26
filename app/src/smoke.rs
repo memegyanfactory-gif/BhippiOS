@@ -62,10 +62,13 @@
 //!   runs in them), `subchat-folded` (the same, folded), `subchat-dialog`
 //!   ("New sub-chat" over Sun), `status-dots` (every dot state on the
 //!   chats, in memory), `status-dots-overview` (the same in Mission
-//!   Control), `sidebar-collapsed` (the narrow icon sidebar), `sidebar-expanded`
-//!   (the full one with the first project focused; both in memory, the
-//!   saved choice is left alone),
-//!   `avatar-picker` (the picker for the first project), `settings-subchats`.
+//!   Control), the sidebar's states (in memory, the saved one is left
+//!   alone): `sidebar-collapsed` (the rail alone), `sidebar-expanded` (full,
+//!   the first project in the panel), `sidebar-full` (full as it is),
+//!   `sidebar-rail` (the rail and the project panel); `icon-picker` (the
+//!   pixel icons for the first project), `avatar-picker` (its "More icons"
+//!   page), `machine-menu` and `filter-menu` (the bottom bar's popovers),
+//!   `settings-subchats`.
 //!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
 //!   in the transcript, the Background tasks list and one subagent's steps),
 //!   `sidebar-states` (the default panes with Earth's row hovered),
@@ -171,6 +174,9 @@ pub fn run(
                         workspace.demo_status_dots(cx);
                         workspace.set_overview(true, cx);
                     }
+                    // The sidebar's states (in memory; the saved one is left
+                    // alone): rail only, full with the first project in the
+                    // panel, full as it is, rail + panel.
                     "sidebar-collapsed" => workspace.demo_sidebar_collapsed(true, cx),
                     "sidebar-expanded" => {
                         workspace.demo_sidebar_collapsed(false, cx);
@@ -179,7 +185,21 @@ pub fn run(
                             workspace.focus_project(&first, cx);
                         }
                     }
-                    "avatar-picker" => workspace.demo_avatar_picker(cx),
+                    "sidebar-full" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx)
+                    }
+                    "sidebar-rail" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx)
+                    }
+                    // The icon picker under the first project's header card:
+                    // the pixel icons, or the vector tiles ("More icons").
+                    "icon-picker" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
+                        workspace.demo_avatar_picker(false, cx);
+                    }
+                    "avatar-picker" => workspace.demo_avatar_picker(true, cx),
+                    "machine-menu" => workspace.demo_bottom_menu(false, cx),
+                    "filter-menu" => workspace.demo_bottom_menu(true, cx),
                     // The newest chat (unstarted) on an agent that cannot run:
                     // Codex signed out, Gemini not installed (on this PC).
                     "chat-signed-out" | "chat-not-installed" => {
