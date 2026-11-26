@@ -966,16 +966,22 @@ impl Workspace {
     /// current choice. Called whenever either changes.
     pub(super) fn push_composer_state(&mut self, cx: &mut Context<Self>) {
         let providers = self.provider_options();
+        // Agents switched off in Settings › Providers are not offered, except
+        // to a chat that already uses one.
+        let off = crate::prefs::providers_off(&self.store);
 
         for pane in &self.panes {
             let Some(chat) = self.chats.iter().find(|c| c.id == pane.chat_id) else { continue };
+            let mut providers = providers.clone();
+            providers.retain(|p| {
+                p.id.as_ref() == chat.agent_id || !off.iter().any(|id| id == p.id.as_ref())
+            });
             let choice = ComposerChoice {
                 agent_id: chat.agent_id.clone().into(),
                 model: chat.model.clone(),
                 effort: chat.effort.clone(),
                 mode: chat.mode,
             };
-            let providers = providers.clone();
             pane.view.update(cx, |view, cx| {
                 // A chat that has started stays with its agent; models can still change.
                 let started = !view.transcript().is_empty();

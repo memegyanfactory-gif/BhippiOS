@@ -7,17 +7,20 @@ use std::sync::PoisonError;
 use bhippi_core::{KeyringSecrets, SecretStore};
 use bhippi_ui::TextInput;
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{SPACE_MD, SPACE_XS, TEXT_META};
 use bhippi_voice::model::{Download, DownloadEvent, ModelState, model_path};
 use bhippi_voice::service::ServiceConfig;
 use bhippi_voice::settings::{DEEPGRAM_SECRET, MAX_SILENCE_MS, MIN_SILENCE_MS};
 use bhippi_voice::stt::WHISPER_BUILT;
 use bhippi_voice::{Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FontWeight, SharedString, Window, div,
-    prelude::*, px, rgba,
+    AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, prelude::*, px, rgba,
 };
 
-use super::settings::{button, heading, note, setting_row, toggle};
+use super::settings::{
+    Section, button, icon_button, note, note_row, page, pick_button, section, setting_row, stepper,
+    toggle,
+};
 use super::voice::{FakeVoice, ServiceVoice, VoiceUpdate};
 use super::{Shell, glass};
 
@@ -136,7 +139,7 @@ impl Shell {
     }
 
     /// Re-reads Settings › Voice and hands it to the voice thread.
-    fn apply_voice_settings(&mut self) {
+    pub(super) fn apply_voice_settings(&mut self) {
         let settings = self.load_voice_settings();
         let Some(service) = self.voice.service.clone() else { return };
         let config = self.voice_config(settings);
@@ -471,28 +474,222 @@ impl Shell {
             }
         };
 
-        let choices = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.));
+        let choices = div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.));
         let engines = Engine::ALL.into_iter().fold(choices, |row, engine| {
             row.child(
-                button(SharedString::from(format!("voice-engine-{}", engine.id())), engine.label())
-                    .when(s.engine == engine, |b| b.bg(glass::selected()))
-                    .on_click(cx.listener(match engine {
-                        Engine::Automatic => save(|s| s.engine = Engine::Automatic),
-                        Engine::Deepgram => save(|s| s.engine = Engine::Deepgram),
-                        Engine::Whisper => save(|s| s.engine = Engine::Whisper),
-                        Engine::Windows => save(|s| s.engine = Engine::Windows),
-                    })),
+                pick_button(
+                    SharedString::from(format!("voice-engine-{}", engine.id())),
+                    engine.label(),
+                    s.engine == engine,
+                )
+                .on_click(cx.listener(match engine {
+                    Engine::Automatic => save(|s| s.engine = Engine::Automatic),
+                    Engine::Deepgram => save(|s| s.engine = Engine::Deepgram),
+                    Engine::Whisper => save(|s| s.engine = Engine::Whisper),
+                    Engine::Windows => save(|s| s.engine = Engine::Windows),
+                })),
             )
         });
 
-        let key_control = match &self.voice.key_input {
+        let resolved = self.resolved_engine();
+        let engine_status = if s.engine == Engine::Automatic {
+            format!("Automatic is using {} right now. {}", resolved.engine.label(), resolved.reason)
+        } else {
+            format!("Always uses {}.", resolved.engine.label())
+        };
+        let model_control = self.render_model_control(cx);
+
+        let silence = s.silence_ms;
+        let sensitivity = s.wake_sensitivity;
+        let slider =
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(button("wake-less", "−").on_click(cx.listener(save(|s| {
+                    s.wake_sensitivity = ((s.wake_sensitivity - 0.1) * 10.).round() / 10.;
+                    s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
+                }))))
+                .child(div().w(px(120.)).h(px(6.)).rounded_full().bg(glass::edge()).child(
+                    div().h_full().w(px(120. * sensitivity)).rounded_full().bg(glass::accent()),
+                ))
+                .child(button("wake-more", "+").on_click(cx.listener(save(|s| {
+                    s.wake_sensitivity = ((s.wake_sensitivity + 0.1) * 10.).round() / 10.;
+                    s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
+                }))))
+                .child(div().w(px(64.)).text_size(px(TEXT_META)).text_color(glass::muted()).child(
+                    match sensitivity {
+                        v if v < 0.34 => "Strict",
+                        v if v < 0.67 => "Balanced",
+                        _ => "Loose",
+                    },
+                ));
+
+        let mic = match (&s.mic, self.voice.mic_name.clone().flatten()) {
+            (Some(chosen), _) => format!("Uses the microphone {chosen}."),
+            (None, Some(name)) => format!("Uses the Windows default microphone: {name}."),
+            (None, None) if self.voice.service.is_none() && self.voice.devices.is_none() => {
+                "Voice is not running in this session.".to_string()
+            }
+            (None, None) => "No microphone found.".to_string(),
+        };
+        let mic_choices = self.device_choices(true, s.mic.as_deref(), cx);
+        let speaker_choices = self.device_choices(false, s.speaker.as_deref(), cx);
+        let deepgram_saved = self.voice.deepgram_saved;
+
+        page(Section::Voice, None)
+            .child(section(
+                "Devices",
+                [
+                    note_row(format!(
+                        "Everything here is off until you turn it on. Audio stays in memory and \
+                         is dropped once it is turned into text (with Deepgram it is sent to \
+                         Deepgram for that). {mic} Windows shows its own mic icon in the taskbar \
+                         whenever the mic is open."
+                    )),
+                    setting_row(
+                        "Microphone",
+                        "What the Orchestrator's mic, the wake word and dictation listen to. A \
+                         device that is unplugged falls back to the Windows default.",
+                        mic_choices,
+                    ),
+                    setting_row(
+                        "Speaker",
+                        "Where spoken replies play. Bhippi plays them on the chosen device itself \
+                         (Windows' own speech playback can only use the default output).",
+                        speaker_choices,
+                    ),
+                ],
+            ))
+            .child(section(
+                "Talking to the Orchestrator",
+                [
+                    setting_row(
+                        "Voice input",
+                        "The Orchestrator's mic button records you and sends what you say when \
+                         you pause.",
+                        toggle("voice-input", s.input)
+                            .on_click(cx.listener(save(|s| s.input = !s.input))),
+                    ),
+                    setting_row(
+                        "Listen when the Orchestrator opens",
+                        "Double-tap Ctrl and start talking; no need to press the mic.",
+                        toggle("voice-listen-on-open", s.listen_on_open)
+                            .on_click(cx.listener(save(|s| s.listen_on_open = !s.listen_on_open))),
+                    ),
+                    setting_row(
+                        "Speak replies",
+                        "Reads the Orchestrator's replies aloud with a Windows voice. Talking \
+                         interrupts it.",
+                        toggle("voice-speak", s.speak_replies)
+                            .on_click(cx.listener(save(|s| s.speak_replies = !s.speak_replies))),
+                    ),
+                    setting_row(
+                        "Send after a pause of",
+                        "How long you stay quiet before the message is sent.",
+                        stepper(
+                            "silence",
+                            format!("{:.1} s", silence as f32 / 1000.),
+                            56.,
+                            cx.listener(save(|s| {
+                                s.silence_ms = s.silence_ms.saturating_sub(100).max(MIN_SILENCE_MS)
+                            })),
+                            cx.listener(save(|s| {
+                                s.silence_ms = (s.silence_ms + 100).min(MAX_SILENCE_MS)
+                            })),
+                        ),
+                    ),
+                ],
+            ))
+            .child(section(
+                "Speech recognition",
+                [
+                    setting_row(
+                        "Speech recognition",
+                        format!(
+                            "Automatic picks Deepgram if a key is saved, else local Whisper if its \
+                             model is downloaded, else Windows. Deepgram: most accurate, sends \
+                             audio to Deepgram. Local Whisper: good, runs on this PC. Windows: \
+                             built in, less accurate. {engine_status}"
+                        ),
+                        engines,
+                    ),
+                    setting_row(
+                        "Local Whisper voice model",
+                        "ggml-base.en, about 148 MB, from huggingface.co/ggerganov/whisper.cpp. \
+                         Downloaded only when you click, saved in Bhippi's data folder, and \
+                         checked against its SHA-256 before it is used.",
+                        model_control,
+                    ),
+                    setting_row(
+                        "Deepgram API key",
+                        "Kept with the other keys under Secrets.",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_MD))
+                            .child(note(if deepgram_saved { "Saved" } else { "Not set" }))
+                            .child(
+                                icon_button("voice-open-secrets", Icon::Key, "Secrets").on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.select_section(Section::Secrets, cx)
+                                    }),
+                                ),
+                            ),
+                    ),
+                ],
+            ))
+            .child(section(
+                "Wake word",
+                [
+                    setting_row(
+                        "\u{201c}Chamunda\u{201d}",
+                        "Say \u{201c}Chamunda\u{201d} to open the Orchestrator and listen, \
+                         \u{201c}Chamunda end\u{201d} to stop. Keeps the mic open; what you say is \
+                         dropped unless it is the wake word.",
+                        toggle("voice-wake", s.wake)
+                            .on_click(cx.listener(save(|s| s.wake = !s.wake))),
+                    ),
+                    setting_row(
+                        "Sensitivity",
+                        "Looser wakes on rougher matches (more false wakes); stricter misses more.",
+                        slider,
+                    ),
+                ],
+            ))
+            .child(section(
+                "Dictation",
+                [
+                    setting_row(
+                        "\u{201c}Start typing\u{201d}",
+                        "Say \u{201c}start typing\u{201d} and your speech is typed into the app in \
+                         front; \u{201c}stop typing\u{201d} ends it. Keeps the mic open.",
+                        toggle("voice-dictation", s.dictation)
+                            .on_click(cx.listener(save(|s| s.dictation = !s.dictation))),
+                    ),
+                    setting_row(
+                        "Shortcut Ctrl+Shift+Space",
+                        "Starts and stops typing from any app.",
+                        toggle("voice-shortcut", s.dictation_shortcut).on_click(
+                            cx.listener(save(|s| s.dictation_shortcut = !s.dictation_shortcut)),
+                        ),
+                    ),
+                ],
+            ))
+            .into_any_element()
+    }
+
+    /// Settings › Secrets › Deepgram API key.
+    pub(super) fn render_deepgram_key_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let saved = self.voice.deepgram_saved;
+        let control = match &self.voice.key_input {
             Some(input) => div()
                 .flex()
                 .items_center()
-                .gap_2()
+                .gap(px(SPACE_MD))
                 .child(super::settings_extra::secret_field(
                     input.clone(),
-                    260.,
+                    300.,
                     self.voice.key_revealed,
                     "voice-key-reveal",
                     cx.listener(|this, _, _, cx| {
@@ -514,28 +711,21 @@ impl Shell {
             None => div()
                 .flex()
                 .items_center()
-                .gap_2()
-                .child(div().text_color(glass::muted()).child(if self.voice.deepgram_saved {
-                    "Saved in Windows Credential Manager"
-                } else {
-                    "Not set"
-                }))
+                .gap(px(SPACE_MD))
+                .child(note(if saved { "Saved in Windows Credential Manager" } else { "Not set" }))
                 .child(
-                    button(
-                        "voice-key-set",
-                        if self.voice.deepgram_saved { "Replace…" } else { "Add key…" },
-                    )
-                    .on_click(
+                    button("voice-key-set", if saved { "Replace…" } else { "Add key…" }).on_click(
                         cx.listener(|this, _, window, cx| this.edit_deepgram_key(window, cx)),
                     ),
                 )
-                .when(self.voice.deepgram_saved, |row| {
+                .when(saved, |row| {
                     row.child(button("voice-key-remove", "Remove").on_click(cx.listener(
                         |this, _, _, cx| {
                             if let Err(err) = KeyringSecrets.delete(DEEPGRAM_SECRET) {
                                 this.error =
                                     Some(format!("Could not remove the key: {err}").into());
                             }
+                            this.voice.deepgram_saved = false;
                             this.apply_voice_settings();
                             cx.notify();
                         },
@@ -543,159 +733,12 @@ impl Shell {
                 })
                 .into_any_element(),
         };
-
-        let resolved = self.resolved_engine();
-        let engine_status = if s.engine == Engine::Automatic {
-            format!("Automatic is using {} right now. {}", resolved.engine.label(), resolved.reason)
-        } else {
-            format!("Always uses {}.", resolved.engine.label())
-        };
-        let model_control = self.render_model_control(cx);
-
-        let silence = s.silence_ms;
-        let sensitivity = s.wake_sensitivity;
-        let slider = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(button("wake-less", "−").on_click(cx.listener(save(|s| {
-                s.wake_sensitivity = ((s.wake_sensitivity - 0.1) * 10.).round() / 10.;
-                s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
-            }))))
-            .child(div().w(px(120.)).h(px(6.)).rounded_full().bg(glass::edge()).child(
-                div().h_full().w(px(120. * sensitivity)).rounded_full().bg(rgba(0x34c759ff)),
-            ))
-            .child(button("wake-more", "+").on_click(cx.listener(save(|s| {
-                s.wake_sensitivity = ((s.wake_sensitivity + 0.1) * 10.).round() / 10.;
-                s.wake_sensitivity = s.wake_sensitivity.clamp(0., 1.);
-            }))))
-            .child(div().w(px(64.)).text_size(px(12.)).text_color(glass::muted()).child(
-                match sensitivity {
-                    v if v < 0.34 => "Strict",
-                    v if v < 0.67 => "Balanced",
-                    _ => "Loose",
-                },
-            ));
-
-        let mic = match (&s.mic, self.voice.mic_name.clone().flatten()) {
-            (Some(chosen), _) => format!("Uses the microphone {chosen}."),
-            (None, Some(name)) => format!("Uses the Windows default microphone: {name}."),
-            (None, None) if self.voice.service.is_none() && self.voice.devices.is_none() => {
-                "Voice is not running in this session.".to_string()
-            }
-            (None, None) => "No microphone found.".to_string(),
-        };
-        let mic_choices = self.device_choices(true, s.mic.as_deref(), cx);
-        let speaker_choices = self.device_choices(false, s.speaker.as_deref(), cx);
-
-        super::settings::page()
-            .child(heading("Voice"))
-            .child(note(&format!(
-                "Everything here is off until you turn it on. Audio stays in memory and is \
-                 dropped once it is turned into text (with Deepgram it is sent to Deepgram \
-                 for that). {mic} Windows shows its own mic icon in the taskbar whenever \
-                 the mic is open."
-            )))
-            .child(setting_row(
-                "Microphone",
-                "What the Orchestrator's mic, the wake word and dictation listen to. A device \
-                 that is unplugged falls back to the Windows default.",
-                mic_choices,
-            ))
-            .child(setting_row(
-                "Speaker",
-                "Where spoken replies play. Bhippi plays them on the chosen device itself \
-                 (Windows' own speech playback can only use the default output).",
-                speaker_choices,
-            ))
-            .child(setting_row(
-                "Voice input",
-                "The Orchestrator's mic button records you and sends what you say when you pause.",
-                toggle("voice-input", s.input).on_click(cx.listener(save(|s| s.input = !s.input))),
-            ))
-            .child(setting_row(
-                "Listen when the Orchestrator opens",
-                "Double-tap Ctrl and start talking; no need to press the mic.",
-                toggle("voice-listen-on-open", s.listen_on_open)
-                    .on_click(cx.listener(save(|s| s.listen_on_open = !s.listen_on_open))),
-            ))
-            .child(setting_row(
-                "Speak replies",
-                "Reads the Orchestrator's replies aloud with a Windows voice. Talking interrupts it.",
-                toggle("voice-speak", s.speak_replies)
-                    .on_click(cx.listener(save(|s| s.speak_replies = !s.speak_replies))),
-            ))
-            .child(setting_row(
-                "Send after a pause of",
-                "How long you stay quiet before the message is sent.",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(button("silence-down", "−").on_click(cx.listener(save(|s| {
-                        s.silence_ms = s.silence_ms.saturating_sub(100).max(MIN_SILENCE_MS)
-                    }))))
-                    .child(
-                        div()
-                            .w(px(56.))
-                            .flex()
-                            .justify_center()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{:.1} s", silence as f32 / 1000.)),
-                    )
-                    .child(button("silence-up", "+").on_click(cx.listener(save(|s| {
-                        s.silence_ms = (s.silence_ms + 100).min(MAX_SILENCE_MS)
-                    })))),
-            ))
-            .child(setting_row(
-                "Speech recognition",
-                "Automatic picks Deepgram if a key is saved, else local Whisper if its model \
-                 is downloaded, else Windows. Deepgram: most accurate, sends audio to \
-                 Deepgram. Local Whisper: good, runs on this PC. Windows: built in, less \
-                 accurate.",
-                engines,
-            ))
-            .child(note(&engine_status))
-            .child(setting_row(
-                "Deepgram API key",
-                "Kept in Windows Credential Manager, never in Bhippi's files.",
-                key_control,
-            ))
-            .child(setting_row(
-                "Local Whisper voice model",
-                "ggml-base.en, about 148 MB, from huggingface.co/ggerganov/whisper.cpp. \
-                 Downloaded only when you click, saved in Bhippi's data folder, and checked \
-                 against its SHA-256 before it is used.",
-                model_control,
-            ))
-            .child(subheading("Wake word"))
-            .child(setting_row(
-                "\u{201c}Chamunda\u{201d}",
-                "Say \u{201c}Chamunda\u{201d} to open the Orchestrator and listen, \u{201c}Chamunda \
-                 end\u{201d} to stop. Keeps the mic open; what you say is dropped unless it is the \
-                 wake word.",
-                toggle("voice-wake", s.wake).on_click(cx.listener(save(|s| s.wake = !s.wake))),
-            ))
-            .child(setting_row(
-                "Sensitivity",
-                "Looser wakes on rougher matches (more false wakes); stricter misses more.",
-                slider,
-            ))
-            .child(subheading("Dictation"))
-            .child(setting_row(
-                "\u{201c}Start typing\u{201d}",
-                "Say \u{201c}start typing\u{201d} and your speech is typed into the app in front; \
-                 \u{201c}stop typing\u{201d} ends it. Keeps the mic open.",
-                toggle("voice-dictation", s.dictation)
-                    .on_click(cx.listener(save(|s| s.dictation = !s.dictation))),
-            ))
-            .child(setting_row(
-                "Shortcut Ctrl+Shift+Space",
-                "Starts and stops typing from any app.",
-                toggle("voice-shortcut", s.dictation_shortcut)
-                    .on_click(cx.listener(save(|s| s.dictation_shortcut = !s.dictation_shortcut))),
-            ))
-            .into_any_element()
+        setting_row(
+            "Deepgram API key",
+            "For Voice › Speech recognition. Audio is sent to Deepgram only while you talk \
+             and Deepgram is the engine in use.",
+            control,
+        )
     }
 
     /// The model's state and its buttons: download (with progress), cancel, remove.
@@ -772,12 +815,15 @@ impl Shell {
         let names = if input { &devices.inputs } else { &devices.outputs };
         let kind = if input { "mic" } else { "speaker" };
         let mut row = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.)).child(
-            button(SharedString::from(format!("voice-{kind}-default")), "System default")
-                .when(chosen.is_none(), |b| b.bg(glass::selected()))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_voice_device(input, None);
-                    cx.notify();
-                })),
+            pick_button(
+                SharedString::from(format!("voice-{kind}-default")),
+                "System default",
+                chosen.is_none(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.set_voice_device(input, None);
+                cx.notify();
+            })),
         );
         let mut shown: Vec<String> = names.clone();
         if let Some(saved) = chosen
@@ -791,8 +837,7 @@ impl Shell {
             let label = if missing { format!("{name} (not connected)") } else { name.clone() };
             let pick = name.clone();
             row = row.child(
-                button(SharedString::from(format!("voice-{kind}-{ix}")), label)
-                    .when(selected, |b| b.bg(glass::selected()))
+                pick_button(SharedString::from(format!("voice-{kind}-{ix}")), label, selected)
                     .when(missing, |b| b.opacity(0.6))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.set_voice_device(input, Some(pick.clone()));
@@ -880,13 +925,4 @@ impl Shell {
 /// `<data>/models/ggml-base.en.bin`, once the data folder is known.
 fn whisper_model_path() -> Option<std::path::PathBuf> {
     crate::diagnostics::data_dir().map(|dir| model_path(&dir))
-}
-
-fn subheading(text: &'static str) -> impl IntoElement {
-    div()
-        .mt_2()
-        .text_size(px(15.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(glass::text())
-        .child(text)
 }

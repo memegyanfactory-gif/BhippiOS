@@ -89,6 +89,15 @@
 //!   `primitives` (a gallery of the shared components: cards, settings
 //!   rows, toggles, segmented controls, buttons, chips, count pills, status
 //!   dots, option tiles, a connector line and a popover).
+//!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
+//!   `settings-providers` (the Providers list), `settings-provider-detail`
+//!   (Claude's detail view), `settings-secrets`, `settings-projects`,
+//!   `settings-archived`, `settings-privacy`, `settings-feedback`,
+//!   `settings-reset` (the Reset all question; nothing is reset). The old
+//!   names still work and open the page that holds those settings now:
+//!   `settings-agents`, `settings-accounts` and `settings-models`
+//!   (Providers), `settings-chats` (Projects), `settings-keyboard`
+//!   (Shortcuts), `settings-allow-rules` (Rules), `settings-updates` (About).
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -454,9 +463,9 @@ pub fn run(
                 "primitives" => shell.demo_primitives(cx),
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
-                "settings-chats" => shell.open_settings(Section::Chats, cx),
+                "settings-chats" => shell.open_settings(Section::Projects, cx),
                 "settings-subchats" => {
-                    shell.open_settings(Section::Chats, cx);
+                    shell.open_settings(Section::Projects, cx);
                     shell.scroll_settings_to_bottom();
                 }
                 "settings-permissions" => shell.open_settings(Section::Permissions, cx),
@@ -490,13 +499,13 @@ pub fn run(
                     shell.open_settings(Section::McpServers, cx);
                 }
                 "settings-notifications" => shell.open_settings(Section::Notifications, cx),
-                "settings-keyboard" => shell.open_settings(Section::Keyboard, cx),
+                "settings-keyboard" => shell.open_settings(Section::Shortcuts, cx),
                 // Settings › Keyboard waiting for new keys, with a conflict shown.
                 "settings-keyboard-record" => {
-                    shell.open_settings(Section::Keyboard, cx);
+                    shell.open_settings(Section::Shortcuts, cx);
                     shell.demo_recording_shortcut();
                 }
-                "settings-models" => shell.open_settings(Section::ModelsKeys, cx),
+                "settings-models" => shell.open_settings(Section::Providers, cx),
                 // Two made-up rules on the first project (in the throwaway store).
                 "settings-allow-rules" => {
                     let first = shell.workspace().read(cx).projects().first().map(|p| p.id.clone());
@@ -508,8 +517,7 @@ pub fn run(
                             &["Bash(npm test)".into(), "Edit(src/**)".into()],
                         );
                     }
-                    shell.open_settings(Section::Permissions, cx);
-                    shell.scroll_settings_to_bottom();
+                    shell.open_settings(Section::Rules, cx);
                 }
                 // A made-up device code on screen; GitHub is not contacted.
                 "settings-github" => {
@@ -524,7 +532,7 @@ pub fn run(
                 "palette" => shell.demo_palette("", window, cx),
                 "palette-query" => shell.demo_palette("mer", window, cx),
                 "focus-settings" => shell.open_settings(Section::General, cx),
-                "settings-agents" => shell.open_settings(Section::Agents, cx),
+                "settings-agents" => shell.open_settings(Section::Providers, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
                 "settings-voice-wake" => {
@@ -545,10 +553,10 @@ pub fn run(
                 "computer-banner" => shell.demo_computer(cx),
                 // Settings › Updates as the run left it (offline: no checks),
                 // or with a made-up downloaded update and the title bar badge.
-                "settings-updates" => shell.open_settings(Section::Updates, cx),
+                "settings-updates" => shell.open_settings(Section::About, cx),
                 "settings-updates-ready" | "settings-updates-notes" => {
                     shell.demo_updates();
-                    shell.open_settings(Section::Updates, cx);
+                    shell.open_settings(Section::About, cx);
                     if show == "settings-updates-notes" {
                         shell.scroll_settings_to_bottom();
                     }
@@ -559,7 +567,18 @@ pub fn run(
                     let root = data_dir.join("profiles");
                     let core = shell.workspace().read(cx).core();
                     let _ = core.create_profile_account("claude", "Work", &root);
-                    shell.open_settings(Section::Accounts, cx)
+                    shell.demo_provider_detail("claude", cx);
+                }
+                "settings-providers" => shell.open_settings(Section::Providers, cx),
+                "settings-provider-detail" => shell.demo_provider_detail("claude", cx),
+                "settings-secrets" => shell.open_settings(Section::Secrets, cx),
+                "settings-projects" => shell.open_settings(Section::Projects, cx),
+                "settings-archived" => shell.open_settings(Section::ArchivedChats, cx),
+                "settings-privacy" => shell.open_settings(Section::Privacy, cx),
+                "settings-feedback" => shell.open_settings(Section::Feedback, cx),
+                "settings-reset" => {
+                    shell.open_settings(Section::General, cx);
+                    shell.demo_reset_confirm();
                 }
                 _ => {}
             });

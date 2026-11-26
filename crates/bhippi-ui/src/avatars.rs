@@ -261,7 +261,11 @@ mod tests {
         assert!(seen.len() > 40, "defaults use most avatars ({})", seen.len());
         let pixels: std::collections::HashSet<u8> =
             (0..400).map(|i| pixel_default_for(&format!(r"D:\Projects\app-{i}"))).collect();
-        assert_eq!(pixels.len(), usize::from(PIXEL_DEFAULT_POOL), "defaults use every first-set icon");
+        assert_eq!(
+            pixels.len(),
+            usize::from(PIXEL_DEFAULT_POOL),
+            "defaults use every first-set icon"
+        );
         assert!(pixels.iter().all(|n| (1..=PIXEL_DEFAULT_POOL).contains(n)));
         assert_eq!(Avatar::default_for(r"D:\Shop"), Avatar::Pixel(pixel_default_for(r"d:\shop")));
         // A pinned value, so the default never changes between versions.

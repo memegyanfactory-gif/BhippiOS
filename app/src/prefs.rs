@@ -48,6 +48,42 @@ pub fn set(store: &SharedStore, key: &str, value: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Settings › Providers: agents switched off for chats, by id, one per line.
+pub const PROVIDERS_OFF_KEY: &str = "providers.disabled";
+
+/// Agents switched off for chats (their toggle on Settings › Providers).
+pub fn providers_off(store: &SharedStore) -> Vec<String> {
+    parse_providers_off(get(store, PROVIDERS_OFF_KEY).as_deref().unwrap_or(""))
+}
+
+fn parse_providers_off(text: &str) -> Vec<String> {
+    let mut ids: Vec<String> = text
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Whether chats may use the agent (on unless switched off).
+pub fn provider_on(store: &SharedStore, agent_id: &str) -> bool {
+    !providers_off(store).iter().any(|id| id == agent_id)
+}
+
+/// Switches an agent on or off for chats.
+pub fn set_provider_on(store: &SharedStore, agent_id: &str, on: bool) -> Result<(), String> {
+    let mut off = providers_off(store);
+    off.retain(|id| id != agent_id);
+    if !on {
+        off.push(agent_id.to_string());
+        off.sort();
+    }
+    set(store, PROVIDERS_OFF_KEY, &off.join("\n"))
+}
+
 /// Light, dark, or whatever Windows uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemePref {
@@ -454,6 +490,20 @@ mod tests {
 
     fn memory_store() -> SharedStore {
         std::sync::Arc::new(std::sync::Mutex::new(bhippi_store::Store::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn providers_switch_off_and_on_for_chats() {
+        let store = memory_store();
+        assert!(provider_on(&store, "codex"));
+        set_provider_on(&store, "codex", false).unwrap();
+        set_provider_on(&store, "gemini", false).unwrap();
+        set_provider_on(&store, "codex", false).unwrap();
+        assert_eq!(providers_off(&store), ["codex", "gemini"]);
+        assert!(!provider_on(&store, "codex") && provider_on(&store, "claude"));
+        set_provider_on(&store, "codex", true).unwrap();
+        assert_eq!(providers_off(&store), ["gemini"]);
+        assert_eq!(parse_providers_off(" a,\n\nb , a"), ["a", "b"]);
     }
 
     #[test]

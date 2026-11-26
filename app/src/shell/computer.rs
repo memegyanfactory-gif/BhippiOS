@@ -8,9 +8,12 @@ use std::sync::PoisonError;
 use bhippi_computer::guard::{AllowList, exe_key};
 use bhippi_computer::{ALLOW_KEY, ComputerConfig, ComputerEvent, Controller, ENABLED_KEY};
 use bhippi_core::SharedStore;
+use bhippi_ui::theme::{SPACE_MD, SPACE_XS, TEXT_UI};
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, rgba};
 
-use super::settings::{button, heading, note, setting_row, toggle};
+use super::settings::{
+    Section, button, note, note_row, page, section, setting_block, setting_row, toggle,
+};
 use super::{Shell, glass};
 
 /// The controller, reading its settings from the store before every action.
@@ -180,7 +183,7 @@ impl Shell {
         let config = self.computer_setting();
         let on = config.enabled;
 
-        let mut allowed = div().flex().flex_wrap().gap_1();
+        let mut allowed = div().flex().flex_wrap().gap(px(SPACE_XS));
         if config.allow.is_empty() {
             allowed = allowed.child(note(
                 "None yet: the Orchestrator can look, but not click or type anywhere.",
@@ -208,12 +211,14 @@ impl Shell {
             .collect();
         suggestions.sort();
         suggestions.dedup();
-        let mut add = div().flex().flex_wrap().gap_1();
+        let mut add = div().flex().flex_wrap().gap(px(SPACE_XS));
+        if suggestions.is_empty() {
+            add = add.child(note("No other apps are open."));
+        }
         for name in suggestions.into_iter().take(16) {
             let key = name.clone();
             add = add.child(
                 button(SharedString::from(format!("allow-add-{name}")), format!("+ {name}"))
-                    .bg(glass::row())
                     .border_1()
                     .border_color(glass::edge())
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -227,58 +232,63 @@ impl Shell {
         let rules = [
             "Press Esc three times quickly, say \"Chamunda end\", or press Stop on the red strip to stop it at once; it may not use the PC again in that run.",
             "A red frame and banner show over every app while it is in control (they are left out of its screenshots).",
-            "Clicks, scrolls and keys only reach apps on the list below, checked against the window under the pointer or in front before every action.",
+            "Clicks, scrolls and keys only reach apps on the list above, checked against the window under the pointer or in front before every action.",
             "It never types into password fields, and never types card numbers. Purchases, sending messages, deleting and system settings must be asked of you first.",
             "Administrator (elevated) windows, UAC prompts and the lock screen stay manual: Windows blocks simulated input there, and Bhippi does not try.",
             "Screenshots cover the primary monitor only, scaled to 1280 px. What is on screen is treated as untrusted data.",
         ];
-        let mut rule_list = div().flex().flex_col().gap_1();
+        let mut rule_list = div().flex().flex_col().gap(px(SPACE_XS));
         for rule in rules {
             rule_list = rule_list.child(
                 div()
                     .flex()
-                    .gap_2()
-                    .text_size(px(13.))
+                    .gap(px(SPACE_MD))
+                    .text_size(px(TEXT_UI))
                     .text_color(glass::muted())
                     .child("•")
                     .child(div().flex_1().child(rule)),
             );
         }
 
-        super::settings::page()
-            .child(heading("Computer use"))
-            .child(note(
-                "The Orchestrator can operate this PC for tasks with no better route: it takes \
-                 screenshots, moves the mouse, clicks and types. It prefers project tools, then the \
-                 built-in browser; this comes last.",
+        page(Section::ComputerUse, None)
+            .child(section(
+                "Control",
+                [
+                    note_row(
+                        "The Orchestrator can operate this PC for tasks with no better route: it \
+                         takes screenshots, moves the mouse, clicks and types. It prefers project \
+                         tools, then the built-in browser; this comes last.",
+                    ),
+                    setting_row(
+                        "Let the Orchestrator use this PC",
+                        "Off by default. Only the Orchestrator gets these tools, never project \
+                         chats.",
+                        toggle("computer-enabled", on).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let mut config = this.computer_setting();
+                                config.enabled = !on;
+                                this.save_computer(&config, cx);
+                            },
+                        )),
+                    ),
+                ],
             ))
-            .child(setting_row(
-                "Let the Orchestrator use this PC",
-                "Off by default. Only the Orchestrator gets these tools, never project chats.",
-                toggle("computer-enabled", on).on_click(cx.listener(move |this, _, _, cx| {
-                    let mut config = this.computer_setting();
-                    config.enabled = !on;
-                    this.save_computer(&config, cx);
-                })),
+            .child(section(
+                "Apps",
+                [
+                    setting_block("Apps it may act on", "Remove one with its ×.", allowed),
+                    setting_block("Add an app that is open", "", add),
+                ],
             ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .px_4()
-                    .py_3()
-                    .rounded(px(8.))
-                    .bg(glass::edge())
-                    .child(div().font_weight(FontWeight::MEDIUM).child("Apps it may act on"))
-                    .child(allowed)
-                    .child(div().text_size(px(12.)).text_color(glass::muted()).child("Add an app that is open:"))
-                    .child(add),
-            )
-            .child(div().flex().flex_col().gap_2().child(div().font_weight(FontWeight::MEDIUM).child("Guard rails")).child(rule_list))
-            .when_some(self.computer.last_stop.clone(), |d, why| {
-                d.child(note(&format!("Last stopped: {why}.")))
-            })
+            .child(section(
+                "Guard rails",
+                std::iter::once(setting_block("Guard rails", "", rule_list)).chain(
+                    self.computer
+                        .last_stop
+                        .clone()
+                        .map(|why| note_row(format!("Last stopped: {why}."))),
+                ),
+            ))
             .into_any_element()
     }
 }
