@@ -9,6 +9,7 @@ mod fuzzy;
 mod instance;
 mod notify;
 mod perf;
+mod pets;
 mod prefs;
 mod shell;
 mod shortcuts;

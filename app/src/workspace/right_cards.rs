@@ -337,7 +337,18 @@ impl Workspace {
                 ),
             );
         }
-        Some(column.into_any_element())
+        // Where the pet can walk (Settings › Pet). Outside the scrolling
+        // column, so it measures the column, not its content.
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .h_full()
+                .child(column)
+                .child(crate::pets::track(crate::pets::SIDE_KEY))
+                .into_any_element(),
+        )
     }
 
     /// A card: its header (title and chevron; `action` at the right) and,

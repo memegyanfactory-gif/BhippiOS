@@ -1,0 +1,121 @@
+{
+  "id": "elephant",
+  "name": "Elephant",
+  "kind": "animal",
+  "personality": "calm",
+  "facing": "right",
+  "size": [
+    48,
+    48
+  ],
+  "anchor": [
+    24,
+    47
+  ],
+  "animations": {
+    "idle": {
+      "file": "idle.png",
+      "frames": 8,
+      "fps": 8,
+      "loop": true
+    },
+    "walk": {
+      "file": "walk.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "run": {
+      "file": "run.png",
+      "frames": 6,
+      "fps": 14,
+      "loop": true
+    },
+    "sit": {
+      "file": "sit.png",
+      "frames": 4,
+      "fps": 6,
+      "loop": true
+    },
+    "sleep": {
+      "file": "sleep.png",
+      "frames": 4,
+      "fps": 4,
+      "loop": true
+    },
+    "jump": {
+      "file": "jump.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "fall": {
+      "file": "fall.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true
+    },
+    "dragged": {
+      "file": "dragged.png",
+      "frames": 6,
+      "fps": 10,
+      "loop": true
+    },
+    "land": {
+      "file": "land.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": false
+    },
+    "happy": {
+      "file": "happy.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true
+    },
+    "sad": {
+      "file": "sad.png",
+      "frames": 6,
+      "fps": 6,
+      "loop": true
+    },
+    "alert": {
+      "file": "alert.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": false
+    },
+    "trumpet": {
+      "file": "trumpet.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false
+    }
+  },
+  "signature": [
+    "trumpet"
+  ],
+  "effects": {
+    "water_spray": {
+      "type": "projectile",
+      "file": "fx_water_spray.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true,
+      "size": [
+        8,
+        8
+      ],
+      "anim": "trumpet",
+      "at_frame": 5,
+      "origin": [
+        25,
+        12
+      ],
+      "speed": 80,
+      "range": 50,
+      "count": 6,
+      "gravity": true
+    }
+  }
+}

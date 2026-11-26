@@ -20,6 +20,7 @@ mod providers;
 pub mod settings;
 mod settings_extra;
 mod settings_pages;
+mod settings_pet;
 pub(crate) mod top_bar;
 mod updates;
 pub mod voice;
@@ -151,6 +152,8 @@ pub struct Shell {
     computer: computer::ComputerState,
     /// The command palette (Ctrl+K).
     palette: palette::PaletteState,
+    /// The pet (Settings › Pet).
+    pet: settings_pet::PetState,
     /// No notifications (the smoke run).
     quiet: bool,
     /// Where the window last was while not minimised, saved on quit (not in
@@ -198,6 +201,8 @@ impl Shell {
                 }
             }),
             Self::watch_double_ctrl(cx),
+            // Typing makes the pet sit and watch.
+            cx.observe_keystrokes(|this, _, _, _| this.pet_saw_typing()),
             // Maximised or restored: the corners follow; remembered for next time.
             cx.observe_window_bounds(window, |this, window, cx| this.on_bounds(window, cx)),
         ];
@@ -257,6 +262,7 @@ impl Shell {
             computer: computer::ComputerState::default(),
             updates: updates::UpdatesState::default(),
             palette: palette::PaletteState::default(),
+            pet: settings_pet::PetState::default(),
             quiet: false,
             bounds: None,
             bar_menu: None,
@@ -488,6 +494,7 @@ impl Render for Shell {
         glass::set(active_theme(window, cx));
         self.settings_fx.set(self.settings_open, now);
         self.publish_app_view(cx);
+        self.sync_pet(cx);
         // The bubble's window speaks replies too; this covers it being closed.
         self.tick_orchestrator(cx);
         if self.settings_fx.is_animating(now) {

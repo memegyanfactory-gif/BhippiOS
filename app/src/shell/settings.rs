@@ -34,6 +34,7 @@ pub enum Section {
     ComputerUse,
     Orchestrator,
     Voice,
+    Pet,
     Browser,
     Terminal,
     Git,
@@ -59,7 +60,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
             Section::ComputerUse,
             Section::Orchestrator,
             Section::Voice,
-            // Pet goes here (its own page file), between Voice and Browser.
+            Section::Pet,
             Section::Browser,
             Section::Terminal,
             Section::Git,
@@ -81,7 +82,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
 
 impl Section {
     /// Every page, in the order the page list shows them.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::General,
         Self::Projects,
         Self::ArchivedChats,
@@ -90,6 +91,7 @@ impl Section {
         Self::ComputerUse,
         Self::Orchestrator,
         Self::Voice,
+        Self::Pet,
         Self::Browser,
         Self::Terminal,
         Self::Git,
@@ -113,6 +115,7 @@ impl Section {
             Self::ComputerUse => "Computer use",
             Self::Orchestrator => "Orchestrator",
             Self::Voice => "Voice",
+            Self::Pet => "Pet",
             Self::Browser => "Browser",
             Self::Terminal => "Terminal",
             Self::Git => "Git",
@@ -137,6 +140,7 @@ impl Section {
             Self::ComputerUse => Icon::Monitor,
             Self::Orchestrator => Icon::Layout,
             Self::Voice => Icon::Mic,
+            Self::Pet => Icon::Palette,
             Self::Browser => Icon::Globe,
             Self::Terminal => Icon::Terminal,
             Self::Git => Icon::Branch,
@@ -162,6 +166,7 @@ impl Section {
             Self::ComputerUse => "Let the Orchestrator see and operate this PC.",
             Self::Orchestrator => "The lead agent above every project.",
             Self::Voice => "Talk to the Orchestrator, a wake word and dictation.",
+            Self::Pet => "A pixel-art companion that walks on Bhippi's panels.",
             Self::Browser => "The built-in browser and what agents may do in it.",
             Self::Terminal => "The Terminal panel's shell, text and cursor.",
             Self::Git => "Worktrees, branch names and GitHub.",
@@ -197,6 +202,9 @@ impl Section {
             Self::ComputerUse => "computer use allow list apps control screenshot",
             Self::Orchestrator => "orchestrator agent model chats per run budget double-tap ctrl",
             Self::Voice => "voice mic microphone speaker speech dictation wake word whisper model",
+            Self::Pet => {
+                "pet pets companion animal character dog cat dragon pixel roam screen size \n                 personality import sprite"
+            }
             Self::Browser => {
                 "homepage browser tools agents downloads folder allowed sites permission"
             }
@@ -305,6 +313,13 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::Voice, "Sensitivity", "voice.wake_sensitivity"),
         keyed(S::Voice, "Dictation", "voice.dictation"),
         keyed(S::Voice, "Shortcut Ctrl+Shift+Space", "voice.dictation_shortcut"),
+        keyed(S::Pet, "Show pet", "pet.show"),
+        keyed(S::Pet, "Where it roams", "pet.roam"),
+        keyed(S::Pet, "Size", "pet.size"),
+        keyed(S::Pet, "Reacts to work", "pet.reacts"),
+        keyed(S::Pet, "Personality", "pet.personality"),
+        keyed(S::Pet, "Pick a pet", "pet.id"),
+        row(S::Pet, "Your own"),
         keyed(S::Browser, "Homepage", "browser.homepage"),
         keyed(S::Browser, "Browser tools for agents", "browser.agent_tools"),
         keyed(S::Browser, "Downloads folder", "browser.downloads_dir"),
@@ -705,6 +720,7 @@ impl Shell {
             Section::ComputerUse => self.render_computer_settings(cx),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
+            Section::Pet => self.render_pet_settings(cx),
             Section::Browser => self.render_browser_settings(cx),
             Section::Terminal => self.render_terminal_settings(cx),
             Section::Git => self.render_git_settings(cx),
@@ -1084,6 +1100,7 @@ impl Shell {
         self.sync_ctrl_hook(window, cx);
         self.apply_voice_settings();
         self.load_update_settings();
+        self.reload_pet_settings();
         self.projects_root = PathBuf::from(super::DEFAULT_PROJECTS_ROOT);
         self.workspace.update(cx, |w, cx| {
             w.core().set_max_running(bhippi_core::DEFAULT_MAX_RUNNING);
@@ -1696,10 +1713,10 @@ mod tests {
         assert_eq!(NAV_GROUPS[3].1, [Section::Feedback, Section::About]);
         assert!(NAV_GROUPS[1].1.contains(&Section::Providers));
         assert!(NAV_GROUPS[2].1.contains(&Section::Secrets));
-        // Voice and Browser stay neighbours: the Pet page goes between them.
+        // The Pet page sits between Voice and Browser.
         let workspace = NAV_GROUPS[1].1;
         let voice = workspace.iter().position(|s| *s == Section::Voice).unwrap();
-        assert_eq!(workspace[voice + 1], Section::Browser);
+        assert_eq!(workspace[voice + 1..voice + 3], [Section::Pet, Section::Browser]);
     }
 
     #[test]
@@ -1715,6 +1732,7 @@ mod tests {
         assert_eq!(matching_sections("").len(), Section::ALL.len());
         assert_eq!(matching_sections("scrollback"), [Section::Terminal]);
         assert_eq!(matching_sections("homepage"), [Section::Browser]);
+        assert_eq!(matching_sections("companion"), [Section::Pet]);
         assert_eq!(matching_sections("mcp"), [Section::McpServers]);
         assert!(matching_sections("bypass").contains(&Section::Permissions));
         assert!(matching_sections("deepgram").contains(&Section::Secrets));
@@ -1798,6 +1816,12 @@ mod tests {
         "voice.silence_ms",
         "voice.mic",
         "voice.speaker",
+        crate::pets::SHOW_KEY,
+        crate::pets::PET_KEY,
+        crate::pets::ROAM_KEY,
+        crate::pets::SIZE_KEY,
+        crate::pets::REACTS_KEY,
+        crate::pets::PERSONALITY_KEY,
         "agent.claude.default_model",
         "agent.codex.default_effort",
         "permissions.allow.p1",
@@ -1826,6 +1850,7 @@ mod tests {
         include_str!("updates.rs"),
         include_str!("voice_ui.rs"),
         include_str!("computer.rs"),
+        include_str!("settings_pet.rs"),
         include_str!("../notify.rs"),
     ];
 

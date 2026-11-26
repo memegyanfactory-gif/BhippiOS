@@ -3,7 +3,7 @@
 //! ([`NavTarget`]).
 
 /// Settings pages, by the name Settings shows.
-pub const SETTINGS_SECTIONS: [&str; 19] = [
+pub const SETTINGS_SECTIONS: [&str; 20] = [
     "General",
     "Projects",
     "Archived chats",
@@ -12,6 +12,7 @@ pub const SETTINGS_SECTIONS: [&str; 19] = [
     "Computer use",
     "Orchestrator",
     "Voice",
+    "Pet",
     "Browser",
     "Terminal",
     "Git",
@@ -38,6 +39,7 @@ pub fn settings_section(name: &str) -> Option<&'static str> {
     let wanted = match wanted.as_str() {
         "mcp" => "mcp servers",
         "computer" => "computer use",
+        "pets" | "companion" => "pet",
         "update" | "updates" | "version" => "about",
         "agents" | "agent" | "accounts" | "account" | "models" | "models & keys"
         | "models and keys" | "models keys" | "provider" => "providers",
@@ -181,6 +183,8 @@ mod tests {
         assert_eq!(parse_nav_target("Settings › MCP servers"), page("MCP servers"));
         assert_eq!(parse_nav_target("settings/mcp"), page("MCP servers"));
         assert_eq!(parse_nav_target("settings > orchestrator"), page("Orchestrator"));
+        assert_eq!(parse_nav_target("settings pets"), page("Pet"));
+        assert_eq!(parse_nav_target("settings companion"), page("Pet"));
         let err = parse_nav_target("settings wallpaper").unwrap_err();
         assert!(err.contains("no settings page \"wallpaper\"") && err.contains("Voice"), "{err}");
         for name in SETTINGS_SECTIONS {

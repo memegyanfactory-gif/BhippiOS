@@ -656,6 +656,19 @@ impl Workspace {
             }
         };
         let (sx, sy) = ((t.w / r.w.max(1e-3)).clamp(0.2, 5.), (t.h / r.h.max(1e-3)).clamp(0.2, 5.));
+        // Where the pet can walk (Settings › Pet): every panel on screen
+        // reports its rect.
+        let track = (!frame.leaving)
+            .then(|| match &frame.key {
+                PanelKey::Chat(uid) => self
+                    .panes
+                    .iter()
+                    .find(|p| p.uid == *uid)
+                    .map(|p| crate::pets::chat_key(&p.chat_id)),
+                PanelKey::Tool(tab) => Some(crate::pets::panel_key(tab.key())),
+            })
+            .flatten()
+            .map(crate::pets::track);
         let key = frame.key.clone();
         let is_tool = matches!(key, PanelKey::Tool(_));
         div()
@@ -691,6 +704,7 @@ impl Workspace {
                     .flex_col()
                     .child(content),
             )
+            .children(track)
             .into_any_element()
     }
 
