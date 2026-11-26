@@ -116,6 +116,7 @@ impl Workspace {
                 cx.notify();
             }))
             .child(stack)
+            .child(crate::pets::track("side"))
             .child(
                 div()
                     .id("side-width-handle")

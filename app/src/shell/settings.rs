@@ -26,12 +26,13 @@ pub enum Section {
     Orchestrator,
     Voice,
     ComputerUse,
+    Pet,
     Updates,
     About,
 }
 
 impl Section {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::General,
         Self::Agents,
         Self::Accounts,
@@ -47,6 +48,7 @@ impl Section {
         Self::Orchestrator,
         Self::Voice,
         Self::ComputerUse,
+        Self::Pet,
         Self::Updates,
         Self::About,
     ];
@@ -68,6 +70,7 @@ impl Section {
             Self::Orchestrator => "Orchestrator",
             Self::Voice => "Voice",
             Self::ComputerUse => "Computer use",
+            Self::Pet => "Pet",
             Self::Updates => "Updates",
             Self::About => "About",
         }
@@ -111,6 +114,9 @@ impl Section {
             Self::Orchestrator => "orchestrator agent model chats per run double-tap ctrl",
             Self::Voice => "voice mic speech dictation wake word deepgram speak replies",
             Self::ComputerUse => "computer use allow list apps control screenshot",
+            Self::Pet => {
+                "pet pets companion animal character dog cat dragon pixel roam screen size \n                 personality import sprite"
+            }
             Self::Updates => {
                 "updates version channel beta token check release notes install on quit"
             }
@@ -389,6 +395,7 @@ impl Shell {
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
             Section::ComputerUse => self.render_computer_settings(cx),
+            Section::Pet => self.render_pet_settings(cx),
             Section::Updates => self.render_update_settings(cx),
             Section::About => self.render_about(cx),
         };

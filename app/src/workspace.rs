@@ -1732,10 +1732,17 @@ impl Workspace {
         // Each chat view is cached: it is laid out again only when it changed
         // itself, so text streaming into one pane leaves the others alone.
         let pane = |pane: &Pane| {
-            div().flex_1().min_w_0().min_h_0().child(
-                gpui::AnyView::from(pane.view.clone())
-                    .cached(gpui::StyleRefinement::default().size_full()),
-            )
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    gpui::AnyView::from(pane.view.clone())
+                        .cached(gpui::StyleRefinement::default().size_full()),
+                )
+                // Where the pet can walk (Settings › Pet).
+                .child(crate::pets::track(format!("chat:{}", pane.chat_id)))
         };
         let divider = || div().flex_none().w(px(1.)).h_full().bg(theme.border);
         let row = || div().flex().flex_1().min_h_0().w_full();

@@ -3,7 +3,7 @@
 //! ([`NavTarget`]).
 
 /// Settings pages, by the name Settings shows.
-pub const SETTINGS_SECTIONS: [&str; 17] = [
+pub const SETTINGS_SECTIONS: [&str; 18] = [
     "General",
     "Agents",
     "Accounts",
@@ -19,6 +19,7 @@ pub const SETTINGS_SECTIONS: [&str; 17] = [
     "Orchestrator",
     "Voice",
     "Computer use",
+    "Pet",
     "Updates",
     "About",
 ];
@@ -35,6 +36,7 @@ pub fn settings_section(name: &str) -> Option<&'static str> {
     let wanted = match wanted.as_str() {
         "mcp" => "mcp servers",
         "computer" => "computer use",
+        "pets" | "companion" => "pet",
         "update" => "updates",
         "models" | "keys" | "models and keys" | "models keys" | "api keys" => "models & keys",
         other => other,
