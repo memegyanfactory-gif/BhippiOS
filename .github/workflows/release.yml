@@ -36,13 +36,40 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Releases are normally published from the maintainer's PC by
+      # scripts/publish.ps1. Build here only when the signing key secret is
+      # set and the tag has no release yet.
+      - name: Decide whether to build here
+        id: gate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.BHIPPI_SIGNING_KEY != '' }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag --repo "${{ github.repository }}" *> $null
+          $exists = $LASTEXITCODE -eq 0
+          $global:LASTEXITCODE = 0
+          if ($exists) {
+            Write-Host "Release $tag already exists (published from the PC); nothing to do."
+            "go=false" >> $env:GITHUB_OUTPUT
+          } elseif ($env:HAS_KEY -ne 'true') {
+            Write-Host "No BHIPPI_SIGNING_KEY secret; publish with scripts/publish.ps1 instead."
+            "go=false" >> $env:GITHUB_OUTPUT
+          } else {
+            "go=true" >> $env:GITHUB_OUTPUT
+          }
+
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.gate.outputs.go == 'true'
 
       - uses: Swatinem/rust-cache@v2
+        if: steps.gate.outputs.go == 'true'
         with:
           shared-key: release
 
       - name: Check the tag matches the version
+        if: steps.gate.outputs.go == 'true'
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
@@ -51,16 +78,19 @@ jobs:
           if ($tag -ne "v$version") { throw "Tag $tag does not match the app version $version in Cargo.toml" }
 
       - name: Test
+        if: steps.gate.outputs.go == 'true'
         run: cargo test --workspace
         env:
           BHIPPI_OFFLINE: "1"
 
       - name: Build, package and sign
+        if: steps.gate.outputs.go == 'true'
         env:
           BHIPPI_SIGNING_KEY: ${{ secrets.BHIPPI_SIGNING_KEY }}
         run: cargo xtask dist --sign
 
       - name: Publish the release
+        if: steps.gate.outputs.go == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
