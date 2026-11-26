@@ -333,7 +333,7 @@ impl Workspace {
 
 impl Workspace {
     /// Changes › Create PR: the button, or its progress, link or error.
-    fn render_pull_request(
+    pub(super) fn render_pull_request(
         &self,
         chat_id: &str,
         theme: &Theme,
@@ -455,7 +455,7 @@ fn note(text: &'static str, theme: &Theme) -> AnyElement {
     super::diff_pane::empty_state(Icon::Message, "No chat open", text, theme)
 }
 
-fn compact(n: u64) -> String {
+pub(super) fn compact(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
         1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),

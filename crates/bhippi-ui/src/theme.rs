@@ -305,6 +305,20 @@ pub const THUMB_H: f32 = 30.;
 pub const POPOUT_W: f32 = 760.;
 pub const POPOUT_H: f32 = 560.;
 
+// The right card column and the Usage panel (Nexa's screenshots 26 and 33).
+
+/// The right card column beside the chat (Environment, Context, Changes).
+pub const RIGHT_COLUMN_W: f32 = 260.;
+/// Padding inside a small card (the right column's, the Usage stat cards').
+pub const SMALL_CARD_PAD: f32 = SPACE_LG;
+/// A sparkline under a stat card's number.
+pub const SPARK_H: f32 = 28.;
+/// The Activity card's bar chart and donut.
+pub const CHART_H: f32 = 160.;
+pub const DONUT: f32 = 148.;
+/// The donut ring's thickness.
+pub const DONUT_RING: f32 = 12.;
+
 /// The one sans-serif family used for everything, prose included.
 pub const FONT_UI: &str = "Segoe UI";
 /// Kept for compatibility; Bhippi no longer draws serif text, so this is the UI family.

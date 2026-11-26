@@ -198,7 +198,9 @@ in `crates/bhippi-ui/src/kit.rs`.
 | Sidebar bottom bar | icons at y 1054 of 1080, ~26 px from the bottom | `SIDEBAR_BOTTOM_H` 44 |
 | Panel header (screenshots 34, 35) | ~44–47 px from the hairline above to the panel's own toolbar; 14 px icon at ~16 px in, 13 px semibold title ~4 px after it; no hairline under the header | `PANE_HEADER_H` 44, `PANEL_HEADER_PAD` 16, `ICON_SM` 14, `TEXT_UI` 13 |
 | Between panels | one 1 px hairline, no gap; panels square except where they meet the surface's rounded corner | panel borders (`border`), `surface_inner_radius()` |
-| Tiled panels (screenshots 32, 34, 35) | 3 panels: a column of two (Usage over the chat) beside one tall (Pad); 4 panels: three stacked on the left (~30 % wide) and the Editor tall on the right | Bhippi follows the brief instead: the main panel (the first chat) tall on the left, the rest stacked right; equal shares until a divider is dragged |
+| Tiled panels (screenshots 32, 34, 35) | 3 panels: a column of two (Usage over the chat) beside one tall (Pad); 4 panels: three stacked on the left (~30 % wide) and the Editor tall on the right | 3 panels (auto-fit, "Newest in front"): the newest tall on the right at 70 %, the other two stacked on the left (`STACK_SHARE` 0.3); 1, 2 and 4+ unchanged |
+| Right card column (screenshot 26) | cards ~245 px in a ~265 px column right of a hairline, 8 px gaps; title 13 px semibold with a chevron after it; × on the first card | `RIGHT_COLUMN_W` 260, `SPACE_MD` gaps and padding, `SMALL_CARD_PAD` 12 |
+| Usage (screenshot 33) | stat cards ~225 × 120 with a sparkline along the bottom; Activity: bar chart left, ~150 px donut right | `SPARK_H` 28, `CHART_H` 160, `DONUT` 148, `DONUT_RING` 12 |
 
 Panel system (step 4, built 2026-11-26): `PANEL_MIN_W` 240 and
 `PANEL_MIN_H` 140 (drag limits), `DIVIDER_GRIP` 7 (the invisible grip over a
@@ -208,8 +210,17 @@ from 96 %, closed ones fade out), `ORGANIZE_W` 340, layout thumbnails
 760 × 560. Code: `app/src/workspace/panel_layout.rs` (pure tiling, dividers,
 animation, saved sets; unit-tested), `panels.rs` (state, drawing,
 persistence), `popout.rs`, `app/src/shell/organize.rs`. Auto-fit rules: 1 =
-full, 2 = side by side, 3 = tall left + two stacked, 4 = 2 × 2, 5–6 = three
-columns in two rows, more = rows of four. Saved per project as the setting
+full, 2 = side by side, 3 = two stacked left (30 %) + the newest tall right
+(70 %), 4 = 2 × 2, 5–6 = three columns in two rows, more = rows of four.
+
+Step 6 (built 2026-11-27): the right card column is `workspace/right_cards.rs`
+(beside the panels, not one of them; shown per project, saved as `right=` in
+`panels:<project id>`; folded cards in the setting `right_cards_folded`); a
+project with nothing saved opens with just the chat and the column. The Usage
+panel is `workspace/usage_pane.rs`, its sums `usage_data.rs` (tested), the
+price list `usage_prices.rs` (an estimate at standard API rates, not a bill),
+read from `Store::usage_since` / `limit_hits_since` over the
+`events_by_type_ts` index. Saved per project as the setting
 `panels:<project id>`; named sets as `panel_sets:<project id>`.
 
 Other scale steps (not measured one by one, chosen to fit the above):

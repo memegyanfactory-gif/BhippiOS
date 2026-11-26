@@ -28,6 +28,7 @@ pub(crate) fn arrangement_icon(arrangement: Arrangement) -> Icon {
         Arrangement::FullFocus => Icon::Square,
         Arrangement::SideBySide => Icon::Columns,
         Arrangement::ChatTools => Icon::Tiles,
+        Arrangement::StackNewest => Icon::PanelRight,
         Arrangement::Grid => Icon::Grid,
     }
 }

@@ -18,6 +18,7 @@ mod panels;
 mod popout;
 mod project_panel;
 pub mod pull_request;
+mod right_cards;
 mod session_pane;
 mod sidebar;
 mod sidebar_collapsed;
@@ -25,6 +26,9 @@ mod subchat_ui;
 mod tasks_pane;
 mod terminal_pane;
 pub mod tree;
+mod usage_data;
+mod usage_pane;
+mod usage_prices;
 mod worktree_ui;
 
 use std::collections::{HashMap, HashSet};
@@ -116,7 +120,7 @@ pub enum PaneTab {
     Files,
     Terminal,
     Browser,
-    /// Token and cost usage (filled in by a later step; an empty state for now).
+    /// Token usage and its estimated API value, by provider, account and model.
     Usage,
     /// Every chat across every project at a glance.
     Mission,
@@ -277,6 +281,10 @@ pub struct Workspace {
     browser: files::BrowserState,
     /// Session overview sections the user folded away.
     session_closed: HashSet<session_pane::Section>,
+    /// The right card column's folded cards (remembered).
+    right_folds: right_cards::Folds,
+    /// The Usage panel's choices and the reports it read.
+    usage: usage_pane::UsageState,
     /// Create PR, per chat (Session pane › Changes).
     pull_requests: HashMap<String, pull_request::PrState>,
     /// The Session pane's Background tasks, subagent and terminal views.
@@ -457,6 +465,8 @@ impl Workspace {
             changes: changes::ChangesState::default(),
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
+            right_folds: right_cards::Folds::default(),
+            usage: usage_pane::UsageState::default(),
             pull_requests: HashMap::new(),
             tasks: tasks_pane::TasksState::default(),
             diff_scroll: gpui::ScrollHandle::new(),
@@ -506,6 +516,7 @@ impl Workspace {
             navigating: false,
         };
         this.load_sidebar_prefs();
+        this.load_right_cards();
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
         {
@@ -896,8 +907,10 @@ impl Workspace {
         for (ix, pane) in self.panes.iter().enumerate() {
             // Which of the working surface's rounded corners the pane touches.
             let key = PanelKey::Chat(pane.uid);
-            let [tl, tr, br, bl] =
-                layout.iter().find(|(k, _)| *k == key).map_or([false; 4], |(_, r)| r.corners());
+            let [tl, tr, br, bl] = layout
+                .iter()
+                .find(|(k, _)| *k == key)
+                .map_or([false; 4], |(_, r)| self.surface_corners(*r));
             let r = |on: bool| px(if on { surface_inner_radius() } else { 0. });
             pane.view.update(cx, |view, cx| {
                 // The chat's name, project and agent sit in its own header
@@ -1297,6 +1310,13 @@ impl Workspace {
             let before = chat.status;
             chat.status = *status;
             changed |= before != *status;
+            // A finished turn brings new usage reports to the Usage panel.
+            if before == bhippi_protocol::ChatStatus::Running
+                && *status != before
+                && self.is_panel_open(PaneTab::Usage)
+            {
+                self.load_usage(cx);
+            }
             self.note_turn_end(&update.chat_id, before, *status);
             self.notify_status(&update.chat_id, before, *status, cx);
         }
@@ -1711,7 +1731,8 @@ impl Render for Workspace {
             .bg(theme.bg)
             .border_1()
             .border_color(theme.border)
-            .child(self.render_panel_surface(&theme, window, cx));
+            .child(self.render_panel_surface(&theme, window, cx))
+            .children(self.render_right_column(&theme, cx));
 
         div()
             .key_context("Workspace")

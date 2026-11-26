@@ -3,8 +3,8 @@
 //! - left: sidebar · back · forward · appearance ▾ · layout ▾
 //! - centre (panel toggles, lit while open): Settings · Usage · Editor ·
 //!   Tasks · Browser
-//! - right: Organize · Mission Control · Terminal · Files · Git · Session,
-//!   then the window buttons.
+//! - right: Organize · Mission Control · Terminal · Files · Git · Session
+//!   (the right card column), then the window buttons.
 //!
 //! Empty parts of the bar move the window (double-click maximises); every
 //! button takes the mouse from that drag area.
@@ -103,6 +103,7 @@ impl Shell {
         let shown: Vec<PaneTab> =
             PaneTab::ALL.into_iter().filter(|t| workspace.is_panel_open(*t)).collect();
         let project_folder = workspace.focused_project_path();
+        let right_lit = workspace.right_column_visible() && !self.settings_open;
         let settings_open = self.settings_open;
         let lit = move |tab: PaneTab| shown.contains(&tab) && !settings_open;
         let sidebar_keys = crate::shortcuts::display_for(cx, crate::shortcuts::SIDEBAR);
@@ -200,7 +201,20 @@ impl Shell {
                 },
             ))
             .child(panel("bar-git", Icon::Branch, PaneTab::Diff, "Git changes", cx))
-            .child(panel("bar-session", Icon::PanelRight, PaneTab::Session, "Session", cx));
+            // The right card column beside the chat (not a tiled panel).
+            .child(
+                kit::icon_button("bar-session", Icon::PanelRight, right_lit, theme)
+                    .occlude()
+                    .tooltip(kit::tooltip("Session"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        // Shown behind Settings: brought forward instead.
+                        let shown = this.workspace.read(cx).right_column_visible();
+                        if !(this.settings_open && shown) {
+                            this.workspace.update(cx, |w, cx| w.toggle_right_column(cx));
+                        }
+                        this.show_workspace(cx);
+                    })),
+            );
 
         let maximize_glyph = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
         div()

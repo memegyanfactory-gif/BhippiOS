@@ -941,6 +941,106 @@ impl Store {
     }
 }
 
+/// One stored usage report (a turn's tokens and cost, as the agent's CLI
+/// reported them) with the chat it came from. Reports that carry only a
+/// context reading are left out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UsageRow {
+    /// Unix milliseconds.
+    pub ts: i64,
+    pub chat_id: String,
+    pub project_id: String,
+    pub agent_id: String,
+    /// The chat's chosen model (`None`: the agent's default).
+    pub model: Option<String>,
+    /// The account the chat runs on now.
+    pub account_id: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_tokens: u64,
+    /// What the CLI said the turn cost, when it says.
+    pub cost_usd: Option<f64>,
+}
+
+/// An account running out (`account-exhausted`), for the Usage panel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LimitHit {
+    /// Unix milliseconds.
+    pub ts: i64,
+    pub agent_id: String,
+    pub account_id: Option<String>,
+}
+
+/// Usage: the token and cost reports and limit hits the Usage panel sums.
+impl Store {
+    /// Usage reports stored at or after `since_millis`, oldest first. Read
+    /// through the type-and-time index (`events_by_type_ts`), so a long
+    /// history of other events costs nothing here.
+    pub fn usage_since(&self, since_millis: i64) -> Result<Vec<UsageRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.ts, e.chat_id, c.project_id, c.agent_id, c.model, c.account_id, e.payload
+             FROM events e JOIN chats c ON c.id = e.chat_id
+             WHERE e.type = 'usage' AND e.ts >= ?1
+             ORDER BY e.ts, e.chat_id, e.seq",
+        )?;
+        let rows = stmt.query_map([since_millis], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+                r.get::<_, String>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (ts, chat_id, project_id, agent_id, model, account_id, payload) = row?;
+            let Ok(AgentEvent::Usage {
+                input_tokens, output_tokens, cache_tokens, cost_usd, ..
+            }) = serde_json::from_str(&payload)
+            else {
+                continue;
+            };
+            if input_tokens.is_none()
+                && output_tokens.is_none()
+                && cache_tokens.is_none()
+                && cost_usd.is_none()
+            {
+                continue;
+            }
+            out.push(UsageRow {
+                ts,
+                chat_id,
+                project_id,
+                agent_id,
+                model,
+                account_id,
+                input_tokens: input_tokens.unwrap_or(0),
+                output_tokens: output_tokens.unwrap_or(0),
+                cache_tokens: cache_tokens.unwrap_or(0),
+                cost_usd,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Accounts that ran out at or after `since_millis`, oldest first.
+    pub fn limit_hits_since(&self, since_millis: i64) -> Result<Vec<LimitHit>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.ts, c.agent_id, c.account_id
+             FROM events e JOIN chats c ON c.id = e.chat_id
+             WHERE e.type = 'account-exhausted' AND e.ts >= ?1
+             ORDER BY e.ts",
+        )?;
+        let rows = stmt.query_map([since_millis], |r| {
+            Ok(LimitHit { ts: r.get(0)?, agent_id: r.get(1)?, account_id: r.get(2)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+}
+
 /// Accounts: several sign-ins per agent, and the settings for switching between them.
 impl Store {
     /// The agent's accounts in the user's order; every agent's when `agent_id` is `None`.
@@ -1795,6 +1895,57 @@ mod tests {
                 .iter()
                 .any(|l| l.id == by_user.id && l.parent_chat_id.as_ref() == Some(&parent.id))
         );
+    }
+
+    #[test]
+    fn usage_reports_are_read_back_with_their_chat() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let usage = |input: Option<u64>, cost: Option<f64>| AgentEvent::Usage {
+            input_tokens: input,
+            output_tokens: input.map(|i| i / 10),
+            cache_tokens: None,
+            cost_usd: cost,
+            context_used: Some(5),
+            context_limit: Some(100),
+        };
+        store.append_event(&chat.id, &usage(Some(1000), Some(0.5))).unwrap();
+        // A context reading alone is not a usage report.
+        store.append_event(&chat.id, &usage(None, None)).unwrap();
+        store.append_event(&chat.id, &AgentEvent::Status { status: ChatStatus::Idle }).unwrap();
+        store.append_event(&chat.id, &usage(Some(200), None)).unwrap();
+        store
+            .append_event(
+                &chat.id,
+                &AgentEvent::AccountExhausted {
+                    reason: ExhaustedReason::UsageLimit,
+                    resets_at: None,
+                },
+            )
+            .unwrap();
+        // The first report is old.
+        store
+            .conn
+            .execute("UPDATE events SET ts = 1000 WHERE chat_id = ?1 AND seq = 1", [&chat.id])
+            .unwrap();
+
+        let all = store.usage_since(0).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].ts, 1000);
+        assert_eq!(
+            (all[0].input_tokens, all[0].output_tokens, all[0].cache_tokens),
+            (1000, 100, 0)
+        );
+        assert_eq!(all[0].cost_usd, Some(0.5));
+        assert_eq!(all[0].agent_id, "claude");
+        assert_eq!(all[0].project_id, project.id);
+        assert_eq!(all[1].input_tokens, 200);
+        let recent = store.usage_since(2000).unwrap();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].input_tokens, 200);
+        let hits = store.limit_hits_since(0).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].agent_id, "claude");
     }
 
     #[test]

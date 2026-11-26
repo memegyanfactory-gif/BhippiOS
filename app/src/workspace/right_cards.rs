@@ -1,0 +1,461 @@
+//! The right card column beside the chat, laid out like Nexa's: a fixed
+//! column at the right edge of the working surface (not a tiled panel) with
+//! separate rounded cards, each with its own header and chevron:
+//! Environment (machine, project and folder, branch, model and provider,
+//! account; the column's close button), Context (the meter and numbers once
+//! the agent reported them) and Changes (line counts, View diff, Create
+//! PR). While background tasks run, a fourth compact card counts them and
+//! opens the Tasks panel. The top bar's Session toggle brings it back.
+//! Which cards are folded is remembered for every project; whether the
+//! column shows is saved with each project's panels.
+
+use std::collections::BTreeSet;
+
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit;
+use bhippi_ui::theme::{
+    ICON_SM, ICON_XS, RADIUS_LG, RIGHT_COLUMN_W, SMALL_CARD_PAD, SPACE_2XS, SPACE_MD, SPACE_SM,
+    SPACE_XS, TEXT_META, TEXT_UI, Theme, mono_family,
+};
+use bhippi_ui::transcript::TaskState;
+use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, relative};
+
+use super::session_pane::compact;
+use super::{PaneTab, Workspace};
+
+/// Setting holding the folded cards (keys, comma separated).
+const FOLDED_KEY: &str = "right_cards_folded";
+
+/// The column's cards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Card {
+    Environment,
+    Context,
+    Changes,
+    Tasks,
+}
+
+impl Card {
+    pub const ALL: [Self; 4] = [Self::Environment, Self::Context, Self::Changes, Self::Tasks];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Environment => "environment",
+            Self::Context => "context",
+            Self::Changes => "changes",
+            Self::Tasks => "tasks",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Environment => "Environment",
+            Self::Context => "Context",
+            Self::Changes => "Changes",
+            Self::Tasks => "Tasks",
+        }
+    }
+
+    pub fn parse(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|c| c.key() == key)
+    }
+}
+
+/// Which cards are folded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Folds(BTreeSet<Card>);
+
+impl Folds {
+    pub fn is_folded(&self, card: Card) -> bool {
+        self.0.contains(&card)
+    }
+
+    pub fn toggle(&mut self, card: Card) {
+        if !self.0.remove(&card) {
+            self.0.insert(card);
+        }
+    }
+
+    pub fn encode(&self) -> String {
+        self.0.iter().map(|c| c.key()).collect::<Vec<_>>().join(",")
+    }
+
+    /// Unknown keys are skipped.
+    pub fn decode(text: &str) -> Self {
+        Self(text.split(',').filter_map(|k| Card::parse(k.trim())).collect())
+    }
+}
+
+/// The column shows when it is wanted and a chat is open.
+pub fn shown(wanted: bool, has_chat: bool) -> bool {
+    wanted && has_chat
+}
+
+/// The Tasks card appears only while something runs.
+pub fn tasks_card(running: usize) -> Option<String> {
+    (running > 0).then(|| format!("Tasks · {running} running"))
+}
+
+/// The context meter's share and colour band: under 70 %, under 90 %, above.
+pub fn context_share(used: u64, limit: u64) -> Option<(f32, u8)> {
+    (limit > 0).then(|| {
+        let share = (used as f32 / limit as f32).clamp(0., 1.);
+        (
+            share,
+            if share >= 0.9 {
+                2
+            } else if share >= 0.7 {
+                1
+            } else {
+                0
+            },
+        )
+    })
+}
+
+impl Workspace {
+    pub(super) fn load_right_cards(&mut self) {
+        self.right_folds =
+            Folds::decode(&crate::prefs::get(&self.store, FOLDED_KEY).unwrap_or_default());
+    }
+
+    /// The column is on screen now.
+    pub fn right_column_visible(&self) -> bool {
+        shown(self.panels.right, self.focused_chat_id().is_some())
+    }
+
+    /// Which rounded corners of the working surface a panel at `rect`
+    /// touches (top-left, top-right, bottom-right, bottom-left); with the
+    /// column shown, the right ones belong to it.
+    pub(super) fn surface_corners(&self, rect: super::panel_layout::Rect) -> [bool; 4] {
+        let [tl, tr, br, bl] = rect.corners();
+        let right = !self.right_column_visible();
+        [tl, tr && right, br && right, bl]
+    }
+
+    /// The top bar's Session toggle: shows or hides the column.
+    pub fn toggle_right_column(&mut self, cx: &mut Context<Self>) {
+        self.set_right_column(!self.right_column_visible(), cx);
+    }
+
+    pub fn set_right_column(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.panels.right = on;
+        if on {
+            self.refresh_changes(cx);
+        }
+        cx.notify();
+    }
+
+    fn toggle_card(&mut self, card: Card, cx: &mut Context<Self>) {
+        self.right_folds.toggle(card);
+        crate::prefs::set(&self.store, FOLDED_KEY, &self.right_folds.encode()).ok();
+        cx.notify();
+    }
+
+    /// The column, when it shows.
+    pub(super) fn render_right_column(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.right_column_visible() {
+            return None;
+        }
+        let chat_id = self.focused_chat_id()?;
+        let (chat, project) = self.chat_and_project(&chat_id)?;
+
+        // Environment.
+        let folder = self.focused_dir().unwrap_or_else(|| project.path.clone().into());
+        let branch = self.changes.branch.clone().or_else(|| chat.branch.clone());
+        let model = chat.model.clone().unwrap_or_else(|| "Default model".into());
+        let account = self
+            .core
+            .chat_account(&chat.id)
+            .map_or_else(|| "System sign-in".to_string(), |a| a.account.label);
+        let mut env = div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .child(row(Icon::Laptop, "This computer".into(), None, theme))
+            .child(row(
+                Icon::Folder,
+                project.name.clone(),
+                Some(folder.display().to_string()),
+                theme,
+            ));
+        if let Some(branch) = branch {
+            env = env.child(row(Icon::Branch, branch, None, theme));
+        }
+        env = env
+            .child(row(Icon::Agent, model, Some(self.agent_name(&chat.agent_id)), theme))
+            .child(row(Icon::Plug, account, None, theme));
+
+        // Context.
+        let transcript = self.chat_view(&chat_id).map(|v| v.read(cx).transcript());
+        let reading = transcript
+            .and_then(|t| t.usage())
+            .and_then(|u| Some((u.context_used?, u.context_limit?)))
+            .and_then(|(used, limit)| context_share(used, limit).map(|s| (used, limit, s)));
+        // Background tasks, only while some run.
+        let running = transcript
+            .map_or(0, |t| t.tasks().iter().filter(|t| t.state == TaskState::Running).count());
+        let context = match reading {
+            Some((used, limit, (share, band))) => {
+                let colour = match band {
+                    2 => theme.danger,
+                    1 => theme.progress,
+                    _ => theme.accent_green,
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .text_size(px(TEXT_UI))
+                            .child(div().flex_1().child(format!("{:.0}% used", share * 100.)))
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_META))
+                                    .text_color(theme.text_muted)
+                                    .child(format!("{} / {}", compact(used), compact(limit))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .h(px(SPACE_XS))
+                            .w_full()
+                            .rounded_full()
+                            .bg(theme.bg_active)
+                            .child(div().h_full().w(relative(share)).rounded_full().bg(colour)),
+                    )
+                    .into_any_element()
+            }
+            None => muted("No context reading yet.", theme),
+        };
+
+        // Changes.
+        let files = self.changes.files().len();
+        let (added, removed) = self.changes.totals();
+        let changes = if files == 0 {
+            let text: SharedString = match &self.changes.list {
+                None if self.changes.loading => "Looking for changes…".into(),
+                _ => "No changes yet.".into(),
+            };
+            muted(text, theme)
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_MD))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .text_size(px(TEXT_UI))
+                        .child(
+                            div()
+                                .font_family(mono_family(cx))
+                                .text_color(theme.diff_add)
+                                .child(format!("+{added}")),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_family(cx))
+                                .text_color(theme.diff_del)
+                                .child(format!("−{removed}")),
+                        )
+                        .child(
+                            div().text_color(theme.text_muted).child(format!(
+                                "{files} file{}",
+                                if files == 1 { "" } else { "s" }
+                            )),
+                        ),
+                )
+                .child(
+                    div().flex().child(
+                        kit::outline_button(
+                            "right-view-diff",
+                            Some(Icon::Diff),
+                            "View diff",
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_panel(PaneTab::Diff, window, cx);
+                        })),
+                    ),
+                )
+                .children(self.render_pull_request(&chat_id, theme, cx))
+                .into_any_element()
+        };
+
+        let close = kit::icon_button_sm("right-column-close", Icon::Close, theme)
+            .tooltip(kit::tooltip("Hide (the top bar's Session button brings it back)"))
+            .on_click(cx.listener(|this, _, _, cx| this.set_right_column(false, cx)));
+        let mut column = div()
+            .id("right-column")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(RIGHT_COLUMN_W))
+            .h_full()
+            .gap(px(SPACE_MD))
+            .p(px(SPACE_MD))
+            .border_l_1()
+            .border_color(theme.border)
+            .overflow_y_scroll()
+            .child(self.card(Card::Environment, Some(close.into_any_element()), env, theme, cx))
+            .child(self.card(Card::Context, None, context, theme, cx))
+            .child(self.card(Card::Changes, None, changes, theme, cx));
+        if let Some(title) = tasks_card(running) {
+            let hover = theme.bg_hover;
+            column = column.child(
+                kit::card(theme).child(
+                    div()
+                        .id("right-tasks")
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .px(px(SMALL_CARD_PAD))
+                        .py(px(SPACE_MD))
+                        .rounded(px(RADIUS_LG))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .text_size(px(TEXT_UI))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(icon(Icon::Loader).size(px(ICON_SM)).text_color(theme.accent_green))
+                        .child(div().flex_1().child(title))
+                        .child(
+                            icon(Icon::ChevronRight).size(px(ICON_XS)).text_color(theme.text_faint),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_panel(PaneTab::Tasks, window, cx);
+                        })),
+                ),
+            );
+        }
+        Some(column.into_any_element())
+    }
+
+    /// A card: its header (title and chevron; `action` at the right) and,
+    /// unless folded, its body.
+    fn card(
+        &self,
+        card: Card,
+        action: Option<AnyElement>,
+        body: impl IntoElement,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let folded = self.right_folds.is_folded(card);
+        let id = SharedString::from(format!("right-card-{}", card.key()));
+        let hover = theme.text;
+        kit::card(theme)
+            .flex_none()
+            .px(px(SMALL_CARD_PAD))
+            .pt(px(SPACE_MD))
+            .pb(px(if folded { SPACE_MD } else { SMALL_CARD_PAD }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .min_h(px(24.))
+                    .child(
+                        div()
+                            .id(id.clone())
+                            .group(id.clone())
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_XS))
+                            .cursor_pointer()
+                            .text_size(px(TEXT_UI))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(card.title())
+                            .child(
+                                icon(if folded { Icon::ChevronRight } else { Icon::ChevronDown })
+                                    .size(px(ICON_XS))
+                                    .text_color(theme.text_faint)
+                                    .group_hover(id, move |s| s.text_color(hover)),
+                            )
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.toggle_card(card, cx)),
+                            ),
+                    )
+                    .child(div().flex_1())
+                    .children(action),
+            )
+            .when(!folded, |c| c.child(div().pt(px(SPACE_SM)).child(body)))
+    }
+}
+
+/// `icon  value · secondary`, one line.
+fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_MD))
+        .min_h(px(24.))
+        .w_full()
+        .overflow_hidden()
+        .text_size(px(TEXT_UI))
+        .child(icon(glyph).size(px(ICON_SM)).flex_none().text_color(theme.text_muted))
+        .child(div().flex_none().max_w(px(150.)).truncate().child(value))
+        .children(secondary.filter(|s| !s.is_empty()).map(|s| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_muted)
+                .child(format!("· {s}"))
+        }))
+        .child(div().w(px(SPACE_2XS)))
+}
+
+fn muted(text: impl Into<SharedString>, theme: &Theme) -> AnyElement {
+    div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child(text.into()).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folds_toggle_and_round_trip() {
+        let mut folds = Folds::default();
+        assert!(!folds.is_folded(Card::Context));
+        folds.toggle(Card::Context);
+        folds.toggle(Card::Changes);
+        assert!(folds.is_folded(Card::Context));
+        assert_eq!(folds.encode(), "context,changes");
+        assert_eq!(Folds::decode(&folds.encode()), folds);
+        folds.toggle(Card::Context);
+        assert_eq!(folds.encode(), "changes");
+        assert_eq!(Folds::decode("nope, changes ,"), folds);
+        assert_eq!(Folds::decode(""), Folds::default());
+        for card in Card::ALL {
+            assert_eq!(Card::parse(card.key()), Some(card));
+        }
+    }
+
+    #[test]
+    fn column_shows_with_a_chat_and_tasks_only_while_running() {
+        assert!(shown(true, true));
+        assert!(!shown(true, false));
+        assert!(!shown(false, true));
+        assert_eq!(tasks_card(0), None);
+        assert_eq!(tasks_card(2).as_deref(), Some("Tasks · 2 running"));
+    }
+
+    #[test]
+    fn context_meter_bands() {
+        assert_eq!(context_share(50, 100), Some((0.5, 0)));
+        assert_eq!(context_share(75, 100), Some((0.75, 1)));
+        assert_eq!(context_share(95, 100).map(|s| s.1), Some(2));
+        assert_eq!(context_share(500, 100), Some((1., 2)));
+        assert_eq!(context_share(5, 0), None);
+    }
+}

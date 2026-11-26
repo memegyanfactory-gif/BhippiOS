@@ -48,6 +48,8 @@ pub(super) struct Panels {
     pub arrangement: Arrangement,
     /// Tile by count (Organize › Auto-fit panels).
     pub auto_fit: bool,
+    /// The right card column is wanted (shown while a chat is open).
+    pub right: bool,
     /// Dragged divider positions, for `sizes_for`.
     pub sizes: Sizes,
     /// The panel set the sizes were dragged for; a new set starts even.
@@ -77,6 +79,7 @@ impl Default for Panels {
             focus: None,
             arrangement: Arrangement::ChatTools,
             auto_fit: true,
+            right: true,
             sizes: Sizes::new(),
             sizes_for: Vec::new(),
             anim: Animator::new(Duration::from_millis(PANEL_ANIM_MS)),
@@ -254,6 +257,7 @@ impl Workspace {
             PaneTab::Terminal => self.ensure_terminals(window, cx),
             PaneTab::Files => self.refresh_browser(cx),
             PaneTab::Mission => self.load_activity(),
+            PaneTab::Usage => self.load_usage(cx),
             _ => {}
         }
         if !matches!(tab, PaneTab::Browser | PaneTab::Mission | PaneTab::Usage) {
@@ -324,7 +328,7 @@ impl Workspace {
             Axis::Row => ((ux - d.area.x) / d.area.w, PANEL_MIN_W / (d.area.w * w).max(1.)),
             Axis::Column => ((uy - d.area.y) / d.area.h, PANEL_MIN_H / (d.area.h * h).max(1.)),
         };
-        let fracs = pl::fractions(&self.panels.sizes, d.split, d.count);
+        let fracs = d.shares.clone();
         self.panels.sizes.insert(d.split, pl::set_boundary(&fracs, d.index, at, min));
         self.panels.sizes_for = self.panel_keys();
         self.panels.snap = true;
@@ -344,6 +348,7 @@ impl Workspace {
             arrangement: self.panels.arrangement,
             auto_fit: self.panels.auto_fit,
             sizes: self.panels.sizes.clone(),
+            right: self.panels.right,
         }
     }
 
@@ -358,7 +363,8 @@ impl Workspace {
     }
 
     /// When the focused chat is in another project, brings up that
-    /// project's panels (kept as they are when it has none saved).
+    /// project's panels; one with nothing saved starts with just the chat
+    /// and the right card column.
     pub(super) fn sync_project_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.focused_project_id();
         if project == self.panels.project {
@@ -371,9 +377,7 @@ impl Workspace {
             .with_store(|s| s.get_setting(&format!("{PANELS_KEY}:{project}")))
             .flatten()
             .and_then(|line| SavedPanels::decode(&line));
-        if let Some(saved) = saved {
-            self.apply_saved(saved, window, cx);
-        }
+        self.apply_saved(saved.unwrap_or_default(), window, cx);
     }
 
     fn apply_saved(&mut self, saved: SavedPanels, window: &mut Window, cx: &mut Context<Self>) {
@@ -394,6 +398,7 @@ impl Workspace {
         }
         self.panels.arrangement = saved.arrangement;
         self.panels.auto_fit = saved.auto_fit;
+        self.panels.right = saved.right;
         self.panels.sizes = saved.sizes;
         self.panels.sizes_for = self.panel_keys();
         self.refresh_pane_headers(cx);
@@ -506,7 +511,7 @@ impl Workspace {
         let Some(rect) = self.panel_rect(&PanelKey::Tool(PaneTab::Browser)) else {
             return (0., 0.);
         };
-        let [_, _, br, bl] = rect.corners();
+        let [_, _, br, bl] = self.surface_corners(rect);
         let r = |on: bool| if on { super::surface_inner_radius() } else { 0. };
         (r(bl), r(br))
     }
@@ -526,7 +531,7 @@ impl Workspace {
         }
         let (target, _) = self.target_layout();
         let corners: Vec<(PanelKey, [bool; 4])> =
-            target.iter().map(|(k, r)| (k.clone(), r.corners())).collect();
+            target.iter().map(|(k, r)| (k.clone(), self.surface_corners(*r))).collect();
         if corners != self.panels.corners_for {
             self.panels.corners_for = corners;
             self.refresh_pane_headers(cx);
@@ -639,7 +644,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (r, t) = (frame.rect, frame.target);
-        let [tl, tr, br, bl] = t.corners();
+        let [tl, tr, br, bl] = self.surface_corners(t);
         let radius = px(super::surface_inner_radius());
         let content = if frame.leaving {
             let (glyph, title) = self
@@ -725,6 +730,7 @@ impl Workspace {
             PaneTab::Diff => Some(self.diff_header_actions(theme, cx)),
             PaneTab::Files => Some(self.files_header_actions(theme, cx)),
             PaneTab::Terminal => Some(self.terminal_header_actions(theme, cx)),
+            PaneTab::Usage => Some(self.usage_header_actions(theme, cx)),
             PaneTab::Browser => self.web.clone().map(|web| {
                 bhippi_ui::kit::icon_button_sm("browser-pane-new-tab", Icon::Plus, theme)
                     .tooltip(bhippi_ui::kit::tooltip("New tab"))
@@ -816,10 +822,7 @@ impl Workspace {
                 ),
             },
             PaneTab::Mission => self.render_overview(theme, window, cx),
-            // Filled in by the usage step; one line until then.
-            PaneTab::Usage => {
-                bhippi_ui::empty::empty_state(Icon::Gauge, "No usage to show yet", "", theme)
-            }
+            PaneTab::Usage => self.render_usage(theme, window, cx),
         }
     }
 

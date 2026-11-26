@@ -69,18 +69,26 @@ pub enum Arrangement {
     SideBySide,
     /// The chat (main panel) tall on the left, the tools stacked right.
     ChatTools,
+    /// The newest panel tall on the right (~70 %), the others stacked on
+    /// the left (what auto-fit does with three).
+    StackNewest,
     /// Rows and columns.
     Grid,
 }
 
+/// The left column's share in [`Arrangement::StackNewest`].
+pub const STACK_SHARE: f32 = 0.3;
+
 impl Arrangement {
-    pub const ALL: [Self; 4] = [Self::FullFocus, Self::SideBySide, Self::ChatTools, Self::Grid];
+    pub const ALL: [Self; 5] =
+        [Self::FullFocus, Self::SideBySide, Self::ChatTools, Self::StackNewest, Self::Grid];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::FullFocus => "Full focus",
             Self::SideBySide => "Side by side",
             Self::ChatTools => "Chat + tools",
+            Self::StackNewest => "Newest in front",
             Self::Grid => "Grid",
         }
     }
@@ -90,6 +98,7 @@ impl Arrangement {
             Self::FullFocus => "Only the focused panel",
             Self::SideBySide => "Every panel in one row",
             Self::ChatTools => "Chat on the left, tools stacked on the right",
+            Self::StackNewest => "The newest panel tall on the right, the rest stacked left",
             Self::Grid => "Panels in rows and columns",
         }
     }
@@ -99,6 +108,7 @@ impl Arrangement {
             Self::FullFocus => "focus",
             Self::SideBySide => "row",
             Self::ChatTools => "chat-tools",
+            Self::StackNewest => "stack-newest",
             Self::Grid => "grid",
         }
     }
@@ -112,7 +122,7 @@ impl Arrangement {
         match n {
             0 | 1 => Self::FullFocus,
             2 => Self::SideBySide,
-            3 => Self::ChatTools,
+            3 => Self::StackNewest,
             _ => Self::Grid,
         }
     }
@@ -129,11 +139,11 @@ pub enum Axis {
 
 /// A layout tree: panels (by index) and the splits holding them. Split ids
 /// are numbered in pre-order, so a tree built twice the same way numbers
-/// them the same.
+/// them the same. `weights` are a split's starting shares (empty: equal).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Node {
     Leaf(usize),
-    Split { id: usize, axis: Axis, children: Vec<Node> },
+    Split { id: usize, axis: Axis, children: Vec<Node>, weights: Vec<f32> },
 }
 
 struct Builder {
@@ -143,28 +153,53 @@ struct Builder {
 impl Builder {
     /// A split of `children`, or the child itself when there is only one.
     fn split(&mut self, axis: Axis, children: Vec<Node>) -> Node {
+        self.split_weighted(axis, children, Vec::new())
+    }
+
+    /// A split whose children start at `weights` (equal when empty).
+    fn split_weighted(&mut self, axis: Axis, children: Vec<Node>, weights: Vec<f32>) -> Node {
         if children.len() == 1 {
             return children.into_iter().next().unwrap_or(Node::Leaf(0));
         }
         let id = self.next;
         self.next += 1;
         let children = children.into_iter().map(|c| self.renumber(c)).collect();
-        Node::Split { id, axis, children }
+        Node::Split { id, axis, children, weights }
     }
 
     fn renumber(&mut self, node: Node) -> Node {
         match node {
             Node::Leaf(i) => Node::Leaf(i),
-            Node::Split { axis, children, .. } => {
+            Node::Split { axis, children, weights, .. } => {
                 let id = self.next;
                 self.next += 1;
                 Node::Split {
                     id,
                     axis,
                     children: children.into_iter().map(|c| self.renumber(c)).collect(),
+                    weights,
                 }
             }
         }
+    }
+
+    /// All but the last panel stacked on the left, the last (the newest)
+    /// tall on the right.
+    fn stack_newest(&mut self, n: usize) -> Node {
+        if n <= 1 {
+            return Node::Leaf(0);
+        }
+        let left: Vec<Node> = (0..n - 1).map(Node::Leaf).collect();
+        let left = if left.len() == 1 {
+            left[0].clone()
+        } else {
+            Node::Split { id: 0, axis: Axis::Column, children: left, weights: Vec::new() }
+        };
+        self.split_weighted(
+            Axis::Row,
+            vec![left, Node::Leaf(n - 1)],
+            vec![STACK_SHARE, 1. - STACK_SHARE],
+        )
     }
 
     fn row(&mut self, range: std::ops::Range<usize>) -> Node {
@@ -182,6 +217,7 @@ impl Builder {
                 id: 0,
                 axis: Axis::Row,
                 children: (i..end).map(Node::Leaf).collect(),
+                weights: Vec::new(),
             });
             i = end;
         }
@@ -209,14 +245,7 @@ pub fn tree(n: usize, arrangement: Arrangement, auto: bool) -> Option<Node> {
         match n {
             1 => Node::Leaf(0),
             2 => b.row(0..2),
-            3 => {
-                let right = Node::Split {
-                    id: 0,
-                    axis: Axis::Column,
-                    children: vec![Node::Leaf(1), Node::Leaf(2)],
-                };
-                b.split(Axis::Row, vec![Node::Leaf(0), right])
-            }
+            3 => b.stack_newest(3),
             4 => b.rows(0, 4, 2),
             5 | 6 => b.rows(0, n, 3),
             _ => b.rows(0, n, 4),
@@ -233,11 +262,17 @@ pub fn tree(n: usize, arrangement: Arrangement, auto: bool) -> Option<Node> {
                     let right = if tools.len() == 1 {
                         tools[0].clone()
                     } else {
-                        Node::Split { id: 0, axis: Axis::Column, children: tools }
+                        Node::Split {
+                            id: 0,
+                            axis: Axis::Column,
+                            children: tools,
+                            weights: Vec::new(),
+                        }
                     };
                     b.split(Axis::Row, vec![Node::Leaf(0), right])
                 }
             }
+            Arrangement::StackNewest => b.stack_newest(n),
             Arrangement::Grid => {
                 let cols = (n as f32).sqrt().ceil() as usize;
                 b.rows(0, n, cols.max(1))
@@ -252,7 +287,7 @@ pub fn tree(n: usize, arrangement: Arrangement, auto: bool) -> Option<Node> {
 pub type Sizes = BTreeMap<usize, Vec<f32>>;
 
 /// A boundary between two neighbouring children of a split.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Divider {
     pub split: usize,
     /// Between child `index` and `index + 1`.
@@ -264,11 +299,13 @@ pub struct Divider {
     pub area: Rect,
     /// Where the boundary is, along the axis (surface units).
     pub at: f32,
+    /// The shares the split's children take now.
+    pub shares: Vec<f32>,
 }
 
 impl Divider {
     /// The thin strip of the boundary (zero thick).
-    pub fn line(self) -> Rect {
+    pub fn line(&self) -> Rect {
         match self.axis {
             Axis::Row => Rect { x: self.at, y: self.area.y, w: 0., h: self.area.h },
             Axis::Column => Rect { x: self.area.x, y: self.at, w: self.area.w, h: 0. },
@@ -276,13 +313,17 @@ impl Divider {
     }
 }
 
-/// The shares a split's children take: the saved ones when they fit.
-pub fn fractions(sizes: &Sizes, id: usize, count: usize) -> Vec<f32> {
+/// The shares a split's children take: the saved ones when they fit, else
+/// the split's own `weights`, else equal.
+pub fn fractions(sizes: &Sizes, id: usize, count: usize, weights: &[f32]) -> Vec<f32> {
+    let valid = |f: &[f32]| f.len() == count && f.iter().all(|v| *v > 0. && v.is_finite());
+    let normal = |f: &[f32]| -> Vec<f32> {
+        let sum: f32 = f.iter().sum();
+        f.iter().map(|v| v / sum).collect()
+    };
     match sizes.get(&id) {
-        Some(f) if f.len() == count && f.iter().all(|v| *v > 0. && v.is_finite()) => {
-            let sum: f32 = f.iter().sum();
-            f.iter().map(|v| v / sum).collect()
-        }
+        Some(f) if valid(f) => normal(f),
+        _ if valid(weights) => normal(weights),
         _ => vec![1. / count as f32; count],
     }
 }
@@ -303,8 +344,8 @@ fn place(node: &Node, area: Rect, sizes: &Sizes, rects: &mut [Rect], dividers: &
                 *slot = area;
             }
         }
-        Node::Split { id, axis, children } => {
-            let shares = fractions(sizes, *id, children.len());
+        Node::Split { id, axis, children, weights } => {
+            let shares = fractions(sizes, *id, children.len(), weights);
             let mut offset = 0.;
             for (ix, (child, share)) in children.iter().zip(&shares).enumerate() {
                 let sub = match axis {
@@ -324,6 +365,7 @@ fn place(node: &Node, area: Rect, sizes: &Sizes, rects: &mut [Rect], dividers: &
                         axis: *axis,
                         area,
                         at,
+                        shares: shares.clone(),
                     });
                 }
                 place(child, sub, sizes, rects, dividers);
@@ -468,13 +510,15 @@ impl<K: Clone + Eq + Hash> Animator<K> {
 }
 
 /// What is remembered of a project's panels: the open tools (by name),
-/// the layout and the dragged sizes.
+/// the layout, the dragged sizes and whether the right card column shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedPanels {
     pub tools: Vec<String>,
     pub arrangement: Arrangement,
     pub auto_fit: bool,
     pub sizes: Sizes,
+    /// The right card column (Environment, Context, Changes) is shown.
+    pub right: bool,
 }
 
 impl Default for SavedPanels {
@@ -484,12 +528,14 @@ impl Default for SavedPanels {
             arrangement: Arrangement::ChatTools,
             auto_fit: true,
             sizes: Sizes::new(),
+            right: true,
         }
     }
 }
 
 impl SavedPanels {
-    /// One line: `v1;auto=1;layout=grid;tools=terminal,diff;sizes=0:0.4/0.6`.
+    /// One line: `v1;auto=1;layout=grid;tools=terminal,diff;sizes=0:0.4/0.6;right=1`
+    /// (lines saved before `right` existed read as shown).
     pub fn encode(&self) -> String {
         let sizes: Vec<String> = self
             .sizes
@@ -500,11 +546,12 @@ impl SavedPanels {
             })
             .collect();
         format!(
-            "v1;auto={};layout={};tools={};sizes={}",
+            "v1;auto={};layout={};tools={};sizes={};right={}",
             u8::from(self.auto_fit),
             self.arrangement.key(),
             self.tools.join(","),
-            sizes.join(",")
+            sizes.join(","),
+            u8::from(self.right)
         )
     }
 
@@ -519,6 +566,7 @@ impl SavedPanels {
             let (key, value) = part.split_once('=')?;
             match key {
                 "auto" => saved.auto_fit = value == "1",
+                "right" => saved.right = value == "1",
                 "layout" => saved.arrangement = Arrangement::parse(value)?,
                 "tools" => {
                     saved.tools =
@@ -606,11 +654,8 @@ mod tests {
     fn auto_fit_tiles_one_to_eight_panels() {
         assert!(same(&rects(1), &[Rect::FULL]));
         assert!(same(&rects(2), &[r(0., 0., 0.5, 1.), r(0.5, 0., 0.5, 1.)]));
-        // One tall on the left, two stacked on the right.
-        assert!(same(
-            &rects(3),
-            &[r(0., 0., 0.5, 1.), r(0.5, 0., 0.5, 0.5), r(0.5, 0.5, 0.5, 0.5)]
-        ));
+        // Two stacked on the left (30 %), the newest tall on the right.
+        assert!(same(&rects(3), &[r(0., 0., 0.3, 0.5), r(0., 0.5, 0.3, 0.5), r(0.3, 0., 0.7, 1.)]));
         // 2 × 2.
         assert!(same(
             &rects(4),
@@ -661,7 +706,18 @@ mod tests {
                 assert!(tiles(&lay(count, a)), "{a:?} with {n}");
             }
         }
-        assert_eq!(Arrangement::auto_for(3), Arrangement::ChatTools);
+        assert_eq!(Arrangement::auto_for(3), Arrangement::StackNewest);
+        // Newest in front: the last panel tall on the right at any count.
+        let stack = lay(4, Arrangement::StackNewest);
+        assert!(stack[3].approx_eq(r(0.3, 0., 0.7, 1.)));
+        assert!(stack[1].approx_eq(r(0., 1. / 3., 0.3, 1. / 3.)));
+        assert!(same(
+            &lay(2, Arrangement::StackNewest),
+            &[r(0., 0., 0.3, 1.), r(0.3, 0., 0.7, 1.)]
+        ));
+        for a in Arrangement::ALL {
+            assert_eq!(Arrangement::parse(a.key()), Some(a));
+        }
         assert_eq!(Arrangement::auto_for(7), Arrangement::Grid);
     }
 
@@ -672,16 +728,21 @@ mod tests {
         let (_, dividers) = layout(&node, 3, &Sizes::new());
         assert_eq!(dividers.len(), 2);
         assert_eq!(dividers[0].axis, Axis::Row);
-        assert!((dividers[0].at - 0.5).abs() < EPS);
+        assert!((dividers[0].at - 0.3).abs() < EPS);
+        assert!((dividers[0].shares[0] - 0.3).abs() < EPS);
         assert_eq!(dividers[1].axis, Axis::Column);
-        assert!(dividers[1].line().approx_eq(r(0.5, 0.5, 0.5, 0.)));
+        assert!(dividers[1].line().approx_eq(r(0., 0.5, 0.3, 0.)));
         // Saved sizes move the boundary; mismatched ones are ignored.
         let mut sizes = Sizes::new();
-        sizes.insert(dividers[0].split, vec![0.7, 0.3]);
+        sizes.insert(dividers[0].split, vec![0.6, 0.4]);
         sizes.insert(dividers[1].split, vec![1.]);
-        let (rects, _) = layout(&node, 3, &sizes);
-        assert!(rects[0].approx_eq(r(0., 0., 0.7, 1.)));
-        assert!(rects[1].approx_eq(r(0.7, 0., 0.3, 0.5)));
+        let (rects, moved) = layout(&node, 3, &sizes);
+        assert!(rects[0].approx_eq(r(0., 0., 0.6, 0.5)));
+        assert!(rects[2].approx_eq(r(0.6, 0., 0.4, 1.)));
+        assert!((moved[0].shares[1] - 0.4).abs() < EPS);
+        // Without saved sizes a split falls back to its weights, then equal.
+        assert_eq!(fractions(&Sizes::new(), 9, 2, &[1., 3.]), vec![0.25, 0.75]);
+        assert_eq!(fractions(&Sizes::new(), 9, 2, &[1.]), vec![0.5, 0.5]);
     }
 
     #[test]
@@ -766,6 +827,7 @@ mod tests {
             arrangement: Arrangement::Grid,
             auto_fit: false,
             sizes,
+            right: false,
         };
         let line = saved.encode();
         assert_eq!(SavedPanels::decode(&line), Some(saved.clone()));
@@ -773,6 +835,8 @@ mod tests {
             SavedPanels::decode(&SavedPanels::default().encode()),
             Some(SavedPanels::default())
         );
+        // Older lines (no `right`) show the card column.
+        assert!(SavedPanels::decode("v1;auto=1;layout=grid;tools=;sizes=").unwrap().right);
         for bad in ["", "v2;auto=1", "v1;layout=nope", "v1;sizes=0:a/b", "v1;sizes=x:0.5"] {
             assert_eq!(SavedPanels::decode(bad), None, "{bad:?}");
         }

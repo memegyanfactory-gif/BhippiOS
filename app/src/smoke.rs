@@ -148,6 +148,21 @@ pub fn run(
                             workspace.show_alone_with_tab(id, tabs, window, cx);
                         }
                     }
+                    // The Usage panel beside Mercury, with made-up reports
+                    // (nothing is saved).
+                    "usage" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "usage", window, cx);
+                        }
+                        workspace.demo_usage(cx);
+                    }
+                    // Mercury alone with the right card column.
+                    "right-cards" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                        }
+                        workspace.set_right_column(true, cx);
+                    }
                     "agents" => workspace.open_agent_menu(),
                     "add-menu" => workspace.demo_sidebar_menu(true, cx),
                     "app-menu" => workspace.demo_sidebar_menu(false, cx),
