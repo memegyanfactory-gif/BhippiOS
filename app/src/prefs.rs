@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub const THEME_KEY: &str = "ui.theme";
 pub const CHAT_TEXT_SIZE_KEY: &str = "ui.chat_text_size";
 pub const SEND_KEY_KEY: &str = "ui.send_key";
+/// The faint character rain behind the chat: on unless set to "false".
+pub const CHAT_BACKGROUND_KEY: &str = "chat_background";
 pub const WORKSPACE_MODE_KEY: &str = "chats.workspace_mode";
 pub const AUTO_ARCHIVE_KEY: &str = "chats.auto_archive_days";
 pub const BYPASS_ALLOWED_KEY: &str = "permissions.bypass_allowed";
@@ -114,6 +116,7 @@ pub fn ui_prefs_from(store: &SharedStore) -> UiPrefs {
     UiPrefs {
         chat_text_size: size,
         ctrl_enter_sends: get(store, SEND_KEY_KEY).as_deref() == Some("ctrl-enter"),
+        chat_background: get(store, CHAT_BACKGROUND_KEY).as_deref() != Some("false"),
     }
 }
 

@@ -210,6 +210,9 @@ impl Shell {
                     WorkspaceEvent::Notify { kind, title, body, on_screen, chat_id } => {
                         this.notify(*kind, title, body, *on_screen, Some(chat_id.clone()));
                     }
+                    WorkspaceEvent::ChatRequest(request) => {
+                        this.on_chat_request(request, window, cx);
+                    }
                 }
             }),
             Self::watch_double_ctrl(cx),

@@ -3,7 +3,7 @@
 //! Selection logic lives in [`crate::composer::PickerState`]; this module
 //! only draws it and turns clicks and key presses into `ChatViewEvent`s.
 
-use bhippi_protocol::{ChatStatus, PermissionMode};
+use bhippi_protocol::PermissionMode;
 use gpui::{
     AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent,
     MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
@@ -222,93 +222,95 @@ impl ChatView {
     }
 }
 
-// The small controls under the composer: model · effort · mode, and the context ring.
+// The composer's second row: the mode chip at the left; the model chip and
+// the context ring at the right.
 impl ChatView {
-    /// Right-aligned under the composer: [Opus 5.5 Medium] [Bypass permissions] (ring).
-    /// The first opens the model picker (with its effort column), the
-    /// second the mode menu. Nothing before a choice is set.
-    pub(super) fn render_chips(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
-        let chip = self.picker.chip()?;
-        let mode = self.picker.choice().map(|choice| choice.mode).unwrap_or_default();
-
-        let model_button = crate::focus::tab_stop(
-            control("model-chip", self.picker_open, theme),
-            theme.focus_ring,
-        )
-        // Enter or Space on the focused chip opens it, as a press does.
-        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-            if event.is_keyboard() {
-                this.open_model_picker(window, cx);
-            }
-        }))
-        .child(div().max_w(px(220.)).truncate().text_color(theme.text).child(chip.model.clone()))
-        .when_some(chip.effort.clone(), |row, effort| {
-            row.child(div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)))
-        })
-        .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
-        .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event, window, cx| {
-                this.chip_pressed(Popup::Picker, event, window, cx)
-            }),
-        );
-
+    /// "Auto" with a bolt and a chevron: opens the permission-mode menu.
+    /// Nothing before a choice is set.
+    pub(super) fn render_mode_chip(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let choice = self.picker.choice()?;
+        let mode = choice.mode;
         let bypass = mode == PermissionMode::FullAuto;
-        let mode_button = crate::focus::tab_stop(
-            control("mode-chip", self.mode_menu_open, theme),
-            theme.focus_ring,
-        )
-        .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
-            if event.is_keyboard() {
-                this.open_mode_menu(window, cx);
-            }
-        }))
-        .text_color(if bypass { theme.warn } else { theme.text_muted })
-        .child(mode_label(mode))
-        .tooltip(tooltip("Permission mode"))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event, window, cx| {
-                this.chip_pressed(Popup::Modes, event, window, cx)
-            }),
-        );
-
-        let running = matches!(self.transcript.status(), ChatStatus::Running | ChatStatus::Queued);
+        let color = if bypass { theme.warn } else { theme.text_muted };
         Some(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_end()
-                .gap(px(2.))
-                .w_full()
-                .max_w(px(super::COLUMN_WIDTH))
-                .h(px(30.))
-                .pt_1()
-                .text_size(px(TEXT_UI))
-                .child(model_button)
-                .child(mode_button)
-                .when(running, |row| row.child(self.progress_ring(theme))),
+            crate::focus::tab_stop(
+                control("mode-chip", self.mode_menu_open, theme),
+                theme.focus_ring,
+            )
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                if event.is_keyboard() {
+                    this.open_mode_menu(window, cx);
+                }
+            }))
+            .text_color(color)
+            .child(icon(Icon::Zap).size(px(13.)).text_color(color))
+            .child(mode_label(mode))
+            .child(icon(Icon::ChevronDown).size(px(12.)).text_color(theme.text_faint))
+            .tooltip(tooltip("Permission mode"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.chip_pressed(Popup::Modes, event, window, cx)
+                }),
+            ),
         )
     }
 
-    /// A small ring while a turn runs: how full the context window is when
-    /// the agent reports it, else a turning arc.
-    fn progress_ring(&self, theme: &Theme) -> Stateful<Div> {
-        let usage = self.transcript.usage();
-        let ring = div().id("context-ring").relative().flex_none().mx_1p5().size(px(16.));
-        let Some(fraction) = usage.and_then(|usage| usage.context_fraction()) else {
-            return ring
-                .child(
-                    svg()
-                        .path(ring_track_path())
-                        .absolute()
-                        .size(px(16.))
-                        .text_color(theme.bg_active),
+    /// "Opus 5.5 Medium" with the provider's logo and a chevron: opens the
+    /// model picker (with its effort column). Nothing before a choice is set.
+    pub(super) fn render_model_chip(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let chip = self.picker.chip()?;
+        let agent_id = self.picker.choice().map(|c| c.agent_id.to_string()).unwrap_or_default();
+        Some(
+            crate::focus::tab_stop(
+                control("model-chip", self.picker_open, theme),
+                theme.focus_ring,
+            )
+            // Enter or Space on the focused chip opens it, as a press does.
+            .on_click(cx.listener(|this, event: &gpui::ClickEvent, window, cx| {
+                if event.is_keyboard() {
+                    this.open_model_picker(window, cx);
+                }
+            }))
+            .child(provider_mark(&agent_id, 14., theme))
+            .child(
+                div().max_w(px(200.)).truncate().text_color(theme.text).child(chip.model.clone()),
+            )
+            .when_some(chip.effort.clone(), |row, effort| {
+                row.child(
+                    div().flex_none().text_color(theme.text_muted).child(effort_label(&effort)),
                 )
-                .child(super::spinner("ring", theme.text_muted, true))
-                .tooltip(tooltip("Working…"));
+            })
+            .when(chip.unavailable, |row| row.child(badge("Unavailable", theme.danger)))
+            .child(icon(Icon::ChevronDown).size(px(12.)).text_color(theme.text_faint))
+            .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.chip_pressed(Popup::Picker, event, window, cx)
+                }),
+            ),
+        )
+    }
+
+    /// A small circular meter of the context window used, when the agent
+    /// reports it (an empty ring until then).
+    pub(super) fn render_context_ring(&self, theme: &Theme) -> Option<Stateful<Div>> {
+        self.picker.choice()?;
+        let usage = self.transcript.usage();
+        let ring = div().id("context-ring").relative().flex_none().mx_1p5().size(px(16.)).child(
+            svg().path(ring_track_path()).absolute().size(px(16.)).text_color(theme.bg_active),
+        );
+        let Some(fraction) = usage.and_then(|usage| usage.context_fraction()) else {
+            return Some(ring.tooltip(tooltip("No context reading yet")));
         };
         let percent = (fraction * 100.).round() as u8;
         let mut hint = format!("{percent}% of context used");
@@ -319,24 +321,24 @@ impl ChatView {
             hint.push_str(&format!(" · ${cost:.2}"));
         }
         let color = if fraction >= 0.8 { theme.progress } else { theme.text_muted };
-        ring.child(
-            svg().path(ring_track_path()).absolute().size(px(16.)).text_color(theme.bg_active),
+        Some(
+            ring.child(svg().path(ring_path(percent)).absolute().size(px(16.)).text_color(color))
+                .tooltip(tooltip(hint)),
         )
-        .child(svg().path(ring_path(percent)).absolute().size(px(16.)).text_color(color))
-        .tooltip(tooltip(hint))
     }
 
-    /// The open popover, above the composer box's right edge.
+    /// The open popover above the composer box: the model picker at its
+    /// right edge, the mode menu at its left.
     pub(super) fn render_popover(
         &self,
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let popover = if self.picker_open {
-            self.render_picker(theme, window, cx).into_any_element()
+        let (popover, left) = if self.picker_open {
+            (self.render_picker(theme, window, cx).into_any_element(), false)
         } else if self.mode_menu_open {
-            self.render_mode_menu(theme, cx).into_any_element()
+            (self.render_mode_menu(theme, cx).into_any_element(), true)
         } else {
             return None;
         };
@@ -344,13 +346,14 @@ impl ChatView {
             div()
                 .absolute()
                 .top_0()
-                .right_0()
+                .when(left, |d| d.left_0())
+                .when(!left, |d| d.right_0())
                 .w(px(0.))
                 .h(px(0.))
                 .child(
                     deferred(
                         anchored()
-                            .anchor(Corner::BottomRight)
+                            .anchor(if left { Corner::BottomLeft } else { Corner::BottomRight })
                             .offset(point(px(0.), px(-8.)))
                             .snap_to_window_with_margin(px(8.))
                             .child(popover),
@@ -1029,7 +1032,7 @@ fn mark_text(name: &str) -> String {
 }
 
 /// The provider's logo on a rounded tile, or a short letter mark when Bhippi has no logo for it.
-fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
+pub(super) fn provider_mark(name: &str, size: f32, theme: &Theme) -> gpui::AnyElement {
     if let Some(logo) = crate::logos::provider_logo(name) {
         let tile = div()
             .flex()

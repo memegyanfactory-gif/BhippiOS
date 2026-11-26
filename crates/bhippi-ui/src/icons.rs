@@ -79,10 +79,12 @@ pub enum Icon {
     ChevronsRight,
     AlertTriangle,
     Upload,
+    Pencil,
+    Zap,
 }
 
 impl Icon {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 67] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -148,6 +150,8 @@ impl Icon {
         Self::ChevronsRight,
         Self::AlertTriangle,
         Self::Upload,
+        Self::Pencil,
+        Self::Zap,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -218,6 +222,8 @@ impl Icon {
             Self::ChevronsRight => "chevrons-right",
             Self::AlertTriangle => "alert-triangle",
             Self::Upload => "upload",
+            Self::Pencil => "pencil",
+            Self::Zap => "zap",
         }
     }
 
@@ -368,6 +374,10 @@ impl Icon {
             Self::Upload => {
                 r#"<path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>"#
             }
+            Self::Pencil => {
+                r#"<path d="M16.9 3.6a2.1 2.1 0 0 1 3 3L8.5 18 4 19.5 5.5 15Z"/><path d="m14.5 6 3 3"/>"#
+            }
+            Self::Zap => r#"<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

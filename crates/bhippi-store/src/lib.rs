@@ -872,6 +872,23 @@ impl Store {
         Ok(events)
     }
 
+    /// The chat's events in order, each with the time it was stored (Unix
+    /// ms), for turn durations and time dividers. Undecodable rows are skipped.
+    pub fn list_events_timed(&self, chat_id: &str) -> Result<Vec<(AgentEvent, i64)>> {
+        let mut stmt =
+            self.conn.prepare("SELECT payload, ts FROM events WHERE chat_id = ?1 ORDER BY seq")?;
+        let rows =
+            stmt.query_map([chat_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (payload, ts) = row?;
+            if let Ok(event) = serde_json::from_str(&payload) {
+                events.push((event, ts));
+            }
+        }
+        Ok(events)
+    }
+
     pub fn get_setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self
             .conn
@@ -1315,6 +1332,10 @@ mod tests {
 
         assert_eq!(store.list_events(&a.id).unwrap(), vec![first.clone(), second]);
         assert_eq!(store.list_events(&b.id).unwrap(), vec![first]);
+        let timed = store.list_events_timed(&a.id).unwrap();
+        assert_eq!(timed.len(), 2);
+        assert!(timed.iter().all(|(_, ts)| *ts > 1_600_000_000_000), "stored in Unix ms");
+        assert!(timed[0].1 <= timed[1].1);
         assert_eq!(store.last_event_seq(&a.id).unwrap(), 2);
         assert_eq!(store.last_event_seq(&b.id).unwrap(), 1);
         assert_eq!(store.last_event_seq("no-such-chat").unwrap(), 0);

@@ -669,6 +669,8 @@ fn subscribe(
             }
             ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
+            ChatViewEvent::Rename(title) => eprintln!("rename: {title}"),
+            ChatViewEvent::Request(request) => eprintln!("request: {request:?}"),
             ChatViewEvent::Close | ChatViewEvent::Activated | ChatViewEvent::Mic => {}
         }
     })

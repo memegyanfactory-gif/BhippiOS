@@ -71,6 +71,29 @@ impl Shell {
         cx.notify();
     }
 
+    /// A chat view's home chips and floating button: the appearance menu,
+    /// the Terminal panel, the Orchestrator.
+    pub(super) fn on_chat_request(
+        &mut self,
+        request: &bhippi_ui::ChatRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match request {
+            bhippi_ui::ChatRequest::Appearance => {
+                self.bar_menu = Some(BarMenu::Appearance);
+                cx.notify();
+            }
+            bhippi_ui::ChatRequest::Terminal => {
+                self.workspace.update(cx, |w, cx| w.show_side_tab(PaneTab::Terminal, window, cx));
+                self.show_workspace(cx);
+            }
+            bhippi_ui::ChatRequest::Orchestrator => self.open_orchestrator(cx),
+            // The workspace handles the rest itself.
+            _ => {}
+        }
+    }
+
     /// Toggles a panel from the top bar, closing Settings so it is in view.
     fn toggle_panel(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.workspace.read(cx).is_side_shown(tab);
