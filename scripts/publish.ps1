@@ -23,7 +23,10 @@ param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Version,
     [string]$Notes = "",
     [switch]$DryRun,
-    [switch]$SkipChecks
+    [switch]$SkipChecks,
+    # Only create the GitHub release from the files already in target\dist
+    # (after an earlier run that stopped once main was pushed).
+    [switch]$ReleaseOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -52,25 +55,33 @@ if (-not (Test-Path $Key) -and -not $env:BHIPPI_SIGNING_KEY) {
     throw "No signing key at $Key. Releases must be signed or installed copies refuse them."
 }
 
-# 1. Bump, check, commit, tag.
-$releaseArgs = @($Version)
-if ($SkipChecks) { $releaseArgs += "--skip-checks" }
-Invoke-Step "Bump to $Version and tag $Tag" { cargo xtask release @releaseArgs }
+if (-not $ReleaseOnly) {
+    # 1. Bump, check, commit, tag.
+    $releaseArgs = @($Version)
+    if ($SkipChecks) { $releaseArgs += "--skip-checks" }
+    Invoke-Step "Bump to $Version and tag $Tag" { cargo xtask release @releaseArgs }
 
-# 2. Build and sign.
-Invoke-Step "Build and sign" { cargo xtask dist --sign }
+    # 2. Build and sign.
+    Invoke-Step "Build and sign" { cargo xtask dist --sign }
+
+    # 3. Push the release commit. The tag itself is created on GitHub together
+    # with the release (step 4), so the Release workflow it may start always
+    # finds the release already there and skips; the local tag is then
+    # replaced by GitHub's.
+    Invoke-Step "Push main" { git push origin main }
+}
 $Files = Get-ChildItem (Join-Path $Root "target\dist") -File
 if (-not ($Files | Where-Object Name -eq "bhippi-x64.exe.sig")) { throw "target\dist has no signed updater exe" }
-
-# 3. Push the release commit. The tag itself is created on GitHub together
-# with the release (step 4), so the Release workflow it may start always
-# finds the release already there and skips; the local tag is then replaced
-# by GitHub's.
-Invoke-Step "Push main" { git push origin main }
-$Commit = (git rev-parse HEAD).Trim()
+if (-not ($Files | Where-Object Name -eq "BhippiOS-Setup-$Version.exe")) { throw "target\dist holds another version's files" }
+$Commit = (git rev-parse "$Tag^{commit}").Trim()
 
 # 4. Release.
-$cred = "protocol=https`nhost=github.com`n`n" | git credential fill
+# Fed from a file with LF endings and no byte-order mark: Windows
+# PowerShell's pipe to native programs garbles the "protocol" field.
+$query = [System.IO.Path]::GetTempFileName()
+[System.IO.File]::WriteAllText($query, "protocol=https`nhost=github.com`n`n")
+$cred = cmd /c "git credential fill < `"$query`""
+Remove-Item $query -ErrorAction SilentlyContinue
 $Token = ($cred | Where-Object { $_ -like "password=*" }) -replace "^password=", ""
 if (-not $Token) { throw "No GitHub login in Git's credential manager. Run a git push once to sign in." }
 $Headers = @{
