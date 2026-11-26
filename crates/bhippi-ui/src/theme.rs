@@ -57,6 +57,8 @@ pub struct Theme {
     pub accent_green: Rgba,
     /// The chat graph's resting lines (rails and branches of idle trees).
     pub graph_line: Rgba,
+    /// The soft purple of the "Thinking deeply" line and its shimmer.
+    pub thinking: Rgba,
 }
 
 impl Theme {
@@ -100,6 +102,7 @@ impl Theme {
             // Deep enough to read as text on the light surfaces (4.5:1).
             accent_green: rgb(0x087f3d),
             graph_line: rgb(0xcdcdcd),
+            thinking: rgb(0x6f55c2),
         }
     }
 
@@ -135,6 +138,7 @@ impl Theme {
             popover: rgb(0x262626),
             accent_green: rgb(0x3be47a),
             graph_line: rgb(0x3c3c3c),
+            thinking: rgb(0xa99be0),
         }
     }
 }
@@ -353,6 +357,8 @@ pub struct UiPrefs {
     pub chat_text_size: f32,
     /// Ctrl+Enter sends and Enter adds a line (in multi-line inputs).
     pub ctrl_enter_sends: bool,
+    /// The faint character rain behind the chat (setting `chat_background`).
+    pub chat_background: bool,
 }
 
 impl UiPrefs {
@@ -364,7 +370,11 @@ impl UiPrefs {
 
 impl Default for UiPrefs {
     fn default() -> Self {
-        Self { chat_text_size: Self::CHAT_TEXT_SIZE, ctrl_enter_sends: false }
+        Self {
+            chat_text_size: Self::CHAT_TEXT_SIZE,
+            ctrl_enter_sends: false,
+            chat_background: true,
+        }
     }
 }
 

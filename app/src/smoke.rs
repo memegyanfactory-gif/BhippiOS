@@ -93,6 +93,13 @@
 //!   `panels-3`, `panels-4` (Mercury with Terminal; Terminal and Diff;
 //!   Session, Terminal and Diff, tiled by auto-fit) and `organize` (three
 //!   panels with the Organize popover open).
+//!   Nexa restyle step 5 (2026-11-26, added, not run): `home` (the focused
+//!   chat emptied: the home screen), `chat-working` (a folded "Worked for
+//!   46s" turn, a time divider and a turn editing a file, with the live
+//!   line), `chat-failed` (a turn that failed after 46 s, the error banner
+//!   and "Disconnected" in the composer), `composer-queue` (working, with
+//!   two queued messages and one being typed). All in memory: nothing is
+//!   sent or stored.
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -229,6 +236,20 @@ pub fn run(
                         workspace.demo_avatar_picker(false, cx);
                     }
                     "avatar-picker" => workspace.demo_avatar_picker(true, cx),
+                    // Restyle step 5: the focused chat made up in memory.
+                    "home" | "chat-working" | "chat-failed" | "composer-queue" => {
+                        let demo = match show.as_str() {
+                            "home" => bhippi_ui::ChatDemo::Home,
+                            "chat-working" => bhippi_ui::ChatDemo::Working,
+                            "chat-failed" => bhippi_ui::ChatDemo::Failed,
+                            _ => bhippi_ui::ChatDemo::Queue,
+                        };
+                        if let Some(view) =
+                            workspace.open_chats().1.and_then(|id| workspace.chat_view(&id).cloned())
+                        {
+                            view.update(cx, |v, cx| v.demo(demo, window, cx));
+                        }
+                    }
                     "machine-menu" => workspace.demo_bottom_menu(false, cx),
                     "filter-menu" => workspace.demo_bottom_menu(true, cx),
                     // The newest chat (unstarted) on an agent that cannot run:

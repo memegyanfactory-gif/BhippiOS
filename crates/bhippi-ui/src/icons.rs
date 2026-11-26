@@ -83,10 +83,12 @@ pub enum Icon {
     Tiles,
     /// Dock a popped-out panel back into the window.
     Dock,
+    Pencil,
+    Zap,
 }
 
 impl Icon {
-    pub const ALL: [Self; 67] = [
+    pub const ALL: [Self; 69] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -154,6 +156,8 @@ impl Icon {
         Self::Upload,
         Self::Tiles,
         Self::Dock,
+        Self::Pencil,
+        Self::Zap,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -226,6 +230,8 @@ impl Icon {
             Self::Upload => "upload",
             Self::Tiles => "tiles",
             Self::Dock => "dock",
+            Self::Pencil => "pencil",
+            Self::Zap => "zap",
         }
     }
 
@@ -382,6 +388,10 @@ impl Icon {
             Self::Dock => {
                 r#"<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M14 10h-4V6"/><path d="m10 10 7-7"/><path d="M3 15h18"/>"#
             }
+            Self::Pencil => {
+                r#"<path d="M16.9 3.6a2.1 2.1 0 0 1 3 3L8.5 18 4 19.5 5.5 15Z"/><path d="m14.5 6 3 3"/>"#
+            }
+            Self::Zap => r#"<path d="M13 2 4 14h7l-1 8 9-12h-7Z"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

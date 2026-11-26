@@ -35,7 +35,7 @@ pub mod text_input;
 pub mod theme;
 pub mod transcript;
 
-pub use chat_view::{ChatView, ChatViewEvent};
+pub use chat_view::{ChatDemo, ChatRequest, ChatView, ChatViewEvent, UsageLimit};
 pub use composer::{ComposerChoice, ProviderOption, ProviderStatus};
 pub use text_input::{TextInput, TextInputEvent};
 pub use transcript::{Transcript, TranscriptItem};
@@ -52,4 +52,6 @@ pub fn bind_keys(cx: &mut gpui::App, stop: &str) {
     text_input::init(cx);
     chat_view::bind_keys(cx, stop);
     focus::init(cx);
+    // After the focus keys: Tab in a busy composer steers before it moves focus.
+    chat_view::bind_late_keys(cx);
 }

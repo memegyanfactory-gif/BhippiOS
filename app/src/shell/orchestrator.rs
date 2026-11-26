@@ -762,8 +762,17 @@ impl Shell {
             }
             // The composer's own mic does what the pill's mic does.
             ChatViewEvent::Mic => self.press_mic(cx),
-            // The bubble has no Session pane; subagents show in the app window.
-            ChatViewEvent::Close | ChatViewEvent::Activated | ChatViewEvent::OpenTask { .. } => {}
+            ChatViewEvent::Request(bhippi_ui::ChatRequest::Reconnect) => {
+                let id = chat_id.to_string();
+                self.workspace.update(cx, |w, _| w.core().close_chat(&id));
+            }
+            // The bubble has no Session pane; subagents show in the app
+            // window. Its compact view has no title menu, home or panels.
+            ChatViewEvent::Close
+            | ChatViewEvent::Activated
+            | ChatViewEvent::OpenTask { .. }
+            | ChatViewEvent::Rename(_)
+            | ChatViewEvent::Request(_) => {}
         }
         cx.notify();
     }

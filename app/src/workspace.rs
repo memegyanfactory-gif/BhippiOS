@@ -44,7 +44,7 @@ use bhippi_protocol::{AgentEvent, Chat, PermissionMode, Project, WorkspaceMode};
 use bhippi_store::Store;
 use bhippi_ui::theme::{FONT_UI, RADIUS_SURFACE, SURFACE_GAP, TEXT_META, Theme, active_theme};
 use bhippi_ui::{
-    ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus, TextInput,
+    ChatRequest, ChatView, ChatViewEvent, ComposerChoice, ProviderOption, ProviderStatus, TextInput,
 };
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, KeyBinding, SharedString, Subscription, Window,
@@ -224,6 +224,9 @@ pub enum WorkspaceEvent {
     /// (the Orchestrator's `app_navigate`, the sidebar's Bhippi OS menu).
     /// Projects and chats are opened here first, then arrive as `ShowProject`.
     Navigate(bhippi_core::app_nav::NavTarget),
+    /// A chat view asked for something the shell owns (appearance, the
+    /// Terminal panel, the Orchestrator).
+    ChatRequest(ChatRequest),
 }
 
 /// One chat on screen, with its own live view.
@@ -804,11 +807,12 @@ impl Workspace {
 
     /// A new live view for the chat, loaded with its saved history.
     fn new_pane(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) -> Pane {
-        let events = self.with_store(|store| store.list_events(chat_id)).unwrap_or_default();
+        // With their times: turns show how long they took, and time dividers.
+        let events = self.with_store(|store| store.list_events_timed(chat_id)).unwrap_or_default();
         let loaded_seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
         let view = cx.new(|cx| {
             let mut view = ChatView::new(window, cx);
-            view.load(events, cx);
+            view.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
             view
         });
         let id = chat_id.to_string();
@@ -1277,6 +1281,26 @@ impl Workspace {
             }
             // Project chats keep the mic off ("coming soon").
             ChatViewEvent::Mic => {}
+            ChatViewEvent::Rename(title) => {
+                let (id, title) = (chat_id.to_string(), title.clone());
+                if self.with_store(|store| store.rename_chat(&id, &title)).is_some() {
+                    self.reload(window, cx);
+                }
+            }
+            ChatViewEvent::Request(request) => match request {
+                ChatRequest::NewChat => self.new_chat_here(window, cx),
+                // Ends the session; the next message starts the agent again.
+                ChatRequest::Reconnect => self.core.close_chat(chat_id),
+                ChatRequest::StartChat(text) => {
+                    self.new_chat_here(window, cx);
+                    if let Some(id) = self.focused_chat_id() {
+                        self.send_message(&id, text.clone());
+                    }
+                }
+                ChatRequest::Appearance | ChatRequest::Terminal | ChatRequest::Orchestrator => {
+                    cx.emit(WorkspaceEvent::ChatRequest(request.clone()));
+                }
+            },
         }
         cx.notify();
     }
