@@ -1,6 +1,6 @@
 //! Project icons in the sidebar: the project ⋯ menu ("Change icon…"), the
 //! icon picker under the project panel's header card ("Icon for <project>":
-//! the 25 pixel icons in a 5 × 5 grid, "Upload image", and "More icons" for
+//! the 50 pixel icons in a scrolling 5-wide grid, "Upload image", and "More icons" for
 //! the 50 vector tiles), saving a user's picture cropped to a square, and
 //! focusing one project.
 
@@ -316,7 +316,7 @@ impl Workspace {
                     })),
             );
         }
-        // The 50 vector tiles scroll; five rows show.
+        // Both sets (50 pixel icons, 50 vector tiles) scroll; five rows show.
         let rows_shown = 5.;
         let grid = div()
             .id("icon-grid")

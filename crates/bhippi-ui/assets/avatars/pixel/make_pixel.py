@@ -1,4 +1,4 @@
-"""Draws Bhippi's 25 pixel-art project icons (original artwork) as SVG files.
+"""Draws Bhippi's 50 pixel-art project icons (original artwork) as SVG files.
 
 Each icon is a 16 x 16 pixel grid written out below as text: one character
 per pixel, '.' transparent. Rows of 8 characters are mirrored into 16 (the
@@ -519,6 +519,408 @@ icon("flower", [
 ])
 
 
+# ---- Second set (26-50): animals, robots and pixel characters ----
+
+icon("monkey", [
+    "................",
+    "........",
+    ".....TTT",
+    "....TTTT",
+    ".tt.TTTT",
+    "tttTTttt",
+    "tttTtkkt",
+    ".ttTtkwt",
+    "...Ttttt",
+    "...Tttkk",
+    "...TTttt",
+    "....TTTT",
+    ".....TTT",
+])
+
+icon("lion", [
+    "................",
+    "...OOOOO",
+    "..OOoOOO",
+    ".OOoooOO",
+    ".OOyyyyy",
+    "OOyyyyyy",
+    "OOyykyyy",
+    "OOyyyyyy",
+    "OOyyyyyt",
+    ".OOyyytk",
+    ".OOOyytt",
+    "..OOOyyy",
+    "...OOOOO",
+])
+
+icon("tiger", [
+    "................",
+    "..o.....",
+    ".ooo....",
+    ".oooookk",
+    "..oooooo",
+    ".kooooko",
+    ".ooookwo",
+    ".kooooko",
+    ".oowwwww",
+    ".kowwwkk",
+    "..owwwwm",
+    "...owwww",
+    "....oooo",
+])
+
+icon("panda", [
+    "................",
+    "..kk....",
+    ".kkk....",
+    ".kkwwwww",
+    "..wwwwww",
+    ".wwwwwww",
+    ".wwkkkww",
+    ".wkkwkww",
+    ".wwkkkww",
+    ".wwwwwwk",
+    "..wwwwwk",
+    "...wwwww",
+    "....wwww",
+])
+
+icon("bear", [
+    "................",
+    "..TT....",
+    ".TtT....",
+    ".TTTTTTT",
+    "..TTTTTT",
+    ".TTTTTTT",
+    ".TTTkTTT",
+    ".TTTTTTT",
+    ".TTTTttt",
+    ".TTTttkk",
+    "..TTtttt",
+    "...TTTTT",
+    "....TTTT",
+])
+
+icon("rabbit", [
+    "...ww...",
+    "...wm...",
+    "...wm...",
+    "...wm...",
+    "...ww...",
+    "..wwwwww",
+    ".wwwwwww",
+    ".wwwkwww",
+    ".wwwwwww",
+    ".wmwwwmm",
+    "..wwwwwk",
+    "...wwwww",
+    "....wwww",
+])
+
+icon("penguin", [
+    "................",
+    ".....ddd",
+    "....dddd",
+    "...ddddw",
+    "...ddkdw",
+    "...dddwo",
+    "..ddwwwo",
+    "..dwwwww",
+    ".ddwwwww",
+    ".ddwwwww",
+    "..dwwwww",
+    "...dwwww",
+    "...oo...",
+])
+
+icon("elephant", [
+    "................",
+    ".gggg...",
+    "ggggggGG",
+    "gggggGGG",
+    "ggggGGGG",
+    "ggggGkGG",
+    "gggGGGGG",
+    ".ggGGGww",
+    "..gGGGGG",
+    "...GGG.G",
+    "......GG",
+    "......GG",
+    ".......G",
+])
+
+icon("dog", [
+    "................",
+    "........",
+    ".TT.tttt",
+    "TTTttttt",
+    "TTTttttt",
+    "TTTtkttt",
+    "TTTttttt",
+    ".TTtttww",
+    "..ttttwk",
+    "...tttwk",
+    "...ttwwm",
+    "....twwm",
+    ".....ttt",
+])
+
+icon("pig", [
+    "................",
+    "..mm....",
+    ".mmmm...",
+    "..mmmmmm",
+    ".mmmmmmm",
+    ".mmmkmmm",
+    ".mmmmmmm",
+    ".mmmmmRR",
+    ".mmmmmRk",
+    ".mmmmmRR",
+    "..mmmmmm",
+    "...mmmmm",
+    "....mmmm",
+])
+
+icon("koala", [
+    "................",
+    "gg......",
+    "gwgg....",
+    "gwwggggg",
+    "gggggggg",
+    ".ggggggg",
+    ".gggkggg",
+    ".ggggggd",
+    ".gggggdd",
+    ".gggggdd",
+    "..gggggd",
+    "...ggggg",
+    "....gggg",
+])
+
+icon("mech", [
+    "................",
+    "....GGGG",
+    "...Gggggg"[:8],
+    "...Ggrrr",
+    "...Ggrry",
+    "...Ggggg",
+    ".GGGGGGG",
+    "GggGgbbg",
+    "GggGgbcg",
+    "GggGgggg",
+    ".G.GGgGG",
+    "...Gg.Gg",
+    "..GGG.GG",
+])
+
+icon("droid", [
+    "................",
+    ".....www",
+    "....wwww",
+    "...wbbbw",
+    "...wbkcw",
+    "...wwwww",
+    "....wbbb",
+    "...wwwww",
+    "...wbwww",
+    "...wbwbb",
+    "...wwwww",
+    "....GG.G",
+    "...GGG.G",
+])
+
+icon("boxbot", [
+    "................",
+    ".......y",
+    ".......G",
+    "..rrrrrr",
+    "..rwwwww",
+    "..rwkkww",
+    "..rwkcww",
+    "..rwwwww",
+    "..rrrrrr",
+    ".GGrRRRR",
+    ".GGrRyRR",
+    "...rRRRR",
+    "...GG..G",
+])
+
+icon("antenna bot", [
+    "..e.....",
+    "..ee....",
+    "...e....",
+    "...eeeee",
+    "..eccccc",
+    "..ecdddd",
+    "..ecdlld",
+    "..ecdddd",
+    "..eccccc",
+    "...eeeee",
+    "....GGGG",
+    "...eeeee",
+    "...e..ee",
+])
+
+icon("crab bot", [
+    "................",
+    "........",
+    "rr......",
+    "r.r.....",
+    "rr...w..",
+    ".r...k..",
+    ".rrrrrrr",
+    "..rRRRRR",
+    ".rRRwRRR",
+    "r.RRRRRR",
+    "..rrrrrr",
+    ".r.r..r.",
+    "r..r..r.",
+])
+
+icon("knight", [
+    "................",
+    ".......r",
+    "......rr",
+    "....gggg",
+    "...ggggg",
+    "...gGGGG",
+    "...gkkkk",
+    "...gGGGG",
+    "...ggggg",
+    "..bbbbbb",
+    ".bbbyyyy",
+    ".bbbbbbb",
+    "..bbbbbb",
+])
+
+icon("wizard", [
+    ".......p",
+    "......pp",
+    "......py",
+    ".....ppp",
+    "....pppp",
+    "..pppppp",
+    "....tttt",
+    "....tktt",
+    "....wwww",
+    "...wwwww",
+    "...pwwww",
+    "..ppwwww",
+    "..pppppp",
+])
+
+icon("astronaut", [
+    "................",
+    ".....www",
+    "....wwww",
+    "...wwccc",
+    "...wcccc",
+    "...wccbc",
+    "...wwccc",
+    "....wwww",
+    "...wwwww",
+    "..wwwrbw",
+    "..wwwwww",
+    "...www.w",
+    "...GG..G",
+])
+
+icon("ninja", [
+    "................",
+    ".....ddd",
+    "....dddd",
+    "...ddddd",
+    "...ddddd",
+    "...dtttt",
+    "...dtktt",
+    "r..ddddd",
+    "rr.ddddd",
+    ".rdddddd",
+    "..ddrrrr",
+    "...ddddd",
+    "...dd..d",
+])
+
+icon("pirate", [
+    "................",
+    "....dddd",
+    "...ddddd",
+    "..dddddw",
+    "..dddddd",
+    "...ttttt",
+    "...tkkkt",
+    "...tkkkk",
+    "...ttttt",
+    "...TTTTT",
+    "..rrrrrr",
+    "..rwrwrw",
+    "..rrrrrr",
+])
+
+icon("viking", [
+    "................",
+    "w.......",
+    "w.......",
+    "ww..gggg",
+    ".wwggggg",
+    "...ggggg",
+    "...ttttt",
+    "...tkttt",
+    "..oooooo",
+    "..oooooo",
+    "..oOoooo",
+    "...ooooo",
+    "....oooo",
+])
+
+icon("dino", [
+    "................",
+    "........nnnnn...",
+    ".......nnnnnnn..",
+    ".......nnkwnnn..",
+    ".......nnnnnnn..",
+    ".......nnnnwww..",
+    ".n....nnnnnn....",
+    ".n...nnnnnnnn...",
+    ".nn.nnnnnnnn....",
+    "..nnnnnnnnnn....",
+    "...nnnnnnnn.....",
+    "....nnn.nnn.....",
+    "....nn...nn.....",
+])
+
+icon("octopus", [
+    "................",
+    ".....ppp",
+    "....pppp",
+    "...ppppp",
+    "...ppppp",
+    "...pwkpp",
+    "...ppppp",
+    "...ppppp",
+    "..pppppp",
+    ".pp.pp.p",
+    ".p.pp.pp",
+    "p..p..p.",
+])
+
+icon("chick", [
+    "................",
+    "........",
+    ".....yyy",
+    "....yyyy",
+    "...yyyyy",
+    "...yykyy",
+    "...yyyyo",
+    "..yyyyyo",
+    "..yyyyyy",
+    "...yyyyy",
+    "...yyyyy",
+    "....yyyy",
+    ".....o.o",
+])
+
+
 def svg(grid):
     rects = []
     for y, row in enumerate(grid):
@@ -543,7 +945,7 @@ def svg(grid):
 def main():
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    assert len(ICONS) == 25, len(ICONS)
+    assert len(ICONS) == 50, len(ICONS)
     for ix, (_, grid) in enumerate(ICONS, start=1):
         with open(os.path.join(out, f"{ix:02}.svg"), "w", encoding="utf-8", newline="\n") as f:
             f.write(svg(grid))
@@ -552,7 +954,8 @@ def main():
 
         scale, pad = 4, 8
         cell = 16 * scale + 2 * pad
-        sheet = Image.new("RGB", (5 * cell * 2, 5 * cell), (31, 31, 31))
+        rows = (len(ICONS) + 4) // 5
+        sheet = Image.new("RGB", (5 * cell * 2, rows * cell), (31, 31, 31))
         draw = ImageDraw.Draw(sheet)
         for half, bg in ((0, (42, 42, 42)), (1, (236, 236, 236))):
             for ix, (_, grid) in enumerate(ICONS):

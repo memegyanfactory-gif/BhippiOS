@@ -1,5 +1,5 @@
-//! Project icons: 25 pixel-art icons drawn for Bhippi
-//! (`assets/avatars/pixel/01.svg` … `25.svg`, made by `make_pixel.py`: a
+//! Project icons: 50 pixel-art icons drawn for Bhippi
+//! (`assets/avatars/pixel/01.svg` … `50.svg`, made by `make_pixel.py`: a
 //! rocket, a cat, a robot, …), 50 vector tiles (`assets/avatars/01.svg` …
 //! `50.svg`: planets, critters, bauhaus shapes, gems and glyph badges), or a
 //! picture the user picked (cropped to a square and saved under the data
@@ -20,7 +20,10 @@ use gpui::{
 /// How many built-in vector avatars there are.
 pub const COUNT: u8 = 50;
 /// How many pixel icons there are.
-pub const PIXEL_COUNT: u8 = 25;
+pub const PIXEL_COUNT: u8 = 50;
+/// Defaults come from the first set of pixel icons only, so a project that
+/// never had one picked keeps the same icon when more icons are added.
+pub const PIXEL_DEFAULT_POOL: u8 = 25;
 
 /// What a project shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -119,7 +122,7 @@ pub fn default_for(project_key: &str) -> u8 {
 /// The pixel icon a project gets until the user picks one, the same one
 /// every time.
 pub fn pixel_default_for(project_key: &str) -> u8 {
-    (key_hash(project_key) % u32::from(PIXEL_COUNT)) as u8 + 1
+    (key_hash(project_key) % u32::from(PIXEL_DEFAULT_POOL)) as u8 + 1
 }
 
 /// The artwork of a built-in avatar.
@@ -212,7 +215,9 @@ macro_rules! pixel_icons {
 
 static PIXEL_SVGS: [&[u8]; PIXEL_COUNT as usize] = pixel_icons![
     "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16",
-    "17", "18", "19", "20", "21", "22", "23", "24", "25",
+    "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32",
+    "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45", "46", "47", "48",
+    "49", "50",
 ];
 
 static SVGS: [&[u8]; COUNT as usize] = avatars![
@@ -256,8 +261,8 @@ mod tests {
         assert!(seen.len() > 40, "defaults use most avatars ({})", seen.len());
         let pixels: std::collections::HashSet<u8> =
             (0..400).map(|i| pixel_default_for(&format!(r"D:\Projects\app-{i}"))).collect();
-        assert_eq!(pixels.len(), usize::from(PIXEL_COUNT), "new projects get every pixel icon");
-        assert!(pixels.iter().all(|n| (1..=PIXEL_COUNT).contains(n)));
+        assert_eq!(pixels.len(), usize::from(PIXEL_DEFAULT_POOL), "defaults use every first-set icon");
+        assert!(pixels.iter().all(|n| (1..=PIXEL_DEFAULT_POOL).contains(n)));
         assert_eq!(Avatar::default_for(r"D:\Shop"), Avatar::Pixel(pixel_default_for(r"d:\shop")));
         // A pinned value, so the default never changes between versions.
         assert_eq!(default_for(r"D:\Projects\Bhippi OS"), default_for(r"D:\Projects\Bhippi OS"));
