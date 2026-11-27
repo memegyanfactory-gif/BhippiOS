@@ -35,6 +35,8 @@ pub struct BrowserState {
     /// Builds and runs started from the editor: their terminal tab and
     /// the log their output is copied to.
     pub runs: Vec<(TabId, PathBuf)>,
+    /// The folder tree is hidden (Ctrl+B in the editor).
+    pub tree_hidden: bool,
     generation: u64,
 }
 
@@ -50,8 +52,15 @@ impl Workspace {
             let filter = self.browser.filter.take();
             let editor = self.browser.editor.take();
             let runs = std::mem::take(&mut self.browser.runs);
-            self.browser =
-                BrowserState { dir: Some(dir.clone()), filter, editor, runs, ..Default::default() };
+            let tree_hidden = self.browser.tree_hidden;
+            self.browser = BrowserState {
+                dir: Some(dir.clone()),
+                filter,
+                editor,
+                runs,
+                tree_hidden,
+                ..Default::default()
+            };
             if let Some(editor) = &self.browser.editor {
                 editor.update(cx, |e, cx| e.set_root(Some(dir.clone()), cx));
             }
@@ -121,6 +130,11 @@ impl Workspace {
         cx.subscribe_in(&editor, window, |this, _, event: &PanelEvent, window, cx| match event {
             PanelEvent::RunTask { task, cwd } => this.run_editor_task(task, cwd, window, cx),
             PanelEvent::ActiveFile(_) => cx.notify(),
+            PanelEvent::FilesChanged => this.refresh_browser(cx),
+            PanelEvent::ToggleTree => {
+                this.browser.tree_hidden = !this.browser.tree_hidden;
+                cx.notify();
+            }
         })
         .detach();
         self.browser.editor = Some(editor.clone());
@@ -196,8 +210,11 @@ impl Workspace {
     /// Smoke screens of the editor once its file has loaded:
     /// `pane-editor` (an edit, so the tab shows its dirty dot, and three
     /// carets), `pane-editor-find` (the find bar with "word") and
-    /// `pane-editor-problems` (made-up cargo output in the Problems list).
-    /// Nothing is saved, built or run.
+    /// `pane-editor-problems` (made-up cargo output in the Problems list),
+    /// `pane-editor-wrap` (soft wrap on a long line), `pane-editor-close`
+    /// (the Save / Don't save / Cancel prompt), `pane-editor-conflict` (the
+    /// "changed on disk" bar), `pane-editor-quickopen` (Ctrl+P with the
+    /// second row selected). Nothing is saved, built or run.
     pub fn demo_editor(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
         const OUTPUT: &str = "   Compiling demo v0.1.0\n\
 error[E0425]: cannot find value `total` in this scope\n --> src/main.rs:14:31\n\
@@ -226,6 +243,45 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                                         b.add_caret_vertically(true);
                                     });
                                 }),
+                                "pane-editor-wrap" => code.update(cx, |e, cx| {
+                                    e.go_to(13, 0, cx);
+                                    e.edit(cx, |b| {
+                                        b.insert(concat!(
+                                            "    // A long comment that runs well past the right ",
+                                            "edge of the pane, so soft wrap (Alt+Z) folds it onto ",
+                                            "the rows below instead of scrolling sideways.
+"
+                                        ))
+                                    });
+                                    e.mark_saved(cx);
+                                    e.set_wrap(true, cx);
+                                }),
+                                "pane-editor-close" => {
+                                    code.update(cx, |e, cx| {
+                                        e.edit(cx, |b| {
+                                            b.insert(
+                                                "// unsaved
+",
+                                            )
+                                        })
+                                    });
+                                    p.demo_close_prompt(cx);
+                                }
+                                "pane-editor-conflict" => {
+                                    code.update(cx, |e, cx| {
+                                        e.edit(cx, |b| {
+                                            b.insert(
+                                                "// mine
+",
+                                            )
+                                        })
+                                    });
+                                    p.demo_conflict(cx);
+                                }
+                                "pane-editor-quickopen" => {
+                                    p.open_quick_open(window, cx);
+                                    p.select_overlay_row(1, cx);
+                                }
                                 _ => {}
                             }
                             true
@@ -287,12 +343,15 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The tree hides only while files are open (else nothing could be opened).
+        let editing = self.browser.editor.as_ref().is_some_and(|e| e.read(cx).has_tabs());
+        let show_tree = !(self.browser.tree_hidden && editing);
         div()
             .flex()
             .flex_1()
             .min_h_0()
             .child(self.render_viewer(theme, cx))
-            .child(self.render_tree(theme, window, cx))
+            .when(show_tree, |d| d.child(self.render_tree(theme, window, cx)))
             .into_any_element()
     }
 

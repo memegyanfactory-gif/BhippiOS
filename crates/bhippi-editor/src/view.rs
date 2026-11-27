@@ -24,7 +24,7 @@ use crate::colors::EditorColors;
 use crate::highlight::Syntax;
 use crate::keys::*;
 use crate::lang::Lang;
-use crate::layout::{char_for_display_col, display_col, expand_tabs, line_width};
+use crate::layout::{WrapMap, char_for_display_col, display_col, expand_tabs, line_width};
 use crate::movement;
 use crate::problems::Severity;
 
@@ -95,6 +95,11 @@ pub struct CodeEditor {
     marks: Vec<LineMark>,
     /// Widest line in display columns (only grows until the next reload).
     widest: usize,
+    /// Soft wrap (Alt+Z), and the rows it makes for the current width.
+    wrap: bool,
+    wrap_map: Option<WrapMap>,
+    /// (text version, columns, tab size) the wrap map was built for.
+    wrap_key: (u64, usize, usize),
     caret_on: bool,
     blink: Option<Task<()>>,
     blink_key: (u64, usize),
@@ -128,6 +133,9 @@ impl CodeEditor {
             current_match: None,
             marks: Vec::new(),
             widest,
+            wrap: false,
+            wrap_map: None,
+            wrap_key: (0, 0, 0),
             caret_on: true,
             blink: None,
             blink_key: (0, 0),
@@ -136,6 +144,13 @@ impl CodeEditor {
 
     pub fn lang(&self) -> Lang {
         self.buffer.lang
+    }
+
+    /// The file was saved under a new name: colours for its language.
+    pub fn set_lang(&mut self, lang: Lang, cx: &mut Context<Self>) {
+        self.buffer.lang = lang;
+        self.syntax = Syntax::new(lang);
+        cx.notify();
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -234,6 +249,10 @@ impl CodeEditor {
                 self.widest = self.widest.max(line_width(rope.line(line).chars(), tab));
             }
         }
+        if self.wrap {
+            let cols = self.wrap_key.1;
+            self.rebuild_wrap(cols, true);
+        }
         self.marked = None;
         self.autoscroll = true;
         self.caret_on = true;
@@ -262,22 +281,28 @@ impl CodeEditor {
         self.moved(cx);
     }
 
+    /// Moves every caret `rows` screen rows, keeping its column.
     fn vertical(&mut self, rows: isize, extend: bool, cx: &mut Context<Self>) {
-        let tab = self.buffer.tab_size;
-        self.buffer.move_selections(extend, |b, s| {
-            let (line, col) = b.line_col(s.head);
-            let goal = s.goal.unwrap_or_else(|| display_col(&b.line_text(line), col, tab));
-            let target = line as isize + rows;
-            if target < 0 {
-                return (0, Some(goal));
-            }
-            let target = target as usize;
-            if target >= b.line_count() {
-                return (b.len(), Some(goal));
-            }
-            let c = char_for_display_col(&b.line_text(target), goal, tab);
-            (b.line_start(target) + c, Some(goal))
-        });
+        let count = self.row_count();
+        let targets: Vec<(usize, Option<usize>)> = self
+            .buffer
+            .selections()
+            .iter()
+            .map(|s| {
+                let (row, x) = self.row_x(s.head);
+                let goal = s.goal.unwrap_or(x);
+                let target = row as isize + rows;
+                if target < 0 {
+                    (0, Some(goal))
+                } else if target as usize >= count {
+                    (self.buffer.len(), Some(goal))
+                } else {
+                    (self.at_row_x(target as usize, goal), Some(goal))
+                }
+            })
+            .collect();
+        let mut targets = targets.into_iter();
+        self.buffer.move_selections(extend, |_, _| targets.next().unwrap_or((0, None)));
         self.moved(cx);
     }
 
@@ -520,11 +545,10 @@ impl CodeEditor {
     fn offset_at(&self, position: Point<Pixels>) -> usize {
         let Some(g) = self.geometry else { return 0 };
         let y = f32::from(position.y) - f32::from(g.bounds.origin.y) + self.scroll_y;
-        let line = ((y / g.line_h).floor().max(0.) as usize).min(self.buffer.line_count() - 1);
+        let row = ((y / g.line_h).floor().max(0.) as usize).min(self.row_count() - 1);
         let x = f32::from(position.x) - g.text_x + self.scroll_x;
         let col = (x / g.char_w).round().max(0.) as usize;
-        let text = self.buffer.line_text(line);
-        self.buffer.line_start(line) + char_for_display_col(&text, col, self.buffer.tab_size)
+        self.at_row_x(row, col)
     }
 
     fn in_gutter(&self, position: Point<Pixels>) -> bool {
@@ -639,8 +663,12 @@ impl CodeEditor {
     fn clamp_scroll(&mut self) {
         let Some(g) = self.geometry else { return };
         let height = f32::from(g.bounds.size.height);
-        let content = (self.buffer.line_count() as f32 + OVERSCROLL_LINES) * g.line_h;
+        let content = (self.row_count() as f32 + OVERSCROLL_LINES) * g.line_h;
         self.scroll_y = self.scroll_y.min((content - height).max(0.)).max(0.);
+        if self.wrap {
+            self.scroll_x = 0.;
+            return;
+        }
         let text_w = f32::from(g.bounds.size.width) - (g.text_x - f32::from(g.bounds.origin.x));
         let wide = (self.widest.min(MAX_DRAWN_COLS) as f32 + 4.) * g.char_w;
         self.scroll_x = self.scroll_x.min((wide - text_w).max(0.)).max(0.);
@@ -674,7 +702,7 @@ impl CodeEditor {
         }));
     }
 
-    /// Lays out the visible lines and everything drawn with them.
+    /// Lays out the visible rows and everything drawn with them.
     fn frame(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Frame {
         let theme = active_theme(window, cx);
         let colors = EditorColors::new(&theme);
@@ -704,7 +732,14 @@ impl CodeEditor {
         let width = f32::from(bounds.size.width);
         let height = f32::from(bounds.size.height);
         let text_x = origin_x + gutter_w;
+        let text_w = width - gutter_w;
         self.geometry = Some(Geometry { bounds, text_x, char_w, line_h });
+        if self.wrap {
+            let cols = ((text_w - 14.) / char_w.max(1.)).floor().max(8.) as usize;
+            self.rebuild_wrap(cols, false);
+        } else {
+            self.wrap_map = None;
+        }
 
         // Syntax tree up to date with the edits.
         let edits = self.buffer.take_syntax_edits();
@@ -714,10 +749,9 @@ impl CodeEditor {
         // Keep the caret in sight.
         let tab = self.buffer.tab_size;
         if self.autoscroll {
-            let head = self.buffer.primary().head;
-            let (line, col) = self.buffer.line_col(head);
-            let x = display_col(&self.buffer.line_text(line), col, tab) as f32 * char_w;
-            let y = line as f32 * line_h;
+            let (row, xcol) = self.row_x(self.buffer.primary().head);
+            let x = xcol as f32 * char_w;
+            let y = row as f32 * line_h;
             if self.center {
                 if y < self.scroll_y || y + line_h > self.scroll_y + height {
                     self.scroll_y = y - height / 3.;
@@ -727,7 +761,6 @@ impl CodeEditor {
             } else if y + line_h > self.scroll_y + height {
                 self.scroll_y = y + line_h - height;
             }
-            let text_w = width - gutter_w;
             let margin = 4. * char_w;
             if x < self.scroll_x + margin {
                 self.scroll_x = (x - margin).max(0.);
@@ -740,33 +773,31 @@ impl CodeEditor {
         self.clamp_scroll();
         let (scroll_x, scroll_y) = (self.scroll_x, self.scroll_y);
 
-        let first = (scroll_y / line_h).floor().max(0.) as usize;
-        let last = (((scroll_y + height) / line_h).ceil() as usize + 1).min(line_count);
-        let first = first.min(last);
-        let line_top = |line: usize| origin_y + line as f32 * line_h - scroll_y;
+        let row_count = self.row_count();
+        let last = (((scroll_y + height) / line_h).ceil() as usize + 1).min(row_count);
+        let first = ((scroll_y / line_h).floor().max(0.) as usize).min(last);
+        let row_top = |row: usize| origin_y + row as f32 * line_h - scroll_y;
         let col_x = |col: usize| text_x + col as f32 * char_w - scroll_x;
+        // (row, line, the line's chars it shows, whether it is the line's last row)
+        let rows: Vec<(usize, usize, Range<usize>, bool)> = (first..last)
+            .map(|r| {
+                let (line, span, last_seg) = self.row_span(r);
+                (r, line, span, last_seg)
+            })
+            .collect();
 
         let focused = self.focus.is_focused(window);
         let mut under: Vec<PaintQuad> = Vec::new();
         let mut over: Vec<PaintQuad> = Vec::new();
         let rope = self.buffer.rope();
 
-        // Current lines (only for carets, as VS Code).
+        // The caret rows (only for carets, as VS Code).
         let primary = self.buffer.primary();
-        let caret_lines: Vec<usize> = self
-            .buffer
-            .selections()
-            .iter()
-            .filter(|s| s.is_empty())
-            .map(|s| self.buffer.char_to_line(s.head))
-            .collect();
-        for &line in &caret_lines {
-            if (first..last).contains(&line) {
+        for s in self.buffer.selections().iter().filter(|s| s.is_empty()) {
+            let row = self.row_x(s.head).0;
+            if (first..last).contains(&row) {
                 under.push(fill(
-                    Bounds::new(
-                        point(px(origin_x), px(line_top(line))),
-                        size(px(width), px(line_h)),
-                    ),
+                    Bounds::new(point(px(origin_x), px(row_top(row))), size(px(width), px(line_h))),
                     colors.current_line,
                 ));
             }
@@ -774,35 +805,39 @@ impl CodeEditor {
 
         // Ranges painted as boxes behind the text: find matches, selections, bracket pair.
         let boxes = |range: Range<usize>, color: Hsla, quads: &mut Vec<PaintQuad>| {
-            if range.end < self.buffer.line_start(first) {
-                return;
-            }
-            let start_line = self.buffer.char_to_line(range.start);
-            let end_line = self.buffer.char_to_line(range.end);
-            for line in start_line.max(first)..=end_line.min(last.saturating_sub(1)) {
-                let text = self.buffer.line_text(line);
-                let ls = self.buffer.line_start(line);
-                let a = if line == start_line { range.start - ls } else { 0 };
-                let b = if line == end_line { range.end - ls } else { text.chars().count() };
-                let x0 = display_col(&text, a, tab);
-                let mut x1 = display_col(&text, b, tab);
-                if line != end_line {
-                    x1 += 1; // the line break
+            for (row, line, span, last_seg) in &rows {
+                let ls = self.buffer.line_start(*line);
+                let (rs, re) = (ls + span.start, ls + span.end);
+                if range.end < rs || range.start > re {
+                    continue;
                 }
+                let a = range.start.max(rs);
+                let b = range.end.min(re);
+                // The line break is selected too when the range runs past it.
+                let with_break = *last_seg && range.end > re && *line + 1 < line_count;
+                if b < a || (a == b && !with_break) {
+                    continue;
+                }
+                let text = self.buffer.line_text(*line);
+                let base = display_col(&text, span.start, tab);
+                let x0 = display_col(&text, a - ls, tab) - base;
+                let x1 = display_col(&text, b - ls, tab) - base + usize::from(with_break);
                 if x1 <= x0 {
                     continue;
                 }
                 quads.push(fill(
                     Bounds::new(
-                        point(px(col_x(x0)), px(line_top(line))),
+                        point(px(col_x(x0)), px(row_top(*row))),
                         size(px((x1 - x0) as f32 * char_w), px(line_h)),
                     ),
                     color,
                 ));
             }
         };
-        let visible_chars = self.buffer.line_start(first)..if last < line_count {
-            self.buffer.line_start(last)
+        let first_line = rows.first().map_or(0, |r| r.1);
+        let last_line = rows.last().map_or(0, |r| r.1);
+        let visible_chars = self.buffer.line_start(first_line)..if last_line + 1 < line_count {
+            self.buffer.line_start(last_line + 1)
         } else {
             self.buffer.len()
         };
@@ -827,90 +862,105 @@ impl CodeEditor {
             }
         }
 
-        // The lines' text, coloured.
+        // The rows' text, coloured: runs are built once per line, then cut per row.
         let byte_start = rope.char_to_byte(visible_chars.start);
         let byte_end = rope.char_to_byte(visible_chars.end);
         let spans = self.syntax.highlights(rope, byte_start..byte_end);
         let mut span_ix = 0;
         let mut lines: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
         let marked = self.marked.clone();
-        for line in first..last {
-            let raw = self.buffer.line_text(line);
-            let line_byte = rope.line_to_byte(line);
-            let (mut shown, offsets) = expand_tabs(&raw, tab);
-            // Display byte offset of each source byte boundary.
-            let mut src_to_shown = Vec::with_capacity(raw.len() + 1);
-            for (ci, (bi, c)) in raw.char_indices().enumerate() {
-                for _ in 0..c.len_utf8() {
-                    src_to_shown.push(offsets[ci]);
+        let mut cached: Option<(usize, String, Vec<usize>, Vec<TextRun>)> = None;
+        for (row, line, span, _) in &rows {
+            if cached.as_ref().is_none_or(|c| c.0 != *line) {
+                let raw = self.buffer.line_text(*line);
+                let line_byte = rope.line_to_byte(*line);
+                let (mut shown, offsets) = expand_tabs(&raw, tab);
+                // Shown byte offset of each source byte boundary.
+                let mut src_to_shown = Vec::with_capacity(raw.len() + 1);
+                for (ci, c) in raw.chars().enumerate() {
+                    for _ in 0..c.len_utf8() {
+                        src_to_shown.push(offsets[ci]);
+                    }
                 }
-                let _ = bi;
+                src_to_shown.push(shown.len());
+                let mut cut = shown.len();
+                if !self.wrap && shown.chars().count() > MAX_DRAWN_COLS {
+                    cut = shown.char_indices().nth(MAX_DRAWN_COLS).map_or(shown.len(), |(i, _)| i);
+                    shown.truncate(cut);
+                }
+                let mut runs: Vec<TextRun> = Vec::new();
+                let mut pos = 0usize;
+                let line_end_byte = line_byte + raw.len();
+                while span_ix < spans.len() && spans[span_ix].0.end <= line_byte {
+                    span_ix += 1;
+                }
+                let mut k = span_ix;
+                while k < spans.len() && spans[k].0.start < line_end_byte {
+                    let (r, hl) = &spans[k];
+                    let s = src_to_shown[r.start.max(line_byte) - line_byte].min(cut);
+                    let e = src_to_shown[r.end.min(line_end_byte) - line_byte].min(cut);
+                    if s > pos {
+                        runs.push(run(s - pos, colors.text.into()));
+                    }
+                    if e > s.max(pos) {
+                        runs.push(run(e - s.max(pos), colors.syntax(*hl).into()));
+                        pos = e;
+                    }
+                    k += 1;
+                }
+                if pos < shown.len() {
+                    runs.push(run(shown.len() - pos, colors.text.into()));
+                }
+                // The IME's composition is underlined.
+                if let Some(m) = marked.as_ref() {
+                    let ls = self.buffer.line_start(*line);
+                    let le = ls + raw.chars().count();
+                    if m.start <= le && m.end >= ls && !m.is_empty() {
+                        let a = offsets[m.start.max(ls) - ls].min(cut);
+                        let b = offsets[m.end.min(le) - ls].min(cut);
+                        runs = underline_runs(runs, a..b, colors.text.into());
+                    }
+                }
+                let mut offsets = offsets;
+                for o in &mut offsets {
+                    *o = (*o).min(cut);
+                }
+                cached = Some((*line, shown, offsets, runs));
             }
-            src_to_shown.push(shown.len());
-            let mut cut = shown.len();
-            if shown.chars().count() > MAX_DRAWN_COLS {
-                cut = shown.char_indices().nth(MAX_DRAWN_COLS).map_or(shown.len(), |(i, _)| i);
-                shown.truncate(cut);
-            }
-            if shown.is_empty() {
+            let Some((_, shown, offsets, runs)) = cached.as_ref() else { continue };
+            let a = offsets[span.start.min(offsets.len() - 1)];
+            let b = offsets[span.end.min(offsets.len() - 1)];
+            if b <= a {
                 continue;
             }
-            // Colour runs over the shown text.
-            let mut runs: Vec<TextRun> = Vec::new();
-            let mut pos = 0usize;
-            let line_end_byte = line_byte + raw.len();
-            while span_ix < spans.len() && spans[span_ix].0.end <= line_byte {
-                span_ix += 1;
-            }
-            let mut k = span_ix;
-            while k < spans.len() && spans[k].0.start < line_end_byte {
-                let (r, hl) = &spans[k];
-                let s = src_to_shown[r.start.max(line_byte) - line_byte].min(cut);
-                let e = src_to_shown[r.end.min(line_end_byte) - line_byte].min(cut);
-                if s > pos {
-                    runs.push(run(s - pos, colors.text.into()));
-                }
-                if e > s.max(pos) {
-                    runs.push(run(e - s.max(pos), colors.syntax(*hl).into()));
-                    pos = e;
-                }
-                k += 1;
-            }
-            if pos < shown.len() {
-                runs.push(run(shown.len() - pos, colors.text.into()));
-            }
-            // The IME's composition is underlined.
-            if let Some(m) = marked.as_ref() {
-                let ls = self.buffer.line_start(line);
-                let le = ls + raw.chars().count();
-                if m.start <= le && m.end >= ls && !m.is_empty() {
-                    let a = offsets[m.start.max(ls) - ls].min(cut);
-                    let b = offsets[m.end.min(le) - ls].min(cut);
-                    runs = underline_runs(runs, a..b, colors.text.into());
-                }
-            }
-            let shaped = text_system.shape_line(SharedString::from(shown), font_size, &runs, None);
-            lines.push((point(px(col_x(0)), px(line_top(line))), shaped));
+            let text = shown[a..b].to_string();
+            let row_runs = slice_runs(runs, a..b);
+            let shaped =
+                text_system.shape_line(SharedString::from(text), font_size, &row_runs, None);
+            lines.push((point(px(col_x(0)), px(row_top(*row))), shaped));
         }
 
-        // Gutter numbers and problem marks.
+        // Gutter numbers (on a line's first row) and problem marks.
         let active_lines: Vec<usize> =
             self.buffer.selections().iter().map(|s| self.buffer.char_to_line(s.head)).collect();
         let mut gutter: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
         let mut gutter_quads: Vec<PaintQuad> = Vec::new();
-        for line in first..last {
+        for (row, line, span, _) in &rows {
+            if span.start != 0 {
+                continue;
+            }
             let number = (line + 1).to_string();
-            let mark = self.marks.iter().filter(|m| m.line == line).map(|m| m.severity).min();
+            let mark = self.marks.iter().filter(|m| m.line == *line).map(|m| m.severity).min();
             let color: Hsla = match mark {
                 Some(Severity::Error) => colors.error.into(),
                 Some(Severity::Warning) => colors.warning.into(),
-                _ if active_lines.contains(&line) => colors.gutter_active.into(),
+                _ if active_lines.contains(line) => colors.gutter_active.into(),
                 _ => colors.gutter_text.into(),
             };
             let len = number.len();
             let shaped = text_system.shape_line(number.into(), font_size, &[run(len, color)], None);
             let x = origin_x + gutter_w - 16. - len as f32 * char_w;
-            gutter.push((point(px(x), px(line_top(line))), shaped));
+            gutter.push((point(px(x), px(row_top(*row))), shaped));
             if let Some(severity) = mark {
                 let dot: Hsla = match severity {
                     Severity::Error => colors.error.into(),
@@ -921,7 +971,7 @@ impl CodeEditor {
                 gutter_quads.push(
                     fill(
                         Bounds::new(
-                            point(px(origin_x + 6.), px(line_top(line) + (line_h - d) / 2.)),
+                            point(px(origin_x + 6.), px(row_top(*row) + (line_h - d) / 2.)),
                             size(px(d), px(d)),
                         ),
                         dot,
@@ -934,14 +984,16 @@ impl CodeEditor {
         // Carets.
         if focused && self.caret_on {
             for s in self.buffer.selections() {
-                let (line, col) = self.buffer.line_col(s.head);
-                if !(first..last).contains(&line) {
+                let (row, x) = self.row_x(s.head);
+                if !(first..last).contains(&row) {
                     continue;
                 }
-                let x = col_x(display_col(&self.buffer.line_text(line), col, tab));
                 let w = if *s == primary { 2. } else { 1.5 };
                 over.push(fill(
-                    Bounds::new(point(px(x - 0.5), px(line_top(line))), size(px(w), px(line_h))),
+                    Bounds::new(
+                        point(px(col_x(x) - 0.5), px(row_top(row))),
+                        size(px(w), px(line_h)),
+                    ),
                     colors.caret,
                 ));
             }
@@ -949,7 +1001,7 @@ impl CodeEditor {
 
         // Scrollbar thumbs (drawn only when there is something to scroll).
         let mut bars: Vec<PaintQuad> = Vec::new();
-        let content_h = (line_count as f32 + OVERSCROLL_LINES) * line_h;
+        let content_h = (row_count as f32 + OVERSCROLL_LINES) * line_h;
         if content_h > height + 1. {
             let thumb_h = (height * height / content_h).max(24.);
             let y = origin_y + (height - thumb_h) * (scroll_y / (content_h - height)).clamp(0., 1.);
@@ -963,9 +1015,10 @@ impl CodeEditor {
                 )
                 .corner_radii(px(4.)),
             );
-            // Problems and the current find match on the track.
+            // Problems on the track.
             for m in &self.marks {
-                let y = origin_y + height * (m.line as f32 / line_count.max(1) as f32);
+                let row = self.line_first_row(m.line);
+                let y = origin_y + height * (row as f32 / row_count.max(1) as f32);
                 let c = if m.severity == Severity::Error { colors.error } else { colors.warning };
                 bars.push(fill(
                     Bounds::new(point(px(origin_x + width - 6.), px(y)), size(px(6.), px(2.))),
@@ -973,9 +1026,8 @@ impl CodeEditor {
                 ));
             }
         }
-        let text_w = width - gutter_w;
         let content_w = (self.widest.min(MAX_DRAWN_COLS) as f32 + 4.) * char_w;
-        if content_w > text_w + 1. {
+        if !self.wrap && content_w > text_w + 1. {
             let thumb_w = (text_w * text_w / content_w).max(24.);
             let x = text_x + (text_w - thumb_w) * (scroll_x / (content_w - text_w)).clamp(0., 1.);
             bars.push(
@@ -992,7 +1044,7 @@ impl CodeEditor {
 
         let text_bounds = Bounds::new(
             point(px(text_x - 2.), bounds.origin.y),
-            size(px((width - gutter_w + 2.).max(0.)), bounds.size.height),
+            size(px((text_w + 2.).max(0.)), bounds.size.height),
         );
         Frame {
             bg: colors.bg.into(),
@@ -1008,21 +1060,103 @@ impl CodeEditor {
         }
     }
 
-    /// The window bounds of a char range's first line (for the IME window).
+    /// The window bounds of a char range's first row (for the IME window).
     fn range_bounds(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
         let g = self.geometry?;
-        let (line, col) = self.buffer.line_col(range.start);
+        let (row, x) = self.row_x(range.start);
+        let (end_row, end_x) = self.row_x(range.end);
+        let left = g.text_x + x as f32 * g.char_w - self.scroll_x;
+        let y = f32::from(g.bounds.origin.y) + row as f32 * g.line_h - self.scroll_y;
+        let w = if end_row == row { (end_x.saturating_sub(x)) as f32 * g.char_w } else { 2. };
+        Some(Bounds::new(point(px(left), px(y)), size(px(w.max(2.)), px(g.line_h))))
+    }
+
+    // ------------------------------------------------------------ rows
+
+    /// Soft wrap is on.
+    pub fn wrap(&self) -> bool {
+        self.wrap
+    }
+
+    pub fn set_wrap(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.wrap = on;
+        self.wrap_map = None;
+        self.scroll_x = 0.;
+        self.autoscroll = true;
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    fn toggle_wrap(&mut self, _: &ToggleWrap, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_wrap(!self.wrap, cx);
+    }
+
+    /// Rebuilds the wrap map for `cols` columns when the text, the width or
+    /// the tab size changed (`force`: the text changed).
+    fn rebuild_wrap(&mut self, cols: usize, force: bool) {
+        if !self.wrap {
+            self.wrap_map = None;
+            return;
+        }
+        let key = (self.buffer.version(), cols, self.buffer.tab_size);
+        if force || self.wrap_map.is_none() || self.wrap_key != key {
+            self.wrap_map = Some(WrapMap::new(self.buffer.rope(), self.buffer.tab_size, cols));
+            self.wrap_key = key;
+        }
+    }
+
+    fn row_count(&self) -> usize {
+        match &self.wrap_map {
+            Some(map) => map.rows(),
+            None => self.buffer.line_count(),
+        }
+    }
+
+    fn line_first_row(&self, line: usize) -> usize {
+        self.wrap_map.as_ref().map_or(line, |m| m.line_row(line))
+    }
+
+    /// The line a row shows, the chars of that line on it, and whether it
+    /// is the line's last row.
+    fn row_span(&self, row: usize) -> (usize, Range<usize>, bool) {
+        match &self.wrap_map {
+            Some(map) => {
+                let (line, seg) = map.row_line(row);
+                let line = line.min(self.buffer.line_count() - 1);
+                let len = self.buffer.line_len(line);
+                (line, map.segment_range(line, seg, len), map.is_last_segment(line, seg))
+            }
+            None => {
+                let line = row.min(self.buffer.line_count() - 1);
+                (line, 0..self.buffer.line_len(line), true)
+            }
+        }
+    }
+
+    /// The row a char offset is on, and its display column in that row.
+    fn row_x(&self, at: usize) -> (usize, usize) {
+        let (line, col) = self.buffer.line_col(at);
         let text = self.buffer.line_text(line);
         let tab = self.buffer.tab_size;
-        let x = g.text_x + display_col(&text, col, tab) as f32 * g.char_w - self.scroll_x;
-        let y = f32::from(g.bounds.origin.y) + line as f32 * g.line_h - self.scroll_y;
-        let end_col = if self.buffer.char_to_line(range.end) == line {
-            display_col(&text, range.end - self.buffer.line_start(line), tab)
-        } else {
-            text.chars().count()
+        let (row, start) = match &self.wrap_map {
+            Some(map) => map.row_of(line, col),
+            None => (line, 0),
         };
-        let w = ((end_col as f32 - display_col(&text, col, tab) as f32) * g.char_w).max(2.);
-        Some(Bounds::new(point(px(x), px(y)), size(px(w), px(g.line_h))))
+        (row, display_col(&text, col, tab) - display_col(&text, start, tab))
+    }
+
+    /// The char offset nearest display column `x` of `row`.
+    fn at_row_x(&self, row: usize, x: usize) -> usize {
+        let (line, span, last) = self.row_span(row);
+        let text = self.buffer.line_text(line);
+        let tab = self.buffer.tab_size;
+        let base = display_col(&text, span.start, tab);
+        let mut c = char_for_display_col(&text, base + x, tab).clamp(span.start, span.end);
+        // The end of a wrapped row is the start of the next one.
+        if !last && c >= span.end && span.end > span.start {
+            c = span.end - 1;
+        }
+        self.buffer.line_start(line) + c
     }
 
     fn utf16_to_char(&self, utf16: usize) -> usize {
@@ -1052,6 +1186,21 @@ fn widest_line(buffer: &Buffer) -> usize {
     let rope = buffer.rope();
     // Very long files: the first lines give a good enough estimate.
     rope.lines().take(50_000).map(|l| line_width(l.chars(), tab)).max().unwrap_or(0)
+}
+
+/// The part of `runs` covering `range` (bytes of the text they style).
+fn slice_runs(runs: &[TextRun], range: Range<usize>) -> Vec<TextRun> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for run in runs {
+        let (s, e) = (at, at + run.len);
+        at = e;
+        let (a, b) = (s.max(range.start), e.min(range.end));
+        if b > a {
+            out.push(TextRun { len: b - a, ..run.clone() });
+        }
+    }
+    out
 }
 
 /// Splits `runs` so `range` (shown bytes) is underlined.
@@ -1162,6 +1311,7 @@ impl Render for CodeEditor {
             .on_action(cx.listener(Self::zoom_out))
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(Self::character_palette))
+            .on_action(cx.listener(Self::toggle_wrap))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1336,6 +1486,23 @@ impl EntityInputHandler for CodeEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_cut_to_a_row() {
+        let base = TextRun {
+            len: 4,
+            font: font("Mono"),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs =
+            vec![base.clone(), TextRun { len: 6, ..base.clone() }, TextRun { len: 3, ..base }];
+        let lens: Vec<usize> = slice_runs(&runs, 2..11).iter().map(|r| r.len).collect();
+        assert_eq!(lens, vec![2, 6, 1]);
+        assert!(slice_runs(&runs, 13..13).is_empty());
+    }
 
     #[test]
     fn underlines_split_runs() {
