@@ -142,6 +142,9 @@ struct Turn {
 /// Our requests awaiting an answer.
 enum Call {
     TurnStart,
+    /// `turn/steer` with this input; when refused (the turn just ended, or
+    /// an app-server without it) the input runs as the next turn instead.
+    Steer(UserInput, String),
     /// For this turn id.
     Interrupt(String),
     RateLimits,
@@ -281,6 +284,18 @@ impl Session {
                         self.end_turn(Vec::new(), Some(end));
                     }
                 },
+                Some(Call::Steer(input, message_id)) => {
+                    // Accepted: the model reads it at its next step.
+                    if result.is_ok() {
+                        self.emit(AgentEvent::MessageRead { message_id });
+                    } else {
+                        if self.turn.is_some() {
+                            self.queued.push_back(input);
+                        } else {
+                            self.start_turn(&input);
+                        }
+                    }
+                }
                 Some(Call::Interrupt(turn_id)) => {
                     // Refused because the turn already ended: nothing to report.
                     if let Err(e) = result
@@ -473,6 +488,26 @@ impl Session {
                     self.queued.push_back(input);
                 } else {
                     self.start_turn(&input);
+                }
+            }
+            // `turn/steer` adds input to the running turn; the model reads it
+            // at its next step. Before the turn's id is known (or while it
+            // is being stopped) the input waits for the next turn.
+            SessionCommand::Steer { input, message_id, .. } => {
+                let running = self
+                    .turn
+                    .as_ref()
+                    .filter(|t| t.cancel_deadline.is_none())
+                    .map(|t| t.id.clone());
+                match running {
+                    Some(Some(turn_id)) => {
+                        let params = map::steer_params(&self.thread_id, &turn_id, &input);
+                        let id = self.t.request("turn/steer", params);
+                        self.calls.insert(id, Call::Steer(input, message_id));
+                    }
+                    Some(None) => self.queued.push_back(input),
+                    None if self.turn.is_some() => self.queued.push_back(input),
+                    None => self.start_turn(&input),
                 }
             }
             SessionCommand::Approve { approval_id, decision } => {

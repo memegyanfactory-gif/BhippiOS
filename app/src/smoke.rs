@@ -114,6 +114,11 @@
 //!   and "Disconnected" in the composer), `composer-queue` (working, with
 //!   two queued messages and one being typed). All in memory: nothing is
 //!   sent or stored.
+//!   Chat polish (2026-11-28), Claude-shaped events in memory:
+//!   `chat-activity` (a running turn: replies between finished activity
+//!   lines and the live line on a running command), `chat-steps` (the
+//!   turn finished and opened: step rows, one command opened to its input
+//!   and output), `chat-tasks` (a running turn with its task list card).
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -276,13 +281,17 @@ pub fn run(
                     "avatar-picker" => workspace.demo_avatar_picker(true, cx),
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
-                    | "question-card" | "composer-attachments" => {
+                    | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
+                    | "chat-tasks" => {
                         let demo = match show.as_str() {
                             "home" => bhippi_ui::ChatDemo::Home,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
                             "chat-failed" => bhippi_ui::ChatDemo::Failed,
                             "usage-limits" => bhippi_ui::ChatDemo::Limits,
                             "question-card" => bhippi_ui::ChatDemo::Question,
+                            "chat-activity" => bhippi_ui::ChatDemo::Activity,
+                            "chat-steps" => bhippi_ui::ChatDemo::Steps,
+                            "chat-tasks" => bhippi_ui::ChatDemo::Tasks,
                             "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
@@ -291,7 +300,12 @@ pub fn run(
                         // the question card and chips at a readable width).
                         if matches!(
                             show.as_str(),
-                            "usage-limits" | "question-card" | "composer-attachments"
+                            "usage-limits"
+                                | "question-card"
+                                | "composer-attachments"
+                                | "chat-activity"
+                                | "chat-steps"
+                                | "chat-tasks"
                         ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);

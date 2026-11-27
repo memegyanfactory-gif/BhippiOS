@@ -196,7 +196,14 @@ impl AgentAdapter for AcpAdapter {
     fn capabilities(&self) -> Capabilities {
         // What this adapter can carry; whether a given agent uses it shows up
         // at runtime (e.g. `Usage` only when the agent reports numbers).
-        Capabilities { images: false, resume: true, mcp: true, usage: true, plan: true }
+        Capabilities {
+            images: false,
+            resume: true,
+            mcp: true,
+            usage: true,
+            plan: true,
+            steer: false,
+        }
     }
 
     /// `logged_in` is `Some(false)` once a model probe found the agent signed

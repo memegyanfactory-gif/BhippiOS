@@ -178,7 +178,7 @@ impl AgentAdapter for CodexAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true }
+        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true, steer: true }
     }
 
     async fn detect(&self) -> Option<Install> {

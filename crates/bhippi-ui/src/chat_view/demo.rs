@@ -1,0 +1,280 @@
+//! Made-up turns for the smoke run's screenshots of the activity lines,
+//! step rows and the task card, shaped like Claude Code's own events (tool
+//! inputs as JSON, commands with descriptions, thinking between replies).
+//! In memory only: nothing is sent or stored.
+
+use bhippi_protocol::{AgentEvent, ChatStatus, PlanItem, PlanItemStatus, ToolKind};
+use serde_json::json;
+
+/// Events with the time each happened (Unix ms).
+pub type Timed = Vec<(AgentEvent, i64)>;
+
+fn user(id: &str, text: &str) -> AgentEvent {
+    AgentEvent::UserMessage { message_id: id.into(), text: text.into(), files: Vec::new() }
+}
+
+fn status(status: ChatStatus) -> AgentEvent {
+    AgentEvent::Status { status }
+}
+
+fn think(id: &str, text: &str) -> AgentEvent {
+    AgentEvent::ThinkingDelta { message_id: id.into(), text: text.into() }
+}
+
+fn say(id: &str, text: &str) -> AgentEvent {
+    AgentEvent::MessageDone { message_id: id.into(), text: text.into() }
+}
+
+fn tool(id: &str, kind: ToolKind, title: &str, input: serde_json::Value) -> AgentEvent {
+    AgentEvent::ToolStart {
+        tool_call_id: id.into(),
+        kind,
+        title: title.into(),
+        input: Some(input.to_string()),
+    }
+}
+
+fn end(id: &str, ok: bool, output: &str) -> AgentEvent {
+    AgentEvent::ToolEnd {
+        tool_call_id: id.into(),
+        ok,
+        output: (!output.is_empty()).then(|| output.to_string()),
+    }
+}
+
+const LOG_TAIL: &str = "2026-11-28 09:41:02 hook: PostToolUse matched Edit\n\
+2026-11-28 09:41:02 hook: reading tool_input.path\n\
+2026-11-28 09:41:02 hook: field missing, skipping\n\
+2026-11-28 09:41:07 hook: PostToolUse matched Write\n\
+2026-11-28 09:41:07 hook: reading tool_input.path\n\
+2026-11-28 09:41:07 hook: field missing, skipping\n\
+2026-11-28 09:42:15 hook: PostToolUse matched Edit\n\
+2026-11-28 09:42:15 hook: reading tool_input.path\n\
+2026-11-28 09:42:15 hook: field missing, skipping\n\
+2026-11-28 09:43:30 hook: PostToolUse matched MultiEdit\n\
+2026-11-28 09:43:30 hook: reading tool_input.path\n\
+2026-11-28 09:43:30 hook: field missing, skipping\n\
+2026-11-28 09:44:01 hook: session ended\n\
+2026-11-28 09:44:01 hook: 4 events, 0 handled\n\
+2026-11-28 09:44:01 hook: exit 0";
+
+/// The first steps of the hook-fix turn: thinking, a reply, a command, a
+/// read, a search, another reply and an edit. `t0` is the turn's start.
+fn hook_turn_start(t0: i64) -> Timed {
+    let s = 1_000;
+    vec![
+        (user("x-u", "The format hook isn't firing after edits. Find out why and fix it."), t0),
+        (status(ChatStatus::Running), t0),
+        (
+            think("x-t1", "The hook runs on PostToolUse. Its log should say whether it matched."),
+            t0 + 2 * s,
+        ),
+        (say("x-a1", "I'll check the newest hook log first."), t0 + 4 * s),
+        (
+            tool(
+                "x-b1",
+                ToolKind::Bash,
+                "ls -t ~/.claude/logs | head -1 | xargs tail -15",
+                json!({
+                    "command": "ls -t ~/.claude/logs | head -1 | xargs tail -15",
+                    "description": "Find newest log file and show its tail"
+                }),
+            ),
+            t0 + 5 * s,
+        ),
+        (end("x-b1", true, LOG_TAIL), t0 + 7 * s),
+        (
+            tool(
+                "x-r1",
+                ToolKind::Read,
+                "Read D:\\Projects\\tools\\src\\hook.rs",
+                json!({ "file_path": "D:\\Projects\\tools\\src\\hook.rs" }),
+            ),
+            t0 + 8 * s,
+        ),
+        (
+            end(
+                "x-r1",
+                true,
+                "fn handle(event: &Value) {\n    let path = event[\"tool_input\"][\"path\"].as_str();\n}",
+            ),
+            t0 + 9 * s,
+        ),
+        (
+            tool(
+                "x-g1",
+                ToolKind::Search,
+                "Search for tool_input",
+                json!({ "pattern": "tool_input", "output_mode": "content" }),
+            ),
+            t0 + 10 * s,
+        ),
+        (
+            end("x-g1", true, "src/hook.rs:14:    let path = event[\"tool_input\"][\"path\"]"),
+            t0 + 11 * s,
+        ),
+        (
+            think("x-t2", "Claude Code sends file_path, not path. One field name to change."),
+            t0 + 12 * s,
+        ),
+        (
+            say(
+                "x-a2",
+                "The hook reads `tool_input.path`, but edits send `file_path`, so every event is skipped. Now the edit:",
+            ),
+            t0 + 15 * s,
+        ),
+        (
+            tool(
+                "x-e1",
+                ToolKind::Edit,
+                "Edit D:\\Projects\\tools\\src\\hook.rs",
+                json!({
+                    "file_path": "D:\\Projects\\tools\\src\\hook.rs",
+                    "old_string": "    let path = event[\"tool_input\"][\"path\"].as_str();\n    let Some(path) = path else { return };",
+                    "new_string": "    let input = &event[\"tool_input\"];\n    // Edit, Write and MultiEdit send file_path.\n    let path = input[\"file_path\"].as_str().or(input[\"path\"].as_str());\n    let Some(path) = path else {\n        log::debug!(\"no file in {input}\");\n        return;\n    };"
+                }),
+            ),
+            t0 + 17 * s,
+        ),
+        (end("x-e1", true, ""), t0 + 18 * s),
+    ]
+}
+
+/// A turn still running: its replies and finished step groups, and a test
+/// command under way (the live line says "Running the hook tests").
+pub fn running_turn(now: i64) -> Timed {
+    let t0 = now - 6 * 60_000 - 43_000;
+    let mut events = hook_turn_start(t0);
+    events.extend([
+        (
+            tool(
+                "x-b2",
+                ToolKind::Bash,
+                "cargo test -p tools hook",
+                json!({ "command": "cargo test -p tools hook", "description": "Run the hook tests" }),
+            ),
+            now - 9_000,
+        ),
+        (AgentEvent::Activity { text: Some("Running the hook tests".into()) }, now - 8_500),
+        // Typed while it works: sent into the turn, not read yet.
+        (user("x-u2", "Also cover MultiEdit in the tests."), now - 3_000),
+        (
+            AgentEvent::Usage {
+                input_tokens: Some(48_000),
+                output_tokens: Some(3_100),
+                cache_tokens: None,
+                cost_usd: None,
+                context_used: Some(51_000),
+                context_limit: Some(200_000),
+            },
+            now - 8_000,
+        ),
+    ]);
+    events
+}
+
+/// The same turn, finished: the tests ran, one failed run and a fix, and
+/// the answer.
+pub fn finished_turn(now: i64) -> Timed {
+    let t0 = now - 4 * 60_000;
+    let s = 1_000;
+    let mut events = hook_turn_start(t0);
+    events.extend([
+        (
+            tool(
+                "x-b2",
+                ToolKind::Bash,
+                "cargo test -p tools hook",
+                json!({ "command": "cargo test -p tools hook", "description": "Run the hook tests" }),
+            ),
+            t0 + 20 * s,
+        ),
+        (
+            end(
+                "x-b2",
+                true,
+                "   Compiling tools v0.3.1\n    Finished test profile in 6.2s\n     Running unittests src/lib.rs\n\nrunning 4 tests\ntest hook::reads_file_path ... ok\ntest hook::falls_back_to_path ... ok\ntest hook::skips_without_a_file ... ok\ntest hook::formats_rust_files ... ok\n\ntest result: ok. 4 passed; 0 failed",
+            ),
+            t0 + 31 * s,
+        ),
+        (
+            say(
+                "x-a3",
+                "Fixed. The hook now reads `file_path` (and still accepts `path`), so it runs after every edit:\n\n```rust\nlet path = input[\"file_path\"].as_str().or(input[\"path\"].as_str());\n```\n\nAll 4 hook tests pass.",
+            ),
+            t0 + 40 * s,
+        ),
+        (
+            AgentEvent::TurnSummary {
+                detail: "hook reads file_path now; 4/4 hook tests pass".into(),
+                needs_action: None,
+            },
+            t0 + 41 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 41 * s),
+    ]);
+    events
+}
+
+/// The keys that open the finished turn, its middle step group and the
+/// command inside it, so the screenshot shows step rows and a detail.
+pub fn finished_open_keys() -> Vec<String> {
+    vec!["turn:x-u".into(), "group:x-b1".into(), "tool:x-b1".into(), "group:x-e1".into()]
+}
+
+/// A running turn that keeps a task list (TodoWrite), with steps after it.
+pub fn tasks_turn(now: i64) -> Timed {
+    let t0 = now - 2 * 60_000 - 5_000;
+    let s = 1_000;
+    let todo = |content: &str, status: PlanItemStatus| PlanItem { content: content.into(), status };
+    let items = vec![
+        todo("Find why the format hook is skipped", PlanItemStatus::Completed),
+        todo("Read the field Claude Code sends", PlanItemStatus::Completed),
+        todo("Fix the field name in hook.rs", PlanItemStatus::InProgress),
+        todo("Add tests for Edit, Write and MultiEdit", PlanItemStatus::Pending),
+        todo("Run the hook tests", PlanItemStatus::Pending),
+    ];
+    let todos: Vec<serde_json::Value> = items
+        .iter()
+        .map(|i| {
+            let status = match i.status {
+                PlanItemStatus::Pending => "pending",
+                PlanItemStatus::InProgress => "in_progress",
+                PlanItemStatus::Completed => "completed",
+            };
+            json!({ "content": i.content, "status": status, "activeForm": i.content })
+        })
+        .collect();
+    vec![
+        (user("y-u", "Fix the format hook and cover it with tests."), t0),
+        (status(ChatStatus::Running), t0),
+        (say("y-a1", "Here is the plan:"), t0 + 3 * s),
+        (tool("y-todo", ToolKind::Other, "Update the plan", json!({ "todos": todos })), t0 + 4 * s),
+        (AgentEvent::PlanUpdate { items }, t0 + 4 * s),
+        (end("y-todo", true, "Todos have been modified successfully"), t0 + 4 * s),
+        (
+            tool(
+                "y-r1",
+                ToolKind::Read,
+                "Read D:\\Projects\\tools\\src\\hook.rs",
+                json!({ "file_path": "D:\\Projects\\tools\\src\\hook.rs" }),
+            ),
+            t0 + 6 * s,
+        ),
+        (end("y-r1", true, "fn handle(event: &Value) { … }"), t0 + 7 * s),
+        (
+            tool(
+                "y-e1",
+                ToolKind::Edit,
+                "Edit D:\\Projects\\tools\\src\\hook.rs",
+                json!({
+                    "file_path": "D:\\Projects\\tools\\src\\hook.rs",
+                    "old_string": "input[\"path\"]",
+                    "new_string": "input[\"file_path\"]\n        .as_str()\n        .or(input[\"path\"].as_str())"
+                }),
+            ),
+            t0 + 9 * s,
+        ),
+    ]
+}

@@ -1,13 +1,13 @@
 //! Turns parsed markdown blocks into GPUI elements.
 
 use gpui::{
-    AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, IntoElement,
-    ParentElement, Pixels, SharedString, StrikethroughStyle, StyledText, TextRun, UnderlineStyle,
-    div, prelude::*, px, relative,
+    AnyElement, App, ClipboardItem, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText,
+    IntoElement, ParentElement, Pixels, SharedString, StrikethroughStyle, StyledText, TextRun,
+    UnderlineStyle, div, prelude::*, px, relative,
 };
 
 use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
-use crate::theme::{RADIUS, TEXT_META, Theme};
+use crate::theme::{RADIUS, RADIUS_SM, TEXT_META, Theme};
 
 /// Fonts, sizes and colors for rendered markdown.
 #[derive(Debug, Clone)]
@@ -136,17 +136,41 @@ impl Ctx<'_> {
             .border_1()
             .border_color(theme.code_border)
             .overflow_hidden()
-            .child(
+            .child({
+                // The language at the left, Copy at the right.
+                let copy_text = code.trim_end_matches('\n').to_string();
+                let (faint, hover_text, hover_bg) = (theme.text_faint, theme.text, theme.bg_hover);
                 div()
-                    .px(px(14.))
-                    .pt(px(8.))
-                    .pb(px(2.))
+                    .flex()
+                    .items_center()
+                    .pl(px(14.))
+                    .pr(px(6.))
+                    .pt(px(4.))
                     .font(self.style.font.clone())
                     .text_size(px(TEXT_META))
                     .line_height(relative(1.4))
                     .text_color(theme.text_faint)
-                    .child(SharedString::from(language.unwrap_or("text").to_string())),
-            )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(SharedString::from(language.unwrap_or("text").to_string())),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id}-copy")))
+                            .flex_none()
+                            .px(px(8.))
+                            .py(px(2.))
+                            .rounded(px(RADIUS_SM))
+                            .text_color(faint)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(hover_text).bg(hover_bg))
+                            .child("Copy")
+                            .on_click(move |_, _, cx: &mut App| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                            }),
+                    )
+            })
             .child(
                 scroller.child(
                     div()

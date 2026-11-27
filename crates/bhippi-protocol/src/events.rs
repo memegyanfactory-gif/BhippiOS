@@ -219,6 +219,31 @@ pub enum AgentEvent {
         message_id: String,
         text: String,
     },
+    /// What the agent is doing right now, in its own present-tense words
+    /// ("Pinging localhost 8 times"; Claude Code's `task_summary`). `None`
+    /// clears it. Live only: not kept in the chat's log.
+    Activity {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// How much the agent has thought so far in the current step (Claude
+    /// Code's `thinking_tokens`, an estimate). Live only: not kept.
+    ThinkingProgress {
+        tokens: u64,
+    },
+    /// The agent took in a message the user sent while its turn ran
+    /// (`SessionCommand::Steer`): until then the message shows as waiting.
+    MessageRead {
+        message_id: String,
+    },
+    /// The agent's one-line summary of the turn that just ended (Claude
+    /// Code's `post_turn_summary`), e.g. "ping to 127.0.0.1: 8/8 received".
+    /// `needs_action` says what the user has to do, when anything.
+    TurnSummary {
+        detail: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        needs_action: Option<String>,
+    },
     ToolStart {
         tool_call_id: String,
         kind: ToolKind,
@@ -505,6 +530,10 @@ impl AgentEvent {
             Self::MessageDelta { .. } => "message-delta",
             Self::MessageDone { .. } => "message-done",
             Self::ThinkingDelta { .. } => "thinking-delta",
+            Self::Activity { .. } => "activity",
+            Self::ThinkingProgress { .. } => "thinking-progress",
+            Self::MessageRead { .. } => "message-read",
+            Self::TurnSummary { .. } => "turn-summary",
             Self::ToolStart { .. } => "tool-start",
             Self::ToolUpdate { .. } => "tool-update",
             Self::ToolEnd { .. } => "tool-end",

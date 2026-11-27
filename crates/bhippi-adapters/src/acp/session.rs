@@ -732,7 +732,7 @@ impl Session {
 
     fn on_command(&mut self, command: SessionCommand) {
         match command {
-            SessionCommand::Send(input) => {
+            SessionCommand::Send(input) | SessionCommand::Steer { input, .. } => {
                 if self.turn.is_some() {
                     self.queued.push_back(input);
                 } else {

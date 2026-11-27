@@ -152,6 +152,19 @@ pub struct UserMessage {
     /// The message is a handoff brief from this chat (shown as a brief card,
     /// not a bubble): the first message after a "Continued from" link.
     pub brief_from: Option<String>,
+    /// Sent while a turn ran: it went into that turn (the agent reads it
+    /// at its next step) rather than starting a turn of its own.
+    pub mid_turn: bool,
+    /// The agent said it took this mid-turn message in (`MessageRead`).
+    pub read: bool,
+}
+
+/// The agent's own one-line summary of a finished turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnNote {
+    pub detail: String,
+    /// What the user has to do, when anything.
+    pub needs_action: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +305,12 @@ pub struct Transcript {
     /// A "Continued from" link was just added: the next user message is its brief.
     brief_from_next: Option<String>,
     tasks: Vec<TaskInfo>,
+    /// What the agent says it is doing right now (live; cleared at turn end).
+    activity: Option<String>,
+    /// Thinking tokens so far in the current step (live).
+    thinking_tokens: Option<u64>,
+    /// The agent's summary of each finished turn, by the turn's message id.
+    turn_notes: HashMap<String, TurnNote>,
     task_index: HashMap<String, usize>,
     /// Each subagent's group, by the group's first task id.
     task_group: HashMap<String, String>,
@@ -327,6 +346,22 @@ impl Transcript {
     }
 
     /// The most recent plan, empty when the agent has not reported one.
+    /// What the agent says it is doing right now ("Pinging localhost 8
+    /// times"), while a turn runs.
+    pub fn activity(&self) -> Option<&str> {
+        self.activity.as_deref()
+    }
+
+    /// Thinking tokens so far in the current step, while it thinks.
+    pub fn thinking_tokens(&self) -> Option<u64> {
+        self.thinking_tokens
+    }
+
+    /// The agent's summary of the turn started by `message_id`.
+    pub fn turn_note(&self, message_id: &str) -> Option<&TurnNote> {
+        self.turn_notes.get(message_id)
+    }
+
     pub fn plan(&self) -> &[PlanItem] {
         &self.plan
     }
@@ -655,8 +690,44 @@ impl Transcript {
                 merge(&mut usage.context_limit, *context_limit);
                 None
             }
+            AgentEvent::Activity { text } => {
+                self.activity = text.clone();
+                None
+            }
+            AgentEvent::ThinkingProgress { tokens } => {
+                self.thinking_tokens = Some(*tokens);
+                None
+            }
+            AgentEvent::TurnSummary { detail, needs_action } => {
+                // The turn's first message (not one sent mid-turn).
+                let owner = self.items.iter().rev().find_map(|item| match item {
+                    TranscriptItem::User(m) if !m.mid_turn => Some(m.message_id.clone()),
+                    _ => None,
+                });
+                let owner = owner?;
+                self.turn_notes.insert(
+                    owner.clone(),
+                    TurnNote { detail: detail.clone(), needs_action: needs_action.clone() },
+                );
+                self.find(&Key::User(owner))
+            }
+            AgentEvent::MessageRead { message_id } => {
+                let ix = self.find(&Key::User(message_id.clone()))?;
+                match self.items.get_mut(ix) {
+                    Some(TranscriptItem::User(m)) if !m.read => {
+                        m.read = true;
+                        Some(ix)
+                    }
+                    _ => None,
+                }
+            }
             AgentEvent::Status { status } => {
                 self.status = *status;
+                if !matches!(status, ChatStatus::Running | ChatStatus::Waiting | ChatStatus::Queued)
+                {
+                    self.activity = None;
+                    self.thinking_tokens = None;
+                }
                 match status {
                     ChatStatus::Waiting | ChatStatus::Queued => None,
                     ChatStatus::Idle
@@ -755,6 +826,11 @@ impl Transcript {
             text: text.to_string(),
             files: files.to_vec(),
             brief_from: self.brief_from_next.take(),
+            mid_turn: matches!(
+                self.status,
+                ChatStatus::Running | ChatStatus::Waiting | ChatStatus::Queued
+            ),
+            read: false,
         });
         let ix = self.push(Some(key), item);
         self.last_user_ix = Some(ix);
@@ -1090,6 +1166,46 @@ mod tests {
     }
 
     #[test]
+    fn a_message_sent_while_a_turn_runs_belongs_to_it() {
+        let t = Transcript::from_events(&[
+            user("u1", "fix it"),
+            AgentEvent::Status { status: ChatStatus::Running },
+            user("u2", "also the docs"),
+            AgentEvent::Status { status: ChatStatus::Idle },
+            user("u3", "thanks"),
+        ]);
+        let mid: Vec<bool> = t
+            .items()
+            .iter()
+            .filter_map(|i| match i {
+                TranscriptItem::User(m) => Some(m.mid_turn),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(mid, vec![false, true, false]);
+    }
+
+    #[test]
+    fn live_activity_read_marks_and_turn_notes() {
+        let mut t = Transcript::from_events(&[
+            user("u1", "ping"),
+            AgentEvent::Status { status: ChatStatus::Running },
+            AgentEvent::Activity { text: Some("Pinging localhost 8 times".into()) },
+            AgentEvent::ThinkingProgress { tokens: 207 },
+            user("u2", "and count them"),
+        ]);
+        assert_eq!(t.activity(), Some("Pinging localhost 8 times"));
+        assert_eq!(t.thinking_tokens(), Some(207));
+        assert!(t.apply(&AgentEvent::MessageRead { message_id: "u2".into() }).is_some());
+        assert!(matches!(&t.items()[1], TranscriptItem::User(m) if m.mid_turn && m.read));
+        t.apply(&AgentEvent::TurnSummary { detail: "8/8 received".into(), needs_action: None });
+        assert_eq!(t.turn_note("u1").map(|n| n.detail.as_str()), Some("8/8 received"));
+        t.apply(&AgentEvent::Status { status: ChatStatus::Idle });
+        assert_eq!(t.activity(), None);
+        assert_eq!(t.thinking_tokens(), None);
+    }
+
+    #[test]
     fn deltas_accumulate_into_one_message() {
         let t = Transcript::from_events(&[user("u1", "hi"), delta("m1", "Hel"), delta("m1", "lo")]);
         assert_eq!(t.len(), 2);
@@ -1099,7 +1215,9 @@ mod tests {
                 message_id: "u1".into(),
                 text: "hi".into(),
                 files: Vec::new(),
-                brief_from: None
+                brief_from: None,
+                mid_turn: false,
+                read: false,
             })
         );
         assert_eq!(assistant_texts(&t), vec![("m1", "Hello", false)]);

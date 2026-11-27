@@ -585,6 +585,26 @@ impl ChatView {
                 .text_color(theme.text_muted)
                 .child(icon(Icon::ListTodo).size(px(ICON_XS)).text_color(theme.text_faint))
                 .child(div().max_w(px(260.)).truncate().child(message.text.clone()))
+                // Into the running turn at once (agents that read messages mid-turn).
+                .when(self.steers(), |chip| {
+                    let (hover_text, muted) = (theme.text, theme.text_muted);
+                    chip.child(
+                        div()
+                            .id(("queued-send-now", id as usize))
+                            .flex_none()
+                            .px(px(6.))
+                            .rounded(px(RADIUS_SM - 2.))
+                            .text_color(muted)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover).text_color(hover_text))
+                            .child("Send now")
+                            .tooltip(tooltip("Send into the running turn now"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.send_queued_now(id, cx);
+                            })),
+                    )
+                })
                 .child(
                     div()
                         .id(("queued-remove", id as usize))

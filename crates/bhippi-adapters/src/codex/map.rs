@@ -178,6 +178,14 @@ pub(crate) fn thread_params(
 
 /// Params of `turn/start`. `model` and `mode` are overrides that Codex keeps
 /// for later turns too (schema: "for this turn and subsequent turns").
+/// `turn/steer`: more input for the running turn `turn_id` (the same input
+/// items as `turn/start`; `expectedTurnId` makes a late steer fail instead
+/// of landing in another turn).
+pub(crate) fn steer_params(thread_id: &str, turn_id: &str, input: &UserInput) -> Value {
+    let start = turn_params(thread_id, input, None, None, None);
+    json!({ "threadId": thread_id, "input": start["input"], "expectedTurnId": turn_id })
+}
+
 pub(crate) fn turn_params(
     thread_id: &str,
     input: &UserInput,

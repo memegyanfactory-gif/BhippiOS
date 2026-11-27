@@ -4,12 +4,14 @@
 
 mod attach;
 mod chrome;
+mod demo;
 mod dictation;
 mod limits_popover;
 mod picker;
 pub mod question;
 pub mod queue;
 pub mod status_line;
+mod steps_view;
 pub mod turns;
 
 use crate::kit::Ellipsis as _;
@@ -25,9 +27,9 @@ use bhippi_protocol::{
 };
 use gpui::{
     AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
-    FontWeight, HighlightStyle, Hsla, KeyBinding, ListAlignment, ListOffset, ListState,
-    MouseButton, Pixels, ScrollHandle, SharedString, Stateful, StyleRefinement, StyledText,
-    Subscription, Task, Window, actions, div, font, list, prelude::*, px, relative,
+    FontWeight, Hsla, KeyBinding, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
+    ScrollHandle, SharedString, Stateful, StyleRefinement, Subscription, Task, Window, actions,
+    div, font, list, prelude::*, px, relative,
 };
 
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
@@ -36,7 +38,7 @@ pub use self::picker::provider_mark;
 use self::queue::{ComposerAction, SendQueue};
 use self::status_line::StatusLine;
 use self::turns::{TurnClock, TurnSpan};
-use crate::activity::{self, Span, ToolSummary};
+use crate::activity;
 use crate::composer::{ComposerChoice, PickerState, ProviderOption, ProviderStatus};
 use crate::icons::{Icon, icon};
 use crate::markdown::{
@@ -49,7 +51,7 @@ use crate::theme::{
 };
 use crate::transcript::{
     AccountChange, AccountNotice, Approval, ApprovalState, ErrorNotice, HandoffLink, HandoffReport,
-    SubagentGroup, TaskInfo, TaskState, ToolCall, ToolState, Transcript, TranscriptItem,
+    SubagentGroup, TaskInfo, TaskState, Transcript, TranscriptItem,
 };
 
 const KEY_CONTEXT: &str = "BhippiChatView";
@@ -57,12 +59,16 @@ const KEY_CONTEXT: &str = "BhippiChatView";
 const COMPOSER_CONTEXT: &str = "BhippiComposer";
 /// Width of the readable column inside the chat area.
 pub const COLUMN_WIDTH: f32 = 760.;
-/// Tool output beyond this many trailing lines is elided in expanded cards.
-const TOOL_OUTPUT_LINES: usize = 40;
 /// The composer's text while a turn runs.
 pub const BUSY_PLACEHOLDER: &str = "Queue after current task · Tab to steer";
+/// The composer's text while a turn runs, for an agent that reads messages
+/// mid-turn: Enter sends into the running turn.
+pub const STEER_PLACEHOLDER: &str = "Message the agent while it works · Alt+Enter to queue";
+/// The same for an agent that only reads messages between turns.
+pub const QUEUE_ONLY_PLACEHOLDER: &str =
+    "This agent reads messages after its turn: Enter queues · Tab to steer";
 
-actions!(bhippi_chat_view, [Stop, Steer, ToggleDictation]);
+actions!(bhippi_chat_view, [Stop, Steer, QueueMessage, SendNowMessage, ToggleDictation]);
 
 /// Registers the chat view's key bindings (Escape stops a running agent; the
 /// model picker's keys). Call after `text_input::init`.
@@ -92,7 +98,11 @@ pub fn bind_keys(cx: &mut App, stop: &str, dictate: &str) {
 /// when no turn runs).
 pub fn bind_late_keys(cx: &mut App) {
     let context = format!("{COMPOSER_CONTEXT} > BhippiTextInput");
-    cx.bind_keys([KeyBinding::new("tab", Steer, Some(&context))]);
+    cx.bind_keys([
+        KeyBinding::new("tab", Steer, Some(&context)),
+        KeyBinding::new("alt-enter", QueueMessage, Some(&context)),
+        KeyBinding::new("ctrl-enter", SendNowMessage, Some(&context)),
+    ]);
 }
 
 /// What the chat view asks of its host beyond the chat itself.
@@ -135,6 +145,14 @@ pub enum ChatDemo {
     Question,
     /// The composer with an image and a file attached.
     Attachments,
+    /// A turn at work: replies between finished activity lines, and the
+    /// live line on a running command ("Running the hook tests").
+    Activity,
+    /// The same turn finished and opened: its step rows, one command
+    /// opened to its input and output.
+    Steps,
+    /// A running turn with its task list card.
+    Tasks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +160,16 @@ pub enum ChatViewEvent {
     /// The user sent a message. The view does not add it to the transcript:
     /// the core echoes it back as `AgentEvent::UserMessage`.
     Send(String),
+    /// A message typed while the turn runs, for the running turn: the
+    /// agent reads it at its next step (the host sends it as a steer). Like
+    /// `Send` when no turn runs by the time it arrives.
+    SendNow {
+        text: String,
+        files: Vec<PathBuf>,
+        /// "Send now" / Ctrl+Enter: the agent takes it at once rather than
+        /// after its running steps.
+        now: bool,
+    },
     /// A message with files attached (images included). Like `Send`.
     SendFiles {
         text: String,
@@ -218,6 +246,22 @@ enum Extra {
     /// "Worked for 46s ⌄".
     Summary,
 }
+
+/// What a row is, for the space above it ([`ChatView::row_top`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    Divider,
+    User,
+    /// An assistant reply's text.
+    Prose,
+    /// An activity line (steps, a folded turn).
+    Step,
+    /// Anything else: cards and notices.
+    Card,
+}
+
+/// How long new content takes to fade and rise in.
+const APPEAR: Duration = Duration::from_millis(240);
 
 /// The transcript list as a view of its own, drawn cached: the live status
 /// line redraws without laying the transcript out again. It
@@ -301,6 +345,10 @@ pub struct ChatView {
     /// When each thinking block started and, once over, how long it took.
     /// Known only for blocks seen live.
     thinking_times: HashMap<String, (Instant, Option<Duration>)>,
+    /// When items that arrived live were added (by index), so they fade in.
+    born: HashMap<usize, Instant>,
+    /// Bumped on every load, so fade-in ids never repeat across chats.
+    born_epoch: u64,
     /// Redraws once a second while subagents run, for their elapsed times.
     ticker: Option<Task<()>>,
     /// When each turn started and ended, and whether it failed.
@@ -334,7 +382,12 @@ pub struct ChatView {
     rename_subscription: Option<Subscription>,
     /// Which placeholder the composer shows (busy or not), to change it only
     /// when that flips.
-    placeholder_busy: Option<bool>,
+    placeholder_busy: Option<(bool, bool)>,
+    /// The chat's agent reads messages sent while its turn runs: Enter
+    /// sends them into the turn instead of queuing them.
+    can_steer: bool,
+    /// The smoke run's demo pinned `can_steer` (the host does not change it).
+    steer_demo: bool,
     /// The local time zone's offset from UTC, for divider times.
     utc_offset: i64,
     /// Providers, the current choice and the open picker's selection.
@@ -433,6 +486,8 @@ impl ChatView {
             expanded: HashSet::new(),
             markdown: HashMap::new(),
             thinking_times: HashMap::new(),
+            born: HashMap::new(),
+            born_epoch: 0,
             ticker: None,
             clock: TurnClock::default(),
             spans: Vec::new(),
@@ -451,6 +506,8 @@ impl ChatView {
             rename: None,
             rename_subscription: None,
             placeholder_busy: None,
+            can_steer: false,
+            steer_demo: false,
             utc_offset: chrono::Local::now().offset().local_minus_utc() as i64,
             picker: PickerState::default(),
             picker_open: false,
@@ -599,11 +656,18 @@ impl ChatView {
         self.expanded.clear();
         self.markdown.clear();
         self.split.clear();
+        // Stored times say how long each thinking block took.
+        let now = Instant::now();
+        self.thinking_times = turns::thinking_spans(&events)
+            .into_iter()
+            .map(|(id, ms)| (id, (now, Some(Duration::from_millis(ms)))))
+            .collect();
         self.rows.clear();
         self.item_rows.clear();
         self.rebuild_rows(0);
         self.list_state.reset(self.rows.len());
-        self.thinking_times.clear();
+        self.born.clear();
+        self.born_epoch += 1;
         self.question_ui = None;
         self.sync_question(cx);
         self.sync_ticker(cx);
@@ -635,14 +699,39 @@ impl ChatView {
             event,
             AgentEvent::UserMessage { .. } | AgentEvent::Status { .. } | AgentEvent::Error { .. }
         );
-        let mut first = self.track_thinking(event).map(|ix| (ix, 0));
+        let thought = self.track_thinking(event).map(|ix| self.anchor(ix));
+        let mut first = thought.map(|ix| (ix, 0));
         if turn_change && let Some(ix) = self.spans.iter().rev().take(2).map(|s| s.user_ix).min() {
             first = Some(first.map_or((ix, 0), |f| f.min((ix, 0))));
         }
         if let AgentEvent::MessageDelta { message_id, .. } = event {
             self.split.insert(message_id.clone());
         }
-        if let Some(changed) = self.transcript.apply(event) {
+        let len_before = self.transcript.len();
+        let applied = self.transcript.apply(event);
+        // New items fade in; old entries are let go once they finished.
+        if self.transcript.len() > len_before {
+            let now = Instant::now();
+            self.born.retain(|_, at| at.elapsed() < APPEAR);
+            for ix in len_before..self.transcript.len() {
+                self.born.insert(ix, now);
+            }
+        }
+        // A step group that was hidden while it ran (the live line said
+        // what it did) fades in as its summary when its step ends.
+        let ended = match event {
+            AgentEvent::ToolEnd { .. } => applied.map(|ix| self.anchor(ix)),
+            _ => thought,
+        };
+        if let Some(start) = ended
+            && let Some(group) = activity::group_at(self.transcript.items(), start)
+            && !self.group_running(group)
+            && group_key(self.transcript.items(), start)
+                .is_some_and(|key| !self.expanded.contains(&key))
+        {
+            self.born.insert(start, Instant::now());
+        }
+        if let Some(changed) = applied {
             // A live message only changes from its unfinished tail on.
             let blocks = self.update_split_markdown(changed).unwrap_or(0);
             // A tool call changes its group's summary line, drawn at the group's start.
@@ -693,7 +782,14 @@ impl ChatView {
 
     /// The live status line and the composer's placeholder follow the chat.
     fn sync_live(&mut self, cx: &mut Context<Self>) {
-        let live = turns::live_status(self.transcript.items(), self.transcript.status());
+        let live =
+            turns::live_status(self.transcript.items(), self.transcript.status()).map(|live| {
+                turns::with_agent_words(
+                    live,
+                    self.transcript.activity(),
+                    self.transcript.thinking_tokens(),
+                )
+            });
         // The turn's start; else the line's own (kept so the clock never
         // jumps); else now.
         let started = live.as_ref().map(|_| {
@@ -705,7 +801,11 @@ impl ChatView {
                 .unwrap_or_else(bhippi_protocol::now_ms)
         });
         let tokens = self.transcript.usage().and_then(|u| u.total_tokens());
-        self.status_line.update(cx, |line, cx| line.set(live, started, tokens, cx));
+        let expandable = self.live_group().is_some();
+        self.status_line.update(cx, |line, cx| {
+            line.set(live, started, tokens, cx);
+            line.set_expandable(expandable, cx);
+        });
         self.sync_placeholder(cx);
     }
 
@@ -804,6 +904,18 @@ impl ChatView {
                 ]);
             }
             ChatDemo::Attachments => events.extend(earlier),
+            ChatDemo::Activity => {
+                events.extend(earlier);
+                events.extend(demo::running_turn(now));
+            }
+            ChatDemo::Steps => {
+                events.extend(earlier);
+                events.extend(demo::finished_turn(now));
+            }
+            ChatDemo::Tasks => {
+                events.extend(earlier);
+                events.extend(demo::tasks_turn(now));
+            }
             ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
@@ -844,9 +956,27 @@ impl ChatView {
         self.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
         if matches!(
             demo,
-            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits | ChatDemo::Question
+            ChatDemo::Working
+                | ChatDemo::Queue
+                | ChatDemo::Limits
+                | ChatDemo::Question
+                | ChatDemo::Activity
+                | ChatDemo::Tasks
         ) {
             self.live = true;
+        }
+        if matches!(demo, ChatDemo::Activity | ChatDemo::Tasks) {
+            // As with Claude Code: Enter goes into the running turn.
+            self.can_steer = true;
+            self.steer_demo = true;
+            self.placeholder_busy = None;
+        }
+        if demo == ChatDemo::Steps {
+            self.expanded.extend(demo::finished_open_keys());
+            self.rows.clear();
+            self.item_rows.clear();
+            self.rebuild_rows(0);
+            self.list_state.reset(self.rows.len());
         }
         if demo == ChatDemo::Question
             && let Some(ui) = self.question_ui.as_mut()
@@ -901,13 +1031,37 @@ impl ChatView {
         cx.notify();
     }
 
-    fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
-        let busy = self.busy();
-        if self.placeholder_busy == Some(busy) {
+    /// Whether the chat's agent reads messages sent while its turn runs
+    /// (Claude Code, Codex): then Enter sends into the running turn.
+    pub fn set_can_steer(&mut self, can_steer: bool, cx: &mut Context<Self>) {
+        // A smoke demo keeps the look it was given.
+        if self.steer_demo {
             return;
         }
-        self.placeholder_busy = Some(busy);
-        let text = if busy {
+        if self.can_steer != can_steer {
+            self.can_steer = can_steer;
+            self.sync_placeholder(cx);
+            cx.notify();
+        }
+    }
+
+    /// Enter goes into the running turn (not the bubble's small composer).
+    fn steers(&self) -> bool {
+        self.can_steer && !self.compact
+    }
+
+    fn sync_placeholder(&mut self, cx: &mut Context<Self>) {
+        let busy = self.busy();
+        let key = (busy, self.steers());
+        if self.placeholder_busy == Some(key) {
+            return;
+        }
+        self.placeholder_busy = Some(key);
+        let text = if busy && self.steers() {
+            STEER_PLACEHOLDER
+        } else if busy && !self.compact && self.picker.choice().is_some() {
+            QUEUE_ONLY_PLACEHOLDER
+        } else if busy {
             BUSY_PLACEHOLDER
         } else if self.is_home() {
             "Ask anything…"
@@ -926,7 +1080,11 @@ impl ChatView {
                 self.thinking_times.entry(message_id.clone()).or_insert((Instant::now(), None));
                 None
             }
-            AgentEvent::Usage { .. } | AgentEvent::UsageLimits { .. } => None,
+            AgentEvent::Usage { .. }
+            | AgentEvent::UsageLimits { .. }
+            | AgentEvent::Activity { .. }
+            | AgentEvent::ThinkingProgress { .. }
+            | AgentEvent::MessageRead { .. } => None,
             _ => {
                 let mut ended = Vec::new();
                 for (id, (start, took)) in &mut self.thinking_times {
@@ -1037,8 +1195,11 @@ impl ChatView {
             text
         };
         let files = self.attachments.clone();
-        match self.queue.submit(text, files, self.busy()) {
+        match self.queue.submit_as(text, files, self.busy(), self.steers()) {
             ComposerAction::Nothing | ComposerAction::Steer(_) => return,
+            ComposerAction::SendNow(text, files) => {
+                cx.emit(ChatViewEvent::SendNow { text, files, now: false });
+            }
             ComposerAction::Send(text, files) => {
                 if self.home && self.transcript.is_empty() {
                     cx.emit(ChatViewEvent::Request(ChatRequest::StartChat(text, files)));
@@ -1052,6 +1213,59 @@ impl ChatView {
         self.input.update(cx, |input, cx| input.clear(cx));
         self.following = true;
         cx.notify();
+    }
+
+    /// Alt+Enter: keeps the message for after the running turn (a chip
+    /// above the composer); sends it when no turn runs.
+    fn queue_message(&mut self, _: &QueueMessage, _: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().to_string();
+        let files = self.attachments.clone();
+        match self.queue.submit(&text, files, self.busy()) {
+            ComposerAction::Nothing => return,
+            ComposerAction::Send(text, files) => emit_send(text, files, cx),
+            _ => {}
+        }
+        self.attachments.clear();
+        self.input.update(cx, |input, cx| input.clear(cx));
+        cx.notify();
+    }
+
+    /// Ctrl+Enter: into the running turn, to be read at once (the agent
+    /// stops waiting for its running steps); a plain send when idle.
+    fn send_now_message(&mut self, _: &SendNowMessage, _: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().trim().to_string();
+        let files = self.attachments.clone();
+        if text.is_empty() && files.is_empty() {
+            return;
+        }
+        if self.busy() && self.steers() {
+            cx.emit(ChatViewEvent::SendNow { text, files, now: true });
+        } else if self.busy() {
+            self.queue.submit(&text, files, true);
+        } else {
+            emit_send(text, files, cx);
+        }
+        self.attachments.clear();
+        self.input.update(cx, |input, cx| input.clear(cx));
+        self.following = true;
+        cx.notify();
+    }
+
+    /// A queued message's "Send now": into the running turn at once.
+    pub(super) fn send_queued_now(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(message) = self.queue.take(id) {
+            if self.busy() {
+                cx.emit(ChatViewEvent::SendNow {
+                    text: message.text,
+                    files: message.files,
+                    now: true,
+                });
+            } else {
+                emit_send(message.text, message.files, cx);
+            }
+            self.following = true;
+            cx.notify();
+        }
     }
 
     /// Tab: while a turn runs, stops it and sends the text at once.
@@ -1222,14 +1436,38 @@ impl ChatView {
     /// first item.
     fn live_group(&self) -> Option<(String, usize)> {
         let items = self.transcript.items();
-        let last = items.iter().rposition(|item| matches!(item, TranscriptItem::Tool(_)))?;
+        let last = items.iter().rposition(activity::is_step)?;
         let group = activity::group_at(items, last)?;
-        // As the group's summary counts it: its newest call runs.
-        let running = matches!(
-            items.get(group.end - 1),
-            Some(TranscriptItem::Tool(tool)) if tool.state == ToolState::Running
-        );
-        running.then(|| group_key(items, group.start).map(|key| (key, group.start))).flatten()
+        self.group_running(group)
+            .then(|| group_key(items, group.start).map(|key| (key, group.start)))
+            .flatten()
+    }
+
+    /// The row that draws item `ix`: a step draws in its group's first row.
+    fn anchor(&self, ix: usize) -> usize {
+        activity::group_at(self.transcript.items(), ix).map_or(ix, |group| group.start)
+    }
+
+    /// Whether item `ix` draws anything of its own (empty replies and plans,
+    /// and steps after the first of their group, take no row).
+    fn has_row(&self, ix: usize) -> bool {
+        let items = self.transcript.items();
+        match items.get(ix) {
+            Some(TranscriptItem::Assistant(message)) => !message.text.trim().is_empty(),
+            Some(TranscriptItem::Plan(plan)) => !plan.is_empty(),
+            Some(TranscriptItem::User(message)) => {
+                !(message.text.is_empty() && message.files.is_empty())
+            }
+            Some(TranscriptItem::Subagents(group)) => {
+                group.task_ids.iter().any(|id| self.transcript.task(id).is_some())
+            }
+            Some(TranscriptItem::Tool(_) | TranscriptItem::Thinking(_)) => {
+                activity::group_at(items, ix)
+                    .is_some_and(|group| group.start == ix && self.group_visible(group))
+            }
+            Some(_) => true,
+            None => false,
+        }
     }
 
     fn toggle(&mut self, key: &str, ix: usize, cx: &mut Context<Self>) {
@@ -1292,8 +1530,10 @@ impl ChatView {
                 }
             }
             let split = self.is_split(item);
-            for block in 0..self.row_count(item) {
-                self.rows.push(Row { item, block: split.then_some(block), extra: Extra::None });
+            if self.has_row(item) {
+                for block in 0..self.row_count(item) {
+                    self.rows.push(Row { item, block: split.then_some(block), extra: Extra::None });
+                }
             }
             if let Some(span) = span.map(|ix| &self.spans[ix])
                 && span.user_ix == item
@@ -1521,13 +1761,7 @@ fn expand_key(item: &TranscriptItem) -> Option<String> {
     }
 }
 
-/// The key that opens the tool group starting at `start`.
-fn group_key(items: &[TranscriptItem], start: usize) -> Option<String> {
-    match items.get(start) {
-        Some(TranscriptItem::Tool(tool)) => Some(format!("group:{}", tool.tool_call_id)),
-        _ => None,
-    }
-}
+use self::steps_view::group_key;
 
 /// The key that opens a finished turn.
 fn turn_key(span: &TurnSpan) -> String {
@@ -1601,6 +1835,8 @@ impl Render for ChatView {
         div()
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(Self::stop))
+            .on_action(cx.listener(Self::queue_message))
+            .on_action(cx.listener(Self::send_now_message))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -1734,7 +1970,6 @@ impl ChatView {
     ) -> AnyElement {
         let theme = active_theme(window, cx);
         let last_row = row_ix + 1 == self.rows.len();
-        let running = self.transcript.status() == ChatStatus::Running;
         let Some(Row { item: ix, block, extra }) = self.rows.get(row_ix).copied() else {
             return div().into_any_element();
         };
@@ -1742,7 +1977,7 @@ impl ChatView {
             return div().into_any_element();
         };
         let first_row = row_ix == 0;
-        let mut top = if first_row { 28. } else { 16. };
+        let mut top = self.row_top(row_ix);
         match extra {
             Extra::None => {}
             Extra::Divider(at) => {
@@ -1760,16 +1995,11 @@ impl ChatView {
                 };
                 let key = turn_key(&span);
                 let open = self.expanded.contains(&key);
-                let row = turn_summary(&span, open, &theme)
+                let note = self.transcript.turn_note(&span.message_id).cloned();
+                let row = turn_summary(&span, note.as_ref(), open, &theme)
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
-                return self.column_row(row.into_any_element(), 16., last_row);
+                return self.column_row(row.into_any_element(), top, last_row);
             }
-        }
-        // The user's message right under its divider sits closer to it.
-        if row_ix > 0
-            && matches!(self.rows.get(row_ix - 1), Some(Row { extra: Extra::Divider(_), .. }))
-        {
-            top = 12.;
         }
         let content = match item {
             // One block of a live message.
@@ -1815,16 +2045,47 @@ impl ChatView {
                         let body = render_markdown(&format!("md-{key}"), parsed.blocks(), &style);
                         brief_card(from, body, &theme).into_any_element()
                     }
-                    None => div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .w_full()
-                        .when(!message.text.is_empty(), |d| {
-                            d.child(user_bubble(&message.text, &theme, ui_prefs(cx).chat_text_size))
-                        })
-                        .children(attach::sent_files(&message.files, &theme))
-                        .into_any_element(),
+                    None => {
+                        // Sent while the agent works: grey until it reads it.
+                        let waiting = message.mid_turn && !message.read && self.busy();
+                        let agent = if self.agent_name.is_empty() {
+                            "the agent".to_string()
+                        } else {
+                            self.agent_name.to_string()
+                        };
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .w_full()
+                            .when(waiting, |d| d.opacity(0.55))
+                            .when(!message.text.is_empty(), |d| {
+                                d.child(user_bubble(
+                                    &message.text,
+                                    &theme,
+                                    ui_prefs(cx).chat_text_size,
+                                ))
+                            })
+                            .children(attach::sent_files(&message.files, &theme))
+                            .when(waiting, |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .gap(px(6.))
+                                        .items_center()
+                                        .text_size(px(TEXT_META))
+                                        .text_color(theme.text_faint)
+                                        .child(
+                                            icon(Icon::Loader)
+                                                .size(px(12.))
+                                                .text_color(theme.text_faint),
+                                        )
+                                        .child(format!("Waiting for {agent} to read this")),
+                                )
+                            })
+                            .into_any_element()
+                    }
                 }
             }
             TranscriptItem::Assistant(message) => {
@@ -1849,81 +2110,17 @@ impl ChatView {
                 };
                 render_markdown(&id, parsed.blocks(), &style).into_any_element()
             }
-            TranscriptItem::Thinking(block) => {
-                let key = format!("thinking:{}", block.message_id);
-                let open = self.expanded.contains(&key);
-                let label = match self.thinking_times.get(&block.message_id) {
-                    Some((_, None)) if running => "Thinking…".to_string(),
-                    Some((_, Some(took))) => format!("Thought for {}s", took.as_secs().max(1)),
-                    _ => "Thinking".to_string(),
+            // A run of steps: one activity line (opening into its steps),
+            // drawn at the run's first item.
+            TranscriptItem::Thinking(_) | TranscriptItem::Tool(_) => {
+                let Some(group) = activity::group_at(self.transcript.items(), ix)
+                    .filter(|group| group.start == ix)
+                else {
+                    return div().into_any_element();
                 };
-                let text = block.text.clone();
-                disclosure(&format!("think-{}", block.message_id), &label, open, &theme)
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)))
-                    .map(|header| {
-                        let mut column = div().flex().flex_col().child(header);
-                        if open {
-                            column = column.child(
-                                div()
-                                    .mt_2()
-                                    .pl_3()
-                                    .border_l_2()
-                                    .border_color(theme.border)
-                                    .text_size(px(14.))
-                                    .line_height(relative(1.55))
-                                    .text_color(theme.text_muted)
-                                    .child(text),
-                            );
-                        }
-                        column
-                    })
-                    .into_any_element()
-            }
-            TranscriptItem::Tool(tool) => {
-                let items = self.transcript.items();
-                let group = activity::group_at(items, ix)
-                    .unwrap_or(activity::ToolGroup { start: ix, end: ix + 1 });
-                let group_key = group_key(items, group.start).unwrap_or_default();
-                let group_open = self.expanded.contains(&group_key);
-                let card_key = format!("tool:{}", tool.tool_call_id);
-                let card_open = self.expanded.contains(&card_key);
-                let mono = mono_font(cx);
-                let card = group_open.then(|| {
-                    let on_click =
-                        cx.listener(move |this, _, _, cx| this.toggle(&card_key, ix, cx));
-                    tool_card(tool, card_open, &theme, &mono, on_click)
-                });
-                if ix == group.start {
-                    let summary = activity::summarize(
-                        items[group.start..group.end].iter().filter_map(|item| match item {
-                            TranscriptItem::Tool(tool) => Some(tool),
-                            _ => None,
-                        }),
-                    );
-                    // The running group says the same as the live status
-                    // line under the transcript: only that one line shows
-                    // (a click on it opens the group).
-                    if summary.running && !group_open && self.status_line.read(cx).is_shown() {
-                        return div().into_any_element();
-                    }
-                    let line = tool_line(&summary, &group_key, group_open, &theme).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.toggle(&group_key, ix, cx);
-                        }),
-                    );
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(line)
-                        .children(card)
-                        .into_any_element()
-                } else {
-                    let Some(card) = card else {
-                        return div().into_any_element();
-                    };
-                    top = 6.;
-                    card.into_any_element()
+                match self.render_step_group(group, &theme, cx) {
+                    Some(line) => line,
+                    None => return div().into_any_element(),
                 }
             }
             TranscriptItem::Approval(approval) => {
@@ -1937,7 +2134,7 @@ impl ChatView {
                 if items.is_empty() {
                     return div().into_any_element();
                 }
-                plan_card(items, running, &theme).into_any_element()
+                plan_card(items, &theme).into_any_element()
             }
             TranscriptItem::Error(error) => error_notice(error, &theme).into_any_element(),
             TranscriptItem::AccountNotice(notice) => {
@@ -1964,7 +2161,62 @@ impl ChatView {
             }
             TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
         };
-        self.column_row(content, top, last_row)
+        let row = self.column_row(content, top, last_row);
+        self.appear(ix, block.unwrap_or(0), row, cx)
+    }
+
+    /// The space above row `row_ix`: one rhythm for the whole transcript.
+    /// A new turn stands apart; a reply's activity lines sit close to the
+    /// prose around them; blocks of one reply keep the markdown gap.
+    fn row_top(&self, row_ix: usize) -> f32 {
+        if row_ix == 0 {
+            return 28.;
+        }
+        let Some(row) = self.rows.get(row_ix) else { return 16. };
+        let prev = self.rows.get(row_ix - 1);
+        if matches!(prev, Some(Row { extra: Extra::Divider(_), .. })) {
+            return 12.;
+        }
+        let items = self.transcript.items();
+        let kind = |row: &Row| match row.extra {
+            Extra::Divider(_) => RowKind::Divider,
+            Extra::Summary => RowKind::Step,
+            Extra::None => match items.get(row.item) {
+                Some(TranscriptItem::User(_)) => RowKind::User,
+                Some(TranscriptItem::Assistant(_)) => RowKind::Prose,
+                Some(TranscriptItem::Tool(_) | TranscriptItem::Thinking(_)) => RowKind::Step,
+                _ => RowKind::Card,
+            },
+        };
+        let prev = prev.map_or(RowKind::Divider, kind);
+        match (prev, kind(row)) {
+            (_, RowKind::Divider) => 24.,
+            (_, RowKind::User) => 28.,
+            (RowKind::User, RowKind::Step) => 14.,
+            (RowKind::Step, RowKind::Step) => 4.,
+            (_, RowKind::Step) => 10.,
+            (RowKind::Step, RowKind::Prose) => 10.,
+            (_, RowKind::Prose) => 14.,
+            (_, RowKind::Card) => 12.,
+        }
+    }
+
+    /// New content fades in and rises a few pixels into place (not with
+    /// Windows' animation effects off, nor for history loaded at once).
+    fn appear(&self, ix: usize, block: usize, row: AnyElement, cx: &App) -> AnyElement {
+        use gpui::{Animation, AnimationExt as _, ease_out_quint};
+        let Some(born) = self.born.get(&ix) else { return row };
+        if !crate::status::motion(cx) || born.elapsed() > APPEAR {
+            return row;
+        }
+        let id = SharedString::from(format!("appear-{}-{ix}-{block}", self.born_epoch));
+        div()
+            .relative()
+            .child(row)
+            .with_animation(id, Animation::new(APPEAR).with_easing(ease_out_quint()), |el, d| {
+                el.opacity(d).top(px((1. - d) * 6.))
+            })
+            .into_any_element()
     }
 
     /// A row of the centred reading column.
@@ -2000,10 +2252,18 @@ fn time_divider(label: &str, theme: &Theme) -> impl IntoElement {
 
 /// A finished turn folded to one row: "Worked for 46s" (or "Failed after
 /// 46s" with a warning icon) and a chevron that opens it.
-fn turn_summary(span: &TurnSpan, open: bool, theme: &Theme) -> Stateful<Div> {
+fn turn_summary(
+    span: &TurnSpan,
+    note: Option<&crate::transcript::TurnNote>,
+    open: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
     let id = SharedString::from(format!("turn-{}", span.message_id));
     let hover = theme.bg_hover;
     let text = span.summary().unwrap_or_default();
+    // The agent's own words about the turn, after the time.
+    let detail = note.map(|n| n.detail.clone());
+    let needs = note.and_then(|n| n.needs_action.clone());
     div()
         .id(id.clone())
         .group(id.clone())
@@ -2024,9 +2284,22 @@ fn turn_summary(span: &TurnSpan, open: bool, theme: &Theme) -> Stateful<Div> {
             div()
                 .text_size(px(TEXT_UI))
                 .font_weight(FontWeight::SEMIBOLD)
+                .flex_none()
                 .text_color(if span.failed { theme.text } else { theme.text_muted })
                 .child(text),
         )
+        .children(detail.map(|detail| {
+            div()
+                .flex_shrink()
+                .min_w_0()
+                .ellipsis()
+                .text_size(px(TEXT_UI))
+                .text_color(theme.text_faint)
+                .child(format!("\u{b7} {detail}"))
+        }))
+        .children(needs.map(|needs| {
+            div().flex_none().text_size(px(TEXT_META)).text_color(theme.warn).child(needs)
+        }))
         .child(div().flex_1())
         .child(
             icon(if open { Icon::ChevronUp } else { Icon::ChevronDown })
@@ -2222,177 +2495,8 @@ fn user_bubble(text: &str, theme: &Theme, size: f32) -> impl IntoElement {
     )
 }
 
-/// A muted clickable line ending in a chevron, used by thinking blocks.
-fn disclosure(id: &str, label: &str, open: bool, theme: &Theme) -> Stateful<Div> {
-    let hover = theme.text;
-    let group = SharedString::from(id.to_string());
-    div()
-        .id(group.clone())
-        .group(group.clone())
-        .flex()
-        .items_center()
-        .gap_1()
-        .text_size(px(14.))
-        .text_color(theme.text_muted)
-        .cursor_pointer()
-        .hover(move |style| style.text_color(hover))
-        .child(label.to_string())
-        .child(chevron(open, theme.text_faint).group_hover(group, move |s| s.text_color(hover)))
-}
-
 fn chevron(open: bool, color: gpui::Rgba) -> gpui::Svg {
     icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)).text_color(color)
-}
-
-/// "Ran 3 commands, edited **tests.rs** +3 −1 ›": one line for a group of tool calls.
-fn tool_line(summary: &ToolSummary, id: &str, open: bool, theme: &Theme) -> Stateful<Div> {
-    let (text, ranges) = summary.layout();
-    let highlights: Vec<_> = ranges
-        .into_iter()
-        .filter_map(|(range, span)| {
-            let (color, weight) = match span {
-                Span::Text(_) => return None,
-                Span::File(_) => (theme.text, Some(FontWeight::MEDIUM)),
-                Span::Added(_) => (theme.diff_add, None),
-                Span::Removed(_) => (theme.diff_del, None),
-                Span::Failed(_) => (theme.danger, None),
-            };
-            Some((
-                range,
-                HighlightStyle {
-                    color: Some(color.into()),
-                    font_weight: weight,
-                    ..HighlightStyle::default()
-                },
-            ))
-        })
-        .collect();
-    let hover = theme.text;
-    let group = SharedString::from(format!("tools-{id}"));
-    div()
-        .id(group.clone())
-        .group(group.clone())
-        .flex()
-        .items_center()
-        .gap_1()
-        .min_w_0()
-        .text_size(px(14.))
-        .line_height(relative(1.55))
-        .text_color(theme.text_muted)
-        .cursor_pointer()
-        .hover(move |style| style.text_color(hover))
-        .when(summary.running, |line| {
-            line.child(div().flex_none().child(spinner(id, theme.text_muted, true)))
-        })
-        .child(
-            div()
-                .flex_shrink()
-                .min_w_0()
-                .ellipsis()
-                .child(StyledText::new(text).with_highlights(highlights)),
-        )
-        .child(
-            chevron(open, theme.text_faint)
-                .flex_none()
-                .group_hover(group, move |s| s.text_color(hover)),
-        )
-}
-
-/// A tool card; clicking the header calls `on_click` (which toggles it open).
-fn tool_card(
-    tool: &ToolCall,
-    open: bool,
-    theme: &Theme,
-    mono: &gpui::Font,
-    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-) -> Div {
-    let theme = *theme;
-    let title = if tool.title.is_empty() {
-        format!("{} call", kind_label(tool.kind))
-    } else {
-        tool.title.clone()
-    };
-    let state: AnyElement = match tool.state {
-        ToolState::Running => {
-            spinner(&tool.tool_call_id, theme.text_muted, true).into_any_element()
-        }
-        ToolState::Ok => {
-            icon(Icon::Check).size(px(14.)).text_color(theme.success).into_any_element()
-        }
-        ToolState::Failed => div()
-            .flex_none()
-            .text_size(px(TEXT_META))
-            .text_color(theme.danger)
-            .child("Failed")
-            .into_any_element(),
-    };
-    let hover = theme.bg_hover;
-    let header = div()
-        .id(SharedString::from(format!("tool-{}", tool.tool_call_id)))
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(px(36.))
-        .px_3()
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover))
-        .on_click(on_click)
-        .child(icon(kind_icon(tool.kind)).size(px(14.)).text_color(theme.text_faint))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .ellipsis()
-                .text_size(px(TEXT_UI))
-                .when(tool.kind == ToolKind::Bash, |title| {
-                    title.font(mono.clone()).text_size(px(TEXT_META))
-                })
-                .child(title),
-        )
-        .child(state)
-        .child(chevron(open, theme.text_faint));
-
-    let mut card = div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .overflow_hidden()
-        .child(header);
-    if open {
-        let mut body =
-            div().flex().flex_col().gap_2().px_3().py_2p5().border_t_1().border_color(theme.border);
-        if let Some(input) = tool.input.as_ref().filter(|input| !input.is_empty()) {
-            body =
-                body.child(section_label("Input", &theme)).child(mono_block(input, mono, &theme));
-        }
-        let (output, elided) = tail_lines(&tool.output, TOOL_OUTPUT_LINES);
-        body = body.child(section_label("Output", &theme));
-        if elided > 0 {
-            body = body.child(
-                div()
-                    .text_size(px(TEXT_META))
-                    .text_color(theme.text_faint)
-                    .child(format!("… {elided} earlier lines")),
-            );
-        }
-        body = body.child(if output.is_empty() {
-            div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(
-                if tool.state == ToolState::Running {
-                    "Waiting for output…"
-                } else {
-                    "No output"
-                },
-            )
-        } else {
-            mono_block(output, mono, &theme)
-        });
-        card = card.child(body);
-    }
-    card
 }
 
 fn approval_card(
@@ -2504,48 +2608,79 @@ fn approval_card(
     }
 }
 
-/// The task list: a bordered card of circle checkboxes.
-fn plan_card(items: &[PlanItem], running: bool, theme: &Theme) -> impl IntoElement {
+/// The task list (Claude's TodoWrite, Codex's plan): a card with a header
+/// ("Tasks · 2 of 5 done") and one row per task behind a circle: empty
+/// while pending, half filled while in progress, filled with a check when
+/// done. The current task reads in the text colour, done ones are muted.
+fn plan_card(items: &[PlanItem], theme: &Theme) -> impl IntoElement {
+    let done = items.iter().filter(|i| i.status == PlanItemStatus::Completed).count();
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .pb(px(4.))
+        .child(icon(Icon::ListTodo).flex_none().size(px(14.)).text_color(theme.text_faint))
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(TEXT_UI))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child("Tasks"),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_faint)
+                .child(format!("{done} of {} done", items.len())),
+        );
     div()
         .flex()
         .flex_col()
-        .gap(px(8.))
+        .gap(px(6.))
         .w_full()
         .px(px(14.))
         .py(px(12.))
         .rounded(px(RADIUS_LG))
         .border_1()
         .border_color(theme.border)
-        .children(items.iter().enumerate().map(|(ix, item)| {
+        .bg(theme.panel)
+        .child(header)
+        .children(items.iter().map(|item| {
             let text = div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.45));
             let text = match item.status {
-                PlanItemStatus::Completed => text.text_color(theme.text_faint).line_through(),
-                PlanItemStatus::InProgress => text.font_weight(FontWeight::MEDIUM),
-                PlanItemStatus::Pending => text.text_color(theme.text_muted),
-            };
-            let check = match item.status {
-                PlanItemStatus::Completed => {
-                    icon(Icon::CircleCheck).text_color(theme.text_muted).into_any_element()
-                }
+                PlanItemStatus::Completed => text.text_color(theme.text_faint),
                 PlanItemStatus::InProgress => {
-                    spinner(&format!("plan-{ix}"), theme.progress, running).into_any_element()
+                    text.text_color(theme.text).font_weight(FontWeight::MEDIUM)
                 }
-                PlanItemStatus::Pending => {
-                    icon(Icon::Circle).text_color(theme.text_faint).into_any_element()
-                }
+                PlanItemStatus::Pending => text.text_color(theme.text_muted),
             };
             div()
                 .flex()
                 .items_start()
                 .gap(px(10.))
-                .child(div().flex_none().pt(px(2.)).child(check))
+                .child(div().flex_none().pt(px(3.)).child(task_circle(item.status, theme)))
                 .child(text.child(item.content.clone()))
         }))
 }
 
-/// A 16 px spinner; it turns only while `spinning` (animation costs frames).
-pub(super) fn spinner(id: &str, color: gpui::Rgba, spinning: bool) -> AnyElement {
-    crate::status::spinner(format!("spin-{id}"), crate::theme::ICON, color, spinning)
+/// A task's 15 px circle: a ring (pending), a ring around a dot (in
+/// progress), or filled with a check (done). Still: no frames spent.
+fn task_circle(status: PlanItemStatus, theme: &Theme) -> impl IntoElement {
+    let size = 15.;
+    let ring =
+        div().flex().items_center().justify_center().size(px(size)).rounded_full().border(px(1.5));
+    match status {
+        PlanItemStatus::Pending => ring.border_color(theme.text_faint),
+        PlanItemStatus::InProgress => {
+            ring.border_color(theme.text).child(div().size(px(7.)).rounded_full().bg(theme.text))
+        }
+        PlanItemStatus::Completed => ring
+            .border_color(theme.text_faint)
+            .bg(theme.text_faint)
+            .child(icon(Icon::Check).size(px(10.)).text_color(theme.bg)),
+    }
 }
 
 fn error_notice(error: &ErrorNotice, theme: &Theme) -> impl IntoElement {
@@ -2825,14 +2960,6 @@ fn resets_in(resets_at: i64) -> String {
         1..60 => format!("Resets in {minutes}m"),
         _ => format!("Resets in {}h {}m", minutes / 60, minutes % 60),
     }
-}
-
-fn section_label(label: &'static str, theme: &Theme) -> impl IntoElement {
-    div()
-        .text_size(px(TEXT_META))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.text_faint)
-        .child(label)
 }
 
 fn mono_block(text: &str, mono: &gpui::Font, theme: &Theme) -> Div {

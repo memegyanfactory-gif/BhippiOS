@@ -516,6 +516,45 @@ pub(crate) fn user_message(input: &UserInput, session_id: &str) -> Value {
     })
 }
 
+/// A user message written while a turn runs: carries the recorded
+/// message's id as its `uuid` (the replayed echo and the result's
+/// `user_message_uuids` name it once Claude took it in) and, for "Send
+/// now", `priority: "now"` (else Claude's default "next": read as soon as
+/// the running tool calls finish).
+pub(crate) fn steer_message(input: &UserInput, session_id: &str, uuid: &str, now: bool) -> Value {
+    let mut message = user_message(input, session_id);
+    message["uuid"] = Value::String(uuid.to_owned());
+    if now {
+        message["priority"] = Value::String("now".to_owned());
+    }
+    message
+}
+
+/// The id of a user message Claude echoed back (`--replay-user-messages`):
+/// the moment it took the message in. Tool results are not echoes.
+pub(crate) fn replayed_uuid(message: &Value) -> Option<&str> {
+    if message.get("type").and_then(Value::as_str) != Some("user") {
+        return None;
+    }
+    let content = message.pointer("/message/content");
+    let tool_result = content.and_then(Value::as_array).is_some_and(|blocks| {
+        blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
+    });
+    if tool_result {
+        return None;
+    }
+    message.get("uuid").and_then(Value::as_str)
+}
+
+/// The ids of the user messages a `result` says the turn took in.
+pub(crate) fn result_message_uuids(result: &Value) -> Vec<String> {
+    result
+        .get("user_message_uuids")
+        .and_then(Value::as_array)
+        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 pub(crate) fn control_request(request_id: &str, request: Value) -> Value {
     json!({ "type": "control_request", "request_id": request_id, "request": request })
 }
@@ -663,6 +702,27 @@ pub(crate) fn result_error(result: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mid_turn_messages_carry_their_id_and_priority() {
+        let input = UserInput::text("also the docs");
+        let next = steer_message(&input, "s", "u-1", false);
+        assert_eq!(next["uuid"], "u-1");
+        assert!(next.get("priority").is_none(), "Claude's default is next");
+        assert_eq!(next["message"]["content"][0]["text"], "also the docs");
+        assert_eq!(steer_message(&input, "s", "u-1", true)["priority"], "now");
+
+        // The echo names the message; tool results are not echoes.
+        let echo = json!({ "type": "user", "uuid": "u-1", "isReplay": true,
+            "message": { "role": "user", "content": [{ "type": "text", "text": "also the docs" }] } });
+        assert_eq!(replayed_uuid(&echo), Some("u-1"));
+        let result = json!({ "type": "user", "uuid": "x",
+            "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "t" }] } });
+        assert_eq!(replayed_uuid(&result), None);
+        let done = json!({ "type": "result", "user_message_uuids": ["u-1", "u-2"] });
+        assert_eq!(result_message_uuids(&done), vec!["u-1", "u-2"]);
+        assert!(result_message_uuids(&json!({ "type": "result" })).is_empty());
+    }
 
     #[test]
     fn maps_tool_kinds_and_titles() {

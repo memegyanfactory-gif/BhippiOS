@@ -10,7 +10,8 @@ use crate::transcript::{ToolCall, ToolState, TranscriptItem};
 /// Edited files named one by one before the line switches to "edited N files".
 const MAX_NAMED_FILES: usize = 3;
 
-/// A run of consecutive tool items: `start..end` indexes into the transcript.
+/// A run of consecutive steps (tool calls and thinking blocks): `start..end`
+/// indexes into the transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToolGroup {
     pub start: usize,
@@ -27,17 +28,24 @@ impl ToolGroup {
     }
 }
 
-/// The group the item at `ix` belongs to, if it is a tool call.
+/// Whether an item is a step of the agent's work that folds into one
+/// activity line with its neighbours: a tool call or a thinking block.
+pub fn is_step(item: &TranscriptItem) -> bool {
+    matches!(item, TranscriptItem::Tool(_) | TranscriptItem::Thinking(_))
+}
+
+/// The group the item at `ix` belongs to, if it is a step (a tool call or a
+/// thinking block): the run of consecutive steps around it.
 pub fn group_at(items: &[TranscriptItem], ix: usize) -> Option<ToolGroup> {
-    if !matches!(items.get(ix), Some(TranscriptItem::Tool(_))) {
+    if !items.get(ix).is_some_and(is_step) {
         return None;
     }
     let mut start = ix;
-    while start > 0 && matches!(items[start - 1], TranscriptItem::Tool(_)) {
+    while start > 0 && is_step(&items[start - 1]) {
         start -= 1;
     }
     let mut end = ix + 1;
-    while matches!(items.get(end), Some(TranscriptItem::Tool(_))) {
+    while items.get(end).is_some_and(is_step) {
         end += 1;
     }
     Some(ToolGroup { start, end })
