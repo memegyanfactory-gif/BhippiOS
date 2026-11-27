@@ -1002,7 +1002,9 @@ impl CodeEditor {
         // Scrollbar thumbs (drawn only when there is something to scroll).
         let mut bars: Vec<PaintQuad> = Vec::new();
         let content_h = (row_count as f32 + OVERSCROLL_LINES) * line_h;
-        if content_h > height + 1. {
+        // Too small a view gets none: a thumb would sit on whatever is next to it.
+        let roomy = height >= 3. * line_h && text_w >= 6. * char_w;
+        if roomy && content_h > height + 1. {
             let thumb_h = (height * height / content_h).max(24.);
             let y = origin_y + (height - thumb_h) * (scroll_y / (content_h - height)).clamp(0., 1.);
             bars.push(
@@ -1027,7 +1029,7 @@ impl CodeEditor {
             }
         }
         let content_w = (self.widest.min(MAX_DRAWN_COLS) as f32 + 4.) * char_w;
-        if !self.wrap && content_w > text_w + 1. {
+        if roomy && !self.wrap && content_w > text_w + 1. {
             let thumb_w = (text_w * text_w / content_w).max(24.);
             let x = text_x + (text_w - thumb_w) * (scroll_x / (content_w - text_w)).clamp(0., 1.);
             bars.push(
