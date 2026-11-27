@@ -15,11 +15,20 @@
 //! - `StartOptions::reasoning_effort` is set through the session's
 //!   `thought_level` config option (`session/set_config_option`); agents
 //!   without one ignore it.
-//! - `models()` creates a session (no prompt) to read its `model` config
-//!   option; ACP has no other way to list models.
+//! - `models()` creates a session (no prompt) to read its models (the
+//!   `model` config option, or the older `models.availableModels`); ACP has
+//!   no other way to list models. The answer is cached per program path,
+//!   version and env for the life of the process (see `cache`);
+//!   `refresh_models` asks again.
+//! - Agents that offer a cached-token auth method (Grok Build's
+//!   `cached_token`) get `authenticate` before `session/new`. A startup that
+//!   fails because the agent wants a sign-in is `AdapterError::AuthRequired`;
+//!   any other startup failure is `AdapterError::Protocol` naming the agent
+//!   and the step that failed.
 //! - Our MCP servers are HTTP; agents that do not advertise
 //!   `mcpCapabilities.http` get none, with a non-fatal `Error` saying so.
 
+mod cache;
 mod map;
 mod session;
 pub(crate) mod wire;
@@ -80,7 +89,9 @@ impl AcpAgentConfig {
 pub fn builtin_acp_agents() -> Vec<AcpAgentConfig> {
     vec![
         AcpAgentConfig::new("opencode", "OpenCode", "opencode", ["acp"]),
-        AcpAgentConfig::new("antigravity", "Antigravity", "agy", ["acp"]),
+        // Without `--process-per-session` Antigravity does not attach the
+        // HTTP MCP servers a client passes in `session/new` (Bhippi's tools).
+        AcpAgentConfig::new("antigravity", "Antigravity", "agy", ["acp", "--process-per-session"]),
         AcpAgentConfig::new("grok", "Grok Build", "grok", ["agent", "stdio"]),
         AcpAgentConfig::new("kimi", "Kimi Code", "kimi", ["acp"]),
         AcpAgentConfig::new("gemini", "Gemini CLI", "gemini", ["--acp"]),
@@ -150,15 +161,22 @@ impl AcpAdapter {
 
         match session::handshake(&mut transport, opts, cwd, timeout).await {
             Ok(setup) => Ok((transport, setup)),
-            Err(message) => {
+            Err(error) => {
                 transport.shutdown().await;
                 let stderr = transport.stderr_tail().await;
-                let message =
-                    if stderr.is_empty() { message } else { format!("{message}:\n{stderr}") };
-                Err(if message.contains(session::AUTH_REQUIRED_MARKER) {
-                    AdapterError::AuthRequired(message)
+                let message = if stderr.is_empty() {
+                    error.message
                 } else {
-                    AdapterError::Protocol(message)
+                    format!("{}:\n{stderr}", error.message)
+                };
+                // Shown as "the agent needs you to sign in: …", which is what
+                // the app looks for, as with Claude's and Codex's adapters.
+                Err(if error.auth {
+                    AdapterError::AuthRequired(format!(
+                        "{name} is not signed in; sign in with its own CLI first ({message})"
+                    ))
+                } else {
+                    AdapterError::Protocol(format!("{name} did not start: {message}"))
                 })
             }
         }
@@ -181,14 +199,17 @@ impl AgentAdapter for AcpAdapter {
         Capabilities { images: false, resume: true, mcp: true, usage: true, plan: true }
     }
 
+    /// `logged_in` is `Some(false)` once a model probe found the agent signed
+    /// out (until one succeeds); ACP cannot tell otherwise without starting a
+    /// session.
     async fn detect(&self) -> Option<Install> {
         let launch = self.program()?;
-        let version = if self.config.version_args.is_empty() {
-            None
-        } else {
-            process::first_output_line(&launch, &self.config.version_args, VERSION_TIMEOUT).await
-        };
-        Some(Install { path: launch.shown(), version, logged_in: None })
+        let path = launch.shown();
+        // Detecting is how the app notices an updated CLI: read the version afresh.
+        cache::forget_version(&path);
+        let version = self.version(&launch).await;
+        let logged_in = cache::signed_out(&path).then_some(false);
+        Some(Install { path, version, logged_in })
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
@@ -209,11 +230,78 @@ impl AgentAdapter for AcpAdapter {
     }
 
     /// ACP has no request that only lists models: they come with a session,
-    /// as the `model` config option of `session/new`. So this creates a
-    /// session (in the temp folder, with no MCP servers), reads the option and
-    /// shuts the agent down; no prompt is sent. Agents without that option
-    /// give an empty list.
+    /// from `session/new`. So the first call creates a session (in the temp
+    /// folder, with no MCP servers), reads its models and shuts the agent
+    /// down; no prompt is sent. Agents that offer no models give an empty
+    /// list. Later calls for the same program, version and `env` answer from
+    /// memory; [`AgentAdapter::refresh_models`] asks the agent again.
     async fn models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
+        self.cached_models(env, false).await
+    }
+
+    async fn refresh_models(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<Vec<ModelInfo>, AdapterError> {
+        self.cached_models(env, true).await
+    }
+}
+
+impl AcpAdapter {
+    /// The program's version, from memory while the file is unchanged.
+    async fn version(&self, launch: &Launch) -> Option<String> {
+        let args = &self.config.version_args;
+        if args.is_empty() {
+            return None;
+        }
+        let path = launch.shown();
+        if let Some(version) = cache::version(&path, args) {
+            return version;
+        }
+        let version = process::first_output_line(launch, args, VERSION_TIMEOUT).await;
+        cache::remember_version(&path, args, version.clone());
+        version
+    }
+
+    /// [`AgentAdapter::models`]: from the cache unless `refresh` (or nothing
+    /// is cached yet). Failures are never cached.
+    async fn cached_models(
+        &self,
+        env: &[(String, String)],
+        refresh: bool,
+    ) -> Result<Vec<ModelInfo>, AdapterError> {
+        let name = &self.config.display_name;
+        let launch = self.program().ok_or_else(|| AdapterError::NotInstalled(name.clone()))?;
+        let path = launch.shown();
+        if refresh {
+            cache::forget_version(&path);
+        }
+        let key = cache::ModelsKey {
+            path: path.clone(),
+            version: self.version(&launch).await,
+            args: self.config.args.clone(),
+            env: self.config.env.iter().chain(env).cloned().collect(),
+        };
+        let slot = cache::models_slot(key);
+        // Held while probing: a second caller waits and then reads the answer.
+        let mut cached = slot.lock().await;
+        if !refresh && let Some(models) = cached.as_ref() {
+            return Ok(models.clone());
+        }
+        let result = self.probe_models(env).await;
+        *cached = result.as_ref().ok().cloned();
+        if env.is_empty() {
+            match &result {
+                Ok(_) => cache::set_signed_out(&path, false),
+                Err(AdapterError::AuthRequired(_)) => cache::set_signed_out(&path, true),
+                Err(_) => {}
+            }
+        }
+        result
+    }
+
+    /// Starts the agent, creates a session, reads its models, shuts it down.
+    async fn probe_models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
         let cwd = process::neutral_dir();
         let opts = StartOptions { env: env.to_vec(), ..StartOptions::new(&cwd) };
         let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);

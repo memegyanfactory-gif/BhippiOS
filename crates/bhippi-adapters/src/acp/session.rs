@@ -15,7 +15,7 @@ use tokio::process::Child;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 
-use super::map::{self, PermissionChoice};
+use super::map::{self, ModelSwitch, PermissionChoice};
 use super::wire::{self, AUTH_REQUIRED, Incoming, METHOD_NOT_FOUND, RpcError};
 use crate::process::{self, StderrTail};
 
@@ -146,7 +146,7 @@ impl Transport {
 /// What `initialize` + `session/new|load` told us.
 pub(crate) struct Setup {
     pub session_id: String,
-    model_config: Option<String>,
+    model_switch: ModelSwitch,
     effort_config: Option<String>,
     modes: Vec<(String, String)>,
     /// The models the agent offered for this session.
@@ -155,19 +155,71 @@ pub(crate) struct Setup {
     warnings: Vec<String>,
 }
 
-/// Present in a handshake failure message when the agent answered with the
-/// auth-required code, so `start` can report it as `AdapterError::AuthRequired`.
-pub(crate) const AUTH_REQUIRED_MARKER: &str = "authentication required";
-
-fn describe(method: &str, error: CallError, timeout: Duration) -> String {
-    match error {
-        CallError::Rpc(e) if e.code == AUTH_REQUIRED => {
-            format!("`{method}` failed: {AUTH_REQUIRED_MARKER} ({e})")
+impl Setup {
+    /// Reads a `session/new|load|resume` response.
+    fn from_response(session_id: String, result: &Value, warnings: Vec<String>) -> Self {
+        Self {
+            session_id,
+            model_switch: map::model_switch(result),
+            effort_config: map::effort_config_id(result),
+            modes: map::session_modes(result),
+            models: map::models(result),
+            warnings,
         }
-        CallError::Rpc(e) => format!("`{method}` failed: {e}"),
-        CallError::Closed => format!("the agent exited during `{method}`"),
+    }
+}
+
+/// Why the handshake failed: what went wrong at which step, and whether the
+/// agent said its account must sign in first.
+#[derive(Debug)]
+pub(crate) struct HandshakeError {
+    pub message: String,
+    pub auth: bool,
+}
+
+impl From<String> for HandshakeError {
+    fn from(message: String) -> Self {
+        Self { message, auth: false }
+    }
+}
+
+impl From<&str> for HandshakeError {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+/// Whether an error from the agent means "sign in first": the ACP
+/// auth-required code, or a message that says so (some agents use other codes).
+pub(crate) fn is_auth_error(e: &RpcError) -> bool {
+    if e.code == AUTH_REQUIRED {
+        return true;
+    }
+    let message = e.message.to_lowercase();
+    [
+        "authentication required",
+        "auth required",
+        "not authenticated",
+        "unauthenticated",
+        "unauthorized",
+        "not logged in",
+        "not signed in",
+        "please log in",
+        "please login",
+        "please sign in",
+    ]
+    .iter()
+    .any(|hint| message.contains(hint))
+}
+
+fn describe(method: &str, error: CallError, timeout: Duration) -> HandshakeError {
+    match error {
+        CallError::Rpc(e) => {
+            HandshakeError { auth: is_auth_error(&e), message: format!("`{method}` failed: {e}") }
+        }
+        CallError::Closed => format!("it exited during `{method}`").into(),
         CallError::Timeout => {
-            format!("no answer to `{method}` within {} s", timeout.as_secs_f32())
+            format!("no answer to `{method}` within {} s", timeout.as_secs_f32()).into()
         }
     }
 }
@@ -177,7 +229,7 @@ pub(crate) async fn handshake(
     opts: &StartOptions,
     cwd: &Path,
     timeout: Duration,
-) -> Result<Setup, String> {
+) -> Result<Setup, HandshakeError> {
     let deadline = Instant::now() + timeout;
     let init = t
         .call(
@@ -200,9 +252,21 @@ pub(crate) async fn handshake(
         .map_err(|e| describe("initialize", e, timeout))?;
     if init.get("protocolVersion").and_then(Value::as_u64) != Some(1) {
         return Err(format!(
-            "the agent speaks ACP protocol version {}, only version 1 is supported",
+            "it speaks ACP protocol version {}, only version 1 is supported",
             init.get("protocolVersion").unwrap_or(&Value::Null)
-        ));
+        )
+        .into());
+    }
+    // Agents that keep a token from their own sign-in (Grok Build's
+    // `cached_token`) want `authenticate` before `session/new`. Interactive
+    // methods (browser or terminal sign-in) are left to the user.
+    if let Some(method_id) = map::cached_auth_method(&init) {
+        match t.call("authenticate", json!({ "methodId": method_id }), deadline).await {
+            Ok(_) => {}
+            // An agent that does not need it after all: `session/new` decides.
+            Err(CallError::Rpc(e)) if !is_auth_error(&e) => {}
+            Err(e) => return Err(describe("authenticate", e, timeout)),
+        }
     }
     let caps = init.get("agentCapabilities").unwrap_or(&Value::Null);
     let can_load = caps.get("loadSession").and_then(Value::as_bool).unwrap_or(false);
@@ -232,16 +296,9 @@ pub(crate) async fn handshake(
                 let params = json!({ "sessionId": resume_id, "cwd": cwd, "mcpServers": mcp });
                 match t.call(method, params, deadline).await {
                     Ok(result) => {
-                        return Ok(Setup {
-                            session_id: resume_id.clone(),
-                            model_config: map::model_config_id(&result),
-                            effort_config: map::effort_config_id(&result),
-                            modes: map::session_modes(&result),
-                            models: map::models(&result),
-                            warnings,
-                        });
+                        return Ok(Setup::from_response(resume_id.clone(), &result, warnings));
                     }
-                    Err(CallError::Rpc(e)) if e.code != AUTH_REQUIRED => warnings.push(format!(
+                    Err(CallError::Rpc(e)) if !is_auth_error(&e) => warnings.push(format!(
                         "could not resume session {resume_id} ({e}); started a new one"
                     )),
                     Err(e) => return Err(describe(method, e, timeout)),
@@ -262,14 +319,7 @@ pub(crate) async fn handshake(
         .and_then(Value::as_str)
         .ok_or("`session/new` returned no sessionId")?
         .to_owned();
-    Ok(Setup {
-        session_id,
-        model_config: map::model_config_id(&result),
-        effort_config: map::effort_config_id(&result),
-        modes: map::session_modes(&result),
-        models: map::models(&result),
-        warnings,
-    })
+    Ok(Setup::from_response(session_id, &result, warnings))
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +418,7 @@ pub(crate) struct Session {
     commands: async_channel::Receiver<SessionCommand>,
     events: async_channel::Sender<AgentEvent>,
     session_id: String,
-    model_config: Option<String>,
+    model_switch: ModelSwitch,
     effort_config: Option<String>,
     modes: Vec<(String, String)>,
     mode: PermissionMode,
@@ -395,7 +445,7 @@ impl Session {
             commands,
             events,
             session_id: setup.session_id,
-            model_config: setup.model_config,
+            model_switch: setup.model_switch,
             effort_config: setup.effort_config,
             modes: setup.modes,
             mode: PermissionMode::Ask,
@@ -783,7 +833,7 @@ impl Session {
             }
             TurnEnd::Answered(Err(e)) => {
                 self.warn(format!("{}: {e}", self.name));
-                if e.code == AUTH_REQUIRED {
+                if is_auth_error(&e) {
                     self.emit(AgentEvent::AccountExhausted {
                         reason: ExhaustedReason::AuthExpired,
                         resets_at: None,
@@ -799,16 +849,23 @@ impl Session {
     }
 
     fn set_model(&mut self, model: &str) {
-        match &self.model_config {
-            Some(config_id) => {
-                let id = self.t.request(
-                    "session/set_config_option",
-                    json!({ "sessionId": self.session_id, "configId": config_id, "value": model }),
-                );
-                self.calls.insert(id, Call::Setting("switch the model"));
+        let id = match &self.model_switch {
+            ModelSwitch::ConfigOption(config_id) => self.t.request(
+                "session/set_config_option",
+                json!({ "sessionId": self.session_id, "configId": config_id, "value": model }),
+            ),
+            // The older (unstable) method, for agents that listed their
+            // models in `models.availableModels`.
+            ModelSwitch::SetModel => self.t.request(
+                "session/set_model",
+                json!({ "sessionId": self.session_id, "modelId": model }),
+            ),
+            ModelSwitch::None => {
+                self.warn(format!("{} does not offer model selection over ACP", self.name));
+                return;
             }
-            None => self.warn(format!("{} does not offer model selection over ACP", self.name)),
-        }
+        };
+        self.calls.insert(id, Call::Setting("switch the model"));
     }
 
     /// Our mode also drives client-side auto-approval, so it applies even when
