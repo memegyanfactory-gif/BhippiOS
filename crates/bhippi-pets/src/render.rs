@@ -76,6 +76,71 @@ impl Canvas {
         }
     }
 
+    /// Draws `img` turned, squashed and scaled about a pivot (nearest
+    /// neighbour, so the pixel art stays crisp).
+    pub fn blit_xform(&mut self, img: &Image, x: &Xform, alpha: f32) {
+        if x.is_plain() {
+            let left = x.pivot.0 - x.local.0 * x.scale;
+            let top = x.pivot.1 - x.local.1 * x.scale;
+            return self.blit(img, left, top, x.scale, x.flip, alpha);
+        }
+        let (x0, y0, x1, y1) = x.bounds(img.w, img.h);
+        let fade = (alpha.clamp(0., 1.) * 255.).round() as u32;
+        let (sin, cos) = (-x.angle).sin_cos();
+        let (kx, ky) = (1. / (x.scale * x.sx.max(0.05)), 1. / (x.scale * x.sy.max(0.05)));
+        let from_x = (x0.floor() as i32).max(self.x);
+        let to_x = (x1.ceil() as i32).min(self.x + self.img.w as i32);
+        let from_y = (y0.floor() as i32).max(self.y);
+        let to_y = (y1.ceil() as i32).min(self.y + self.img.h as i32);
+        for sy in from_y..to_y {
+            let dy = sy as f32 + 0.5 - x.pivot.1;
+            for sx in from_x..to_x {
+                let dx = sx as f32 + 0.5 - x.pivot.0;
+                let u = (dx * cos - dy * sin) * kx + x.local.0;
+                let v = (dx * sin + dy * cos) * ky + x.local.1;
+                if u < 0. || v < 0. {
+                    continue;
+                }
+                let (mut ix, iy) = (u as i32, v as i32);
+                if ix >= img.w as i32 || iy >= img.h as i32 {
+                    continue;
+                }
+                if x.flip {
+                    ix = img.w as i32 - 1 - ix;
+                }
+                let mut p = img.get(ix, iy);
+                if p >> 24 == 0 {
+                    continue;
+                }
+                if fade < 255 {
+                    p = scale_px(p, fade);
+                }
+                self.over(sx - self.x, sy - self.y, p);
+            }
+        }
+    }
+
+    /// A thin anti-aliasing-free line one screen pixel wide, `color`
+    /// (premultiplied) at `alpha`.
+    pub fn thin_line(&mut self, a: (f32, f32), b: (f32, f32), color: u32, alpha: f32) {
+        let fade = (alpha.clamp(0., 1.) * 255.).round() as u32;
+        if fade == 0 {
+            return;
+        }
+        let c = if fade < 255 { scale_px(color, fade) } else { color };
+        let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.) as i32;
+        let mut last = (i32::MIN, i32::MIN);
+        for i in 0..=steps {
+            let f = i as f32 / steps as f32;
+            let p =
+                ((a.0 + (b.0 - a.0) * f).floor() as i32, (a.1 + (b.1 - a.1) * f).floor() as i32);
+            if p != last {
+                self.over(p.0 - self.x, p.1 - self.y, c);
+                last = p;
+            }
+        }
+    }
+
     /// A square-dotted line of `thick`-sized pixels from `a` to `b` (screen).
     pub fn line(&mut self, a: (f32, f32), b: (f32, f32), color: u32, thick: f32) {
         let t = thick.max(1.).round() as i32;
@@ -96,6 +161,54 @@ impl Canvas {
     /// Whether the pixel at screen (`x`, `y`) is drawn.
     pub fn opaque_at(&self, x: i32, y: i32) -> bool {
         self.img.get(x - self.x, y - self.y) >> 24 != 0
+    }
+}
+
+/// How a sprite is placed: its point `local` (image pixels, as drawn, i.e.
+/// after mirroring) goes to screen point `pivot`, and it is scaled by
+/// `scale` × (`sx`, `sy`) and turned by `angle` (radians, clockwise) round it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Xform {
+    pub pivot: (f32, f32),
+    pub local: (f32, f32),
+    pub scale: f32,
+    pub sx: f32,
+    pub sy: f32,
+    pub angle: f32,
+    pub flip: bool,
+}
+
+impl Xform {
+    /// No turn and no squash: a plain blit.
+    pub fn is_plain(&self) -> bool {
+        self.angle.abs() < 1e-3 && (self.sx - 1.).abs() < 1e-3 && (self.sy - 1.).abs() < 1e-3
+    }
+
+    /// Image point (`u`, `v`) on screen.
+    pub fn apply(&self, u: f32, v: f32) -> (f32, f32) {
+        let dx = (u - self.local.0) * self.scale * self.sx;
+        let dy = (v - self.local.1) * self.scale * self.sy;
+        let (s, c) = self.angle.sin_cos();
+        (self.pivot.0 + dx * c - dy * s, self.pivot.1 + dx * s + dy * c)
+    }
+
+    /// Screen point (`x`, `y`) in image pixels.
+    pub fn invert(&self, x: f32, y: f32) -> (f32, f32) {
+        let (dx, dy) = (x - self.pivot.0, y - self.pivot.1);
+        let (s, c) = (-self.angle).sin_cos();
+        let u = (dx * c - dy * s) / (self.scale * self.sx.max(0.05)) + self.local.0;
+        let v = (dx * s + dy * c) / (self.scale * self.sy.max(0.05)) + self.local.1;
+        (u, v)
+    }
+
+    /// The screen box a `w`×`h` image covers: left, top, right, bottom.
+    pub fn bounds(&self, w: u32, h: u32) -> (f32, f32, f32, f32) {
+        let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+        for (u, v) in [(0., 0.), (w as f32, 0.), (0., h as f32), (w as f32, h as f32)] {
+            let (x, y) = self.apply(u, v);
+            b = (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y));
+        }
+        b
     }
 }
 
@@ -180,6 +293,46 @@ mod tests {
         c.blit(&img, -100., 5., 3., false, 1.);
         c.blit(&img, 16., 12., 3., false, 0.5);
         assert_eq!(c.img.get(6, 2) >> 24, 128);
+    }
+
+    #[test]
+    fn turns_and_squashes_about_a_pivot() {
+        let mut img = Image::new(2, 1);
+        img.px = vec![0xFFFF0000, 0xFF00FF00];
+        let x = Xform {
+            pivot: (10., 10.),
+            local: (0., 0.),
+            scale: 2.,
+            sx: 1.,
+            sy: 1.,
+            angle: std::f32::consts::FRAC_PI_2,
+            flip: false,
+        };
+        // A quarter turn clockwise: the strip now runs down from the pivot, to its left.
+        let (l, t, r, b) = x.bounds(2, 1);
+        assert!((l - 8.).abs() < 1e-4 && (t - 10.).abs() < 1e-4);
+        assert!((r - 10.).abs() < 1e-4 && (b - 14.).abs() < 1e-4);
+        let (u, v) = x.invert(9.5, 13.5);
+        let back = x.apply(u, v);
+        assert!((back.0 - 9.5).abs() < 1e-4 && (back.1 - 13.5).abs() < 1e-4);
+        let mut c = Canvas::new(0, 0, 20, 20);
+        c.blit_xform(&img, &x, 1.);
+        assert_eq!(c.img.get(9, 10), 0xFFFF0000);
+        assert_eq!(c.img.get(9, 13), 0xFF00FF00);
+        assert_eq!(c.img.get(10, 10), 0);
+        // Plain transforms are plain blits.
+        let plain = Xform { angle: 0., ..x };
+        assert!(plain.is_plain());
+        c.clear();
+        c.blit_xform(&img, &plain, 1.);
+        assert_eq!(c.img.get(10, 10), 0xFFFF0000);
+        assert_eq!(c.img.get(12, 11), 0xFF00FF00);
+        // A squash makes it shorter round the pivot.
+        let squashed = Xform { angle: 0., sx: 1.5, sy: 0.5, local: (1., 1.), ..x };
+        let (l, t, r, b) = squashed.bounds(2, 1);
+        assert_eq!((l, t, r, b), (7., 9., 13., 10.));
+        c.thin_line((0., 0.), (5., 0.), 0xFFFFFFFF, 0.5);
+        assert_eq!(c.img.get(3, 0) >> 24, 128);
     }
 
     #[test]

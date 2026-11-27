@@ -39,9 +39,11 @@
 
 pub mod anim;
 pub mod behaviour;
+pub mod carry;
 pub mod engine;
 pub mod library;
 pub mod manifest;
+pub mod moves;
 #[cfg(windows)]
 pub mod overlay;
 pub mod physics;
@@ -53,7 +55,7 @@ pub use engine::{ChatState, Engine, Reaction, Tuning};
 pub use library::PetInfo;
 pub use manifest::{Manifest, Personality};
 pub use sprite::{Image, Pet};
-pub use surface::{Layout, Panel, Rect};
+pub use surface::{Layout, Panel, Rect, Side, Wall};
 
 /// Where the pet may go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

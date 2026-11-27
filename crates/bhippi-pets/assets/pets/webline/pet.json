@@ -116,6 +116,58 @@
         16,
         0
       ]
+    },
+    "climb_wall": {
+      "file": "climb_wall.png",
+      "frames": 6,
+      "fps": 14,
+      "loop": true,
+      "anchor": [
+        30,
+        15
+      ]
+    },
+    "wall_jump": {
+      "file": "wall_jump.png",
+      "frames": 3,
+      "fps": 12,
+      "loop": false,
+      "anchor": [
+        30,
+        15
+      ]
+    },
+    "ceiling": {
+      "file": "ceiling.png",
+      "frames": 8,
+      "fps": 12,
+      "loop": true,
+      "anchor": [
+        16,
+        0
+      ]
+    },
+    "swing": {
+      "file": "swing.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": true,
+      "anchor": [
+        16,
+        1
+      ]
+    },
+    "tuck": {
+      "file": "tuck.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": true
+    },
+    "hero_land": {
+      "file": "hero_land.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false
     }
   },
   "signature": [
@@ -151,5 +203,20 @@
         5
       ]
     }
+  },
+  "moves": {
+    "wall_climb": {
+      "speed": 90,
+      "slips": false,
+      "look": false,
+      "ceiling": true,
+      "ceiling_speed": 70
+    },
+    "web_swing": {}
+  },
+  "carry": {
+    "style": "flail",
+    "flip": true,
+    "hard_land": "hero_land"
   }
 }

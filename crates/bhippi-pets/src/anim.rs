@@ -14,6 +14,8 @@ pub struct Player {
     pub loops: u32,
     /// A one-shot animation reached its end (it holds the last frame).
     pub done: bool,
+    /// Plays faster (above 1) or slower.
+    pub rate: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +39,7 @@ impl Player {
             frame: 0,
             loops: 0,
             done: false,
+            rate: 1.,
         }
     }
 
@@ -65,7 +68,7 @@ impl Player {
             return events;
         }
         let before = (self.t * self.fps).floor() as u64;
-        self.t += dt;
+        self.t += dt * self.rate.clamp(0.1, 4.);
         let after = (self.t * self.fps).floor() as u64;
         for step in before + 1..=after {
             if self.looping {

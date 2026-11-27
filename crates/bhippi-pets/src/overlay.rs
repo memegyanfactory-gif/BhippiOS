@@ -411,6 +411,9 @@ fn run(
     let mut last = Instant::now();
     let mut last_env = Instant::now() - Duration::from_secs(10);
     let mut last_pause_check = Instant::now() - Duration::from_secs(10);
+    // BHIPPI_PET_DEBUG=1 logs what the pet does four times a second.
+    let debug = std::env::var_os("BHIPPI_PET_DEBUG").is_some_and(|v| v != "0");
+    let mut last_debug = Instant::now();
     loop {
         // SAFETY: the standard message pump for this thread's windows.
         unsafe {
@@ -457,6 +460,11 @@ fn run(
             let dt = now.duration_since(last).as_secs_f32();
             last = now;
             rt.engine.tick(dt);
+            if debug && now.duration_since(last_debug) > Duration::from_millis(250) {
+                last_debug = now;
+                let fx = rt.engine.fx_box();
+                eprintln!("[pet] {} fxwin={fx:?}", rt.engine.debug_line());
+            }
             if rt.engine.take_dirty() || !rt.pet_layer.shown {
                 rt.paint();
             }
@@ -595,28 +603,37 @@ impl Runtime {
             Vec::new()
         };
         let layout = match self.settings.roam {
-            Roam::App => {
-                Layout { bounds: client, window: Some(client), panels, floors: vec![client] }
-            }
+            Roam::App => Layout {
+                bounds: client,
+                areas: vec![client],
+                window: Some(client),
+                panels,
+                floors: vec![client],
+            },
             Roam::Screen => {
                 if self.monitors_at.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
                     self.monitors = monitors();
                     self.monitors_at = Some(Instant::now());
                 }
-                // SAFETY: plain metrics.
-                let bounds = unsafe {
-                    Rect::new(
-                        GetSystemMetrics(SM_XVIRTUALSCREEN) as f32,
-                        GetSystemMetrics(SM_YVIRTUALSCREEN) as f32,
-                        GetSystemMetrics(SM_CXVIRTUALSCREEN) as f32,
-                        GetSystemMetrics(SM_CYVIRTUALSCREEN) as f32,
-                    )
-                };
+                // Only the work areas (no taskbar), each monitor on its own.
+                let work: Vec<Rect> = self.monitors.iter().map(|(_, work)| *work).collect();
+                let bounds = work.iter().copied().reduce(|a, b| a.union(&b)).unwrap_or_else(|| {
+                    // SAFETY: plain metrics.
+                    unsafe {
+                        Rect::new(
+                            GetSystemMetrics(SM_XVIRTUALSCREEN) as f32,
+                            GetSystemMetrics(SM_YVIRTUALSCREEN) as f32,
+                            GetSystemMetrics(SM_CXVIRTUALSCREEN) as f32,
+                            GetSystemMetrics(SM_CYVIRTUALSCREEN) as f32,
+                        )
+                    }
+                });
                 Layout {
                     bounds,
+                    areas: work.clone(),
                     window: app_visible.then_some(client),
                     panels,
-                    floors: self.monitors.iter().map(|(_, work)| *work).collect(),
+                    floors: work,
                 }
             }
         };

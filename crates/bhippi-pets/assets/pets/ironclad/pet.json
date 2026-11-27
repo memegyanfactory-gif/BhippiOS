@@ -96,6 +96,30 @@
       "frames": 8,
       "fps": 12,
       "loop": false
+    },
+    "takeoff": {
+      "file": "takeoff.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": false
+    },
+    "fly_dash": {
+      "file": "fly_dash.png",
+      "frames": 6,
+      "fps": 12,
+      "loop": true
+    },
+    "hero_land": {
+      "file": "hero_land.png",
+      "frames": 8,
+      "fps": 10,
+      "loop": false
+    },
+    "tuck": {
+      "file": "tuck.png",
+      "frames": 4,
+      "fps": 12,
+      "loop": true
     }
   },
   "signature": [
@@ -132,5 +156,20 @@
         3
       ]
     }
+  },
+  "moves": {
+    "flight": {
+      "kind": "jet",
+      "takeoff": "takeoff",
+      "hover": "fly",
+      "cruise": "fly_dash",
+      "beam": "beam"
+    }
+  },
+  "carry": {
+    "style": "flail",
+    "flip": true,
+    "hovers": true,
+    "hard_land": "hero_land"
   }
 }

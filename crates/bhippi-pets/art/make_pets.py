@@ -263,6 +263,67 @@ def autoground(c, lift=0):
     return c.shifted(0, (c.h - 1) - bb[3] - rnd(lift))
 
 
+def rot90ccw(c):
+    """A quarter turn anticlockwise (lossless): the ground becomes a wall on the right."""
+    o = Canvas(c.h, c.w)
+    for y in range(c.h):
+        for x in range(c.w):
+            v = c.px[y * c.w + x]
+            if v is not None:
+                o.put(y, c.w - 1 - x, v)
+    return o
+
+
+def mirrored(c):
+    o = Canvas(c.w, c.h)
+    for y in range(c.h):
+        for x in range(c.w):
+            v = c.px[y * c.w + x]
+            if v is not None:
+                o.put(c.w - 1 - x, y, v)
+    return o
+
+
+def rotated(c, deg, cx=None, cy=None):
+    """Turned clockwise by deg about (cx, cy), nearest neighbour."""
+    cx = c.w / 2 if cx is None else cx
+    cy = c.h / 2 if cy is None else cy
+    a = math.radians(deg)
+    ca, sa = math.cos(a), math.sin(a)
+    o = Canvas(c.w, c.h)
+    for y in range(c.h):
+        for x in range(c.w):
+            dx, dy = x + 0.5 - cx, y + 0.5 - cy
+            sx = ca * dx + sa * dy + cx
+            sy = -sa * dx + ca * dy + cy
+            v = c.get(int(math.floor(sx)), int(math.floor(sy)))
+            if v is not None:
+                o.px[y * c.w + x] = v
+    return o
+
+
+def stamp(dst, src, dx=0, dy=0):
+    """Pastes src onto dst moved by (dx, dy)."""
+    for y in range(src.h):
+        for x in range(src.w):
+            v = src.px[y * src.w + x]
+            if v is not None:
+                dst.put(x + dx, y + dy, v)
+    return dst
+
+
+def opaque_bbox(c):
+    """The box round the non-outline pixels."""
+    xs, ys = [], []
+    for y in range(c.h):
+        for x in range(c.w):
+            v = c.px[y * c.w + x]
+            if v is not None and v != OUT:
+                xs.append(x)
+                ys.append(y)
+    return (min(xs), min(ys), max(xs), max(ys)) if xs else None
+
+
 class Stack:
     """Layers composited back to front, each outlined on its own."""
 
@@ -774,12 +835,16 @@ def finish_quad(sp, anims):
     """Renders the poses of every animation."""
     out = {}
     for name, a in anims.items():
+        if "frames" in a:  # drawn already (turned, composed)
+            out[name] = a
+            continue
         frames, geos = [], []
         for p in a["poses"]:
             c, g = render_quad(sp, p)
             frames.append(c)
             geos.append(g)
-        out[name] = dict(frames=frames, fps=a["fps"], loop=a["loop"], motion=a.get("motion"), geos=geos)
+        out[name] = dict(a, frames=frames, geos=geos)
+        out[name].pop("poses", None)
     return out
 
 
@@ -934,8 +999,154 @@ def tabby():
                   eyes="happy", mouth=None)
         poses.append(p)
     anims["knead"] = dict(poses=poses, fps=8, loop=True)
+    cat_climbing(sp, anims)
     sp["signature"] = ["stretch", "knead"]
+    sp["moves"] = {"wall_climb": {"speed": 34, "slips": True, "look": True, "pull_dx": 9}}
+    sp["carry"] = {"style": "limp"}
     return sp, anims
+
+
+def claws(L, g):
+    """Pale claw tips just past each planted paw (they grip the wall)."""
+    for fx_, fy_ in g["feet"]:
+        L.put(fx_ + 1.6, fy_ + 1.4, P["W"])
+
+
+def cat_climbing(sp, anims):
+    """A cat on a wall: climbing (a scramble on the "ground", turned a quarter
+    so the wall is on the right), clinging and looking round, slipping,
+    pulling up over a ledge, kicking off with a twist, and the limp scruff
+    dangle when picked up."""
+    L = sp["leg_len"]
+
+    def wall_pose(t, feet, **kw):
+        base = dict(y=1.2, sx=1.1, sy=0.9, ears=(16, 16), ta=-45, tc=4, tsw=12, tph=TAU * t)
+        base.update(kw)
+        p = qpose(sp, t, feet=feet, **base)
+        p["fx"] = p["fx"] + [(claws, False)]
+        return p
+
+    def turned(poses):
+        return [rot90ccw(render_quad(sp, p)[0]) for p in poses]
+
+    # climbing: diagonal pairs reach up together, the body heaves with them
+    poses = []
+    n = 8
+    for i in range(n):
+        t = i / n
+        ph = [t, t + 0.5, t + 0.5, t]
+        feet = [("g",) + foot_cycle(ph[k], 3.4, 2.4) for k in range(4)]
+        heave = 0.9 * math.sin(TAU * t * 2)
+        poses.append(wall_pose(t, feet, x=heave, ang=2 * math.sin(TAU * t),
+                               hx=rnd(0.6 * math.sin(TAU * t * 2 - 0.8)), eyes="open"))
+    anims["climb_wall"] = dict(frames=turned(poses), fps=12, loop=True, anchor=[30, 16])
+    # clinging: all four planted, a look round (the head lifts off the wall), ears and tail twitch
+    poses = []
+    for i in range(6):
+        t = i / 6
+        look = [0, 1, 2, 2, 1, 0][i]
+        feet = [("g", -2.5, 0), ("g", 2.8, 0), ("g", -2, 0), ("g", 3.2, 0)]
+        poses.append(wall_pose(t, feet, hy=-look, hx=-look // 2, ears=(8 - 6 * look, 12 - 8 * (i % 2)),
+                               tsw=16, eyes="closed" if i == 5 else ("wide" if look == 2 else "open")))
+    anims["wall_cling"] = dict(frames=turned(poses), fps=6, loop=True, anchor=[30, 16])
+    # slipping: front paws stretched up stiff, back legs splayed, scrape lines above the paws
+    poses = []
+    for i in range(4):
+        t = i / 4
+        feet = [("g", -3.5 - (i % 2), 0), ("g", 4.5, -0.5), ("g", -4 + (i % 2), 0), ("g", 5, -0.5)]
+
+        def scrape(Lr, g, i=i):
+            for k, (fx_, fy_) in enumerate(g["feet"]):
+                if k % 2:
+                    for j in range(2 + i % 2):
+                        Lr.put(fx_ + 2.5 + j, fy_ + 1.4, P["W"] if j == 0 else P["S"])
+        p = wall_pose(t, feet, y=0.4, x=-1.2, sx=1.15, sy=0.88, ears=(34, 30), ta=-40, tsw=22,
+                      eyes="wide", mouth="o", hy=-1)
+        p["fx"] = p["fx"] + [(scrape, False)]
+        poses.append(p)
+    anims["wall_slip"] = dict(frames=turned(poses), fps=12, loop=True, anchor=[30, 16])
+
+    # pulling up: the ledge corner is pixel (10, 8): hooked on with the front paws, a heave, hind legs scrabbling
+    W, H = sp["size"]
+    frames = []
+    for i, (lift, scrab) in enumerate(((0, 0), (1, 1), (3, 2), (5, 3), (7, 2), (9, 1))):
+        feet = [("g", -3 + scrab * 1.2 * (-1) ** i, 0), ("r", 6.5, L * 0.55), ("g", -2.4 - scrab * (-1) ** i, 0),
+                ("r", 7.5, L * 0.5)]
+        p = qpose(sp, i / 6, feet=feet, y=1.0, sx=1.06, sy=0.92, ears=(10, 10), ta=-45, tc=3, tsw=14,
+                  tph=TAU * i / 6, eyes="squint" if i in (2, 3, 4) else "open", mouth="open" if i == 3 else None)
+        c = rot90ccw(render_quad(sp, p)[0])
+        # contact column 30 -> 10; head up past the ledge as it heaves
+        fr = Canvas(W, H)
+        stamp(fr, c, -20, 5 - lift)
+        # forepaws hooked over the corner
+        Lp = Canvas(W, H)
+        for k, px in enumerate((12, 15)):
+            Lp.capsule(9.5, 9.5 - lift * 0.3, px, 7.5, 1.2, TABBY_FUR.b if k else TABBY_FUR.d)
+            Lp.capsule(px, 7.5, px + 0.8, 7.5, 1.2, TABBY_WHITE.b)
+        stamp(fr, Lp.outlined())
+        frames.append(fr)
+    anims["pull_up"] = dict(frames=frames, fps=12, loop=False, anchor=[10, 8])
+
+    # pulling over: now the corner is pixel (10, 23); chest on the ledge, a scramble, standing on it
+    frames = []
+    stand = render_quad(sp, qpose(sp, 0, ears=(4, 4)))[0]
+    keys = [(-58, 4, -6, "squint"), (-38, 6, -4, "open"), (-18, 7, -2, "open"), (-6, 8, -1, "open")]
+    for i, (ang, dx, dy, eyes) in enumerate(keys):
+        feet = [("r", -1.5, L * (0.8 if i < 2 else 0.95)), ("g", 0, 0), ("r", -2.5 + i, L * 0.9), ("g", 1, 0)]
+        if i >= 2:
+            feet[0] = ("g", -0.5, 0)
+            feet[2] = ("g", 0.5, 0)
+        p = qpose(sp, i / 6, feet=feet, ang=ang, ears=(10, 10), ta=-20 + 15 * i, tsw=10, eyes=eyes,
+                  x=-2 + i, y=-2 + i * 0.5)
+        c = render_quad(sp, p)[0]
+        fr = Canvas(W, H)
+        stamp(fr, rotated(c, 0), dx, dy)
+        frames.append(fr)
+    frames.append(stand.shifted(3, -8))
+    frames.append(stand.shifted(3, -8))
+    anims["pull_over"] = dict(frames=frames, fps=12, loop=False, anchor=[10, 23])
+
+    # kicking off: crouch into the wall, push, turn away in the air (facing away at the end)
+    poses = [wall_pose(0, [("g", -1.5, 0), ("g", 1.5, 0), ("g", -1, 0), ("g", 2, 0)], y=2.5, sx=1.0, sy=0.84,
+                       ears=(30, 30), eyes="squint"),
+             wall_pose(0.2, [("g", -1, 0), ("g", 1, 0), ("g", -0.5, 0), ("g", 1.5, 0)], y=3.2, sx=0.96, sy=0.8,
+                       ears=(34, 34), eyes="squint")]
+    frames = turned(poses)
+    jump = render_quad(sp, qpose(sp, 0.5, ang=-20, ears=(30, 30), ta=-50, eyes="wide", mouth="open",
+                                 feet=[("r", -3, L * 0.6), ("r", 4, L * 0.45), ("r", -3.5, L * 0.6),
+                                       ("r", 4.5, L * 0.4)]))[0]
+    frames.append(rotated(rot90ccw(jump), -35).shifted(-4, 0))
+    twist_poses = []
+    for i, (ang, tw) in enumerate(((-30, 0), (10, 1), (20, 2))):
+        a = TAU * i / 3
+        feet = [("r", -3 + 1.5 * math.sin(a), L * 0.75), ("r", 3.5, L * 0.7),
+                ("r", -3.5 + 1.5 * math.sin(a + 1), L * 0.8), ("r", 4, L * 0.75)]
+        twist_poses.append(qpose(sp, i / 3, ang=ang, feet=feet, ears=(-10, -10), ta=40 - 20 * tw, tsw=20,
+                                 tph=a, eyes="wide", hy=-1))
+    for k, p in enumerate(twist_poses):
+        c = mirrored(render_quad(sp, p)[0])
+        frames.append(c.shifted(-6 + k, -2 + k))
+    anims["wall_jump"] = dict(frames=frames, fps=12, loop=False, anchor=[30, 16])
+    # twisting in the air: front half turns first, paws reach down for the landing
+    poses = []
+    for i in range(4):
+        a = TAU * i / 4
+        feet = [("r", -3.5 + 1.2 * math.sin(a), L * 0.85), ("r", 3.8 + 0.8 * math.sin(a + 2), L * 0.8),
+                ("r", -4 + 1.2 * math.sin(a + 1), L * 0.9), ("r", 4.3, L * 0.85)]
+        poses.append(qpose(sp, i / 4, ang=12 * math.sin(a), y=-1, feet=feet, ears=(-14, -10), ta=60, tsw=24, tph=a * 2,
+                           eyes="wide", hy=-1))
+    anims["twist"] = dict(poses=poses, fps=12, loop=True)
+    # held by the scruff: hangs limp, paws dangling, a slow happy blink, the tail swishing
+    d = sp.get("drag", {})
+    poses = []
+    for i in range(8):
+        t = i / 8
+        a = TAU * t
+        feet = [("r", 0.6 * math.sin(a + k), L * 1.0) for k in range(4)]
+        poses.append(qpose(sp, t, ang=d.get("ang", -80) + 4 * math.sin(a), x=d.get("x", 2), y=d.get("y", -1),
+                           feet=feet, ears=(6, 6), ta=-60, tc=8, tsw=34, tph=a,
+                           eyes={3: "half", 4: "closed", 5: "half"}.get(i, "open")))
+    anims["dragged"] = dict(poses=poses, fps=8, loop=True)
 
 
 # --- lion ----------------------------------------------------------------
@@ -2250,6 +2461,9 @@ def quad_pet(builder, roll=None):
         out["roll"] = dict(frames=roll(sp), fps=12, loop=True, motion="dash", geos=None)
     meta = dict(id=sp["id"], name=sp["name"], personality=sp["personality"], size=sp["size"],
                 signature=sp["signature"])
+    for k in ("moves", "carry", "reactions"):
+        if k in sp:
+            meta[k] = sp[k]
     return meta, out
 
 
@@ -2283,6 +2497,9 @@ def fit_anims(meta, anims, max_shift=3):
                 dy = min(1 - lo, (H - 2) - hi)
         dx = max(-max_shift, min(max_shift, dx))
         dy = max(-max_shift, min(max_shift, dy))
+        if a.get("anchor"):
+            # Placed by its own anchor (against a wall, on a ledge): keep it exact.
+            dx = dy = 0
         if dx or dy:
             a["frames"] = [c.shifted(dx, dy) for c in a["frames"]]
         a["shift"] = (dx, dy)
@@ -2359,7 +2576,14 @@ def write_pet(root, meta, anims, effects):
         entry = dict(file=name + ".png", frames=len(a["frames"]), fps=a["fps"], loop=a["loop"])
         if a.get("motion"):
             entry["motion"] = a["motion"]
+        if a.get("anchor"):
+            entry["anchor"] = list(a["anchor"])
+        if a.get("afterimages"):
+            entry["afterimages"] = True
         doc["animations"][name] = entry
+    for k in ("moves", "carry", "reactions"):
+        if meta.get(k):
+            doc[k] = meta[k]
     for ename, e in effects.items():
         entry = {"type": e["type"]}
         if e.get("frames"):

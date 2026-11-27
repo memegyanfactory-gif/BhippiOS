@@ -102,6 +102,24 @@
       "frames": 8,
       "fps": 12,
       "loop": false
+    },
+    "leap_crouch": {
+      "file": "leap_crouch.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": false
+    },
+    "leap": {
+      "file": "leap.png",
+      "frames": 4,
+      "fps": 10,
+      "loop": true
+    },
+    "smash_land": {
+      "file": "smash_land.png",
+      "frames": 7,
+      "fps": 12,
+      "loop": false
     }
   },
   "signature": [
@@ -124,5 +142,16 @@
         11
       ]
     }
+  },
+  "moves": {
+    "smash_leap": {
+      "apex": 2.6,
+      "crouch": "leap_crouch",
+      "air": "leap"
+    }
+  },
+  "carry": {
+    "style": "struggle",
+    "smash_land": "smash_land"
   }
 }

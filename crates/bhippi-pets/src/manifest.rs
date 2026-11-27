@@ -157,6 +157,30 @@ pub struct AnimSpec {
     pub anchor: Option<[f32; 2]>,
     #[serde(default, deserialize_with = "motion")]
     pub motion: Motion,
+    /// Leaves fading copies of itself behind while it moves fast.
+    #[serde(default)]
+    pub afterimages: bool,
+}
+
+/// How a pet hangs when picked up and comes down when let go (`"carry"`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CarrySpec {
+    /// How it moves while held, for the record (the `dragged` strip shows
+    /// it): limp, paddle, flap, struggle, spin, flail.
+    #[serde(default)]
+    pub style: String,
+    /// Somersaults when thrown (heroes).
+    #[serde(default)]
+    pub flip: bool,
+    /// Flaps to stay up while held: swings slower and lighter.
+    #[serde(default)]
+    pub hovers: bool,
+    /// The animation of a hard landing (a superhero landing).
+    #[serde(default)]
+    pub hard_land: Option<String>,
+    /// The animation of a smash landing (shockwave and a crack).
+    #[serde(default)]
+    pub smash_land: Option<String>,
 }
 
 /// One effect's entry in `pet.json`.
@@ -238,6 +262,12 @@ struct RawManifest {
     signature: Vec<String>,
     #[serde(default)]
     effects: BTreeMap<String, EffectSpec>,
+    #[serde(default)]
+    moves: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    carry: CarrySpec,
+    #[serde(default)]
+    reactions: BTreeMap<String, String>,
 }
 
 /// A parsed `pet.json`.
@@ -257,9 +287,44 @@ pub struct Manifest {
     pub animations: BTreeMap<String, AnimSpec>,
     pub signature: Vec<String>,
     pub effects: BTreeMap<String, EffectSpec>,
+    /// The engine's scripted moves this pet does (`wall_climb`, `web_swing`,
+    /// `flight`, `smash_leap`, `grapple`, …), each with its own settings.
+    pub moves: BTreeMap<String, serde_json::Value>,
+    pub carry: CarrySpec,
+    /// Animations that replace the usual reaction (`"failed": "roar"`).
+    pub reactions: BTreeMap<String, String>,
 }
 
 impl Manifest {
+    /// Whether the pet does scripted move `name`.
+    pub fn has_move(&self, name: &str) -> bool {
+        self.moves.contains_key(name)
+    }
+
+    /// A number from a move's settings.
+    pub fn move_f32(&self, name: &str, key: &str, default: f32) -> f32 {
+        self.moves
+            .get(name)
+            .and_then(|m| m.get(key))
+            .and_then(|v| v.as_f64())
+            .map_or(default, |v| v as f32)
+    }
+
+    /// A yes/no from a move's settings.
+    pub fn move_bool(&self, name: &str, key: &str, default: bool) -> bool {
+        self.moves.get(name).and_then(|m| m.get(key)).and_then(|v| v.as_bool()).unwrap_or(default)
+    }
+
+    /// An animation named in a move's settings, if the pet has it; else
+    /// `fallback` if it has that.
+    pub fn move_anim(&self, name: &str, key: &str, fallback: &str) -> Option<String> {
+        let named = self.moves.get(name).and_then(|m| m.get(key)).and_then(|v| v.as_str());
+        named
+            .filter(|a| self.animations.contains_key(*a))
+            .or(Some(fallback).filter(|a| self.animations.contains_key(*a)))
+            .map(String::from)
+    }
+
     pub fn parse(json: &str) -> Result<Self, String> {
         let raw: RawManifest =
             serde_json::from_str(json.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
@@ -292,6 +357,9 @@ impl Manifest {
             animations: raw.animations,
             signature,
             effects: raw.effects,
+            moves: raw.moves,
+            carry: raw.carry,
+            reactions: raw.reactions,
         })
     }
 
@@ -345,6 +413,11 @@ pub fn fallbacks(name: &str) -> &'static [&'static str] {
         "land" => &["sit"],
         "alert" => &["happy"],
         "happy" => &["alert"],
+        "climb_wall" => &["climb"],
+        "wall_cling" => &["climb_wall", "climb"],
+        "wall_slip" => &["wall_cling", "climb_wall", "climb"],
+        "hero_land" => &["land"],
+        "tuck" => &["fall"],
         _ => &[],
     }
 }
