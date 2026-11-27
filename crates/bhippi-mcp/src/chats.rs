@@ -167,6 +167,15 @@ pub trait ChatOps: Send + Sync {
     fn collect(&self, chat_id: &str);
     /// The spending of the tree `chat_id` belongs to against its budget.
     fn tree_budget(&self, chat_id: &str) -> Budget;
+    /// Agents switched off for chats (Settings › Providers › Use in chats).
+    fn agents_off(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The agent a new chat uses instead of one that is switched off: the
+    /// user's default agent when it is on, else the first that is.
+    fn fallback_agent(&self) -> Option<String> {
+        None
+    }
 }
 
 /// The chat tools over any [`ChatOps`].
@@ -244,6 +253,20 @@ fn chat_arg() -> Value {
 }
 
 impl ChatTools {
+    /// A requested agent that is switched off for chats is replaced by the
+    /// fallback agent; the note says so (`None` when nothing changed).
+    fn screen_agent(&self, agent: Option<String>) -> (Option<String>, Option<String>) {
+        let Some(wanted) = agent else { return (None, None) };
+        if !self.ops.agents_off().contains(&wanted) {
+            return (Some(wanted), None);
+        }
+        let fallback = self.ops.fallback_agent();
+        let note = format!(
+            "The agent \"{wanted}\" is switched off for chats (Settings › Providers › Use in \
+             chats), so the default agent was used instead."
+        );
+        (fallback, Some(note))
+    }
     pub fn new(ops: Arc<dyn ChatOps>) -> Self {
         Self { ops }
     }
@@ -356,10 +379,13 @@ impl ChatTools {
                     })?,
                     None => SubChatWorkspace::Shared,
                 };
+                let (agent, note) = self.screen_agent(text_arg(args, "agent"));
+                // A model belongs to the agent asked for, not to the fallback.
+                let model = if note.is_some() { None } else { text_arg(args, "model") };
                 let spawn = SubChatArgs {
                     brief: required(args, "brief", name)?,
-                    agent: text_arg(args, "agent"),
-                    model: text_arg(args, "model"),
+                    agent,
+                    model,
                     effort: text_arg(args, "effort"),
                     mode,
                     workspace,
@@ -367,10 +393,11 @@ impl ChatTools {
                 let chat = self.ops.spawn_subchat(me, spawn)?;
                 let open = self.ops.subchats(me).iter().filter(|e| e.depth == 1).count();
                 let max = self.ops.subchat_settings().max_children;
+                let note = note.map(|n| format!("{n}\n")).unwrap_or_default();
                 Ok(format!(
-                    "Started sub-chat {} with the brief ({open} of {max} open).\n{}\nIt works on \
-                     its own. Wait for it with subchat_wait; if you end your turn first, its result \
-                     is sent to you as a message.",
+                    "{note}Started sub-chat {} with the brief ({open} of {max} open).\n{}\nIt \
+                     works on its own. Wait for it with subchat_wait; if you end your turn first, \
+                     its result is sent to you as a message.",
                     chat.name,
                     chat.line()
                 ))
@@ -670,16 +697,20 @@ impl ChatTools {
                          Settings › Orchestrator."
                     ));
                 }
+                let (agent, note) = self.screen_agent(text_arg(args, "agent"));
+                // A model belongs to the agent asked for, not to the fallback.
+                let model = if note.is_some() { None } else { text_arg(args, "model") };
                 let spawn = SpawnArgs {
                     project: required(args, "project", name)?,
-                    agent: text_arg(args, "agent"),
-                    model: text_arg(args, "model"),
+                    agent,
+                    model,
                     brief: required(args, "brief", name)?,
                 };
                 let chat = self.ops.spawn(me, spawn)?;
+                let note = note.map(|n| format!("{n}\n")).unwrap_or_default();
                 Ok(format!(
-                    "Started {} with the brief ({} of {max} chats this run).\n{}\nCheck on it with \
-                     chat_status or chat_result.",
+                    "{note}Started {} with the brief ({} of {max} chats this run).\n{}\nCheck on \
+                     it with chat_status or chat_result.",
                     chat.name,
                     used + 1,
                     chat.line()
@@ -880,6 +911,21 @@ impl CoreChatOps {
 }
 
 impl ChatOps for CoreChatOps {
+    fn agents_off(&self) -> Vec<String> {
+        self.hub.with_store(|s| bhippi_core::providers::off(s))
+    }
+
+    fn fallback_agent(&self) -> Option<String> {
+        let default = self.hub.with_store(|s| s.get_setting(DEFAULT_AGENT_KEY).ok().flatten());
+        let agent = bhippi_core::providers::pick_agent(
+            default.as_deref().unwrap_or(""),
+            &[bhippi_core::orchestrator::DEFAULT_AGENT],
+            &self.hub.agent_ids(),
+            &self.agents_off(),
+        );
+        self.hub.has_agent(&agent).then_some(agent)
+    }
+
     fn is_orchestrator(&self, chat_id: &str) -> bool {
         let Ok(chat) = self.hub.chat(chat_id) else { return false };
         self.orchestrator_project_id().is_some_and(|id| id == chat.project_id)
@@ -917,10 +963,15 @@ impl ChatOps for CoreChatOps {
             let mode = s.get_setting(DEFAULT_MODE_KEY).ok().flatten();
             (agent, mode.map_or(PermissionMode::Auto, |m| PermissionMode::parse(&m)))
         });
-        let agent = args
-            .agent
-            .or(default_agent.filter(|a| self.hub.has_agent(a)))
-            .unwrap_or_else(|| bhippi_core::orchestrator::DEFAULT_AGENT.to_string());
+        let agent = match args.agent {
+            Some(agent) => agent,
+            None => bhippi_core::providers::pick_agent(
+                default_agent.as_deref().unwrap_or(""),
+                &[bhippi_core::orchestrator::DEFAULT_AGENT],
+                &self.hub.agent_ids(),
+                &self.agents_off(),
+            ),
+        };
         self.check_agent(&agent)?;
         // Full auto is never chosen by the Orchestrator on its own.
         let mode = if mode == PermissionMode::FullAuto { PermissionMode::Auto } else { mode };
@@ -1382,6 +1433,39 @@ mod tests {
         assert!(error && text.contains("Agents: echo"), "{text}");
         let (error, text) = call(&s.tools, &s.lead, "chat_spawn", json!({ "project": "Shop" }));
         assert!(error && text.contains("needs `brief`"), "{text}");
+    }
+
+    #[test]
+    fn spawning_an_agent_that_is_off_falls_back_and_says_so() {
+        let s = setup();
+        // Only "echo" exists, so the fallback is "echo" too; the note still shows.
+        s.store
+            .lock()
+            .unwrap()
+            .set_setting(bhippi_core::providers::PROVIDERS_OFF_KEY, "echo")
+            .unwrap();
+        let (error, text) = call(
+            &s.tools,
+            &s.lead,
+            "chat_spawn",
+            json!({ "project": "Shop", "agent": "echo", "model": "big", "brief": "x" }),
+        );
+        assert!(!error, "{text}");
+        assert!(text.starts_with("The agent \"echo\" is switched off for chats"), "{text}");
+        let chats = s.store.lock().unwrap().list_chats().unwrap();
+        let mercury = chats.iter().find(|c| c.planet_name == "Mercury").unwrap();
+        assert_eq!((mercury.agent_id.as_str(), mercury.model.as_deref()), ("echo", None));
+
+        let me = user_chat(&s);
+        let me_id = me.chat_id.clone().unwrap();
+        s.store.lock().unwrap().set_chat_status(&me_id, ChatStatus::Running).unwrap();
+        let (error, text) =
+            call(&s.tools, &me, "subchat_spawn", json!({ "brief": "y", "agent": "echo" }));
+        assert!(!error, "{text}");
+        assert!(text.contains("is switched off for chats") && text.contains("Started sub-chat"));
+        // Asking for no agent in particular says nothing.
+        let (_, text) = call(&s.tools, &me, "subchat_spawn", json!({ "brief": "z" }));
+        assert!(!text.contains("switched off"), "{text}");
     }
 
     #[test]

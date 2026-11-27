@@ -81,6 +81,28 @@ pub(super) fn short_elapsed(ms: u64) -> String {
 }
 
 impl Workspace {
+    /// The live view holding a chat's tasks: its pane, or the view another
+    /// window showed it in (the Orchestrator bubble).
+    pub(super) fn task_source(&self, chat_id: &str) -> Option<&Entity<ChatView>> {
+        self.chat_view(chat_id).or_else(|| {
+            self.external_task_view.as_ref().filter(|(id, _)| id == chat_id).map(|(_, v)| v)
+        })
+    }
+
+    /// A subagent row clicked in a chat shown outside the panes (the
+    /// Orchestrator bubble): its steps open in this window's Session pane.
+    pub fn open_external_task(
+        &mut self,
+        chat_id: &str,
+        task_id: &str,
+        view: Entity<ChatView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.external_task_view = Some((chat_id.to_string(), view));
+        self.open_task(chat_id, task_id, window, cx);
+    }
+
     /// Shows a subagent's steps in the Session pane.
     pub(super) fn open_task(
         &mut self,
@@ -90,7 +112,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let events = self
-            .chat_view(chat_id)
+            .task_source(chat_id)
             .and_then(|v| v.read(cx).transcript().task(task_id).map(|t| t.events.clone()))
             .unwrap_or_default();
         let view = cx.new(|cx| {
@@ -129,7 +151,7 @@ impl Workspace {
     ) {
         let SessionView::Task { task_id: parent, .. } = &self.tasks.view else { return };
         let parent = parent.clone();
-        let events = self.chat_view(chat_id).and_then(|v| {
+        let events = self.task_source(chat_id).and_then(|v| {
             let transcript = v.read(cx).transcript();
             let parent = transcript.task(&parent)?;
             parent.steps.task(task_id).map(|t| t.events.clone())
@@ -282,7 +304,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tasks: Vec<TaskInfo> = self
-            .chat_view(chat_id)
+            .task_source(chat_id)
             .map(|v| v.read(cx).transcript().tasks().to_vec())
             .unwrap_or_default();
         let now = bhippi_protocol::now_ms();
@@ -298,7 +320,7 @@ impl Workspace {
             cx.listener(move |this, _, _, cx| {
                 let ids: Vec<String> = this
                     .focused_chat_id()
-                    .and_then(|id| this.chat_view(&id).cloned())
+                    .and_then(|id| this.task_source(&id).cloned())
                     .map(|v| {
                         v.read(cx)
                             .transcript()
@@ -324,14 +346,19 @@ impl Workspace {
         };
 
         if running.is_empty() && finished.is_empty() {
+            // ACP agents never report tasks: say so rather than "nothing".
+            let detail = self.chats.iter().find(|c| c.id == chat_id).and_then(|chat| {
+                crate::empty_states::tasks_detail(&chat.agent_id, &self.agent_name(&chat.agent_id))
+            });
             return div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
                 .child(header)
-                .child(crate::empty_states::render(
+                .child(crate::empty_states::render_with(
                     crate::empty_states::EmptyKind::NoTasks,
+                    detail,
                     theme,
                     cx.listener(|this, _, window, cx| {
                         this.show_panel(super::PaneTab::Terminal, window, cx);
@@ -716,7 +743,7 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let task = self.chat_view(chat_id).and_then(|v| {
+        let task = self.task_source(chat_id).and_then(|v| {
             let transcript = v.read(cx).transcript();
             transcript
                 .task(task_id)
@@ -822,7 +849,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let tasks: Vec<TaskInfo> = self
-            .chat_view(chat_id)
+            .task_source(chat_id)
             .map(|v| v.read(cx).transcript().tasks().to_vec())
             .unwrap_or_default();
         let now = bhippi_protocol::now_ms();
@@ -1097,7 +1124,7 @@ impl Workspace {
 }
 
 fn task_kind_is_agent(this: &Workspace, chat_id: &str, task_id: &str, cx: &gpui::App) -> bool {
-    this.chat_view(chat_id)
+    this.task_source(chat_id)
         .and_then(|v| v.read(cx).transcript().task(task_id).map(|t| t.kind == TaskKind::Agent))
         .unwrap_or(false)
 }

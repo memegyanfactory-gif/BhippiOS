@@ -28,7 +28,6 @@ mod terminal_pane;
 pub mod tree;
 mod usage_data;
 mod usage_pane;
-mod usage_prices;
 mod worktree_ui;
 
 use std::collections::{HashMap, HashSet};
@@ -295,6 +294,9 @@ pub struct Workspace {
     right_folds: right_cards::Folds,
     /// The Usage panel's choices and the reports it read.
     usage: usage_pane::UsageState,
+    /// A chat shown outside the panes (the Orchestrator bubble) whose
+    /// subagent was opened in the Session pane, with its live view.
+    external_task_view: Option<(String, Entity<ChatView>)>,
     /// Create PR, per chat (Session pane › Changes).
     pull_requests: HashMap<String, pull_request::PrState>,
     /// The Session pane's Background tasks, subagent and terminal views.
@@ -331,6 +333,8 @@ pub struct Workspace {
     panel_header_open: bool,
     /// The panel lists chats as one list instead of by state.
     panel_flat: bool,
+    /// Settings › Projects › Focus one project (see `prefs::FOCUS_PROJECT_KEY`).
+    focus_project: bool,
     /// The panel shows only this group of chats.
     panel_filter: Option<tree::ChatGroup>,
     /// The sidebar bottom bar's open popover.
@@ -482,6 +486,7 @@ impl Workspace {
             session_closed: HashSet::new(),
             right_folds: right_cards::Folds::default(),
             usage: usage_pane::UsageState::default(),
+            external_task_view: None,
             pull_requests: HashMap::new(),
             tasks: tasks_pane::TasksState::default(),
             diff_scroll: gpui::ScrollHandle::new(),
@@ -499,6 +504,7 @@ impl Workspace {
             connector: std::rc::Rc::default(),
             panel_header_open: true,
             panel_flat: false,
+            focus_project: true,
             panel_filter: None,
             bottom_menu: None,
             bottom_menu_closed_at: None,
@@ -1142,7 +1148,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Chat> {
-        let agent = self.default_agent.clone();
+        // A default agent switched off for chats (Settings › Providers) is
+        // passed over for the first agent that is on.
+        let agent = {
+            let off = crate::prefs::providers_off(&self.store);
+            if off.contains(&self.default_agent) {
+                let ids: Vec<String> = self
+                    .agents
+                    .iter()
+                    .filter(|a| a.install.is_some())
+                    .map(|a| a.id.clone())
+                    .collect();
+                bhippi_core::providers::pick_agent(&self.default_agent, &[], &ids, &off)
+            } else {
+                self.default_agent.clone()
+            }
+        };
         let permission = self.default_mode();
         // Settings › Models & Keys: the agent's default model and effort.
         let (model, effort) = crate::prefs::agent_defaults(&self.store, &agent);
@@ -1232,6 +1253,56 @@ impl Workspace {
         self.with_store(|store| store.archive_chat(chat_id));
         self.activity.remove(chat_id);
         self.reload(window, cx);
+    }
+
+    /// Opens the Usage panel, on this provider's tab when given ("See all"
+    /// in a usage popover, here or in the Orchestrator bubble).
+    pub fn open_usage(
+        &mut self,
+        agent_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.usage.tab = agent_id;
+        self.show_panel(PaneTab::Usage, window, cx);
+    }
+
+    /// Brings an archived chat back into its project's list. With `open`, it
+    /// is also shown. False when it could not be restored.
+    pub fn restore_chat(
+        &mut self,
+        chat_id: &str,
+        open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.with_store(|store| store.unarchive_chat(chat_id)).is_none() {
+            return false;
+        }
+        self.reload(window, cx);
+        if open {
+            self.open_chat(chat_id, OpenMode::Replace, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Deletes an archived chat and its history for good. Its worktree
+    /// folder (if any) is left on disk. False when it could not be deleted.
+    pub fn delete_chat_forever(
+        &mut self,
+        chat_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.core.close_chat(chat_id);
+        if self.with_store(|store| store.delete_chat(chat_id)).is_none() {
+            return false;
+        }
+        self.activity.remove(chat_id);
+        self.reload(window, cx);
+        cx.notify();
+        true
     }
 
     pub fn remove_project(
@@ -1388,8 +1459,7 @@ impl Workspace {
                 }
                 // "See all" in the composer's usage popover: that provider's tab.
                 ChatRequest::OpenUsage { agent_id } => {
-                    self.usage.tab = agent_id.clone();
-                    self.show_panel(PaneTab::Usage, window, cx);
+                    self.open_usage(agent_id.clone(), window, cx);
                 }
             },
         }

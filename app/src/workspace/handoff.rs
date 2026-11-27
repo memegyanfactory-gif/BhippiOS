@@ -6,16 +6,29 @@
 use bhippi_core::{AGENT_BRIEF_TIMEOUT, BriefDraft, HandoffRequest, HubError};
 use bhippi_protocol::ChatStatus;
 use bhippi_ui::TextInput;
+use bhippi_ui::TextInputEvent;
 use bhippi_ui::composer::model_label;
 use bhippi_ui::dialog::{self, ButtonKind};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::logos::provider_logo;
-use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
+use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, SPACE_SM, TEXT_META, TEXT_UI, Theme};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, img, prelude::*, px,
 };
 
 use super::{OpenMode, Workspace};
+
+/// A list (models, projects, chats) longer than this gets a search box.
+const SEARCH_FROM: usize = 6;
+/// Rows of chips a list shows before it scrolls.
+const LIST_ROWS: f32 = 3.;
+
+/// Whether `text` matches what was typed: every word of `query` appears in
+/// it, ignoring case. An empty query matches everything.
+fn matches_query(query: &str, text: &str) -> bool {
+    let text = text.to_lowercase();
+    query.split_whitespace().all(|word| text.contains(&word.to_lowercase()))
+}
 
 /// The open dialog.
 pub(super) struct HandoffDialog {
@@ -39,6 +52,10 @@ pub(super) struct HandoffDialog {
     same_workspace: bool,
     note: Entity<TextInput>,
     brief: Entity<TextInput>,
+    /// Search boxes over the model, project and chat lists.
+    model_search: Entity<TextInput>,
+    project_search: Entity<TextInput>,
+    chat_search: Entity<TextInput>,
     files: Vec<String>,
     /// The brief is still being written (git runs in the background).
     drafting: bool,
@@ -88,6 +105,37 @@ impl Workspace {
         })
         .detach();
         note.update(cx, |input, _| input.focus(window));
+        let search = |placeholder: &'static str, cx: &mut Context<Self>| {
+            let input = cx.new(|cx| {
+                let mut input = TextInput::new(cx);
+                input.set_placeholder(placeholder, cx);
+                input.set_max_lines(1, cx);
+                input
+            });
+            cx.subscribe(&input, |_, _, event: &TextInputEvent, cx| {
+                if *event == TextInputEvent::Changed {
+                    cx.notify();
+                }
+            })
+            .detach();
+            input
+        };
+        let model_search = search("Search models", cx);
+        let project_search = search("Search projects", cx);
+        let chat_search = search("Search chats", cx);
+        // A chat whose agent is switched off for chats (Settings › Providers)
+        // hands off to the default agent instead.
+        let agent_id = {
+            let off = crate::prefs::providers_off(&self.store);
+            let ids: Vec<String> = self.agents.iter().map(|a| a.id.clone()).collect();
+            bhippi_core::providers::pick_agent(
+                &chat.agent_id,
+                &[self.default_agent.as_str()],
+                &ids,
+                &off,
+            )
+        };
+        let model = if agent_id == chat.agent_id { chat.model.clone() } else { None };
         self.handoff = Some(HandoffDialog {
             from_chat_id: chat.id.clone(),
             from_name: chat.planet_name.clone(),
@@ -98,11 +146,14 @@ impl Workspace {
             agent_writing: false,
             agent_result: None,
             branch: chat.branch.clone(),
-            agent_id: chat.agent_id.clone(),
-            model: chat.model.clone(),
+            agent_id,
+            model,
             same_workspace: true,
             note,
             brief,
+            model_search,
+            project_search,
+            chat_search,
             files: Vec::new(),
             drafting: true,
             sending: false,
@@ -242,6 +293,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The smoke run: types into the open dialog's chat search.
+    pub fn demo_handoff_search(&mut self, query: &str, cx: &mut Context<Self>) {
+        if let Some(dialog) = &self.handoff {
+            let text = query.to_string();
+            dialog.chat_search.update(cx, |input, cx| input.set_text(text, cx));
+            cx.notify();
+        }
+    }
+
     /// Picks the agent (and model) that continues the work.
     pub fn set_handoff_target(
         &mut self,
@@ -348,9 +408,43 @@ impl Workspace {
                 })
         };
 
+        let query = |input: &Entity<TextInput>| input.read(cx).text().to_string();
+        let (model_query, project_query, chat_query) = (
+            query(&dialog.model_search),
+            query(&dialog.project_search),
+            query(&dialog.chat_search),
+        );
+        // A list that scrolls after a few rows, with a search box over it
+        // when it is long (or a search is typed).
+        let list_h = LIST_ROWS * BUTTON_H + (LIST_ROWS - 1.) * SPACE_SM;
+        let listed = |id: &'static str,
+                      total: usize,
+                      typed: &str,
+                      input: &Entity<TextInput>,
+                      chips: gpui::Div| {
+            let searching = total > SEARCH_FROM || !typed.is_empty();
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_SM))
+                .flex_1()
+                .min_w_0()
+                .when(searching, |d| {
+                    d.child(dialog::field(theme).py(px(SPACE_SM)).w_full().child(input.clone()))
+                })
+                .child(div().id(id).max_h(px(list_h)).overflow_y_scroll().child(chips))
+        };
+
         // Agents: every installed provider (any provider: switching is the point).
         let mut agents = div().flex().flex_wrap().gap_1p5().flex_1();
-        let installed: Vec<_> = self.agents.iter().filter(|a| a.install.is_some()).collect();
+        // Agents switched off for chats (Settings › Providers) are not
+        // offered, except the one already chosen.
+        let off = crate::prefs::providers_off(&self.store);
+        let installed: Vec<_> = self
+            .agents
+            .iter()
+            .filter(|a| a.id == dialog.agent_id || (a.install.is_some() && !off.contains(&a.id)))
+            .collect();
         let shown = if installed.is_empty() { self.agents.iter().collect() } else { installed };
         for agent in shown {
             let selected = agent.id == dialog.agent_id;
@@ -396,8 +490,14 @@ impl Workspace {
                 }),
             ),
         );
+        let mut model_total = 1;
         if let Some(Ok(list)) = self.extras.get(&dialog.agent_id).and_then(|e| e.models.as_ref()) {
-            for model in list.iter().filter(|m| !m.is_default).take(7) {
+            let all: Vec<_> = list.iter().filter(|m| !m.is_default).collect();
+            model_total += all.len();
+            for model in all.into_iter().filter(|m| {
+                dialog.model.as_deref() == Some(m.id.as_str())
+                    || matches_query(&model_query, &format!("{} {}", model_label(m), m.id))
+            }) {
                 let selected = dialog.model.as_deref() == Some(model.id.as_str());
                 let (agent, model_id) = (dialog.agent_id.clone(), model.id.clone());
                 models = models.child(
@@ -415,7 +515,11 @@ impl Workspace {
         let mut projects = div().flex().flex_wrap().gap_1p5().flex_1();
         let mut ordered: Vec<_> = self.projects.iter().collect();
         ordered.sort_by_key(|p| p.id != dialog.from_project_id);
-        for project in ordered.into_iter().take(8) {
+        let project_total = ordered.len();
+        for project in ordered
+            .into_iter()
+            .filter(|p| p.id == dialog.project_id || matches_query(&project_query, &p.name))
+        {
             let selected = project.id == dialog.project_id;
             let id = project.id.clone();
             projects = projects.child(
@@ -436,12 +540,19 @@ impl Workspace {
                     this.set_handoff_destination(project, None, cx);
                 })),
         );
-        let existing = self
+        let existing: Vec<_> = self
             .chats
             .iter()
             .filter(|c| c.project_id == dialog.project_id && c.id != dialog.from_chat_id)
-            .take(8);
-        for chat in existing {
+            .collect();
+        let chat_total = existing.len() + 1;
+        for chat in existing.into_iter().filter(|c| {
+            dialog.to_chat.as_deref() == Some(c.id.as_str())
+                || matches_query(
+                    &chat_query,
+                    &format!("{} {}", c.display_name(), self.agent_name(&c.agent_id)),
+                )
+        }) {
             let selected = dialog.to_chat.as_deref() == Some(chat.id.as_str());
             let busy = matches!(
                 chat.status,
@@ -606,11 +717,30 @@ impl Workspace {
                     ),
             )
             .child(dialog::body(intro, theme))
-            .child(div().flex().gap_2().child(label("Project")).child(projects))
-            .child(div().flex().gap_2().child(label("To")).child(targets))
+            .child(div().flex().gap_2().child(label("Project")).child(listed(
+                "handoff-projects",
+                project_total,
+                &project_query,
+                &dialog.project_search,
+                projects,
+            )))
+            .child(div().flex().gap_2().child(label("To")).child(listed(
+                "handoff-chats",
+                chat_total,
+                &chat_query,
+                &dialog.chat_search,
+                targets,
+            )))
             .when(to_existing.is_none(), |card| {
-                card.child(div().flex().gap_2().child(label("Agent")).child(agents))
-                    .child(div().flex().gap_2().child(label("Model")).child(models))
+                card.child(div().flex().gap_2().child(label("Agent")).child(agents)).child(
+                    div().flex().gap_2().child(label("Model")).child(listed(
+                        "handoff-models",
+                        model_total,
+                        &model_query,
+                        &dialog.model_search,
+                        models,
+                    )),
+                )
             })
             .when(to_existing.is_none() && !other_project, |card| {
                 card.child(div().flex().gap_2().child(label("Folder")).child(toggle))
@@ -661,4 +791,19 @@ impl Workspace {
 
 fn relative_h() -> gpui::DefiniteLength {
     gpui::relative(0.92)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_query;
+
+    #[test]
+    fn search_matches_every_word_ignoring_case() {
+        assert!(matches_query("", "Mercury"));
+        assert!(matches_query("  ", "Mercury"));
+        assert!(matches_query("mer", "Mercury · Claude"));
+        assert!(matches_query("claude MER", "Mercury · Claude"));
+        assert!(!matches_query("venus", "Mercury · Claude"));
+        assert!(!matches_query("mer codex", "Mercury · Claude"));
+    }
 }

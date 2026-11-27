@@ -112,6 +112,11 @@
 //!   (Shortcuts), `settings-allow-rules` (Rules), `settings-updates` (About).
 //!   Nexa restyle step 8 (2026-11-27, added, not run): `welcome` (the
 //!   first-run welcome screen, forced; Get started is not pressed).
+//!   Chat management (2026-11-28, added): `archived-chats` (two chats
+//!   archived, then Settings › Archived chats with Open, Restore and
+//!   Delete per row), `archived-chats-confirm` (the first row's "Delete
+//!   forever?" open; nothing is deleted), `handoff-search` (the Hand off
+//!   dialog on Sun with "mer" typed in its chat search).
 //!   `splash`: the launch splash over the app window (cloaked meanwhile),
 //!   with the start-up steps a cold launch reports, then its finale onto
 //!   the app (about 5 s in all).
@@ -423,6 +428,15 @@ pub fn run(
                             workspace.open_handoff(&id, window, cx);
                         }
                     }
+                    // The dialog with "mer" typed in its chat search.
+                    "handoff-search" => {
+                        let sun = workspace.chats().iter().find(|c| c.planet_name == "Sun");
+                        if let Some(id) = sun.map(|c| c.id.clone()) {
+                            workspace.show_alone_with_tab(&id, "session", window, cx);
+                            workspace.open_handoff(&id, window, cx);
+                            workspace.demo_handoff_search("mer", cx);
+                        }
+                    }
                     "handoff-existing" => {
                         let sun = workspace.chats().iter().find(|c| c.planet_name == "Sun");
                         if let (Some(sun), Some(mercury)) = (sun.map(|c| c.id.clone()), &mercury) {
@@ -664,6 +678,29 @@ pub fn run(
                 "settings-secrets" => shell.open_settings(Section::Secrets, cx),
                 "settings-projects" => shell.open_settings(Section::Projects, cx),
                 "settings-archived" => shell.open_settings(Section::ArchivedChats, cx),
+                // Two chats archived first (in the throwaway store), with Open,
+                // Restore and Delete on each row; `-confirm`: the first row's
+                // "Delete forever?" open (nothing is deleted).
+                "archived-chats" | "archived-chats-confirm" => {
+                    let picked: Vec<String> = shell.workspace().read_with(cx, |w, _| {
+                        let (open, _) = w.open_chats();
+                        w.chats()
+                            .iter()
+                            .filter(|c| !open.contains(&c.id))
+                            .take(2)
+                            .map(|c| c.id.clone())
+                            .collect()
+                    });
+                    shell.workspace().update(cx, |w, cx| {
+                        for id in &picked {
+                            w.archive_chat(id, window, cx);
+                        }
+                    });
+                    shell.open_settings(Section::ArchivedChats, cx);
+                    if show == "archived-chats-confirm" {
+                        shell.demo_archived_delete_confirm();
+                    }
+                }
                 "settings-privacy" => shell.open_settings(Section::Privacy, cx),
                 "settings-feedback" => shell.open_settings(Section::Feedback, cx),
                 "settings-pet" => shell.open_settings(Section::Pet, cx),
@@ -1144,6 +1181,31 @@ async fn check(
     });
     if fresh_chat.ok() != Some(true) {
         failures.push("the new project did not get a first chat".into());
+    }
+
+    // Settings › Archived chats: the new project's chat is archived, restored
+    // to its project's list, archived again and deleted for good.
+    let archived = ws(window, cx, |w, window, cx| {
+        let project = w.projects().iter().find(|p| p.name == "Fresh App").map(|p| p.id.clone())?;
+        let chat = w.chats().iter().find(|c| c.project_id == project).map(|c| c.id.clone())?;
+        let listed = |w: &crate::workspace::Workspace| w.chats().iter().any(|c| c.id == chat);
+        w.archive_chat(&chat, window, cx);
+        let hidden = !listed(w);
+        let restored = w.restore_chat(&chat, false, window, cx) && listed(w);
+        w.archive_chat(&chat, window, cx);
+        let deleted = w.delete_chat_forever(&chat, window, cx) && !listed(w);
+        Some((hidden, restored, deleted, chat))
+    });
+    match archived {
+        Ok(Some((true, true, true, chat)))
+            if store
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .chat(&chat)
+                .ok()
+                .flatten()
+                .is_none() => {}
+        other => failures.push(format!("archived chats: {other:?}")),
     }
 
     // Voice is never started in the smoke run, so the mic stays closed; and on a

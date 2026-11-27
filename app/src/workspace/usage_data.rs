@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use bhippi_store::{LimitHit, UsageRow};
 
-use super::usage_prices;
+use bhippi_core::prices as usage_prices;
 
 pub const DAY_MS: i64 = 86_400_000;
 

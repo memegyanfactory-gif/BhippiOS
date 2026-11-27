@@ -224,6 +224,24 @@ pub fn render_with(
     empty_view(visual(copy.art), copy.title, &detail, Some(action.into_any_element()), theme)
 }
 
+/// Agents that tell Bhippi about their background work (subagents and
+/// background commands): Claude Code, Codex (its sub-agent threads) and the
+/// demo agent. ACP agents do not report it.
+pub fn reports_tasks(agent_id: &str) -> bool {
+    matches!(agent_id, "claude" | "codex" | crate::workspace::DEMO_AGENT)
+}
+
+/// The Background tasks empty state's explanation for a chat's agent:
+/// `None` (the usual words) when the agent reports tasks, else that this
+/// agent does not.
+pub fn tasks_detail(agent_id: &str, agent_name: &str) -> Option<String> {
+    (!reports_tasks(agent_id)).then(|| {
+        format!(
+            "Not reported by {agent_name}. Its subagents and background commands are not shared."
+        )
+    })
+}
+
 /// "Nothing matches “query”." for a search that found nothing.
 pub fn no_results_detail(query: &str) -> String {
     format!("Nothing matches \u{201c}{}\u{201d}.", query.trim())
@@ -290,5 +308,13 @@ mod tests {
     #[test]
     fn searches_say_what_found_nothing() {
         assert_eq!(no_results_detail(" mer "), "Nothing matches \u{201c}mer\u{201d}.");
+    }
+
+    #[test]
+    fn acp_agents_say_they_do_not_report_tasks() {
+        assert_eq!(tasks_detail("claude", "Claude Code"), None);
+        assert_eq!(tasks_detail("codex", "Codex"), None);
+        let gemini = tasks_detail("gemini", "Gemini").unwrap();
+        assert!(gemini.starts_with("Not reported by Gemini."), "{gemini}");
     }
 }

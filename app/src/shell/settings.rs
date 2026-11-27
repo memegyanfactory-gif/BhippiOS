@@ -504,11 +504,13 @@ pub struct SettingsState {
 }
 
 /// Questions settings pages ask before acting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Confirm {
     AllowBypass,
     ClearBrowsingData,
     ResetAll,
+    /// Settings › Archived chats: delete this chat (by id) forever.
+    DeleteChat(String),
 }
 
 impl Default for SettingsState {
@@ -1580,8 +1582,12 @@ impl Shell {
         };
 
         let mut agents = div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.));
-        for agent in
-            workspace.agents().iter().filter(|a| a.install.is_some() || a.id == settings.agent)
+        // Agents switched off for chats (Settings › Providers) are not offered.
+        let off = crate::prefs::providers_off(&self.store);
+        for agent in workspace
+            .agents()
+            .iter()
+            .filter(|a| a.id == settings.agent || (a.install.is_some() && !off.contains(&a.id)))
         {
             let id = agent.id.clone();
             agents = agents.child(

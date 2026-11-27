@@ -481,7 +481,12 @@ impl Workspace {
         let mut menu = kit::popover("agent-menu", theme)
             .shadow_none()
             .child(kit::popover_title("New chats use", theme));
-        for agent in &self.agents {
+        // Agents switched off for chats (Settings › Providers) are not
+        // offered, except the current choice.
+        let off = crate::prefs::providers_off(&self.store);
+        for agent in
+            self.agents.iter().filter(|a| a.id == self.default_agent || !off.contains(&a.id))
+        {
             let installed = agent.install.is_some();
             let selected = agent.id == self.default_agent;
             let id = agent.id.clone();
