@@ -159,7 +159,7 @@ impl Section {
     /// The line under the page's title in its header card.
     pub const fn subtitle(self) -> &'static str {
         match self {
-            Self::General => "Appearance, typing and how Bhippi starts.",
+            Self::General => "Appearance, typing, how Bhippi starts and the notification area.",
             Self::Projects => "Where projects live and how their chats share the work.",
             Self::ArchivedChats => "Chats put away, and when that happens on its own.",
             Self::Providers => "The agent CLIs Bhippi runs, their sign-ins, accounts and models.",
@@ -187,7 +187,8 @@ impl Section {
     pub const fn keywords(self) -> &'static str {
         match self {
             Self::General => {
-                "theme appearance light dark system text size font send key enter ctrl launch startup"
+                "theme appearance light dark system text size font send key enter ctrl launch startup \
+                 tray notification area minimize close background quit"
             }
             Self::Projects => {
                 "projects folder chats workspace worktree shared concurrency running at once limit queue \
@@ -278,6 +279,8 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::General, "Accent", "ui.accent"),
         keyed(S::General, "Send with", "ui.send_key"),
         row(S::General, "Launch at sign-in"),
+        keyed(S::General, "Minimize to the notification area", "tray.minimize"),
+        keyed(S::General, "Keep running when closed", "tray.close"),
         keyed(S::Projects, "Projects folder", "projects_root"),
         keyed(S::Projects, "Default workspace", "chats.workspace_mode"),
         keyed(S::Projects, "Chats running at once", "max_running"),
@@ -1103,6 +1106,7 @@ impl Shell {
         self.apply_voice_settings();
         self.load_update_settings();
         self.reload_pet_settings();
+        self.apply_tray_settings();
         self.projects_root = PathBuf::from(super::DEFAULT_PROJECTS_ROOT);
         self.workspace.update(cx, |w, cx| {
             w.core().set_max_running(bhippi_core::DEFAULT_MAX_RUNNING);
@@ -1137,6 +1141,8 @@ impl Shell {
         let theme = crate::prefs::theme_pref(&self.store);
         let ui = crate::prefs::ui_prefs_from(&self.store);
         let launch = super::settings_pages::launch_at_signin();
+        let tray_minimize = crate::prefs::minimize_to_tray(&self.store);
+        let tray_close = crate::prefs::close_to_tray(&self.store);
         page(Section::General, None)
             .children(self.page_notice(Section::General))
             .child(section(
@@ -1237,6 +1243,42 @@ impl Shell {
                                         format!("Could not change sign-in start: {err}").into(),
                                     );
                                 }
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                ],
+            ))
+            .child(section(
+                "Notification area",
+                [
+                    setting_row(
+                        "Minimize to the notification area",
+                        "Minimizing hides Bhippi from the taskbar; its icon by the clock brings \
+                         it back.",
+                        toggle("tray-minimize", tray_minimize).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.save_setting(
+                                    crate::prefs::TRAY_MINIMIZE_KEY,
+                                    if tray_minimize { "off" } else { "on" },
+                                );
+                                this.apply_tray_settings();
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                    setting_row(
+                        "Keep running when closed",
+                        "The close button hides Bhippi to the notification area: chats, the \
+                         Orchestrator, voice and the pet keep working. Quit from the icon's menu \
+                         or with Ctrl+Q.",
+                        toggle("tray-close", tray_close).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.save_setting(
+                                    crate::prefs::TRAY_CLOSE_KEY,
+                                    if tray_close { "off" } else { "on" },
+                                );
+                                this.apply_tray_settings();
                                 cx.notify();
                             },
                         )),
@@ -1812,6 +1854,8 @@ mod tests {
         crate::prefs::BROWSER_DOWNLOADS_DIR_KEY,
         crate::prefs::WORKTREES_ROOT_KEY,
         crate::prefs::MCP_SERVERS_KEY,
+        crate::prefs::TRAY_MINIMIZE_KEY,
+        crate::prefs::TRAY_CLOSE_KEY,
         crate::browser::AGENT_TOOLS_KEY,
         bhippi_core::BRANCH_PREFIX_KEY,
         bhippi_github::CLIENT_ID_KEY,

@@ -15,6 +15,7 @@ mod shell;
 mod shortcuts;
 mod smoke;
 mod splash;
+mod tray;
 mod workspace;
 
 use std::path::PathBuf;
@@ -44,6 +45,9 @@ struct Launch {
     smoke: bool,
     /// `--perf`: the frame-time benchmark instead of the smoke checks.
     perf: bool,
+    /// `--background` (the sign-in start): straight to the notification
+    /// area, with no window and no splash.
+    background: bool,
 }
 
 fn parse_launch() -> Result<Launch> {
@@ -59,7 +63,9 @@ fn parse_launch() -> Result<Launch> {
     };
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("could not create {}", data_dir.display()))?;
-    Ok(Launch { data_dir, smoke, perf })
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let background = !smoke && instance::is_background(&args);
+    Ok(Launch { data_dir, smoke, perf, background })
 }
 
 /// The demo agent's executable, when it sits next to this one.
@@ -210,7 +216,7 @@ fn main() -> Result<()> {
         // A cold start shows the launch splash first (Settings › General ›
         // Launch animation); the window is made hidden behind it. Never in
         // the smoke and benchmark runs (the smoke's `splash` shows it).
-        let splash = if !launch.smoke && prefs::launch_animation(&store) {
+        let splash = if !launch.smoke && !launch.background && prefs::launch_animation(&store) {
             match splash::open(splash_area(&bounds, display_id, cx), display_id, cx) {
                 Ok(splash) => Some(splash),
                 Err(err) => {
@@ -231,7 +237,7 @@ fn main() -> Result<()> {
             display_id,
             window_min_size: Some(size(px(min_w), px(min_h))),
             app_id: Some("BhippiOS".into()),
-            show: splash.is_none(),
+            show: splash.is_none() && !launch.background,
             ..Default::default()
         };
         let start = MainStart {
@@ -257,6 +263,8 @@ fn main() -> Result<()> {
             None => open_main(start, cx),
         }
     });
+    // However the app ended, no icon is left behind.
+    tray::remove();
     if smoke_run {
         // Everything the run opened is closed by now; the data folder was a throwaway.
         let _ = std::fs::remove_dir_all(&smoke_dir);
@@ -312,6 +320,7 @@ fn open_main(start: MainStart, cx: &mut App) {
         behind_splash,
     } = start;
     let smoke_run = launch.smoke;
+    let background = launch.background;
     let smoke_store = store.clone();
     let smoke_agent = default_agent.clone();
     let shell_store = store.clone();
@@ -359,6 +368,8 @@ fn open_main(start: MainStart, cx: &mut App) {
                 // Double-tap Ctrl Everywhere's keyboard hook (if turned on);
                 // never in the smoke run.
                 shell.allow_global_ctrl(window, cx);
+                // The notification-area icon; never in the smoke run.
+                shell.start_tray(background, window, cx);
             }
             // Offline (BHIPPI_OFFLINE) and the smoke run make no requests.
             shell.start_updates(startup, smoke_run, cx);

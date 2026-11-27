@@ -149,8 +149,9 @@ pub fn install(
         }
         system.create_shortcut(lnk, &layout.exe(), &layout.install_dir)?;
     }
-    let exe = quoted(&layout.exe());
-    system.set_run(&layout.reg_name, layout.autostart.then_some(exe.as_str()))?;
+    // Started at sign-in, the app goes straight to the notification area.
+    let run = format!("{} --background", quoted(&layout.exe()));
+    system.set_run(&layout.reg_name, layout.autostart.then_some(run.as_str()))?;
 
     let mut uninstall = format!("{} --uninstall", quoted(&layout.uninstaller()));
     if layout.reg_name != REG_NAME {

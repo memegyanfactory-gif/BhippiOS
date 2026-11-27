@@ -147,7 +147,7 @@ pub const FIXED: &[(&str, &str, Scope, &[&str])] = &[
         Scope::Everywhere,
         &["ctrl-shift-space"],
     ),
-    ("Alt+F4", "Quit Bhippi", Scope::Everywhere, &["alt-f4"]),
+    ("Alt+F4", "Close the window (Bhippi keeps running when set)", Scope::Everywhere, &["alt-f4"]),
     ("Esc", "Close the open menu, dialog or palette", Scope::Everywhere, &[]),
     ("Tab / Shift+Tab", "Move keyboard focus", Scope::Everywhere, &["tab", "shift-tab"]),
     ("Enter", "Send (or a new line with \"Ctrl+Enter sends\")", Scope::Chat, &["enter"]),
@@ -488,7 +488,7 @@ mod tests {
             check(&none, TERMINAL_PASTE, &combo("ctrl-c")),
             Err(Refusal::Conflict(_))
         ));
-        // Alt+F4 quits everywhere.
+        // Alt+F4 closes the window everywhere.
         assert!(matches!(check(&none, NEXT_PANE, &combo("alt-f4")), Err(Refusal::Conflict(_))));
         // Free keys are fine.
         assert_eq!(check(&none, PALETTE, &combo("ctrl-p")), Ok(()));

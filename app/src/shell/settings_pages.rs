@@ -35,6 +35,37 @@ pub fn launch_at_signin() -> bool {
     false
 }
 
+/// The Run command for `exe`: started at sign-in, Bhippi goes straight to
+/// the notification area (no window, no splash).
+pub fn run_command(exe: &std::path::Path) -> String {
+    format!("\"{}\" {}", exe.display(), crate::instance::BACKGROUND_ARG)
+}
+
+/// The Run value an older Bhippi wrote for this very exe (without
+/// `--background`), brought up to date; `None` when it is current or
+/// belongs to another copy of Bhippi.
+pub fn upgraded_run_value(current: &str, exe: &std::path::Path) -> Option<String> {
+    let old = format!("\"{}\"", exe.display());
+    let plain = exe.display().to_string();
+    let value = current.trim();
+    (value.eq_ignore_ascii_case(&old) || value.eq_ignore_ascii_case(&plain))
+        .then(|| run_command(exe))
+}
+
+/// A sign-in start an older version set up for this exe now starts in the
+/// notification area too. Other copies' values are left alone.
+pub fn refresh_launch_at_signin() {
+    #[cfg(windows)]
+    {
+        let Ok(exe) = std::env::current_exe() else { return };
+        let Ok(key) = windows_registry::CURRENT_USER.create(RUN_KEY) else { return };
+        let Ok(current) = key.get_string(RUN_VALUE) else { return };
+        if let Some(value) = upgraded_run_value(&current, &exe) {
+            let _ = key.set_string(RUN_VALUE, value);
+        }
+    }
+}
+
 /// Adds or removes the sign-in start for this exe.
 pub fn set_launch_at_signin(on: bool) -> Result<(), String> {
     #[cfg(windows)]
@@ -42,7 +73,7 @@ pub fn set_launch_at_signin(on: bool) -> Result<(), String> {
         let key = windows_registry::CURRENT_USER.create(RUN_KEY).map_err(|e| e.message())?;
         if on {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-            key.set_string(RUN_VALUE, format!("\"{}\"", exe.display())).map_err(|e| e.message())
+            key.set_string(RUN_VALUE, run_command(&exe)).map_err(|e| e.message())
         } else if key.get_string(RUN_VALUE).is_ok() {
             key.remove_value(RUN_VALUE).map_err(|e| e.message())
         } else {
@@ -1300,5 +1331,28 @@ impl Shell {
             workspace.max_running(),
         );
         crate::diagnostics::Report { about, settings, agents, stats }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn the_sign_in_start_goes_to_the_notification_area() {
+        let exe = Path::new(r"C:\Users\me\AppData\Local\Programs\BhippiOS\bhippi.exe");
+        assert_eq!(
+            run_command(exe),
+            r#""C:\Users\me\AppData\Local\Programs\BhippiOS\bhippi.exe" --background"#
+        );
+        // An older value for this exe is brought up to date…
+        let old = r#""C:\Users\me\AppData\Local\Programs\BhippiOS\bhippi.exe""#;
+        assert_eq!(upgraded_run_value(old, exe), Some(run_command(exe)));
+        assert_eq!(upgraded_run_value(&old.to_lowercase(), exe), Some(run_command(exe)));
+        // …a current one, or another copy's, is left alone.
+        assert_eq!(upgraded_run_value(&run_command(exe), exe), None);
+        assert_eq!(upgraded_run_value(r#""D:\dev\bhippi.exe""#, exe), None);
     }
 }

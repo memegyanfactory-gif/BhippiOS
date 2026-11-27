@@ -312,7 +312,7 @@ impl Shell {
         self.palette.scroll.scroll_to_item(child);
     }
 
-    fn run_palette_action(
+    pub(super) fn run_palette_action(
         &mut self,
         action: PaletteAction,
         window: &mut Window,

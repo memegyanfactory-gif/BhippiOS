@@ -57,6 +57,35 @@ pub fn launch_animation(store: &SharedStore) -> bool {
     get(store, LAUNCH_ANIMATION_KEY).as_deref() != Some("off")
 }
 
+/// Settings › General › Minimize to the notification area: "on" (the
+/// default) or "off".
+pub const TRAY_MINIMIZE_KEY: &str = "tray.minimize";
+/// Settings › General › Keep running when closed: "on" (the default) or "off".
+pub const TRAY_CLOSE_KEY: &str = "tray.close";
+/// Set once the "still running in the notification area" hint was shown.
+pub const TRAY_HINT_KEY: &str = "tray.hint_shown";
+
+/// Minimising hides Bhippi to the notification area (on unless turned off).
+pub fn minimize_to_tray(store: &SharedStore) -> bool {
+    get(store, TRAY_MINIMIZE_KEY).as_deref() != Some("off")
+}
+
+/// The close button hides Bhippi to the notification area (on unless
+/// turned off).
+pub fn close_to_tray(store: &SharedStore) -> bool {
+    get(store, TRAY_CLOSE_KEY).as_deref() != Some("off")
+}
+
+/// True the first time it is asked (then remembered): whether to show the
+/// "still running" hint.
+pub fn take_tray_hint(store: &SharedStore) -> bool {
+    if get(store, TRAY_HINT_KEY).as_deref() == Some("1") {
+        return false;
+    }
+    let _ = set(store, TRAY_HINT_KEY, "1");
+    true
+}
+
 /// Settings › Providers: agents switched off for chats, by id, one per line.
 pub const PROVIDERS_OFF_KEY: &str = "providers.disabled";
 
@@ -500,6 +529,21 @@ mod tests {
 
     fn memory_store() -> SharedStore {
         std::sync::Arc::new(std::sync::Mutex::new(bhippi_store::Store::open_in_memory().unwrap()))
+    }
+
+    #[test]
+    fn the_notification_area_is_on_by_default_and_hints_once() {
+        let store = memory_store();
+        assert!(minimize_to_tray(&store));
+        assert!(close_to_tray(&store));
+        set(&store, TRAY_MINIMIZE_KEY, "off").unwrap();
+        set(&store, TRAY_CLOSE_KEY, "off").unwrap();
+        assert!(!minimize_to_tray(&store));
+        assert!(!close_to_tray(&store));
+        set(&store, TRAY_CLOSE_KEY, "on").unwrap();
+        assert!(close_to_tray(&store));
+        assert!(take_tray_hint(&store));
+        assert!(!take_tray_hint(&store));
     }
 
     #[test]

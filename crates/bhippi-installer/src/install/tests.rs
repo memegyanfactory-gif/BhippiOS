@@ -82,7 +82,10 @@ fn install_lays_out_files_shortcut_and_registry() {
         entry.uninstall_string.ends_with("uninstall.exe\" --uninstall --reg-name BhippiOS-Test")
     );
     assert!(entry.quiet_uninstall_string.ends_with("--silent"));
-    assert!(system.run_value("BhippiOS-Test").unwrap().contains("bhippi.exe"));
+    let run = system.run_value("BhippiOS-Test").unwrap();
+    assert!(run.contains("bhippi.exe"));
+    // A sign-in start goes straight to the notification area.
+    assert!(run.ends_with("bhippi.exe\" --background"), "{run}");
 }
 
 #[test]
