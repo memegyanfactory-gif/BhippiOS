@@ -27,8 +27,9 @@ pub enum WorktreeError {
 
 /// Setting: the prefix of branches made for chats (Settings › Git).
 pub const BRANCH_PREFIX_KEY: &str = "git.branch_prefix";
-/// Branches are `bhippi/<planet>` unless the user picks another prefix.
-pub const DEFAULT_BRANCH_PREFIX: &str = "bhippi/";
+/// No prefix by default: branches are named for their work, `fix/login-redirect`.
+/// The planet is only the chat's name, never part of a branch.
+pub const DEFAULT_BRANCH_PREFIX: &str = "";
 
 /// A usable branch prefix from what the user typed: spaces and characters
 /// git refuses become `-`, no leading `/` or `.`, no `..`; empty means no
@@ -63,7 +64,8 @@ pub fn branch_prefix(store: &SharedStore) -> String {
 pub struct ChatWorktree {
     /// The worktree's top folder, as recorded in the store.
     pub path: PathBuf,
-    /// e.g. `bhippi/sun`, or `bhippi/sun-2` when that name was taken.
+    /// A placeholder (`new-chat-1a2b3c4d`) until the chat's first message
+    /// names it for its work (`fix/login-redirect`); see [`name_branch_for_task`].
     pub branch: String,
     /// Where the agent should run: `path` plus the project's folder inside the
     /// repository (the same as `path` when the project is the repository root).
@@ -106,9 +108,289 @@ pub fn pick_name(
     }
 }
 
-/// Creates a worktree for `chat` on a new branch `bhippi/<planet-slug>` from the
-/// repository's `HEAD`, at `<worktrees_root>/<project-slug>-<short id>/<planet-slug>`,
-/// and records it on the chat. A taken branch or folder gets `-2`, `-3`, ...
+/// The branch a chat's worktree starts on, before its first message says what
+/// the work is: `<prefix>new-chat-<first 8 of the chat id>`.
+pub fn placeholder_branch(prefix: &str, chat_id: &str) -> String {
+    let short: String = chat_id.chars().filter(char::is_ascii_alphanumeric).take(8).collect();
+    format!("{prefix}new-chat-{short}")
+}
+
+/// Words that say nothing about the work, left out of branch names.
+const FILLER: &[&str] = &[
+    "a",
+    "an",
+    "the",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "its",
+    "is",
+    "are",
+    "was",
+    "be",
+    "to",
+    "of",
+    "in",
+    "on",
+    "for",
+    "with",
+    "and",
+    "or",
+    "but",
+    "so",
+    "as",
+    "at",
+    "by",
+    "from",
+    "into",
+    "please",
+    "can",
+    "could",
+    "would",
+    "should",
+    "you",
+    "your",
+    "we",
+    "our",
+    "i",
+    "me",
+    "my",
+    "make",
+    "sure",
+    "just",
+    "also",
+    "some",
+    "any",
+    "all",
+    "not",
+    "no",
+    "do",
+    "does",
+    "did",
+    "then",
+    "there",
+    "here",
+    "now",
+    "very",
+    "really",
+    "properly",
+    "okay",
+    "ok",
+    "hey",
+    "hi",
+    "let",
+    "lets",
+    "like",
+    "want",
+    "need",
+    "use",
+    "using",
+    "get",
+    "got",
+    "thing",
+    "things",
+    "currently",
+    "current",
+    "right",
+    "good",
+    "bad",
+    "well",
+    "work",
+    "working",
+    "works",
+    "how",
+    "what",
+    "why",
+    "when",
+    "where",
+    "which",
+    "who",
+    "if",
+    "about",
+    "see",
+    "look",
+];
+
+/// The kind of change a message asks for, as a branch-name type.
+fn branch_kind(words: &[String]) -> &'static str {
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+    if has(&[
+        "fix",
+        "fixes",
+        "bug",
+        "bugs",
+        "broken",
+        "crash",
+        "crashes",
+        "error",
+        "errors",
+        "fails",
+        "failing",
+        "failed",
+        "wrong",
+        "issue",
+        "issues",
+        "regression",
+    ]) {
+        "fix"
+    } else if has(&["doc", "docs", "documentation", "readme", "guide", "changelog"]) {
+        "docs"
+    } else if has(&["test", "tests", "testing", "coverage", "spec", "specs"]) {
+        "test"
+    } else if has(&["refactor", "cleanup", "clean", "rename", "simplify", "restructure", "tidy"]) {
+        "refactor"
+    } else if has(&["bump", "upgrade", "dependency", "dependencies", "deps", "release", "ci"]) {
+        "chore"
+    } else {
+        "feat"
+    }
+}
+
+/// A branch name for the work a message asks for: `<kind>/<three to five
+/// words>`, e.g. "The format hook isn't firing after edits, fix it" gives
+/// `fix/format-hook-firing-edits`. `None` when the message has no usable words.
+pub fn task_branch_name(message: &str) -> Option<String> {
+    // The first lines carry the ask; long pastes (logs, code) come after.
+    let head: String = message.lines().take(6).collect::<Vec<_>>().join(" ");
+    let words: Vec<String> = head
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .map(|w| w.trim_matches('\'').to_ascii_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let kind = branch_kind(&words);
+    let verbs = [
+        "fix",
+        "fixes",
+        "add",
+        "adds",
+        "implement",
+        "create",
+        "build",
+        "improve",
+        "update",
+        "change",
+        "refactor",
+        "write",
+        "remove",
+        "delete",
+    ];
+    let mut picked: Vec<String> = Vec::new();
+    for word in &words {
+        let word = word.replace('\'', "");
+        if word.len() < 2 && !word.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        if FILLER.contains(&word.as_str()) || verbs.contains(&word.as_str()) || word == kind {
+            continue;
+        }
+        if word.ends_with("nt")
+            && word.len() <= 6
+            && ["isnt", "dont", "doesnt", "wont", "cant", "arent", "didnt"].contains(&word.as_str())
+        {
+            continue;
+        }
+        if !picked.contains(&word) {
+            picked.push(word);
+        }
+        if picked.len() == 5 {
+            break;
+        }
+    }
+    let mut slug = String::new();
+    for word in picked {
+        if !slug.is_empty() && slug.len() + 1 + word.len() > 40 {
+            break;
+        }
+        if !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.push_str(&word);
+    }
+    (!slug.is_empty()).then(|| format!("{kind}/{slug}"))
+}
+
+/// A model's answer to "name a branch for this work" as a usable name:
+/// `<type>/<kebab-case>`, with a known type, at most 50 characters. Quotes,
+/// backticks and a trailing full stop are tolerated; anything else is `None`.
+pub fn clean_branch_answer(answer: &str) -> Option<String> {
+    let line = answer.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let name =
+        line.trim_matches(|c| matches!(c, '`' | '"' | '\'' | '.' | ' ')).to_ascii_lowercase();
+    let (kind, rest) = name.split_once('/')?;
+    let kinds =
+        ["feat", "fix", "docs", "refactor", "test", "chore", "perf", "style", "build", "ci"];
+    let words: Vec<&str> = rest.split('-').collect();
+    let ok = kinds.contains(&kind)
+        && !rest.is_empty()
+        && name.len() <= 50
+        && words.iter().all(|w| {
+            !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        });
+    ok.then_some(name)
+}
+
+/// The question that names a chat's branch once its work is understood.
+pub fn branch_name_prompt(request: &str, understanding: &str) -> String {
+    let clip = |text: &str, max: usize| -> String {
+        let text = text.trim();
+        if text.chars().count() <= max {
+            text.to_string()
+        } else {
+            text.chars().take(max).collect::<String>() + "…"
+        }
+    };
+    format!(
+        "Name a git branch for this piece of work, the way an engineer would after reading \
+         the task. Reply with ONLY the name, in the form <type>/<kebab-case-summary>: type is \
+         one of feat, fix, docs, refactor, test, chore; the summary is 2 to 5 lowercase words \
+         about what changes (not the conversation), at most 40 characters.\n\n\
+         The request:\n{}\n\nWhat the agent found and did:\n{}",
+        clip(request, 1500),
+        clip(understanding, 1500)
+    )
+}
+
+/// Whether the chat still works on its placeholder branch (so it can be named).
+pub fn has_placeholder_branch(store: &SharedStore, chat_id: &str) -> bool {
+    let Ok(workspace) = lock(store).chat_workspace(chat_id) else { return false };
+    workspace.mode == WorkspaceMode::Worktree
+        && workspace.branch.as_deref()
+            == Some(placeholder_branch(&branch_prefix(store), chat_id).as_str())
+}
+
+/// Renames the chat's placeholder branch to `<prefix><base>` (`-2`, `-3`, ...
+/// when taken). Only while the branch is still the placeholder, so a branch
+/// the user or an agent already named is never touched. Returns the new name
+/// when it changed one.
+pub fn rename_placeholder_branch(
+    store: &SharedStore,
+    chat_id: &str,
+    base: &str,
+) -> Result<Option<String>, WorktreeError> {
+    let workspace = lock(store).chat_workspace(chat_id)?;
+    let (WorkspaceMode::Worktree, Some(path), Some(branch)) =
+        (workspace.mode, workspace.worktree_path, workspace.branch)
+    else {
+        return Ok(None);
+    };
+    let prefix = branch_prefix(store);
+    if branch != placeholder_branch(&prefix, chat_id) {
+        return Ok(None);
+    }
+    let name =
+        pick_name(&format!("{prefix}{base}"), |name| Ok(bhippi_git::branch_exists(&path, name)?))?;
+    bhippi_git::rename_current_branch(&path, &name)?;
+    lock(store).set_chat_worktree(chat_id, &path, &name)?;
+    Ok(Some(name))
+}
+
+/// Creates a worktree for `chat` from the repository's `HEAD`, at
+/// `<worktrees_root>/<project-slug>-<short id>/<planet-slug>`, on the
+/// placeholder branch [`placeholder_branch`] (renamed for the work by the
+/// chat's first message), and records it on the chat. A taken folder or
+/// branch gets `-2`, `-3`, ...
 pub fn prepare_worktree(
     store: &SharedStore,
     chat: &Chat,
@@ -127,11 +409,11 @@ pub fn prepare_worktree(
 
     let dir = project_worktrees_dir(worktrees_root, project);
     let prefix = branch_prefix(store);
-    let name = pick_name(&slug(&chat.planet_name), |name| {
-        Ok(dir.join(name).exists() || bhippi_git::branch_exists(&repo, &format!("{prefix}{name}"))?)
+    let folder = pick_name(&slug(&chat.planet_name), |name| Ok(dir.join(name).exists()))?;
+    let path = dir.join(&folder);
+    let branch = pick_name(&placeholder_branch(&prefix, &chat.id), |name| {
+        Ok(bhippi_git::branch_exists(&repo, name)?)
     })?;
-    let path = dir.join(&name);
-    let branch = format!("{prefix}{name}");
 
     bhippi_git::create_worktree(&repo, &path, &branch, None)?;
     if let Err(err) = lock(store).set_chat_worktree(&chat.id, &path, &branch) {
@@ -302,17 +584,19 @@ mod tests {
         let dir = project_worktrees_dir(&root, &project);
         assert!(dir.file_name().unwrap().to_str().unwrap().starts_with("my-repo-"));
         assert_eq!(wt.path, dir.join("sun"));
-        assert_eq!(wt.branch, "bhippi/sun");
+        // The planet names the folder only; the branch waits for the work.
+        assert_eq!(wt.branch, placeholder_branch("", &sun.id));
+        assert!(!wt.branch.contains("sun"));
         assert_eq!(wt.cwd, wt.path);
         assert!(wt.path.join("web").join("index.html").exists());
-        assert_eq!(bhippi_git::current_branch(&wt.path).unwrap().as_deref(), Some("bhippi/sun"));
+        assert_eq!(bhippi_git::current_branch(&wt.path).unwrap(), Some(wt.branch.clone()));
 
         let ws = lock(&store).chat_workspace(&sun.id).unwrap();
         assert_eq!(ws.mode, WorkspaceMode::Worktree);
         assert_eq!(ws.worktree_path.as_deref(), Some(wt.path.as_path()));
-        assert_eq!(ws.branch.as_deref(), Some("bhippi/sun"));
+        assert_eq!(ws.branch.as_deref(), Some(wt.branch.as_str()));
         let listed = lock(&store).list_chats().unwrap();
-        assert_eq!(listed[0].branch.as_deref(), Some("bhippi/sun"));
+        assert_eq!(listed[0].branch.as_deref(), Some(wt.branch.as_str()));
         assert_eq!(listed[1].workspace, WorkspaceMode::Shared);
         assert_eq!(chat_cwd(&store, &sun.id, &project).unwrap(), wt.path);
         assert_eq!(chat_cwd(&store, &mercury.id, &project).unwrap(), PathBuf::from(&project.path));
@@ -322,11 +606,11 @@ mod tests {
             Err(WorktreeError::AlreadyWorktree)
         ));
 
-        // A branch taken outside Bhippi pushes the name along.
-        git(&repo, &["branch", "bhippi/mercury"]);
+        // A folder taken outside Bhippi pushes the folder name along.
+        std::fs::create_dir_all(dir.join("mercury")).unwrap();
         let wt2 = prepare_worktree(&store, &mercury, &project, &root).unwrap();
-        assert_eq!(wt2.branch, "bhippi/mercury-2");
         assert_eq!(wt2.path, dir.join("mercury-2"));
+        assert_eq!(wt2.branch, placeholder_branch("", &mercury.id));
 
         // Uncommitted work blocks removal unless forced; the branch survives.
         std::fs::write(wt.path.join("draft.txt"), "wip").unwrap();
@@ -338,7 +622,7 @@ mod tests {
         remove_chat_worktree(&store, &sun.id, &project, true).unwrap();
         assert!(!wt.path.exists());
         assert_eq!(lock(&store).chat_workspace(&sun.id).unwrap().mode, WorkspaceMode::Shared);
-        assert!(bhippi_git::branch_exists(&repo, "bhippi/sun").unwrap());
+        assert!(bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
         assert!(matches!(
             remove_chat_worktree(&store, &sun.id, &project, false),
             Err(WorktreeError::NotAWorktree)
@@ -376,7 +660,7 @@ mod tests {
         let again = lock(&store).create_chat(&project.id, "claude").unwrap();
         assert_eq!(again.planet_name, "Sun");
         let new = prepare_worktree(&store, &again, &project, &root).unwrap();
-        assert_eq!(new.branch, "bhippi/sun-2");
+        assert_eq!(new.branch, placeholder_branch("", &again.id));
         assert_eq!(new.path, project_worktrees_dir(&root, &project).join("sun-2"));
         assert_eq!(lock(&store).count_active_chats_in_project(&project.id).unwrap(), 1);
     }
@@ -442,5 +726,79 @@ mod tests {
         let wt = prepare_worktree(&store, &chat, &project, &tmp.0.join("wts")).unwrap();
         assert!(wt.branch.starts_with("agents/"), "{}", wt.branch);
         assert!(bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
+    }
+
+    #[test]
+    fn a_placeholder_branch_is_named_for_the_work_once_and_only_once() {
+        let tmp = TempDir::new();
+        let repo = repo(&tmp, true);
+        let mut store = Store::open_in_memory().unwrap();
+        let project = store.add_project(repo.to_str().unwrap()).unwrap();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let other = store.create_chat(&project.id, "claude").unwrap();
+        let store = shared(store);
+        let wt = prepare_worktree(&store, &chat, &project, &tmp.0.join("wts")).unwrap();
+        assert!(has_placeholder_branch(&store, &chat.id));
+        assert!(!has_placeholder_branch(&store, &other.id), "a shared chat has no branch");
+
+        let named =
+            rename_placeholder_branch(&store, &chat.id, "fix/hook-reads-file-path").unwrap();
+        assert_eq!(named.as_deref(), Some("fix/hook-reads-file-path"));
+        assert_eq!(
+            bhippi_git::current_branch(&wt.path).unwrap().as_deref(),
+            Some("fix/hook-reads-file-path")
+        );
+        assert_eq!(
+            lock(&store).chat_workspace(&chat.id).unwrap().branch.as_deref(),
+            Some("fix/hook-reads-file-path")
+        );
+        assert!(!bhippi_git::branch_exists(&repo, &placeholder_branch("", &chat.id)).unwrap());
+        // Named once: a later rename leaves it alone.
+        assert!(!has_placeholder_branch(&store, &chat.id));
+        assert_eq!(rename_placeholder_branch(&store, &chat.id, "feat/other").unwrap(), None);
+
+        // A taken name gets -2.
+        let third = lock(&store).create_chat(&project.id, "claude").unwrap();
+        prepare_worktree(&store, &third, &project, &tmp.0.join("wts")).unwrap();
+        let again =
+            rename_placeholder_branch(&store, &third.id, "fix/hook-reads-file-path").unwrap();
+        assert_eq!(again.as_deref(), Some("fix/hook-reads-file-path-2"));
+    }
+
+    #[test]
+    fn a_models_answer_is_cleaned_or_refused() {
+        assert_eq!(
+            clean_branch_answer("fix/hook-reads-file-path").as_deref(),
+            Some("fix/hook-reads-file-path")
+        );
+        assert_eq!(
+            clean_branch_answer("`feat/date-column`.\n").as_deref(),
+            Some("feat/date-column")
+        );
+        assert_eq!(clean_branch_answer("  Docs/User-Guide  ").as_deref(), Some("docs/user-guide"));
+        assert_eq!(clean_branch_answer("Here is a name: fix/x"), None);
+        assert_eq!(clean_branch_answer("wip/thing"), None);
+        assert_eq!(clean_branch_answer("fix/two words"), None);
+        assert_eq!(clean_branch_answer("fix/"), None);
+        assert_eq!(clean_branch_answer(""), None);
+        let long = format!("feat/{}", "a".repeat(60));
+        assert_eq!(clean_branch_answer(&long), None);
+    }
+
+    #[test]
+    fn without_a_model_the_requests_words_name_the_branch() {
+        assert_eq!(
+            task_branch_name("The format hook isn't firing after edits. Find out why and fix it.")
+                .as_deref(),
+            Some("fix/format-hook-firing-after-edits")
+        );
+        assert_eq!(
+            task_branch_name("Add a date column to the CSV import").as_deref(),
+            Some("feat/date-column-csv-import")
+        );
+        assert_eq!(task_branch_name("Update the README").as_deref(), Some("docs/readme"));
+        assert_eq!(task_branch_name("?? !!"), None);
+        let prompt = branch_name_prompt("Fix the hook", "It reads file_path now");
+        assert!(prompt.contains("Fix the hook") && prompt.contains("file_path"));
     }
 }

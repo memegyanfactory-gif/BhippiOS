@@ -168,7 +168,7 @@ impl Shell {
     fn edit_field(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (current, placeholder) = match field {
             Field::Homepage => (prefs::homepage(&self.store).unwrap_or_default(), "https://…"),
-            Field::BranchPrefix => (bhippi_core::branch_prefix(&self.store), "bhippi/"),
+            Field::BranchPrefix => (bhippi_core::branch_prefix(&self.store), "none, e.g. team/"),
         };
         let input = cx.new(|cx| {
             let mut input = TextInput::new(cx);
@@ -954,7 +954,8 @@ impl Shell {
                     ),
                     setting_row(
                         "Branch prefix",
-                        "Branches made for chats are named <prefix><planet>, e.g. bhippi/mars.",
+                        "Each chat\u{2019}s branch is named for its work once the agent has understood it, \
+                         e.g. fix/login-redirect. A prefix goes in front: team/fix/login-redirect.",
                         self.field_control(
                             Field::BranchPrefix,
                             shown_prefix,

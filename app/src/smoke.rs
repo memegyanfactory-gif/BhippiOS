@@ -916,13 +916,23 @@ async fn check(
             .collect::<Vec<_>>()
     })
     .unwrap_or_default();
+    // A new worktree starts on a placeholder branch (`new-chat-…`); the planet
+    // never names a branch. Its first finished turn names it for the work.
+    let shape: Vec<(WorkspaceMode, bool)> = isolation
+        .iter()
+        .map(|(mode, branch)| {
+            (*mode, branch.as_deref().is_some_and(|b| b.starts_with("new-chat-")))
+        })
+        .collect();
     let expected = [
-        (WorkspaceMode::Shared, None),
-        (WorkspaceMode::Worktree, Some("bhippi/mercury".to_string())),
-        (WorkspaceMode::Shared, None),
-        (WorkspaceMode::Shared, None),
+        (WorkspaceMode::Shared, false),
+        (WorkspaceMode::Worktree, true),
+        (WorkspaceMode::Shared, false),
+        (WorkspaceMode::Shared, false),
     ];
-    if isolation != expected {
+    if shape != expected
+        || isolation.iter().any(|(_, b)| b.as_deref().is_some_and(|b| b.contains("mercury")))
+    {
         failures.push(format!("unexpected workspaces: {isolation:?}"));
     }
     let worktree_dir = data_dir.join("worktrees");

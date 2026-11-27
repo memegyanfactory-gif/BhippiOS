@@ -147,6 +147,11 @@ pub fn has_commits(repo: &Path) -> Result<bool> {
     }
 }
 
+/// Renames the branch checked out in `worktree` to `new` (`git branch -m`).
+pub fn rename_current_branch(worktree: &Path, new: &str) -> Result<()> {
+    git(worktree, ["branch", "-m", new]).map(|_| ())
+}
+
 /// Whether a local branch with this exact name exists.
 pub fn branch_exists(repo: &Path, branch: &str) -> Result<bool> {
     let full = format!("refs/heads/{branch}");

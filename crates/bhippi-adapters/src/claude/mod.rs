@@ -306,6 +306,41 @@ impl AgentAdapter for ClaudeAdapter {
         Ok(map::auth_status(&value))
     }
 
+    /// `claude -p <prompt> --model haiku`, text out, with no tools and no saved
+    /// session (checked against 2.1.332: answers in about 5 s). The prompt
+    /// comes first: `--tools` takes several values and would swallow it.
+    async fn quick_answer(
+        &self,
+        prompt: &str,
+        env: &[(String, String)],
+    ) -> Result<String, AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let mut args = self.leading_args.clone();
+        args.extend(["-p", prompt].map(str::to_owned));
+        args.extend(
+            [
+                "--model",
+                "haiku",
+                "--output-format",
+                "text",
+                "--no-session-persistence",
+                "--tools",
+                "",
+            ]
+            .map(str::to_owned),
+        );
+        let output = process::output_with_env(&program, &args, env, QUICK_ANSWER_TIMEOUT)
+            .await
+            .ok_or_else(|| AdapterError::Spawn("`claude -p` did not answer in time".into()))?;
+        if !output.status.success() {
+            return Err(AdapterError::Spawn(format!(
+                "`claude -p` failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
     /// `claude auth logout` with `env`: only that config folder's sign-in
     /// (its file and its own Credential Manager entry) is removed.
     async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
@@ -327,6 +362,8 @@ impl AgentAdapter for ClaudeAdapter {
 }
 
 /// How long `claude auth status` / `logout` may take.
+/// How long a one-off question may take (Haiku answers in about 5 s).
+const QUICK_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn signed_out() -> AdapterError {

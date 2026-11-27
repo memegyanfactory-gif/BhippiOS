@@ -67,9 +67,10 @@ pub use accounts::{
 pub use scheduler::DEFAULT_MAX_RUNNING;
 use scheduler::{Request, Scheduler};
 pub use worktree::{
-    BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, WorktreeError, branch_prefix, chat_cwd,
-    normalize_branch_prefix, pick_name, prepare_worktree, project_worktrees_dir,
-    remove_chat_worktree, remove_chat_worktree_and_branch, slug,
+    BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, WorktreeError, branch_name_prompt,
+    branch_prefix, chat_cwd, clean_branch_answer, has_placeholder_branch, normalize_branch_prefix,
+    pick_name, placeholder_branch, prepare_worktree, project_worktrees_dir, remove_chat_worktree,
+    remove_chat_worktree_and_branch, rename_placeholder_branch, slug, task_branch_name,
 };
 
 /// The store is shared with the UI thread, which reads lists and history from it.
@@ -1080,6 +1081,9 @@ impl Inner {
             }
         }
         let is_status = matches!(event, AgentEvent::Status { .. });
+        if matches!(event, AgentEvent::Status { status: ChatStatus::Idle | ChatStatus::Done }) {
+            self.name_branch_when_understood(chat_id);
+        }
         let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq });
         // "Venus finished: …" in each source chat.
         for (source, report) in reports {
@@ -1094,6 +1098,78 @@ impl Inner {
             changed.notify_all();
         }
         seq
+    }
+
+    /// Once a chat's first turn is over (the agent has read the code and
+    /// understood the task), names its placeholder worktree branch for the
+    /// work, like Claude's and Codex's apps: a small fast model gets the
+    /// request and the agent's own reply and answers `fix/hook-reads-file-path`.
+    /// Without a model that answers, the name comes from the request's words.
+    /// Runs in the background; does nothing for a branch already named.
+    fn name_branch_when_understood(&self, chat_id: &str) {
+        if !worktree::has_placeholder_branch(&self.store, chat_id) {
+            return;
+        }
+        static NAMING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        {
+            let mut naming = lock(&NAMING);
+            if naming.iter().any(|id| id == chat_id) {
+                return;
+            }
+            naming.push(chat_id.to_string());
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            lock(&NAMING).retain(|id| id != chat_id);
+            return;
+        };
+        let (request, understanding) = {
+            let store = lock(&self.store);
+            let request = store
+                .events_of_type(chat_id, "user-message")
+                .ok()
+                .and_then(|events| {
+                    events.into_iter().find_map(|e| match e {
+                        AgentEvent::UserMessage { text, .. } if !text.trim().is_empty() => {
+                            Some(text)
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_default();
+            (request, latest_reply(&store, chat_id).unwrap_or_default())
+        };
+        let store = self.store.clone();
+        let notices = self.notices.0.clone();
+        // Claude's Haiku names it whatever agent the chat runs; the default
+        // sign-in pays (a few hundred tokens).
+        // Offline (smoke runs, `BHIPPI_OFFLINE`): no model call, the words decide.
+        let namer = if std::env::var_os("BHIPPI_OFFLINE").is_some() {
+            None
+        } else {
+            self.adapters.get("claude").cloned()
+        };
+        let chat_id = chat_id.to_string();
+        runtime.spawn(async move {
+            let asked = match (&namer, request.trim().is_empty()) {
+                (Some(namer), false) => namer
+                    .quick_answer(&worktree::branch_name_prompt(&request, &understanding), &[])
+                    .await
+                    .ok()
+                    .and_then(|answer| worktree::clean_branch_answer(&answer)),
+                _ => None,
+            };
+            let base = asked.or_else(|| worktree::task_branch_name(&request));
+            if let Some(base) = base {
+                match worktree::rename_placeholder_branch(&store, &chat_id, &base) {
+                    Ok(Some(_)) => {
+                        let _ = notices.try_send(HubNotice::ChatsChanged);
+                    }
+                    Ok(None) => {}
+                    Err(err) => eprintln!("could not name the chat's branch: {err}"),
+                }
+            }
+            lock(&NAMING).retain(|id| id != &chat_id);
+        });
     }
 
     /// Keeps an account's latest plan limits (under `key`, see

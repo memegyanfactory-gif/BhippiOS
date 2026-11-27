@@ -226,6 +226,18 @@ pub trait AgentAdapter: Send + Sync {
         self.models(env).await
     }
 
+    /// One short answer from the agent's small, fast model: no tools, no
+    /// saved session (e.g. naming a branch once a chat's work is
+    /// understood). Agents that cannot do this return `Spawn` with the reason.
+    async fn quick_answer(
+        &self,
+        prompt: &str,
+        env: &[(String, String)],
+    ) -> Result<String, AdapterError> {
+        let _ = (prompt, env);
+        Err(AdapterError::Spawn(format!("{} cannot answer one-off questions", self.display_name())))
+    }
+
     /// Whether the account `env` selects is signed in, and as whom, as the
     /// CLI itself reports it (never starts a session or sends a prompt).
     /// Agents that cannot tell return [`AccountStatusReport::default`].
