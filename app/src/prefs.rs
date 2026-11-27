@@ -17,6 +17,8 @@ pub const CHAT_TEXT_SIZE_KEY: &str = "ui.chat_text_size";
 pub const SEND_KEY_KEY: &str = "ui.send_key";
 /// Settings › General › Accent: "toxic-green" (the default) or "neutral".
 pub const ACCENT_KEY: &str = "ui.accent";
+/// Settings › General › Launch animation: "on" (the default) or "off".
+pub const LAUNCH_ANIMATION_KEY: &str = "ui.launch_animation";
 pub const WORKSPACE_MODE_KEY: &str = "chats.workspace_mode";
 pub const AUTO_ARCHIVE_KEY: &str = "chats.auto_archive_days";
 pub const BYPASS_ALLOWED_KEY: &str = "permissions.bypass_allowed";
@@ -48,6 +50,11 @@ pub fn set(store: &SharedStore, key: &str, value: &str) -> Result<(), String> {
         .unwrap_or_else(PoisonError::into_inner)
         .set_setting(key, value)
         .map_err(|e| e.to_string())
+}
+
+/// Whether a cold start plays the launch splash (on unless turned off).
+pub fn launch_animation(store: &SharedStore) -> bool {
+    get(store, LAUNCH_ANIMATION_KEY).as_deref() != Some("off")
 }
 
 /// Settings › Providers: agents switched off for chats, by id, one per line.

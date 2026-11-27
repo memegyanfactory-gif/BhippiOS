@@ -610,6 +610,8 @@ impl Workspace {
     }
 
     fn on_agents_detected(&mut self, agents: Vec<AgentInfo>, cx: &mut Context<Self>) {
+        // The launch splash's line (nothing listens once it has gone).
+        crate::splash::boot::agents(&agents);
         self.agents = agents;
         self.refresh_agent_extras(cx);
         // Until the user picks one, prefer a real installed agent over the demo agent.

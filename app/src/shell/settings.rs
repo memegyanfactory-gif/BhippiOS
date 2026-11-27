@@ -1210,6 +1210,22 @@ impl Shell {
                         ),
                     ),
                     setting_row(
+                        "Launch animation",
+                        "The card Bhippi opens with when it starts, drawn while the app loads                          behind it.",
+                        choices(
+                            "launch-animation",
+                            [(true, "On".to_string()), (false, "Off".to_string())],
+                            crate::prefs::launch_animation(&self.store),
+                            cx,
+                            |this, on, _| {
+                                this.save_setting(
+                                    crate::prefs::LAUNCH_ANIMATION_KEY,
+                                    if on { "on" } else { "off" },
+                                );
+                            },
+                        ),
+                    ),
+                    setting_row(
                         "Launch at sign-in",
                         "Start Bhippi when you sign in to Windows.",
                         toggle("launch-at-signin", launch).on_click(cx.listener(

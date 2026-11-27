@@ -14,6 +14,7 @@ mod prefs;
 mod shell;
 mod shortcuts;
 mod smoke;
+mod splash;
 mod workspace;
 
 use std::path::PathBuf;
@@ -27,8 +28,8 @@ use bhippi_core::{Core, SharedStore};
 use bhippi_protocol::AgentAdapter;
 use bhippi_store::Store;
 use gpui::{
-    App, AppContext as _, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px,
-    size,
+    App, AppContext as _, Application, AsyncApp, Bounds, TitlebarOptions, WindowBounds,
+    WindowOptions, px, size,
 };
 
 use crate::shell::Shell;
@@ -205,6 +206,21 @@ fn main() -> Result<()> {
         } else {
             shell::window_state::initial(&store, cx)
         };
+
+        // A cold start shows the launch splash first (Settings › General ›
+        // Launch animation); the window is made hidden behind it. Never in
+        // the smoke and benchmark runs (the smoke's `splash` shows it).
+        let splash = if !launch.smoke && prefs::launch_animation(&store) {
+            match splash::open(splash_area(&bounds, display_id, cx), display_id, cx) {
+                Ok(splash) => Some(splash),
+                Err(err) => {
+                    diagnostics::log(&format!("the launch splash could not open: {err:#}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let options = WindowOptions {
             window_bounds: Some(bounds),
             titlebar: Some(TitlebarOptions {
@@ -215,93 +231,30 @@ fn main() -> Result<()> {
             display_id,
             window_min_size: Some(size(px(min_w), px(min_h))),
             app_id: Some("BhippiOS".into()),
+            show: splash.is_none(),
             ..Default::default()
         };
-
-        let smoke_store = store.clone();
-        let smoke_agent = default_agent.clone();
-        let shell_store = store.clone();
-        let data_dir = launch.data_dir.clone();
-        let opened = cx.open_window(options, |window, cx| {
-            // `project_create` from the Orchestrator uses the Projects folder setting.
-            let root_store = store.clone();
-            let projects_root = Arc::new(move || shell::projects_root(&root_store));
-            // Computer use for the Orchestrator: off until Settings › Computer use.
-            let computer = shell::computer::controller(store.clone());
-            // The browser's tabs are child windows of this window.
-            let (web, mcp) = browser::start(
-                &data_dir,
-                browser::window_hwnd(window),
-                store.clone(),
-                &core,
-                projects_root,
-                Some(computer.clone()),
-            );
-            let workspace = cx.new(|cx| {
-                Workspace::new(store, core, updates, default_agent, &data_dir, window, cx)
-            });
-            cx.new(|cx| {
-                let mut shell = Shell::new(shell_store, workspace, web, !smoke_run, window, cx);
-                shell.set_mcp(mcp);
-                shell.set_quiet(smoke_run);
-                shell.set_computer(computer, window, cx);
-                // The smoke run never starts voice, so it never opens the mic.
-                if !smoke_run {
-                    shell.start_voice(window, cx);
-                    // Double-tap Ctrl Everywhere's keyboard hook (if turned on);
-                    // never in the smoke run.
-                    shell.allow_global_ctrl(window, cx);
-                }
-                // Offline (BHIPPI_OFFLINE) and the smoke run make no requests.
-                shell.start_updates(startup, smoke_run, cx);
-                shell
-            })
-        });
-        let window = match opened {
-            Ok(window) => window,
-            Err(err) => {
-                eprintln!("could not open the window: {err:#}");
-                cx.quit();
-                return;
-            }
+        let start = MainStart {
+            store,
+            core,
+            updates,
+            default_agent,
+            launch,
+            launch_args,
+            forwarded,
+            startup,
+            options,
+            behind_splash: splash.is_some(),
         };
-
-        // A chat link this launch was started with (a notification clicked
-        // while Bhippi was closed), then the ones later launches forward.
-        let first = instance::parse_activation(&launch_args);
-        let shell_window = window;
-        cx.spawn(async move |cx| {
-            if let instance::Activation::OpenChat(_) = &first {
-                cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
-                let _ = shell_window
-                    .update(cx, |shell, window, cx| shell.on_activation(first.clone(), window, cx));
-            }
-            while let Ok(args) = forwarded.recv().await {
-                let activation = instance::parse_activation(&args);
-                let alive = shell_window
-                    .update(cx, |shell, window, cx| shell.on_activation(activation, window, cx));
-                if alive.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
-
-        // Closing the app window quits, even with the Orchestrator's bubble up.
-        let main_window = window.window_id();
-        cx.on_window_closed(move |cx| {
-            if !cx.windows().iter().any(|w| w.window_id() == main_window) {
-                cx.quit();
-            }
-        })
-        .detach();
-        cx.activate(true);
-
-        if launch.perf {
-            perf::enable();
-            perf::run(window, smoke_store, launch.data_dir.clone(), cx);
-        } else if launch.smoke {
-            smoke::run(window, smoke_store, smoke_agent, launch.data_dir.clone(), cx);
+        match splash {
+            // The card first, then the window behind it.
+            Some(splash) => cx
+                .spawn(async move |cx| {
+                    splash.drawn(cx).await;
+                    let _ = cx.update(|cx| open_main(start, cx));
+                })
+                .detach(),
+            None => open_main(start, cx),
         }
     });
     if smoke_run {
@@ -310,4 +263,198 @@ fn main() -> Result<()> {
         std::process::exit(smoke::EXIT_CODE.load(std::sync::atomic::Ordering::SeqCst));
     }
     Ok(())
+}
+
+/// Everything the app window needs, made before GPUI starts.
+struct MainStart {
+    store: SharedStore,
+    core: Core,
+    updates: async_channel::Receiver<bhippi_core::CoreUpdate>,
+    default_agent: String,
+    launch: Launch,
+    launch_args: Vec<String>,
+    forwarded: async_channel::Receiver<Vec<String>>,
+    startup: bhippi_updater::StartupState,
+    options: WindowOptions,
+    /// The launch splash is up: the window is made hidden and cloaked, and
+    /// the splash shows it when it opens.
+    behind_splash: bool,
+}
+
+/// Where the launch splash centres its card: the app window's place, or
+/// its display when it opens maximised.
+fn splash_area(
+    bounds: &WindowBounds,
+    display: Option<gpui::DisplayId>,
+    cx: &App,
+) -> Bounds<gpui::Pixels> {
+    match bounds {
+        WindowBounds::Windowed(b) => *b,
+        WindowBounds::Maximized(b) | WindowBounds::Fullscreen(b) => display
+            .and_then(|id| cx.find_display(id))
+            .or_else(|| cx.primary_display())
+            .map_or(*b, |d| d.bounds()),
+    }
+}
+
+/// Opens the app window and everything that hangs off it.
+fn open_main(start: MainStart, cx: &mut App) {
+    let MainStart {
+        store,
+        core,
+        updates,
+        default_agent,
+        launch,
+        launch_args,
+        forwarded,
+        startup,
+        options,
+        behind_splash,
+    } = start;
+    let smoke_run = launch.smoke;
+    let smoke_store = store.clone();
+    let smoke_agent = default_agent.clone();
+    let shell_store = store.clone();
+    let data_dir = launch.data_dir.clone();
+    splash::boot::say("Opening your data…");
+    let opened = cx.open_window(options, |window, cx| {
+        let hwnd = browser::window_hwnd(window);
+        if behind_splash {
+            // Drawn, but kept off screen until the splash opens onto it.
+            splash::cloak(hwnd, true);
+        }
+        // `project_create` from the Orchestrator uses the Projects folder setting.
+        let root_store = store.clone();
+        let projects_root = Arc::new(move || shell::projects_root(&root_store));
+        // Computer use for the Orchestrator: off until Settings › Computer use.
+        let computer = shell::computer::controller(store.clone());
+        // The browser's tabs are child windows of this window.
+        splash::boot::say("Starting the MCP server");
+        let (web, mcp) = browser::start(
+            &data_dir,
+            hwnd,
+            store.clone(),
+            &core,
+            projects_root,
+            Some(computer.clone()),
+        );
+        let projects = store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .list_projects()
+            .map_or(0, |p| p.len());
+        splash::boot::say(format!("Loading projects ({projects})"));
+        let workspace =
+            cx.new(|cx| Workspace::new(store, core, updates, default_agent, &data_dir, window, cx));
+        splash::boot::say("Finding agents…");
+        splash::boot::say("Preparing panels");
+        cx.new(|cx| {
+            let mut shell = Shell::new(shell_store, workspace, web, !smoke_run, window, cx);
+            shell.set_mcp(mcp);
+            shell.set_quiet(smoke_run);
+            shell.set_computer(computer, window, cx);
+            // The smoke run never starts voice, so it never opens the mic.
+            if !smoke_run {
+                shell.start_voice(window, cx);
+                // Double-tap Ctrl Everywhere's keyboard hook (if turned on);
+                // never in the smoke run.
+                shell.allow_global_ctrl(window, cx);
+            }
+            // Offline (BHIPPI_OFFLINE) and the smoke run make no requests.
+            shell.start_updates(startup, smoke_run, cx);
+            shell
+        })
+    });
+    let window = match opened {
+        Ok(window) => window,
+        Err(err) => {
+            eprintln!("could not open the window: {err:#}");
+            cx.quit();
+            return;
+        }
+    };
+    if behind_splash {
+        show_behind_splash(window, cx);
+    }
+
+    // A chat link this launch was started with (a notification clicked
+    // while Bhippi was closed), then the ones later launches forward.
+    let first = instance::parse_activation(&launch_args);
+    let shell_window = window;
+    cx.spawn(async move |cx| {
+        if let instance::Activation::OpenChat(_) = &first {
+            cx.background_executor().timer(std::time::Duration::from_millis(300)).await;
+            let _ = shell_window
+                .update(cx, |shell, window, cx| shell.on_activation(first.clone(), window, cx));
+        }
+        while let Ok(args) = forwarded.recv().await {
+            let activation = instance::parse_activation(&args);
+            let alive = shell_window
+                .update(cx, |shell, window, cx| shell.on_activation(activation, window, cx));
+            if alive.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+
+    // Closing the app window quits, even with the Orchestrator's bubble up.
+    let main_window = window.window_id();
+    cx.on_window_closed(move |cx| {
+        if !cx.windows().iter().any(|w| w.window_id() == main_window) {
+            cx.quit();
+        }
+    })
+    .detach();
+    cx.activate(true);
+
+    if launch.perf {
+        perf::enable();
+        perf::run(window, smoke_store, launch.data_dir.clone(), cx);
+    } else if launch.smoke {
+        smoke::run(window, smoke_store, smoke_agent, launch.data_dir.clone(), cx);
+    }
+}
+
+/// Shows the (cloaked) app window so it lays out and draws, then hands it
+/// to the splash once it has drawn. If no splash takes it, or the splash
+/// never shows it, it is shown here.
+fn show_behind_splash(window: gpui::WindowHandle<Shell>, cx: &mut App) {
+    let any = window.into();
+    let mut hwnd = 0;
+    let (drawn_tx, drawn) = async_channel::bounded::<()>(1);
+    let _ = window.update(cx, |_, window, _| {
+        hwnd = browser::window_hwnd(window);
+        // Places and shows it (still cloaked), and gives it the focus.
+        window.activate_window();
+        window.on_next_frame(move |window, _| {
+            window.on_next_frame(move |_, _| {
+                let _ = drawn_tx.try_send(());
+            });
+        });
+    });
+    let show_here = move |cx: &mut AsyncApp| {
+        splash::cloak(hwnd, false);
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+    };
+    cx.spawn(async move |cx| {
+        // Its first frames, or three seconds, whichever comes first.
+        for _ in 0..150 {
+            if drawn.try_recv().is_ok() {
+                break;
+            }
+            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+        }
+        if !splash::boot::app_ready(any, hwnd) {
+            show_here(cx);
+            return;
+        }
+        // A watchdog: the splash opens long before this.
+        cx.background_executor().timer(std::time::Duration::from_secs(35)).await;
+        if !splash::boot::was_shown() {
+            splash::boot::end();
+            show_here(cx);
+        }
+    })
+    .detach();
 }

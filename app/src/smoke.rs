@@ -112,6 +112,9 @@
 //!   (Shortcuts), `settings-allow-rules` (Rules), `settings-updates` (About).
 //!   Nexa restyle step 8 (2026-11-27, added, not run): `welcome` (the
 //!   first-run welcome screen, forced; Get started is not pressed).
+//!   `splash`: the launch splash over the app window (cloaked meanwhile),
+//!   with the start-up steps a cold launch reports, then its finale onto
+//!   the app (about 5 s in all).
 //!   The run never installs the
 //!   keyboard hook for Double-tap Ctrl Everywhere (it checks that).
 
@@ -518,6 +521,14 @@ pub fn run(
                 "primitives" => shell.demo_primitives(cx),
                 // The first-run welcome screen, forced (nothing is saved).
                 "welcome" => shell.demo_welcome(cx),
+                // The launch splash over the app window, then its finale onto it.
+                "splash" => {
+                    let (agents, projects) = shell.workspace().read_with(cx, |w, _| {
+                        (crate::splash::boot::agents_line(w.agents()), w.projects().len())
+                    });
+                    let hwnd = crate::browser::window_hwnd(window);
+                    crate::splash::demo(window.window_handle(), hwnd, agents, projects, cx);
+                }
                 "organize" => shell.demo_organize(cx),
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
