@@ -14,9 +14,9 @@
 //!   `SessionReady` follows only if the CLI reports a different id.
 //! - Permission modes are applied by the CLI itself (`--permission-mode` and
 //!   `set_permission_mode`); only what it still asks reaches the user.
-//!   `--allow-dangerously-skip-permissions` is passed only when a session
-//!   starts in `FullAuto`; a session started in another mode cannot be
-//!   switched into bypass and must be restarted for it.
+//!   `--allow-dangerously-skip-permissions` is passed when a session starts
+//!   in `FullAuto` or the user opted in to bypass (`allow_bypass`), so a
+//!   running session can be switched into it; it does not turn bypass on.
 //! - `SetModel` and `SetMode` apply to the live session (control requests).
 //! - `StartOptions::reasoning_effort` becomes `--effort <level>` (2.1.331:
 //!   low, medium, high, xhigh, max). The CLI can also change it live with an
@@ -141,9 +141,9 @@ impl ClaudeAdapter {
             "--permission-mode".to_owned(),
             map::permission_mode_name(opts.mode).to_owned(),
         ]);
-        // The CLI refuses bypass mode without this flag. It is passed only when the
-        // session starts in full-auto, so no other session can be switched into it.
-        if opts.mode == PermissionMode::FullAuto {
+        // The CLI refuses bypass mode, also a live switch into it, without this
+        // flag. It only allows bypass; the mode above decides what is on.
+        if opts.mode == PermissionMode::FullAuto || opts.allow_bypass {
             args.push("--allow-dangerously-skip-permissions".to_owned());
         }
         if let Some(config) = map::mcp_config(&opts.mcp_servers) {
@@ -449,6 +449,21 @@ mod tests {
         assert_eq!(args[at + 3], "--permission-mode");
         let none = ClaudeAdapter::new().arguments(&StartOptions::new("."), "s");
         assert!(!none.iter().any(|a| a == "--allowedTools"));
+    }
+
+    #[test]
+    fn an_opt_in_to_bypass_lets_a_session_switch_into_it_later() {
+        // The user's report: switching a running chat to Bypass failed with
+        // "the session was not launched with --dangerously-skip-permissions".
+        let flag = "--allow-dangerously-skip-permissions";
+        let plain = ClaudeAdapter::new().arguments(&StartOptions::new("."), "s");
+        assert!(!plain.iter().any(|a| a == flag));
+        let opted_in = StartOptions { allow_bypass: true, ..StartOptions::new(".") };
+        let args = ClaudeAdapter::new().arguments(&opted_in, "s");
+        assert!(args.iter().any(|a| a == flag));
+        // Allowing it does not turn it on: the mode stays what was chosen.
+        let at = args.iter().position(|a| a == "--permission-mode").expect("mode");
+        assert_ne!(args[at + 1], "bypassPermissions");
     }
 
     #[test]

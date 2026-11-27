@@ -39,6 +39,10 @@ use bhippi_store::{NewAccount, Store};
 
 pub mod accounts;
 pub mod allow_rules;
+
+/// The setting that records the user's opt-in to Bypass permissions; the
+/// app writes it ("on"), the core reads it when it starts a session.
+pub const BYPASS_ALLOWED_SETTING: &str = "permissions.bypass_allowed";
 pub mod app_nav;
 pub mod brief;
 mod hub;
@@ -1102,6 +1106,12 @@ impl Inner {
         opts.env = env;
         opts.allowed_tools =
             self.allow_rules(&target.chat_id).into_iter().map(|r| r.text).collect();
+        // Settings › Permissions › Allow Bypass permissions (the app's key).
+        opts.allow_bypass = lock(&self.store)
+            .get_setting(BYPASS_ALLOWED_SETTING)
+            .ok()
+            .flatten()
+            .is_some_and(|v| v == "on");
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);

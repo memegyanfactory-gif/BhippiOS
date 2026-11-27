@@ -82,6 +82,10 @@ pub struct StartOptions {
     /// it on (Claude: `--allowedTools`); the core also answers matching
     /// approval requests from any agent.
     pub allowed_tools: Vec<String>,
+    /// The user opted in to Bypass permissions (Settings › Permissions):
+    /// the session may be switched into it later. Claude refuses a live
+    /// switch to bypass unless it was launched allowing it.
+    pub allow_bypass: bool,
 }
 
 impl StartOptions {
@@ -95,6 +99,7 @@ impl StartOptions {
             reasoning_effort: None,
             env: Vec::new(),
             allowed_tools: Vec::new(),
+            allow_bypass: false,
         }
     }
 }
