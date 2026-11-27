@@ -286,6 +286,15 @@ impl BrowserView {
         self.refresh(cx);
     }
 
+    /// A new tab on `url` in its own, separate browser profile (kept in
+    /// `profile_dir`), e.g. to sign an agent account in as another person.
+    pub fn new_tab_in_profile(&mut self, url: &str, profile_dir: PathBuf, cx: &mut Context<Self>) {
+        if let Err(blocked) = self.host.open_tab_in_profile(url, TabOwner::User, profile_dir) {
+            eprintln!("browser: {blocked}");
+        }
+        self.refresh(cx);
+    }
+
     /// A new tab, on `input` or blank, with the address field ready for typing.
     pub fn new_tab(&mut self, input: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let _ = self.host.open_tab(input, TabOwner::User);

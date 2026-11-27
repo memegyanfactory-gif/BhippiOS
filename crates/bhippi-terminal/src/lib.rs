@@ -13,7 +13,7 @@ pub mod shells;
 pub mod terminal;
 
 pub use cursor::{CursorPrefs, CursorShapePref};
-pub use dev_url::{DevUrlScanner, local_urls, short_url};
+pub use dev_url::{DevUrlScanner, is_sign_in_url, local_urls, short_url, sign_in_urls};
 pub use frame::Palette;
 pub use terminal::{ExitStatus, Terminal, TerminalOptions, TerminalSize};
 pub mod tabs;

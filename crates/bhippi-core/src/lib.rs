@@ -56,7 +56,7 @@ pub use hub::{
 pub use accounts::{
     AccountError, AccountState, AccountStatus, AccountSupport, Clock, DEFAULT_COOLDOWN_SECS,
     KeyringSecrets, SecretStore, SignInCommand, SignInSpec, SystemClock, account_env,
-    account_support, continuation_message,
+    account_support, continuation_message, duplicate_of, sign_in_browser_dir,
 };
 pub use scheduler::DEFAULT_MAX_RUNNING;
 use scheduler::{Request, Scheduler};
@@ -331,10 +331,13 @@ impl Core {
     pub fn list_models(&self, agent_id: &str) -> Receiver<Result<Vec<ModelInfo>, String>> {
         let (tx, rx) = async_channel::bounded(1);
         let adapter = self.inner.adapters.get(agent_id).cloned();
+        // Asked through the account chats would use first, so a CLI whose
+        // own sign-in is unused still lists what the signed-in account offers.
+        let env = self.first_usable_env(agent_id);
         let agent_id = agent_id.to_string();
         self.runtime.spawn(async move {
             let result = match adapter {
-                Some(adapter) => adapter.models(&[]).await.map_err(|e| e.to_string()),
+                Some(adapter) => adapter.models(&env).await.map_err(|e| e.to_string()),
                 None => Err(format!("No agent named \"{agent_id}\" is set up.")),
             };
             let _ = tx.send(result).await;
@@ -398,6 +401,41 @@ impl Core {
             .into_iter()
             .map(|account| AccountStatus { state: AccountState::of(&account, now), account })
             .collect()
+    }
+
+    /// One account, if it exists.
+    pub fn account_by_id(&self, account_id: &str) -> Option<Account> {
+        self.account(account_id).ok()
+    }
+
+    /// Pins a chat to one of its agent's accounts (the composer's account
+    /// choice): its next turn runs there, restarting a live session on
+    /// another account with that account's environment (`CLAUDE_CONFIG_DIR`,
+    /// `CODEX_HOME`, ...) and a summary of the conversation so far. If that
+    /// account is used up then, auto-switch moves on as usual. `None` lets
+    /// the switching strategy choose again.
+    pub fn set_chat_account(
+        &self,
+        chat_id: &str,
+        account_id: Option<&str>,
+    ) -> Result<(), AccountError> {
+        let store = lock(&self.inner.store);
+        let chat = store.chat(chat_id)?.ok_or_else(|| {
+            AccountError::Store(bhippi_store::StoreError::UnknownChat(chat_id.to_string()))
+        })?;
+        if let Some(account_id) = account_id {
+            let account = store
+                .account(account_id)?
+                .filter(|a| a.agent_id == chat.agent_id)
+                .ok_or_else(|| AccountError::UnknownAccount(account_id.to_string()))?;
+            if !account.enabled {
+                return Err(AccountError::Disabled(account.id));
+            }
+        }
+        store.set_chat_account(chat_id, account_id)?;
+        drop(store);
+        self.inner.accounts_changed(&chat.agent_id);
+        Ok(())
     }
 
     /// The account the chat last ran on (the one its header shows).
@@ -503,9 +541,10 @@ impl Core {
         Ok(())
     }
 
-    /// Removes the account and its stored API key. A profile's folder is left
-    /// on disk (it holds the CLI's own sign-in and sessions); the returned
-    /// account says where it is.
+    /// Removes the account and its stored API key. A profile is signed out
+    /// through its CLI (its login also lives outside the folder, in the OS
+    /// credential store) and its folder and sign-in browser are deleted, in
+    /// the background.
     pub fn remove_account(&self, account_id: &str) -> Result<Account, AccountError> {
         let account = self.account(account_id)?;
         if account.kind == AccountKind::ApiKey {
@@ -513,6 +552,19 @@ impl Core {
         }
         let removed = lock(&self.inner.store).remove_account(account_id)?;
         self.inner.accounts_changed(&account.agent_id);
+        if account.kind == AccountKind::Profile {
+            let adapter = self.inner.adapters.get(&account.agent_id).cloned();
+            let gone = account.clone();
+            self.runtime.spawn(async move {
+                if let Err(err) = sign_out_profile(adapter, &gone).await {
+                    // By id: a label may be an email address, which never goes to logs.
+                    eprintln!("could not sign out the removed account {}: {err}", gone.id);
+                }
+                if let Some(dir) = &gone.profile_dir {
+                    accounts::remove_account_folder(&gone, dir);
+                }
+            });
+        }
         Ok(removed)
     }
 
@@ -556,6 +608,97 @@ impl Core {
     /// its `env` added (the profile's config-directory variable).
     pub fn sign_in_command(&self, account_id: &str) -> Result<SignInCommand, AccountError> {
         accounts::sign_in_command(&self.account(account_id)?)
+    }
+
+    /// Asks the account's CLI (with the account's own environment) whether it
+    /// is signed in and as whom, and records the answer: the identity, and
+    /// "needs sign-in" cleared or set. API-key accounts have nothing to ask.
+    /// The result arrives once on the returned channel.
+    pub fn check_account(
+        &self,
+        account_id: &str,
+    ) -> Receiver<Result<bhippi_protocol::AccountStatusReport, String>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let account = match self.account(account_id) {
+            Ok(account) => account,
+            Err(err) => {
+                let _ = tx.try_send(Err(err.to_string()));
+                return rx;
+            }
+        };
+        if account.kind == AccountKind::ApiKey {
+            let _ = tx.try_send(Ok(bhippi_protocol::AccountStatusReport::default()));
+            return rx;
+        }
+        let env = match accounts::account_env_with(&account, &*self.inner.secrets) {
+            Ok(env) => env,
+            Err(err) => {
+                let _ = tx.try_send(Err(err.to_string()));
+                return rx;
+            }
+        };
+        let adapter = self.inner.adapters.get(&account.agent_id).cloned();
+        let inner = self.inner.clone();
+        self.runtime.spawn(async move {
+            let result = match adapter {
+                Some(adapter) => adapter.account_status(&env).await.map_err(|e| e.to_string()),
+                None => Err(format!("No agent named \"{}\" is set up.", account.agent_id)),
+            };
+            if let Ok(report) = &result {
+                inner.keep_account_status(&account, report);
+            }
+            let _ = tx.send(result).await;
+        });
+        rx
+    }
+
+    /// Signs a separate sign-in (profile) out through its CLI, with its own
+    /// environment, so only that folder's login is removed; then forgets
+    /// who it was and marks it as needing a sign-in. The CLI's own sign-in
+    /// (the default account) is never signed out from here.
+    pub fn sign_out_account(&self, account_id: &str) -> Receiver<Result<(), String>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let account = match self.account(account_id) {
+            Ok(account) if account.kind == AccountKind::Profile => account,
+            Ok(account) => {
+                let _ = tx.try_send(Err(format!(
+                    "\"{}\" is not a separate sign-in; sign it out in its CLI",
+                    account.label
+                )));
+                return rx;
+            }
+            Err(err) => {
+                let _ = tx.try_send(Err(err.to_string()));
+                return rx;
+            }
+        };
+        let adapter = self.inner.adapters.get(&account.agent_id).cloned();
+        let inner = self.inner.clone();
+        self.runtime.spawn(async move {
+            let result = sign_out_profile(adapter, &account).await;
+            {
+                let store = lock(&inner.store);
+                let _ = store.set_account_identity(&account.id, None);
+                let _ = store.set_account_needs_login(&account.id, true);
+            }
+            inner.accounts_changed(&account.agent_id);
+            let _ = tx.send(result).await;
+        });
+        rx
+    }
+
+    /// The environment of the account a new chat with `agent_id` would use
+    /// first (none when the agent has no accounts or none is usable).
+    fn first_usable_env(&self, agent_id: &str) -> Vec<(String, String)> {
+        let now = self.inner.clock.now_secs();
+        let store = lock(&self.inner.store);
+        let all = store.list_accounts(Some(agent_id)).unwrap_or_default();
+        let strategy = store.switch_strategy().unwrap_or_default();
+        drop(store);
+        let usable: Vec<&Account> = all.iter().filter(|a| a.is_usable(now)).collect();
+        accounts::pick(strategy, &usable, &all)
+            .and_then(|a| accounts::account_env_with(a, &*self.inner.secrets).ok())
+            .unwrap_or_default()
     }
 
     /// Whether chats move to another account by themselves. Default on.
@@ -958,6 +1101,33 @@ impl Inner {
         allow_rules::first_match(&rules, request).map(|r| r.text.clone())
     }
 
+    /// Records what the account's CLI said about its sign-in: who it is, and
+    /// "needs sign-in" set or cleared (left alone when the CLI cannot tell).
+    fn keep_account_status(
+        &self,
+        account: &Account,
+        report: &bhippi_protocol::AccountStatusReport,
+    ) {
+        let store = lock(&self.store);
+        let result = match report.logged_in {
+            Some(true) => store
+                .set_account_identity(&account.id, report.identity.as_ref())
+                .and_then(|()| store.set_account_needs_login(&account.id, false)),
+            Some(false) => store
+                .set_account_identity(&account.id, None)
+                .and_then(|()| store.set_account_needs_login(&account.id, true)),
+            None => match &report.identity {
+                Some(identity) => store.set_account_identity(&account.id, Some(identity)),
+                None => Ok(()),
+            },
+        };
+        drop(store);
+        if let Err(err) = result {
+            eprintln!("could not record the sign-in of account {}: {err}", account.id);
+        }
+        self.accounts_changed(&account.agent_id);
+    }
+
     /// Tells the UI the agent's accounts changed and re-arms the reset watcher.
     fn accounts_changed(&self, agent_id: &str) {
         let _ = self.account_updates.0.try_send(agent_id.to_string());
@@ -992,18 +1162,18 @@ impl Inner {
 
         if let Some(current) = current {
             if usable.iter().any(|a| a.id == current.id) {
-                return Route::Use(current.clone());
+                return Route::Use(Box::new(current.clone()));
             }
             // Without auto-switch a chat stays on its account; its CLI reports why it fails.
             if !auto && current.enabled {
-                return Route::Use(current.clone());
+                return Route::Use(Box::new(current.clone()));
             }
         }
         if let Some(account) = accounts::pick(strategy, &usable, &all) {
-            return Route::Use(account.clone());
+            return Route::Use(Box::new(account.clone()));
         }
         if !auto && let Some(account) = all.iter().find(|a| a.enabled) {
-            return Route::Use(account.clone());
+            return Route::Use(Box::new(account.clone()));
         }
         let earliest = all
             .iter()
@@ -1065,6 +1235,29 @@ impl Inner {
     }
 }
 
+/// Signs a profile out with its own environment (only its folder's login),
+/// then deletes its sign-in browser profile and any login file the CLI left.
+async fn sign_out_profile(
+    adapter: Option<Arc<dyn AgentAdapter>>,
+    account: &Account,
+) -> Result<(), String> {
+    let env =
+        accounts::account_env_with(account, &accounts::NoSecrets).map_err(|e| e.to_string())?;
+    let result = match adapter {
+        Some(adapter) => adapter.sign_out(&env).await.map_err(|e| e.to_string()),
+        None => Err(format!("No agent named \"{}\" is set up.", account.agent_id)),
+    };
+    if let Some(dir) = &account.profile_dir {
+        for file in [".credentials.json", "auth.json"] {
+            let _ = std::fs::remove_file(dir.join(file));
+        }
+    }
+    if let Some(browser) = accounts::sign_in_browser_dir(account) {
+        accounts::remove_account_folder(account, &browser);
+    }
+    result
+}
+
 struct StartError {
     message: String,
     /// The CLI is not signed in (or the account's key is missing).
@@ -1075,7 +1268,7 @@ struct StartError {
 enum Route {
     /// The agent has no accounts: its CLI's own sign-in, as always.
     Unmanaged,
-    Use(Account),
+    Use(Box<Account>),
     /// Nothing usable; the earliest time one becomes usable again, if known.
     NoneAvailable(Option<i64>),
 }
@@ -1245,7 +1438,7 @@ impl ChatActor {
             let account = match self.inner.route(self.chat_id(), &self.target.agent_id, &turn.tried)
             {
                 Route::Unmanaged => None,
-                Route::Use(account) => Some(account),
+                Route::Use(account) => Some(*account),
                 Route::NoneAvailable(resets_at) => return self.wait_for_account(resets_at),
             };
             let label = account.as_ref().map_or(DEFAULT_ACCOUNT_LABEL, |a| a.label.as_str());

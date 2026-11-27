@@ -9,13 +9,14 @@ use gpui::Context;
 
 use super::Workspace;
 
-/// Where profile folders live: `%APPDATA%\BhippiOS\profiles`.
+/// Where new accounts' folders go: `<data folder>\accounts\<agent>\<account id>`
+/// (each its own CLI config folder, never the CLI's default one). Accounts
+/// made before keep the folder recorded with them.
 pub fn profiles_root() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
+    crate::diagnostics::data_dir()
+        .or_else(|| std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("BhippiOS")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("BhippiOS")
-        .join("profiles")
+        .join("accounts")
 }
 
 impl Workspace {
@@ -39,6 +40,8 @@ impl Workspace {
 
     fn on_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.refresh_pane_headers(cx);
+        // The composer's limits follow the account a chat moved to.
+        self.push_limits(cx);
         cx.notify();
     }
 }

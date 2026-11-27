@@ -242,6 +242,54 @@ impl AgentAdapter for CodexAdapter {
             Err(failure) => Err(fail(transport, failure, timeout).await),
         }
     }
+
+    /// `initialize` + `account/read` on `codex app-server` with `env`; no
+    /// thread is started.
+    async fn account_status(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<bhippi_protocol::AccountStatusReport, AdapterError> {
+        let (mut transport, _) = self.spawn(&process::neutral_dir(), env)?;
+        let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
+        let deadline = Instant::now() + timeout;
+        let result = async {
+            transport
+                .call("initialize", map::initialize_params(), deadline)
+                .await
+                .map_err(|e| Startup::Failed("initialize", e))?;
+            transport.initialized();
+            transport
+                .call("account/read", json!({ "refreshToken": false }), deadline)
+                .await
+                .map_err(|e| Startup::Failed("account/read", e))
+        }
+        .await;
+        match result {
+            Ok(response) => {
+                transport.shutdown().await;
+                Ok(map::account_status(&response))
+            }
+            Err(failure) => Err(fail(transport, failure, timeout).await),
+        }
+    }
+
+    /// `codex logout` with `env`: removes that `CODEX_HOME`'s stored login only.
+    async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let mut args = self.leading_args.clone();
+        args.push("logout".to_owned());
+        let output = process::output_with_env(&program, &args, env, Duration::from_secs(20))
+            .await
+            .ok_or_else(|| AdapterError::Spawn("`codex logout` did not finish".into()))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(AdapterError::Spawn(format!(
+                "`codex logout` failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
+    }
 }
 
 impl CodexAdapter {

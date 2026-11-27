@@ -539,6 +539,47 @@ async fn not_signed_in_at_start_is_auth_required() {
 }
 
 #[tokio::test]
+async fn account_status_and_sign_out_stay_in_the_accounts_folder() {
+    let adapter = adapter();
+    let root = std::env::temp_dir().join(format!("bhippi-claude-auth-{}", std::process::id()));
+    let (work, home) = (root.join("work"), root.join("home"));
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        work.join("fake-login.json"),
+        r#"{"email":"b@corp.io","orgId":"org-2","orgName":"Corp","subscriptionType":"team"}"#,
+    )
+    .unwrap();
+    std::fs::write(home.join("fake-login.json"), r#"{"email":"a@x.com"}"#).unwrap();
+    let env = |dir: &Path| {
+        let dir = dir.to_string_lossy().into_owned();
+        vec![
+            ("CLAUDE_CONFIG_DIR".to_string(), dir.clone()),
+            ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string(), dir),
+            ("ANTHROPIC_API_KEY".to_string(), String::new()),
+        ]
+    };
+    timed(async {
+        let report = adapter.account_status(&env(&work)).await.expect("status");
+        assert_eq!(report.logged_in, Some(true));
+        let identity = report.identity.expect("identity");
+        assert_eq!(identity.email.as_deref(), Some("b@corp.io"));
+        assert_eq!(identity.org_id.as_deref(), Some("org-2"));
+        assert_eq!(identity.plan.as_deref(), Some("Team"));
+
+        adapter.sign_out(&env(&work)).await.expect("sign out");
+        assert!(!work.join("fake-login.json").exists());
+        assert!(home.join("fake-login.json").exists(), "only that folder was signed out");
+        let report = adapter.account_status(&env(&work)).await.expect("status");
+        assert_eq!((report.logged_in, report.identity), (Some(false), None));
+        let report = adapter.account_status(&env(&home)).await.expect("status");
+        assert_eq!(report.identity.and_then(|i| i.email).as_deref(), Some("a@x.com"));
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
 async fn start_options_reach_the_cli() {
     let adapter = adapter();
     timed(async {

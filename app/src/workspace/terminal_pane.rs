@@ -175,6 +175,25 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Shows the Browser pane with an agent's sign-in page in a tab of its
+    /// own, empty browser profile (`profile_dir`): whoever is signed in to
+    /// that site in the user's browsers (or in Bhippi's) is not there, so the
+    /// page asks who to sign in as. False when the browser is unavailable.
+    pub fn open_sign_in_page(
+        &mut self,
+        url: &str,
+        profile_dir: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // Showing the pane starts the browser when it has not run yet.
+        self.show_panel(super::PaneTab::Browser, window, cx);
+        let Some(web) = self.web.clone() else { return false };
+        web.update(cx, |web, cx| web.new_tab_in_profile(url, profile_dir, cx));
+        cx.notify();
+        true
+    }
+
     /// "Run /voice tap to dictate with Claude's own voice", over a terminal
     /// running Claude Code; × hides it for this session.
     fn render_claude_voice_hint(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {

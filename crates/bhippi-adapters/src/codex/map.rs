@@ -229,6 +229,32 @@ pub(crate) fn account_signed_in(response: &Value) -> bool {
     has_account || !requires
 }
 
+/// Sign-in and identity from `account/read`. Schema (0.172.0,
+/// `GetAccountResponse`): `account` is `null` or one of `{type:"chatgpt",
+/// email, planType, workspaceName?}`, `{type:"apiKey"}`, `{type:"amazonBedrock"}`,
+/// `{type:"gcp"}`.
+pub(crate) fn account_status(response: &Value) -> bhippi_protocol::AccountStatusReport {
+    let account = response.get("account").filter(|a| a.is_object());
+    let text = |k: &str| {
+        account
+            .and_then(|a| a.get(k))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let identity = bhippi_protocol::AccountIdentity {
+        email: text("email"),
+        org_id: None,
+        org_name: text("workspaceName"),
+        plan: text("planType").and_then(|p| bhippi_protocol::plan_display(&p)),
+    };
+    bhippi_protocol::AccountStatusReport {
+        logged_in: Some(account_signed_in(response)),
+        identity: (identity != bhippi_protocol::AccountIdentity::default()).then_some(identity),
+    }
+}
+
 /// The answer to an approval request. Verified decisions: commands take
 /// `accept | acceptForSession | decline | cancel` (plus amendment objects),
 /// file changes the same four strings. `humanCommand` approvals allow only a
@@ -661,6 +687,18 @@ mod tests {
         ));
         // A provider that needs no OpenAI sign-in.
         assert!(account_signed_in(&json!({ "account": null, "requiresOpenaiAuth": false })));
+
+        let report = account_status(&signed_out);
+        assert_eq!((report.logged_in, report.identity), (Some(false), None));
+        let report = account_status(&json!({
+            "account": { "type": "chatgpt", "email": "a@b.c", "planType": "plus", "workspaceName": "Acme" },
+            "userId": "u", "requiresOpenaiAuth": true
+        }));
+        assert_eq!(report.logged_in, Some(true));
+        let identity = report.identity.unwrap();
+        assert_eq!(identity.email.as_deref(), Some("a@b.c"));
+        assert_eq!(identity.plan.as_deref(), Some("Plus"));
+        assert_eq!(identity.org_name.as_deref(), Some("Acme"));
     }
 
     #[test]

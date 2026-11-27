@@ -67,6 +67,9 @@ impl Holds {
     }
 }
 
+/// The environments `account_status` and `sign_out` ran with, in order.
+type AuthCalls = Arc<Mutex<Vec<(&'static str, Vec<(String, String)>)>>>;
+
 struct ScriptedAdapter {
     id: &'static str,
     script: Script,
@@ -85,6 +88,10 @@ struct ScriptedAdapter {
     controls: Arc<Mutex<Vec<SessionCommand>>>,
     /// Each turn reports plan limits (`used_pct` 42) before it ends.
     report_limits: bool,
+    /// Who each account (same keys) is signed in as; absent: signed out.
+    logins: Arc<Mutex<HashMap<String, bhippi_protocol::AccountIdentity>>>,
+    /// The environments `account_status` and `sign_out` ran with, in order.
+    auth_calls: AuthCalls,
 }
 
 impl ScriptedAdapter {
@@ -100,6 +107,8 @@ impl ScriptedAdapter {
             received: Arc::default(),
             controls: Arc::default(),
             report_limits: false,
+            logins: Arc::default(),
+            auth_calls: Arc::default(),
         }
     }
 }
@@ -117,6 +126,23 @@ impl AgentAdapter for ScriptedAdapter {
     }
     async fn detect(&self) -> Option<Install> {
         None
+    }
+
+    async fn account_status(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<bhippi_protocol::AccountStatusReport, AdapterError> {
+        lock(&self.auth_calls).push(("status", env.to_vec()));
+        let key = env.first().map(|(_, v)| v.clone()).unwrap_or_default();
+        let identity = lock(&self.logins).get(&key).cloned();
+        Ok(bhippi_protocol::AccountStatusReport { logged_in: Some(identity.is_some()), identity })
+    }
+
+    async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
+        lock(&self.auth_calls).push(("sign_out", env.to_vec()));
+        let key = env.first().map(|(_, v)| v.clone()).unwrap_or_default();
+        lock(&self.logins).remove(&key);
+        Ok(())
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
@@ -1197,6 +1223,8 @@ struct Acc {
     received: Arc<Mutex<Vec<String>>>,
     limits: Limits,
     signed_out: Arc<Mutex<Vec<String>>>,
+    logins: Arc<Mutex<HashMap<String, bhippi_protocol::AccountIdentity>>>,
+    auth_calls: AuthCalls,
     chats: Vec<ChatTarget>,
     updates: Receiver<CoreUpdate>,
     log: std::cell::RefCell<Vec<CoreUpdate>>,
@@ -1212,6 +1240,7 @@ fn acc_harness(chats: usize) -> Acc {
         adapter.limits.clone(),
         adapter.signed_out.clone(),
     );
+    let (logins, auth_calls) = (adapter.logins.clone(), adapter.auth_calls.clone());
     let mut store = Store::open_in_memory().unwrap();
     let project = store.add_project(r"D:\Projects\demo-app").unwrap();
     let chats: Vec<_> = (0..chats)
@@ -1242,6 +1271,8 @@ fn acc_harness(chats: usize) -> Acc {
         received,
         limits,
         signed_out,
+        logins,
+        auth_calls,
         chats,
         updates,
         log: Default::default(),
@@ -1253,8 +1284,15 @@ fn profile_dir(label: &str) -> String {
     format!(r"C:\profiles\{label}")
 }
 
+/// Everything a Claude profile's process gets: its folder for the config and
+/// the stored login, and inherited tokens blanked.
 fn profile_env(label: &str) -> Vec<(String, String)> {
-    vec![("CLAUDE_CONFIG_DIR".to_string(), profile_dir(label))]
+    let support = account_support("claude");
+    let mut env = vec![("CLAUDE_CONFIG_DIR".to_string(), profile_dir(label))];
+    env.extend(support.profile_dir_aliases.iter().map(|v| (v.to_string(), profile_dir(label))));
+    env.extend(support.profile_cleared.iter().map(|v| (v.to_string(), String::new())));
+    assert!(env.contains(&("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string(), profile_dir(label))));
+    env
 }
 
 fn switched(events: &[AgentEvent]) -> Vec<&AgentEvent> {
@@ -1654,7 +1692,8 @@ fn the_account_api_manages_profiles_settings_and_announces_changes() {
     let sign_in = h.core.sign_in_command(&work.id).unwrap();
     assert_eq!(sign_in.program, "codex");
     assert_eq!(sign_in.args, ["login"]);
-    assert_eq!(sign_in.env, [("CODEX_HOME".to_string(), dir.to_string_lossy().into_owned())]);
+    assert_eq!(sign_in.env[0], ("CODEX_HOME".to_string(), dir.to_string_lossy().into_owned()));
+    assert!(sign_in.env[1..].iter().all(|(_, v)| v.is_empty()), "the rest only blanks keys");
     assert!(matches!(
         h.core.add_api_key_account("codex", "Key", "sk"),
         Err(AccountError::Unsupported { .. })
@@ -1700,8 +1739,91 @@ fn the_account_api_manages_profiles_settings_and_announces_changes() {
     let removed = h.core.remove_account(&work.id).unwrap();
     assert_eq!(removed.id, work.id);
     assert_eq!(h.core.accounts("codex").len(), 1);
+    // Its folder (with its login and sessions) goes too, in the background.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while dir.exists() {
+        assert!(std::time::Instant::now() < deadline, "the removed profile's folder stays");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(matches!(h.core.rename_account(&work.id, "x"), Err(AccountError::UnknownAccount(_))));
     let _ = std::fs::remove_dir_all(&root);
+}
+
+fn identity(email: &str) -> bhippi_protocol::AccountIdentity {
+    bhippi_protocol::AccountIdentity {
+        email: Some(email.into()),
+        plan: Some("Max".into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn checking_accounts_records_who_they_are_with_their_own_environment() {
+    let h = acc_harness(0);
+    let a = h.add_profile("A");
+    let b = h.add_profile("B");
+    let c = h.add_profile("C");
+    let default = h.account(DEFAULT_ACCOUNT_LABEL);
+    lock(&h.logins).insert(String::new(), identity("one@x.com"));
+    lock(&h.logins).insert(profile_dir("A"), identity("two@x.com"));
+    // B was signed in in a browser still logged in as the first email.
+    lock(&h.logins).insert(profile_dir("B"), identity("ONE@x.com"));
+
+    for account in [&default, &a, &b, &c] {
+        h.core.check_account(&account.id).recv_blocking().unwrap().unwrap();
+    }
+    let calls = lock(&h.auth_calls).clone();
+    assert_eq!(calls[0], ("status", Vec::new()), "the default sign-in is asked as is");
+    assert_eq!(calls[1], ("status", profile_env("A")), "each profile with its own folder");
+    assert_eq!(calls[2], ("status", profile_env("B")));
+
+    let all: Vec<Account> = h.core.accounts("claude").into_iter().map(|s| s.account).collect();
+    let find = |id: &str| all.iter().find(|x| x.id == id).unwrap();
+    assert_eq!(find(&a.id).identity, Some(identity("two@x.com")));
+    assert_eq!(find(&a.id).shown_name(), "A \u{b7} t\u{2022}\u{2022}\u{2022}@x.com");
+    assert_eq!(duplicate_of(find(&b.id), &all).map(|x| x.id.as_str()), Some(default.id.as_str()));
+    assert_eq!(duplicate_of(find(&a.id), &all), None);
+    // C has no login in its folder: it needs a sign-in, whatever the others have.
+    assert_eq!(h.core.accounts("claude")[3].state, AccountState::NeedsLogin);
+    assert_eq!(find(&c.id).identity, None);
+
+    // Signing B out touches B's folder only, and forgets who it was.
+    h.core.sign_out_account(&b.id).recv_blocking().unwrap().unwrap();
+    assert_eq!(lock(&h.auth_calls).last().unwrap(), &("sign_out", profile_env("B")));
+    let b_now = h.account("B");
+    assert!(b_now.needs_login && b_now.identity.is_none());
+    assert!(lock(&h.logins).contains_key(""), "the default login is untouched");
+    assert!(lock(&h.logins).contains_key(&profile_dir("A")));
+    // The CLI's own sign-in is never signed out from Bhippi.
+    assert!(h.core.sign_out_account(&default.id).recv_blocking().unwrap().is_err());
+    assert_eq!(lock(&h.auth_calls).len(), 5);
+}
+
+#[test]
+fn a_switch_shows_the_account_now_in_use() {
+    let h = acc_harness(1);
+    let a = h.add_profile("A");
+    lock(&h.logins).insert(profile_dir("A"), identity("two@x.com"));
+    h.core.check_account(&a.id).recv_blocking().unwrap().unwrap();
+    h.send(0, "one");
+    h.wait_status(0, ChatStatus::Idle);
+    let shown = |h: &Acc| h.core.chat_account(&h.chats[0].chat_id).map(|s| s.account.shown_name());
+    assert_eq!(shown(&h).as_deref(), Some(DEFAULT_ACCOUNT_LABEL));
+
+    // The default account hits its 5-hour limit: the chat moves on to A.
+    h.limit("", ExhaustedReason::UsageLimit, Some(T0 + 3600));
+    h.send(0, "two");
+    h.wait(0, |e| matches!(e, AgentEvent::AccountSwitched { .. }));
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(shown(&h).as_deref(), Some("A \u{b7} t\u{2022}\u{2022}\u{2022}@x.com"));
+    let states: Vec<_> = h.core.accounts("claude").into_iter().map(|s| s.state).collect();
+    assert!(matches!(states[0], AccountState::Exhausted { until, .. } if until == T0 + 3600));
+    assert_eq!(states[1], AccountState::Ready);
+    // Its plan limits are read under A's own key from now on.
+    assert_eq!(
+        lock(&h.store).chat_account_id(&h.chats[0].chat_id).unwrap().as_deref(),
+        Some(a.id.as_str())
+    );
 }
 
 // ----- The hub: handoffs and chats started outside the UI -----
@@ -2210,4 +2332,35 @@ fn waiting_for_sub_chats_returns_when_they_settle_or_time_runs_out() {
     assert_eq!(outcome.chats[0].status, ChatStatus::Idle);
     assert!(started.elapsed() < Duration::from_secs(2), "woken by the status change");
     assert!(hub.wait_for(&["nope".into()], true, Duration::ZERO).is_err());
+}
+
+#[test]
+fn a_chat_pinned_to_an_account_runs_its_next_turn_there() {
+    let h = acc_harness(1);
+    let a = h.add_profile("A");
+    let b = h.add_profile("B");
+    h.send(0, "one");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(h.chat_account(0).as_deref(), Some(DEFAULT_ACCOUNT_LABEL));
+
+    // The composer picks B: the live session ends and the next turn starts
+    // with B's own folder.
+    h.core.set_chat_account(&h.chats[0].chat_id, Some(&b.id)).unwrap();
+    h.send(0, "two");
+    h.wait_status(0, ChatStatus::Idle);
+    assert_eq!(h.start_env(1), profile_env("B"));
+    assert_eq!(h.chat_account(0).as_deref(), Some("B"));
+
+    // Only an enabled account of the chat's own agent can be picked.
+    h.core.set_account_enabled(&a.id, false).unwrap();
+    assert!(matches!(
+        h.core.set_chat_account(&h.chats[0].chat_id, Some(&a.id)),
+        Err(AccountError::Disabled(_))
+    ));
+    assert!(matches!(
+        h.core.set_chat_account(&h.chats[0].chat_id, Some("nope")),
+        Err(AccountError::UnknownAccount(_))
+    ));
+    assert!(h.core.set_chat_account("no-chat", None).is_err());
+    assert_eq!(h.chat_account(0).as_deref(), Some("B"));
 }

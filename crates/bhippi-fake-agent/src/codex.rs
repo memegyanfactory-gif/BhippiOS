@@ -44,6 +44,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 pub(crate) fn run(args: &[String]) {
+    // `codex logout` (after `codex-app-server` and before `app-server`).
+    if args.iter().any(|a| a == "logout") {
+        println!("Successfully logged out");
+        return;
+    }
     let mut server = Codex {
         rx: spawn_reader(),
         backlog: VecDeque::new(),

@@ -24,6 +24,10 @@
 //! | `info`       | replies with cwd, env, flags, MCP config and the prompt text      |
 //! | otherwise    | streamed thinking and a markdown reply                            |
 //!
+//! A `fake-limit` file in `CLAUDE_CONFIG_DIR` makes every turn hit the
+//! 5-hour limit (resetting an hour later), whatever the prompt; `auth status`
+//! and `auth logout` read and delete `fake-login.json` there.
+//!
 //! `FAKE_CLAUDE_LOGGED_OUT=1` makes `initialize` report no account (and the
 //! short generic model list the real CLI then gives); `FAKE_CLAUDE_NO_MODELS=1`
 //! makes it list no models. `initialize` otherwise lists three models: a
@@ -73,7 +77,57 @@ fn parse_flags(args: &[String]) -> Flags {
     }
 }
 
+/// `auth status --json` and `auth logout`, as the real CLI's subcommands:
+/// "signed in" means `<CLAUDE_CONFIG_DIR>/fake-login.json` exists; its JSON
+/// (`{"email", "orgId", "orgName", "subscriptionType"}`) is the identity.
+/// Logging out deletes it. The status also echoes `configDirectory`,
+/// `secureStorageDir` and whether `ANTHROPIC_API_KEY` is non-empty, so
+/// tests can check the environment an account's commands run with.
+fn auth(args: &[String]) {
+    let dir = std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default();
+    let login = std::path::Path::new(&dir).join("fake-login.json");
+    if args.first().is_some_and(|a| a == "logout") {
+        let _ = std::fs::remove_file(&login);
+        println!("Successfully logged out from your Anthropic account.");
+        return;
+    }
+    let identity: Option<Value> = (!dir.is_empty())
+        .then(|| std::fs::read_to_string(&login).ok())
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    let mut status = json!({
+        "loggedIn": identity.is_some(),
+        "authMethod": if identity.is_some() { "claude.ai" } else { "none" },
+        "apiProvider": "firstParty",
+        "configDirectory": dir,
+        "secureStorageDir": std::env::var("CLAUDE_SECURESTORAGE_CONFIG_DIR").ok(),
+        "apiKeySet": std::env::var("ANTHROPIC_API_KEY").is_ok_and(|k| !k.is_empty()),
+    });
+    if let (Some(identity), Some(out)) =
+        (identity.as_ref().and_then(Value::as_object), status.as_object_mut())
+    {
+        for (k, v) in identity {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&status).unwrap_or_default());
+    if identity.is_none() {
+        std::process::exit(1);
+    }
+}
+
+/// `<CLAUDE_CONFIG_DIR>/fake-limit` exists: every turn of this account hits
+/// its usage limit (for tests of switching accounts).
+fn account_used_up() -> bool {
+    std::env::var("CLAUDE_CONFIG_DIR")
+        .is_ok_and(|dir| !dir.is_empty() && std::path::Path::new(&dir).join("fake-limit").exists())
+}
+
 pub(crate) fn run(args: &[String]) {
+    if args.first().is_some_and(|a| a == "auth") {
+        auth(&args[1..]);
+        return;
+    }
     let flags = parse_flags(args);
     let session = flags
         .resume
@@ -197,6 +251,19 @@ impl Claude {
             std::process::exit(3);
         } else if text.contains("auth") {
             self.api_error("authentication_failed", None, "Not logged in · Please run /login");
+        } else if account_used_up() {
+            // This account (its config folder) is out of its 5-hour limit,
+            // whatever the prompt: resets an hour from now.
+            let resets_at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs())
+                + 3600;
+            self.send(&json!({
+                "type": "rate_limit_event",
+                "rate_limit_info": { "status": "rejected", "resetsAt": resets_at, "rateLimitType": "five_hour", "utilization": 1.0 },
+                "uuid": "rl-1", "session_id": self.session
+            }));
+            self.api_error("rate_limit", Some(429), "You've hit your limit · resets in an hour");
         } else if text.contains("limit") {
             self.send(&json!({
                 "type": "rate_limit_event",

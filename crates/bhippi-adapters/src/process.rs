@@ -160,6 +160,25 @@ pub(crate) async fn first_output_line(
     first_line(&output.stdout).or_else(|| first_line(&output.stderr))
 }
 
+/// Runs `program args` with `env` added to ours and collects its output;
+/// `None` when it cannot start or does not finish within `timeout`.
+pub(crate) async fn output_with_env(
+    program: &crate::locate::Launch,
+    args: &[String],
+    env: &[(String, String)],
+    timeout: Duration,
+) -> Option<std::process::Output> {
+    let mut cmd = program.command();
+    cmd.args(args)
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .current_dir(neutral_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    tokio::time::timeout(timeout, cmd.output()).await.ok()?.ok()
+}
+
 /// Writes each line (plus `\n`) to the child's stdin until the sender is
 /// dropped or the pipe breaks; dropping every sender closes stdin.
 pub(crate) fn spawn_line_writer(stdin: ChildStdin) -> mpsc::UnboundedSender<String> {

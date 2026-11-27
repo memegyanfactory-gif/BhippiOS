@@ -501,6 +501,10 @@ pub struct SettingsState {
     /// The detail view's terminal (install, sign in, the CLI itself), and
     /// the agent it was opened for.
     pub provider_terminal: Option<(String, Entity<bhippi_terminal::TerminalTabs>)>,
+    /// Watches that terminal for sign-in pages and finished sign-ins.
+    pub provider_terminal_events: Option<gpui::Subscription>,
+    /// An account being signed in, in that terminal.
+    pub sign_in: Option<super::accounts::SignInFlow>,
 }
 
 /// Questions settings pages ask before acting.
@@ -532,6 +536,8 @@ impl Default for SettingsState {
             github: super::settings_extra::GitHubUi::default(),
             provider: None,
             provider_terminal: None,
+            provider_terminal_events: None,
+            sign_in: None,
         }
     }
 }

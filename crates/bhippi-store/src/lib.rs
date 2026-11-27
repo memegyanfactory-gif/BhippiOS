@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use bhippi_protocol::LimitsSnapshot;
 pub use bhippi_protocol::WorkspaceMode;
-pub use bhippi_protocol::{Account, AccountKind, SwitchStrategy};
+pub use bhippi_protocol::{Account, AccountIdentity, AccountKind, SwitchStrategy};
 use bhippi_protocol::{
     AgentEvent, Chat, ChatStatus, ExhaustedReason, PermissionMode, Project, next_planet_name,
 };
@@ -138,6 +138,14 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX chats_by_parent ON chats(parent_chat_id);
     ALTER TABLE projects ADD COLUMN avatar TEXT;
 ",
+    // 7: who each account is signed in as (its CLI's report), so the list can
+    // show it and tell two sign-ins of the same email apart.
+    "
+    ALTER TABLE accounts ADD COLUMN email TEXT;
+    ALTER TABLE accounts ADD COLUMN org_id TEXT;
+    ALTER TABLE accounts ADD COLUMN org_name TEXT;
+    ALTER TABLE accounts ADD COLUMN plan TEXT;
+",
 ];
 
 /// Where a sub-chat's latest finished turn stands for its parent's agent.
@@ -192,7 +200,7 @@ pub struct NewHandoff {
 const HANDOFF_COLUMNS: &str =
     "id, from_chat_id, to_chat_id, brief_md, files_json, status, created_at";
 
-const ACCOUNT_COLUMNS: &str = "id, agent_id, label, kind, profile_dir, priority, enabled, exhausted_until, exhausted_reason, needs_login, last_used_at, created_at";
+const ACCOUNT_COLUMNS: &str = "id, agent_id, label, kind, profile_dir, priority, enabled, exhausted_until, exhausted_reason, needs_login, last_used_at, created_at, email, org_id, org_name, plan";
 
 /// Settings keys for account switching.
 const AUTO_SWITCH_KEY: &str = "accounts.auto_switch";
@@ -1267,6 +1275,20 @@ impl Store {
         )
     }
 
+    /// Who the account is signed in as (`None` forgets it, e.g. on sign-out).
+    pub fn set_account_identity(&self, id: &str, identity: Option<&AccountIdentity>) -> Result<()> {
+        let empty = AccountIdentity::default();
+        let identity = identity.unwrap_or(&empty);
+        let changed = self.conn.execute(
+            "UPDATE accounts SET email = ?2, org_id = ?3, org_name = ?4, plan = ?5 WHERE id = ?1",
+            params![id, identity.email, identity.org_id, identity.org_name, identity.plan],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::UnknownAccount(id.to_string()));
+        }
+        Ok(())
+    }
+
     pub fn set_account_needs_login(&self, id: &str, needs_login: bool) -> Result<()> {
         self.update_account(id, "UPDATE accounts SET needs_login = ?2 WHERE id = ?1", needs_login)
     }
@@ -1374,6 +1396,15 @@ fn account_from_row(row: &Row<'_>) -> rusqlite::Result<Account> {
         needs_login: row.get(9)?,
         last_used_at: row.get(10)?,
         created_at: row.get(11)?,
+        identity: {
+            let identity = AccountIdentity {
+                email: row.get(12)?,
+                org_id: row.get(13)?,
+                org_name: row.get(14)?,
+                plan: row.get(15)?,
+            };
+            (identity != AccountIdentity::default()).then_some(identity)
+        },
     })
 }
 
@@ -1813,6 +1844,24 @@ mod tests {
         store.clear_account_exhausted(&b.id).unwrap();
         assert!(store.account(&a.id).unwrap().unwrap().is_usable(0));
         assert_eq!(store.account(&b.id).unwrap().unwrap().exhausted_until, None);
+
+        // Who it is signed in as is kept, and forgotten on sign-out.
+        assert_eq!(store.account(&a.id).unwrap().unwrap().identity, None);
+        let identity = AccountIdentity {
+            email: Some("a@example.com".into()),
+            org_id: Some("org-1".into()),
+            org_name: None,
+            plan: Some("Max".into()),
+        };
+        store.set_account_identity(&a.id, Some(&identity)).unwrap();
+        assert_eq!(store.account(&a.id).unwrap().unwrap().identity, Some(identity.clone()));
+        store.set_account_identity(&b.id, Some(&identity)).unwrap();
+        store.set_account_identity(&b.id, None).unwrap();
+        assert_eq!(store.account(&b.id).unwrap().unwrap().identity, None);
+        assert!(matches!(
+            store.set_account_identity("nope", None),
+            Err(StoreError::UnknownAccount(_))
+        ));
 
         store.touch_account(&a.id, 50).unwrap();
         store.touch_account(&b.id, 50).unwrap();

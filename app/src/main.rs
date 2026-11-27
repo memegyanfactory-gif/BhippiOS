@@ -155,6 +155,14 @@ fn main() -> Result<()> {
     // hands its arguments over and exits. The smoke and benchmark runs use
     // their own throwaway folder and never forward.
     let launch_args: Vec<String> = std::env::args().skip(1).collect();
+    // Started as an agent CLI's browser from an account's sign-in terminal:
+    // hand the page to the running Bhippi (which offers a fresh browser for
+    // it) and never start another app.
+    let signing_in = std::env::var(instance::SIGN_IN_ACCOUNT_ENV).ok();
+    if let Some(forward) = instance::browser_handoff(&launch_args, signing_in.as_deref()) {
+        instance::forward_if_running(&launch.data_dir, &forward);
+        return Ok(());
+    }
     // `--quit` (the installer, before it replaces the files): the running
     // Bhippi really quits, and this launch waits for it; it never starts one.
     if !launch.smoke && instance::is_quit(&launch_args) {

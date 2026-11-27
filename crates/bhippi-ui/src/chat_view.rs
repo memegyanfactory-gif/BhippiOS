@@ -775,6 +775,7 @@ impl ChatView {
                     ],
                     updated_at_ms: now - 2 * min,
                 }),
+                account: Some("Work \u{b7} w\u{2022}\u{2022}\u{2022}@example.com".into()),
             };
             self.sync_live(cx);
             self.open_limits(window, cx);

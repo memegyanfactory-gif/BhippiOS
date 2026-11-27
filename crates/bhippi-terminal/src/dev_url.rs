@@ -94,15 +94,64 @@ pub fn short_url(url: &str) -> String {
     rest.strip_suffix('/').unwrap_or(rest).to_string()
 }
 
+/// Where agent CLIs send people to sign in: Claude Code 2.1.332's
+/// `claude.com/cai/oauth/authorize` (subscription) and
+/// `platform.claude.com/oauth/authorize` (Console), older Claude Code's
+/// `claude.ai` and `console.anthropic.com`, and Codex's `auth.openai.com`.
+const SIGN_IN_PREFIXES: [&str; 6] = [
+    "https://claude.com/cai/oauth/authorize?",
+    "https://claude.ai/oauth/authorize?",
+    "https://platform.claude.com/oauth/authorize?",
+    "https://console.anthropic.com/oauth/authorize?",
+    "https://auth.openai.com/oauth/authorize?",
+    "https://auth.openai.com/codex/device",
+];
+
+/// Whether `url` is an agent CLI's sign-in page.
+pub fn is_sign_in_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    SIGN_IN_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+/// Sign-in URLs in one line of plain text, in order, without trailing punctuation.
+pub fn sign_in_urls(line: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = line;
+    while let Some(at) = rest.find("https://") {
+        let tail = &rest[at..];
+        let end = tail.bytes().position(|b| !is_url_char(b)).unwrap_or(tail.len());
+        let url = tail[..end].trim_end_matches(['.', ',', ';', ')', ']', '\'', '"', '!']);
+        if is_sign_in_url(url) && !found.iter().any(|f| f == url) {
+            found.push(url.to_string());
+        }
+        rest = &tail[end.max(1)..];
+    }
+    found
+}
+
+/// A line too short to have been wrapped by the CLI never continues a URL.
+const MIN_WRAPPED_LINE: usize = 40;
+
 /// Feeds on raw terminal output: drops escape sequences (colours often sit
 /// inside a URL, e.g. Vite's `localhost:\e[1m5173\e[22m/`), splits lines,
-/// and remembers the latest local URL.
+/// and remembers the latest local URL and the latest sign-in URL.
+///
+/// Sign-in URLs are long, and a CLI that lays out its own screen (Claude
+/// Code) breaks them over several lines: a line made only of URL characters
+/// right after one that ended in a sign-in URL continues it. A hyperlink's
+/// target (`ESC ] 8 ; ; url`) is taken whole.
 #[derive(Debug, Default)]
 pub struct DevUrlScanner {
     line: Vec<u8>,
     escape: Escape,
     latest: Option<String>,
     changed: bool,
+    /// The body of the OSC sequence being read.
+    osc: Vec<u8>,
+    sign_in: Option<String>,
+    sign_in_changed: bool,
+    /// A sign-in URL that ended a full line and may go on in the next.
+    wrapping: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -134,7 +183,10 @@ impl DevUrlScanner {
                 Escape::Start => {
                     self.escape = match b {
                         b'[' => Escape::Csi,
-                        b']' => Escape::Osc,
+                        b']' => {
+                            self.osc.clear();
+                            Escape::Osc
+                        }
                         _ => Escape::None,
                     }
                 }
@@ -144,15 +196,45 @@ impl DevUrlScanner {
                     }
                 }
                 Escape::Osc => match b {
-                    0x07 => self.escape = Escape::None,
+                    0x07 => {
+                        self.escape = Escape::None;
+                        self.end_osc();
+                    }
                     0x1b => self.escape = Escape::OscEsc,
+                    _ if self.osc.len() < MAX_LINE => self.osc.push(b),
                     _ => {}
                 },
                 Escape::OscEsc => {
-                    self.escape = if b == b'\\' { Escape::None } else { Escape::Osc };
+                    if b == b'\\' {
+                        self.escape = Escape::None;
+                        self.end_osc();
+                    } else {
+                        self.escape = Escape::Osc;
+                    }
                 }
             }
         }
+    }
+
+    /// A hyperlink (`8;params;url`) to a sign-in page is the exact URL.
+    fn end_osc(&mut self) {
+        let body = String::from_utf8_lossy(&self.osc).into_owned();
+        self.osc.clear();
+        let Some(rest) = body.strip_prefix("8;") else { return };
+        let Some((_, url)) = rest.split_once(';') else { return };
+        if is_sign_in_url(url) {
+            self.set_sign_in(url.trim().to_string());
+        }
+    }
+
+    fn set_sign_in(&mut self, url: String) {
+        // A piece of the URL already known (a line of a wrapped one, after
+        // its hyperlink gave it whole) is not news.
+        if self.sign_in.as_deref().is_some_and(|known| known.starts_with(&url)) {
+            return;
+        }
+        self.sign_in = Some(url);
+        self.sign_in_changed = true;
     }
 
     fn end_line(&mut self) {
@@ -167,6 +249,43 @@ impl DevUrlScanner {
             self.latest = Some(url);
             self.changed = true;
         }
+        self.scan_sign_in(&text);
+    }
+
+    fn scan_sign_in(&mut self, text: &str) {
+        let trimmed = text.trim();
+        if let Some(mut url) = self.wrapping.take() {
+            let continues =
+                !trimmed.is_empty() && !trimmed.contains("://") && trimmed.bytes().all(is_url_char);
+            if continues {
+                url.push_str(trimmed);
+                if text.trim_end().chars().count() >= MIN_WRAPPED_LINE {
+                    self.wrapping = Some(url.clone());
+                }
+                self.set_sign_in(url);
+                return;
+            }
+        }
+        let urls = sign_in_urls(trimmed);
+        if let Some(last) = urls.last()
+            && trimmed.ends_with(last.as_str())
+            && text.trim_end().chars().count() >= MIN_WRAPPED_LINE
+        {
+            self.wrapping = Some(last.clone());
+        }
+        for url in urls {
+            self.set_sign_in(url);
+        }
+    }
+
+    /// The newest sign-in URL seen.
+    pub fn sign_in_url(&self) -> Option<&str> {
+        self.sign_in.as_deref()
+    }
+
+    /// True once after a new (or longer) sign-in URL was seen.
+    pub fn take_sign_in_changed(&mut self) -> bool {
+        std::mem::take(&mut self.sign_in_changed)
     }
 
     /// The newest local URL seen.
@@ -239,5 +358,63 @@ mod tests {
         assert!(scanner.take_changed());
         assert_eq!(short_url("http://localhost:5173/"), "localhost:5173");
         assert_eq!(short_url("http://localhost:5173/app"), "localhost:5173/app");
+    }
+
+    const CLAUDE_URL: &str = "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile&code_challenge=abc&state=xyz";
+
+    #[test]
+    fn finds_sign_in_urls_in_lines() {
+        assert_eq!(sign_in_urls(&format!("  {CLAUDE_URL}  ")), [CLAUDE_URL]);
+        let codex = "If your browser did not open, navigate to this URL to authenticate: \
+                     https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X&state=s.";
+        assert_eq!(
+            sign_in_urls(codex),
+            ["https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_X&state=s"]
+        );
+        assert!(sign_in_urls("see https://claude.com/pricing and https://example.com").is_empty());
+        assert!(is_sign_in_url("https://platform.claude.com/oauth/authorize?x=1"));
+        assert!(is_sign_in_url("https://auth.openai.com/codex/device"));
+        assert!(!is_sign_in_url("https://claude.com.evil.io/cai/oauth/authorize?x"));
+        assert!(!is_sign_in_url("http://claude.com/cai/oauth/authorize?x"));
+    }
+
+    #[test]
+    fn scanner_finds_a_sign_in_url_whole_broken_or_linked() {
+        // Printed on one line (the terminal wraps it on screen only).
+        let mut scanner = DevUrlScanner::default();
+        scanner.feed(b"Browser didn't open? Use the URL below to sign in\r\n\r\n");
+        scanner.feed(format!("\x1b[2m{CLAUDE_URL}\x1b[22m\r\n").as_bytes());
+        assert_eq!(scanner.sign_in_url(), Some(CLAUDE_URL));
+        assert!(scanner.take_sign_in_changed());
+        assert!(!scanner.take_sign_in_changed());
+        assert_eq!(scanner.latest(), None, "a sign-in page is not a dev server");
+
+        // Laid out by the CLI at 60 columns: hard line breaks inside the URL.
+        let mut scanner = DevUrlScanner::default();
+        let mut out = String::from("Browser didn't open? Use the URL below to sign in\r\n");
+        for chunk in CLAUDE_URL.as_bytes().chunks(60) {
+            out.push_str("  ");
+            out.push_str(std::str::from_utf8(chunk).unwrap());
+            out.push_str("\x1b[K\r\n");
+        }
+        out.push_str("\r\n  Waiting for sign-in to complete in your browser\u{2026}\r\n");
+        scanner.feed(out.as_bytes());
+        assert_eq!(scanner.sign_in_url(), Some(CLAUDE_URL));
+
+        // A hyperlink carries it whole; the broken text after it changes nothing.
+        let mut scanner = DevUrlScanner::default();
+        scanner.feed(
+            format!("\x1b]8;;{CLAUDE_URL}\x1b\\{}\x1b]8;;\x1b\\\r\n", &CLAUDE_URL[..50]).as_bytes(),
+        );
+        assert_eq!(scanner.sign_in_url(), Some(CLAUDE_URL));
+        assert!(scanner.take_sign_in_changed());
+        scanner.feed(format!("{}\r\n", &CLAUDE_URL[..70]).as_bytes());
+        assert!(!scanner.take_sign_in_changed());
+        assert_eq!(scanner.sign_in_url(), Some(CLAUDE_URL));
+
+        // A short word after a short line is never glued on.
+        let mut scanner = DevUrlScanner::default();
+        scanner.feed(b"https://auth.openai.com/codex/device\r\nABCD-1234\r\n");
+        assert_eq!(scanner.sign_in_url(), Some("https://auth.openai.com/codex/device"));
     }
 }

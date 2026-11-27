@@ -172,7 +172,7 @@ impl Workspace {
         let account = self
             .core
             .chat_account(&chat.id)
-            .map_or_else(|| "System sign-in".to_string(), |a| a.account.label);
+            .map_or_else(|| "System sign-in".to_string(), |a| a.account.shown_name());
         let mut env = div()
             .flex()
             .flex_col()

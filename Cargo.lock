@@ -625,6 +625,7 @@ version = "0.1.5"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
+ "bhippi-adapters",
  "bhippi-git",
  "bhippi-protocol",
  "bhippi-store",

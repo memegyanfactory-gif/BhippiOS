@@ -294,6 +294,8 @@ impl Shell {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.settings.provider = Some(id.clone());
                 this.settings.scroll.set_offset(gpui::Point::default());
+                // Each account row shows who it is signed in as.
+                this.check_all_accounts(&id, cx);
                 cx.notify();
             }))
             .into_any_element()
@@ -339,7 +341,7 @@ impl Shell {
         env: Vec<(String, String)>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<bhippi_terminal::TabId> {
         let tabs = match &self.settings.provider_terminal {
             Some((id, tabs)) if id == agent_id => tabs.clone(),
             _ => {
@@ -349,6 +351,10 @@ impl Shell {
                     tabs.set_prefs(prefs, cx);
                     tabs
                 });
+                self.settings.provider_terminal_events =
+                    Some(cx.subscribe(&tabs, |this, _, event, cx| {
+                        this.on_provider_terminal_event(event, cx)
+                    }));
                 self.settings.provider_terminal = Some((agent_id.to_string(), tabs.clone()));
                 tabs
             }
@@ -356,11 +362,18 @@ impl Shell {
         let home = std::env::var_os("USERPROFILE").map(std::path::PathBuf::from);
         let result = tabs
             .update(cx, |tabs, cx| tabs.new_program(title, program, args, home, env, window, cx));
-        match result {
-            Ok(_) => tabs.update(cx, |tabs, cx| tabs.focus_active(window, cx)),
-            Err(err) => self.error = Some(format!("Could not start the terminal: {err}").into()),
-        }
+        let tab = match result {
+            Ok(tab) => {
+                tabs.update(cx, |tabs, cx| tabs.focus_active(window, cx));
+                Some(tab)
+            }
+            Err(err) => {
+                self.error = Some(format!("Could not start the terminal: {err}").into());
+                None
+            }
+        };
         cx.notify();
+        tab
     }
 
     /// Install: npm's install in the terminal when the CLI comes from npm,
@@ -393,7 +406,10 @@ impl Shell {
     }
 
     /// A separate sign-in (profile account) in the detail view's terminal,
-    /// with that account's environment.
+    /// with that account's environment: its own config folder, so the login
+    /// lands there and nowhere else. The CLI's browser hand-off comes to
+    /// Bhippi (`BROWSER`), which offers a fresh browser for the page instead
+    /// of the user's own (possibly signed in as someone else).
     pub(super) fn sign_in_account_here(
         &mut self,
         account_id: &str,
@@ -408,20 +424,42 @@ impl Shell {
                 return;
             }
         };
-        let Some(agent_id) = self.settings.provider.clone() else { return };
-        let hint = command.hint.clone().unwrap_or_else(|| {
-            "Finish signing in in the terminal below, then press \"Signed in\".".into()
-        });
-        self.run_program_in_provider_terminal(
+        let Some(account) = self.workspace.read(cx).core().account_by_id(account_id) else {
+            return;
+        };
+        let agent_id = account.agent_id.clone();
+        if self.settings.provider.as_deref() != Some(agent_id.as_str()) {
+            self.settings.provider = Some(agent_id.clone());
+        }
+        let mut env = command.env;
+        env.push((crate::instance::SIGN_IN_ACCOUNT_ENV.to_string(), account_id.to_string()));
+        // Claude Code runs `$BROWSER <url>` (2.1.332) instead of the default browser.
+        if agent_id == "claude"
+            && let Ok(exe) = std::env::current_exe()
+        {
+            env.push(("BROWSER".to_string(), exe.to_string_lossy().into_owned()));
+        }
+        let title = format!("Sign in \u{b7} {}", account.label);
+        let tab = self.run_program_in_provider_terminal(
             &agent_id,
-            "Sign in".into(),
+            title,
             command.program,
             command.args,
-            command.env,
+            env,
             window,
             cx,
         );
-        self.settings.notice = Some((Section::Providers, hint));
+        self.settings.sign_in = Some(super::accounts::SignInFlow {
+            agent_id,
+            account_id: account_id.to_string(),
+            tab,
+            url: None,
+            outcome: super::accounts::SignInOutcome::Waiting,
+        });
+        if let Some(hint) = command.hint {
+            self.settings.notice = Some((Section::Providers, hint));
+        }
+        cx.notify();
     }
 
     fn render_provider_detail(
@@ -684,8 +722,12 @@ impl Shell {
                         .child(button("provider-terminal-close", "Close").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.settings.provider_terminal = None;
+                                this.settings.provider_terminal_events = None;
                                 // An install or sign-in may have just finished there.
                                 this.workspace.update(cx, |w, cx| w.redetect_agents(cx));
+                                if let Some(flow) = this.settings.sign_in.clone() {
+                                    this.check_account_here(&flow.account_id, cx);
+                                }
                                 cx.notify();
                             },
                         ))),

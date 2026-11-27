@@ -174,6 +174,17 @@ impl ChatView {
                 }));
             }));
         let header = div().flex().items_center().gap(px(SPACE_MD)).child(title).child(see_all);
+        // Which account these limits belong to, when the agent has several.
+        let account = self.limits.account.clone().map(|account| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_XS))
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_muted)
+                .child(icon(Icon::Switch).size(px(ICON_XS)).text_color(theme.text_muted))
+                .child(div().min_w_0().truncate().child(account))
+        });
 
         let windows: Vec<Div> = snapshot
             .map(|s| s.windows.iter().map(|w| window_row(w, now, theme)).collect())
@@ -219,6 +230,7 @@ impl ChatView {
             .font_family(FONT_UI)
             .text_color(theme.text)
             .child(header)
+            .children(account)
             .children(body)
             .child(div().h(px(1.)).w_full().bg(theme.border))
             .child(self.render_context_meter(theme))

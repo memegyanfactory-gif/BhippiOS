@@ -27,6 +27,30 @@ pub enum Activation {
     /// replaces the files). Closing the window only hides it to the
     /// notification area, so `WM_CLOSE` is not enough.
     Quit,
+    /// An account's sign-in in Settings › Providers reached its sign-in page
+    /// ([`SIGN_IN_ARG`]): offer to open it in a fresh browser.
+    SignInUrl { account_id: String, url: String },
+}
+
+/// `bhippi.exe --sign-in-url <account id> <url>`: what an agent CLI's
+/// browser hand-off is forwarded as (see [`browser_handoff`]).
+pub const SIGN_IN_ARG: &str = "--sign-in-url";
+
+/// Set in an account's sign-in terminal, with `BROWSER` pointing at this
+/// exe: the CLI then starts `bhippi.exe <url>` instead of the user's own
+/// browser (which may already be signed in as someone else), and that launch
+/// knows which account the page is for.
+pub const SIGN_IN_ACCOUNT_ENV: &str = "BHIPPI_SIGNIN_ACCOUNT";
+
+/// A launch started by an agent CLI as its browser: just `<url>`, a sign-in
+/// page, with [`SIGN_IN_ACCOUNT_ENV`] set. Returns what to forward to the
+/// running Bhippi. Such a launch never starts the app itself.
+pub fn browser_handoff(args: &[String], account_id: Option<&str>) -> Option<Vec<String>> {
+    let account_id = account_id.filter(|id| valid_id(id))?;
+    let [url] = args else { return None };
+    let url = url.trim().trim_matches('"');
+    bhippi_terminal::is_sign_in_url(url)
+        .then(|| vec![SIGN_IN_ARG.to_string(), account_id.to_string(), url.to_string()])
 }
 
 /// `bhippi.exe --quit`: the running Bhippi (for this data folder) quits,
@@ -63,6 +87,13 @@ pub fn chat_url(chat_id: &str) -> String {
 pub fn parse_activation(args: &[String]) -> Activation {
     if is_quit(args) {
         return Activation::Quit;
+    }
+    if let [flag, account_id, url] = args
+        && flag == SIGN_IN_ARG
+        && valid_id(account_id)
+        && bhippi_terminal::is_sign_in_url(url)
+    {
+        return Activation::SignInUrl { account_id: account_id.clone(), url: url.clone() };
     }
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -195,6 +226,19 @@ pub fn quit_running(data_dir: &Path) -> QuitOutcome {
 #[cfg(not(windows))]
 pub fn quit_running(_data_dir: &Path) -> QuitOutcome {
     QuitOutcome::NotRunning
+}
+
+/// Hands `args` to the Bhippi running for `data_dir`, if one runs; never
+/// becomes one. True when it took them.
+#[cfg(windows)]
+pub fn forward_if_running(data_dir: &Path, args: &[String]) -> bool {
+    let name = instance_name(data_dir);
+    mutex_exists(&name) && forward(&pipe_name(&name), args)
+}
+
+#[cfg(not(windows))]
+pub fn forward_if_running(_data_dir: &Path, _args: &[String]) -> bool {
+    false
 }
 
 /// Whether a Bhippi holds the instance mutex (it lives exactly as long as
@@ -404,6 +448,28 @@ mod tests {
         assert_eq!(parse_activation(&args(&["bhippi://settings"])), Activation::Show);
         assert_eq!(parse_activation(&args(&["--open-chat"])), Activation::Show);
         assert_eq!(parse_activation(&args(&["https://chat/abc"])), Activation::Show);
+    }
+
+    #[test]
+    fn a_cli_handing_its_sign_in_page_over_reaches_the_running_app() {
+        let url = "https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=y";
+        let id = "6f1c2e3d-0000-4000-8000-000000000001";
+        // The CLI starts `bhippi.exe <url>` (BROWSER) in the sign-in terminal.
+        let forwarded = browser_handoff(&args(&[url]), Some(id)).unwrap();
+        assert_eq!(forwarded, [SIGN_IN_ARG, id, url]);
+        assert_eq!(
+            parse_activation(&forwarded),
+            Activation::SignInUrl { account_id: id.into(), url: url.into() }
+        );
+        // Not from a sign-in terminal, not a sign-in page, or more arguments: no hand-off.
+        assert_eq!(browser_handoff(&args(&[url]), None), None);
+        assert_eq!(browser_handoff(&args(&["https://example.com/"]), Some(id)), None);
+        assert_eq!(browser_handoff(&args(&[url, "--x"]), Some(id)), None);
+        assert_eq!(browser_handoff(&args(&[url]), Some("../x")), None);
+        assert_eq!(
+            parse_activation(&args(&[SIGN_IN_ARG, id, "https://example.com/"])),
+            Activation::Show
+        );
     }
 
     #[test]

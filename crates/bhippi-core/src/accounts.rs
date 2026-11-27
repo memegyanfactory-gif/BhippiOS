@@ -35,6 +35,11 @@ pub struct AccountSupport {
     pub sign_in: Option<SignInSpec>,
     /// Files written into a fresh profile folder: (relative path, contents).
     pub profile_files: &'static [(&'static str, &'static str)],
+    /// More variables set to the profile folder, next to `profile_env`.
+    pub profile_dir_aliases: &'static [&'static str],
+    /// Variables blanked for a profile's processes: inherited from Bhippi's
+    /// own environment they would sign the CLI in as someone else.
+    pub profile_cleared: &'static [&'static str],
 }
 
 /// The command that signs a CLI in.
@@ -74,6 +79,8 @@ pub fn account_support(agent_id: &str) -> AccountSupport {
         api_key_env: None,
         sign_in: None,
         profile_files: &[],
+        profile_dir_aliases: &[],
+        profile_cleared: &[],
     };
     match agent_id {
         // Verified: the claude adapter's captures were taken with an empty
@@ -81,10 +88,29 @@ pub fn account_support(agent_id: &str) -> AccountSupport {
         // "ANTHROPIC_API_KEY"` when the key is set (always used in `-p` mode
         // per the env-vars doc). `claude auth login` checked with
         // `claude auth --help`.
+        //
+        // Verified in 2.1.332 (`claude auth status --json` with a temporary
+        // `CLAUDE_CONFIG_DIR`, and the binary's own code): `.claude.json`
+        // moves into the folder, and on Windows the login goes to Credential
+        // Manager as `Claude Code-credentials-<sha256(folder)[..8]>`. The
+        // folder for that name is `CLAUDE_SECURESTORAGE_CONFIG_DIR` when it is
+        // set at all, and an empty one means the *default* login, so it is set
+        // to the same folder. A token or key in the environment wins over
+        // any stored login, so those are blanked (the CLI treats empty as unset).
         "claude" => AccountSupport {
             profile_env: Some("CLAUDE_CONFIG_DIR"),
             api_key_env: Some("ANTHROPIC_API_KEY"),
             sign_in: Some(SignInSpec { program: "claude", args: &["auth", "login"], hint: None }),
+            profile_dir_aliases: &["CLAUDE_SECURESTORAGE_CONFIG_DIR"],
+            profile_cleared: &[
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+                "CLAUDE_CODE_ACCOUNT_UUID",
+                "CLAUDE_CODE_USER_EMAIL",
+                "CLAUDE_CODE_ORGANIZATION_UUID",
+            ],
             ..none
         },
         // Verified with codex-cli 0.172.0: `CODEX_HOME` selects the sign-in
@@ -99,6 +125,7 @@ pub fn account_support(agent_id: &str) -> AccountSupport {
             api_key_env: None,
             sign_in: Some(SignInSpec { program: "codex", args: &["login"], hint: None }),
             profile_files: &[("config.toml", "cli_auth_credentials_store = \"file\"\n")],
+            profile_cleared: &["OPENAI_API_KEY", "CODEX_API_KEY"],
             ..none
         },
         // From the docs only (UNVERIFIED live): `GEMINI_CLI_HOME` sets the
@@ -161,6 +188,9 @@ pub enum AccountError {
     Io(String),
     #[error("the account \"{0}\" has nothing to sign in to")]
     NoSignIn(String),
+    /// Carries the account id (a label may be an email address).
+    #[error("that account is turned off")]
+    Disabled(String),
 }
 
 /// Where API keys are kept. The default is Windows Credential Manager;
@@ -266,7 +296,14 @@ pub fn account_env_with(
         AccountKind::Profile => {
             let var = support.profile_env.ok_or_else(unsupported)?;
             let dir = account.profile_dir.as_ref().ok_or_else(unsupported)?;
-            Ok(vec![(var.to_string(), dir.to_string_lossy().into_owned())])
+            // One spelling of the folder everywhere: the CLI keys its stored
+            // login by this exact text.
+            let dir = dir.to_string_lossy().into_owned();
+            // The config-directory variable stays first (tests key on it).
+            let mut env = vec![(var.to_string(), dir.clone())];
+            env.extend(support.profile_dir_aliases.iter().map(|v| (v.to_string(), dir.clone())));
+            env.extend(support.profile_cleared.iter().map(|v| (v.to_string(), String::new())));
+            Ok(env)
         }
         AccountKind::ApiKey => {
             let var = support.api_key_env.ok_or_else(unsupported)?;
@@ -288,15 +325,66 @@ pub fn sign_in_command(account: &Account) -> Result<SignInCommand, AccountError>
         AccountKind::Default => Vec::new(),
         AccountKind::ApiKey => return Err(AccountError::NoSignIn(account.label.clone())),
     };
+    let mut args: Vec<String> = spec.args.iter().map(|a| a.to_string()).collect();
+    // `claude auth login --email <address>` fills the address in on the
+    // sign-in page (2.1.332 `--help`), when the account was named by it.
+    if account.agent_id == "claude" && looks_like_email(&account.label) {
+        args.extend(["--email".to_string(), account.label.trim().to_string()]);
+    }
     Ok(SignInCommand {
         program: spec.program.to_string(),
-        args: spec.args.iter().map(|a| a.to_string()).collect(),
+        args,
         env,
         hint: spec.hint.map(str::to_string),
     })
 }
 
-struct NoSecrets;
+fn looks_like_email(text: &str) -> bool {
+    let text = text.trim();
+    match text.split_once('@') {
+        Some((local, domain)) => {
+            !local.is_empty()
+                && domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !text.chars().any(char::is_whitespace)
+        }
+        None => false,
+    }
+}
+
+/// Another account of the same agent signed in as the same person, if any:
+/// signing in again in the same browser silently reuses its login.
+pub fn duplicate_of<'a>(account: &Account, all: &'a [Account]) -> Option<&'a Account> {
+    let identity = account.identity.as_ref()?;
+    all.iter().find(|other| {
+        other.id != account.id
+            && other.agent_id == account.agent_id
+            && other.identity.as_ref().is_some_and(|o| o.same_as(identity))
+    })
+}
+
+/// The built-in browser's own profile for signing `account` in: a fresh,
+/// empty one per account (no cookies from the user's browsers or from
+/// another account), next to its CLI folder.
+pub fn sign_in_browser_dir(account: &Account) -> Option<PathBuf> {
+    let dir = account.profile_dir.as_ref()?;
+    let name = format!("{}-browser", dir.file_name()?.to_string_lossy());
+    Some(dir.with_file_name(name))
+}
+
+/// Deletes `dir` only when it is the account's own folder (named by its id),
+/// never anything else a stored path might point at.
+pub(crate) fn remove_account_folder(account: &Account, dir: &Path) {
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ours = name == account.id || name == format!("{}-browser", account.id);
+    if ours && dir.is_dir() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Reads no key: for environments that never carry one (profiles).
+pub(crate) struct NoSecrets;
 
 impl SecretStore for NoSecrets {
     fn set(&self, _: &str, _: &str) -> Result<(), AccountError> {
@@ -487,7 +575,112 @@ mod unit_tests {
             needs_login: false,
             last_used_at,
             created_at: 0,
+            identity: None,
         }
+    }
+
+    /// The full environment a Claude profile at `dir` runs with.
+    fn claude_profile_env(dir: &str) -> Vec<(String, String)> {
+        let mut env = vec![
+            ("CLAUDE_CONFIG_DIR".to_string(), dir.to_string()),
+            ("CLAUDE_SECURESTORAGE_CONFIG_DIR".to_string(), dir.to_string()),
+        ];
+        for var in [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+            "CLAUDE_CODE_ACCOUNT_UUID",
+            "CLAUDE_CODE_USER_EMAIL",
+            "CLAUDE_CODE_ORGANIZATION_UUID",
+        ] {
+            env.push((var.to_string(), String::new()));
+        }
+        env
+    }
+
+    #[test]
+    fn a_profile_never_falls_back_to_the_default_login() {
+        let profile = account("p", 0, None);
+        let env = account_env_with(&profile, &NoSecrets).unwrap();
+        let get = |k: &str| env.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+        // The stored login is keyed by the secure-storage folder: an empty
+        // one would mean the default login, so it is the profile's folder.
+        assert_eq!(get("CLAUDE_CONFIG_DIR"), Some(r"C:\p\p"));
+        assert_eq!(get("CLAUDE_SECURESTORAGE_CONFIG_DIR"), Some(r"C:\p\p"));
+        // Tokens inherited from Bhippi's environment would win over it.
+        for var in ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"] {
+            assert_eq!(get(var), Some(""), "{var} is blanked");
+        }
+        // Sign-in, sessions, the raw CLI and status checks all use this one
+        // environment, so they all see the same login.
+        assert_eq!(sign_in_command(&profile).unwrap().env, env);
+
+        let mut codex = account("c", 0, None);
+        codex.agent_id = "codex".into();
+        let env = account_env_with(&codex, &NoSecrets).unwrap();
+        assert_eq!(env[0], ("CODEX_HOME".to_string(), r"C:\p\c".to_string()));
+        assert!(env.contains(&("OPENAI_API_KEY".to_string(), String::new())));
+        assert!(!env.iter().any(|(k, _)| k.starts_with("CLAUDE")));
+        let cmd = sign_in_command(&codex).unwrap();
+        assert_eq!(
+            (cmd.program.as_str(), cmd.args.as_slice()),
+            ("codex", &["login".to_string()][..])
+        );
+        assert_eq!(cmd.env, env);
+
+        // Naming the account by its email fills the address in on the sign-in page.
+        let mut named = account("n", 0, None);
+        named.label = " b@corp.io ".into();
+        let args = sign_in_command(&named).unwrap().args;
+        assert_eq!(args, ["auth", "login", "--email", "b@corp.io"]);
+        named.label = "Work".into();
+        assert_eq!(sign_in_command(&named).unwrap().args, ["auth", "login"]);
+        assert!(
+            !looks_like_email("a@b") && !looks_like_email("a b@c.d") && !looks_like_email("@c.d")
+        );
+    }
+
+    #[test]
+    fn the_same_person_twice_is_found() {
+        let identity = |email: &str| {
+            Some(bhippi_protocol::AccountIdentity {
+                email: Some(email.into()),
+                ..Default::default()
+            })
+        };
+        let mut all = vec![account("a", 0, None), account("b", 1, None), account("c", 2, None)];
+        assert_eq!(duplicate_of(&all[1], &all), None, "nothing known yet");
+        all[0].identity = identity("one@x.com");
+        all[1].identity = identity("ONE@x.com");
+        all[2].identity = identity("two@x.com");
+        assert_eq!(duplicate_of(&all[1], &all).map(|a| a.id.as_str()), Some("a"));
+        assert_eq!(duplicate_of(&all[0], &all).map(|a| a.id.as_str()), Some("b"));
+        assert_eq!(duplicate_of(&all[2], &all), None);
+        // Another agent's account is never a duplicate.
+        all[0].agent_id = "codex".into();
+        assert_eq!(duplicate_of(&all[1], &all), None);
+    }
+
+    #[test]
+    fn the_sign_in_browser_sits_next_to_the_profile() {
+        let profile = account("p", 0, None);
+        assert_eq!(sign_in_browser_dir(&profile), Some(PathBuf::from(r"C:\p\p-browser")));
+        let mut key = account("k", 0, None);
+        key.profile_dir = None;
+        assert_eq!(sign_in_browser_dir(&key), None);
+
+        let root = std::env::temp_dir().join(format!("bhippi-acct-rm-{}", std::process::id()));
+        let mut mine = account("acct-1", 0, None);
+        mine.profile_dir = Some(root.join("acct-1"));
+        let other = root.join("someone-else");
+        std::fs::create_dir_all(root.join("acct-1")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        remove_account_folder(&mine, &other);
+        assert!(other.is_dir(), "a folder not named by the account is never removed");
+        remove_account_folder(&mine, &root.join("acct-1"));
+        assert!(!root.join("acct-1").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn ids(all: &[Account], strategy: SwitchStrategy) -> Option<String> {
@@ -535,10 +728,7 @@ mod unit_tests {
             }
         }
         let profile = account("p", 0, None);
-        assert_eq!(
-            account_env_with(&profile, &One).unwrap(),
-            [("CLAUDE_CONFIG_DIR".to_string(), r"C:\p\p".to_string())]
-        );
+        assert_eq!(account_env_with(&profile, &One).unwrap(), claude_profile_env(r"C:\p\p"));
         let mut key = account("k", 0, None);
         key.kind = AccountKind::ApiKey;
         assert_eq!(
@@ -569,7 +759,7 @@ mod unit_tests {
             (cmd.program.as_str(), cmd.args.as_slice()),
             ("claude", &["auth".to_string(), "login".to_string()][..])
         );
-        assert_eq!(cmd.env, [("CLAUDE_CONFIG_DIR".to_string(), r"C:\p\p".to_string())]);
+        assert_eq!(cmd.env, claude_profile_env(r"C:\p\p"));
     }
 
     #[test]

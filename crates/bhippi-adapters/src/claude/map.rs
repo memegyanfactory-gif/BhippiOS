@@ -401,6 +401,26 @@ pub(crate) fn account_signed_in(account: &Value) -> bool {
         || present("email")
 }
 
+/// `claude auth status --json`. Verified with 2.1.332 signed out (empty
+/// `CLAUDE_CONFIG_DIR`): `{"loggedIn":false,"authMethod":"none",
+/// "apiProvider":"firstParty",...}`. Signed in with a claude.ai login the
+/// CLI adds `email, orgId, orgName, subscriptionType` (read from its source,
+/// not captured: that needs a real sign-in).
+pub(crate) fn auth_status(value: &Value) -> bhippi_protocol::AccountStatusReport {
+    let text =
+        |k: &str| value.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    let identity = bhippi_protocol::AccountIdentity {
+        email: text("email").map(str::to_owned),
+        org_id: text("orgId").map(str::to_owned),
+        org_name: text("orgName").map(str::to_owned),
+        plan: text("subscriptionType").and_then(bhippi_protocol::plan_display),
+    };
+    bhippi_protocol::AccountStatusReport {
+        logged_in: value.get("loggedIn").and_then(Value::as_bool),
+        identity: (identity != bhippi_protocol::AccountIdentity::default()).then_some(identity),
+    }
+}
+
 /// The `models` of the `initialize` response. Verified shape (2.1.331):
 /// `[{value, displayName, description, resolvedModel?, supportsEffort?,
 /// supportedEffortLevels?: ["low", ...], ...}]`. The CLI's own default is the
@@ -738,6 +758,24 @@ mod tests {
             }})),
             Some(rejected)
         );
+    }
+
+    #[test]
+    fn auth_status_reports_sign_in_and_identity() {
+        // Captured from `claude auth status --json` 2.1.332 with an empty CLAUDE_CONFIG_DIR.
+        let out = json!({ "loggedIn": false, "authMethod": "none", "apiProvider": "firstParty",
+            "analyticsDisabled": false, "loginExpiresAt": null, "consoleProfileSignInOffered": true });
+        let report = auth_status(&out);
+        assert_eq!(report.logged_in, Some(false));
+        assert_eq!(report.identity, None);
+        let out = json!({ "loggedIn": true, "authMethod": "claude.ai", "email": "b@corp.io",
+            "orgId": "org-9", "orgName": "Corp", "subscriptionType": "team" });
+        let report = auth_status(&out);
+        assert_eq!(report.logged_in, Some(true));
+        let identity = report.identity.unwrap();
+        assert_eq!(identity.email.as_deref(), Some("b@corp.io"));
+        assert_eq!(identity.org_id.as_deref(), Some("org-9"));
+        assert_eq!(identity.plan.as_deref(), Some("Team"));
     }
 
     #[test]
