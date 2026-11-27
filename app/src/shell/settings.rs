@@ -1217,7 +1217,7 @@ impl Shell {
                     ),
                     setting_row(
                         "Launch animation",
-                        "The card Bhippi opens with when it starts, drawn while the app loads                          behind it.",
+                        "The card Bhippi opens with when it starts, drawn while the app loads behind it.",
                         choices(
                             "launch-animation",
                             [(true, "On".to_string()), (false, "Off".to_string())],
