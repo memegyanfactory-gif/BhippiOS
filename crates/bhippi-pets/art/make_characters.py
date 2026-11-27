@@ -173,8 +173,24 @@ def webline():
         sp.append(cv.image())
     effects["web_splat"] = (sp, dict(fps=12, loop=False, anchor=[5, 5]))
 
+    # wall run: the run on its side, feet on a wall to the right
+    turn = Image.ROTATE_90
+    an["climb_wall"] = (14, True, [rendered(c, p, turn) for p in an["run"][2]])
+    an["wall_jump"] = (12, False, [rendered(c, p, turn) for p in an["jump"][2][:3]])
+    # ceiling crawl: the walk upside down, feet on the top edge
+    an["ceiling"] = (12, True, [dict(p, flipv=True) for p in an["walk"][2]])
+    # swinging on a line the engine draws, the hand at the top of the frame
+    an["swing"] = (10, True, [hang_from_hand(c, i, 8, 16, 1) for i in range(8)])
+    an["tuck"] = tuck(c)
+    an["hero_land"] = hero_land(c)
+
     meta = dict(signature=["web_shoot", "web_swing", "climb", "hang"],
-                anchors={"hang": [16, 0], "web_swing": [16, 0]})
+                anchors={"hang": [16, 0], "web_swing": [16, 0], "climb_wall": wall_anchor(c),
+                         "wall_jump": wall_anchor(c), "ceiling": [16, 0], "swing": [16, 1]},
+                moves={"wall_climb": {"speed": 90, "slips": False, "look": False, "ceiling": True,
+                                      "ceiling_speed": 70},
+                       "web_swing": {}},
+                carry={"style": "flail", "flip": True, "hard_land": "hero_land"})
     return c, an, effects, meta
 
 
@@ -212,6 +228,87 @@ def dust_puffs(key, spread, size=1):
         for dx in spread:
             glyph(cv, "dust" if size > 1 else "dust_s", x + dx, y - (1 if size > 1 else 0))
     return f
+
+
+# =============================================================================
+# shared hero moves (the engine's scripted moves need these strips)
+# =============================================================================
+
+def rendered(c, p, turn=None):
+    """A frame drawn later (build() calls it), optionally turned a quarter."""
+    def f():
+        im = render(c, p).image()
+        return im.transpose(turn) if turn is not None else im
+    return f
+
+
+def wall_anchor(c):
+    """Where the feet touch the wall in a frame turned a quarter anticlockwise."""
+    return [c.ground, c.size - 1 - c.hip[0]]
+
+
+def hero_land(c, extra=(), cape=None):
+    """A superhero landing: one knee down, a fist on the ground, the other
+    arm back; it holds the pose, looks up and stands."""
+    R, A = c.R, c.A
+
+    def pose(y, ub, look, dust, **kw):
+        shy = c.hip[1] + y + ub + c.sh_f[1]
+        fa = (R(5), c.ground - shy - c.hand_w + 1)
+        p = dict(y=y, ub=ub, tx=R(1), hx=R(1), hy=0 if look else 1,
+                 ff=(R(4), 0), fk=(R(3), -R(2)), bf=(-R(4), 0), bk=(-R(1), R(2)),
+                 fa=fa, fe=(R(3), R(1)), ba=(-R(4), -R(1)), be=(-R(2), R(1)),
+                 fa_behind=False, eyes="open" if look else "closed")
+        p.update(kw)
+        post = list(extra) if dust else []
+        if dust:
+            post += [dust_puffs("hand_f", (-R(2), R(3))), dust_puffs("foot_b", (-R(3),))]
+        p["post"] = post
+        if cape:
+            p["pre"] = [cape(R(6), 0)]
+        return p
+
+    deep = R(3)
+    return (10, False, [
+        pose(deep, R(1), False, True),
+        pose(deep, R(1), False, True, shift=(0, 1)),
+        pose(deep, R(1), False, False),
+        pose(deep, R(1), True, False),
+        pose(deep, 0, True, False),
+        pose(deep, 0, True, False, eyes="wide"),
+        dict(y=R(2), fa=(R(2), A - R(1)), ba=(-R(2), A - R(1)), ff=(R(2), 0), bf=(-R(3), 0),
+             pre=[cape(R(3), 0)] if cape else []),
+        dict(y=R(1), pre=[cape(R(1), 0)] if cape else []),
+    ])
+
+
+def tuck(c, cape=None):
+    """Curled into a ball for a somersault (the engine spins it)."""
+    R, A = c.R, c.A
+    fr = []
+    for i in range(4):
+        fr.append(dict(y=-R(1), y_all=-R(3), ub=R(1), hy=1, tx=R(1), hx=R(1),
+                       ff=(R(3), R(5)), fk=(R(4), -R(1)), bf=(R(1), R(5)), bk=(R(3), -R(1)),
+                       fa=(R(3), A - R(1) + (i % 2)), ba=(R(2), A - R(1)), fa_behind=False,
+                       eyes="closed", pre=[cape(R(2), R(5))] if cape else []))
+    return (12, True, fr)
+
+
+def hang_from_hand(c, i, n, hx, hy, cape=None, **kw):
+    """Hanging from the front hand held at (hx, hy) (a web line or a
+    grapple line), legs trailing with the swing."""
+    R, A = c.R, c.A
+    fa = (R(1), -A - R(1))
+    x = hx - (c.hip[0] + c.sh_f[0] + fa[0])
+    ya = hy - (c.hip[1] + c.sh_f[1] + fa[1])
+    sw = math.sin(2 * math.pi * i / n)
+    p = dict(x=x, y_all=ya, fa=fa, fa_behind=False, ba=(-R(2), R(1) + round(sw)), be=(-R(1), R(2)),
+             ff=(R(1) + round(sw * R(2)), R(1)), fk=(R(1), R(2)),
+             bf=(-R(1) - round(sw * R(2)), R(2)), bk=(R(1), R(2)), eyes="open")
+    if cape:
+        p["pre"] = [cape(R(2) + round(sw * R(2)), 0)]
+    p.update(kw)
+    return p
 
 
 # =============================================================================
@@ -337,7 +434,40 @@ def ironclad():
                 cv.put((x, 3 + k), col)
     effects["beam"] = (strip_frames(4, 16, 7, beam_fx), dict(fps=12, loop=True, tile=True,
                                                              anchor=[0, 3]))
-    meta = dict(signature=["fly", "beam"])
+    # takeoff: crouch, the boot jets light, up it goes
+    crouch = dict(y=2, hy=1, fa=(-1, A - 1), ba=(-2, A - 1), ff=(1, 0), eyes="closed")
+    an["takeoff"] = (12, False, [
+        dict(crouch),
+        dict(crouch, y=3, post=[jet(1, "foot_f")], pre=[jet(1, "foot_b")]),
+        dict(crouch, y=3, eyes="open", post=[jet(2, "foot_f")], pre=[jet(2, "foot_b")]),
+        dict(y=1, y_all=-1, fa=(-1, A), ba=(-2, A), ff=(0, 1), bf=(-2, 1),
+             post=[jet(3, "foot_f")], pre=[jet(3, "foot_b")]),
+        dict(y_all=-3, tx=1, fa=(-1, A), ba=(-2, A - 1), ff=(-1, 0), bf=(-3, 1),
+             post=[jet(4, "foot_f")], pre=[jet(5, "foot_b")]),
+        dict(y_all=-4, tx=1, fa=(-1, A), ba=(-2, A - 1), ff=(-1, 0), bf=(-3, 1),
+             post=[jet(5, "foot_f")], pre=[jet(4, "foot_b")]),
+    ])
+    # cruising: leaning into it, arms back, legs stretched out behind
+    fr = []
+    for i in range(6):
+        bob = round(math.sin(2 * math.pi * i / 6))
+        fr.append(dict(
+            y_all=-4 + bob, tx=2, hx=2, fa=(-3, A - 2), fe=(-1, 2), ba=(-4, A - 3), be=(-1, 2),
+            ff=(-3, 1), bf=(-5, 2), fa_behind=False,
+            post=[jet([5, 6, 4][i % 3], "foot_f")], pre=[jet([4, 5, 6][i % 3], "foot_b")],
+        ))
+    an["fly_dash"] = (12, True, fr)
+
+    def fist_glow(cv, ctx):
+        x, y = ctx["hand_f"]
+        cv.add({(x + 2, y): "x", (x + 2, y - 1): "v", (x - 1, y + 1): "x"}, outline=False)
+    an["hero_land"] = hero_land(c, extra=[fist_glow])
+    an["tuck"] = tuck(c)
+
+    meta = dict(signature=["fly", "beam"],
+                moves={"flight": {"kind": "jet", "takeoff": "takeoff", "hover": "fly",
+                                  "cruise": "fly_dash", "beam": "beam"}},
+                carry={"style": "flail", "flip": True, "hovers": True, "hard_land": "hero_land"})
     return c, an, effects, meta
 
 
@@ -463,7 +593,34 @@ def brute():
         cv.add(d, outline="outer")
     effects = {"shockwave": (strip_frames(6, 48, 12, shock),
                              dict(fps=12, loop=False, anchor=[24, 11]))}
-    meta = dict(signature=["smash", "flex", "stomp"])
+    # the smash leap: a deep crouch, a huge jump with both fists up, a crash landing
+    an["leap_crouch"] = (10, False, [
+        dict(y=2, fa=(4, 2), ba=(2, 3), mid=[torn]),
+        dict(y=4, ub=1, hy=1, fa=(-2, A), ba=(-4, A), ff=(2, 0), bf=(-7, 0), eyes="closed", mid=[torn]),
+        dict(y=5, ub=2, hy=1, fa=(-4, A - 1), ba=(-6, A - 1), ff=(2, 0), bf=(-7, 0), mouth=True,
+             mid=[torn]),
+        dict(y=5, ub=2, hy=1, fa=(-4, A - 1), ba=(-6, A - 1), ff=(2, 0), bf=(-7, 0), mouth=True,
+             eyes="wide", mid=[torn], shift=(1, 0)),
+    ])
+    fr = []
+    for i in range(4):
+        wob = i % 2
+        fr.append(dict(up, y=-2, y_all=-3, mouth=True, eyes="wide", fa_behind=False,
+                       ff=(3, 5 + wob), fk=(5, 1), bf=(-5, 4 - wob), bk=(-2, 3), mid=[torn]))
+    an["leap"] = (10, True, fr)
+    an["smash_land"] = (12, False, [
+        dict(slam, post=[quake], mid=[torn]),
+        dict(slam, shift=(1, 0), post=[quake], mid=[torn]),
+        dict(slam, shift=(-1, 0), post=[quake], mid=[torn]),
+        dict(slam, y=3, mid=[torn]),
+        dict(slam, y=3, eyes="open", mid=[torn]),
+        dict(y=2, fa=(4, A), ba=(1, A), mouth=True, mid=[torn]),
+        dict(y=1, fa=(4, A), ba=(1, A), mid=[torn]),
+    ])
+
+    meta = dict(signature=["smash", "flex", "stomp"],
+                moves={"smash_leap": {"apex": 2.6, "crouch": "leap_crouch", "air": "leap"}},
+                carry={"style": "struggle", "smash_land": "smash_land"})
     return c, an, effects, meta
 
 
@@ -1299,6 +1456,152 @@ def pixel_knight():
 
 
 # =============================================================================
+# Nightcape: a hooded night watcher in charcoal and indigo, a long cape with a
+# violet lining, a gold crescent on the chest and a gold visor slit
+# =============================================================================
+
+@character
+def nightcape():
+    c = Char(
+        id="nightcape", name="Nightcape", personality="calm",
+        head=[
+            "....IIII....",
+            "..IIiiiiII..",
+            ".Iiiiiiiiii.",
+            ".Iiiiiiiiiii",
+            ".IiiZZZZZZZi",
+            ".IiZZEZZZEZi",
+            ".IiiZZZZZZii",
+            ".Iiitttttti.",
+            ".IIitt@ttti.",
+            "..IIitttiI..",
+            "....IIii....",
+        ],
+        neck_col=6,
+        torso=[
+            "IizzzziI",
+            "Izzyyzzz",
+            "Izyzzzzz",
+            "Izzyyzzz",
+            "zzzzzzzz",
+            ".YYyYYY.",
+            ".zzzzzzZ",
+        ],
+        hip_col=4, hip_row=7,
+        arm="z", arm_b="Z", hand="H", hand_b="H",
+        leg="z", leg_b_col="Z", boot="H", boot_b="H",
+        eye="y", lid="Z", eye_line="y", face="t", mouth="s",
+    )
+    R, A = c.R, c.A
+
+    def cape(back, lift, wide=0):
+        """The cape behind the body: from the shoulders to a hem `back` px
+        behind the hips, `lift` px above the ground (negative: raised)."""
+        def f(cv, ctx):
+            nx, ny = ctx["neck"]
+            top_y = ny + 1
+            hem_y = ctx["ground"] - 2 - lift
+            l0, r0 = nx - 4, nx + 1
+            l1, r1 = nx - 6 - back - wide, nx - back + 1
+            d = {}
+            lo, hi = sorted((top_y, hem_y))
+            for y in range(lo, hi + 1):
+                t = (y - top_y) / (hem_y - top_y) if hem_y != top_y else 1
+                xl = round(l0 + (l1 - l0) * t)
+                xr = round(r0 + (r1 - r0) * t)
+                for x in range(min(xl, xr), max(xl, xr) + 1):
+                    d[(x, y)] = "p" if x == min(xl, xr) else "I"
+            # a ragged hem
+            for x in range(min(l1, r1), max(l1, r1) + 1, 2):
+                d[(x, hem_y + (1 if hem_y >= top_y else -1))] = "I"
+            cv.add(d)
+        return f
+
+    an = generic(c)
+    flows = {"idle": (1, 0), "walk": (2, 0), "run": (5, 2), "sit": (2, -1), "sleep": (2, -1),
+             "jump": (4, 3), "fall": (3, 6), "dragged": (0, 2), "land": (3, 0), "happy": (2, 0),
+             "sad": (1, 0), "alert": (2, 0)}
+    for name, (back, lift) in flows.items():
+        for i, p in enumerate(an[name][2]):
+            wave = (i % 2) if name in ("walk", "run", "fall", "dragged") else 0
+            p["pre"] = [cape(back + wave, lift)] + list(p.get("pre", []))
+
+    # grapple: aim up and ahead, the hook flies off the top of the frame
+    def line(frac):
+        def f(cv, ctx):
+            hx, hy = ctx["hand_f"]
+            tx, ty = c.size - 3, 0
+            ex, ey = round(hx + (tx - hx) * frac), round(hy + (ty - hy) * frac)
+            cv.add(thick([(hx + 1, hy), (ex, ey)], 1, "H"), outline=False)
+            cv.add(grid(["y.y", ".y."], ex - 1, ey - 1), outline="outer")
+        return f
+
+    aim = dict(fa=(R(3), -A - 1), fe=(R(2), -R(1)), fa_behind=False, ba=(-R(2), A - 1), eyes="open")
+    an["grapple"] = (12, False, [
+        dict(pre=[cape(1, 0)]),
+        dict(aim, tx=-1, pre=[cape(2, 0)]),
+        dict(aim, tx=-1, pre=[cape(2, 0)], post=[line(0.3)]),
+        dict(aim, tx=-1, pre=[cape(3, 0)], post=[line(0.65)]),
+        dict(aim, tx=-1, pre=[cape(3, 0)], post=[line(1.0)]),
+        dict(aim, y=1, pre=[cape(3, 0)], post=[line(1.0)]),
+    ])
+    # zip: reeled up the line, the hand where the engine draws the line from
+    an["zip"] = (12, True, [hang_from_hand(c, i, 4, 19, 3, cape=cape, eyes="open") for i in range(4)])
+
+    # perch: crouched on a corner, cape wrapped round, the visor glinting now and then
+    def wrap(cv, ctx):
+        hx, hy = ctx["hip"]
+        nx, ny = ctx["neck"]
+        d = {}
+        for y in range(ny + 2, ctx["ground"] + 1):
+            k = y - ny - 2
+            for x in range(hx - 5 - k // 3, hx + 2 + k // 4):
+                d[(x, y)] = "I"
+            d[(hx + 2 + k // 4, y)] = "p"
+        cv.add(d, outline="outer")
+
+    crouch = dict(y=R(4), ff=(R(3), 0), fk=(R(3), -R(3)), bf=(-R(2), 0), bk=(R(1), -R(3)),
+                  fa=(R(3), A - R(2)), ba=(R(2), A - R(2)), hy=1, tx=R(1), hx=R(1))
+    fr = []
+    for i in range(6):
+        fr.append(dict(crouch, ub=1 if i in (2, 3) else 0, eyes="glow" if i == 4 else "open",
+                       pre=[cape(2, -1)], post=[wrap]))
+    an["perch"] = (6, True, fr)
+
+    # glide: arms out holding the cape open like wings, legs trailing
+    def wings(sway):
+        def f(cv, ctx):
+            fx_, fy_ = ctx["hand_f"]
+            bx_, by_ = ctx["hand_b"]
+            nx, ny = ctx["neck"]
+            d = {}
+            for x in range(min(bx_, fx_) - 1, max(bx_, fx_) + 2):
+                # the top edge runs between the hands, through the shoulders
+                t = (x - bx_) / max(1, fx_ - bx_)
+                top = round(by_ + (fy_ - by_) * t) - 1
+                bottom = ny + 7 + round(2 * math.sin(x * 0.9 + sway)) - abs(x - nx) // 3
+                for y in range(top, max(top, bottom) + 1):
+                    d[(x, y)] = "p" if y == top else "I"
+            cv.add(d)
+        return f
+
+    fr = []
+    for i in range(4):
+        fr.append(dict(y_all=-R(3), tx=R(2), hx=R(2), fa=(R(6), -R(2) + (i % 2)), ba=(-R(5), -R(2) - (i % 2)),
+                       ff=(-R(2), R(2)), bf=(-R(4), R(3)), fk=(-R(1), R(1)), fa_behind=False,
+                       eyes="open", pre=[wings(i * 1.6)]))
+    an["glide"] = (8, True, fr)
+
+    an["tuck"] = tuck(c, cape=cape)
+    an["hero_land"] = hero_land(c, cape=cape)
+
+    meta = dict(signature=["grapple", "perch"],
+                moves={"grapple": {"rope": "#3d4350"}, "glide": {"land": "hero_land"}},
+                carry={"style": "struggle", "flip": True, "hard_land": "hero_land"})
+    return c, an, {}, meta
+
+
+# =============================================================================
 # writer + previews
 # =============================================================================
 
@@ -1356,6 +1659,9 @@ def write_pet(c, imgs, effects, meta, assets):
         "size": [c.size, c.size], "anchor": [c.hip[0], c.ground], "facing": c.facing,
         "animations": anims, "signature": meta["signature"], "effects": fx,
     }
+    for k in ("moves", "carry", "reactions"):
+        if meta.get(k):
+            pet[k] = meta[k]
     with open(os.path.join(d, "pet.json"), "w", encoding="utf-8") as f:
         json.dump(pet, f, indent=2)
         f.write("\n")

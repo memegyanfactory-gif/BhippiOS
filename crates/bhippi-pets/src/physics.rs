@@ -35,7 +35,10 @@ const FRICTION: f32 = 6.;
 pub enum AirResult {
     Flying,
     /// Hit the ground and bounced up a little.
-    Bounced,
+    Bounced {
+        surface: String,
+        speed: f32,
+    },
     /// Landed on this surface, with this downward speed.
     Landed {
         surface: String,
@@ -97,7 +100,7 @@ impl Body {
         if speed > BOUNCE_MIN * s {
             self.vel.y = -speed * RESTITUTION;
             self.vel.x *= 0.7;
-            return AirResult::Bounced;
+            return AirResult::Bounced { surface: hit.key, speed };
         }
         self.land_on(&hit);
         AirResult::Landed { surface: hit.key, speed }
@@ -199,7 +202,7 @@ mod tests {
         for _ in 0..2000 {
             match body.step_air(1. / 60., 2., surfaces, (0., 1000.), true) {
                 AirResult::Landed { surface, .. } => return (surface, bounces),
-                AirResult::Bounced => bounces += 1,
+                AirResult::Bounced { .. } => bounces += 1,
                 AirResult::Flying => {}
             }
         }

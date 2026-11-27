@@ -45,6 +45,24 @@ reproduced; the user can import those themselves through Your own):
 - **Bhippi Bot**: the house mascot built from the Branch B logo.
 - **Pixel Knight**: guards the composer while you type, raises its shield on
   errors.
+- **Nightcape** (added 2026-11-27): a hooded night watcher in charcoal and
+  indigo with a long violet-lined cape, a gold visor slit and a gold crescent.
+  Fires a grapple line to a ledge, zips up, perches on the corner, then
+  glides down on the open cape into a hero landing.
+
+## Scripted moves and carrying (2026-11-27)
+
+A pet lists the engine's scripted moves it does under `"moves"` in
+`pet.json` (`wall_climb`, `web_swing`, `flight`, `glide`, `grapple`,
+`smash_leap`, dashes, `portal_hop`, `arc_jumps`), and how it hangs and lands
+under `"carry"` (`flip`, `hovers`, `hard_land`, `smash_land`). The Tabby
+climbs walls (clings, slips, pulls up over ledges, kicks off); Webline
+wall-runs, crawls the top edge, web-swings and lands like a hero; Ironclad
+takes off on jets, loops, beams and lands on one knee and a fist; Brute
+leaps and smashes down, leaving a fading crack in the "glass". Picked-up
+pets hang on a pendulum below the pointer, throws keep the swing's speed.
+Every pet stays inside the monitors' work areas (never under the taskbar or
+past the top edge).
 
 ## Animations (per pet)
 

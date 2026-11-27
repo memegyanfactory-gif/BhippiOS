@@ -261,6 +261,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// A test pet from its `pet.json`; every strip is `idle.png` (2 frames)
+    /// or `walk.png` (4 frames) of 8×8 cells, a 4×6 body in each.
+    pub fn test_pet_json(json: &str) -> Pet {
+        let body = |x: u32, y: u32| {
+            if (2..6).contains(&(x % 8)) && (2..8).contains(&y) {
+                [200, 100, 50, 255]
+            } else {
+                [0, 0, 0, 0]
+            }
+        };
+        let source = Mem(vec![
+            ("pet.json".into(), json.as_bytes().to_vec()),
+            ("idle.png".into(), png(16, 8, body)),
+            ("walk.png".into(), png(32, 8, body)),
+            ("fx.png".into(), png(4, 2, |_, _| [255, 255, 0, 255])),
+        ]);
+        let pet = Pet::load(&source).unwrap();
+        assert!(pet.problems.is_empty(), "{:?}", pet.problems);
+        pet
+    }
+
     /// A small test pet: 8×8 frames, a 4×6 opaque body in the middle of each.
     pub fn test_pet() -> Pet {
         let body = |x: u32, y: u32| {
