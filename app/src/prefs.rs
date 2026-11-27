@@ -52,6 +52,16 @@ pub fn set(store: &SharedStore, key: &str, value: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Settings › Projects › Focus one project: the sidebar's project panel
+/// shows only the active project's chats; the other projects stay as their
+/// rows in the nav column (or tiles in the rail). Off: the panel lists every
+/// project with its chats, the active one first. On unless turned off.
+pub const FOCUS_PROJECT_KEY: &str = "sidebar.rail_focus";
+
+pub fn focus_one_project(store: &SharedStore) -> bool {
+    get(store, FOCUS_PROJECT_KEY).is_none_or(|v| v != "off")
+}
+
 /// Whether a cold start plays the launch splash (on unless turned off).
 pub fn launch_animation(store: &SharedStore) -> bool {
     get(store, LAUNCH_ANIMATION_KEY).as_deref() != Some("off")
@@ -87,7 +97,7 @@ pub fn take_tray_hint(store: &SharedStore) -> bool {
 }
 
 /// Settings › Providers: agents switched off for chats, by id, one per line.
-pub const PROVIDERS_OFF_KEY: &str = "providers.disabled";
+pub const PROVIDERS_OFF_KEY: &str = bhippi_core::providers::PROVIDERS_OFF_KEY;
 
 /// Agents switched off for chats (their toggle on Settings › Providers).
 pub fn providers_off(store: &SharedStore) -> Vec<String> {
@@ -95,15 +105,7 @@ pub fn providers_off(store: &SharedStore) -> Vec<String> {
 }
 
 fn parse_providers_off(text: &str) -> Vec<String> {
-    let mut ids: Vec<String> = text
-        .split([',', '\n'])
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_string)
-        .collect();
-    ids.sort();
-    ids.dedup();
-    ids
+    bhippi_core::providers::parse_off(text)
 }
 
 /// Whether chats may use the agent (on unless switched off).

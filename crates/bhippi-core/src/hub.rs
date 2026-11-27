@@ -17,7 +17,7 @@ use bhippi_store::{NewHandoff, StoreError};
 
 use crate::app_nav::{AppView, NavTarget};
 use crate::brief::{BriefInput, agent_brief_prompt, build_brief, finish_agent_brief};
-use crate::orchestrator::{Budget, OrchestratorSettings, usage_cost};
+use crate::orchestrator::{Budget, OrchestratorSettings, chat_cost, usage_cost};
 use crate::subchats::{
     SpawnRefusal, SubChatSettings, SubChatWorkspace, Tree, check_spawn, child_brief,
 };
@@ -301,14 +301,21 @@ impl ChatHub {
 
     /// What the chats below `lead_chat_id` (an Orchestrator run's chats and
     /// their sub-chats, or a chat's sub-chats) have cost so far, in US
-    /// dollars, from their usage events.
+    /// dollars, from their usage events: reported costs, or an estimate from
+    /// the tokens for agents that report none (see [`chat_cost`]).
     pub fn run_spent(&self, lead_chat_id: &str) -> f64 {
         let store = lock(&self.inner.store);
         let links = store.chat_links().unwrap_or_default();
         let below = Tree::new(&links).descendants(lead_chat_id);
         below
             .iter()
-            .map(|id| usage_cost(&store.events_of_type(id, "usage").unwrap_or_default()))
+            .map(|id| {
+                let events = store.events_of_type(id, "usage").unwrap_or_default();
+                match store.chat(id).ok().flatten() {
+                    Some(chat) => chat_cost(&events, &chat.agent_id, chat.model.as_deref()),
+                    None => usage_cost(&events),
+                }
+            })
             .sum()
     }
 

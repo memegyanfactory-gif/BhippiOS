@@ -733,6 +733,49 @@ impl Store {
         Ok(())
     }
 
+    /// Brings an archived chat back into its project's list. If an active chat
+    /// took its planet name meanwhile, it gets the next free one. Returns the
+    /// chat as it now is.
+    pub fn unarchive_chat(&mut self, id: &str) -> Result<Chat> {
+        let tx = self.conn.transaction()?;
+        let name: Option<String> = tx
+            .query_row("SELECT planet_name FROM chats WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        let Some(name) = name else {
+            return Err(StoreError::UnknownChat(id.to_string()));
+        };
+        let in_use: Vec<String> = {
+            let mut stmt =
+                tx.prepare("SELECT planet_name FROM chats WHERE archived = 0 AND id <> ?1")?;
+            let rows = stmt.query_map([id], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let name = if in_use.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            next_planet_name(&in_use)
+        } else {
+            name
+        };
+        tx.execute(
+            "UPDATE chats SET archived = 0, planet_name = ?1, updated_at = ?2 WHERE id = ?3",
+            params![name, now_millis(), id],
+        )?;
+        tx.commit()?;
+        self.chat(id)?.ok_or_else(|| StoreError::UnknownChat(id.to_string()))
+    }
+
+    /// Deletes a chat for good: its row and its whole event log. Sub-chats
+    /// stay (their parent link is cleared), handoffs lose the link.
+    pub fn delete_chat(&mut self, id: &str) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM events WHERE chat_id = ?1", [id])?;
+        let changed = tx.execute("DELETE FROM chats WHERE id = ?1", [id])?;
+        if changed == 0 {
+            return Err(StoreError::UnknownChat(id.to_string()));
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Records that the chat now works in its own git worktree on `branch`.
     pub fn set_chat_worktree(
         &self,
@@ -1667,6 +1710,48 @@ mod tests {
         assert_eq!(archived[0].id, old.id);
         assert!(archived[0].archived);
         assert!(store.list_chats().unwrap().iter().any(|c| c.id == kept.id));
+    }
+
+    #[test]
+    fn unarchive_brings_a_chat_back_and_renames_on_a_clash() {
+        let (mut store, project) = store_with_project();
+        let sun = store.create_chat(&project.id, "claude").unwrap();
+        store.archive_chat(&sun.id).unwrap();
+        // "Sun" is free again, so the next chat takes it.
+        let new_sun = store.create_chat(&project.id, "claude").unwrap();
+        assert_eq!(new_sun.planet_name, sun.planet_name);
+        let back = store.unarchive_chat(&sun.id).unwrap();
+        assert!(!back.archived);
+        assert_eq!(back.project_id, project.id);
+        assert_ne!(back.planet_name, new_sun.planet_name);
+        assert!(store.archived_chats().unwrap().is_empty());
+        let listed: Vec<_> = store.chats_in_project(&project.id).unwrap();
+        assert!(listed.iter().any(|c| c.id == sun.id));
+
+        // No clash: the name is kept.
+        let other = store.create_chat(&project.id, "claude").unwrap();
+        store.archive_chat(&other.id).unwrap();
+        assert_eq!(store.unarchive_chat(&other.id).unwrap().planet_name, other.planet_name);
+        assert!(store.unarchive_chat("missing").is_err());
+    }
+
+    #[test]
+    fn delete_chat_removes_the_chat_and_its_events() {
+        let (mut store, project) = store_with_project();
+        let parent = store.create_chat(&project.id, "claude").unwrap();
+        let child = store.create_chat(&project.id, "claude").unwrap();
+        store.set_chat_origin(&child.id, ChatOrigin::SubChat, Some(&parent.id)).unwrap();
+        store
+            .append_event(&parent.id, &AgentEvent::Status { status: ChatStatus::Running })
+            .unwrap();
+        store.archive_chat(&parent.id).unwrap();
+        store.delete_chat(&parent.id).unwrap();
+        assert!(store.chat(&parent.id).unwrap().is_none());
+        assert!(store.archived_chats().unwrap().is_empty());
+        assert!(store.list_events(&parent.id).unwrap().is_empty());
+        let child = store.chat(&child.id).unwrap().unwrap();
+        assert_eq!(child.parent_chat_id, None);
+        assert!(store.delete_chat(&parent.id).is_err());
     }
 
     #[test]

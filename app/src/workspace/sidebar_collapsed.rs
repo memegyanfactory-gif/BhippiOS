@@ -182,6 +182,7 @@ impl Workspace {
             None => SidebarMode::Full,
         };
         self.panel_flat = crate::prefs::get(&self.store, LIST_KEY).is_some_and(|v| v == "flat");
+        self.focus_project = crate::prefs::focus_one_project(&self.store);
         self.panel_filter =
             crate::prefs::get(&self.store, FILTER_KEY).as_deref().and_then(ChatGroup::from_key);
     }
@@ -357,6 +358,21 @@ impl Workspace {
     /// The smoke run: a bottom-bar popover open.
     pub fn demo_bottom_menu(&mut self, filter: bool, cx: &mut Context<Self>) {
         self.bottom_menu = Some(if filter { BottomMenu::Filter } else { BottomMenu::Machine });
+        cx.notify();
+    }
+
+    /// Settings › Projects › Focus one project.
+    pub fn focus_one_project(&self) -> bool {
+        self.focus_project
+    }
+
+    pub fn set_focus_one_project(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.focus_project = on;
+        let _ = crate::prefs::set(
+            &self.store,
+            crate::prefs::FOCUS_PROJECT_KEY,
+            if on { "on" } else { "off" },
+        );
         cx.notify();
     }
 

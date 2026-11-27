@@ -586,16 +586,24 @@ impl Shell {
         let chat = match latest {
             Some(chat) => chat,
             None => {
-                let settings = hub.with_store(|s| OrchestratorSettings::load(s));
-                let agent = if hub.has_agent(&settings.agent) {
-                    settings.agent
-                } else {
-                    hub.agent_ids().into_iter().next().unwrap_or_default()
-                };
+                let (settings, off, default) = hub.with_store(|s| {
+                    let default = s.get_setting("default_agent").ok().flatten();
+                    (OrchestratorSettings::load(s), bhippi_core::providers::off(s), default)
+                });
+                // An agent switched off for chats (Settings › Providers) is
+                // not used: the default agent, else the first that is on.
+                let agent = bhippi_core::providers::pick_agent(
+                    &settings.agent,
+                    &[default.as_deref().unwrap_or(""), bhippi_core::orchestrator::DEFAULT_AGENT],
+                    &hub.agent_ids(),
+                    &off,
+                );
+                // The saved model belongs to the saved agent only.
+                let model = if agent == settings.agent { settings.model } else { None };
                 hub.create_chat(NewChat {
                     project_id: project.id,
                     agent_id: agent,
-                    model: settings.model,
+                    model,
                     effort: None,
                     mode: PermissionMode::Auto,
                     origin: ChatOrigin::User,
@@ -652,8 +660,14 @@ impl Shell {
             return;
         };
         let workspace = self.workspace.read(cx);
-        let providers = workspace.provider_options();
+        let mut providers = workspace.provider_options();
         let Ok(chat) = workspace.hub().chat(&chat_id) else { return };
+        // Agents switched off for chats are not offered, except the one the
+        // run already uses.
+        let off = crate::prefs::providers_off(&self.store);
+        providers.retain(|p| {
+            p.id.as_ref() == chat.agent_id || !off.iter().any(|id| id == p.id.as_ref())
+        });
         let choice = ComposerChoice {
             agent_id: chat.agent_id.clone().into(),
             model: chat.model.clone(),
@@ -763,24 +777,25 @@ impl Shell {
             }
             ChatViewEvent::OpenChat { chat_id: other } => {
                 // A chat the run started: shown in the app window.
-                let (other, shell, main) = (other.clone(), cx.entity(), self.main_window);
-                let docked_here = self.orchestrator.view_window == Some(window.window_handle())
-                    && self.orchestrator.docked;
-                if docked_here {
-                    self.orchestrator.docked = false;
-                }
-                cx.defer(move |cx| {
-                    main.update(cx, |_, window, cx| {
-                        super::restore_window(crate::browser::window_hwnd(window));
-                        window.activate_window();
-                        shell.update(cx, |shell, cx| {
-                            shell.workspace.update(cx, |w, cx| {
-                                w.open_chat(&other, crate::workspace::OpenMode::Replace, window, cx)
-                            });
-                            shell.show_workspace(cx);
-                        });
-                    })
-                    .ok();
+                let other = other.clone();
+                self.in_main_window(window, cx, move |w, window, cx| {
+                    w.open_chat(&other, crate::workspace::OpenMode::Replace, window, cx)
+                });
+            }
+            // A subagent row (or a "N subagents" row's entry): its steps in
+            // the app window's Session pane, followed from the bubble's view.
+            ChatViewEvent::OpenTask { task_id } => {
+                let Some(view) = self.orchestrator.view.clone() else { return };
+                let (chat, task) = (chat_id.to_string(), task_id.clone());
+                self.in_main_window(window, cx, move |w, window, cx| {
+                    w.open_external_task(&chat, &task, view, window, cx)
+                });
+            }
+            // "See all" in the usage popover: the app window's Usage panel.
+            ChatViewEvent::Request(bhippi_ui::ChatRequest::OpenUsage { agent_id }) => {
+                let agent = agent_id.clone();
+                self.in_main_window(window, cx, move |w, window, cx| {
+                    w.open_usage(agent, window, cx)
                 });
             }
             // The composer's own mic does what the pill's mic does.
@@ -793,12 +808,42 @@ impl Shell {
             // window. Its compact view has no title menu, home or panels.
             ChatViewEvent::Close
             | ChatViewEvent::Activated
-            | ChatViewEvent::OpenTask { .. }
             | ChatViewEvent::Rename(_)
             | ChatViewEvent::StopDictation { .. }
             | ChatViewEvent::Request(_) => {}
         }
         cx.notify();
+    }
+
+    /// Brings the app window up (un-docking the run if it was docked in
+    /// this window) and does `act` on its workspace there.
+    fn in_main_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        act: impl FnOnce(
+            &mut crate::workspace::Workspace,
+            &mut Window,
+            &mut Context<crate::workspace::Workspace>,
+        ) + 'static,
+    ) {
+        let (shell, main) = (cx.entity(), self.main_window);
+        let docked_here = self.orchestrator.view_window == Some(window.window_handle())
+            && self.orchestrator.docked;
+        if docked_here {
+            self.orchestrator.docked = false;
+        }
+        cx.defer(move |cx| {
+            main.update(cx, |_, window, cx| {
+                super::restore_window(crate::browser::window_hwnd(window));
+                window.activate_window();
+                shell.update(cx, |shell, cx| {
+                    shell.workspace.update(cx, |w, cx| act(w, window, cx));
+                    shell.show_workspace(cx);
+                });
+            })
+            .ok();
+        });
     }
 
     /// Voice updates from a polled voice (the smoke run's fake one), and

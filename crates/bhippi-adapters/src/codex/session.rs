@@ -235,6 +235,7 @@ impl Session {
                 () = sleep_until(cancel_deadline) => {
                     let mut out = Vec::new();
                     self.tr.flush(&mut out);
+                    self.tr.stop_subagents(&mut out);
                     self.end_turn(out, None);
                 }
             }
@@ -410,6 +411,7 @@ impl Session {
         // Keep what was streamed before the crash.
         let mut out = Vec::new();
         self.tr.flush(&mut out);
+        self.tr.stop_subagents(&mut out);
         for event in out {
             self.emit(event);
         }

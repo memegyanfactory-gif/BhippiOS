@@ -144,6 +144,21 @@ impl Shell {
         cx.notify();
     }
 
+    /// The smoke run: Settings › Archived chats with the first archived
+    /// chat's "Delete forever?" open (nothing is deleted).
+    pub fn demo_archived_delete_confirm(&mut self) {
+        let first = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .archived_chats()
+            .ok()
+            .and_then(|chats| chats.into_iter().next());
+        if let Some(chat) = first {
+            self.settings.confirm = Some(Confirm::DeleteChat(chat.id));
+        }
+    }
+
     /// The smoke run's Settings › Permissions with its question open.
     pub fn demo_settings_confirm(&mut self) {
         self.settings.confirm = Some(Confirm::AllowBypass);
@@ -228,6 +243,7 @@ impl Shell {
     pub(super) fn render_projects_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let mode = prefs::workspace_mode(&self.store);
         let limit = self.workspace.read(cx).max_running();
+        let focus = self.workspace.read(cx).focus_one_project();
         let mode_detail = match mode {
             WorkspaceModePref::Auto => {
                 "The first chat in a project works in its folder; later chats in a git project \
@@ -287,6 +303,21 @@ impl Shell {
                         ),
                     ),
                 ],
+            ))
+            .child(section(
+                "Sidebar",
+                [setting_row(
+                    "Focus one project",
+                    "On: the project panel shows only the active project's chats; the other \
+                     projects stay as their rows beside it. Off: the panel lists every project \
+                     with its chats, the active one first.",
+                    toggle("focus-one-project", focus).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.workspace.update(cx, |w, cx| w.set_focus_one_project(!focus, cx));
+                            cx.notify();
+                        },
+                    )),
+                )],
             ))
             .child(self.render_subchat_settings(cx))
             .into_any_element()
@@ -361,14 +392,15 @@ impl Shell {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .archived_chats()
             .unwrap_or_default();
-        let workspace = self.workspace.read(cx);
+        let projects: Vec<(String, String)> = self
+            .workspace
+            .read(cx)
+            .projects()
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
         let project_name = |id: &str| {
-            workspace
-                .projects()
-                .iter()
-                .find(|p| p.id == id)
-                .map(|p| p.name.clone())
-                .unwrap_or_default()
+            projects.iter().find(|(pid, _)| pid == id).map(|(_, n)| n.clone()).unwrap_or_default()
         };
         const SHOWN: usize = 50;
         let mut list = div().flex().flex_col();
@@ -407,7 +439,8 @@ impl Shell {
                             .text_size(px(TEXT_META))
                             .text_color(glass::faint())
                             .child(when),
-                    ),
+                    )
+                    .child(self.archived_row_actions(&chat.id, cx)),
             );
         }
         if archived.len() > SHOWN {
@@ -459,10 +492,99 @@ impl Shell {
                 format!("Archived chats · {count}"),
                 [setting_block(
                     "Archived chats",
-                    "Newest first. Their history and worktrees are kept.",
+                    "Newest first. Their history and worktrees are kept. Open or Restore puts a chat \n                     back in its project's list; Delete removes it and its history for good.",
                     list,
                 )],
             ))
+            .into_any_element()
+    }
+
+    /// Open, Restore and Delete for one archived chat; Delete asks first.
+    fn archived_row_actions(&self, chat_id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let asking =
+            self.settings.confirm.as_ref() == Some(&Confirm::DeleteChat(chat_id.to_string()));
+        if asking {
+            let id = chat_id.to_string();
+            return controls()
+                .flex_none()
+                .child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(glass::muted())
+                        .child("Delete forever?"),
+                )
+                .child(
+                    danger_button(
+                        SharedString::from(format!("archived-delete-yes-{id}")),
+                        "Delete",
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.settings.confirm = None;
+                        let done = this
+                            .workspace
+                            .update(cx, |w, cx| w.delete_chat_forever(&id, window, cx));
+                        let text = if done {
+                            "Chat deleted.".to_string()
+                        } else {
+                            "Could not delete the chat.".to_string()
+                        };
+                        this.settings.notice = Some((Section::ArchivedChats, text));
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    button(SharedString::from(format!("archived-delete-no-{chat_id}")), "Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.settings.confirm = None;
+                            cx.notify();
+                        })),
+                )
+                .into_any_element();
+        }
+        let (open_id, restore_id, delete_id) =
+            (chat_id.to_string(), chat_id.to_string(), chat_id.to_string());
+        controls()
+            .flex_none()
+            .child(button(SharedString::from(format!("archived-open-{chat_id}")), "Open").on_click(
+                cx.listener(move |this, _, window, cx| {
+                    let done = this
+                        .workspace
+                        .update(cx, |w, cx| w.restore_chat(&open_id, true, window, cx));
+                    if done {
+                        this.close_settings(cx);
+                    } else {
+                        this.settings.notice =
+                            Some((Section::ArchivedChats, "Could not open the chat.".into()));
+                        cx.notify();
+                    }
+                }),
+            ))
+            .child(
+                button(SharedString::from(format!("archived-restore-{chat_id}")), "Restore")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let done = this
+                            .workspace
+                            .update(cx, |w, cx| w.restore_chat(&restore_id, false, window, cx));
+                        let text = if done {
+                            "Restored: the chat is back in its project's list.".to_string()
+                        } else {
+                            "Could not restore the chat.".to_string()
+                        };
+                        this.settings.notice = Some((Section::ArchivedChats, text));
+                        cx.notify();
+                    })),
+            )
+            .child(
+                icon_button(
+                    SharedString::from(format!("archived-delete-{chat_id}")),
+                    Icon::Trash,
+                    "Delete",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings.confirm = Some(Confirm::DeleteChat(delete_id.clone()));
+                    cx.notify();
+                })),
+            )
             .into_any_element()
     }
 

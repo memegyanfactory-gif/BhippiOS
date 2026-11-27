@@ -1,5 +1,6 @@
 //! What a turn's tokens would cost at standard API rates, for the Usage
-//! panel's "Estimated API value".
+//! panel's "Estimated API value" and for Orchestrator budgets when an agent
+//! reports no cost (Codex never does).
 //!
 //! THIS IS AN ESTIMATE, NOT A BILL. Subscriptions (a Claude or ChatGPT plan)
 //! are not charged per token at all, and providers change their prices; the

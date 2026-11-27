@@ -14,10 +14,17 @@
 //! `thread/tokenUsage/updated`, `account/rateLimits/updated`, `error`
 //! (`{error: TurnError, willRetry, threadId, turnId}`) and `turn/completed`
 //! (`{threadId, turn: {id, status, error}}`).
+//!
+//! Sub-agents (codex-cli 0.172.0 schema: `collabAgentToolCall` items with
+//! `tool: spawnAgent` and `receiverThreadIds`, `subAgentActivity` items with
+//! `agentThreadId`) run in their own threads. Their notifications become the
+//! same background-task events Claude Code's subagents give: `TaskStarted`
+//! when one appears, its own items as `TaskEvent`s, and `TaskEnded` when its
+//! turn completes or its parent reports it finished.
 
 use std::collections::HashMap;
 
-use bhippi_protocol::{AgentEvent, ExhaustedReason, ToolKind};
+use bhippi_protocol::{AgentEvent, ExhaustedReason, TaskKind, TaskStatus, ToolKind};
 use serde_json::Value;
 
 use super::map::{self, RateLimits};
@@ -81,9 +88,29 @@ impl Tokens {
     }
 }
 
+/// A sub-agent's thread, shown as a background task.
+struct SubAgent {
+    /// The task id its events carry (a new one per turn after the first).
+    task_id: String,
+    /// Its own thread's notifications, translated like ours.
+    tr: Box<Translator>,
+    /// When its current task started (for the duration).
+    started_ms: i64,
+    /// Its task has ended; a new turn starts a new one.
+    ended: bool,
+    /// How many tasks it has had.
+    runs: usize,
+    description: String,
+    model: Option<String>,
+    /// Its latest finished message (the task's summary).
+    last_message: Option<String>,
+}
+
 #[derive(Default)]
 pub(crate) struct Translator {
     thread_id: Option<String>,
+    /// Sub-agent threads by thread id.
+    subagents: HashMap<String, SubAgent>,
     /// Streamed agent messages by item id, in arrival order.
     messages: Vec<(String, Message)>,
     /// Reasoning items that streamed: item id → summary deltas were seen.
@@ -133,6 +160,9 @@ impl Translator {
             return None;
         }
         if !self.ours(params) {
+            if let Some(thread) = params.get("threadId").and_then(Value::as_str) {
+                self.on_subagent(thread, method, params, out);
+            }
             return None;
         }
         let text = |k: &str| params.get(k).and_then(Value::as_str);
@@ -378,8 +408,189 @@ impl Translator {
                     self.end_tool(id, true, None, out);
                 }
             }
+            "collabAgentToolCall" => self.on_collab(item, out),
+            "subAgentActivity" => {
+                let Some(thread) = text("agentThreadId") else { return };
+                match text("kind") {
+                    Some("started") => {
+                        let path = text("agentPath").unwrap_or_default();
+                        let name = path.rsplit(['/', '\\']).next().unwrap_or(path).trim();
+                        let description =
+                            if name.is_empty() { "Subagent".to_owned() } else { name.to_owned() };
+                        let model = text("model").map(str::to_owned);
+                        self.start_subagent(thread, description, model, out);
+                    }
+                    Some("completed") => self.end_subagent(thread, TaskStatus::Completed, out),
+                    Some("interrupted") => self.end_subagent(thread, TaskStatus::Stopped, out),
+                    _ => {}
+                }
+            }
             // userMessage echoes, plans, hooks, review markers, compaction, ...
             _ => {}
+        }
+    }
+
+    /// A collab tool call: `spawnAgent` starts sub-agents; any call's
+    /// `agentsStates` may say some have finished.
+    fn on_collab(&mut self, item: &Value, out: &mut Vec<AgentEvent>) {
+        let text = |k: &str| item.get(k).and_then(Value::as_str);
+        if text("tool") == Some("spawnAgent") {
+            let description = text("prompt")
+                .map(map::one_line)
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| "Subagent".to_owned());
+            let model = text("model").map(str::to_owned);
+            let receivers = item.get("receiverThreadIds").and_then(Value::as_array);
+            for thread in receivers.into_iter().flatten().filter_map(Value::as_str) {
+                self.start_subagent(thread, description.clone(), model.clone(), out);
+            }
+        }
+        let Some(states) = item.get("agentsStates").and_then(Value::as_object) else { return };
+        for (thread, state) in states {
+            let status = match state.get("status").and_then(Value::as_str) {
+                Some("completed" | "shutdown") => TaskStatus::Completed,
+                Some("errored" | "notFound") => TaskStatus::Failed,
+                Some("interrupted") => TaskStatus::Stopped,
+                _ => continue,
+            };
+            if let Some(message) = state.get("message").and_then(Value::as_str)
+                && let Some(sub) = self.subagents.get_mut(thread)
+                && !message.trim().is_empty()
+            {
+                sub.last_message = Some(message.to_owned());
+            }
+            self.end_subagent(thread, status, out);
+        }
+    }
+
+    /// Shows a sub-agent's thread as a running background task (once).
+    fn start_subagent(
+        &mut self,
+        thread: &str,
+        description: String,
+        model: Option<String>,
+        out: &mut Vec<AgentEvent>,
+    ) {
+        if self.subagents.get(thread).is_some_and(|s| !s.ended) {
+            return;
+        }
+        let sub = self.subagents.entry(thread.to_owned()).or_insert_with(|| {
+            let mut tr = Translator::default();
+            tr.set_thread(thread);
+            SubAgent {
+                task_id: String::new(),
+                tr: Box::new(tr),
+                started_ms: 0,
+                ended: true,
+                runs: 0,
+                description: description.clone(),
+                model: model.clone(),
+                last_message: None,
+            }
+        });
+        if description != "Subagent" || sub.description.is_empty() {
+            sub.description = description;
+        }
+        if model.is_some() {
+            sub.model = model;
+        }
+        sub.runs += 1;
+        sub.task_id = if sub.runs == 1 {
+            format!("codex-thread-{thread}")
+        } else {
+            format!("codex-thread-{thread}-{}", sub.runs)
+        };
+        sub.ended = false;
+        sub.started_ms = bhippi_protocol::now_ms();
+        sub.last_message = None;
+        out.push(AgentEvent::TaskStarted {
+            task_id: sub.task_id.clone(),
+            kind: TaskKind::Agent,
+            description: sub.description.clone(),
+            subagent_type: None,
+            model: sub.model.clone(),
+            started_at_ms: Some(sub.started_ms),
+            stoppable: false,
+        });
+    }
+
+    /// Ends a sub-agent's running task.
+    fn end_subagent(&mut self, thread: &str, status: TaskStatus, out: &mut Vec<AgentEvent>) {
+        let Some(sub) = self.subagents.get_mut(thread).filter(|s| !s.ended) else { return };
+        let mut inner = Vec::new();
+        sub.tr.flush(&mut inner);
+        let at = bhippi_protocol::now_ms();
+        for event in inner {
+            out.push(AgentEvent::TaskEvent {
+                task_id: sub.task_id.clone(),
+                event: Box::new(event),
+                at_ms: Some(at),
+            });
+        }
+        sub.ended = true;
+        out.push(AgentEvent::TaskEnded {
+            task_id: sub.task_id.clone(),
+            status,
+            duration_ms: u64::try_from(at - sub.started_ms).ok(),
+            summary: sub.last_message.clone(),
+        });
+    }
+
+    /// A notification from another thread: a sub-agent's work, shown under
+    /// its task. A thread not announced yet is shown as soon as it speaks.
+    fn on_subagent(
+        &mut self,
+        thread: &str,
+        method: &str,
+        params: &Value,
+        out: &mut Vec<AgentEvent>,
+    ) {
+        let running = self.subagents.get(thread).is_some_and(|s| !s.ended);
+        if !running {
+            // A finished sub-agent's late notifications are dropped; a new
+            // turn (or a first sign of life) starts a task.
+            let known = self.subagents.contains_key(thread);
+            if known && method != "turn/started" {
+                return;
+            }
+            if !method.starts_with("item/") && method != "turn/started" {
+                return;
+            }
+            self.start_subagent(thread, "Subagent".to_owned(), None, out);
+        }
+        let Some(sub) = self.subagents.get_mut(thread) else { return };
+        let mut inner = Vec::new();
+        let end = sub.tr.handle(method, params, &mut inner);
+        let at = bhippi_protocol::now_ms();
+        for event in inner {
+            if let AgentEvent::MessageDone { text, .. } = &event {
+                sub.last_message = Some(text.clone());
+            }
+            out.push(AgentEvent::TaskEvent {
+                task_id: sub.task_id.clone(),
+                event: Box::new(event),
+                at_ms: Some(at),
+            });
+        }
+        if let Some(end) = end {
+            let status = if end.error.is_some() {
+                TaskStatus::Failed
+            } else if end.interrupted {
+                TaskStatus::Stopped
+            } else {
+                TaskStatus::Completed
+            };
+            self.end_subagent(thread, status, out);
+        }
+    }
+
+    /// Sub-agents whose task is still running (for an interrupted or ended
+    /// parent turn): ended as stopped.
+    pub(crate) fn stop_subagents(&mut self, out: &mut Vec<AgentEvent>) {
+        let running: Vec<String> =
+            self.subagents.iter().filter(|(_, s)| !s.ended).map(|(t, _)| t.clone()).collect();
+        for thread in running {
+            self.end_subagent(&thread, TaskStatus::Stopped, out);
         }
     }
 
@@ -711,6 +922,99 @@ mod tests {
         assert_eq!((windows[0].used_pct, windows[1].used_pct), (9.0, 79.0));
     }
 
+    /// Schema-derived (codex-cli 0.172.0): `spawnAgent` starts a sub-agent
+    /// in its own thread, which streams a reply and runs a command, then its
+    /// turn completes; a second one announced by `subAgentActivity` is ended
+    /// by the parent's `agentsStates`.
+    #[test]
+    fn sub_agent_threads_become_background_tasks() {
+        let mut t = translator();
+        let (events, end) = feed(
+            &mut t,
+            r#"{"method":"item/started","params":{"threadId":"th","turnId":"t","item":{"type":"collabAgentToolCall","id":"c1","tool":"spawnAgent","senderThreadId":"th","receiverThreadIds":["sub1"],"prompt":"Find the failing test\nand fix it","model":"gpt-5-mini","status":"inProgress","agentsStates":{}}}}
+{"method":"turn/started","params":{"threadId":"sub1","turn":{"id":"st","items":[],"status":"inProgress","error":null}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"sub1","turnId":"st","itemId":"m1","delta":"Looking"}}
+{"method":"item/started","params":{"threadId":"sub1","turnId":"st","item":{"type":"commandExecution","id":"cmd","command":"cargo test","status":"inProgress"}}}
+{"method":"item/completed","params":{"threadId":"sub1","turnId":"st","item":{"type":"commandExecution","id":"cmd","command":"cargo test","status":"completed","exitCode":0,"aggregatedOutput":"ok"}}}
+{"method":"item/completed","params":{"threadId":"sub1","turnId":"st","item":{"type":"agentMessage","id":"m1","text":"Fixed it."}}}
+{"method":"turn/completed","params":{"threadId":"sub1","turn":{"id":"st","items":[],"status":"completed","error":null}}}
+{"method":"item/completed","params":{"threadId":"sub1","turnId":"st","item":{"type":"agentMessage","id":"late","text":"late"}}}
+{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"subAgentActivity","id":"a1","kind":"started","agentPath":"agents/reviewer","agentThreadId":"sub2","model":null}}}
+{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"collabAgentToolCall","id":"c2","tool":"wait","senderThreadId":"th","receiverThreadIds":["sub2"],"status":"completed","agentsStates":{"sub2":{"status":"errored","message":"crashed"}}}}}"#,
+        );
+        assert_eq!(end, None, "a sub-agent's turn does not end ours {events:#?}");
+        let started: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskStarted { task_id, kind, description, model, .. } => {
+                    Some((task_id.as_str(), *kind, description.as_str(), model.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            started,
+            [
+                (
+                    "codex-thread-sub1",
+                    TaskKind::Agent,
+                    "Find the failing test…",
+                    Some("gpt-5-mini")
+                ),
+                ("codex-thread-sub2", TaskKind::Agent, "reviewer", None),
+            ],
+            "{events:#?}"
+        );
+        let inner: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskEvent { task_id, event, .. } if task_id == "codex-thread-sub1" => {
+                    Some(event.type_name())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inner, ["message-delta", "tool-start", "tool-end", "message-done"]);
+        let ended: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskEnded { task_id, status, summary, .. } => {
+                    Some((task_id.as_str(), *status, summary.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                ("codex-thread-sub1", TaskStatus::Completed, Some("Fixed it.")),
+                ("codex-thread-sub2", TaskStatus::Failed, Some("crashed")),
+            ]
+        );
+        // Nothing from a sub-agent leaks into our own transcript.
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. })));
+    }
+
+    #[test]
+    fn an_unannounced_sub_agent_shows_when_it_speaks_and_stops_with_us() {
+        let mut t = translator();
+        let (events, _) = feed(
+            &mut t,
+            r#"{"method":"item/completed","params":{"threadId":"other-thread","turnId":"t","item":{"type":"agentMessage","id":"sub","text":"subagent says hi"}}}"#,
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [AgentEvent::TaskStarted { description, .. }, AgentEvent::TaskEvent { .. }]
+                if description == "Subagent"
+        ));
+        let mut out = Vec::new();
+        t.stop_subagents(&mut out);
+        assert!(matches!(
+            out.as_slice(),
+            [AgentEvent::TaskEnded { status: TaskStatus::Stopped, .. }]
+        ));
+    }
+
     #[test]
     fn no_windows_no_limits() {
         let mut t = translator();
@@ -772,8 +1076,7 @@ mod tests {
 {"method":"item/started","params":{"threadId":"th","turnId":"t","item":{"type":"mcpToolCall","id":"m","server":"bhippi","tool":"open","status":"inProgress","arguments":{"path":"x"},"result":null,"error":null}}}
 {"method":"item/mcpToolCall/progress","params":{"threadId":"th","turnId":"t","itemId":"m","message":"working"}}
 {"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"mcpToolCall","id":"m","server":"bhippi","tool":"open","status":"completed","arguments":{"path":"x"},"result":{"content":[{"type":"text","text":"opened"}],"structuredContent":null},"error":null}}}
-{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"webSearch","id":"w","query":"rust","action":{"type":"search","query":"rust","queries":null},"results":null}}}
-{"method":"item/completed","params":{"threadId":"other-thread","turnId":"t","item":{"type":"agentMessage","id":"sub","text":"subagent says hi"}}}"#,
+{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"webSearch","id":"w","query":"rust","action":{"type":"search","query":"rust","queries":null},"results":null}}}"#,
         );
         assert_eq!(
             events,

@@ -6,7 +6,7 @@
 //!
 //! The numbers come from the usage reports Bhippi stored for every turn
 //! (`Store::usage_since`) and the accounts' own state; the dollar value is
-//! an estimate at standard API rates ([`super::usage_prices`]), not a bill.
+//! an estimate at standard API rates ([`bhippi_core::prices`]), not a bill.
 //! The sums are in [`super::usage_data`].
 
 use bhippi_ui::kit::Ellipsis as _;

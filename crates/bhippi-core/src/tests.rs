@@ -2160,6 +2160,32 @@ fn a_run_spends_what_its_chats_report() {
         .unwrap();
     assert!(!hub.run_budget(&lead).is_reached());
     assert_eq!(hub.run_spent("nobody"), 0.);
+
+    // A chat whose agent reports tokens but no cost (like Codex) counts at
+    // standard API rates: 1M input tokens at the default $3 per million.
+    let quiet = hub
+        .create_chat(NewChat {
+            project_id: project.clone(),
+            agent_id: "scripted".into(),
+            model: None,
+            effort: None,
+            mode: PermissionMode::Auto,
+            origin: ChatOrigin::Orchestrator,
+            parent_chat_id: Some(lead.clone()),
+            placement: Placement::Shared,
+        })
+        .unwrap();
+    let tokens = AgentEvent::Usage {
+        input_tokens: Some(1_000_000),
+        output_tokens: Some(0),
+        cache_tokens: None,
+        cost_usd: None,
+        context_used: None,
+        context_limit: None,
+    };
+    lock(&h.store).append_event(&quiet.id, &tokens).unwrap();
+    let expected = 5. + crate::prices::DEFAULT.input;
+    assert!((hub.run_spent(&lead) - expected).abs() < 1e-9, "{}", hub.run_spent(&lead));
 }
 
 #[test]

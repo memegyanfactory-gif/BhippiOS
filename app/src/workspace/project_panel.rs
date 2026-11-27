@@ -143,12 +143,75 @@ impl Workspace {
                 body.children(self.render_chat_groups(&chats, query.is_some(), theme, window, cx));
         }
         body = body.children(self.render_archived_worktrees(&project.id, theme, cx));
+        // Focus one project off: every other project follows, each under a
+        // header row (a click shows it on top) with its chats.
+        if !self.focus_project && query.is_none() {
+            for other in self.projects.iter().filter(|p| p.id != project.id) {
+                body = body.child(self.render_other_project(other, theme, window, cx));
+            }
+        }
 
         panel
             .child(self.render_panel_header(&project, theme, cx))
             .child(new_chat)
             .children(confirm)
             .child(body)
+    }
+
+    /// Another project under the active one (Focus one project off): its
+    /// header row, then its chats by state.
+    fn render_other_project(
+        &self,
+        project: &bhippi_protocol::Project,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chats: Vec<&Chat> = self.chats.iter().filter(|c| c.project_id == project.id).collect();
+        let shown = {
+            let rows = tree::tree_rows(&chats);
+            tree::grouped(&rows, |c| self.chat_dot(c))
+                .iter()
+                .any(|(group, _)| self.panel_filter.is_none_or(|f| f == *group))
+        };
+        let id = project.id.clone();
+        let hover = theme.bg_hover;
+        let header = div()
+            .id(SharedString::from(format!("panel-other-{}", project.id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .h(px(SIDEBAR_ROW_H))
+            .mt(px(SPACE_LG))
+            .px(px(SPACE_XS))
+            .rounded(px(RADIUS))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .tooltip(kit::tooltip("Show this project first"))
+            .on_click(cx.listener(move |this, _, _, cx| this.show_in_panel(&id, cx)))
+            .child(bhippi_ui::avatars::avatar(
+                &self.project_avatar(&project.id),
+                ICON_SM + SPACE_SM,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ellipsis()
+                    .text_size(px(TEXT_UI))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(project.name.clone()),
+            )
+            .child(kit::count_pill(chats.len(), None, theme));
+        div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .child(header)
+            .when(shown, |d| d.children(self.render_chat_groups(&chats, false, theme, window, cx)))
+            .into_any_element()
     }
 
     /// The header card, its chips when open, and the icon picker under it.

@@ -163,6 +163,38 @@ pub fn usage_cost<'a>(events: impl IntoIterator<Item = &'a AgentEvent>) -> f64 {
         .sum()
 }
 
+/// What one chat has cost, for budgets: the costs its agent reported, or,
+/// for an agent that reports none (Codex never does), an estimate from its
+/// token counts at standard API rates ([`crate::prices`]) for its agent and
+/// model. A chat with any reported cost is never estimated as well, so the
+/// two are not counted twice.
+pub fn chat_cost<'a>(
+    events: impl IntoIterator<Item = &'a AgentEvent>,
+    agent_id: &str,
+    model: Option<&str>,
+) -> f64 {
+    let events: Vec<&AgentEvent> = events.into_iter().collect();
+    let reported = usage_cost(events.iter().copied());
+    if reported > 0. {
+        return reported;
+    }
+    let price = crate::prices::price_for(agent_id, model);
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Usage { input_tokens, output_tokens, cache_tokens, .. } => {
+                Some(crate::prices::estimate(
+                    price,
+                    input_tokens.unwrap_or(0),
+                    output_tokens.unwrap_or(0),
+                    cache_tokens.unwrap_or(0),
+                ))
+            }
+            _ => None,
+        })
+        .sum()
+}
+
 /// The Orchestrator's role, given to its agent as the Bhippi MCP server's
 /// instructions (only on the Orchestrator chat's path).
 pub const PREAMBLE: &str = "You are the Bhippi OS Orchestrator: one lead agent above all of the user's projects. You work through the `bhippi` MCP tools: project_list, project_create, project_open, project_continue (reopen a project's latest chat and see where it stands), chat_spawn (start an agent chat in a project with a brief), chat_send, chat_status, chat_result, subchat_wait (block until chats you started finish), subchat_list, handoff_create, app_state (what the user is looking at and what is running) and app_navigate (show a project, a chat, a settings page or Mission Control).
@@ -230,6 +262,34 @@ mod tests {
         ];
         assert!((usage_cost(&events) - 1.75).abs() < 1e-9);
         assert_eq!(usage_cost(&[]), 0.);
+    }
+
+    fn tokens(input: u64, output: u64, cache: u64) -> AgentEvent {
+        AgentEvent::Usage {
+            input_tokens: Some(input),
+            output_tokens: Some(output),
+            cache_tokens: Some(cache),
+            cost_usd: None,
+            context_used: None,
+            context_limit: None,
+        }
+    }
+
+    #[test]
+    fn a_chat_without_reported_costs_is_estimated_from_its_tokens() {
+        // Codex reports tokens only: gpt-5 at $1.25 in, $10 out, $0.125 cache.
+        let events = [tokens(1_000_000, 100_000, 0), tokens(0, 0, 2_000_000)];
+        let cost = chat_cost(&events, "codex", Some("gpt-5"));
+        assert!((cost - (1.25 + 1. + 0.25)).abs() < 1e-9, "{cost}");
+        // No model: the agent's usual one.
+        assert!((chat_cost(&events, "codex", None) - cost).abs() < 1e-9);
+        // Reported costs win, and the tokens are then not counted again.
+        let mixed = [tokens(1_000_000, 0, 0), usage(Some(0.5))];
+        assert!((chat_cost(&mixed, "codex", Some("gpt-5")) - 0.5).abs() < 1e-9);
+        assert_eq!(chat_cost(&[], "codex", None), 0.);
+        // Enough Codex tokens reach a budget.
+        let big = [tokens(4_000_000, 0, 0)];
+        assert!(Budget::new(chat_cost(&big, "codex", Some("gpt-5")), 500).is_reached());
     }
 
     #[test]
