@@ -41,6 +41,62 @@ fn offline() -> bool {
     std::env::var_os("BHIPPI_OFFLINE").is_some()
 }
 
+/// Whether a models error means the CLI needs the user to sign in
+/// (`AdapterError::AuthRequired` reads "…sign in…"); any other error means
+/// the CLI is installed but not working.
+pub fn is_sign_in_error(message: &str) -> bool {
+    message.to_lowercase().contains("sign in")
+}
+
+/// The bare command that starts an agent's interactive CLI (the program's
+/// name, which is not always the agent's id: Antigravity's is `agy`).
+pub fn cli_command(agent_id: &str) -> Option<&'static str> {
+    Some(match agent_id {
+        "claude" => "claude",
+        "codex" => "codex",
+        "opencode" => "opencode",
+        "antigravity" => "agy",
+        "grok" => "grok",
+        "kimi" => "kimi",
+        "gemini" => "gemini",
+        _ => return None,
+    })
+}
+
+/// The arguments that sign an agent's CLI in, after its program.
+pub fn sign_in_args(agent_id: &str) -> Vec<String> {
+    match agent_id {
+        "codex" => vec!["login".into()],
+        _ => Vec::new(),
+    }
+}
+
+/// The arguments that reopen a chat's own session in the agent's CLI, when
+/// the CLI can resume one by id (Claude Code `--resume <id>`, Codex
+/// `resume <id>`); else none, and the CLI starts fresh.
+pub fn resume_args(agent_id: &str, native_session_id: Option<&str>) -> Vec<String> {
+    match (agent_id, native_session_id) {
+        ("claude", Some(id)) => vec!["--resume".into(), id.into()],
+        ("codex", Some(id)) => vec!["resume".into(), id.into()],
+        _ => Vec::new(),
+    }
+}
+
+/// What starts an agent's CLI: the program path chosen in Settings ›
+/// Providers, else where detection found it, else its bare command.
+pub fn resolve_cli_program(
+    agent_id: &str,
+    chosen: Option<&std::path::Path>,
+    detected: Option<&std::path::Path>,
+) -> Option<String> {
+    let command = cli_command(agent_id)?;
+    Some(
+        chosen
+            .or(detected)
+            .map_or_else(|| command.to_string(), |p| p.to_string_lossy().into_owned()),
+    )
+}
+
 impl Workspace {
     /// After detection: ask every installed agent for its models and check
     /// for a newer CLI. Runs in the background; results arrive one by one.
@@ -65,14 +121,15 @@ impl Workspace {
         }
     }
 
-    /// Asks one installed agent for its models again (Settings › Providers ›
-    /// Refresh models). The list shows "Loading" until it answers.
+    /// Asks one installed agent for its models again, past any cached answer
+    /// (Settings › Providers › Refresh models and Check again). The list
+    /// shows "Loading" until it answers.
     pub fn refresh_agent_models(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         if !self.agents.iter().any(|a| a.id == agent_id && a.install.is_some()) {
             return;
         }
         self.extras.entry(agent_id.to_string()).or_default().models = None;
-        let models = self.core.list_models(agent_id);
+        let models = self.core.list_models_fresh(agent_id);
         let id = agent_id.to_string();
         cx.spawn(async move |this, cx| {
             if let Ok(result) = models.recv().await {
@@ -86,6 +143,15 @@ impl Workspace {
         })
         .detach();
         cx.notify();
+    }
+
+    /// "Check again" on a provider's page (after signing in, say): looks for
+    /// the CLIs again and asks this one for its models past any cache.
+    pub fn check_agent_again(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        // Fresh first: the detection's own (cached) model probe then waits
+        // for this one instead of answering with an older list.
+        self.refresh_agent_models(agent_id, cx);
+        self.redetect_agents(cx);
     }
 
     /// An agent was switched on or off for chats: the composers' pickers follow.
@@ -137,8 +203,11 @@ impl Workspace {
     }
 
     /// What "Install", "Sign in" or "Update" does for an agent, from the
-    /// composer's provider panel or the sidebar.
-    pub fn open_provider_setup(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+    /// composer's provider panel or the sidebar: the install page, the
+    /// update, or else (sign-in, or a CLI that is not working) Settings ›
+    /// Providers › that agent, whose Sign in runs the right command in a
+    /// terminal. True when it asked for that settings page.
+    pub fn open_provider_setup(&mut self, agent_id: &str, cx: &mut Context<Self>) -> bool {
         let installed =
             self.agents.iter().find(|a| a.id == agent_id).is_some_and(|a| a.install.is_some());
         let extras = self.extras.get(agent_id).cloned().unwrap_or_default();
@@ -146,22 +215,28 @@ impl Workspace {
             if let Some(source) = cli_source(agent_id) {
                 cx.open_url(source.install_page);
             }
-            return;
+            return false;
         }
         if extras.update_available().is_some() && !extras.updating {
             self.update_agent_cli(agent_id, cx);
-            return;
+            return false;
         }
-        let command = match agent_id {
-            "claude" => "claude",
-            "codex" => "codex login",
-            other => other,
-        };
-        self.error = Some(
-            format!("Sign in to {agent_id} in a terminal by running `{command}`, then come back.")
-                .into(),
-        );
+        cx.emit(super::WorkspaceEvent::OpenProviderPage(agent_id.to_string()));
         cx.notify();
+        true
+    }
+
+    /// The program that starts an agent's CLI here: the Settings program
+    /// path, else the detected install, else the bare command.
+    pub fn agent_cli_program(&self, agent_id: &str) -> Option<String> {
+        let chosen = crate::prefs::agent_program(&self.store, agent_id);
+        let detected = self
+            .agents
+            .iter()
+            .find(|a| a.id == agent_id)
+            .and_then(|a| a.install.as_ref())
+            .map(|i| i.path.clone());
+        resolve_cli_program(agent_id, chosen.as_deref(), detected.as_deref())
     }
 
     /// Updates a CLI through npm in the background, then detects agents again.
@@ -205,5 +280,45 @@ impl Workspace {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn sign_in_errors_are_told_apart() {
+        assert!(is_sign_in_error("the agent needs you to sign in: run agy"));
+        assert!(is_sign_in_error("Please Sign in first"));
+        assert!(!is_sign_in_error("the agent did not follow its protocol: no session"));
+    }
+
+    #[test]
+    fn the_cli_runs_from_the_chosen_then_detected_path() {
+        let chosen = Path::new(r"D:\tools\agy.exe");
+        let found = Path::new(r"C:\Users\me\AppData\Local\agy\agy.exe");
+        assert_eq!(
+            resolve_cli_program("antigravity", Some(chosen), Some(found)).as_deref(),
+            Some(r"D:\tools\agy.exe")
+        );
+        assert_eq!(
+            resolve_cli_program("antigravity", None, Some(found)).as_deref(),
+            Some(r"C:\Users\me\AppData\Local\agy\agy.exe")
+        );
+        assert_eq!(resolve_cli_program("antigravity", None, None).as_deref(), Some("agy"));
+        assert_eq!(resolve_cli_program("demo", None, Some(found)), None);
+        assert_eq!(sign_in_args("codex"), ["login"]);
+        assert!(sign_in_args("antigravity").is_empty());
+    }
+
+    #[test]
+    fn native_sessions_resume_where_the_cli_can() {
+        assert_eq!(resume_args("claude", Some("s1")), ["--resume", "s1"]);
+        assert_eq!(resume_args("codex", Some("t1")), ["resume", "t1"]);
+        assert!(resume_args("claude", None).is_empty());
+        assert!(resume_args("gemini", Some("x")).is_empty());
     }
 }

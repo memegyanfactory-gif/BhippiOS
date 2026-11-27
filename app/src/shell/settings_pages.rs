@@ -1139,8 +1139,10 @@ impl Shell {
                     setting_row(
                         "Network",
                         "Bhippi contacts GitHub for its own updates and the services you turn on \
-                         (Deepgram, GitHub sign-in). Agents talk to their own providers. Nothing \
-                         else is sent, and there is no usage tracking.",
+                         (Deepgram, GitHub sign-in). At start and every 6 hours it asks the npm \
+                         registry (registry.npmjs.org) for the latest version of each installed \
+                         agent CLI published there; only the package name is sent. Agents talk to their \
+                         own providers. Nothing else is sent, and there is no usage tracking.",
                         div(),
                     ),
                 ],

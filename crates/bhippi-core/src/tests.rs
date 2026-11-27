@@ -624,6 +624,58 @@ fn agents_are_listed_in_registration_order_and_detected() {
     assert_eq!(found, [("zeta".to_string(), true), ("alpha".to_string(), false)]);
 }
 
+#[test]
+fn fresh_model_lists_bypass_the_adapters_cache() {
+    fn model(id: &str) -> Vec<ModelInfo> {
+        vec![ModelInfo {
+            id: id.into(),
+            display_name: id.into(),
+            description: None,
+            is_default: false,
+            reasoning_efforts: Vec::new(),
+            default_effort: None,
+        }]
+    }
+    /// Answers `models` with "cached" and `refresh_models` with "fresh".
+    struct Cached;
+    #[async_trait]
+    impl AgentAdapter for Cached {
+        fn id(&self) -> &str {
+            "cached"
+        }
+        fn display_name(&self) -> &str {
+            "Cached"
+        }
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::default()
+        }
+        async fn detect(&self) -> Option<Install> {
+            None
+        }
+        async fn start(&self, _: StartOptions) -> Result<SessionHandle, AdapterError> {
+            Err(AdapterError::NotInstalled("Cached".into()))
+        }
+        async fn models(&self, _: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
+            Ok(model("cached"))
+        }
+        async fn refresh_models(
+            &self,
+            _: &[(String, String)],
+        ) -> Result<Vec<ModelInfo>, AdapterError> {
+            Ok(model("fresh"))
+        }
+    }
+
+    let store: SharedStore = Arc::new(Mutex::new(Store::open_in_memory().unwrap()));
+    let (core, _updates) = Core::new(store, vec![Arc::new(Cached)]).unwrap();
+    let ids = |rx: Receiver<Result<Vec<ModelInfo>, String>>| {
+        rx.recv_blocking().unwrap().unwrap().into_iter().map(|m| m.id).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(core.list_models("cached")), ["cached"]);
+    assert_eq!(ids(core.list_models_fresh("cached")), ["fresh"]);
+    assert!(core.list_models_fresh("nobody").recv_blocking().unwrap().is_err());
+}
+
 /// Several chats in one project, all on one [`Script::Hold`] agent, with a
 /// chosen turn limit. Updates for every chat land in one log; each chat reads
 /// it with its own cursor, so waiting on one chat never loses another's events.

@@ -8,20 +8,7 @@ use bhippi_ui::theme::{RADIUS_SM, TEXT_META, TOOLBAR_H, Theme};
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use super::Workspace;
-
-/// The command that starts an agent's interactive CLI.
-fn agent_command(agent_id: &str) -> Option<&'static str> {
-    Some(match agent_id {
-        "claude" => "claude",
-        "codex" => "codex",
-        "opencode" => "opencode",
-        "antigravity" => "agy",
-        "grok" => "grok",
-        "kimi" => "kimi",
-        "gemini" => "gemini",
-        _ => return None,
-    })
-}
+use super::agents::{cli_command, resume_args};
 
 impl Workspace {
     /// The terminal tabs, created the first time the Terminal tab is shown.
@@ -66,16 +53,26 @@ impl Workspace {
     }
 
     /// The focused chat's agent CLI in its own tab, in the chat's folder and
-    /// on the chat's account.
+    /// on the chat's account, from the program path Settings or detection
+    /// found; it reopens the chat's own session where the CLI can resume one.
     fn open_agent_cli(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat_id) = self.focused_chat_id() else { return };
         let Some((chat, _)) = self.chat_and_project(&chat_id) else { return };
-        let Some(program) = agent_command(&chat.agent_id) else {
+        let agent_id = chat.agent_id.clone();
+        let Some(program) = self.agent_cli_program(&agent_id) else {
             self.error = Some("This agent has no command-line interface to open.".into());
             cx.notify();
             return;
         };
-        let title = self.agent_name(&chat.agent_id);
+        let native = self
+            .store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .native_session_id(&chat_id)
+            .ok()
+            .flatten();
+        let args = resume_args(&agent_id, native.as_deref());
+        let title = self.agent_name(&agent_id);
         let env = self
             .core
             .chat_account(&chat_id)
@@ -84,7 +81,7 @@ impl Workspace {
         let dir = self.focused_dir();
         let Some(tabs) = self.terminals.clone() else { return };
         let result = tabs.update(cx, |tabs, cx| {
-            tabs.new_program(title, program, Vec::new(), dir, env, window, cx)
+            tabs.new_program(title, program.clone(), args, dir, env, window, cx)
         });
         if let Err(err) = result {
             self.error = Some(format!("Could not start {program}: {err}").into());
@@ -102,7 +99,7 @@ impl Workspace {
         let agent = self
             .focused_chat_id()
             .and_then(|id| self.chat_and_project(&id).map(|(c, _)| c.agent_id.clone()))
-            .filter(|id| agent_command(id).is_some());
+            .filter(|id| cli_command(id).is_some());
         let hover = theme.bg_active;
         // A dev server the active tab started: offer it in the browser.
         let dev_url = self

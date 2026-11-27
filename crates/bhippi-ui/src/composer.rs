@@ -17,7 +17,8 @@ pub enum ProviderStatus {
     },
     /// Installed but needs sign-in.
     SignedOut,
-    /// E.g. "not found on PATH".
+    /// Installed and not signed out, but not working (its handshake or model
+    /// list failed): the picker dims it and shows why.
     Error(SharedString),
 }
 

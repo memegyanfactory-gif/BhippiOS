@@ -2068,7 +2068,7 @@ pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static st
         ProviderStatus::SignedOut => {
             Some((format!("You are signed out of {name}. Sign in to send messages."), "Sign in"))
         }
-        ProviderStatus::Error(err) => Some((format!("{name} cannot start: {err}"), "Set up")),
+        ProviderStatus::Error(err) => Some((format!("{name} isn't working: {err}"), "Settings")),
     }
 }
 
@@ -2832,6 +2832,10 @@ mod tests {
         assert_eq!(action, "Sign in");
         let missing = ProviderStatus::NotInstalled { install_page: "https://x".into() };
         assert_eq!(provider_notice(&provider(missing)).map(|n| n.1), Some("Install"));
+        let broken = ProviderStatus::Error("session/new timed out".into());
+        let (text, action) = provider_notice(&provider(broken)).unwrap();
+        assert_eq!(text, "Codex isn't working: session/new timed out");
+        assert_eq!(action, "Settings");
     }
 
     #[test]
