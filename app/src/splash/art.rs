@@ -1,15 +1,20 @@
-//! The launch splash's artwork, drawn live with GPUI paths: construction
-//! geometry (golden-ratio circles, a protractor, a pen-tool curve with its
-//! handles, live measurements, a faint dot grid) around the Branch B mark,
+//! The launch splash's artwork, drawn live: construction geometry
+//! (golden-ratio circles, a protractor, a pen-tool curve with its handles,
+//! live measurements, a faint dot grid) around the Branch B mark,
 //! half-built, and a small grid of "AI pixels" flickering like a git
-//! contribution graph in the accent green.
+//! contribution graph in the accent green. It draws through a [`Backend`]:
+//! GPUI paths on the card, tiny-skia on the finale's stage
+//! ([`super::overlay`]).
 //!
 //! The finale ([`super::timeline::Phases`]): the construction folds away,
 //! the pixels fly into the mark, the mark completes and glides to the
-//! card's centre while the card grows to the app window's place, then the
-//! camera pushes through the mark's lower counter: its strokes part into
-//! ribbons and the counter (cut out of the window, see [`Art::hole`]) opens
-//! onto the app.
+//! card's centre while the card grows to the app window's place; it pops
+//! as it settles and a light sweeps across it; the camera eases back, then
+//! rushes through the mark's lower counter. The strokes split into
+//! coloured strands that fan out with depth (near ones faster) trailing
+//! fading copies, commit pixels streak past, and the counter
+//! ([`Art::hole`], see-through on the stage) opens onto the app with a
+//! rim of light and a short bloom.
 //!
 //! Everything is laid out on a "stage": the app window's place, with the
 //! card inside it (before the finale the stage is just the card). The view
@@ -24,7 +29,7 @@ use gpui::{
 };
 
 use super::timeline::{
-    Phases, clamp01, ease_in_out, ease_in_out_sine, ease_out, ease_out_back, lerp, smooth, span,
+    self, Phases, clamp01, ease_in_out, ease_out, ease_out_back, lerp, smooth, span,
 };
 
 // ── palette ─────────────────────────────────────────────────────────────────────────────────────
@@ -38,6 +43,11 @@ const INK: (u8, u8, u8) = (0xe8, 0xe8, 0xea);
 /// Bhippi's toxic green.
 const GREEN: (u8, u8, u8) = (0x3b, 0xe4, 0x7a);
 const GREEN_LIGHT: (u8, u8, u8) = (0xa6, 0xf5, 0xc4);
+/// A touch of teal for the push's strands and sparks.
+const TEAL: (u8, u8, u8) = (0x2d, 0xd4, 0xbf);
+/// The push's strand colours: deep green … pale green, white, teal.
+const SHADES: [(u8, u8, u8); 6] =
+    [(0x13, 0x7a, 0x3f), (0x22, 0xb0, 0x5c), GREEN, GREEN_LIGHT, (0xf4, 0xfa, 0xf6), TEAL];
 
 pub const fn rgb(r: u8, g: u8, b: u8) -> Rgba {
     Rgba { r: r as f32 / 255., g: g as f32 / 255., b: b as f32 / 255., a: 1. }
@@ -102,6 +112,7 @@ pub const COLS: usize = 22;
 const CELL: f32 = 4.;
 const PITCH: f32 = 6.;
 const RIBBONS: usize = 9;
+const SPARKS: usize = 70;
 
 /// One of the "AI pixels".
 #[derive(Debug, Clone, PartialEq)]
@@ -123,7 +134,23 @@ pub struct Ribbon {
     pub spread: f32,
     pub lag: f32,
     pub alpha: f32,
-    /// 0 deep green … 4 near white.
+    /// An index into the strand colours: 0 deep green … 3 pale green,
+    /// 4 white, 5 teal.
+    pub shade: u8,
+    /// 0 far … 1 near the camera (inner strands are nearer, and rush past faster).
+    pub depth: f32,
+}
+
+/// A "commit pixel" streaking towards the camera in the push.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spark {
+    /// Its direction from the counter's centre.
+    pub angle: f32,
+    /// How far out it starts, in the mark's units.
+    pub reach: f32,
+    pub depth: f32,
+    /// When it lights up, as a share of the push.
+    pub delay: f32,
     pub shade: u8,
 }
 
@@ -139,6 +166,7 @@ pub struct Composition {
     pub turn0: f32,
     pub cells: Vec<Cell>,
     pub ribbons: Vec<Ribbon>,
+    pub sparks: Vec<Spark>,
 }
 
 impl Composition {
@@ -165,23 +193,50 @@ impl Composition {
             })
             .collect();
         let ribbons = (0..RIBBONS * 3)
-            .map(|_| {
+            .map(|i| {
                 let roll = rng.next();
+                // Inner strands (the middle of a stroke) are nearer the camera.
+                let across = ((i % RIBBONS) as f32 + 0.5) / RIBBONS as f32 * 2. - 1.;
                 Ribbon {
                     spread: rng.between(-1., 1.),
                     lag: rng.between(0., 0.12),
-                    alpha: rng.between(0.55, 1.),
-                    shade: if roll < 0.1 { 4 } else { rng.pick(&[0, 1, 1, 2, 2, 3]) },
+                    alpha: rng.between(0.6, 1.),
+                    shade: if roll < 0.12 {
+                        4
+                    } else if roll < 0.2 {
+                        5
+                    } else {
+                        rng.pick(&[0, 1, 1, 2, 2, 3])
+                    },
+                    depth: clamp01(1. - across.abs() + rng.between(-0.15, 0.15)),
                 }
             })
             .collect();
-        Self { orbit_start, dot_start, drift, curve_flip, turn0, cells, ribbons }
+        let sparks = (0..SPARKS)
+            .map(|_| {
+                let roll = rng.next();
+                Spark {
+                    angle: rng.between(0., TAU),
+                    reach: rng.between(3., 26.),
+                    depth: rng.next(),
+                    delay: rng.between(0., 0.3),
+                    shade: if roll < 0.25 {
+                        4
+                    } else if roll < 0.37 {
+                        5
+                    } else {
+                        rng.pick(&[1, 2, 2, 3, 3])
+                    },
+                }
+            })
+            .collect();
+        Self { orbit_start, dot_start, drift, curve_flip, turn0, cells, ribbons, sparks }
     }
 }
 
 // ── the Branch B mark, in its SVG's units (bhippi-mark.svg) ──────────────────────────────────────
 
-type P = (f32, f32);
+pub type P = (f32, f32);
 
 /// The mark's middle, which sits on the group centre.
 const MARK_CENTRE: P = (61., 58.);
@@ -197,6 +252,8 @@ const END_NODE: P = (42., 92.);
 /// the camera pushes through here.
 const COUNTER_CENTRE: P = (58., 76.);
 const COUNTER_R: f32 = 12.;
+/// How far the hole opens across the counter.
+const HOLE: f32 = 0.97;
 
 /// A polyline with its running length.
 #[derive(Debug, Clone)]
@@ -395,12 +452,26 @@ pub struct Frame {
     pub app_bg: Rgba,
     /// The plain fade (animations off): 1 shown … 0 gone.
     pub fade: f32,
+    /// The card's own corners and border, when the artwork draws them
+    /// (the finale's stage); `None` where the window has them.
+    pub edges: Option<Edges>,
+}
+
+/// The card's corners and border, drawn by the artwork.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Edges {
+    /// The card's corner radius, and the app window's it grows into.
+    pub from: f32,
+    pub to: f32,
+    /// The card's border, gone once it has grown.
+    pub border: Rgba,
 }
 
 /// Where the info column ends, as a share of the card's width.
 pub const SPLIT: f32 = 0.46;
 
 /// The artwork's state between frames.
+#[derive(Clone)]
 pub struct Art {
     pub comp: Composition,
     mark: Mark,
@@ -444,47 +515,57 @@ impl Art {
             lerp(split + art_w / 2., frame.stage.x + frame.stage.w / 2., glide),
             lerp(card.y + card.h / 2., frame.stage.y + frame.stage.h / 2., glide),
         );
-        let k = lerp(1., final_scale / idle_scale, glide);
+        // The mark pops a little as it settles; the camera then eases back
+        // before the push (see `push`).
+        let pop = 1. + 0.06 * timeline::spring(frame.phases.settle / 0.7);
+        let k = lerp(1., final_scale / idle_scale, glide) * pop;
         (centre, r, idle_scale * k)
     }
 
-    /// The camera's push: the zoom about the lower counter, and where that pivot is.
-    fn push(&self, frame: &Frame, centre: P, scale: f32) -> (f32, P) {
-        let open = frame.phases.open;
+    /// The camera's push at `open`: the zoom about the lower counter, and
+    /// where that pivot is.
+    fn push(&self, frame: &Frame, open: f32, centre: P, scale: f32) -> (f32, P) {
         let s = frame.stage;
         let half_diag = (s.w * s.w + s.h * s.h).sqrt() / 2.;
-        let zoom_max = (half_diag / (COUNTER_R * scale)).max(1.) * 1.3;
-        let zoom = zoom_max.powf(ease_in_out_sine(open));
+        // The zoom at which the opened counter's circle covers the stage.
+        let cover = (half_diag / (COUNTER_R * HOLE * scale)).max(1.02);
+        let zoom = timeline::push_zoom(open, cover);
         let start = (
             centre.0 + (COUNTER_CENTRE.0 - MARK_CENTRE.0) * scale,
             centre.1 + (COUNTER_CENTRE.1 - MARK_CENTRE.1) * scale,
         );
         let end = (s.x + s.w / 2., s.y + s.h / 2.);
-        let e = ease_in_out(open);
+        let e = ease_in_out(clamp01(open / timeline::REVEAL));
         (zoom, (lerp(start.0, end.0, e), lerp(start.1, end.1, e)))
     }
 
     fn mark_xf(&self, frame: &Frame) -> Xf {
+        self.mark_xf_at(frame, frame.phases.open, 0.)
+    }
+
+    /// The mark's placement at push progress `open`, for something at
+    /// `depth` (parallax: nearer things rush past faster).
+    fn mark_xf_at(&self, frame: &Frame, open: f32, depth: f32) -> Xf {
         let (centre, _, scale) = self.group(frame);
-        if frame.phases.open <= 0. {
+        if open <= 0. {
             return Xf {
                 origin: (centre.0 - MARK_CENTRE.0 * scale, centre.1 - MARK_CENTRE.1 * scale),
                 scale,
             };
         }
-        let (zoom, pivot) = self.push(frame, centre, scale);
-        let s = scale * zoom;
+        let (zoom, pivot) = self.push(frame, open, centre, scale);
+        let s = scale * timeline::parallax(zoom, depth);
         Xf { origin: (pivot.0 - COUNTER_CENTRE.0 * s, pivot.1 - COUNTER_CENTRE.1 * s), scale: s }
     }
 
     /// The hole the app shows through during the push, on the stage: the
-    /// lower counter, opening from its middle in the push's first quarter.
+    /// lower counter, opening from its middle as the push starts.
     pub fn hole(&self, frame: &Frame) -> Option<Vec<P>> {
         let open = frame.phases.open;
         if open <= 0. {
             return None;
         }
-        let grow = ease_out(clamp01(open / 0.28)) * 0.97;
+        let grow = ease_out(clamp01(open / 0.3)) * HOLE;
         let xf = self.mark_xf(frame);
         Some(
             self.mark
@@ -501,14 +582,26 @@ impl Art {
     }
 
     /// Draws the frame. Stage coordinates are moved to the window's.
-    pub fn paint(&mut self, frame: &Frame, window: &mut Window, cx: &mut App) {
+    pub fn paint(&mut self, frame: &Frame, out: &mut dyn Backend) {
         let ph = frame.phases;
         let finale = ph != Phases::IDLE;
         if finale && self.upper_at_finish.is_none() {
             self.upper_at_finish = Some(upper_idle(frame.t));
         }
-        let mut pen =
-            Pen { window, cx, dx: -frame.window.x, dy: -frame.window.y, alpha: frame.fade };
+        let mut pen = Pen { out, dx: -frame.window.x, dy: -frame.window.y, alpha: frame.fade };
+        // The bloom as the app is revealed: a brief green-white flash over it.
+        let bloom = rgba(0.75, 1., 0.85, 0.16 * timeline::bloom(ph.open));
+        let hole = self.hole(frame);
+        if let Some(hole) = &hole
+            && covers(hole, frame.window)
+        {
+            // The app shows through the whole window: only what rushes past
+            // in front of it is left to draw.
+            pen.wipe(bloom);
+            self.paint_ribbons(&mut pen, frame);
+            self.paint_sparks(&mut pen, frame);
+            return;
+        }
 
         let card = frame.card;
         let split = card.x + card.w * SPLIT;
@@ -521,18 +614,59 @@ impl Art {
         let now = frame.card.lerp(frame.stage, ph.grow);
         let merge = if finale { ease_in_out(ph.gather / 0.75) } else { 0. };
         let ground = mix(BG_ART, frame.app_bg, ph.grow.max(ph.settle));
-        pen.rect(now, ground);
+        let radius = frame.edges.map_or(0., |e| lerp(e.from, e.to, ph.grow));
+        if frame.edges.is_some() {
+            // The app window's place dims a little while the card grows
+            // into it (a wipe: the window is the app window's place).
+            let dim = 0.32 * ease_out(clamp01(ph.gather / 0.5)) * (1. - ph.grow);
+            pen.wipe(rgba(0., 0., 0., dim));
+        }
+        pen.rect_round(now, ground, radius);
         if merge < 1. {
             let column = Rect { x: card.x, y: card.y, w: split - card.x, h: card.h };
-            pen.rect(column, with_alpha(mix(BG_LEFT, frame.app_bg, ph.grow), 1. - merge));
+            let colour = with_alpha(mix(BG_LEFT, frame.app_bg, ph.grow), 1. - merge);
+            match frame.edges {
+                // Its outer corners are the card's.
+                Some(_) => {
+                    pen.rect_round(column, colour, radius);
+                    let inner = (radius + 1.).min(column.w);
+                    pen.rect(Rect { x: split - inner, w: inner, ..column }, ground);
+                    pen.rect(Rect { x: split - inner, w: inner, ..column }, colour);
+                }
+                None => pen.rect(column, colour),
+            }
             pen.rect(
                 Rect { x: split.round(), y: card.y, w: 1., h: card.h },
                 ink(0.06 * (1. - merge)),
             );
         }
-        // A soft green light behind the mark.
+        if let Some(edges) = frame.edges {
+            let border = 1. - ph.grow;
+            if border > 0. {
+                pen.outline(now, radius, with_alpha(edges.border, border));
+            }
+        }
+        // A soft green light behind the mark: over the grown card, as solid
+        // rings of the ground tinted green (cheap to fill); before, a glow.
         let halo = r * 1.25 * k;
-        pen.glow((gx, gy), halo * 0.5, green(0.035 + 0.06 * ph.settle), halo);
+        let light = green(0.035 + 0.06 * ph.settle);
+        let reach = halo * 0.5 + halo;
+        let inside = gx - reach >= now.x
+            && gx + reach <= now.x + now.w
+            && gy - reach >= now.y
+            && gy + reach <= now.y + now.h;
+        if inside && merge >= 1. && frame.edges.is_some() {
+            const RINGS: usize = 10;
+            for i in 0..RINGS {
+                // Outermost first; each ring's share of the radius.
+                let share = 1. - i as f32 / RINGS as f32;
+                // A smooth falloff from the middle to nothing at the edge.
+                let a = light.a * 1.6 * (1. - smooth(0., 1., share));
+                pen.disc((gx, gy), reach * share, mix(ground, Rgba { a: 1., ..light }, clamp01(a)));
+            }
+        } else {
+            pen.glow((gx, gy), halo * 0.5, light, halo);
+        }
 
         // The artboard's dot grid, uncovered from the centre outwards.
         if ph.construction > 0. {
@@ -557,7 +691,22 @@ impl Art {
         self.paint_mark(&mut pen, frame);
         self.paint_pixels(&mut pen, frame, split, card);
         if ph.open > 0. {
+            // The app shows through the counter (where the backend can make
+            // pixels see-through), with a rim of light round the opening;
+            // the strands and sparks rush past in front of it.
+            if let Some(hole) = hole {
+                pen.clear(&hole, bloom);
+                let rim = clamp01(ph.open / 0.06) * (1. - smooth(0.7, 0.95, ph.open));
+                if rim > 0. {
+                    let mut ring = hole.clone();
+                    ring.push(hole[0]);
+                    let xf = self.mark_xf(frame);
+                    pen.line(&ring, 1.6 * xf.scale.min(6.), tone(GREEN_LIGHT, 0.75 * rim));
+                    pen.line(&ring, 0.5 * xf.scale.min(6.), ink(0.9 * rim));
+                }
+            }
             self.paint_ribbons(&mut pen, frame);
+            self.paint_sparks(&mut pen, frame);
         }
     }
 
@@ -802,17 +951,30 @@ impl Art {
                 }
             }
 
-            // A sheen across the finished mark as it settles.
-            if ph.settle > 0. && ph.settle < 1. {
+            // A light sweeping across the finished mark as it settles: a soft
+            // band with a bright core, then a glint on the start node.
+            let (at, bright) = timeline::sweep(ph.settle);
+            if bright > 0.01 {
                 let (x0, x1) = (xf.at((30., 0.)).0, xf.at((92., 0.)).0);
-                let band = lerp(x0 - 20. * s, x1 + 20. * s, ease_in_out(ph.settle));
-                let half = 9. * s;
-                let a = 0.55 * (ph.settle * PI).sin();
-                for stroke in self.mark.strokes() {
-                    for piece in clip_x(&xf.all(&stroke.partial(1.)), band - half, band + half) {
-                        pen.line(&piece, width * 0.5, tone((0xff, 0xff, 0xff), a));
+                let band = lerp(x0 - 24. * s, x1 + 24. * s, at);
+                for (half, w, a) in [(14., 0.9, 0.18), (8., 0.75, 0.32), (3.5, 0.55, 0.75)] {
+                    let half = half * s;
+                    for stroke in self.mark.strokes() {
+                        for piece in clip_x(&xf.all(&stroke.partial(1.)), band - half, band + half)
+                        {
+                            pen.line(&piece, width * w, tone((0xff, 0xff, 0xff), a * bright));
+                        }
                     }
                 }
+            }
+            let glint = span(ph.settle, 0.7, 0.3);
+            if glint > 0. && ph.open <= 0. {
+                let c = xf.at(START_NODE);
+                let g = (glint * PI).sin();
+                let reach = 22. * s * g;
+                pen.glow(c, 4. * s * g, tone(GREEN_LIGHT, 0.5 * g), 12. * s * g);
+                pen.line(&[(c.0 - reach, c.1), (c.0 + reach, c.1)], 1.4, ink(0.85 * g));
+                pen.line(&[(c.0, c.1 - reach * 0.6), (c.0, c.1 + reach * 0.6)], 1.2, ink(0.7 * g));
             }
 
             // The nodes: the middle and end dots, and the green start node.
@@ -918,36 +1080,80 @@ impl Art {
     }
 
     /// The push: each stroke as strands that part as the camera rushes through.
+    /// The push: each stroke splits into coloured strands that fan out as
+    /// the camera rushes through, nearer ones faster (parallax), each
+    /// trailing fading copies of where it just was (motion blur).
     fn paint_ribbons(&self, pen: &mut Pen, frame: &Frame) {
         let open = frame.phases.open;
-        let xf = self.mark_xf(frame);
-        let part = open * open;
-        let fade = clamp01(open / 0.08) * (1. - smooth(0.62, 1., open));
-        if fade <= 0. {
-            return;
-        }
-        let shades = [
-            rgb(0x13, 0x7a, 0x3f),
-            rgb(0x22, 0xb0, 0x5c),
-            green(1.),
-            tone(GREEN_LIGHT, 1.),
-            ink(1.),
-        ];
-        let thin = lerp(1., 0.14, clamp01(open * 1.4));
+        let view = frame.window;
         for (n, stroke) in self.mark.strokes().into_iter().enumerate() {
             for i in 0..RIBBONS {
                 let ribbon = &self.comp.ribbons[n * RIBBONS + i];
                 let base = -STROKE / 2. + STROKE * (i as f32 + 0.5) / RIBBONS as f32;
-                let offset = base * (1. + ribbon.spread.abs() * 2.2 * clamp01(part - ribbon.lag))
-                    + ribbon.spread * 5. * clamp01(part - ribbon.lag);
-                let width = STROKE / RIBBONS as f32 * 1.15 * thin * xf.scale;
-                let colour = shades[ribbon.shade as usize];
-                pen.line(
-                    &xf.all(&stroke.offset(offset)),
-                    width,
-                    with_alpha(colour, fade * ribbon.alpha),
-                );
+                let colour = tone(SHADES[ribbon.shade as usize % SHADES.len()], 1.);
+                // The strand now, then its trail.
+                // Nearer strands move further each frame and trail longer.
+                let trails: &[f32] =
+                    if ribbon.depth > 0.6 { &[1., 0.42, 0.16] } else { &[1., 0.35] };
+                for (k, &trail) in trails.iter().enumerate() {
+                    let at = open - k as f32 * 0.022;
+                    if at <= 0. {
+                        break;
+                    }
+                    let fade = clamp01(at / 0.08) * (1. - smooth(0.6, 0.97, at));
+                    let a = fade * ribbon.alpha * trail;
+                    if a <= 0.004 {
+                        continue;
+                    }
+                    let part = clamp01(at * at * 1.6 - ribbon.lag);
+                    let offset =
+                        base * (1. + ribbon.spread.abs() * 2.6 * part) + ribbon.spread * 7. * part;
+                    let xf = self.mark_xf_at(frame, at, ribbon.depth);
+                    let thin = lerp(1., 0.16, clamp01(at * 1.3));
+                    let width = STROKE / RIBBONS as f32 * 1.2 * thin * xf.scale;
+                    let points = xf.all(&stroke.offset(offset));
+                    for piece in clip_rect(&points, view, width) {
+                        pen.line(&piece, width, with_alpha(colour, a));
+                    }
+                }
             }
+        }
+    }
+
+    /// The push: commit pixels streak out of the counter towards the
+    /// camera, nearer ones faster, as short trails with a bright head.
+    fn paint_sparks(&self, pen: &mut Pen, frame: &Frame) {
+        let open = frame.phases.open;
+        let view = frame.window;
+        for spark in &self.comp.sparks {
+            let life = clamp01((open - spark.delay) / (1. - spark.delay));
+            if life <= 0. || life >= 1. {
+                continue;
+            }
+            let a = clamp01(life / 0.1) * (1. - smooth(0.55, 1., life));
+            let place = |at: f32| {
+                let xf = self.mark_xf_at(frame, at, 0.4 + spark.depth * 0.6);
+                let d = spark.reach * (1. + life * 1.5);
+                xf.at((
+                    COUNTER_CENTRE.0 + spark.angle.cos() * d,
+                    COUNTER_CENTRE.1 + spark.angle.sin() * d,
+                ))
+            };
+            let head = place(open);
+            let tail = place((open - 0.05).max(spark.delay));
+            let colour = tone(SHADES[spark.shade as usize % SHADES.len()], 1.);
+            let size = lerp(1.2, 5.5, spark.depth) * lerp(1., 2.2, life);
+            if !view_has(view, head, size * 4.) && !view_has(view, tail, size * 4.) {
+                continue;
+            }
+            for piece in clip_rect(&[tail, head], view, size) {
+                pen.line(&piece, size * 0.7, with_alpha(colour, a * 0.55));
+            }
+            let half = size / 2.;
+            pen.rect(
+                Rect { x: head.0 - half, y: head.1 - half, w: size, h: size },
+                with_alpha(colour, a),
+            );
         }
     }
 }
@@ -1012,18 +1218,136 @@ fn clip_x(points: &[P], lo: f32, hi: f32) -> Vec<Vec<P>> {
 
 // ── drawing ─────────────────────────────────────────────────────────────────────────────────────
 
-/// Paints on the window in stage coordinates, with a global opacity.
+fn rgba(r: f32, g: f32, b: f32, a: f32) -> Rgba {
+    Rgba { r, g, b, a: clamp01(a) }
+}
+
+/// Whether `p` is inside `polygon` (even-odd).
+fn inside(polygon: &[P], p: P) -> bool {
+    let mut odd = false;
+    let mut j = polygon.len().wrapping_sub(1);
+    for (i, &a) in polygon.iter().enumerate() {
+        let b = polygon[j];
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            odd = !odd;
+        }
+        j = i;
+    }
+    odd
+}
+
+/// Whether the (convex enough) `hole` covers all of `view`.
+fn covers(hole: &[P], view: Rect) -> bool {
+    hole.len() >= 3
+        && [(0., 0.), (1., 0.), (0., 1.), (1., 1.), (0.5, 0.), (0.5, 1.), (0., 0.5), (1., 0.5)]
+            .iter()
+            .all(|&(u, v)| inside(hole, (view.x + view.w * u, view.y + view.h * v)))
+}
+
+/// Whether `p` is within `margin` of `view`.
+fn view_has(view: Rect, p: P, margin: f32) -> bool {
+    p.0 >= view.x - margin
+        && p.0 <= view.x + view.w + margin
+        && p.1 >= view.y - margin
+        && p.1 <= view.y + view.h + margin
+}
+
+/// The pieces of a polyline inside `view` grown by `margin` (segments
+/// wholly outside are dropped, so a stroke zoomed far past the window
+/// never hands the rasteriser huge coordinates).
+pub fn clip_rect(points: &[P], view: Rect, margin: f32) -> Vec<Vec<P>> {
+    let (x0, y0) = (view.x - margin, view.y - margin);
+    let (x1, y1) = (view.x + view.w + margin, view.y + view.h + margin);
+    let mut pieces = Vec::new();
+    let mut current: Vec<P> = Vec::new();
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        // Liang–Barsky: the part of a→b inside the box.
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let (mut t0, mut t1) = (0f32, 1f32);
+        let mut inside = true;
+        for (p, q) in [(-dx, a.0 - x0), (dx, x1 - a.0), (-dy, a.1 - y0), (dy, y1 - a.1)] {
+            if p.abs() < 1e-9 {
+                if q < 0. {
+                    inside = false;
+                    break;
+                }
+            } else {
+                let r = q / p;
+                if p < 0. {
+                    t0 = t0.max(r);
+                } else {
+                    t1 = t1.min(r);
+                }
+            }
+        }
+        if !inside || t0 > t1 {
+            if current.len() > 1 {
+                pieces.push(std::mem::take(&mut current));
+            }
+            current.clear();
+            continue;
+        }
+        let at = |t: f32| (a.0 + dx * t, a.1 + dy * t);
+        if current.is_empty() {
+            current.push(at(t0));
+        } else if t0 > 0. {
+            pieces.push(std::mem::take(&mut current));
+            current.push(at(t0));
+        }
+        current.push(at(t1));
+        if t1 < 1. {
+            pieces.push(std::mem::take(&mut current));
+        }
+    }
+    if current.len() > 1 {
+        pieces.push(current);
+    }
+    pieces.retain(|p| p.len() > 1);
+    pieces
+}
+
+/// What the artwork draws with, in the window's logical pixels and final
+/// colours: GPUI on the card, tiny-skia on the finale's stage.
+pub trait Backend {
+    /// A filled rectangle, its corners rounded by `radius`.
+    fn rect(&mut self, r: Rect, colour: Rgba, radius: f32);
+    /// A rounded rectangle's 1 px outline, inside its edge.
+    fn rounded_outline(&mut self, r: Rect, radius: f32, width: f32, colour: Rgba);
+    fn disc(&mut self, c: P, r: f32, colour: Rgba);
+    /// A circle of radius `r` stroked `width` wide, optionally filled.
+    fn ring(&mut self, c: P, r: f32, width: f32, colour: Rgba, inside: Option<Rgba>);
+    fn square_outline(&mut self, r: Rect, colour: Rgba, inside: Rgba);
+    /// A soft light: a disc of radius `r` blurred by `blur`.
+    fn glow(&mut self, c: P, r: f32, colour: Rgba, blur: f32);
+    fn stroke(&mut self, points: &[P], width: f32, colour: Rgba, dash: Option<[f32; 2]>);
+    fn text_width(&mut self, _text: &str, _size: f32) -> f32 {
+        0.
+    }
+    /// Text whose left end sits at `origin` (its line box's top-left).
+    fn text(&mut self, _text: &str, _origin: P, _size: f32, _height: f32, _colour: Rgba) {}
+    /// Makes the polygon see-through, or just `tint` (where the backend
+    /// can; the card's window cannot).
+    fn clear(&mut self, _polygon: &[P], _tint: Rgba) {}
+    /// Replaces the whole window with `colour` (see-through where it is).
+    fn wipe(&mut self, colour: Rgba);
+}
+
+/// Paints on a backend in stage coordinates, with a global opacity.
 struct Pen<'a> {
-    window: &'a mut Window,
-    cx: &'a mut App,
+    out: &'a mut dyn Backend,
     dx: f32,
     dy: f32,
     alpha: f32,
 }
 
 impl Pen<'_> {
-    fn pt(&self, p: P) -> Point<Pixels> {
-        point(px(p.0 + self.dx), px(p.1 + self.dy))
+    fn pt(&self, p: P) -> P {
+        (p.0 + self.dx, p.1 + self.dy)
+    }
+
+    fn moved(&self, r: Rect) -> Rect {
+        Rect { x: r.x + self.dx, y: r.y + self.dy, ..r }
     }
 
     fn colour(&self, c: Rgba) -> Rgba {
@@ -1040,17 +1364,26 @@ impl Pen<'_> {
         self.alpha = old;
     }
 
-    fn bounds(&self, r: Rect) -> Bounds<Pixels> {
-        Bounds { origin: self.pt((r.x, r.y)), size: size(px(r.w), px(r.h)) }
+    fn rect(&mut self, r: Rect, c: Rgba) {
+        self.rect_round(r, c, 0.);
     }
 
-    fn rect(&mut self, r: Rect, c: Rgba) {
+    fn rect_round(&mut self, r: Rect, c: Rgba, radius: f32) {
         let c = self.colour(c);
         if c.a <= 0.003 || r.w <= 0. || r.h <= 0. {
             return;
         }
-        let b = self.bounds(r);
-        self.window.paint_quad(fill(b, c));
+        let r = self.moved(r);
+        self.out.rect(r, c, radius);
+    }
+
+    fn outline(&mut self, r: Rect, radius: f32, c: Rgba) {
+        let c = self.colour(c);
+        if c.a <= 0.003 || r.w <= 0. || r.h <= 0. {
+            return;
+        }
+        let r = self.moved(r);
+        self.out.rounded_outline(r, radius, 1., c);
     }
 
     fn disc(&mut self, c: P, r: f32, colour: Rgba) {
@@ -1058,8 +1391,8 @@ impl Pen<'_> {
         if colour.a <= 0.003 || r <= 0. {
             return;
         }
-        let b = self.bounds(Rect { x: c.0 - r, y: c.1 - r, w: r * 2., h: r * 2. });
-        self.window.paint_quad(fill(b, colour).corner_radii(px(r)));
+        let c = self.pt(c);
+        self.out.disc(c, r, colour);
     }
 
     fn ring(&mut self, c: P, r: f32, width: f32, colour: Rgba, inside: Option<Rgba>) {
@@ -1067,40 +1400,25 @@ impl Pen<'_> {
         if colour.a <= 0.003 || r <= 0. {
             return;
         }
-        let r = r + width / 2.;
-        let b = self.bounds(Rect { x: c.0 - r, y: c.1 - r, w: r * 2., h: r * 2. });
-        let bg = inside.map_or(Rgba { a: 0., ..colour }, |i| self.colour(i));
-        self.window.paint_quad(quad(
-            b,
-            px(r),
-            bg,
-            px(width),
-            Hsla::from(colour),
-            Default::default(),
-        ));
+        let inside = inside.map(|i| self.colour(i));
+        let c = self.pt(c);
+        self.out.ring(c, r, width, colour, inside);
     }
 
     fn square_outline(&mut self, c: P, side: f32, colour: Rgba, inside: Rgba) {
         let colour = self.colour(colour);
-        let bg = self.colour(inside);
-        let b = self.bounds(Rect { x: c.0 - side / 2., y: c.1 - side / 2., w: side, h: side });
-        self.window.paint_quad(quad(b, px(0.), bg, px(1.), Hsla::from(colour), Default::default()));
+        let inside = self.colour(inside);
+        let r = self.moved(Rect { x: c.0 - side / 2., y: c.1 - side / 2., w: side, h: side });
+        self.out.square_outline(r, colour, inside);
     }
 
-    /// A soft light: a disc of radius `r` blurred by `blur`.
     fn glow(&mut self, c: P, r: f32, colour: Rgba, blur: f32) {
         let colour = self.colour(colour);
         if colour.a <= 0.003 || r <= 0. {
             return;
         }
-        let b = self.bounds(Rect { x: c.0 - r, y: c.1 - r, w: r * 2., h: r * 2. });
-        let shadow = BoxShadow {
-            color: Hsla::from(colour),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(blur),
-            spread_radius: px(0.),
-        };
-        self.window.paint_shadows(b, px(r).into(), &[shadow]);
+        let c = self.pt(c);
+        self.out.glow(c, r, colour, blur);
     }
 
     fn line(&mut self, points: &[P], width: f32, colour: Rgba) {
@@ -1116,17 +1434,49 @@ impl Pen<'_> {
         if points.len() < 2 || colour.a <= 0.003 || width <= 0. {
             return;
         }
-        let mut path = PathBuilder::stroke(px(width));
-        if let Some([on, off]) = dash {
-            path = path.dash_array(&[px(on), px(off)]);
+        let points: Vec<P> = points.iter().map(|&p| self.pt(p)).collect();
+        self.out.stroke(&points, width, colour, dash);
+    }
+
+    fn clear(&mut self, polygon: &[P], tint: Rgba) {
+        if polygon.len() < 3 {
+            return;
         }
-        path.move_to(self.pt(points[0]));
-        for &p in &points[1..] {
-            path.line_to(self.pt(p));
+        let tint = self.colour(tint);
+        let points: Vec<P> = polygon.iter().map(|&p| self.pt(p)).collect();
+        self.out.clear(&points, tint);
+    }
+
+    fn wipe(&mut self, colour: Rgba) {
+        let colour = self.colour(colour);
+        self.out.wipe(colour);
+    }
+
+    fn text_width(&mut self, text: &str, size: f32) -> f32 {
+        self.out.text_width(text, size)
+    }
+
+    /// Text whose left end sits at `at`, centred on it vertically.
+    fn text(&mut self, text: &str, at: P, size: f32, colour: Rgba) {
+        let colour = self.colour(colour);
+        if colour.a <= 0.003 {
+            return;
         }
-        if let Ok(path) = path.build() {
-            self.window.paint_path(path, colour);
-        }
+        let height = size * 1.3;
+        let origin = self.pt((at.0, at.1 - height / 2.));
+        self.out.text(text, origin, size, height, colour);
+    }
+}
+
+/// The artwork on the GPUI card.
+pub struct Gpui<'a> {
+    pub window: &'a mut Window,
+    pub cx: &'a mut App,
+}
+
+impl Gpui<'_> {
+    fn bounds(r: Rect) -> Bounds<Pixels> {
+        Bounds { origin: point(px(r.x), px(r.y)), size: size(px(r.w), px(r.h)) }
     }
 
     fn run(text: &str, colour: Rgba) -> TextRun {
@@ -1139,6 +1489,86 @@ impl Pen<'_> {
             strikethrough: None,
         }
     }
+}
+
+fn gpui_point(p: P) -> Point<Pixels> {
+    point(px(p.0), px(p.1))
+}
+
+impl Backend for Gpui<'_> {
+    fn rect(&mut self, r: Rect, colour: Rgba, radius: f32) {
+        let mut q = fill(Self::bounds(r), colour);
+        if radius > 0. {
+            q = q.corner_radii(px(radius));
+        }
+        self.window.paint_quad(q);
+    }
+
+    fn rounded_outline(&mut self, r: Rect, radius: f32, width: f32, colour: Rgba) {
+        self.window.paint_quad(quad(
+            Self::bounds(r),
+            px(radius),
+            Rgba { a: 0., ..colour },
+            px(width),
+            Hsla::from(colour),
+            Default::default(),
+        ));
+    }
+
+    fn disc(&mut self, c: P, r: f32, colour: Rgba) {
+        let b = Self::bounds(Rect { x: c.0 - r, y: c.1 - r, w: r * 2., h: r * 2. });
+        self.window.paint_quad(fill(b, colour).corner_radii(px(r)));
+    }
+
+    fn ring(&mut self, c: P, r: f32, width: f32, colour: Rgba, inside: Option<Rgba>) {
+        let r = r + width / 2.;
+        let b = Self::bounds(Rect { x: c.0 - r, y: c.1 - r, w: r * 2., h: r * 2. });
+        let bg = inside.unwrap_or(Rgba { a: 0., ..colour });
+        self.window.paint_quad(quad(
+            b,
+            px(r),
+            bg,
+            px(width),
+            Hsla::from(colour),
+            Default::default(),
+        ));
+    }
+
+    fn square_outline(&mut self, r: Rect, colour: Rgba, inside: Rgba) {
+        self.window.paint_quad(quad(
+            Self::bounds(r),
+            px(0.),
+            inside,
+            px(1.),
+            Hsla::from(colour),
+            Default::default(),
+        ));
+    }
+
+    fn glow(&mut self, c: P, r: f32, colour: Rgba, blur: f32) {
+        let b = Self::bounds(Rect { x: c.0 - r, y: c.1 - r, w: r * 2., h: r * 2. });
+        let shadow = BoxShadow {
+            color: Hsla::from(colour),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+        };
+        self.window.paint_shadows(b, px(r).into(), &[shadow]);
+    }
+
+    fn stroke(&mut self, points: &[P], width: f32, colour: Rgba, dash: Option<[f32; 2]>) {
+        let mut path = PathBuilder::stroke(px(width));
+        if let Some([on, off]) = dash {
+            path = path.dash_array(&[px(on), px(off)]);
+        }
+        path.move_to(gpui_point(points[0]));
+        for &p in &points[1..] {
+            path.line_to(gpui_point(p));
+        }
+        if let Ok(path) = path.build() {
+            self.window.paint_path(path, colour);
+        }
+    }
 
     fn text_width(&mut self, text: &str, size: f32) -> f32 {
         let run = Self::run(text, ink(1.));
@@ -1147,18 +1577,16 @@ impl Pen<'_> {
         f32::from(line.width)
     }
 
-    /// Text whose left end sits at `at`, centred on it vertically.
-    fn text(&mut self, text: &str, at: P, size: f32, colour: Rgba) {
-        let colour = self.colour(colour);
-        if colour.a <= 0.003 {
-            return;
-        }
+    fn text(&mut self, text: &str, origin: P, size: f32, height: f32, colour: Rgba) {
         let run = Self::run(text, colour);
         let line =
             self.window.text_system().shape_line(text.to_string().into(), px(size), &[run], None);
-        let height = size * 1.3;
-        let origin = self.pt((at.0, at.1 - height / 2.));
-        let _ = line.paint(origin, px(height), self.window, self.cx);
+        let _ = line.paint(gpui_point(origin), px(height), self.window, self.cx);
+    }
+
+    fn wipe(&mut self, colour: Rgba) {
+        let size = self.window.viewport_size();
+        self.window.paint_quad(fill(Bounds { origin: point(px(0.), px(0.)), size }, colour));
     }
 }
 
@@ -1181,6 +1609,12 @@ mod tests {
                 .all(|cell| (0. ..=4.).contains(&cell.level) && (0. ..1.).contains(&cell.along))
         );
         assert_eq!(c.ribbons.len(), RIBBONS * 3);
+        assert_eq!(c.sparks.len(), SPARKS);
+        assert!(c.ribbons.iter().all(|r| (r.shade as usize) < SHADES.len()));
+        assert!(c.sparks.iter().all(|s| (s.shade as usize) < SHADES.len() && s.delay < 0.5));
+        // Inner strands sit nearer the camera than the outer ones.
+        let depth = |i: usize| c.ribbons[i].depth;
+        assert!(depth(RIBBONS / 2) > depth(0) && depth(RIBBONS / 2) > depth(RIBBONS - 1));
         // Launches differ.
         assert_ne!(Composition::new(launch_seed()), Composition::new(launch_seed() ^ 1));
     }
@@ -1219,6 +1653,33 @@ mod tests {
     }
 
     #[test]
+    fn a_hole_covers_the_window_only_when_round_it() {
+        let view = Rect { x: 0., y: 0., w: 100., h: 50. };
+        let square = |r: f32| {
+            vec![(50. - r, 25. - r), (50. + r, 25. - r), (50. + r, 25. + r), (50. - r, 25. + r)]
+        };
+        assert!(covers(&square(60.), view));
+        assert!(!covers(&square(40.), view));
+        assert!(inside(&square(10.), (50., 25.)) && !inside(&square(10.), (0., 0.)));
+    }
+
+    #[test]
+    fn strokes_are_clipped_to_the_window() {
+        let view = Rect { x: 0., y: 0., w: 100., h: 100. };
+        // Wholly inside: unchanged.
+        let inside = [(10., 10.), (50., 50.), (90., 10.)];
+        assert_eq!(clip_rect(&inside, view, 0.), vec![inside.to_vec()]);
+        // Across it: cut at its edges.
+        let across = clip_rect(&[(-50., 50.), (150., 50.)], view, 0.);
+        assert_eq!(across, vec![vec![(0., 50.), (100., 50.)]]);
+        // Out, in, out and back in: two pieces.
+        let zig = [(-10., 50.), (50., 50.), (50., 200.), (60., 200.), (60., 50.)];
+        assert_eq!(clip_rect(&zig, view, 0.).len(), 2);
+        // Far away: nothing (a zoomed stroke never reaches the rasteriser).
+        assert!(clip_rect(&[(1e6, 1e6), (2e6, 1e6)], view, 10.).is_empty());
+    }
+
+    #[test]
     fn clipping_keeps_only_the_band() {
         let pieces = clip_x(&[(0., 0.), (10., 0.)], 2., 4.);
         assert_eq!(pieces, vec![vec![(2., 0.), (4., 0.)]]);
@@ -1237,6 +1698,7 @@ mod tests {
             window: card,
             app_bg: rgb(0x1f, 0x1f, 0x1f),
             fade: 1.,
+            edges: None,
         }
     }
 

@@ -575,6 +575,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "tiny-skia",
  "windows 0.62.2",
  "windows-registry 0.5.3",
  "zip",

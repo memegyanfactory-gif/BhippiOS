@@ -5,22 +5,26 @@
 //! artwork drawn live ([`art`]). When the app is ready it plays a short
 //! finale and opens onto the app window ([`timeline`]).
 //!
-//! GPUI windows here cannot be see-through (the browser pane needs
-//! DirectComposition off), so the finale works with real windows: the app
-//! window is cloaked while it loads (it is shown and drawing, but DWM keeps
-//! it off screen), the splash grows to exactly the app window's place, the
-//! app window is uncloaked underneath, and the splash cuts a hole in itself
-//! (a window region) that opens through the mark onto it before closing.
-//! There is never a frame where neither shows.
+//! The finale ([`overlay`]) is played by a layered, per-pixel-alpha window
+//! the size of the app window, drawn on the CPU on a thread of its own and
+//! paced by the compositor, so nothing resizes and the app window's first
+//! frames on the UI thread cannot hold it up. It starts from a capture of
+//! the card, so the hand-over is seamless; the card's window then hides.
+//! The app window is cloaked while it loads (shown and drawing, but kept
+//! off screen by DWM) and uncloaked under the overlay once the card covers
+//! its place; the push then opens a see-through hole onto it. There is
+//! never a frame where neither shows.
 //!
 //! Anything going wrong falls back to showing the app window directly.
 
 pub mod art;
 pub mod boot;
+mod overlay;
+pub mod pace;
 pub mod timeline;
 mod win;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -35,7 +39,6 @@ use gpui::{
 use self::art::{Art, Frame, Rect};
 use self::boot::BootEvent;
 use self::timeline::{ArtClock, Phases, Readiness, StatusLines, ease_out, finale_due, span};
-use self::win::{DevRect, Insets};
 
 /// The card at 100 % scale.
 pub const CARD: (f32, f32) = (940., 560.);
@@ -159,16 +162,11 @@ pub fn demo(main: AnyWindowHandle, hwnd: isize, agents: String, projects: usize,
 /// How the splash is ending.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Ending {
-    /// The full finale onto the app window.
-    Open {
-        /// The card's and the app window's client areas when it started.
-        card: DevRect,
-        main: DevRect,
-        maximized: bool,
-        /// The splash window's invisible frame round its client area.
-        insets: Insets,
-    },
-    /// Animations off, or no app window to open onto: a plain fade.
+    /// The finale is played by the overlay ([`overlay`]) on its own thread;
+    /// the card stays as it was until the overlay is up, then hides.
+    Overlay,
+    /// No app window to open onto, or the overlay could not start: the card
+    /// fades here.
     Fade,
 }
 
@@ -185,13 +183,14 @@ pub struct SplashView {
     finale: Option<(Instant, Ending)>,
     /// Windows' animation effects are on.
     motion: bool,
-    /// The splash window's place right now, in device pixels.
-    placed: Option<DevRect>,
-    placing: bool,
     /// The app window is uncloaked under the splash.
     revealed: bool,
     closing: bool,
     drawn: Option<Sender<()>>,
+    /// `BHIPPI_SPLASH_FRAMES`: frame timings, written when the splash closes.
+    log: Option<pace::FrameLog>,
+    /// Milliseconds the last paint took.
+    paint_ms: Rc<Cell<f32>>,
 }
 
 impl SplashView {
@@ -224,11 +223,11 @@ impl SplashView {
             main: None,
             finale: None,
             motion: crate::shell::bubble::animations_on(),
-            placed: None,
-            placing: false,
             revealed: false,
             closing: false,
             drawn: Some(drawn),
+            log: pace::FrameLog::from_env(),
+            paint_ms: Rc::default(),
         }
     }
 
@@ -252,25 +251,98 @@ impl SplashView {
         cx.notify();
     }
 
-    fn start_finale(&mut self) {
-        let ending = match (self.motion, self.main, self.hwnd) {
-            (true, Some((_, main)), Some(hwnd)) => {
-                match (win::window_rect(hwnd), win::client_rect(hwnd), win::client_rect(main)) {
-                    (Some(frame), Some(card), Some(rect)) => Ending::Open {
+    /// Starts the finale: the overlay when there is an app window to open
+    /// onto, otherwise the fade here.
+    fn start_finale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let overlay = match (self.main, self.hwnd) {
+            (Some((_, main)), Some(hwnd)) => {
+                match (win::client_rect(hwnd), win::client_rect(main)) {
+                    (Some(card), Some(rect)) => Some(overlay::Start {
                         card,
                         main: rect,
-                        maximized: win::is_maximized(main),
-                        insets: Insets::between(frame, card),
-                    },
-                    _ => Ending::Fade,
+                        scale: window.scale_factor().max(0.5),
+                        kind: if self.motion {
+                            overlay::Kind::Open { maximized: win::is_maximized(main) }
+                        } else {
+                            overlay::Kind::Fade
+                        },
+                        art: self.art.borrow().clone(),
+                        t0: self.clock.t,
+                        app_bg: bhippi_ui::theme::active_theme(window, cx).bg,
+                    }),
+                    _ => None,
                 }
             }
-            _ => Ending::Fade,
+            _ => None,
         };
-        if let Ending::Open { card, .. } = ending {
-            self.placed = Some(card);
+        let Some(start) = overlay else {
+            self.finale = Some((now, Ending::Fade));
+            return;
+        };
+        self.finale = Some((now, Ending::Overlay));
+        let (tx, rx) = async_channel::unbounded();
+        overlay::spawn(start, tx);
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(event) = rx.recv().await {
+                let gone = this
+                    .update_in(cx, |view, window, cx| view.on_overlay(event, window, cx))
+                    .unwrap_or(true);
+                if gone {
+                    return;
+                }
+            }
+            // The overlay went without a word: the card finishes here.
+            let failed = overlay::Event::Failed("the finale stopped".into());
+            let _ = this.update_in(cx, |view, window, cx| view.on_overlay(failed, window, cx));
+        })
+        .detach();
+    }
+
+    /// What the overlay reports; returns whether it is over.
+    fn on_overlay(
+        &mut self,
+        event: overlay::Event,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match event {
+            overlay::Event::Up => {
+                // The overlay shows the card now: this window goes.
+                if let Some(hwnd) = self.hwnd {
+                    win::cloak(hwnd, true);
+                }
+                false
+            }
+            overlay::Event::Covered => {
+                self.reveal();
+                // On top (under the overlay) and focused, so the push opens
+                // onto it and not whatever was in front before.
+                if let Some((main, _)) = self.main {
+                    let _ = main.update(cx, |_, window, _| window.activate_window());
+                }
+                false
+            }
+            overlay::Event::Done(frames) => {
+                if let Some(log) = &mut self.log {
+                    for frame in frames {
+                        log.push(frame);
+                    }
+                }
+                self.close(window, cx);
+                true
+            }
+            overlay::Event::Failed(why) => {
+                crate::diagnostics::log(&format!("the splash finale could not start: {why}"));
+                if let Some(hwnd) = self.hwnd {
+                    win::cloak(hwnd, false);
+                }
+                self.finale = Some((Instant::now(), Ending::Fade));
+                self.last = None;
+                cx.notify();
+                true
+            }
         }
-        self.finale = Some((Instant::now(), ending));
     }
 
     /// The app window comes out from under its cloak (once).
@@ -292,6 +364,9 @@ impl SplashView {
             return;
         }
         self.closing = true;
+        if let Some(log) = &self.log {
+            log.write();
+        }
         self.reveal();
         boot::end();
         let main = self.main.map(|(handle, _)| handle);
@@ -301,26 +376,6 @@ impl SplashView {
             }
             window.remove_window();
         });
-    }
-
-    /// Moves the splash window to `rect` between frames (never while GPUI
-    /// is drawing, which a resize would re-enter), then draws it there at
-    /// once so the picture keeps up with the window.
-    fn place(&mut self, rect: DevRect, insets: Insets, cx: &mut Context<Self>) {
-        let Some(hwnd) = self.hwnd else { return };
-        if self.placing || self.placed == Some(rect) {
-            return;
-        }
-        self.placing = true;
-        cx.spawn(async move |this, cx| {
-            win::place(hwnd, insets.around(rect));
-            let _ = this.update(cx, |view, _| {
-                view.placed = Some(rect);
-                view.placing = false;
-            });
-            win::redraw_now(hwnd);
-        })
-        .detach();
     }
 }
 
@@ -343,132 +398,66 @@ fn hsla(c: Rgba) -> Hsla {
 impl Render for SplashView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
-        let dt = self.last.map_or(0., |last| (now - last).as_secs_f32());
+        // While the overlay plays the finale this window holds still (the
+        // overlay starts from a capture of it), and soon hides.
+        let handed_over = matches!(self.finale, Some((_, Ending::Overlay)));
+        let dt =
+            if handed_over { 0. } else { self.last.map_or(0., |last| (now - last).as_secs_f32()) };
         self.last = Some(now);
         let step = self.clock.advance(dt);
         let elapsed = self.elapsed();
         let t = self.clock.t;
 
-        if self.readiness.ready(elapsed) && !self.said_ready {
-            self.said_ready = true;
-            self.lines.push("Ready", elapsed);
+        if !handed_over {
+            if self.readiness.ready(elapsed) && !self.said_ready {
+                self.said_ready = true;
+                self.lines.push("Ready", elapsed);
+            }
+            self.lines.tick(elapsed);
         }
-        self.lines.tick(elapsed);
         if self.finale.is_none()
             && finale_due(t, elapsed, self.readiness.ready(elapsed), self.lines.caught_up(elapsed))
         {
-            self.start_finale();
+            self.start_finale(window, cx);
         }
 
-        let scale = window.scale_factor().max(0.5);
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         let app_bg = bhippi_ui::theme::active_theme(window, cx).bg;
         let whole = Rect { x: 0., y: 0., w: vw, h: vh };
-
-        let (phases, fade, mut frame) = match self.finale {
-            Some((at, Ending::Open { card, main, maximized, insets })) => {
-                let f = (now - at).as_secs_f32();
-                let phases = Phases::at(f);
-                let to_stage = |r: DevRect| Rect {
-                    x: (r.x - main.x) as f32 / scale,
-                    y: (r.y - main.y) as f32 / scale,
-                    w: r.w as f32 / scale,
-                    h: r.h as f32 / scale,
-                };
-                // The window grows with the card, between frames.
-                let wanted = card.lerp(main, phases.grow);
-                self.place(wanted, insets, cx);
-                if phases.covered()
-                    && let Some(hwnd) = self.hwnd
-                {
-                    // Edge to edge with the app window, which has no line
-                    // round it (and no round corners when maximised).
-                    win::border_colour(hwnd, None);
-                    if maximized {
-                        win::round_corners(hwnd, false);
-                    }
-                }
-                let placed = self.placed.unwrap_or(card);
-                let frame = Frame {
-                    t,
-                    dt: step,
-                    phases,
-                    card: to_stage(card),
-                    stage: to_stage(main),
-                    window: Rect { w: vw, h: vh, ..to_stage(placed) },
-                    app_bg,
-                    fade: 1.,
-                };
-                (phases, 1., frame)
-            }
-            Some((at, Ending::Fade)) => {
-                let fade = timeline::fade((now - at).as_secs_f32());
-                let frame = Frame {
-                    t,
-                    dt: step,
-                    phases: Phases::IDLE,
-                    card: whole,
-                    stage: whole,
-                    window: whole,
-                    app_bg,
-                    fade,
-                };
-                (Phases::IDLE, fade, frame)
-            }
-            None => {
-                let frame = Frame {
-                    t,
-                    dt: step,
-                    phases: Phases::IDLE,
-                    card: whole,
-                    stage: whole,
-                    window: whole,
-                    app_bg,
-                    fade: 1.,
-                };
-                (Phases::IDLE, 1., frame)
-            }
+        let fade = match self.finale {
+            Some((at, Ending::Fade)) => timeline::fade((now - at).as_secs_f32()),
+            _ => 1.,
         };
-        frame.dt = step;
+        let frame = Frame {
+            t,
+            dt: step,
+            phases: Phases::IDLE,
+            card: whole,
+            stage: whole,
+            window: whole,
+            app_bg,
+            fade,
+            edges: None,
+        };
+        match self.finale {
+            Some((_, Ending::Fade)) if fade <= 0. => self.close(window, cx),
+            // The overlay drives the rest.
+            Some((_, Ending::Overlay)) => {}
+            _ => window.request_animation_frame(),
+        }
 
-        // The push: the app shows under the splash, through the mark's counter.
-        if phases.opening()
-            && let Some((_, Ending::Open { insets, .. })) = self.finale
+        if let Some(log) = &mut self.log
+            && !handed_over
         {
-            self.reveal();
-            if let Some(hwnd) = self.hwnd {
-                let hole = self.art.borrow().hole(&frame).map(|points| {
-                    points
-                        .iter()
-                        .map(|&(x, y)| {
-                            (
-                                ((x - frame.window.x) * scale).round() as i32 + insets.0,
-                                ((y - frame.window.y) * scale).round() as i32 + insets.1,
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                });
-                let client = DevRect {
-                    x: insets.0,
-                    y: insets.1,
-                    w: (vw * scale).round() as i32,
-                    h: (vh * scale).round() as i32,
-                };
-                win::cut_hole(hwnd, client, hole.as_deref());
-            }
+            log.push(pace::FrameStat {
+                at: elapsed,
+                dt,
+                finale: -1.,
+                work_ms: self.paint_ms.get() + now.elapsed().as_secs_f32() * 1000.,
+                sys_ms: 0.,
+            });
         }
-        let finished = match self.finale {
-            Some((_, Ending::Open { .. })) => phases.done(),
-            Some((_, Ending::Fade)) => fade <= 0.,
-            None => false,
-        };
-        if finished {
-            self.close(window, cx);
-        } else {
-            window.request_animation_frame();
-        }
-
         let art = self.art.clone();
         let drawn = self.drawn.take();
         if drawn.is_some()
@@ -477,11 +466,14 @@ impl Render for SplashView {
             // The first frame is on its way: show the card once it is up.
             window.on_next_frame(move |_, _| win::cloak(hwnd, false));
         }
-        let info = phases.info * fade;
+        let paint_ms = self.paint_ms.clone();
+        let info = fade;
         let painting = canvas(
             |_, _, _| {},
             move |_, _, window, cx| {
-                art.borrow_mut().paint(&frame, window, cx);
+                let started = Instant::now();
+                art.borrow_mut().paint(&frame, &mut art::Gpui { window, cx });
+                paint_ms.set(started.elapsed().as_secs_f32() * 1000.);
                 if let Some(drawn) = drawn {
                     let _ = drawn.try_send(());
                 }

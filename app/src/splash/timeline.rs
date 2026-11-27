@@ -27,7 +27,6 @@ pub const OPEN: f32 = 1.15;
 pub const EXPAND_AT: f32 = 0.45;
 pub const EXPAND: f32 = 0.75;
 /// The whole finale.
-#[cfg(test)]
 pub const FINALE: f32 = GATHER + SETTLE + OPEN;
 /// With Windows' animation effects off: a plain fade instead.
 pub const FADE: f32 = 0.3;
@@ -47,10 +46,6 @@ pub fn ease_out(t: f32) -> f32 {
 pub fn ease_in_out(t: f32) -> f32 {
     let t = clamp01(t);
     if t < 0.5 { 4. * t * t * t } else { 1. - (-2. * t + 2.).powi(3) / 2. }
-}
-
-pub fn ease_in_out_sine(t: f32) -> f32 {
-    -((std::f32::consts::PI * clamp01(t)).cos() - 1.) / 2.
 }
 
 /// Overshoots a little, then settles at 1.
@@ -115,14 +110,83 @@ impl Phases {
     }
 
     /// The push has started: the app window must be showing under the splash.
+    #[cfg(test)]
     pub fn opening(&self) -> bool {
         self.open > 0.
     }
 
+    #[cfg(test)]
     pub fn done(&self) -> bool {
         // Within rounding of the end.
         self.open >= 1. - 1e-4
     }
+}
+
+// ── the push ───────────────────────────────────────────────────────────────────────────────────
+
+/// The camera eases back a touch over this share of the push before it
+/// rushes in.
+pub const PULL_BACK: f32 = 0.16;
+/// How far it eases back (a share of the mark's size).
+pub const PULL_DEPTH: f32 = 0.05;
+/// The share of the push by which the counter has opened over the whole
+/// stage (the app is revealed); the rest is the strands and sparks rushing
+/// past and the bloom settling.
+pub const REVEAL: f32 = 0.72;
+/// How much faster (in the zoom's exponent) the innermost strands fly than
+/// the outermost: depth gives parallax.
+pub const PARALLAX: f32 = 0.5;
+
+/// The push's camera at `open` (0–1): `(pull, rush)`, the slight scale-down
+/// of the pull back (1 none) and the rush's 0–1 progress in log-zoom space,
+/// an ease-in so the camera accelerates into the mark.
+pub fn push_curve(open: f32) -> (f32, f32) {
+    let open = clamp01(open);
+    let pull = 1. - PULL_DEPTH * (std::f32::consts::PI * clamp01(open / PULL_BACK)).sin();
+    // The rush starts while the pull back is still returning, so the camera
+    // never stops.
+    let from = PULL_BACK * 0.55;
+    let u = clamp01((open - from) / (1. - from));
+    (pull, u.powf(1.7))
+}
+
+/// The camera's zoom at `open`, given the zoom at which the counter covers
+/// the stage (`cover`): exactly `cover` at [`REVEAL`], and on past it.
+pub fn push_zoom(open: f32, cover: f32) -> f32 {
+    let cover = cover.max(1.01);
+    let (_, at_reveal) = push_curve(REVEAL);
+    let max = cover.powf(1. / at_reveal.max(1e-3));
+    let (pull, rush) = push_curve(open);
+    pull * max.powf(rush)
+}
+
+/// A strand or spark at `depth` (0 far … 1 near) moves with the camera's
+/// zoom raised by its parallax: near ones rush past faster.
+pub fn parallax(zoom: f32, depth: f32) -> f32 {
+    zoom.max(1e-3).powf(1. + PARALLAX * clamp01(depth))
+}
+
+/// A spring that settles at 0: an overshoot then a smaller undershoot over
+/// `s` 0–1 (the mark's pop as it settles).
+pub fn spring(s: f32) -> f32 {
+    let s = clamp01(s);
+    (-4.5 * s).exp() * (3. * std::f32::consts::PI * s).sin()
+}
+
+/// The bloom at the reveal: a short pulse (0–1) peaking at [`REVEAL`].
+pub fn bloom(open: f32) -> f32 {
+    if open <= 0. {
+        return 0.;
+    }
+    let x = (open - REVEAL) / if open < REVEAL { 0.1 } else { 0.16 };
+    (-x * x).exp()
+}
+
+/// The light sweep across the mark during the settle: where the band is
+/// (0 left of the mark … 1 right of it) and how bright (0–1).
+pub fn sweep(settle: f32) -> (f32, f32) {
+    let u = span(settle, 0.12, 0.78);
+    (ease_in_out(u), (std::f32::consts::PI * u).sin())
 }
 
 /// The plain fade's opacity (1 shown … 0 gone), `f` seconds after it started.
@@ -343,8 +407,53 @@ mod tests {
     }
 
     #[test]
+    fn the_push_pulls_back_then_accelerates_through_the_reveal() {
+        let cover = 20.;
+        assert!((push_zoom(0., cover) - 1.).abs() < 1e-5);
+        // A slight pull back first.
+        let dip = push_zoom(PULL_BACK / 2., cover);
+        assert!(dip < 1. && dip > 1. - PULL_DEPTH - 0.01, "{dip}");
+        // Exactly covering at the reveal, and on past it.
+        assert!((push_zoom(REVEAL, cover) / cover - 1.).abs() < 0.03);
+        assert!(push_zoom(1., cover) > cover * 1.5);
+        // After the pull back it only ever speeds up (in log-zoom per step).
+        let mut last_step = 0.;
+        let mut open = PULL_BACK;
+        while open + 0.01 <= 1. - 1e-3 {
+            let step = push_zoom(open + 0.01, cover).ln() - push_zoom(open, cover).ln();
+            assert!(step > 0. && step >= last_step - 1e-4, "{open}: {step} < {last_step}");
+            last_step = step;
+            open += 0.01;
+        }
+    }
+
+    #[test]
+    fn near_strands_rush_past_faster() {
+        assert_eq!(parallax(1., 1.), 1.);
+        assert!(parallax(4., 1.) > parallax(4., 0.5));
+        assert!((parallax(4., 0.) - 4.).abs() < 1e-5);
+        // Pulled back, the near ones pull back further too.
+        assert!(parallax(0.95, 1.) < 0.95);
+    }
+
+    #[test]
+    fn the_pop_and_bloom_settle() {
+        assert!(spring(0.).abs() < 1e-6);
+        assert!(spring(0.15) > 0.3);
+        assert!(spring(0.5) < 0.);
+        assert!(spring(1.).abs() < 0.02);
+        assert_eq!(bloom(0.), 0.);
+        assert!((bloom(REVEAL) - 1.).abs() < 1e-6);
+        assert!(bloom(1.) < 0.1 && bloom(REVEAL - 0.3) < 0.01);
+        let (at, bright) = sweep(0.);
+        assert_eq!((at, bright), (0., 0.));
+        assert!(sweep(0.5).1 > 0.9);
+        assert_eq!(sweep(1.).0, 1.);
+    }
+
+    #[test]
     fn easings_start_at_zero_and_end_at_one() {
-        for ease in [ease_out, ease_in_out, ease_in_out_sine, ease_out_back] {
+        for ease in [ease_out, ease_in_out, ease_out_back] {
             assert!(ease(0.).abs() < 1e-6);
             assert!((ease(1.) - 1.).abs() < 1e-6);
         }
