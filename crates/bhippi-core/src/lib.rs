@@ -148,6 +148,10 @@ impl Default for CoreOptions {
 /// when the agent gets its first extra account.
 pub const DEFAULT_ACCOUNT_LABEL: &str = "Default sign-in";
 
+/// How long a start that found no CLI waits before its one retry (an
+/// updater may be swapping the CLI's files right then).
+const NOT_INSTALLED_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+
 struct Inner {
     store: SharedStore,
     adapters: HashMap<String, Arc<dyn AgentAdapter>>,
@@ -248,11 +252,21 @@ impl Core {
         let (tx, rx) = async_channel::bounded(1);
         let inner = self.inner.clone();
         self.runtime.spawn(async move {
-            let agents: Vec<_> = inner.agents().collect();
+            // All at once: each may run its CLI's `--version`, which can be slow.
+            let checks: Vec<_> = inner
+                .agents()
+                .map(|(mut info, adapter)| {
+                    tokio::spawn(async move {
+                        info.install = adapter.detect().await;
+                        info
+                    })
+                })
+                .collect();
             let mut found = Vec::new();
-            for (mut info, adapter) in agents {
-                info.install = adapter.detect().await;
-                found.push(info);
+            for check in checks {
+                if let Ok(info) = check.await {
+                    found.push(info);
+                }
             }
             let _ = tx.send(found).await;
         });
@@ -887,7 +901,18 @@ impl Inner {
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);
         }
-        adapter.start(opts).await.map_err(|err| StartError {
+        let started = match adapter.start(opts.clone()).await {
+            // Adapters resolve their CLI afresh on every start, so a CLI that
+            // was being moved or updated a moment ago may be there now: tell
+            // the UI to detect agents again, wait a moment and try once more.
+            Err(AdapterError::NotInstalled(_)) => {
+                let _ = self.notices.0.try_send(HubNotice::AgentMissing(target.agent_id.clone()));
+                tokio::time::sleep(NOT_INSTALLED_RETRY_DELAY).await;
+                adapter.start(opts).await
+            }
+            other => other,
+        };
+        started.map_err(|err| StartError {
             auth: matches!(err, AdapterError::AuthRequired(_)),
             message: err.to_string(),
         })
@@ -1221,6 +1246,9 @@ impl ChatActor {
             }
 
             let mut continuation = false;
+            // A fresh session (nothing to resume) in a chat with an earlier
+            // conversation: its first message carries a summary of it.
+            let mut fresh = false;
             if self.session.is_none() {
                 self.inner.status(self.chat_id(), ChatStatus::Running);
                 if !self.inner.can_resume_on(self.chat_id(), account.as_ref()) {
@@ -1229,6 +1257,12 @@ impl ChatActor {
                     continuation = store.native_session_id(self.chat_id()).ok().flatten().is_some();
                     let _ = store.set_native_session_id(self.chat_id(), None);
                 }
+                fresh = !continuation
+                    && lock(&self.inner.store)
+                        .native_session_id(self.chat_id())
+                        .ok()
+                        .flatten()
+                        .is_none();
                 let env = match &account {
                     None => Ok(Vec::new()),
                     Some(account) => accounts::account_env_with(account, &*self.inner.secrets)
@@ -1282,12 +1316,18 @@ impl ChatActor {
                 eprintln!("could not record the account's use: {err}");
             }
             let Some(turn) = &self.turn else { return };
-            let text = if continuation {
+            let history = || {
                 let history = match turn.seq {
                     Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
                     None => lock(&self.inner.store).list_events(self.chat_id()),
                 };
-                continuation_message(&history.unwrap_or_default(), &turn.text)
+                history.unwrap_or_default()
+            };
+            let text = if continuation {
+                continuation_message(&history(), &turn.text)
+            } else if fresh {
+                brief::earlier_conversation_message(&history(), &turn.text)
+                    .unwrap_or_else(|| turn.text.clone())
             } else {
                 turn.text.clone()
             };

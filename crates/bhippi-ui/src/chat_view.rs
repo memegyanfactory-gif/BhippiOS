@@ -1469,13 +1469,22 @@ impl Render for ChatView {
 
 // Notices.
 impl ChatView {
-    /// The chat's agent cannot run: not installed, signed out, or broken.
-    /// Says so above the composer with the action that fixes it.
+    /// The chat's agent cannot run: not installed, signed out, broken, or not
+    /// part of this build. Says so above the composer with the action that
+    /// fixes it (an agent this build lacks: picking another provider).
     fn render_provider_notice(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let choice = self.picker.choice()?;
-        let provider = self.picker.providers().iter().find(|p| p.id == choice.agent_id)?;
-        let (message, action) = provider_notice(provider)?;
-        let agent_id = provider.id.to_string();
+        let provider = self.picker.providers().iter().find(|p| p.id == choice.agent_id);
+        let (message, action, setup) = match provider {
+            Some(provider) => {
+                let (message, action) = provider_notice(provider)?;
+                (message, action, Some(provider.id.to_string()))
+            }
+            None => {
+                let name = self.picker.chip().map(|c| c.provider_name).unwrap_or_default();
+                (missing_agent_notice(&name), "Switch provider", None)
+            }
+        };
         let hover = theme.bg_hover;
         Some(
             div()
@@ -1515,10 +1524,11 @@ impl ChatView {
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover))
                                 .child(action)
-                                .on_click(cx.listener(move |_, _, _, cx| {
-                                    cx.emit(ChatViewEvent::OpenProviderSetup {
+                                .on_click(cx.listener(move |this, _, window, cx| match &setup {
+                                    Some(agent_id) => cx.emit(ChatViewEvent::OpenProviderSetup {
                                         agent_id: agent_id.clone(),
-                                    });
+                                    }),
+                                    None => this.open_model_picker(window, cx),
                                 })),
                         ),
                 )
@@ -1989,6 +1999,14 @@ pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static st
         }
         ProviderStatus::Error(err) => Some((format!("{name} cannot start: {err}"), "Set up")),
     }
+}
+
+/// The notice for a chat whose agent this build does not have (an old
+/// "demo" chat, or an agent that was removed).
+pub fn missing_agent_notice(name: &str) -> String {
+    format!(
+        "{name} isn't available in this version of Bhippi. Pick another provider to continue this chat."
+    )
 }
 
 fn user_bubble(text: &str, theme: &Theme, size: f32) -> impl IntoElement {

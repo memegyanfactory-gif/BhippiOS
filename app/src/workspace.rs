@@ -261,6 +261,9 @@ pub struct Workspace {
     /// True once the user has picked the default agent themselves.
     agent_chosen: bool,
     agents: Vec<AgentInfo>,
+    /// When agents were last detected, for detecting again when the window
+    /// comes back after a while.
+    last_detect: std::time::Instant,
     /// Models and update notices per agent, filled in after detection.
     extras: HashMap<String, agents::AgentExtras>,
     agent_menu_open: bool,
@@ -438,6 +441,8 @@ impl Workspace {
         .detach();
 
         let agents = core.agents();
+        // Settings › Providers: program paths the user chose are tried first.
+        crate::prefs::apply_agent_programs(&store, agents.iter().map(|a| a.id.as_str()));
         let detection = core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {
@@ -455,6 +460,7 @@ impl Workspace {
             default_agent,
             agent_chosen: false,
             agents,
+            last_detect: std::time::Instant::now(),
             extras: HashMap::new(),
             agent_menu_open: false,
             add_menu_open: false,
@@ -548,6 +554,14 @@ impl Workspace {
         .detach();
         this.start_update_checks(cx);
         this.watch_accounts(cx);
+        // A CLI may have been installed, moved or updated while Bhippi was in
+        // the background: look again when its window comes back after a while.
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() && this.last_detect.elapsed() >= agents::REDETECT_AFTER {
+                this.redetect_agents(cx);
+            }
+        })
+        .detach();
         this
     }
 
@@ -568,6 +582,8 @@ impl Workspace {
 
     fn on_hub_notice(&mut self, notice: HubNotice, window: &mut Window, cx: &mut Context<Self>) {
         match notice {
+            // A send found no CLI: look for the agents again (off the UI thread).
+            HubNotice::AgentMissing(_) => self.redetect_agents(cx),
             HubNotice::ChatsChanged | HubNotice::ProjectsChanged => {
                 self.reload(window, cx);
                 cx.notify();
@@ -1047,8 +1063,16 @@ impl Workspace {
         }
         let effort = effort.unwrap_or(chat.effort.clone());
         let mode = mode.unwrap_or(chat.mode);
+        // Another agent cannot resume this one's session (or account): the
+        // next message starts fresh there, with a summary of the conversation.
+        let agent_changed = agent != chat.agent_id;
         let saved = self.with_store(|store| {
-            store.set_chat_settings(chat_id, &agent, model.as_deref(), effort.as_deref(), mode)
+            store.set_chat_settings(chat_id, &agent, model.as_deref(), effort.as_deref(), mode)?;
+            if agent_changed {
+                store.set_native_session_id(chat_id, None)?;
+                store.set_chat_account(chat_id, None)?;
+            }
+            Ok(())
         });
         if saved.is_some()
             && let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id)

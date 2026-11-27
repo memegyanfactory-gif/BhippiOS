@@ -696,6 +696,12 @@ impl Shell {
                         effort.as_deref(),
                         chat.mode,
                     )?;
+                    // Another agent cannot resume this session: the next
+                    // message starts fresh, with a summary of the conversation.
+                    if *agent_id != chat.agent_id {
+                        s.set_native_session_id(chat_id, None)?;
+                        s.set_chat_account(chat_id, None)?;
+                    }
                     // The choice is also what the next run starts with.
                     let mut settings = OrchestratorSettings::load(s);
                     settings.agent = agent_id.clone();

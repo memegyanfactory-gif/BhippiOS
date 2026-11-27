@@ -162,6 +162,46 @@ pub fn build_brief(input: &BriefInput<'_>) -> String {
     out
 }
 
+/// The first message of a fresh session in a chat that already has a
+/// conversation the new session cannot resume (the chat was switched to
+/// another agent, e.g. because its own is not available): a short summary of
+/// the earlier conversation, then `request`. `None` when nothing earlier was
+/// answered, so there is nothing to carry over.
+pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Option<String> {
+    let answered = history
+        .iter()
+        .any(|e| matches!(e, AgentEvent::MessageDone { text, .. } if !text.trim().is_empty()));
+    if !answered {
+        return None;
+    }
+    let parts = brief_parts(history, &[]);
+    let mut out = String::from(
+        "[Continuing an earlier conversation]\n\
+         This chat started in an earlier session (possibly with another agent) that cannot be \
+         resumed here. Here is a short summary of it, for context only. Work already done in \
+         the project files is still there; check before repeating it.\n",
+    );
+    if let Some(goal) = &parts.goal {
+        section(&mut out, "Goal", goal);
+    }
+    if !parts.recent_requests.is_empty() {
+        section(&mut out, "Latest requests", &bullets(&parts.recent_requests));
+    }
+    if let Some(reply) = &parts.last_reply {
+        section(&mut out, "Where it stands (the last reply)", &quote(reply));
+    }
+    if !parts.open_tasks.is_empty() {
+        section(&mut out, "Open tasks", &bullets(&parts.open_tasks));
+    }
+    if !parts.files.is_empty() {
+        let files: Vec<String> = parts.files.iter().map(|f| format!("`{f}`")).collect();
+        section(&mut out, "Files it changed", &bullets(&files));
+    }
+    out.push_str("\n---\n\nThe user's message:\n\n");
+    out.push_str(request);
+    Some(out)
+}
+
 /// The one-off message that asks a chat's own agent to write its handoff brief.
 pub fn agent_brief_prompt(source_name: &str, note: Option<&str>) -> String {
     let mut prompt = format!(

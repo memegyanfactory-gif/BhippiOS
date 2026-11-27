@@ -11,6 +11,10 @@ use gpui::{AppContext as _, Context};
 
 use super::{DEMO_AGENT, Workspace};
 
+/// Agents are detected again when Bhippi's window becomes active this long
+/// after the last detection.
+pub const REDETECT_AFTER: Duration = Duration::from_secs(5 * 60);
+
 /// How often installed CLIs are checked for a newer version.
 pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -193,6 +197,7 @@ impl Workspace {
 
     /// Detects agents again (after an update or install) and refreshes everything.
     pub fn redetect_agents(&mut self, cx: &mut Context<Self>) {
+        self.last_detect = std::time::Instant::now();
         let detection = self.core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {

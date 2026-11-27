@@ -305,6 +305,40 @@ pub fn save_agent_defaults(
     set(store, &agent_effort_key(agent_id), effort.unwrap_or(""))
 }
 
+/// The setting with the program an agent runs, when the user chose one
+/// (Settings › Providers › agent › Program path).
+pub fn agent_program_key(agent_id: &str) -> String {
+    format!("agent.{agent_id}.program")
+}
+
+/// The program path the user set for an agent, if any.
+pub fn agent_program(store: &SharedStore, agent_id: &str) -> Option<PathBuf> {
+    get(store, &agent_program_key(agent_id))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Saves (or with `None`, clears) an agent's program path and hands it to
+/// the adapters, which try it first from the next detection or session on.
+pub fn save_agent_program(
+    store: &SharedStore,
+    agent_id: &str,
+    path: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let value = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    set(store, &agent_program_key(agent_id), &value)?;
+    bhippi_adapters::locate::set_program_override(agent_id, path.map(PathBuf::from));
+    Ok(())
+}
+
+/// Hands every saved program path to the adapters (at startup).
+pub fn apply_agent_programs<'a>(store: &SharedStore, agent_ids: impl IntoIterator<Item = &'a str>) {
+    for id in agent_ids {
+        bhippi_adapters::locate::set_program_override(id, agent_program(store, id));
+    }
+}
+
 /// The effort to keep when the model changes: the old one if the new model
 /// offers it, else none.
 pub fn effort_for_model(efforts: &[String], current: Option<&str>) -> Option<String> {

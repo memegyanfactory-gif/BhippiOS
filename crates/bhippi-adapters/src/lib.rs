@@ -7,6 +7,7 @@
 mod acp;
 mod claude;
 mod codex;
+pub mod locate;
 mod process;
 
 pub use acp::{AcpAdapter, AcpAgentConfig, DEFAULT_STARTUP_TIMEOUT, builtin_acp_agents};

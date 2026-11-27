@@ -142,7 +142,10 @@ pub struct SessionHandle {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AdapterError {
-    #[error("{0} is not installed")]
+    /// The CLI was not found anywhere Bhippi looks (the display name).
+    #[error(
+        "{0} wasn't found in PATH or its usual install folders. Install it or set its path in          Settings › Providers."
+    )]
     NotInstalled(String),
     /// The CLI is installed but its account is not signed in (or the sign-in expired).
     #[error("the agent needs you to sign in: {0}")]

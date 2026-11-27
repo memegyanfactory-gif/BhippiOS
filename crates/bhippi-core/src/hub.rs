@@ -35,6 +35,9 @@ pub enum HubNotice {
     /// Show this (`app_navigate`, `project_continue`). Projects and chats
     /// are given by id.
     Navigate(NavTarget),
+    /// A session could not start because this agent's CLI was not found:
+    /// detect agents again.
+    AgentMissing(String),
 }
 
 #[derive(Debug, thiserror::Error)]

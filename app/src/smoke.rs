@@ -450,6 +450,16 @@ pub fn run(
                             }
                         }
                     }
+                    // A started chat whose agent this build lacks (an old
+                    // "demo" chat): "<Agent> · Unavailable", picker unlocked.
+                    "picker-unavailable" => {
+                        if let Some(id) = &mercury {
+                            workspace.choose(id, Some("retired"), Some(None), Some(None), None, cx);
+                            if let Some(view) = workspace.chat_view(id).cloned() {
+                                view.update(cx, |v, cx| v.open_model_picker(window, cx));
+                            }
+                        }
+                    }
                     "models" | "modes" | "claude" => {
                         // The newest chat (Fresh App's, unstarted) shows the picker unlocked.
                         let focused = workspace.open_chats().1;

@@ -27,17 +27,13 @@ pub(crate) fn neutral_dir() -> PathBuf {
     std::env::temp_dir()
 }
 
-/// Resolves `program` (a bare name or a path) to an executable file.
+/// Resolves `program` (a bare name or a path) to an executable file, looking
+/// through `path_var` (a `PATH`-style list). Agents resolve through
+/// [`crate::locate`], which calls this for each place it looks.
 ///
 /// On Windows a bare `opencode` finds `opencode.cmd` or `opencode.exe` the
 /// way `cmd.exe` would, and never the extension-less shell script npm also
 /// installs next to them.
-pub(crate) fn find_program(program: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH");
-    let pathext = std::env::var_os("PATHEXT");
-    find_program_in(program, path.as_deref(), pathext.as_deref())
-}
-
 pub(crate) fn find_program_in(
     program: &str,
     path_var: Option<&OsStr>,
@@ -143,11 +139,11 @@ pub(crate) async fn terminate(child: &mut Child, grace: Duration) {
 /// Runs `program args` and returns the first non-empty output line, or `None`
 /// on failure or timeout.
 pub(crate) async fn first_output_line(
-    program: &Path,
+    program: &crate::locate::Launch,
     args: &[String],
     timeout: Duration,
 ) -> Option<String> {
-    let mut cmd = command(program);
+    let mut cmd = program.command();
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -255,7 +251,10 @@ mod tests {
     #[test]
     fn empty_and_missing_programs_are_not_found() {
         assert_eq!(find_program_in("", None, None), None);
-        assert_eq!(find_program("bhippi-surely-not-installed-anywhere"), None);
+        let path = std::env::var_os("PATH");
+        let missing =
+            find_program_in("bhippi-surely-not-installed-anywhere", path.as_deref(), None);
+        assert_eq!(missing, None);
     }
 
     #[cfg(windows)]

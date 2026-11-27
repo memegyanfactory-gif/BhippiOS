@@ -70,7 +70,8 @@ impl Holds {
 struct ScriptedAdapter {
     id: &'static str,
     script: Script,
-    fail_start: bool,
+    /// How many starts fail as "not installed" (`usize::MAX`: every one).
+    fail_starts: Arc<std::sync::atomic::AtomicUsize>,
     /// Per account (keyed by the first env value, "" for the default
     /// sign-in): every message on it runs out with this reason and reset time.
     limits: Limits,
@@ -89,7 +90,7 @@ impl ScriptedAdapter {
         Self {
             id: "scripted",
             script,
-            fail_start: false,
+            fail_starts: Arc::default(),
             limits: Arc::default(),
             signed_out: Arc::default(),
             starts: Arc::default(),
@@ -116,8 +117,15 @@ impl AgentAdapter for ScriptedAdapter {
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
-        if self.fail_start {
-            return Err(AdapterError::NotInstalled("scripted".into()));
+        {
+            use std::sync::atomic::Ordering;
+            let left = self.fail_starts.load(Ordering::SeqCst);
+            if left > 0 {
+                if left != usize::MAX {
+                    self.fail_starts.store(left - 1, Ordering::SeqCst);
+                }
+                return Err(AdapterError::NotInstalled("scripted".into()));
+            }
         }
         let account_key = opts.env.first().map(|(_, v)| v.clone()).unwrap_or_default();
         if lock(&self.signed_out).contains(&account_key) {
@@ -430,18 +438,41 @@ fn a_rule_for_something_else_still_asks() {
 
 #[test]
 fn a_failed_start_is_shown_as_an_error_and_the_message_is_kept() {
-    let mut adapter = ScriptedAdapter::new(Script::Reply);
-    adapter.fail_start = true;
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.fail_starts.store(usize::MAX, std::sync::atomic::Ordering::SeqCst);
     let h = harness(adapter);
+    let notices = h.core.notices();
     h.send("hi");
     let seen = h.collect_until(is_status(ChatStatus::Error));
 
     assert_eq!(type_names(&seen), ["user-message", "status", "error", "status"]);
-    assert!(
-        matches!(&seen[2], AgentEvent::Error { message, fatal: true } if message.contains("not installed"))
-    );
+    // The message says where Bhippi looked and what to do.
+    assert!(matches!(
+        &seen[2],
+        AgentEvent::Error { message, fatal: true }
+            if message.contains("wasn't found in PATH or its usual install folders")
+                && message.contains("Settings › Providers")
+    ));
     assert_eq!(h.stored_status(), ChatStatus::Error);
     assert_eq!(h.stored_events().len(), 4);
+    // The UI is asked to detect agents again.
+    assert_eq!(notices.try_recv(), Ok(HubNotice::AgentMissing("scripted".into())));
+}
+
+#[test]
+fn a_start_that_finds_no_cli_is_retried_once() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    // The CLI is missing for one start (an updater is swapping it), then back.
+    adapter.fail_starts.store(1, std::sync::atomic::Ordering::SeqCst);
+    let h = harness(adapter);
+    h.send("hi");
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Error { .. })), "{seen:?}");
+    assert_eq!(lock(&h.starts).len(), 1);
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, hi"))
+    );
 }
 
 #[test]
@@ -967,6 +998,100 @@ fn switching_agent_starts_fresh_without_resuming() {
     h.send("two");
     h.collect_until(|e| matches!(e, AgentEvent::Status { status: ChatStatus::Error }));
     assert_eq!(lock(&h.store).native_session_id(&h.target.chat_id).unwrap(), None);
+}
+
+/// Two scripted agents ("scripted" and "other") on one chat.
+fn two_agents() -> (Harness, ScriptedAdapterParts) {
+    let first = ScriptedAdapter::new(Script::Reply);
+    let mut other = ScriptedAdapter::new(Script::Reply);
+    other.id = "other";
+    let parts =
+        ScriptedAdapterParts { received: other.received.clone(), starts: other.starts.clone() };
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let starts = first.starts.clone();
+    let (core, updates) = Core::new(store.clone(), vec![Arc::new(first), Arc::new(other)]).unwrap();
+    let target = ChatTarget {
+        chat_id: chat.id,
+        agent_id: "scripted".into(),
+        cwd: project.path.into(),
+        settings: ChatSettings::default(),
+    };
+    (Harness { core, updates, store, target, starts }, parts)
+}
+
+struct ScriptedAdapterParts {
+    received: Arc<Mutex<Vec<String>>>,
+    starts: Arc<Mutex<Vec<StartOptions>>>,
+}
+
+#[test]
+fn switching_agent_carries_a_summary_of_the_conversation() {
+    let (mut h, other) = two_agents();
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    h.target.agent_id = "other".into();
+    h.send("Now add tests");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let starts = lock(&other.starts);
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].resume_id, None);
+    let received = lock(&other.received).clone();
+    assert_eq!(received.len(), 1);
+    let first = &received[0];
+    assert!(first.starts_with("[Continuing an earlier conversation]"), "{first}");
+    assert!(first.contains("Fix the login page"), "{first}");
+    assert!(first.contains("Hello, Fix the login page"), "{first}");
+    assert!(first.ends_with("The user's message:\n\nNow add tests"), "{first}");
+    drop(starts);
+
+    // Later messages in that session are passed as they are.
+    h.send("Thanks");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&other.received)[1], "Thanks");
+}
+
+#[test]
+fn a_chat_switched_while_the_app_was_closed_also_gets_the_summary() {
+    let (h, _) = two_agents();
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    drop(h.core);
+
+    // As the UI does when the picker switches an unavailable chat's agent:
+    // the new agent is saved and the old native session is forgotten.
+    {
+        let store = lock(&h.store);
+        store.set_native_session_id(&h.target.chat_id, None).unwrap();
+        store
+            .set_chat_settings(&h.target.chat_id, "other", None, None, PermissionMode::Ask)
+            .unwrap();
+    }
+    let mut other = ScriptedAdapter::new(Script::Reply);
+    other.id = "other";
+    let received = other.received.clone();
+    let (core, updates) = Core::new(h.store.clone(), vec![Arc::new(other)]).unwrap();
+    let target = ChatTarget { agent_id: "other".into(), ..h.target.clone() };
+    let h2 = Harness { core, updates, store: h.store.clone(), target, starts: Arc::default() };
+    h2.send("Continue");
+    h2.collect_until(is_status(ChatStatus::Idle));
+    let first = lock(&received)[0].clone();
+    assert!(first.contains("Hello, Fix the login page"), "{first}");
+    assert!(first.ends_with("Continue"), "{first}");
+}
+
+#[test]
+fn a_new_chat_gets_its_message_unchanged() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("hi");
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(
+        seen.iter()
+            .any(|e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, hi"))
+    );
 }
 
 // ----- Accounts -----
