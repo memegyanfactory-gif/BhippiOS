@@ -8,8 +8,8 @@
 //! says "inferred".
 
 use bhippi_protocol::{
-    ExhaustedReason, FileChange, McpServerRef, ModelInfo, PermissionMode, PlanItem, PlanItemStatus,
-    UserInput,
+    ExhaustedReason, FileChange, LimitWindow, McpServerRef, ModelInfo, PermissionMode, PlanItem,
+    PlanItemStatus, UserInput, plan_display, window_label_for_minutes,
 };
 use serde_json::{Map, Value, json};
 
@@ -374,12 +374,28 @@ pub(crate) fn compact_json(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// The latest reading of one rate-limit bucket (`RateLimitSnapshot`, verified).
+/// One window of a bucket (`RateLimitWindow`, verified: `{usedPercent:
+/// int32, windowDurationMins?: int64, resetsAt?: int64}`).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Window {
+    /// `primary` or `secondary`.
+    pub slot: &'static str,
+    pub used: f64,
+    pub minutes: Option<i64>,
+    pub resets_at: Option<i64>,
+}
+
+/// The latest reading of one rate-limit bucket (`RateLimitSnapshot`,
+/// verified: `{limitId?, limitName?, primary?, secondary?, planType?,
+/// rateLimitReachedType?, credits?, ...}`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct RateLimits {
-    /// `(usedPercent, resetsAt)` of the primary and secondary windows.
-    pub windows: Vec<(f64, Option<i64>)>,
+    pub windows: Vec<Window>,
     pub reached: Option<String>,
+    /// `planType` (`plus`, `pro`, `team`, ...).
+    pub plan: Option<String>,
+    /// `limitName`, for buckets other than the main `codex` one.
+    pub name: Option<String>,
 }
 
 impl RateLimits {
@@ -387,28 +403,69 @@ impl RateLimits {
     /// previous value (the schema says nullable metadata "does not clear a
     /// previously observed value").
     pub(crate) fn merge(&mut self, snapshot: &Value) {
-        let windows: Vec<(f64, Option<i64>)> = ["primary", "secondary"]
-            .iter()
-            .filter_map(|k| snapshot.get(*k).filter(|w| w.is_object()))
-            .map(|w| {
-                let used = w.get("usedPercent").and_then(Value::as_f64).unwrap_or(0.0);
-                (used, w.get("resetsAt").and_then(unix_seconds))
-            })
-            .collect();
-        if !windows.is_empty() {
-            self.windows = windows;
+        // Each window present replaces its slot; a null one keeps the last reading.
+        for slot in ["primary", "secondary"] {
+            let Some(w) = snapshot.get(slot).filter(|w| w.is_object()) else { continue };
+            let window = Window {
+                slot,
+                used: w.get("usedPercent").and_then(Value::as_f64).unwrap_or(0.0),
+                minutes: w.get("windowDurationMins").and_then(Value::as_i64),
+                resets_at: w.get("resetsAt").and_then(unix_seconds),
+            };
+            match self.windows.iter_mut().find(|old| old.slot == slot) {
+                Some(old) => *old = window,
+                None => self.windows.push(window),
+            }
         }
-        if let Some(reached) = snapshot.get("rateLimitReachedType").and_then(Value::as_str) {
-            self.reached = Some(reached.to_owned());
+        self.windows.sort_by_key(|w| w.slot != "primary");
+        let text = |k: &str| snapshot.get(k).and_then(Value::as_str).map(str::to_owned);
+        if let Some(reached) = text("rateLimitReachedType") {
+            self.reached = Some(reached);
+        }
+        if let Some(plan) = text("planType") {
+            self.plan = Some(plan);
+        }
+        if let Some(name) = text("limitName").or_else(|| text("normalModelSlug")) {
+            self.name = Some(name);
         }
     }
 
     /// When the account can be used again: the latest reset among the full
     /// windows. `None` when no window is full (a guess would be worse).
     pub(crate) fn resets_at(&self) -> Option<i64> {
-        self.windows.iter().filter(|(used, _)| *used >= 100.0).filter_map(|(_, at)| *at).max()
+        self.windows.iter().filter(|w| w.used >= 100.0).filter_map(|w| w.resets_at).max()
+    }
+
+    /// The bucket's windows as the UI lists them, labelled by length
+    /// ("5-hour limit", "Weekly limit"); a bucket other than the main one
+    /// adds its name ("Weekly limit · GPT-5.5 Mini").
+    pub(crate) fn limit_windows(&self, id: &str) -> Vec<LimitWindow> {
+        let suffix = (id != MAIN_LIMIT).then(|| self.name.clone().unwrap_or_else(|| id.to_owned()));
+        self.windows
+            .iter()
+            .map(|w| {
+                let label = window_label_for_minutes(w.minutes);
+                LimitWindow {
+                    kind: format!("{id}:{}", w.slot),
+                    label: match &suffix {
+                        Some(name) => format!("{label} · {name}"),
+                        None => label,
+                    },
+                    used_pct: w.used,
+                    resets_at: w.resets_at,
+                }
+            })
+            .collect()
+    }
+
+    /// The plan as shown ("Plus", "Pro Lite").
+    pub(crate) fn plan_name(&self) -> Option<String> {
+        self.plan.as_deref().and_then(plan_display)
     }
 }
+
+/// The main bucket's `limitId` (verified in the schema's description).
+pub(crate) const MAIN_LIMIT: &str = "codex";
 
 /// `resetsAt` as Unix seconds. The schema only says int64; the docs say Unix
 /// seconds. A value that can only be milliseconds is converted (inferred).

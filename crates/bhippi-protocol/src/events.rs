@@ -282,6 +282,14 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resets_at: Option<i64>,
     },
+    /// The account's plan limits as the CLI last reported them: every
+    /// window it tracks (5-hour, weekly, ...). Not kept in the chat's log:
+    /// the core keeps the latest reading per account instead.
+    UsageLimits {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<String>,
+        windows: Vec<crate::LimitWindow>,
+    },
     /// Written by the core, never by an adapter: the chat's account ran out
     /// (`reason`) and the turn continues on another account of the same
     /// agent. `from` and `to` are the accounts' labels.
@@ -412,6 +420,7 @@ impl AgentEvent {
             Self::Usage { .. } => "usage",
             Self::Status { .. } => "status",
             Self::AccountExhausted { .. } => "account-exhausted",
+            Self::UsageLimits { .. } => "usage-limits",
             Self::AccountSwitched { .. } => "account-switched",
             Self::NoAccountAvailable { .. } => "no-account-available",
             Self::AccountResumed { .. } => "account-resumed",
@@ -452,6 +461,15 @@ mod tests {
                 resets_at: Some(2),
             },
             AgentEvent::NoAccountAvailable { resets_at: None },
+            AgentEvent::UsageLimits {
+                plan: Some("Team".into()),
+                windows: vec![crate::LimitWindow {
+                    kind: "five_hour".into(),
+                    label: "5-hour limit".into(),
+                    used_pct: 3.0,
+                    resets_at: Some(1_795_805_400),
+                }],
+            },
             AgentEvent::AccountResumed { account: "Work".into() },
             AgentEvent::Handoff {
                 handoff_id: "h".into(),

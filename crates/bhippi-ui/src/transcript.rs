@@ -588,6 +588,8 @@ impl Transcript {
                     | ChatStatus::Error => self.resolve_pending_where(|_| true),
                 }
             }
+            // Shown by the composer's ring, not in the transcript.
+            AgentEvent::UsageLimits { .. } => None,
             AgentEvent::AccountExhausted { reason, resets_at } => Some(self.push(
                 None,
                 TranscriptItem::AccountNotice(AccountNotice {

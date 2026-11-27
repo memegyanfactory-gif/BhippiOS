@@ -152,15 +152,18 @@ impl Session {
         t: Transport,
         name: String,
         session_id: String,
+        plan: Option<String>,
         commands: async_channel::Receiver<SessionCommand>,
         events: async_channel::Sender<AgentEvent>,
     ) -> Self {
+        let mut tr = Translator::new(Some(session_id));
+        tr.set_plan(plan);
         Self {
             t,
             name,
             commands,
             events,
-            tr: Translator::new(Some(session_id)),
+            tr,
             turn: None,
             queued: VecDeque::new(),
             approvals: Vec::new(),

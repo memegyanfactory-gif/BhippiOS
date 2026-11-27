@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub use bhippi_protocol::LimitsSnapshot;
 pub use bhippi_protocol::WorkspaceMode;
 pub use bhippi_protocol::{Account, AccountKind, SwitchStrategy};
 use bhippi_protocol::{
@@ -40,6 +41,9 @@ pub struct ChatWorkspace {
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// Settings keys of plan-limits readings: `usage-limits:<account key>`.
+const LIMITS_PREFIX: &str = "usage-limits:";
 
 /// Each entry runs once, in order. `PRAGMA user_version` records how many have run.
 const MIGRATIONS: &[&str] = &[
@@ -928,6 +932,47 @@ impl Store {
         Ok(())
     }
 
+    /// Keeps an account's latest plan-limits reading under `key`
+    /// ([`bhippi_protocol::limits_key`]). A reading without windows only
+    /// updates the plan of the one kept.
+    pub fn set_usage_limits(&self, key: &str, snapshot: &LimitsSnapshot) -> Result<()> {
+        let mut snapshot = snapshot.clone();
+        if snapshot.windows.is_empty() {
+            let Some(old) = self.usage_limits(key)? else { return Ok(()) };
+            snapshot.windows = old.windows;
+            snapshot.plan = snapshot.plan.or(old.plan);
+        }
+        let text = serde_json::to_string(&snapshot)?;
+        self.set_setting(&format!("{LIMITS_PREFIX}{key}"), &text)
+    }
+
+    /// The latest plan-limits reading kept under `key`, if any (an
+    /// unreadable one counts as none).
+    pub fn usage_limits(&self, key: &str) -> Result<Option<LimitsSnapshot>> {
+        Ok(self
+            .get_setting(&format!("{LIMITS_PREFIX}{key}"))?
+            .and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    /// Every kept plan-limits reading, by key.
+    pub fn all_usage_limits(&self) -> Result<Vec<(String, LimitsSnapshot)>> {
+        let mut stmt =
+            self.conn.prepare("SELECT key, value FROM settings WHERE key LIKE ?1 ORDER BY key")?;
+        let rows = stmt.query_map([format!("{LIMITS_PREFIX}%")], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (key, text) = row?;
+            if let (Some(key), Ok(snapshot)) =
+                (key.strip_prefix(LIMITS_PREFIX), serde_json::from_str(&text))
+            {
+                out.push((key.to_owned(), snapshot));
+            }
+        }
+        Ok(out)
+    }
+
     /// The chat's events stored after sequence number `after_seq`, in order.
     pub fn events_after(&self, chat_id: &str, after_seq: i64) -> Result<Vec<AgentEvent>> {
         let mut stmt = self
@@ -1387,6 +1432,50 @@ mod tests {
         let store = Store::open_in_memory().unwrap();
         let project = store.add_project(r"D:\Projects\demo-app").unwrap();
         (store, project)
+    }
+
+    #[test]
+    fn usage_limits_are_kept_per_account() {
+        let store = Store::open_in_memory().unwrap();
+        let window = |pct: f64| bhippi_protocol::LimitWindow {
+            kind: "five_hour".into(),
+            label: "5-hour limit".into(),
+            used_pct: pct,
+            resets_at: Some(100),
+        };
+        let snap = |agent: &str, plan: Option<&str>, windows| LimitsSnapshot {
+            agent_id: agent.into(),
+            plan: plan.map(Into::into),
+            windows,
+            updated_at_ms: 1,
+        };
+        assert_eq!(store.usage_limits("claude:default").unwrap(), None);
+        store
+            .set_usage_limits("claude:default", &snap("claude", Some("Team"), vec![window(3.0)]))
+            .unwrap();
+        store
+            .set_usage_limits("acc-work", &snap("claude", Some("Max"), vec![window(70.0)]))
+            .unwrap();
+        // A later reading replaces the account's own, not the other's.
+        store
+            .set_usage_limits("claude:default", &snap("claude", Some("Team"), vec![window(5.0)]))
+            .unwrap();
+        assert_eq!(store.usage_limits("claude:default").unwrap().unwrap().windows[0].used_pct, 5.0);
+        assert_eq!(store.usage_limits("acc-work").unwrap().unwrap().windows[0].used_pct, 70.0);
+        // No windows: the plan changes, the last windows stay.
+        store.set_usage_limits("acc-work", &snap("claude", Some("Pro"), Vec::new())).unwrap();
+        let work = store.usage_limits("acc-work").unwrap().unwrap();
+        assert_eq!((work.plan.as_deref(), work.windows.len()), (Some("Pro"), 1));
+        // ... and nothing is kept for an account never read.
+        store.set_usage_limits("codex:default", &snap("codex", None, Vec::new())).unwrap();
+        assert_eq!(store.usage_limits("codex:default").unwrap(), None);
+        let keys: Vec<String> =
+            store.all_usage_limits().unwrap().into_iter().map(|(k, _)| k).collect();
+        assert_eq!(keys, ["acc-work", "claude:default"]);
+        // An unreadable reading counts as none.
+        store.set_setting("usage-limits:broken", "{not json").unwrap();
+        assert_eq!(store.usage_limits("broken").unwrap(), None);
+        assert_eq!(store.all_usage_limits().unwrap().len(), 2);
     }
 
     #[test]

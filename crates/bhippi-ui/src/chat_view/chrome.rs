@@ -183,14 +183,10 @@ impl ChatView {
                 })
         });
 
-        let usage = (!self.usage_limits.is_empty()).then(|| {
-            let text = self
-                .usage_limits
-                .iter()
-                .map(|(label, percent)| format!("{label} {percent}%"))
-                .collect::<Vec<_>>()
-                .join(" · ");
-            crate::kit::chip(Some(Icon::Gauge), text, theme)
+        let usage = self.limits.snapshot.as_ref().and_then(|snapshot| {
+            let now = bhippi_protocol::now_ms() / 1000;
+            let text = crate::limits::chip_text(snapshot, now)?;
+            Some(crate::kit::chip(Some(Icon::Gauge), text, theme))
         });
 
         div()
@@ -837,7 +833,7 @@ impl ChatView {
                     .children(connection)
                     .child(div().flex_1().min_w_0())
                     .children(self.render_model_chip(fit.model_label, theme, cx))
-                    .when(fit.ring, |row| row.children(self.render_context_ring(theme)))
+                    .when(fit.ring, |row| row.children(self.render_context_ring(theme, cx)))
                     .child(mic)
                     .child(div().flex_none().w(px(ROW_GAP)))
                     .child(button),

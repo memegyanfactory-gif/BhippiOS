@@ -27,6 +27,7 @@ pub mod graph;
 pub mod hover;
 pub mod icons;
 pub mod kit;
+pub mod limits;
 pub mod logos;
 pub mod markdown;
 pub mod status;
@@ -35,8 +36,9 @@ pub mod text_input;
 pub mod theme;
 pub mod transcript;
 
-pub use chat_view::{ChatDemo, ChatRequest, ChatView, ChatViewEvent, UsageLimit};
+pub use chat_view::{ChatDemo, ChatRequest, ChatView, ChatViewEvent};
 pub use composer::{ComposerChoice, ProviderOption, ProviderStatus};
+pub use limits::ChatLimits;
 pub use text_input::{TextInput, TextInputEvent};
 pub use transcript::{Transcript, TranscriptItem};
 

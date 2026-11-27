@@ -290,6 +290,54 @@ pub(crate) fn rate_limit(event: &Value) -> Option<RateLimit> {
     })
 }
 
+/// The order windows are listed in: the session window first.
+const WINDOW_ORDER: [&str; 5] =
+    ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"];
+
+/// The limit windows of a `rate_limit_event`, by `rateLimitType`. Verified
+/// (2.1.331, captured live): `rate_limit_info.unifiedWindows` holds every
+/// tracked window as `{utilization: 0–1 fraction (can pass 1), resetsAt:
+/// Unix seconds, status?, surpassedThreshold?}` for `five_hour`,
+/// `seven_day` and `seven_day_overage_included`; it is absent for API-key,
+/// Bedrock and Vertex sessions. The top-level `rateLimitType` /
+/// `utilization` / `resetsAt` describe the window currently limiting
+/// (which can be `seven_day_opus` or `seven_day_sonnet`, never in
+/// `unifiedWindows`); it is used only when it carries a `utilization`.
+/// `overage` (usage credits) is not a plan window and is skipped.
+pub(crate) fn limit_windows(event: &Value) -> Vec<(String, f64, Option<i64>)> {
+    let Some(info) = event.get("rate_limit_info") else { return Vec::new() };
+    let seconds = |v: &Value| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64));
+    let mut windows: Vec<(String, f64, Option<i64>)> = Vec::new();
+    if let Some(unified) = info.get("unifiedWindows").and_then(Value::as_object) {
+        for (kind, window) in unified {
+            let Some(used) = window.get("utilization").and_then(Value::as_f64) else { continue };
+            windows.push((kind.clone(), used * 100.0, window.get("resetsAt").and_then(seconds)));
+        }
+    }
+    if let (Some(kind), Some(used)) = (
+        info.get("rateLimitType").and_then(Value::as_str),
+        info.get("utilization").and_then(Value::as_f64),
+    ) && !windows.iter().any(|(k, ..)| k == kind)
+    {
+        windows.push((kind.to_owned(), used * 100.0, info.get("resetsAt").and_then(seconds)));
+    }
+    windows.retain(|(kind, used, _)| kind != "overage" && used.is_finite());
+    windows
+}
+
+/// Sorts windows into [`WINDOW_ORDER`] (unknown kinds last, by name).
+pub(crate) fn window_rank(kind: &str) -> (usize, String) {
+    let ix = WINDOW_ORDER.iter().position(|k| *k == kind).unwrap_or(WINDOW_ORDER.len());
+    (ix, kind.to_owned())
+}
+
+/// The plan of the `initialize` response's `account` (verified:
+/// `subscriptionType: "Claude Team"`; the fake agent sends `"max"`).
+pub(crate) fn plan(response: &Value) -> Option<String> {
+    let raw = response.pointer("/account/subscriptionType").and_then(Value::as_str)?;
+    bhippi_protocol::plan_display(raw)
+}
+
 /// Why a failed turn means the account cannot serve this chat now.
 ///
 /// `api_error` is the assistant message's `error` field (verified enum:

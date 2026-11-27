@@ -252,13 +252,21 @@ pub fn run(
                     }
                     "avatar-picker" => workspace.demo_avatar_picker(true, cx),
                     // Restyle step 5: the focused chat made up in memory.
-                    "home" | "chat-working" | "chat-failed" | "composer-queue" => {
+                    "home" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits" => {
                         let demo = match show.as_str() {
                             "home" => bhippi_ui::ChatDemo::Home,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
                             "chat-failed" => bhippi_ui::ChatDemo::Failed,
+                            "usage-limits" => bhippi_ui::ChatDemo::Limits,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
+                        // The popover hangs off the composer's ring, which a
+                        // narrow split pane hides: show the chat alone.
+                        if show == "usage-limits"
+                            && let Some(id) = workspace.open_chats().1
+                        {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
                         if let Some(view) =
                             workspace.open_chats().1.and_then(|id| workspace.chat_view(&id).cloned())
                         {

@@ -12,7 +12,7 @@
 use bhippi_ui::kit::Ellipsis as _;
 use std::collections::{HashMap, HashSet};
 
-use bhippi_protocol::{Account, AccountKind, ChatStatus};
+use bhippi_protocol::{Account, AccountKind, ChatStatus, LimitsSnapshot};
 use bhippi_store::{LimitHit, UsageRow};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Segment};
@@ -44,6 +44,8 @@ pub(super) struct UsageState {
     rows: Vec<UsageRow>,
     hits: Vec<LimitHit>,
     accounts: Vec<Account>,
+    /// The latest plan-limits reading of each account, by limits key.
+    limits: HashMap<String, LimitsSnapshot>,
     loaded: bool,
 }
 
@@ -60,6 +62,7 @@ impl Default for UsageState {
             rows: Vec::new(),
             hits: Vec::new(),
             accounts: Vec::new(),
+            limits: HashMap::new(),
             loaded: false,
         }
     }
@@ -103,9 +106,15 @@ impl Workspace {
     pub(super) fn load_usage(&mut self, _cx: &mut Context<Self>) {
         let since = ud::query_since(now_ms(), local_offset(), Range::Quarter);
         let read = self.with_store(|s| {
-            Ok((s.usage_since(since)?, s.limit_hits_since(since)?, s.list_accounts(None)?))
+            Ok((
+                s.usage_since(since)?,
+                s.limit_hits_since(since)?,
+                s.list_accounts(None)?,
+                s.all_usage_limits()?,
+            ))
         });
-        if let Some((mut rows, hits, accounts)) = read {
+        if let Some((mut rows, hits, accounts, limits)) = read {
+            self.usage.limits = limits.into_iter().collect();
             // A chat that never chose an account ran on its agent's own sign-in.
             for row in &mut rows {
                 if row.account_id.is_none() {
@@ -530,6 +539,22 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// The latest plan-limits reading of an account group: under its own id,
+    /// or (for the agent's own sign-in) under `<agent>:default`, the newer.
+    fn account_limits(&self, group: &Group) -> Option<&LimitsSnapshot> {
+        let own = self.usage.limits.get(&group.key);
+        let is_default = group.key == bhippi_protocol::limits_key(&group.provider, None)
+            || self
+                .usage
+                .accounts
+                .iter()
+                .any(|a| a.id == group.key && a.kind == AccountKind::Default);
+        let default = is_default
+            .then(|| self.usage.limits.get(&bhippi_protocol::limits_key(&group.provider, None)))
+            .flatten();
+        [own, default].into_iter().flatten().max_by_key(|l| l.updated_at_ms)
+    }
+
     /// The account nearest a limit: one used up now, else the one that ran
     /// out most often in the range.
     fn closest_limit(&self, s: &Summary) -> (String, String) {
@@ -545,6 +570,20 @@ impl Workspace {
         {
             let hours = (account.exhausted_until.unwrap_or(now) - now).max(0) as f64 / 3600.;
             return (account.label.clone(), format!("Used up · resets in {hours:.1} h"));
+        }
+        // The fullest window any account reported.
+        let fullest = s
+            .accounts
+            .iter()
+            .filter_map(|g| Some((g, self.account_limits(g)?.most_used(now)?)))
+            .max_by(|(_, a), (_, b)| a.used_at(now).total_cmp(&b.used_at(now)));
+        if let Some((group, window)) = fullest {
+            let mut line = format!("{} {}%", window.label, window.shown_pct(now));
+            let reset = bhippi_ui::limits::reset_text_local(window.resets_at, now);
+            if !reset.is_empty() {
+                line.push_str(&format!(" · {}", reset.replacen("Resets", "resets", 1)));
+            }
+            return (self.account_names(group).0, line);
         }
         match s.hits_by_account.iter().max_by_key(|(k, n)| (**n, std::cmp::Reverse((*k).clone()))) {
             Some((key, n)) => {
@@ -639,7 +678,11 @@ impl Workspace {
         let now = chrono::Utc::now().timestamp();
         let mut cards = div().flex().flex_wrap().gap(px(SPACE_LG));
         for group in &groups {
-            let (name, line, account) = self.account_names(group);
+            let (name, mut line, account) = self.account_names(group);
+            let reading = self.account_limits(group).filter(|l| !l.windows.is_empty());
+            if let Some(plan) = reading.and_then(|l| l.plan.as_ref()) {
+                line.push_str(&format!(" · {plan}"));
+            }
             let (pill, pill_color) = match account {
                 Some(a) if a.needs_login => ("SIGN IN", theme.warn),
                 Some(a) if !a.enabled => ("OFF", theme.text_faint),
@@ -664,9 +707,31 @@ impl Workspace {
                     Some(n) => {
                         format!("Ran out {n} time{} in this range", if *n == 1 { "" } else { "s" })
                     }
+                    None if reading.is_some() => String::new(),
+                    None if !bhippi_protocol::reports_usage_limits(&group.provider) => {
+                        "This agent doesn't report usage limits.".into()
+                    }
                     None => "No limits reported yet.".into(),
                 },
             };
+            // The meters, as in the composer's usage popover.
+            let meters = reading.map(|l| {
+                let now = chrono::Utc::now().timestamp();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_MD))
+                    .pt(px(SPACE_SM))
+                    .children(
+                        l.windows.iter().map(|w| bhippi_ui::limits::window_row(w, now, theme)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(bhippi_ui::limits::updated_text(l.updated_at_ms, now_ms())),
+                    )
+            });
             // An e-mail address as the label is masked until the eye is pressed.
             let label = account.map(|a| a.label.clone()).unwrap_or_default();
             let is_email = label.contains('@');
@@ -750,13 +815,16 @@ impl Workspace {
                                     .child(line),
                             )
                             .children(email)
-                            .child(
-                                div()
-                                    .pt(px(SPACE_SM))
-                                    .text_size(px(TEXT_META))
-                                    .text_color(theme.text_muted)
-                                    .child(limits),
-                            ),
+                            .children(meters)
+                            .when(!limits.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .pt(px(SPACE_SM))
+                                        .text_size(px(TEXT_META))
+                                        .text_color(theme.text_muted)
+                                        .child(limits),
+                                )
+                            }),
                     )
                     .child(div().h(px(1.)).bg(theme.border))
                     .child(

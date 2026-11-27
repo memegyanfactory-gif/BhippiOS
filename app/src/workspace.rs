@@ -996,6 +996,40 @@ impl Workspace {
                 view.set_provider_locked(started, cx);
             });
         }
+        self.push_limits(cx);
+    }
+
+    /// The plan limits of the account a chat runs on: its own account, else
+    /// the agent's own sign-in. What its ring, popover and header show.
+    fn chat_limits(&mut self, chat_id: &str, agent_id: &str) -> bhippi_ui::ChatLimits {
+        let supported = bhippi_protocol::reports_usage_limits(agent_id);
+        let snapshot = if supported {
+            let (chat_id, agent_id) = (chat_id.to_string(), agent_id.to_string());
+            self.with_store(move |s| {
+                let account = s.chat_account_id(&chat_id)?;
+                s.usage_limits(&bhippi_protocol::limits_key(&agent_id, account.as_deref()))
+            })
+            .flatten()
+        } else {
+            None
+        };
+        bhippi_ui::ChatLimits { supported, snapshot }
+    }
+
+    /// Gives every open chat view its account's latest plan limits.
+    pub(super) fn push_limits(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<(Entity<ChatView>, String, String)> = self
+            .panes
+            .iter()
+            .filter_map(|pane| {
+                let chat = self.chats.iter().find(|c| c.id == pane.chat_id)?;
+                Some((pane.view.clone(), chat.id.clone(), chat.agent_id.clone()))
+            })
+            .collect();
+        for (view, chat_id, agent_id) in open {
+            let limits = self.chat_limits(&chat_id, &agent_id);
+            view.update(cx, |view, cx| view.set_limits(limits, cx));
+        }
     }
 
     /// The providers a composer's model picker offers, with their status and models.
@@ -1338,6 +1372,11 @@ impl Workspace {
                 ChatRequest::Appearance | ChatRequest::Terminal | ChatRequest::Orchestrator => {
                     cx.emit(WorkspaceEvent::ChatRequest(request.clone()));
                 }
+                // "See all" in the composer's usage popover: that provider's tab.
+                ChatRequest::OpenUsage { agent_id } => {
+                    self.usage.tab = agent_id.clone();
+                    self.show_panel(PaneTab::Usage, window, cx);
+                }
             },
         }
         cx.notify();
@@ -1381,6 +1420,15 @@ impl Workspace {
             }
             self.note_turn_end(&update.chat_id, before, *status);
             self.notify_status(&update.chat_id, before, *status, cx);
+        }
+        // A new plan-limits reading: every chat on that account, and the
+        // Usage panel's cards, show it. It is not part of any transcript.
+        if matches!(update.event, AgentEvent::UsageLimits { .. }) {
+            self.push_limits(cx);
+            if self.is_panel_open(PaneTab::Usage) {
+                self.load_usage(cx);
+            }
+            return true;
         }
         if let Some(line) = activity_line(&update.event) {
             self.activity.entry(update.chat_id.clone()).or_default().last_line = Some(line);

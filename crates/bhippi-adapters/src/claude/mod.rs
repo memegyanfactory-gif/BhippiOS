@@ -246,7 +246,9 @@ impl AgentAdapter for ClaudeAdapter {
         let (events_tx, events_rx) = async_channel::unbounded();
         let _ = events_tx
             .try_send(AgentEvent::SessionReady { native_session_id: Some(session_id.clone()) });
-        let session = Session::new(transport, NAME.to_owned(), session_id, commands_rx, events_tx);
+        let plan = map::plan(&response);
+        let session =
+            Session::new(transport, NAME.to_owned(), session_id, plan, commands_rx, events_tx);
         tokio::spawn(session.run());
         Ok(SessionHandle { commands: commands_tx, events: events_rx })
     }

@@ -9,7 +9,8 @@
 //! `--include-partial-messages`), `assistant` (one or more per API message,
 //! each with full content blocks; `error` + `is_api_error_message` on API
 //! failures), `user` (tool results, `tool_use_result` holds the structured
-//! output), `rate_limit_event`, `result` (end of turn).
+//! output), `rate_limit_event` (plan limits: see [`map::limit_windows`]),
+//! `result` (end of turn).
 //!
 //! Subagents and background commands become tasks: an `Agent` (or older
 //! `Task`) tool call starts a subagent (`TaskStarted`, its id is the tool
@@ -24,7 +25,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use bhippi_protocol::{
-    AgentEvent, ExhaustedReason, FileChange, TaskKind, TaskStatus, ToolKind, now_ms,
+    AgentEvent, ExhaustedReason, FileChange, LimitWindow, TaskKind, TaskStatus, ToolKind,
+    claude_window_label, now_ms,
 };
 use serde_json::Value;
 
@@ -116,6 +118,10 @@ pub(crate) struct Translator {
     open_tools: Vec<String>,
     tasks: TaskBoard,
     rate_limit: Option<RateLimit>,
+    /// Every limit window reported so far: kind → (percent used, reset).
+    windows: std::collections::BTreeMap<(usize, String), (f64, Option<i64>)>,
+    /// The account's plan, from `initialize`.
+    plan: Option<String>,
     /// The turn's API error: (`error` code, HTTP status).
     api_error: Option<(Option<String>, Option<u64>)>,
     context_used: Option<u64>,
@@ -130,6 +136,10 @@ pub(crate) struct Translator {
 impl Translator {
     pub(crate) fn new(session_id: Option<String>) -> Self {
         Self { session_id, ..Self::default() }
+    }
+
+    pub(crate) fn set_plan(&mut self, plan: Option<String>) {
+        self.plan = plan;
     }
 
     pub(crate) fn session_id(&self) -> Option<&str> {
@@ -324,6 +334,31 @@ impl Translator {
     }
 
     /// Handles one output message; returns `Some` when it ended the turn.
+    /// A `rate_limit_event` with window readings: the account's limits, all
+    /// windows seen in this session (a later reading replaces an earlier one).
+    fn on_limit_windows(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) {
+        let windows = map::limit_windows(msg);
+        if windows.is_empty() {
+            return;
+        }
+        for (kind, used, resets_at) in windows {
+            self.windows.insert(map::window_rank(&kind), (used, resets_at));
+        }
+        out.push(AgentEvent::UsageLimits {
+            plan: self.plan.clone(),
+            windows: self
+                .windows
+                .iter()
+                .map(|((_, kind), (used, resets_at))| LimitWindow {
+                    kind: kind.clone(),
+                    label: claude_window_label(kind),
+                    used_pct: *used,
+                    resets_at: *resets_at,
+                })
+                .collect(),
+        });
+    }
+
     pub(crate) fn handle(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) -> Option<TurnResult> {
         let kind = msg.get("type").and_then(Value::as_str)?;
         let from_subagent = msg.get("parent_tool_use_id").is_some_and(|p| !p.is_null());
@@ -359,6 +394,7 @@ impl Translator {
                 if let Some(limit) = map::rate_limit(msg) {
                     self.rate_limit = Some(limit);
                 }
+                self.on_limit_windows(msg, out);
             }
             "result" => return Some(self.on_result(msg, out)),
             // keep_alive, tool_progress, other system subtypes, subagent output,
@@ -666,6 +702,69 @@ mod tests {
     const STREAMED_TURN: &str = include_str!("../../tests/fixtures/claude/streamed_turn.jsonl");
     /// Doc-derived: a usage-limit failure.
     const USAGE_LIMIT: &str = include_str!("../../tests/fixtures/claude/usage_limit.jsonl");
+
+    /// Captured live from `claude` 2.1.331 (`-p "Reply with OK" --model
+    /// haiku --output-format stream-json --verbose`) on a Team plan; ids
+    /// replaced.
+    const RATE_LIMITS: &str = include_str!("../../tests/fixtures/claude/rate_limits.jsonl");
+
+    #[test]
+    fn captured_rate_limit_event_reports_every_window() {
+        let mut t = Translator::new(None);
+        t.set_plan(map::plan(&serde_json::json!({
+            "account": { "subscriptionType": "Claude Team", "apiProvider": "firstParty" }
+        })));
+        let (events, _) = feed(&mut t, RATE_LIMITS);
+        assert_eq!(
+            events,
+            vec![AgentEvent::UsageLimits {
+                plan: Some("Team".into()),
+                windows: vec![
+                    LimitWindow {
+                        kind: "five_hour".into(),
+                        label: "5-hour limit".into(),
+                        used_pct: 4.0,
+                        resets_at: Some(1_795_805_400),
+                    },
+                    LimitWindow {
+                        kind: "seven_day".into(),
+                        label: "Weekly · all models".into(),
+                        used_pct: 79.0,
+                        resets_at: Some(1_795_863_600),
+                    },
+                ],
+            }]
+        );
+    }
+
+    #[test]
+    fn limiting_window_outside_unified_windows_is_added_and_kept() {
+        let mut t = Translator::new(None);
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":200,"rateLimitType":"seven_day_opus","utilization":0.91,"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":100}}}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","unifiedWindows":{"five_hour":{"utilization":0.6,"resetsAt":100}}}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":5,"rateLimitType":"five_hour"}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"overage","utilization":0.2}}"#,
+        );
+        // The last two carry no reading (no utilization; overage is not a window).
+        assert_eq!(events.len(), 2, "{events:?}");
+        let AgentEvent::UsageLimits { plan, windows } = &events[1] else { panic!() };
+        assert_eq!(*plan, None);
+        let got: Vec<_> = windows.iter().map(|w| (w.kind.as_str(), w.used_pct.round())).collect();
+        assert_eq!(got, [("five_hour", 60.0), ("seven_day_opus", 91.0)]);
+        assert_eq!(windows[1].label, "Weekly · Opus");
+    }
+
+    #[test]
+    fn a_status_only_event_reports_no_limits() {
+        let mut t = Translator::new(None);
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1767225600,"rateLimitType":"five_hour"}}"#,
+        );
+        assert!(events.is_empty());
+    }
 
     #[test]
     fn captured_not_logged_in_turn() {
