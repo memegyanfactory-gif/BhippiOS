@@ -62,6 +62,17 @@ impl Shell {
             let (show, settings) = pets::load(&self.store);
             self.pet.show = show;
             self.pet.settings = settings;
+            // A start that never finished last time (the app froze or was
+            // closed mid-start): keep the pet off so Bhippi always opens.
+            if pets::start_was_interrupted(&self.store) {
+                pets::clear_starting(&self.store);
+                if self.pet.show {
+                    self.pet.show = false;
+                    pets::save(&self.store, false, &self.pet.settings);
+                    self.pet.notice =
+                        Some("The pet was turned off because it did not start last time.".into());
+                }
+            }
         }
         if !self.pet.show || self.hwnd == 0 {
             if self.pet.overlay.take().is_some() {
@@ -109,8 +120,10 @@ impl Shell {
         let data = crate::diagnostics::data_dir();
         let pet = library::load(&self.pet.settings.pet, data.as_deref())
             .or_else(|_| library::load("shiba", None));
+        pets::mark_starting(&self.store);
         let started =
             pet.and_then(|pet| Overlay::start(Arc::new(pet), self.pet.settings.clone(), self.hwnd));
+        pets::clear_starting(&self.store);
         match started {
             Ok(overlay) => {
                 let events = overlay.events();
@@ -126,6 +139,7 @@ impl Shell {
             }
             Err(err) => {
                 self.pet.show = false;
+                pets::save(&self.store, false, &self.pet.settings);
                 self.pet.notice = Some(format!("The pet could not start: {err}"));
             }
         }

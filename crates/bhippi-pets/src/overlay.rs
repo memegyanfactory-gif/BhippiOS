@@ -96,7 +96,18 @@ impl Overlay {
             .name("bhippi-pet".into())
             .spawn(move || run(pet, settings, app_hwnd, rx, ev_tx, ready_tx))
             .map_err(|e| e.to_string())?;
-        let hwnd = ready_rx.recv().map_err(|_| "the pet thread ended".to_string())??;
+        // Never hold Bhippi's UI thread for long: the pet only creates two
+        // small windows before answering.
+        let hwnd = match ready_rx.recv_timeout(std::time::Duration::from_secs(3)) {
+            Ok(answer) => answer?,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let _ = tx.send(Cmd::Quit);
+                return Err("the pet took too long to start".into());
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err("the pet thread ended".into());
+            }
+        };
         Ok(Self { tx, hwnd, events: ev_rx })
     }
 
@@ -391,8 +402,11 @@ fn run(
         monitors_at: None,
     };
     RT.with(|rt| *rt.borrow_mut() = Some(runtime));
-    with_rt(|rt| rt.apply_mode());
+    // Answer before attaching to Bhippi's window: making it the owner (and
+    // reordering against it) sends messages to Bhippi's UI thread, which is
+    // waiting for this answer, so doing it first deadlocked both.
     let _ = ready.send(Ok(pet_window.0 as isize));
+    with_rt(|rt| rt.apply_mode());
 
     let mut last = Instant::now();
     let mut last_env = Instant::now() - Duration::from_secs(10);

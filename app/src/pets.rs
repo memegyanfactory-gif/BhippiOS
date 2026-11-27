@@ -59,6 +59,22 @@ pub fn save(store: &SharedStore, show: bool, s: &PetSettings) {
     let _ = set(store, PERSONALITY_KEY, s.personality.map_or("", |p| p.as_str()));
 }
 
+/// Set while the pet is being started, cleared once it answered. Still set
+/// at the next launch means that start never finished.
+const STARTING_KEY: &str = "pet.starting";
+
+pub fn mark_starting(store: &SharedStore) {
+    let _ = crate::prefs::set(store, STARTING_KEY, "1");
+}
+
+pub fn clear_starting(store: &SharedStore) {
+    let _ = crate::prefs::set(store, STARTING_KEY, "");
+}
+
+pub fn start_was_interrupted(store: &SharedStore) -> bool {
+    crate::prefs::get(store, STARTING_KEY).as_deref() == Some("1")
+}
+
 thread_local! {
     /// Panels measured while drawing: key → (rect in physical client
     /// pixels, frame it was drawn in).
