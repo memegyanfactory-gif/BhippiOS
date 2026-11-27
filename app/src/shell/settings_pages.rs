@@ -492,7 +492,8 @@ impl Shell {
                 format!("Archived chats · {count}"),
                 [setting_block(
                     "Archived chats",
-                    "Newest first. Their history and worktrees are kept. Open or Restore puts a chat \n                     back in its project's list; Delete removes it and its history for good.",
+                    "Newest first. Their history and worktrees are kept. Open or Restore puts a chat \
+                     back in its project's list; Delete removes it and its history for good.",
                     list,
                 )],
             ))

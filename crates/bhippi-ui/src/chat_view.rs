@@ -1680,8 +1680,12 @@ impl ChatView {
                 .child(
                     div()
                         .flex()
+                        // In a narrow pane the button drops under the text
+                        // rather than squeezing it to a letter per line.
+                        .flex_wrap()
                         .items_center()
-                        .gap_3()
+                        .gap_x_3()
+                        .gap_y_2()
                         .w_full()
                         .max_w(px(COLUMN_WIDTH))
                         .px_4()
@@ -1691,8 +1695,8 @@ impl ChatView {
                         .border_1()
                         .border_color(theme.border)
                         .text_size(px(TEXT_UI))
-                        .child(icon(Icon::Info).size(px(16.)).text_color(theme.warn))
-                        .child(div().flex_1().min_w_0().child(message))
+                        .child(icon(Icon::Info).flex_none().size(px(16.)).text_color(theme.warn))
+                        .child(div().flex_1().min_w(px(140.)).child(message))
                         .child(
                             div()
                                 .id("provider-notice-action")
