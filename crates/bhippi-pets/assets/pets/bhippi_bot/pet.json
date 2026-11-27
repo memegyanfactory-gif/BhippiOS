@@ -117,5 +117,10 @@
         3
       ]
     }
+  },
+  "carry": {
+    "style": "stiff",
+    "weight": 1.2,
+    "wriggle": 0.2
   }
 }

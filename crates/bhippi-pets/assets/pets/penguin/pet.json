@@ -95,5 +95,10 @@
   },
   "signature": [
     "slide"
-  ]
+  ],
+  "carry": {
+    "style": "flap",
+    "weight": 1.1,
+    "wriggle": 0.6
+  }
 }

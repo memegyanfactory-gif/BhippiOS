@@ -102,5 +102,11 @@
   "signature": [
     "fly",
     "hoot"
-  ]
+  ],
+  "carry": {
+    "style": "flap",
+    "weight": 0.6,
+    "wriggle": 0.3,
+    "hovers": true
+  }
 }

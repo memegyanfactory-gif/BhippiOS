@@ -152,6 +152,8 @@
   },
   "carry": {
     "style": "struggle",
-    "smash_land": "smash_land"
+    "smash_land": "smash_land",
+    "weight": 2.6,
+    "wriggle": 0.9
   }
 }

@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from char_rig import (Canvas, Char, G, PAL, ellipse, generic, glyph, grid,  # noqa: E402
                       head_pixels, line_pts, rect, render, rgba, thick)
+from carry import carry_for  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_ASSETS = os.path.normpath(os.path.join(HERE, "..", "assets", "pets"))
@@ -1659,6 +1660,7 @@ def write_pet(c, imgs, effects, meta, assets):
         "size": [c.size, c.size], "anchor": [c.hip[0], c.ground], "facing": c.facing,
         "animations": anims, "signature": meta["signature"], "effects": fx,
     }
+    meta["carry"] = carry_for(c.id, meta.get("carry"))
     for k in ("moves", "carry", "reactions"):
         if meta.get(k):
             pet[k] = meta[k]

@@ -217,6 +217,8 @@
   "carry": {
     "style": "flail",
     "flip": true,
-    "hard_land": "hero_land"
+    "hard_land": "hero_land",
+    "weight": 0.8,
+    "wriggle": 0.6
   }
 }

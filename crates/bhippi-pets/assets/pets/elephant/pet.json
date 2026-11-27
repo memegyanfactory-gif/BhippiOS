@@ -117,5 +117,10 @@
       "count": 6,
       "gravity": true
     }
+  },
+  "carry": {
+    "style": "heavy",
+    "weight": 3.0,
+    "wriggle": 0.15
   }
 }

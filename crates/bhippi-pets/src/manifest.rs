@@ -163,7 +163,7 @@ pub struct AnimSpec {
 }
 
 /// How a pet hangs when picked up and comes down when let go (`"carry"`).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct CarrySpec {
     /// How it moves while held, for the record (the `dragged` strip shows
     /// it): limp, paddle, flap, struggle, spin, flail.
@@ -181,6 +181,27 @@ pub struct CarrySpec {
     /// The animation of a smash landing (shockwave and a crack).
     #[serde(default)]
     pub smash_land: Option<String>,
+    /// How heavy it hangs (1 = a cat): heavier swings slower, overshoots
+    /// less, is thrown less far and lands with a thump.
+    #[serde(default = "unit")]
+    pub weight: f32,
+    /// How much it squirms while held (0 = hangs still, 1 = a lot).
+    #[serde(default)]
+    pub wriggle: f32,
+}
+
+impl Default for CarrySpec {
+    fn default() -> Self {
+        Self {
+            style: String::new(),
+            flip: false,
+            hovers: false,
+            hard_land: None,
+            smash_land: None,
+            weight: 1.,
+            wriggle: 0.,
+        }
+    }
 }
 
 /// One effect's entry in `pet.json`.
@@ -456,6 +477,9 @@ fn effect_fires_with(name: &str, spec: &EffectSpec, anim: &str, signature: &[Str
     !signature.iter().any(|s| matches(s)) && signature.first().is_some_and(|s| s == anim)
 }
 
+fn unit() -> f32 {
+    1.
+}
 fn one() -> u32 {
     1
 }

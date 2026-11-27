@@ -773,3 +773,72 @@ fn built_in_heroes_do_their_moves_inside_the_screen() {
         assert!(started.len() >= need, "{id}: {started:?}");
     }
 }
+
+/// Every shipped pet: sensible carry settings, and picked up, swung round,
+/// thrown at the edges and left to roam (with its moves) on two monitors of
+/// different heights, it never leaves the work areas.
+#[test]
+fn every_shipped_pet_stays_inside_the_work_areas() {
+    let pets = crate::library::builtin();
+    assert!(pets.len() >= 21, "{}", pets.len());
+    for info in pets {
+        let id = info.id.as_str();
+        let pet = Arc::new(crate::library::load(id, None).unwrap_or_else(|e| panic!("{id}: {e}")));
+        assert!(pet.problems.is_empty(), "{id}: {:?}", pet.problems);
+        let m = &pet.manifest;
+        assert!(!m.carry.style.is_empty(), "{id} has a carry style");
+        assert!((0.3..=4.).contains(&m.carry.weight), "{id}: weight {}", m.carry.weight);
+        assert!((0. ..=2.).contains(&m.carry.wriggle), "{id}: wriggle {}", m.carry.wriggle);
+        for a in m.carry.hard_land.iter().chain(m.carry.smash_land.iter()) {
+            assert!(m.animations.contains_key(a), "{id}: {a}");
+        }
+        for a in ["dragged", "land"] {
+            assert!(m.animations.contains_key(a), "{id} has {a}");
+        }
+        let tuning = Tuning { scale: 3., personality: Personality::Hyper, reacts: true };
+        let mut e = Engine::new(pet.clone(), tuning, 21);
+        e.set_layout(two_monitors());
+        run_until(&mut e, 3., |e| e.body.ground.is_some());
+        // Picked up, swung in circles, dragged to each corner, thrown.
+        for (k, to) in [
+            Vec2::new(1880., 40.),
+            Vec2::new(-1240., 240.),
+            Vec2::new(40., 990.),
+            Vec2::new(900., 30.),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (_, t, w, h) = e.sprite_box();
+            let at = Vec2::new(e.sprite_box().0 + w / 2., t + h * 0.3);
+            e.grab(at);
+            let from = at;
+            for i in 0..40 {
+                let f = i as f32 / 40.;
+                let wob = (f * 12.).sin() * 60.;
+                e.drag_to(Vec2::new(
+                    from.x + (to.x - from.x) * f + wob,
+                    from.y + (to.y - from.y) * f,
+                ));
+                e.tick(1. / 60.);
+                assert_inside(&e);
+            }
+            assert!(e.is_dragged(), "{id}");
+            e.release();
+            let (landed, _) = run_until(&mut e, 10., |e| e.body.ground.is_some());
+            assert!(landed, "{id} throw {k}: {}", e.debug_line());
+        }
+        // Left alone with its moves.
+        let names = e.move_names();
+        let mut next = 0usize;
+        for _ in 0..60 * 40 {
+            e.tick(1. / 60.);
+            assert_inside(&e);
+            let calm = matches!(e.state, State::Idle { .. } | State::Sit { .. });
+            if calm && !names.is_empty() && e.body.ground.is_some() && e.rng.chance(0.02) {
+                e.start_move(&names[next % names.len()]);
+                next += 1;
+            }
+        }
+    }
+}

@@ -124,5 +124,9 @@
         6
       ]
     }
+  },
+  "carry": {
+    "style": "stiff",
+    "weight": 1.8
   }
 }

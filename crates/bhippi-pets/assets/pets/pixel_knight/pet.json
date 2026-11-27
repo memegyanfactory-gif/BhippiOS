@@ -102,5 +102,10 @@
     "shield",
     "charge"
   ],
-  "effects": {}
+  "effects": {},
+  "carry": {
+    "style": "heavy",
+    "weight": 1.8,
+    "wriggle": 0.3
+  }
 }

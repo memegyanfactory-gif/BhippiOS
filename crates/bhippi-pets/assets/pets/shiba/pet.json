@@ -95,5 +95,10 @@
   },
   "signature": [
     "zoomies"
-  ]
+  ],
+  "carry": {
+    "style": "paddle",
+    "weight": 1.0,
+    "wriggle": 0.7
+  }
 }

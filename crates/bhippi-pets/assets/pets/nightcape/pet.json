@@ -138,6 +138,8 @@
   "carry": {
     "style": "struggle",
     "flip": true,
-    "hard_land": "hero_land"
+    "hard_land": "hero_land",
+    "weight": 1.0,
+    "wriggle": 0.4
   }
 }

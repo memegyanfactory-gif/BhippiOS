@@ -102,5 +102,10 @@
     "panic",
     "cheer"
   ],
-  "effects": {}
+  "effects": {},
+  "carry": {
+    "style": "flail",
+    "weight": 0.8,
+    "wriggle": 1.3
+  }
 }

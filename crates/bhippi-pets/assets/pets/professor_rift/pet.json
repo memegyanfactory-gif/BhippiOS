@@ -145,5 +145,10 @@
         12
       ]
     }
+  },
+  "carry": {
+    "style": "flail",
+    "weight": 0.9,
+    "wriggle": 0.8
   }
 }

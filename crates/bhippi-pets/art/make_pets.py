@@ -23,6 +23,9 @@ import struct
 import sys
 import zlib
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from carry import carry_for  # noqa: E402
+
 TAU = math.tau
 
 
@@ -2581,6 +2584,7 @@ def write_pet(root, meta, anims, effects):
         if a.get("afterimages"):
             entry["afterimages"] = True
         doc["animations"][name] = entry
+    meta["carry"] = carry_for(meta["id"], meta.get("carry"))
     for k in ("moves", "carry", "reactions"):
         if meta.get(k):
             doc[k] = meta[k]

@@ -122,5 +122,10 @@
       "anim": "roar",
       "at_frame": 4
     }
+  },
+  "carry": {
+    "style": "struggle",
+    "weight": 1.7,
+    "wriggle": 0.8
   }
 }

@@ -177,6 +177,8 @@
     }
   },
   "carry": {
-    "style": "limp"
+    "style": "limp",
+    "weight": 0.9,
+    "wriggle": 0.2
   }
 }
