@@ -41,7 +41,11 @@
 //!   `sidebar-empty` (the first-start look, in memory only).
 //!   Keyboard focus rings as Tab leaves them: `focus-settings`,
 //!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
-//!   Rust file (syntax colours).
+//!   Rust file (syntax colours). The code editor (2026-11-27): `pane-editor`
+//!   (two tabs, an unsaved edit with its dirty dot and three carets),
+//!   `pane-editor-find` (the find bar with "word" and its matches),
+//!   `pane-editor-problems` (made-up cargo output in the Problems list and
+//!   the gutter; nothing is built). Nothing is saved.
 //!   `site-prompt`: an agent's "Mercury wants to use example.com" in the
 //!   Browser pane (nobody waits on it); `download-bar`: made-up download
 //!   bars (asking, saving, saved; nothing is downloaded); `pane-diff-split`:
@@ -376,9 +380,12 @@ pub fn run(
                                 let _ = std::fs::write(dir.join("src").join("main.rs"), DEMO_RUST);
                             }
                             // `pane-code`: the Files pane on a Rust file, for syntax colours.
-                            let code = show == "pane-code";
+                            let code = show == "pane-code" || show.starts_with("pane-editor");
                             let tabs = match show.as_str() {
                                 "pane-code" => "files".to_string(),
+                                "pane-editor" | "pane-editor-find" | "pane-editor-problems" => {
+                                    "files".to_string()
+                                }
                                 "pane-diff-split" | "pane-diff-search" => "diff".to_string(),
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 other => other.trim_start_matches("pane-").to_string(),
@@ -400,8 +407,17 @@ pub fn run(
                                 _ => {}
                             }
                             if tabs == "files" {
-                                workspace
-                                    .open_file(if code { "src/main.rs" } else { "README.md" }, cx);
+                                if show.starts_with("pane-editor") {
+                                    workspace.open_file("README.md", window, cx);
+                                }
+                                workspace.open_file(
+                                    if code { "src/main.rs" } else { "README.md" },
+                                    window,
+                                    cx,
+                                );
+                                if show.starts_with("pane-editor") {
+                                    workspace.demo_editor(&show, window, cx);
+                                }
                             }
                             if tabs.split('+').any(|t| t == "browser")
                                 && let Some(web) = workspace.web()
