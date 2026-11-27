@@ -46,6 +46,10 @@
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
+//!   `subagents-commands`: the Session pane's task list with a long
+//!   background script opened (its full command, Copy and output).
+//!   `home-draft`: the home screen with a three-line draft in the composer
+//!   (the quick chips stay under it).
 //!   Keyboard focus rings as Tab leaves them: `focus-settings`,
 //!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
 //!   Rust file (syntax colours). The code editor (2026-11-27): `pane-editor`
@@ -225,7 +229,7 @@ pub fn run(
                     }
                     // Made-up subagents (nothing runs them): the transcript's
                     // list and the Session pane, the task list, a subagent's steps.
-                    "subagents" | "subagents-tasks" | "subagent-detail" => {
+                    "subagents" | "subagents-tasks" | "subagents-commands" | "subagent-detail" => {
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "session", window, cx);
                         }
@@ -275,10 +279,11 @@ pub fn run(
                     }
                     "avatar-picker" => workspace.demo_avatar_picker(true, cx),
                     // Restyle step 5: the focused chat made up in memory.
-                    "home" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
+                    "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" => {
                         let demo = match show.as_str() {
                             "home" => bhippi_ui::ChatDemo::Home,
+                            "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
                             "chat-failed" => bhippi_ui::ChatDemo::Failed,
                             "usage-limits" => bhippi_ui::ChatDemo::Limits,
@@ -291,7 +296,7 @@ pub fn run(
                         // the question card and chips at a readable width).
                         if matches!(
                             show.as_str(),
-                            "usage-limits" | "question-card" | "composer-attachments"
+                            "usage-limits" | "question-card" | "composer-attachments" | "home-draft"
                         ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);

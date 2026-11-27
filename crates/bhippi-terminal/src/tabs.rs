@@ -64,7 +64,10 @@ impl Default for TerminalPrefs {
 
 struct Tab {
     id: TabId,
-    view: Entity<TerminalView>,
+    /// `None` when the program could not start: the tab shows `failure`.
+    view: Option<Entity<TerminalView>>,
+    /// Why it could not start, and the command line it tried.
+    failure: Option<(String, String)>,
     /// Set for raw-CLI tabs; shells use the title the program sets.
     fixed_title: Option<SharedString>,
     /// What to call the tab before the program sets a title.
@@ -75,7 +78,7 @@ struct Tab {
     dev_url: Option<String>,
     /// The program a raw-CLI tab runs (`None` for shells).
     program: Option<String>,
-    _subscription: Subscription,
+    _subscription: Option<Subscription>,
 }
 
 pub struct TerminalTabs {
@@ -121,8 +124,8 @@ impl TerminalTabs {
     pub fn set_prefs(&mut self, prefs: TerminalPrefs, cx: &mut Context<Self>) {
         let size = px(prefs.font_size);
         let cursor = prefs.cursor;
-        for tab in &self.tabs {
-            tab.view.update(cx, |view, cx| {
+        for view in self.tabs.iter().filter_map(|tab| tab.view.as_ref()) {
+            view.update(cx, |view, cx| {
                 view.set_font_size(size, cx);
                 view.set_cursor(cursor, cx);
             });
@@ -202,11 +205,36 @@ impl TerminalTabs {
             ..options
         };
         let program = options.program.clone();
+        let tried = match &program {
+            Some(program) => command_line(program, &options.args),
+            None => {
+                let mut args = vec!["-NoLogo".to_string()];
+                args.extend(options.args.iter().cloned());
+                command_line(crate::terminal::DEFAULT_SHELL, &args)
+            }
+        };
         let terminal = match Terminal::spawn(options) {
             Ok(terminal) => terminal,
             Err(err) => {
-                self.last_error = Some(spawn_error(&fallback_title, program.as_deref(), &err));
-                cx.notify();
+                // A tab of its own says what failed and what was run, so the
+                // error stays where the user looks (no toast over the app).
+                let message = spawn_error(&fallback_title, program.as_deref(), &err);
+                self.last_error = Some(message.clone());
+                let id = TabId(self.next_id);
+                self.next_id += 1;
+                self.tabs.push(Tab {
+                    id,
+                    view: None,
+                    failure: Some((message, tried)),
+                    title: fixed_title.clone().unwrap_or_else(|| fallback_title.clone()),
+                    fixed_title,
+                    fallback_title,
+                    exit: Some(ExitStatus { code: None }),
+                    dev_url: None,
+                    program,
+                    _subscription: None,
+                });
+                self.activate(id, window, cx);
                 return Err(err);
             }
         };
@@ -224,14 +252,15 @@ impl TerminalTabs {
         });
         self.tabs.push(Tab {
             id,
-            view,
+            view: Some(view),
+            failure: None,
             title: fixed_title.clone().unwrap_or_else(|| fallback_title.clone()),
             fixed_title,
             fallback_title,
             exit: None,
             dev_url: None,
             program: program.clone(),
-            _subscription: subscription,
+            _subscription: Some(subscription),
         });
         self.activate(id, window, cx);
         Ok(id)
@@ -268,7 +297,10 @@ impl TerminalTabs {
     /// Makes `id` the visible tab and focuses it.
     pub fn activate(&mut self, id: TabId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.iter().find(|tab| tab.id == id) else { return };
-        tab.view.read(cx).focus(window);
+        match &tab.view {
+            Some(view) => view.read(cx).focus(window),
+            None => self.focus_handle.focus(window),
+        }
         if self.active != Some(id) {
             self.active = Some(id);
             cx.emit(TerminalTabsEvent::Activated(id));
@@ -316,7 +348,14 @@ impl TerminalTabs {
     }
 
     pub fn view(&self, id: TabId) -> Option<&Entity<TerminalView>> {
-        self.tabs.iter().find(|tab| tab.id == id).map(|tab| &tab.view)
+        self.tabs.iter().find(|tab| tab.id == id).and_then(|tab| tab.view.as_ref())
+    }
+
+    /// Why `id` could not start and the command line it tried, for a tab
+    /// whose program did not start.
+    pub fn failure(&self, id: TabId) -> Option<(&str, &str)> {
+        let tab = self.tabs.iter().find(|tab| tab.id == id)?;
+        tab.failure.as_ref().map(|(message, tried)| (message.as_str(), tried.as_str()))
     }
 
     pub fn active_view(&self) -> Option<&Entity<TerminalView>> {
@@ -366,9 +405,27 @@ pub fn spawn_error(name: &str, program: Option<&str>, err: &anyhow::Error) -> St
             return format!("{name} is not installed here: {program} was not found.");
         }
     }
-    let message = err.to_string();
+    // The whole chain ("could not start x: %1 is not a valid Win32
+    // application"), first line only.
+    let message = format!("{err:#}");
     let first = message.lines().next().unwrap_or_default();
     format!("Could not start {name}: {first}")
+}
+
+/// `program args…` as one line the user can read or paste into a console:
+/// anything with spaces or quotes is quoted.
+pub fn command_line(program: &str, args: &[String]) -> String {
+    let quote = |part: &str| {
+        if part.is_empty() || part.contains([' ', '\t', '"']) {
+            format!("\"{}\"", part.replace('"', "\\\""))
+        } else {
+            part.to_string()
+        }
+    };
+    std::iter::once(quote(program))
+        .chain(args.iter().map(|a| quote(a)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// A short tab title from what a program set: shells often set their full
@@ -401,6 +458,7 @@ impl Render for TerminalTabs {
             let is_active = active == Some(id);
             // Running, exited cleanly, or failed.
             let dot = match tab.exit {
+                _ if tab.failure.is_some() => theme.danger,
                 None => theme.success,
                 Some(status) if status.success() => theme.text_faint,
                 Some(_) => theme.danger,
@@ -485,30 +543,43 @@ impl Render for TerminalTabs {
                     .child(icon(Icon::Plus).size(px(15.)).text_color(theme.text_muted)),
             );
 
-        let body = match self.active_view() {
-            Some(view) => div().flex_1().min_h_0().child(view.clone()),
-            None => div().flex_1().min_h_0().flex().bg(theme.code_bg).font_family(FONT_UI).child(
-                match &self.last_error {
-                    Some(err) => empty_state(
+        let failure = self.active.and_then(|id| self.failure(id));
+        let body = match (self.active_view(), failure) {
+            (_, Some((message, tried))) => {
+                div().flex_1().min_h_0().flex().bg(theme.code_bg).font_family(FONT_UI).child(
+                    empty_state(
                         Icon::AlertCircle,
-                        "The terminal could not start",
-                        &format!(
-                            "{err} Press + to try again, or pick another shell in Settings › \
+                        "This tab could not start",
+                        &format!("{message}\nCommand: {tried}"),
+                        &theme,
+                    ),
+                )
+            }
+            (Some(view), None) => div().flex_1().min_h_0().child(view.clone()),
+            (None, None) => {
+                div().flex_1().min_h_0().flex().bg(theme.code_bg).font_family(FONT_UI).child(
+                    match &self.last_error {
+                        Some(err) => empty_state(
+                            Icon::AlertCircle,
+                            "The terminal could not start",
+                            &format!(
+                                "{err} Press + to try again, or pick another shell in Settings › \
                              Terminal."
+                            ),
+                            &theme,
                         ),
-                        &theme,
-                    ),
-                    None => empty_state(
-                        Icon::Terminal,
-                        "No terminals open",
-                        &format!(
-                            "Press + to start {}.",
-                            self.prefs.shell.as_ref().map_or("PowerShell", |s| s.title())
+                        None => empty_state(
+                            Icon::Terminal,
+                            "No terminals open",
+                            &format!(
+                                "Press + to start {}.",
+                                self.prefs.shell.as_ref().map_or("PowerShell", |s| s.title())
+                            ),
+                            &theme,
                         ),
-                        &theme,
-                    ),
-                },
-            ),
+                    },
+                )
+            }
         };
 
         div().track_focus(&self.focus_handle).size_full().flex().flex_col().child(strip).child(body)
@@ -517,7 +588,16 @@ impl Render for TerminalTabs {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_title, spawn_error};
+    use super::{command_line, display_title, spawn_error};
+
+    #[test]
+    fn command_lines_quote_what_needs_it() {
+        assert_eq!(
+            command_line(r"C:\Program Files\Claude\claude.exe", &["auth".into(), "login".into()]),
+            r#""C:\Program Files\Claude\claude.exe" auth login"#
+        );
+        assert_eq!(command_line("cmd.exe", &["/k".into(), "".into()]), r#"cmd.exe /k """#);
+    }
 
     #[test]
     fn spawn_errors_name_a_missing_shell() {

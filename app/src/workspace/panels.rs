@@ -825,6 +825,7 @@ impl Workspace {
 
     pub(super) fn render_error(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let message = self.error.clone()?;
+        crate::diagnostics::log_notice("error toast", &message);
         // Over the panels, clear of the browser's page: it is a native
         // window that would hide a toast drawn under it.
         let (left, width) = match self.panel_rect(&PanelKey::Tool(PaneTab::Browser)) {

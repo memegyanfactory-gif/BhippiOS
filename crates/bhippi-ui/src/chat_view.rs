@@ -122,6 +122,8 @@ pub enum ChatRequest {
 pub enum ChatDemo {
     /// The home screen (the chat emptied).
     Home,
+    /// The home screen with a three-line draft in the composer.
+    HomeDraft,
     /// A finished turn folded, then a turn editing a file.
     Working,
     /// A turn that failed after 46 s, with the error banner.
@@ -755,7 +757,7 @@ impl ChatView {
         ];
         let mut events = Vec::new();
         match demo {
-            ChatDemo::Home => {}
+            ChatDemo::Home | ChatDemo::HomeDraft => {}
             ChatDemo::Question => {
                 use bhippi_protocol::{Question, QuestionOption};
                 let option = |label: &str, description: &str| QuestionOption {
@@ -855,6 +857,20 @@ impl ChatView {
             ui.picks.toggle(1, question::RowKind::Option(0));
             ui.picks.toggle(1, question::RowKind::Option(1));
             ui.picks.cursor = 1;
+        }
+        if demo == ChatDemo::HomeDraft {
+            self.input.update(cx, |input, cx| {
+                input.set_text(
+                    concat!(
+                        "Tidy up the settings page: group the rows into cards with a header ",
+                        "card on top, keep every label on one line at narrow widths, then ",
+                        "check the Terminal and Git pages still match the others.\n",
+                        "Run the smoke screenshots for each page when you are done.\n",
+                        "Then write a short summary of what changed.",
+                    ),
+                    cx,
+                )
+            });
         }
         if demo == ChatDemo::Attachments {
             self.attachments = demo_attachments();

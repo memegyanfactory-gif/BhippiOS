@@ -220,6 +220,17 @@ impl TextInput {
         self.cursor_on
     }
 
+    /// Rows the text takes on screen (soft-wrapped rows included, as last
+    /// painted), at least its hard lines; 1 when empty.
+    pub fn row_count(&self) -> usize {
+        let painted = self
+            .last_layout
+            .as_ref()
+            .filter(|layout| !layout.is_placeholder)
+            .map_or(1, element::InputLayout::row_count);
+        painted.max(self.text().lines().count()).max(1)
+    }
+
     pub fn text(&self) -> &str {
         &self.content
     }

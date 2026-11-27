@@ -24,8 +24,9 @@ impl Workspace {
         });
         cx.subscribe(&tabs, |this, _, event: &TerminalTabsEvent, cx| {
             match event {
+                // The failed tab says why, inside the terminal: no toast.
                 TerminalTabsEvent::SpawnFailed(message) => {
-                    this.error = Some(format!("Could not start the terminal: {message}").into());
+                    crate::diagnostics::log(&format!("terminal: {message}"));
                 }
                 TerminalTabsEvent::Exited { tab, status } => {
                     this.editor_run_exited(*tab, status.success(), cx);
@@ -45,9 +46,8 @@ impl Workspace {
         let Some(tabs) = self.terminals.clone() else { return };
         let result = tabs.update(cx, |tabs, cx| tabs.new_shell(dir, Vec::new(), window, cx));
         if let Err(err) = result {
-            let message = tabs.read(cx).last_error().map(str::to_string);
-            self.error =
-                Some(message.unwrap_or_else(|| format!("Could not start a shell: {err}")).into());
+            // The tab shows it; the log keeps it.
+            crate::diagnostics::log(&format!("terminal: could not start a shell: {err:#}"));
         }
         cx.notify();
     }
@@ -80,11 +80,14 @@ impl Workspace {
             .unwrap_or_default();
         let dir = self.focused_dir();
         let Some(tabs) = self.terminals.clone() else { return };
+        let launch = crate::terminal_launch::launch(&program, args, false);
+        let tried = launch.command_line();
         let result = tabs.update(cx, |tabs, cx| {
-            tabs.new_program(title, program.clone(), args, dir, env, window, cx)
+            tabs.new_program(title, launch.program, launch.args, dir, env, window, cx)
         });
         if let Err(err) = result {
-            self.error = Some(format!("Could not start {program}: {err}").into());
+            // The failed tab shows the error and the command tried.
+            crate::diagnostics::log(&format!("terminal: could not start {tried}: {err:#}"));
         }
         cx.notify();
     }

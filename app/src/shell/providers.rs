@@ -108,13 +108,6 @@ pub fn connections_summary(states: &[(ProviderState, bool)]) -> String {
 /// The title of the card listing every agent CLI.
 const CONNECTIONS: &str = "Connections";
 
-/// What `cmd.exe` gets after `/k` to run `program` with `args` and stay open
-/// when it ends. Each is its own argument (quoted where it has spaces), so a
-/// program path under "Program Files" still runs.
-fn cmd_keep_open(program: String, args: Vec<String>) -> Vec<String> {
-    std::iter::once("/k".to_string()).chain(std::iter::once(program)).chain(args).collect()
-}
-
 /// What the provider page says about an agent's usage limits.
 pub fn limits_note(agent_id: &str, name: &str) -> String {
     if bhippi_protocol::reports_usage_limits(agent_id) {
@@ -371,7 +364,8 @@ impl Shell {
                 Some(tab)
             }
             Err(err) => {
-                self.error = Some(format!("Could not start the terminal: {err}").into());
+                // The failed tab shows why and the command tried: no toast.
+                crate::diagnostics::log(&format!("provider terminal: {err:#}"));
                 None
             }
         };
@@ -410,11 +404,13 @@ impl Shell {
         let Some(program) = self.workspace.read(cx).agent_cli_program(agent_id) else {
             return false;
         };
+        // Resolved for the pseudo console and left at a prompt when it ends.
+        let launch = crate::terminal_launch::launch(&program, args, true);
         self.run_program_in_provider_terminal(
             agent_id,
             title,
-            "cmd.exe".into(),
-            cmd_keep_open(program, args),
+            launch.program,
+            launch.args,
             Vec::new(),
             window,
             cx,
@@ -492,11 +488,21 @@ impl Shell {
             env.push(("BROWSER".to_string(), exe.to_string_lossy().into_owned()));
         }
         let title = format!("Sign in \u{b7} {}", account.label);
+        // The agent's own CLI as Settings or detection found it (a bare
+        // `claude` found npm's shell script first), started the way the
+        // pseudo console can (an npm shim's exe, or through cmd).
+        let program = match crate::workspace::agents::cli_command(&agent_id) {
+            Some(cli) if cli == command.program => {
+                self.workspace.read(cx).agent_cli_program(&agent_id).unwrap_or(command.program)
+            }
+            _ => command.program,
+        };
+        let launch = crate::terminal_launch::launch(&program, command.args, false);
         let tab = self.run_program_in_provider_terminal(
             &agent_id,
             title,
-            command.program,
-            command.args,
+            launch.program,
+            launch.args,
             env,
             window,
             cx,
@@ -1041,10 +1047,13 @@ mod tests {
 
     #[test]
     fn cli_commands_stay_one_argument_each() {
-        assert_eq!(
-            cmd_keep_open(r"C:\Program Files\Codex\codex.cmd".into(), vec!["login".into()]),
-            ["/k", r"C:\Program Files\Codex\codex.cmd", "login"]
+        let launch = crate::terminal_launch::build(
+            r"C:\Program Files\Codex\codex.cmd",
+            vec!["login".into()],
+            true,
         );
+        assert_eq!(launch.program, "cmd.exe");
+        assert_eq!(launch.args, ["/d", "/k", "call", r"C:\Program Files\Codex\codex.cmd", "login"]);
     }
 
     #[test]
