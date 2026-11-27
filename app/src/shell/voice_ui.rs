@@ -10,7 +10,9 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{SPACE_MD, SPACE_XS, TEXT_META};
 use bhippi_voice::model::{Download, DownloadEvent, ModelState, model_path};
 use bhippi_voice::service::ServiceConfig;
-use bhippi_voice::settings::{DEEPGRAM_SECRET, MAX_SILENCE_MS, MIN_SILENCE_MS};
+use bhippi_voice::settings::{
+    AURA_VOICES, DEEPGRAM_SECRET, MAX_SILENCE_MS, MIN_SILENCE_MS, ReplyVoice,
+};
 use bhippi_voice::stt::WHISPER_BUILT;
 use bhippi_voice::{Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
 use gpui::{
@@ -74,6 +76,8 @@ pub struct VoiceState {
     pub model: Option<ModelState>,
     /// The model download the user started, while it runs.
     pub download: Option<Download>,
+    /// The chat composer being dictated into.
+    pub compose: Option<gpui::WeakEntity<bhippi_ui::ChatView>>,
 }
 
 /// The audio devices Settings › Voice offers.
@@ -96,8 +100,8 @@ impl Shell {
         self.voice.service = Some(service);
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(event) = events.recv().await {
-                let handled = this.update(cx, |this, cx| {
-                    this.on_voice_event(event, cx);
+                let handled = this.update_in(cx, |this, window, cx| {
+                    this.on_voice_event(event, window, cx);
                     cx.notify();
                 });
                 if handled.is_err() {
@@ -204,9 +208,11 @@ impl Shell {
         cx.notify();
     }
 
-    fn on_voice_event(&mut self, event: VoiceEvent, cx: &mut Context<Self>) {
+    fn on_voice_event(&mut self, event: VoiceEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             VoiceEvent::Bubble(update) => self.on_voice_update(update, cx),
+            VoiceEvent::Compose(update) => self.on_compose_update(update, cx),
+            VoiceEvent::Hotkey => self.on_dictation_hotkey(window, cx),
             VoiceEvent::MicLive(live) => self.voice.mic_live = live,
             VoiceEvent::Dictation(on) => self.voice.dictating = on,
             VoiceEvent::Wake(WakeEvent::Open) => {
@@ -533,6 +539,65 @@ impl Shell {
             }
             (None, None) => "No microphone found.".to_string(),
         };
+        let reply_choices = ReplyVoice::ALL.into_iter().fold(
+            div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.)),
+            |row, voice| {
+                row.child(
+                    pick_button(
+                        SharedString::from(format!("voice-reply-{}", voice.id())),
+                        voice.label(),
+                        s.reply_voice == voice,
+                    )
+                    .on_click(cx.listener(match voice {
+                        ReplyVoice::Automatic => save(|s| s.reply_voice = ReplyVoice::Automatic),
+                        ReplyVoice::Deepgram => save(|s| s.reply_voice = ReplyVoice::Deepgram),
+                        ReplyVoice::Windows => save(|s| s.reply_voice = ReplyVoice::Windows),
+                    })),
+                )
+            },
+        );
+        let reply_status = if s.reply_voice.uses_deepgram(self.voice.deepgram_saved) {
+            format!("Replies use Deepgram ({}).", bhippi_voice::settings::aura_label(&s.aura_voice))
+        } else if s.reply_voice == ReplyVoice::Deepgram {
+            "No Deepgram key is saved, so the Windows voice reads.".to_string()
+        } else {
+            "Replies use the Windows voice.".to_string()
+        };
+        let mut aura_choices =
+            div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.));
+        for (id, label) in AURA_VOICES {
+            let name = label.split(" \u{b7} ").next().unwrap_or(label);
+            aura_choices = aura_choices.child(
+                pick_button(
+                    SharedString::from(format!("voice-aura-{id}")),
+                    name,
+                    s.aura_voice == *id,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_aura_voice(id);
+                    cx.notify();
+                })),
+            );
+        }
+        let aura_choices = aura_choices.child(
+            icon_button("voice-aura-preview", Icon::ChevronRight, "Preview").on_click(cx.listener(
+                |this, _, _, cx| {
+                    match &this.voice.service {
+                        Some(service) if this.voice.deepgram_saved => {
+                            service.preview_voice(&this.voice.settings.aura_voice)
+                        }
+                        Some(_) => {
+                            this.error = Some(
+                                "Save a Deepgram key (Settings › Secrets) to hear its voices."
+                                    .into(),
+                            )
+                        }
+                        None => this.error = Some("Voice is not running in this session.".into()),
+                    }
+                    cx.notify();
+                },
+            )),
+        );
         let mic_choices = self.device_choices(true, s.mic.as_deref(), cx);
         let speaker_choices = self.device_choices(false, s.speaker.as_deref(), cx);
         let deepgram_saved = self.voice.deepgram_saved;
@@ -567,7 +632,8 @@ impl Shell {
                     setting_row(
                         "Voice input",
                         "The Orchestrator's mic button records you and sends what you say when \
-                         you pause.",
+                         you pause. The chat composer's mic (Ctrl+M) writes what you say into \
+                         the message as you speak.",
                         toggle("voice-input", s.input)
                             .on_click(cx.listener(save(|s| s.input = !s.input))),
                     ),
@@ -579,10 +645,24 @@ impl Shell {
                     ),
                     setting_row(
                         "Speak replies",
-                        "Reads the Orchestrator's replies aloud with a Windows voice. Talking \
+                        "Reads the Orchestrator's replies aloud. Talking or pressing the mic \
                          interrupts it.",
                         toggle("voice-speak", s.speak_replies)
                             .on_click(cx.listener(save(|s| s.speak_replies = !s.speak_replies))),
+                    ),
+                    setting_row(
+                        "Voice",
+                        format!(
+                            "Automatic uses Deepgram's Aura voice when a Deepgram key is saved, \
+                             else the Windows voice. If Deepgram cannot be reached, the Windows \
+                             voice reads instead and Bhippi says so once. {reply_status}"
+                        ),
+                        reply_choices,
+                    ),
+                    setting_row(
+                        "Aura voice",
+                        "Deepgram's voice for replies. Preview reads a short sentence with it.",
+                        aura_choices,
                     ),
                     setting_row(
                         "Send after a pause of",
@@ -817,7 +897,7 @@ impl Shell {
         let mut row = div().flex().flex_wrap().justify_end().gap_1().max_w(px(420.)).child(
             pick_button(
                 SharedString::from(format!("voice-{kind}-default")),
-                "System default",
+                "Automatic (Windows default)",
                 chosen.is_none(),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -865,6 +945,20 @@ impl Shell {
         } else {
             settings.speaker = name;
         }
+        let saved = settings.save(&store);
+        drop(store);
+        if let Err(err) = saved {
+            self.error = Some(format!("Could not save: {err}").into());
+        }
+        self.apply_voice_settings();
+    }
+
+    /// Saves the Aura voice for spoken replies.
+    fn set_aura_voice(&mut self, id: &str) {
+        let store = self.store.clone();
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = VoiceSettings::load(&store);
+        settings.aura_voice = id.to_string();
         let saved = settings.save(&store);
         drop(store);
         if let Err(err) = saved {

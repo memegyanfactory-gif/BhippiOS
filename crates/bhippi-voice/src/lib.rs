@@ -24,6 +24,7 @@
 
 pub mod capture;
 pub mod deepgram;
+pub mod deepgram_live;
 pub mod dictation;
 pub mod hotkey;
 pub mod model;

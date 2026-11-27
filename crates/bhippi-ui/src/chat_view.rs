@@ -3,6 +3,7 @@
 //! steer) and Bhippi's colours.
 
 mod chrome;
+mod dictation;
 mod limits_popover;
 mod picker;
 pub mod queue;
@@ -27,6 +28,7 @@ use gpui::{
 };
 
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
+pub use self::dictation::LISTENING;
 pub use self::picker::provider_mark;
 use self::queue::{ComposerAction, SendQueue};
 use self::status_line::StatusLine;
@@ -57,22 +59,28 @@ const TOOL_OUTPUT_LINES: usize = 40;
 /// The composer's text while a turn runs.
 pub const BUSY_PLACEHOLDER: &str = "Queue after current task · Tab to steer";
 
-actions!(bhippi_chat_view, [Stop, Steer]);
+actions!(bhippi_chat_view, [Stop, Steer, ToggleDictation]);
 
 /// Registers the chat view's key bindings (Escape stops a running agent; the
 /// model picker's keys). Call after `text_input::init`.
 /// The default key that stops a running agent.
 pub const STOP_KEY: &str = "escape";
+/// The default key that starts or stops dictating into the focused composer.
+pub const DICTATE_KEY: &str = "ctrl-m";
 
 pub fn init(cx: &mut App) {
-    bind_keys(cx, STOP_KEY);
+    bind_keys(cx, STOP_KEY, DICTATE_KEY);
 }
 
-/// The chat's keys, with `stop` (GPUI syntax) for Stop; an unreadable
-/// `stop` falls back to Esc.
-pub fn bind_keys(cx: &mut App, stop: &str) {
+/// The chat's keys, with `stop` (GPUI syntax) for Stop and `dictate` for
+/// the composer's mic; unreadable keys fall back to the defaults.
+pub fn bind_keys(cx: &mut App, stop: &str, dictate: &str) {
     let stop = if gpui::Keystroke::parse(stop).is_ok() { stop } else { STOP_KEY };
-    cx.bind_keys([KeyBinding::new(stop, Stop, Some(KEY_CONTEXT))]);
+    let dictate = if gpui::Keystroke::parse(dictate).is_ok() { dictate } else { DICTATE_KEY };
+    cx.bind_keys([
+        KeyBinding::new(stop, Stop, Some(KEY_CONTEXT)),
+        KeyBinding::new(dictate, ToggleDictation, Some(COMPOSER_CONTEXT)),
+    ]);
     picker::init(cx);
 }
 
@@ -101,6 +109,8 @@ pub enum ChatRequest {
     StartChat(String),
     /// Open the Usage panel, on this provider's tab when given.
     OpenUsage { agent_id: Option<String> },
+    /// Open Settings › Voice (the composer's dictation hint).
+    VoiceSettings,
 }
 
 /// Made-up states for the smoke run's screenshots (in memory only).
@@ -161,6 +171,11 @@ pub enum ChatViewEvent {
     },
     /// The user renamed the chat from its title menu.
     Rename(String),
+    /// Dictation into this composer was stopped here (Enter, Esc, the mic):
+    /// the host stops listening; with `cancel`, nothing more is written.
+    StopDictation {
+        cancel: bool,
+    },
     /// Something for the host: a new chat, a panel, the Orchestrator, a reconnect.
     Request(ChatRequest),
 }
@@ -317,6 +332,8 @@ pub struct ChatView {
     /// The composer's mic: `None` while the host has no voice for it
     /// ("coming soon"), else whether it is listening.
     mic: Option<bool>,
+    /// Dictating into this composer (when `mic` is `None`).
+    dictation: dictation::Dictation,
     /// A view of what a subagent did: no composer.
     read_only: bool,
     _subscriptions: Vec<Subscription>,
@@ -415,6 +432,7 @@ impl ChatView {
             mode_focus: cx.focus_handle(),
             dismissed: None,
             mic: None,
+            dictation: dictation::Dictation::default(),
             read_only: false,
             _subscriptions: subscriptions,
         }
@@ -900,6 +918,15 @@ impl ChatView {
     /// Enter (or the send button): sends when no turn runs, else queues the
     /// message for after the turn.
     fn submit(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        // Enter while dictating: what is shown is sent, and listening stops.
+        let dictated;
+        let text = if self.is_dictating() {
+            self.stop_dictation(crate::dictation::DictationStop::Enter, cx);
+            dictated = self.input.read(cx).text().to_string();
+            dictated.as_str()
+        } else {
+            text
+        };
         match self.queue.submit(text, self.busy()) {
             ComposerAction::Nothing | ComposerAction::Steer(_) => return,
             ComposerAction::Send(text) => {
@@ -932,7 +959,10 @@ impl ChatView {
     }
 
     fn stop(&mut self, _: &Stop, _: &mut Window, cx: &mut Context<Self>) {
-        if self.rename.is_some() {
+        if self.is_dictating() {
+            // Esc drops the words being recognised and stops listening.
+            self.stop_dictation(crate::dictation::DictationStop::Escape, cx);
+        } else if self.rename.is_some() {
             self.rename = None;
             cx.notify();
         } else if self.title_menu_open || self.attach_menu_open {

@@ -25,6 +25,7 @@ pub(crate) mod top_bar;
 mod tray_ui;
 mod updates;
 pub mod voice;
+mod voice_compose;
 mod voice_ui;
 mod welcome;
 pub mod window_state;
@@ -199,6 +200,8 @@ impl Shell {
                     WorkspaceEvent::ChatRequest(request) => {
                         this.on_chat_request(request, window, cx);
                     }
+                    WorkspaceEvent::Dictate(view) => this.dictate_into(view.clone(), cx),
+                    WorkspaceEvent::StopDictation { cancel } => this.stop_dictating(*cancel),
                 }
             }),
             Self::watch_double_ctrl(cx),

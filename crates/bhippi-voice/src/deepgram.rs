@@ -1,5 +1,7 @@
-//! Deepgram's pre-recorded transcription API: each VAD segment is uploaded
-//! as a WAV file with the user's key. Errors never contain the key.
+//! Deepgram with the user's key: the pre-recorded transcription API (each
+//! VAD segment uploaded as a WAV file) and Aura text-to-speech for spoken
+//! replies. Live words while dictating come from [`crate::deepgram_live`].
+//! Errors never contain the key.
 
 use std::time::Duration;
 
@@ -7,10 +9,17 @@ use crate::stt::SpeechToText;
 use crate::{SAMPLE_RATE, VoiceError, wav};
 
 const URL: &str = "https://api.deepgram.com/v1/listen";
+const SPEAK_URL: &str = "https://api.deepgram.com/v1/speak";
+/// The rate Aura's WAV comes back at.
+pub const SPEAK_RATE: u32 = 24_000;
+/// Aura reads at most this many characters per request.
+const SPEAK_MAX_CHARS: usize = 2000;
 
 pub struct Deepgram {
     key: String,
     agent: ureq::Agent,
+    /// The live recognition while dictating into the composer.
+    live: Option<crate::deepgram_live::Live>,
 }
 
 impl Deepgram {
@@ -21,7 +30,7 @@ impl Deepgram {
             .user_agent("BhippiOS/0.1")
             .build()
             .into();
-        Self { key, agent }
+        Self { key, agent, live: None }
     }
 }
 
@@ -48,7 +57,48 @@ pub fn parse_response(body: &serde_json::Value) -> Result<String, VoiceError> {
         .ok_or_else(|| VoiceError::Deepgram("unexpected response".into()))
 }
 
-fn describe(err: ureq::Error) -> VoiceError {
+/// The text-to-speech request for an Aura voice id ("thalia"): the URL
+/// (model, 16-bit PCM in a WAV container) and the JSON body. The key goes
+/// in the Authorization header only, never here.
+pub fn speak_request(voice: &str, text: &str) -> (String, serde_json::Value) {
+    let voice: String = voice.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let voice = if voice.is_empty() { crate::settings::DEFAULT_AURA_VOICE.into() } else { voice };
+    let url = format!(
+        "{SPEAK_URL}?model=aura-2-{}-en&encoding=linear16&container=wav&sample_rate={SPEAK_RATE}",
+        voice.to_ascii_lowercase()
+    );
+    let text: String = text.chars().take(SPEAK_MAX_CHARS).collect();
+    (url, serde_json::json!({ "text": text }))
+}
+
+/// Reads `text` with the Aura voice `voice`: a WAV in memory.
+pub fn speak(key: &str, voice: &str, text: &str) -> Result<Vec<u8>, VoiceError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(5)))
+        .user_agent("BhippiOS/0.1")
+        .build()
+        .into();
+    let (url, body) = speak_request(voice, text);
+    let mut response = agent
+        .post(&url)
+        .header("Authorization", &format!("Token {key}"))
+        .send_json(&body)
+        .map_err(describe)?;
+    let wav = response
+        .body_mut()
+        .read_to_vec()
+        .map_err(|_| VoiceError::Deepgram("the voice could not be downloaded".into()))?;
+    // Written again with exact sizes (a streamed WAV header may not have them).
+    match crate::wav::decode(&wav) {
+        Some(d) if d.channels == 1 && !d.samples.is_empty() => {
+            Ok(crate::wav::encode(&d.samples, d.rate))
+        }
+        _ => Err(VoiceError::Deepgram("the voice gave an unreadable sound".into())),
+    }
+}
+
+pub(crate) fn describe(err: ureq::Error) -> VoiceError {
     VoiceError::Deepgram(match err {
         ureq::Error::StatusCode(401 | 403) => "the API key was refused".into(),
         ureq::Error::StatusCode(402) => "the account is out of credit".into(),
@@ -84,6 +134,28 @@ impl SpeechToText for Deepgram {
             .map_err(|_| VoiceError::Deepgram("unreadable response".into()))?;
         parse_response(&json)
     }
+
+    fn stream_start(&mut self) -> Result<bool, VoiceError> {
+        self.live = Some(crate::deepgram_live::Live::connect(&self.key)?);
+        Ok(true)
+    }
+
+    fn stream_push(&mut self, frame: &[f32]) -> Result<Vec<crate::stt::Heard>, VoiceError> {
+        let Some(live) = &mut self.live else { return Ok(Vec::new()) };
+        let heard = live.push(frame);
+        if heard.is_err() {
+            self.live = None;
+        }
+        heard
+    }
+
+    fn stream_finish(&mut self) -> Result<Vec<crate::stt::Heard>, VoiceError> {
+        Ok(self.live.take().map(crate::deepgram_live::Live::finish).unwrap_or_default())
+    }
+
+    fn stream_cancel(&mut self) {
+        self.live = None;
+    }
 }
 
 #[cfg(test)]
@@ -109,6 +181,29 @@ mod tests {
             q.iter().filter(|(k, _)| *k == "keyterm").map(|(_, v)| v.as_str()).collect();
         assert_eq!(terms, vec!["Chamunda", "end", "start", "typing"]);
         assert!(q.contains(&("model", "nova-3".into())));
+    }
+
+    #[test]
+    fn the_speak_request_names_the_voice_and_format() {
+        let (url, body) = speak_request("luna", "Hello there.");
+        assert_eq!(
+            url,
+            "https://api.deepgram.com/v1/speak?model=aura-2-luna-en&encoding=linear16\
+             &container=wav&sample_rate=24000"
+        );
+        assert_eq!(body, serde_json::json!({ "text": "Hello there." }));
+        // Odd characters never reach the URL; an empty voice is the default.
+        let (url, _) = speak_request("Lu na&x=1", "x");
+        assert!(url.contains("model=aura-2-lunax1-en&"), "{url}");
+        let (url, _) = speak_request("", "x");
+        assert!(url.contains("aura-2-thalia-en"));
+        let long = "a".repeat(5000);
+        let (_, body) = speak_request("luna", &long);
+        assert_eq!(body["text"].as_str().map(str::len), Some(2000));
+        // The fixture: a 24 kHz WAV as Aura returns it decodes for playback.
+        let fixture = crate::wav::encode(&[0.0, 0.5, -0.5, 0.0], SPEAK_RATE);
+        let decoded = crate::wav::decode(&fixture).unwrap();
+        assert_eq!((decoded.rate, decoded.channels, decoded.samples.len()), (24_000, 1, 4));
     }
 
     #[test]

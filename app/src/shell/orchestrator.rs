@@ -765,6 +765,7 @@ impl Shell {
             | ChatViewEvent::Activated
             | ChatViewEvent::OpenTask { .. }
             | ChatViewEvent::Rename(_)
+            | ChatViewEvent::StopDictation { .. }
             | ChatViewEvent::Request(_) => {}
         }
         cx.notify();

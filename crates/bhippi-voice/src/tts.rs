@@ -1,5 +1,7 @@
-//! Spoken replies: Windows speech synthesis (`Windows.Media.SpeechSynthesis`,
-//! the local voices in Settings › Time & language › Speech) played with
+//! Spoken replies: Deepgram's Aura voices when a key is saved (falling back
+//! to Windows when Deepgram fails), or Windows speech synthesis
+//! (`Windows.Media.SpeechSynthesis`, the local voices in Settings › Time &
+//! language › Speech). Either is played with
 //! `PlaySound` on the Windows default output, or through `cpal` on the
 //! speaker chosen in Settings › Voice. A small thread does the work so the
 //! voice loop never waits; a new reply or [`Speaker::stop`] cuts the current
@@ -70,9 +72,31 @@ fn strip_inline(line: &str) -> String {
     out
 }
 
+/// Who reads a reply.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Voice {
+    Windows,
+    /// Deepgram Aura with the user's key and a voice id ("thalia").
+    Deepgram {
+        key: String,
+        voice: String,
+    },
+}
+
+impl std::fmt::Debug for Voice {
+    // Never shows the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Windows => f.write_str("Windows"),
+            Self::Deepgram { voice, .. } => write!(f, "Deepgram({voice})"),
+        }
+    }
+}
+
 enum Command {
-    /// The text, and the output device by name (`None`: the Windows default).
-    Speak(String, Option<String>),
+    /// The text, the output device by name (`None`: the Windows default)
+    /// and the voice.
+    Speak(String, Option<String>, Voice),
     Stop,
 }
 
@@ -98,29 +122,64 @@ impl Speaker {
             crate::windows_stt::init_com();
             // The sound being played; PlaySound reads it until it ends or is stopped.
             let mut playing: Option<Playing> = None;
-            while let Ok(command) = rx.recv() {
+            // Deepgram failed and the user was told (once, until it works again).
+            let mut deepgram_down = false;
+            // The chosen speaker that went missing (said once).
+            let mut missing_speaker: Option<String> = None;
+            let mut next: Option<Command> = None;
+            while let Some(command) = next.take().or_else(|| rx.recv().ok()) {
                 stop_sound();
                 playing = None;
-                if let Command::Speak(text, device) = command {
-                    let wav = match synthesize(&text) {
-                        Ok(wav) => wav,
-                        Err(err) => {
-                            on_error(err.to_string());
-                            continue;
-                        }
-                    };
-                    if let Some(name) = device {
-                        match play_on(&wav, &name) {
-                            Ok(stream) => {
-                                playing = Some(Playing::Stream(stream));
-                                continue;
+                let Command::Speak(text, device, voice) = command else { continue };
+                let wav = match voice {
+                    Voice::Deepgram { key, voice } => {
+                        match crate::deepgram::speak(&key, &voice, &text) {
+                            Ok(wav) => {
+                                deepgram_down = false;
+                                Ok(wav)
                             }
-                            Err(err) => on_error(format!("{err} Playing on the default speaker.")),
+                            Err(err) => {
+                                if !deepgram_down {
+                                    deepgram_down = true;
+                                    on_error(format!("{err}. Using the Windows voice for now."));
+                                }
+                                synthesize(&text)
+                            }
                         }
                     }
-                    play(&wav);
-                    playing = Some(Playing::Sound(wav));
+                    Voice::Windows => synthesize(&text),
+                };
+                // A stop or a newer reply that came while the voice was made wins.
+                if let Some(later) = rx.try_iter().last() {
+                    next = Some(later);
+                    continue;
                 }
+                let wav = match wav {
+                    Ok(wav) => wav,
+                    Err(err) => {
+                        on_error(err.to_string());
+                        continue;
+                    }
+                };
+                if let Some(name) = device {
+                    match play_on(&wav, &name) {
+                        Ok(stream) => {
+                            missing_speaker = None;
+                            playing = Some(Playing::Stream(stream));
+                            continue;
+                        }
+                        Err(_) if missing_speaker.as_deref() != Some(name.as_str()) => {
+                            let default = default_output_name()
+                                .unwrap_or_else(|| "the default speaker".into());
+                            on_error(format!("Switched to {default}"));
+                            missing_speaker = Some(name);
+                        }
+                        Err(_) => {}
+                    }
+                }
+                // The Windows default output, whatever it is right now.
+                play(&wav);
+                playing = Some(Playing::Sound(wav));
             }
             stop_sound();
             drop(playing);
@@ -130,13 +189,19 @@ impl Speaker {
 
     /// Reads `text` aloud on the output device called `device` (the
     /// Windows default when `None` or when that device is gone).
-    pub fn speak(&self, text: &str, device: Option<String>) {
-        let _ = self.tx.send(Command::Speak(text.to_string(), device));
+    pub fn speak(&self, text: &str, device: Option<String>, voice: Voice) {
+        let _ = self.tx.send(Command::Speak(text.to_string(), device, voice));
     }
 
     pub fn stop(&self) {
         let _ = self.tx.send(Command::Stop);
     }
+}
+
+/// The default output device's name.
+fn default_output_name() -> Option<String> {
+    use cpal::traits::HostTrait;
+    cpal::default_host().default_output_device().map(|d| crate::capture::device_name(&d))
 }
 
 /// Synthesises `text` to a WAV file in memory.
