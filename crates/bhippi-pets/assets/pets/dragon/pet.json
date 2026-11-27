@@ -125,5 +125,11 @@
       "count": 3,
       "gravity": false
     }
+  },
+  "carry": {
+    "style": "flap",
+    "weight": 0.9,
+    "wriggle": 0.5,
+    "hovers": true
   }
 }

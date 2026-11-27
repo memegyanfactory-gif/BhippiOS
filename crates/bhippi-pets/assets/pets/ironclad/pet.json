@@ -170,6 +170,8 @@
     "style": "flail",
     "flip": true,
     "hovers": true,
-    "hard_land": "hero_land"
+    "hard_land": "hero_land",
+    "weight": 1.5,
+    "wriggle": 0.3
   }
 }

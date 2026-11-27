@@ -82,6 +82,20 @@ pub fn throw_velocity(pointer: Vec2, pendulum: &Pendulum, max: f32) -> Vec2 {
     if len > max && len > 0. { Vec2::new(v.x / len * max, v.y / len * max) } else { v }
 }
 
+/// How a held pet swings: the share of gravity it feels and the damping
+/// (per second). Fliers flap to stay up (lighter, slower); heavy pets swing
+/// slowly and barely overshoot, light ones are livelier.
+pub fn swing_params(hovers: bool, weight: f32) -> (f32, f32) {
+    let w = weight.clamp(0.3, 4.).sqrt();
+    let (g, damping) = if hovers { (0.35, 2.6) } else { (1., 1.3) };
+    (g / w, damping * w)
+}
+
+/// The fastest a pet of `weight` can be thrown, from the fastest at weight 1.
+pub fn throw_max(max: f32, weight: f32) -> f32 {
+    max / weight.clamp(1., 4.).sqrt()
+}
+
 /// The turn a spinning body should end at: upright (the nearest whole turn),
 /// or for a flip, at least one more whole turn in the way it spins.
 pub fn spin_target(angle: f32, omega: f32, flip: bool) -> f32 {
@@ -223,6 +237,33 @@ mod tests {
             peak = peak.max(a);
         }
         assert!((a - TAU).abs() < 0.05 && peak < TAU + 0.3, "{a} {peak}");
+    }
+
+    #[test]
+    fn heavy_pets_swing_slower_and_settle_sooner() {
+        let swing = |hovers, weight| {
+            let (g, d) = swing_params(hovers, weight);
+            let mut p = Pendulum::new(Vec2::new(0., 40.));
+            p.theta = 0.8;
+            // Time to the first pass under the pivot, and the swing left after 2 s.
+            let mut t = 0.;
+            while p.theta > 0. && t < 5. {
+                p.step(1. / 120., Vec2::default(), 2000. * g, d);
+                t += 1. / 120.;
+            }
+            for _ in 0..240 {
+                p.step(1. / 120., Vec2::default(), 2000. * g, d);
+            }
+            (t, p.theta.abs() + p.omega.abs() * 0.1)
+        };
+        let (cat_t, cat_left) = swing(false, 1.);
+        let (elephant_t, elephant_left) = swing(false, 3.);
+        let (owl_t, _) = swing(true, 0.6);
+        assert!(elephant_t > cat_t * 1.2, "{elephant_t} vs {cat_t}");
+        assert!(elephant_left < cat_left, "{elephant_left} vs {cat_left}");
+        assert!(owl_t > cat_t, "fliers float: {owl_t} vs {cat_t}");
+        assert!(throw_max(900., 3.) < throw_max(900., 1.));
+        assert_eq!(throw_max(900., 0.5), 900.);
     }
 
     #[test]

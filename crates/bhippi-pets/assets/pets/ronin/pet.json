@@ -117,5 +117,11 @@
         12
       ]
     }
+  },
+  "carry": {
+    "style": "limp",
+    "weight": 1.0,
+    "wriggle": 0.1,
+    "flip": true
   }
 }

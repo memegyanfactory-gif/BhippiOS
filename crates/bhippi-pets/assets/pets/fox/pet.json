@@ -95,5 +95,10 @@
   },
   "signature": [
     "pounce"
-  ]
+  ],
+  "carry": {
+    "style": "wriggle",
+    "weight": 0.8,
+    "wriggle": 1.1
+  }
 }

@@ -703,7 +703,8 @@ impl Engine {
             let dt = (t1 - t0) as f32;
             pointer = Vec2::new((b.x - a.x) / dt, (b.y - a.y) / dt);
         }
-        let vel = carry::throw_velocity(pointer, &drag.pend, 900. * self.s / 2.);
+        let max = carry::throw_max(900. * self.s / 2., self.pet.manifest.carry.weight);
+        let vel = carry::throw_velocity(pointer, &drag.pend, max);
         // Turn about the middle from now on, staying exactly where it is.
         let (x, _) = self.placement();
         let (_, strip) = self.pet.strip(&self.player.name);
@@ -2439,25 +2440,31 @@ impl Engine {
     fn land_with(&mut self, kind: Landing, anim: Option<String>) {
         let feet = self.body.pos;
         let (w, s) = (self.width(), self.s);
-        let m = &self.pet.manifest;
+        let weight = self.pet.manifest.carry.weight;
         let anim = match kind {
             Landing::Soft => "land".to_string(),
             Landing::Hard => {
                 self.bubble_at(Glyph::Dust, Vec2::new(feet.x - w * 0.3, feet.y));
                 self.bubble_at(Glyph::Dust, Vec2::new(feet.x + w * 0.3, feet.y));
+                // Heavy pets come down with a thump.
+                if weight >= 1.8 {
+                    self.dust_burst(feet, 4);
+                    self.quake = Some((0., 0.25, (s / 2.).max(1.) * weight.min(3.)));
+                }
                 "land".to_string()
             }
             Landing::Hero => {
                 let a = anim
-                    .or_else(|| m.carry.hard_land.clone())
+                    .or_else(|| self.pet.manifest.carry.hard_land.clone())
                     .unwrap_or_else(|| "hero_land".into());
                 self.dust_burst(feet, 6);
                 self.quake = Some((0., 0.3, (s / 2.).max(1.) * 2.));
                 a
             }
             Landing::Smash => {
-                let a =
-                    anim.or_else(|| m.carry.smash_land.clone()).unwrap_or_else(|| "smash".into());
+                let a = anim
+                    .or_else(|| self.pet.manifest.carry.smash_land.clone())
+                    .unwrap_or_else(|| "smash".into());
                 self.dust_burst(feet, 8);
                 self.quake = Some((0., 0.55, (s / 2.).max(1.) * 4.));
                 let dir = self.dir();
@@ -2502,8 +2509,15 @@ impl Engine {
     }
 
     fn update_drag(&mut self, dt: f32) {
-        let hovers = self.pet.manifest.carry.hovers;
+        let carry = &self.pet.manifest.carry;
+        let (hovers, weight, wriggle) = (carry.hovers, carry.weight, carry.wriggle.clamp(0., 2.));
         let s = self.s;
+        // Squirming: small random kicks to the swing.
+        let kick = if wriggle > 0. && dt > 0. {
+            self.rng.range((-1., 1.)) * wriggle * 14. * dt
+        } else {
+            0.
+        };
         let Some(drag) = &mut self.drag else { return };
         if dt > 0. {
             let v = Vec2::new((drag.pivot.x - drag.last.x) / dt, (drag.pivot.y - drag.last.y) / dt);
@@ -2516,13 +2530,14 @@ impl Engine {
             drag.vel = v;
             drag.last = drag.pivot;
         }
-        // Fliers flap to stay up: lighter and slower.
-        let (g, damping) = if hovers { (GRAVITY * s * 0.35, 2.6) } else { (GRAVITY * s, 1.3) };
-        drag.pend.step(dt, drag.acc, g, damping);
+        // Fliers flap to stay up, heavy pets swing slowly.
+        let (g, damping) = carry::swing_params(hovers, weight);
+        drag.pend.omega += kick;
+        drag.pend.step(dt, drag.acc, GRAVITY * s * g, damping);
         let omega = drag.pend.omega;
         self.angle = drag.pend.rotation();
-        // Livelier dangling the faster it swings.
-        self.player.rate = 1. + omega.abs().min(6.) * 0.25;
+        // Livelier dangling the faster it swings (and the more it squirms).
+        self.player.rate = 1. + omega.abs().min(6.) * 0.25 + wriggle * 0.3;
         self.follow_pivot();
         self.dirty = true;
     }

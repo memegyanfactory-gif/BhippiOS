@@ -95,5 +95,10 @@
   },
   "signature": [
     "roll"
-  ]
+  ],
+  "carry": {
+    "style": "limp",
+    "weight": 2.0,
+    "wriggle": 0.1
+  }
 }
