@@ -240,8 +240,22 @@ impl Shell {
             );
 
         let maximize_glyph = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
+        // The centre group is pinned to the middle of the window, on its own
+        // layer: centring it between the side groups made it slide whenever
+        // one of them changed width (the mic or typing pill, the update
+        // badge). Only its buttons take the pointer, so the bar still drags.
+        let centre_layer = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(centre);
         div()
             .id("title-bar")
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -251,10 +265,6 @@ impl Shell {
             .text_color(theme.text)
             .window_control_area(WindowControlArea::Drag)
             .child(left)
-            // The centre group sits in the middle of the bar, whatever the
-            // widths of the groups beside it.
-            .child(div().flex_1())
-            .child(centre)
             .child(div().flex_1())
             .child(right)
             .child(div().w(px(SPACE_MD)))
@@ -270,6 +280,7 @@ impl Shell {
                 window_control("win-close", Icon::Close, true, theme)
                     .window_control_area(WindowControlArea::Close),
             )
+            .child(centre_layer)
             .into_any_element()
     }
 
