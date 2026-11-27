@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use bhippi_protocol::{
     AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, HandoffDirection, PlanItem,
-    TaskKind, TaskStatus, ToolKind,
+    Question, QuestionAnswer, TaskKind, TaskStatus, ToolKind,
 };
 
 /// One renderable row of the transcript.
@@ -20,6 +20,8 @@ pub enum TranscriptItem {
     Thinking(ThinkingBlock),
     Tool(ToolCall),
     Approval(Approval),
+    /// Questions the agent asked the user (options, "Other", Submit).
+    Question(QuestionCard),
     /// A snapshot of the agent's plan; updated in place within one turn.
     Plan(Vec<PlanItem>),
     Error(ErrorNotice),
@@ -125,9 +127,28 @@ pub struct HandoffLink {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuestionState {
+    Pending,
+    /// Answered (`None`: skipped), from this UI or the stored log.
+    Answered(Option<Vec<QuestionAnswer>>),
+    /// Later events show the agent moved on; the answer is not known here.
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestionCard {
+    pub question_id: String,
+    pub tool_call_id: Option<String>,
+    pub questions: Vec<Question>,
+    pub state: QuestionState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserMessage {
     pub message_id: String,
     pub text: String,
+    /// Attached files (absolute paths), shown as chips under the text.
+    pub files: Vec<String>,
     /// The message is a handoff brief from this chat (shown as a brief card,
     /// not a bubble): the first message after a "Continued from" link.
     pub brief_from: Option<String>,
@@ -253,6 +274,7 @@ enum Key {
     Thinking(String),
     Tool(String),
     Approval(String),
+    Question(String),
     /// A subagent group, by its first task's id.
     Subagents(String),
 }
@@ -472,6 +494,32 @@ impl Transcript {
         })
     }
 
+    /// The most recent question still waiting for the user.
+    pub fn pending_question(&self) -> Option<&QuestionCard> {
+        self.items.iter().rev().find_map(|item| match item {
+            TranscriptItem::Question(card) if card.state == QuestionState::Pending => Some(card),
+            _ => None,
+        })
+    }
+
+    /// Records the user's answer to a pending question (`None`: skipped).
+    /// Returns the changed item's index, or `None` when the id is unknown
+    /// or already answered.
+    pub fn answer_question(
+        &mut self,
+        question_id: &str,
+        answers: Option<Vec<QuestionAnswer>>,
+    ) -> Option<usize> {
+        let ix = self.find(&Key::Question(question_id.to_string()))?;
+        match self.items.get_mut(ix) {
+            Some(TranscriptItem::Question(card)) if card.state == QuestionState::Pending => {
+                card.state = QuestionState::Answered(answers);
+                Some(ix)
+            }
+            _ => None,
+        }
+    }
+
     /// Records the user's answer to a pending approval. Returns the index of
     /// the changed item, or `None` when the id is unknown or already resolved.
     pub fn resolve_approval(
@@ -496,7 +544,9 @@ impl Transcript {
     /// changed (status and usage updates, for instance).
     pub fn apply(&mut self, event: &AgentEvent) -> Option<usize> {
         match event {
-            AgentEvent::UserMessage { message_id, text } => self.user_message(message_id, text),
+            AgentEvent::UserMessage { message_id, text, files } => {
+                self.user_message(message_id, text, files)
+            }
             AgentEvent::SessionReady { .. } | AgentEvent::FileChanged { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
@@ -551,6 +601,33 @@ impl Transcript {
                         }),
                     ))
                 }
+            }
+            AgentEvent::Question { question_id, tool_call_id, questions } => {
+                let key = Key::Question(question_id.clone());
+                if let Some(ix) = self.find(&key) {
+                    if let Some(TranscriptItem::Question(card)) = self.items.get_mut(ix) {
+                        card.tool_call_id.clone_from(tool_call_id);
+                        card.questions.clone_from(questions);
+                    }
+                    Some(ix)
+                } else {
+                    Some(self.push(
+                        Some(key),
+                        TranscriptItem::Question(QuestionCard {
+                            question_id: question_id.clone(),
+                            tool_call_id: tool_call_id.clone(),
+                            questions: questions.clone(),
+                            state: QuestionState::Pending,
+                        }),
+                    ))
+                }
+            }
+            AgentEvent::QuestionAnswered { question_id, answers } => {
+                let ix = self.find(&Key::Question(question_id.clone()))?;
+                if let Some(TranscriptItem::Question(card)) = self.items.get_mut(ix) {
+                    card.state = QuestionState::Answered(answers.clone());
+                }
+                Some(ix)
             }
             AgentEvent::ApprovalAutoAllowed { approval_id, rule } => {
                 let ix = self.find(&Key::Approval(approval_id.clone()))?;
@@ -664,17 +741,19 @@ impl Transcript {
         }
     }
 
-    fn user_message(&mut self, message_id: &str, text: &str) -> Option<usize> {
+    fn user_message(&mut self, message_id: &str, text: &str, files: &[String]) -> Option<usize> {
         let key = Key::User(message_id.to_string());
         if let Some(ix) = self.find(&key) {
             if let Some(TranscriptItem::User(message)) = self.items.get_mut(ix) {
                 message.text = text.to_string();
+                message.files = files.to_vec();
             }
             return Some(ix);
         }
         let item = TranscriptItem::User(UserMessage {
             message_id: message_id.to_string(),
             text: text.to_string(),
+            files: files.to_vec(),
             brief_from: self.brief_from_next.take(),
         });
         let ix = self.push(Some(key), item);
@@ -823,20 +902,39 @@ impl Transcript {
     }
 
     fn resolve_approvals_for_tool(&mut self, tool_call_id: &str) -> Option<usize> {
-        self.resolve_pending_where(|approval| {
-            approval.tool_call_id.as_deref() == Some(tool_call_id)
-        })
+        self.resolve_where(
+            |approval| approval.tool_call_id.as_deref() == Some(tool_call_id),
+            |card| card.tool_call_id.as_deref() == Some(tool_call_id),
+        )
     }
 
+    /// Marks pending approvals that match, and every pending question,
+    /// as resolved (the agent moved on).
     fn resolve_pending_where(&mut self, matches: impl Fn(&Approval) -> bool) -> Option<usize> {
+        self.resolve_where(matches, |_| true)
+    }
+
+    fn resolve_where(
+        &mut self,
+        approvals: impl Fn(&Approval) -> bool,
+        questions: impl Fn(&QuestionCard) -> bool,
+    ) -> Option<usize> {
         let mut lowest = None;
         for (ix, item) in self.items.iter_mut().enumerate() {
-            if let TranscriptItem::Approval(approval) = item
-                && approval.state == ApprovalState::Pending
-                && matches(approval)
-            {
-                approval.state = ApprovalState::Resolved;
-                lowest = min_ix(lowest, Some(ix));
+            match item {
+                TranscriptItem::Approval(approval)
+                    if approval.state == ApprovalState::Pending && approvals(approval) =>
+                {
+                    approval.state = ApprovalState::Resolved;
+                    lowest = min_ix(lowest, Some(ix));
+                }
+                TranscriptItem::Question(card)
+                    if card.state == QuestionState::Pending && questions(card) =>
+                {
+                    card.state = QuestionState::Resolved;
+                    lowest = min_ix(lowest, Some(ix));
+                }
+                _ => {}
             }
         }
         lowest
@@ -870,6 +968,7 @@ impl Transcript {
                 TranscriptItem::Thinking(block) => Key::Thinking(block.message_id.clone()),
                 TranscriptItem::Tool(tool) => Key::Tool(tool.tool_call_id.clone()),
                 TranscriptItem::Approval(approval) => Key::Approval(approval.approval_id.clone()),
+                TranscriptItem::Question(card) => Key::Question(card.question_id.clone()),
                 TranscriptItem::Subagents(group) => Key::Subagents(group.task_ids[0].clone()),
                 TranscriptItem::Plan(_) => {
                     self.plan_ix = Some(ix);
@@ -907,7 +1006,7 @@ mod tests {
     use super::*;
 
     fn user(id: &str, text: &str) -> AgentEvent {
-        AgentEvent::UserMessage { message_id: id.into(), text: text.into() }
+        AgentEvent::UserMessage { message_id: id.into(), text: text.into(), files: Vec::new() }
     }
     fn delta(id: &str, text: &str) -> AgentEvent {
         AgentEvent::MessageDelta { message_id: id.into(), text: text.into() }
@@ -999,6 +1098,7 @@ mod tests {
             TranscriptItem::User(UserMessage {
                 message_id: "u1".into(),
                 text: "hi".into(),
+                files: Vec::new(),
                 brief_from: None
             })
         );
@@ -1418,7 +1518,11 @@ mod tests {
         };
         let events = [
             link(HandoffDirection::From),
-            AgentEvent::UserMessage { message_id: "u1".into(), text: "brief".into() },
+            AgentEvent::UserMessage {
+                message_id: "u1".into(),
+                text: "brief".into(),
+                files: Vec::new(),
+            },
             AgentEvent::MessageDone { message_id: "m1".into(), text: "ok".into() },
             link(HandoffDirection::To),
         ];
@@ -1441,6 +1545,7 @@ mod tests {
         let user = |id: &str, text: &str| AgentEvent::UserMessage {
             message_id: id.into(),
             text: text.into(),
+            files: Vec::new(),
         };
         let events = [
             user("u0", "earlier"),
@@ -1526,7 +1631,11 @@ mod task_tests {
             input: Some(r#"{"old_string":"a","new_string":"b\nc"}"#.into()),
         };
         let events = vec![
-            AgentEvent::UserMessage { message_id: "u".into(), text: "go".into() },
+            AgentEvent::UserMessage {
+                message_id: "u".into(),
+                text: "go".into(),
+                files: Vec::new(),
+            },
             started("a", TaskKind::Agent),
             started("b", TaskKind::Agent),
             started("bg", TaskKind::Command),
@@ -1583,7 +1692,11 @@ mod task_tests {
 
         // A later turn starts a new group.
         let mut t = t;
-        t.apply(&AgentEvent::UserMessage { message_id: "u2".into(), text: "again".into() });
+        t.apply(&AgentEvent::UserMessage {
+            message_id: "u2".into(),
+            text: "again".into(),
+            files: Vec::new(),
+        });
         t.apply(&started("c", TaskKind::Agent));
         let count = t.items().iter().filter(|i| matches!(i, TranscriptItem::Subagents(_))).count();
         assert_eq!(count, 2);

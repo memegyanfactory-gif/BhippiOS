@@ -189,9 +189,8 @@ impl ChatView {
         let windows: Vec<Div> = snapshot
             .map(|s| s.windows.iter().map(|w| window_row(w, now, theme)).collect())
             .unwrap_or_default();
-        let note = |text: String| {
-            div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text)
-        };
+        let note =
+            |text: String| div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text);
         let body = if !self.limits.supported {
             let agent = self.picker.chip().map(|chip| chip.provider_name.to_string());
             vec![note(match agent {

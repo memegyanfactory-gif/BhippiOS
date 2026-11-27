@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 
-use crate::{AgentEvent, ApprovalDecision, PermissionMode};
+use crate::{AgentEvent, ApprovalDecision, PermissionMode, QuestionAnswer};
 
 /// A CLI found on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +102,8 @@ impl StartOptions {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserInput {
     pub text: String,
-    /// Files the user attached or mentioned with `@`.
+    /// Files the user attached or mentioned with `@`. Images among them
+    /// ([`crate::is_image_path`]) go as images to agents that take them.
     pub files: Vec<PathBuf>,
 }
 
@@ -120,6 +121,12 @@ pub enum SessionCommand {
     Approve {
         approval_id: String,
         decision: ApprovalDecision,
+    },
+    /// Answer a `Question`: one answer per question, in order. `None`
+    /// skips it (the agent is told the user did not answer).
+    Answer {
+        question_id: String,
+        answers: Option<Vec<QuestionAnswer>>,
     },
     /// Stop the current turn; the session stays usable.
     Interrupt,

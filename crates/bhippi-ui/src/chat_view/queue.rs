@@ -8,6 +8,8 @@
 pub struct QueuedMessage {
     pub id: u64,
     pub text: String,
+    /// Files attached to it.
+    pub files: Vec<std::path::PathBuf>,
 }
 
 /// What the view should do after a key press in the composer.
@@ -15,8 +17,8 @@ pub struct QueuedMessage {
 pub enum ComposerAction {
     /// Nothing to send (empty text, or Tab with no turn running).
     Nothing,
-    /// Send now (no turn runs).
-    Send(String),
+    /// Send now (no turn runs), with the attached files.
+    Send(String, Vec<std::path::PathBuf>),
     /// Kept for after the turn, under this id.
     Queued(u64),
     /// Stop the turn, then send this.
@@ -42,16 +44,22 @@ impl SendQueue {
     }
 
     /// Enter. `busy`: a turn runs (or waits for a slot, or for the user).
-    pub fn submit(&mut self, text: &str, busy: bool) -> ComposerAction {
+    /// Files alone (no text) are a message too.
+    pub fn submit(
+        &mut self,
+        text: &str,
+        files: Vec<std::path::PathBuf>,
+        busy: bool,
+    ) -> ComposerAction {
         let text = text.trim();
-        if text.is_empty() {
+        if text.is_empty() && files.is_empty() {
             return ComposerAction::Nothing;
         }
         if !busy {
-            return ComposerAction::Send(text.to_string());
+            return ComposerAction::Send(text.to_string(), files);
         }
         self.next_id += 1;
-        self.items.push(QueuedMessage { id: self.next_id, text: text.to_string() });
+        self.items.push(QueuedMessage { id: self.next_id, text: text.to_string(), files });
         ComposerAction::Queued(self.next_id)
     }
 
@@ -74,11 +82,11 @@ impl SendQueue {
     /// The running turn ended. `ok`: it finished (not with an error), so the
     /// next queued message goes out; after an error the queue waits for the
     /// user. Returns the message to send.
-    pub fn turn_ended(&mut self, ok: bool) -> Option<String> {
+    pub fn turn_ended(&mut self, ok: bool) -> Option<QueuedMessage> {
         if self.steering || !ok || self.items.is_empty() {
             return None;
         }
-        Some(self.items.remove(0).text)
+        Some(self.items.remove(0))
     }
 
     /// Removes a queued message (its chip's ×). False when it is gone already.
@@ -102,11 +110,11 @@ mod tests {
     #[test]
     fn enter_sends_when_idle_and_queues_while_busy() {
         let mut queue = SendQueue::default();
-        assert_eq!(queue.submit("  ", false), ComposerAction::Nothing);
-        assert_eq!(queue.submit(" hi ", false), ComposerAction::Send("hi".into()));
+        assert_eq!(queue.submit("  ", vec![], false), ComposerAction::Nothing);
+        assert_eq!(queue.submit(" hi ", vec![], false), ComposerAction::Send("hi".into(), vec![]));
         assert!(queue.is_empty());
-        assert_eq!(queue.submit("one", true), ComposerAction::Queued(1));
-        assert_eq!(queue.submit("two", true), ComposerAction::Queued(2));
+        assert_eq!(queue.submit("one", vec![], true), ComposerAction::Queued(1));
+        assert_eq!(queue.submit("two", vec![], true), ComposerAction::Queued(2));
         assert_eq!(
             queue.items().iter().map(|m| m.text.as_str()).collect::<Vec<_>>(),
             ["one", "two"]
@@ -116,18 +124,18 @@ mod tests {
     #[test]
     fn each_finished_turn_releases_one_message_in_order() {
         let mut queue = SendQueue::default();
-        queue.submit("one", true);
-        queue.submit("two", true);
-        assert_eq!(queue.turn_ended(true).as_deref(), Some("one"));
-        assert_eq!(queue.turn_ended(true).as_deref(), Some("two"));
-        assert_eq!(queue.turn_ended(true), None);
+        queue.submit("one", vec![], true);
+        queue.submit("two", vec![], true);
+        assert_eq!(queue.turn_ended(true).map(|m| m.text).as_deref(), Some("one"));
+        assert_eq!(queue.turn_ended(true).map(|m| m.text).as_deref(), Some("two"));
+        assert!(queue.turn_ended(true).is_none());
     }
 
     #[test]
     fn a_failed_turn_keeps_the_queue() {
         let mut queue = SendQueue::default();
-        queue.submit("one", true);
-        assert_eq!(queue.turn_ended(false), None);
+        queue.submit("one", vec![], true);
+        assert!(queue.turn_ended(false).is_none());
         assert_eq!(queue.items().len(), 1);
     }
 
@@ -136,24 +144,24 @@ mod tests {
         let mut queue = SendQueue::default();
         assert_eq!(queue.steer("now", false), ComposerAction::Nothing);
         assert_eq!(queue.steer("", true), ComposerAction::Nothing);
-        queue.submit("later", true);
+        queue.submit("later", vec![], true);
         assert_eq!(queue.steer("now", true), ComposerAction::Steer("now".into()));
         // The interrupted turn ends: the queue waits for the steering turn.
-        assert_eq!(queue.turn_ended(true), None);
+        assert!(queue.turn_ended(true).is_none());
         queue.user_message_seen();
         // The steering turn ends: now the queued message goes.
-        assert_eq!(queue.turn_ended(true).as_deref(), Some("later"));
+        assert_eq!(queue.turn_ended(true).map(|m| m.text).as_deref(), Some("later"));
     }
 
     #[test]
     fn chips_can_be_removed() {
         let mut queue = SendQueue::default();
-        let ComposerAction::Queued(one) = queue.submit("one", true) else { panic!() };
-        queue.submit("two", true);
+        let ComposerAction::Queued(one) = queue.submit("one", vec![], true) else { panic!() };
+        queue.submit("two", vec![], true);
         assert!(queue.remove(one));
         assert!(!queue.remove(one));
-        assert_eq!(queue.turn_ended(true).as_deref(), Some("two"));
-        queue.submit("three", true);
+        assert_eq!(queue.turn_ended(true).map(|m| m.text).as_deref(), Some("two"));
+        queue.submit("three", vec![], true);
         queue.clear();
         assert!(queue.is_empty());
     }

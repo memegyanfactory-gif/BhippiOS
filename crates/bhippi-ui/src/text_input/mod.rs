@@ -108,6 +108,9 @@ pub enum TextInputEvent {
     Submit(String),
     /// The text changed through user input.
     Changed,
+    /// Paste with an image (and no text) on the clipboard: the host may
+    /// attach it. Inputs whose host ignores it simply paste nothing.
+    PasteImage { format: gpui::ImageFormat, bytes: std::sync::Arc<Vec<u8>> },
 }
 
 pub struct TextInput {
@@ -522,9 +525,19 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let Some(item) = cx.read_from_clipboard() else { return };
+        if let Some(text) = item.text().filter(|t| !t.is_empty()) {
             let text = movement::normalize_newlines(&text);
             self.replace_text_in_range(None, &text, window, cx);
+            return;
+        }
+        for entry in item.entries() {
+            if let gpui::ClipboardEntry::Image(image) = entry {
+                cx.emit(TextInputEvent::PasteImage {
+                    format: image.format,
+                    bytes: std::sync::Arc::new(image.bytes.clone()),
+                });
+            }
         }
     }
 

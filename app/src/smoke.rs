@@ -124,6 +124,10 @@
 //!   `settings-agents`, `settings-accounts` and `settings-models`
 //!   (Providers), `settings-chats` (Projects), `settings-keyboard`
 //!   (Shortcuts), `settings-allow-rules` (Rules), `settings-updates` (About).
+//!   Chat input (2026-11-28): `question-card` (the focused chat alone with
+//!   a made-up agent question: one pick and one multi-select question,
+//!   some options picked; nobody waits on it) and `composer-attachments`
+//!   (the composer with an image and a file attached; nothing is sent).
 //!   Nexa restyle step 8 (2026-11-27, added, not run): `welcome` (the
 //!   first-run welcome screen, forced; Get started is not pressed).
 //!   Chat management (2026-11-28, added): `archived-chats` (two chats
@@ -271,18 +275,24 @@ pub fn run(
                     }
                     "avatar-picker" => workspace.demo_avatar_picker(true, cx),
                     // Restyle step 5: the focused chat made up in memory.
-                    "home" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits" => {
+                    "home" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
+                    | "question-card" | "composer-attachments" => {
                         let demo = match show.as_str() {
                             "home" => bhippi_ui::ChatDemo::Home,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
                             "chat-failed" => bhippi_ui::ChatDemo::Failed,
                             "usage-limits" => bhippi_ui::ChatDemo::Limits,
+                            "question-card" => bhippi_ui::ChatDemo::Question,
+                            "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
                         // The popover hangs off the composer's ring, which a
-                        // narrow split pane hides: show the chat alone.
-                        if show == "usage-limits"
-                            && let Some(id) = workspace.open_chats().1
+                        // narrow split pane hides: show the chat alone (and
+                        // the question card and chips at a readable width).
+                        if matches!(
+                            show.as_str(),
+                            "usage-limits" | "question-card" | "composer-attachments"
+                        ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);
                         }

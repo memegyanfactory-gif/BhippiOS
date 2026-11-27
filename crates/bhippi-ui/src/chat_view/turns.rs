@@ -158,6 +158,9 @@ pub fn is_activity(items: &[TranscriptItem], ix: usize, answer_ix: Option<usize>
             | TranscriptItem::Error(_),
         ) => true,
         Some(TranscriptItem::Approval(approval)) => approval.state != ApprovalState::Pending,
+        Some(TranscriptItem::Question(card)) => {
+            card.state != crate::transcript::QuestionState::Pending
+        }
         _ => false,
     }
 }
@@ -283,9 +286,11 @@ pub fn live_status(items: &[TranscriptItem], status: ChatStatus) -> Option<LiveS
         ChatStatus::Running => {}
         _ => return None,
     }
-    let pending = items.iter().rev().take(8).any(
-        |item| matches!(item, TranscriptItem::Approval(a) if a.state == ApprovalState::Pending),
-    );
+    let pending = items.iter().rev().take(8).any(|item| match item {
+        TranscriptItem::Approval(a) => a.state == ApprovalState::Pending,
+        TranscriptItem::Question(q) => q.state == crate::transcript::QuestionState::Pending,
+        _ => false,
+    });
     if pending {
         return Some(LiveStatus::new(LiveKind::Waiting, "Waiting for you"));
     }
@@ -357,7 +362,11 @@ mod tests {
     use crate::transcript::Transcript;
 
     fn user(id: &str) -> AgentEvent {
-        AgentEvent::UserMessage { message_id: id.into(), text: format!("hi {id}") }
+        AgentEvent::UserMessage {
+            message_id: id.into(),
+            text: format!("hi {id}"),
+            files: Vec::new(),
+        }
     }
     fn status(status: ChatStatus) -> AgentEvent {
         AgentEvent::Status { status }

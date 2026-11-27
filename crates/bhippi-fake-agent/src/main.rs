@@ -13,7 +13,8 @@
 //! | `permission` | asks permission for an edit; replies differently per option        |
 //! | `slow`       | streams 40 chunks 50 ms apart and honours `session/cancel`         |
 //! | `usage`      | a `usage_update` and turn usage on the prompt response             |
-//! | `info`       | replies with its cwd, env, MCP servers, mode, model and files      |
+//! | `info`       | replies with its cwd, env, MCP servers, mode, model, files and     |
+//! |              | image blocks (`images=<mimeType>:<base64 length>`)                 |
 //! | `stream N`   | streams N words of markdown fast (`every M ms`, default 2 ms each; |
 //! |              | several words per chunk when the timer is coarser); honours cancel |
 //! | otherwise    | a thought chunk and a short markdown reply in several chunks       |
@@ -177,7 +178,7 @@ impl Agent {
                     "protocolVersion": 1,
                     "agentCapabilities": {
                         "loadSession": true,
-                        "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false },
+                        "promptCapabilities": { "image": std::env::var("FAKE_ACP_NO_IMAGES").is_err(), "audio": false, "embeddedContext": false },
                         "mcpCapabilities": { "http": true, "sse": false }
                     },
                     "authMethods": auth_methods,
@@ -340,6 +341,14 @@ impl Agent {
             .filter(|b| b["type"] == "resource_link")
             .filter_map(|b| b["uri"].as_str().map(str::to_owned))
             .collect();
+        let images: Vec<String> = blocks
+            .iter()
+            .filter(|b| b["type"] == "image")
+            .map(|b| {
+                let data = b["data"].as_str().unwrap_or_default();
+                format!("{}:{}", b["mimeType"].as_str().unwrap_or("?"), data.len())
+            })
+            .collect();
 
         if text.contains("crash") {
             self.chunk(&session, "About to crash");
@@ -405,7 +414,16 @@ impl Agent {
                 std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
             let env = std::env::var("FAKE_AGENT_ECHO").unwrap_or_default();
             let reply = format!(
-                "session_cwd={}\nprocess_cwd={}\nenv={}\nmcp={}\nmode={}\nmodel={}\neffort={}\nauth={}\nfiles={}",
+                "session_cwd={}
+process_cwd={}
+env={}
+mcp={}
+mode={}
+model={}
+effort={}
+auth={}
+files={}
+images={}",
                 self.cwd,
                 process_cwd,
                 env,
@@ -414,7 +432,8 @@ impl Agent {
                 self.model,
                 self.effort,
                 self.authenticated.as_deref().unwrap_or("none"),
-                files.join(",")
+                files.join(","),
+                images.join(",")
             );
             self.chunk(&session, &reply);
             self.end_turn(id, "end_turn");

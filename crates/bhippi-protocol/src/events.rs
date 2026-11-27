@@ -197,6 +197,9 @@ pub enum AgentEvent {
     UserMessage {
         message_id: String,
         text: String,
+        /// Files the user attached (absolute paths), images included.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<String>,
     },
     /// The CLI's session is up. Carries its own session id when it reports one,
     /// which is what a later resume needs.
@@ -242,6 +245,21 @@ pub enum AgentEvent {
         title: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+    },
+    /// The agent asks the user one or more questions (Claude Code's
+    /// AskUserQuestion, Codex's user-input request). Answered with
+    /// `SessionCommand::Answer`; the chat waits meanwhile.
+    Question {
+        question_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        questions: Vec<Question>,
+    },
+    /// Written by the core: the user answered a question (`None`: skipped it).
+    QuestionAnswered {
+        question_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<Vec<QuestionAnswer>>,
     },
     /// Written by the core: the approval was answered "allow once" by
     /// itself because a per-project allow rule (Settings › Permissions)
@@ -391,6 +409,83 @@ pub enum AgentEvent {
     },
 }
 
+/// One question an agent asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// The agent's id for it (Codex), else its text.
+    pub id: String,
+    /// A short label ("Library", "Approach"); may be empty.
+    #[serde(default)]
+    pub header: String,
+    pub question: String,
+    /// The choices; empty when only free text is asked for.
+    #[serde(default)]
+    pub options: Vec<QuestionOption>,
+    /// More than one option may be picked.
+    #[serde(default)]
+    pub multi_select: bool,
+    /// The user may type their own answer ("Other").
+    #[serde(default)]
+    pub allow_other: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
+/// The user's answer to one [`Question`]: the options picked (their
+/// labels) and, if typed, their own text.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionAnswer {
+    #[serde(default)]
+    pub selected: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+}
+
+impl QuestionAnswer {
+    /// The picked labels, then the typed text (trimmed, if any).
+    pub fn values(&self) -> Vec<String> {
+        let mut values = self.selected.clone();
+        if let Some(other) = self.other.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+            values.push(other.to_owned());
+        }
+        values
+    }
+
+    /// One line, as Claude Code expects it: values joined by ", ".
+    pub fn joined(&self) -> String {
+        self.values().join(", ")
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values().is_empty()
+    }
+}
+
+/// File extensions sent to agents as images.
+pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/// Whether a file is sent as an image (by its extension).
+pub fn is_image_path(path: &std::path::Path) -> bool {
+    image_media_type(path).is_some()
+}
+
+/// The MIME type of an image file, by its extension.
+pub fn image_media_type(path: &std::path::Path) -> Option<&'static str> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        _ => return None,
+    })
+}
+
 /// Which side of a handoff a chat is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -415,6 +510,8 @@ impl AgentEvent {
             Self::ToolEnd { .. } => "tool-end",
             Self::ApprovalRequest { .. } => "approval-request",
             Self::ApprovalAutoAllowed { .. } => "approval-auto-allowed",
+            Self::Question { .. } => "question",
+            Self::QuestionAnswered { .. } => "question-answered",
             Self::PlanUpdate { .. } => "plan-update",
             Self::FileChanged { .. } => "file-changed",
             Self::Usage { .. } => "usage",
@@ -517,6 +614,30 @@ mod tests {
                 approval_id: "a1".into(),
                 rule: "Bash(npm test)".into(),
             },
+            AgentEvent::Question {
+                question_id: "q1".into(),
+                tool_call_id: Some("t1".into()),
+                questions: vec![Question {
+                    id: "Which?".into(),
+                    header: "Pick".into(),
+                    question: "Which?".into(),
+                    options: vec![QuestionOption { label: "A".into(), description: "a".into() }],
+                    multi_select: true,
+                    allow_other: true,
+                }],
+            },
+            AgentEvent::QuestionAnswered {
+                question_id: "q1".into(),
+                answers: Some(vec![QuestionAnswer {
+                    selected: vec!["A".into()],
+                    other: Some("mine".into()),
+                }]),
+            },
+            AgentEvent::UserMessage {
+                message_id: "u".into(),
+                text: "see".into(),
+                files: vec!["C:\\a.png".into()],
+            },
             AgentEvent::Error { message: "x".into(), fatal: false },
         ];
         for event in events {
@@ -525,6 +646,17 @@ mod tests {
             let back: AgentEvent = serde_json::from_value(json).unwrap();
             assert_eq!(back, event);
         }
+    }
+
+    #[test]
+    fn answers_join_labels_then_typed_text() {
+        let answer =
+            QuestionAnswer { selected: vec!["A".into(), "B".into()], other: Some(" c ".into()) };
+        assert_eq!(answer.joined(), "A, B, c");
+        assert!(QuestionAnswer { selected: vec![], other: Some("  ".into()) }.is_empty());
+        assert!(is_image_path(std::path::Path::new("x/Shot.PNG")));
+        assert!(!is_image_path(std::path::Path::new("x/a.rs")));
+        assert_eq!(image_media_type(std::path::Path::new("a.jpeg")), Some("image/jpeg"));
     }
 
     #[test]

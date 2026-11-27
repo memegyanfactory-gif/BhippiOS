@@ -132,6 +132,8 @@ struct PendingApproval {
     request_id: String,
     input: Value,
     suggestions: Option<Value>,
+    /// An `AskUserQuestion` call, answered with `SessionCommand::Answer`.
+    questions: Option<Vec<bhippi_protocol::Question>>,
 }
 
 pub(crate) struct Session {
@@ -272,6 +274,22 @@ impl Session {
         }
         let tool_name = request.get("tool_name").and_then(Value::as_str).unwrap_or("Tool");
         let tool_call_id = request.get("tool_use_id").and_then(Value::as_str).map(str::to_owned);
+        if tool_name == "AskUserQuestion" {
+            let questions = map::questions(&input);
+            if !questions.is_empty() {
+                let question_id = new_id();
+                self.approvals.push(PendingApproval {
+                    approval_id: question_id.clone(),
+                    request_id: request_id.to_owned(),
+                    input,
+                    suggestions: None,
+                    questions: Some(questions.clone()),
+                });
+                self.emit(AgentEvent::Question { question_id, tool_call_id, questions });
+                self.status(ChatStatus::Waiting);
+                return;
+            }
+        }
         let known = tool_call_id.as_deref().and_then(|id| self.tr.tool(id));
         let kind = known.map_or_else(|| map::tool_kind(tool_name), |t| t.kind);
         let title = request
@@ -292,6 +310,7 @@ impl Session {
             request_id: request_id.to_owned(),
             input,
             suggestions: request.get("permission_suggestions").cloned(),
+            questions: None,
         });
         self.emit(AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail });
         self.status(ChatStatus::Waiting);
@@ -333,7 +352,10 @@ impl Session {
                 }
             }
             SessionCommand::Approve { approval_id, decision } => {
-                let Some(index) = self.approvals.iter().position(|a| a.approval_id == approval_id)
+                let Some(index) = self
+                    .approvals
+                    .iter()
+                    .position(|a| a.approval_id == approval_id && a.questions.is_none())
                 else {
                     return;
                 };
@@ -350,6 +372,34 @@ impl Session {
                     ApprovalDecision::Deny => {
                         map::deny(&approval.request_id, "The user denied this action.", false)
                     }
+                };
+                self.t.send(&reply);
+                if self.approvals.is_empty() && self.turn.is_some() {
+                    self.status(ChatStatus::Running);
+                }
+            }
+            SessionCommand::Answer { question_id, answers } => {
+                let Some(index) = self
+                    .approvals
+                    .iter()
+                    .position(|a| a.approval_id == question_id && a.questions.is_some())
+                else {
+                    return;
+                };
+                let pending = self.approvals.remove(index);
+                let questions = pending.questions.unwrap_or_default();
+                let reply = match answers.filter(|a| a.iter().any(|a| !a.is_empty())) {
+                    Some(answers) => map::answer_questions(
+                        &pending.request_id,
+                        &pending.input,
+                        &questions,
+                        &answers,
+                    ),
+                    None => map::deny(
+                        &pending.request_id,
+                        "The user skipped the question without answering.",
+                        false,
+                    ),
                 };
                 self.t.send(&reply);
                 if self.approvals.is_empty() && self.turn.is_some() {

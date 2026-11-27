@@ -19,9 +19,12 @@
 //! | `plan`       | a `TodoWrite` call, then text                                     |
 //! | `tasks`      | `TaskCreate` twice and a `TaskUpdate`, then text                  |
 //! | `permission` | an Edit that asks `can_use_tool` (unless bypassPermissions)       |
+//! | `question`   | an `AskUserQuestion` call (two questions, one multi-select) asked |
+//! |              | through `can_use_tool`; replies `answers=<json>` or `skipped=..`   |
 //! | `slow`       | 40 text deltas 50 ms apart; honours the `interrupt` request       |
 //! | `usage`      | text, then a result with usage, cost and `modelUsage`             |
-//! | `info`       | replies with cwd, env, flags, MCP config and the prompt text      |
+//! | `info`       | replies with cwd, env, flags, MCP config, the prompt text and its |
+//! |              | image blocks (`images=<media type>:<bytes>,...`)                  |
 //! | otherwise    | streamed thinking and a markdown reply                            |
 //!
 //! A `fake-limit` file in `CLAUDE_CONFIG_DIR` makes every turn hit the
@@ -236,6 +239,23 @@ impl Claude {
             }
             _ => String::new(),
         };
+        let images: Vec<String> = message["message"]["content"]
+            .as_array()
+            .map(|blocks| {
+                blocks
+                    .iter()
+                    .filter(|b| b["type"] == "image")
+                    .map(|b| {
+                        let data = b["source"]["data"].as_str().unwrap_or_default();
+                        format!(
+                            "{}:{}",
+                            b["source"]["media_type"].as_str().unwrap_or("?"),
+                            data.len()
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.send(&json!({
             "type": "system", "subtype": "init", "cwd": cwd(), "session_id": self.session,
             "tools": ["Bash", "Edit", "Read", "TodoWrite", "TaskCreate", "TaskUpdate"],
@@ -329,6 +349,8 @@ impl Claude {
             self.result_ok(None);
         } else if text.contains("permission") {
             self.permission_turn(turn);
+        } else if text.contains("question") {
+            self.question_turn(turn);
         } else if text.contains("slow") {
             let id = format!("msg-{turn}");
             self.message_start(&id);
@@ -357,7 +379,7 @@ impl Claude {
             })));
         } else if text.contains("info") {
             let reply = format!(
-                "cwd={}\nenv={}\nconfig_dir={}\nmodel={}\neffort={}\nmode={}\nresume={}\nsession={}\nmcp={}\nargs={}\nprompt={}",
+                "cwd={}\nenv={}\nconfig_dir={}\nmodel={}\neffort={}\nmode={}\nresume={}\nsession={}\nmcp={}\nargs={}\nimages={}\nprompt={}",
                 cwd(),
                 std::env::var("FAKE_AGENT_ECHO").unwrap_or_default(),
                 std::env::var("CLAUDE_CONFIG_DIR").unwrap_or_default(),
@@ -368,6 +390,7 @@ impl Claude {
                 self.session,
                 self.flags.mcp.join(","),
                 self.args,
+                images.join(","),
                 text
             );
             self.stream_text(&format!("msg-{turn}"), 0, &[&reply]);
@@ -396,6 +419,58 @@ impl Claude {
             self.delta(1, "text_delta", "text", part);
         }
         self.assistant(&id, json!([{ "type": "text", "text": parts.concat() }]));
+        self.result_ok(None);
+    }
+
+    /// Asks two questions with `AskUserQuestion` and replies with what came back.
+    fn question_turn(&mut self, turn: u32) {
+        let input = json!({ "questions": [
+            { "question": "Which library should we use?", "header": "Library", "multiSelect": false,
+              "options": [
+                { "label": "chrono", "description": "Full-featured dates and times" },
+                { "label": "time", "description": "Smaller, no time zones" }
+              ] },
+            { "question": "Which checks should run?", "header": "Checks", "multiSelect": true,
+              "options": [
+                { "label": "Tests", "description": "cargo test" },
+                { "label": "Lints", "description": "cargo clippy" }
+              ] }
+        ]});
+        self.tool_use(turn, "t-ask", "AskUserQuestion", input.clone());
+        let request_id = format!("ask-{turn}");
+        self.send(&json!({
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+                "display_name": "AskUserQuestion", "input": input, "tool_use_id": "t-ask"
+            }
+        }));
+        let answer = loop {
+            let Ok(message) = self.rx.recv() else { std::process::exit(0) };
+            match message["type"].as_str() {
+                Some("control_response")
+                    if message["response"]["request_id"] == request_id.as_str() =>
+                {
+                    break message["response"]["response"].clone();
+                }
+                Some("control_request") if message["request"]["subtype"] == "interrupt" => {
+                    let id = message["request_id"].as_str().unwrap_or_default().to_owned();
+                    self.success(&id, json!({ "still_queued": [] }));
+                }
+                _ => self.backlog.push_back(message),
+            }
+        };
+        let reply = if answer["behavior"] == "allow" {
+            let answers = &answer["updatedInput"]["answers"];
+            self.tool_result("t-ask", &format!("User answered: {answers}"), false, None);
+            format!("answers={answers}")
+        } else {
+            let reason = answer["message"].as_str().unwrap_or("denied").to_owned();
+            self.tool_result("t-ask", &reason, true, None);
+            format!("skipped={reason}")
+        };
+        self.stream_text(&format!("msg-{turn}-end"), 0, &[&reply]);
         self.result_ok(None);
     }
 

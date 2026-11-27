@@ -549,7 +549,35 @@ async fn start_options_reach_the_agent() {
         assert!(text.contains("mode=acceptEdits\n"), "{text}");
         assert!(text.contains("model=fake-large\n"), "{text}");
         assert!(text.contains("files=file:///"), "{text}");
-        assert!(text.ends_with("Cargo.toml"), "{text}");
+        assert!(text.contains("Cargo.toml\nimages="), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn images_go_inline_only_when_the_agent_takes_them() {
+    let adapter = adapter();
+    timed(async {
+        let dir = std::env::temp_dir().join(format!("bhippi-acp-img-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let png = dir.join("shot.png");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([1, 2, 3])).save(&png).expect("png");
+        for (env, inline) in
+            [(vec![], true), (vec![("FAKE_ACP_NO_IMAGES".into(), "1".into())], false)]
+        {
+            let opts = StartOptions { env, ..StartOptions::new(cwd()) };
+            let handle = start(&adapter, opts).await;
+            let input = UserInput { text: "info".into(), files: vec![png.clone()] };
+            handle.commands.send(SessionCommand::Send(input)).await.expect("send");
+            let text = done_texts(&until(&handle, is_turn_end).await).join("");
+            let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();
+            let files = text.lines().find_map(|l| l.strip_prefix("files=")).unwrap_or_default();
+            if inline {
+                assert!(images.starts_with("image/png:") && files.is_empty(), "{text}");
+            } else {
+                assert!(images.is_empty() && files.ends_with("shot.png"), "{text}");
+            }
+        }
     })
     .await;
 }

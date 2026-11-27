@@ -684,6 +684,8 @@ impl EditorPanel {
             cx.subscribe(&query, |this, _, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Changed => this.update_matches(true, cx),
                 TextInputEvent::Submit(_) => this.step_match(true, cx),
+                // Pasted images only mean something in a chat composer.
+                TextInputEvent::PasteImage { .. } => {}
             })
             .detach();
             cx.subscribe(&replace_input, |this, _, event: &TextInputEvent, cx| {
@@ -872,6 +874,7 @@ impl EditorPanel {
                     cx.notify();
                 }
                 TextInputEvent::Submit(_) => this.open_selected(window, cx),
+                TextInputEvent::PasteImage { .. } => {}
             },
         )
         .detach();
@@ -897,6 +900,7 @@ impl EditorPanel {
             |this, _, event: &TextInputEvent, window, cx| match event {
                 TextInputEvent::Changed => this.run_search(cx),
                 TextInputEvent::Submit(_) => this.open_selected(window, cx),
+                TextInputEvent::PasteImage { .. } => {}
             },
         )
         .detach();

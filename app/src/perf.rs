@@ -167,6 +167,7 @@ fn synthetic_history(count: usize) -> Vec<AgentEvent> {
                     text: format!(
                         "Question {turn}: can you check the parser for edge case {turn}?"
                     ),
+                    files: Vec::new(),
                 }
             } else {
                 let text = match turn % 4 {

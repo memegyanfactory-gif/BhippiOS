@@ -153,6 +153,8 @@ pub(crate) struct Setup {
     pub models: Vec<ModelInfo>,
     /// Problems worth telling the user about once the session is up.
     warnings: Vec<String>,
+    /// `promptCapabilities.image`: prompts may carry `image` blocks.
+    images: bool,
 }
 
 impl Setup {
@@ -165,6 +167,8 @@ impl Setup {
             modes: map::session_modes(result),
             models: map::models(result),
             warnings,
+            // Set by the caller from the `initialize` answer.
+            images: false,
         }
     }
 }
@@ -272,6 +276,8 @@ pub(crate) async fn handshake(
     let can_load = caps.get("loadSession").and_then(Value::as_bool).unwrap_or(false);
     let can_resume = caps.pointer("/sessionCapabilities/resume").is_some_and(Value::is_object);
     let http_mcp = caps.pointer("/mcpCapabilities/http").and_then(Value::as_bool).unwrap_or(false);
+    let images =
+        caps.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false);
 
     let mut warnings = Vec::new();
     let unattached = opts.mcp_servers.iter().filter(|s| s.stdio.is_none()).count();
@@ -296,7 +302,10 @@ pub(crate) async fn handshake(
                 let params = json!({ "sessionId": resume_id, "cwd": cwd, "mcpServers": mcp });
                 match t.call(method, params, deadline).await {
                     Ok(result) => {
-                        return Ok(Setup::from_response(resume_id.clone(), &result, warnings));
+                        return Ok(Setup {
+                            images,
+                            ..Setup::from_response(resume_id.clone(), &result, warnings)
+                        });
                     }
                     Err(CallError::Rpc(e)) if !is_auth_error(&e) => warnings.push(format!(
                         "could not resume session {resume_id} ({e}); started a new one"
@@ -319,7 +328,7 @@ pub(crate) async fn handshake(
         .and_then(Value::as_str)
         .ok_or("`session/new` returned no sessionId")?
         .to_owned();
-    Ok(Setup::from_response(session_id, &result, warnings))
+    Ok(Setup { images, ..Setup::from_response(session_id, &result, warnings) })
 }
 
 // ---------------------------------------------------------------------------
@@ -429,6 +438,8 @@ pub(crate) struct Session {
     tools: HashMap<String, ToolInfo>,
     /// Tool calls started and not yet ended, in start order.
     open_tools: Vec<String>,
+    /// The agent takes `image` prompt blocks.
+    images: bool,
 }
 
 impl Session {
@@ -455,6 +466,7 @@ impl Session {
             calls: HashMap::new(),
             tools: HashMap::new(),
             open_tools: Vec::new(),
+            images: setup.images,
         };
         for warning in setup.warnings {
             session.warn(warning);
@@ -742,6 +754,8 @@ impl Session {
                     self.status(ChatStatus::Running);
                 }
             }
+            // This client asks no ACP questions (elicitation is not offered).
+            SessionCommand::Answer { .. } => {}
             SessionCommand::Interrupt => {
                 self.queued.clear();
                 self.cancel_turn();
@@ -760,6 +774,18 @@ impl Session {
             prompt.push(json!({ "type": "text", "text": input.text }));
         }
         for file in &input.files {
+            // Images inline when the agent takes them (`promptCapabilities.image`);
+            // otherwise, and for every other file, a `resource_link` (baseline).
+            if self.images
+                && bhippi_protocol::is_image_path(file)
+                && let Ok(image) = crate::attach::load_image(file)
+            {
+                prompt.push(json!({
+                    "type": "image", "mimeType": image.media_type, "data": image.base64(),
+                    "uri": map::file_uri(file)
+                }));
+                continue;
+            }
             let name = file
                 .file_name()
                 .map_or_else(|| file.to_string_lossy(), |n| n.to_string_lossy())
