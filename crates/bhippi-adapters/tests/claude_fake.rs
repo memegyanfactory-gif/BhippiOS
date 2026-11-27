@@ -10,8 +10,8 @@ use std::time::Duration;
 use bhippi_adapters::ClaudeAdapter;
 use bhippi_protocol::{
     AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason,
-    FileChange, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, SessionCommand,
-    SessionHandle, StartOptions, ToolKind, UserInput,
+    FileChange, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, QuestionAnswer,
+    SessionCommand, SessionHandle, StartOptions, ToolKind, UserInput,
 };
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -297,6 +297,87 @@ async fn ask_permission(handle: &SessionHandle) -> String {
     assert!(detail.as_deref().is_some_and(|d| d.contains("old_string")), "{detail:?}");
     assert_eq!(handle.events.recv().await.expect("status"), status(ChatStatus::Waiting));
     approval_id.clone()
+}
+
+/// Writes a `w`×`h` PNG into a fresh temp folder.
+fn png_file(name: &str, w: u32, h: u32) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bhippi-img-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create image dir");
+    let path = dir.join(format!("{name}.png"));
+    image::RgbImage::from_pixel(w, h, image::Rgb([20, 200, 90])).save(&path).expect("save png");
+    path
+}
+
+/// Starts the `question` turn and returns the question's id and questions.
+async fn ask_question(handle: &SessionHandle) -> (String, Vec<bhippi_protocol::Question>) {
+    let send = SessionCommand::Send(UserInput::text("question please"));
+    handle.commands.send(send).await.expect("send");
+    let events = until(handle, |e| matches!(e, AgentEvent::Question { .. })).await;
+    assert!(
+        !events.iter().any(|e| matches!(e, AgentEvent::ApprovalRequest { .. })),
+        "AskUserQuestion must not show as an approval: {events:?}"
+    );
+    let Some(AgentEvent::Question { question_id, tool_call_id, questions }) = events.last() else {
+        unreachable!()
+    };
+    assert_eq!(tool_call_id.as_deref(), Some("t-ask"));
+    assert_eq!(handle.events.recv().await.expect("status"), status(ChatStatus::Waiting));
+    (question_id.clone(), questions.clone())
+}
+
+#[tokio::test]
+async fn ask_user_question_round_trip() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let (question_id, questions) = ask_question(&handle).await;
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0].header, "Library");
+        assert_eq!(questions[0].question, "Which library should we use?");
+        assert_eq!(questions[0].options.len(), 2);
+        assert_eq!(questions[0].options[0].description, "Full-featured dates and times");
+        assert!(!questions[0].multi_select && questions[1].multi_select);
+        assert!(questions.iter().all(|q| q.allow_other));
+        let answers = vec![
+            QuestionAnswer { selected: vec![], other: Some("jiff".into()) },
+            QuestionAnswer { selected: vec!["Tests".into(), "Lints".into()], other: None },
+        ];
+        let answer = SessionCommand::Answer { question_id, answers: Some(answers) };
+        handle.commands.send(answer).await.expect("answer");
+        let events = until(&handle, is_turn_end).await;
+        assert_eq!(events.first(), Some(&status(ChatStatus::Running)));
+        let text = done_texts(&events).join("");
+        assert!(text.contains(r#""Which library should we use?":"jiff""#), "{text}");
+        assert!(text.contains(r#""Which checks should run?":"Tests, Lints""#), "{text}");
+
+        // Skipping denies the tool; the turn goes on.
+        let (question_id, _) = ask_question(&handle).await;
+        let skip = SessionCommand::Answer { question_id, answers: None };
+        handle.commands.send(skip).await.expect("skip");
+        let events = until(&handle, is_turn_end).await;
+        assert!(done_texts(&events).join("").starts_with("skipped="), "{events:?}");
+        assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn attached_images_reach_the_cli_as_image_blocks() {
+    let adapter = adapter();
+    timed(async {
+        let small = png_file("claude-small", 8, 6);
+        let big = png_file("claude-big", 2400, 100);
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let input =
+            UserInput { text: "info".into(), files: vec![small, big, cwd().join("Cargo.toml")] };
+        handle.commands.send(SessionCommand::Send(input)).await.expect("send");
+        let text = done_texts(&until(&handle, is_turn_end).await).join("");
+        let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();
+        assert_eq!(images.matches("image/png:").count(), 2, "{text}");
+        assert!(text.contains("Attached files:") && text.contains("Cargo.toml"), "{text}");
+        assert!(!text.contains("claude-small.png"), "images are not listed as paths: {text}");
+    })
+    .await;
 }
 
 async fn approve(handle: &SessionHandle, approval_id: String, decision: ApprovalDecision) {

@@ -361,7 +361,11 @@ mod tests {
             input: None,
         };
         let t = Transcript::from_events(&[
-            AgentEvent::UserMessage { message_id: "u".into(), text: "go".into() },
+            AgentEvent::UserMessage {
+                message_id: "u".into(),
+                text: "go".into(),
+                files: Vec::new(),
+            },
             start("a"),
             start("b"),
             AgentEvent::MessageDone { message_id: "m".into(), text: "ok".into() },

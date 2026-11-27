@@ -214,7 +214,7 @@ impl AgentAdapter for ClaudeAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { images: false, resume: true, mcp: true, usage: true, plan: true }
+        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true }
     }
 
     async fn detect(&self) -> Option<Install> {

@@ -1562,7 +1562,11 @@ mod tests {
     fn append_events_writes_a_batch_in_order() {
         let (mut store, project) = store_with_project();
         let chat = store.create_chat(&project.id, "claude").unwrap();
-        let one = AgentEvent::UserMessage { message_id: "u1".into(), text: "hi".into() };
+        let one = AgentEvent::UserMessage {
+            message_id: "u1".into(),
+            text: "hi".into(),
+            files: Vec::new(),
+        };
         store.append_event(&chat.id, &one).unwrap();
         let batch: Vec<AgentEvent> = (0..50)
             .map(|i| AgentEvent::MessageDone { message_id: format!("m{i}"), text: i.to_string() })
@@ -1848,7 +1852,11 @@ mod tests {
             store
                 .append_event(
                     &chat.id,
-                    &AgentEvent::UserMessage { message_id: text.into(), text: text.into() },
+                    &AgentEvent::UserMessage {
+                        message_id: text.into(),
+                        text: text.into(),
+                        files: Vec::new(),
+                    },
                 )
                 .unwrap();
         }

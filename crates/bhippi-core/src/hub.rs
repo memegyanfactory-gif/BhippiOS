@@ -263,7 +263,7 @@ impl ChatHub {
             &self.inner,
             &self.runtime,
             target.clone(),
-            ChatCommand::Send(text.to_string(), target),
+            ChatCommand::Send(text.to_string(), Vec::new(), target),
         );
         Ok(())
     }

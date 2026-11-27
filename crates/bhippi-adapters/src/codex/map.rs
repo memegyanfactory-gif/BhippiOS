@@ -9,7 +9,8 @@
 
 use bhippi_protocol::{
     ExhaustedReason, FileChange, LimitWindow, McpServerRef, ModelInfo, PermissionMode, PlanItem,
-    PlanItemStatus, UserInput, plan_display, window_label_for_minutes,
+    PlanItemStatus, Question, QuestionAnswer, QuestionOption, UserInput, plan_display,
+    window_label_for_minutes,
 };
 use serde_json::{Map, Value, json};
 
@@ -184,10 +185,16 @@ pub(crate) fn turn_params(
     mode: Option<PermissionMode>,
     effort: Option<&str>,
 ) -> Value {
-    let mut params = json!({
-        "threadId": thread_id,
-        "input": [{ "type": "text", "text": prompt_text(input), "text_elements": [] }]
-    });
+    let (images, _) = crate::attach::split(input);
+    let mut items =
+        vec![json!({ "type": "text", "text": prompt_text(input), "text_elements": [] })];
+    // `LocalImageUserInput` (verified schema): Codex reads the file itself,
+    // so a too-big image is replaced by a smaller copy.
+    items.extend(images.iter().map(|path| {
+        let path = crate::attach::local_image(path);
+        json!({ "type": "localImage", "path": path.to_string_lossy() })
+    }));
+    let mut params = json!({ "threadId": thread_id, "input": items });
     if let Some(model) = model {
         params["model"] = Value::String(model.to_owned());
     }
@@ -203,21 +210,68 @@ pub(crate) fn turn_params(
     params
 }
 
-/// The prompt text; attached files are listed as absolute paths after it.
+/// The prompt text; attached files other than images (which go as
+/// `localImage` items) are listed as absolute paths after it.
 pub(crate) fn prompt_text(input: &UserInput) -> String {
-    let mut text = input.text.clone();
-    if !input.files.is_empty() {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str("Attached files:");
-        for file in &input.files {
-            let path = std::path::absolute(file).unwrap_or_else(|_| file.clone());
-            text.push_str("\n- ");
-            text.push_str(&path.to_string_lossy());
-        }
-    }
-    text
+    let (_, others) = crate::attach::split(input);
+    crate::attach::text_with_files(&input.text, &others)
+}
+
+/// The questions of `item/tool/requestUserInput` (verified schema,
+/// EXPERIMENTAL there): `{questions: [{id, header, question, isOther,
+/// isSecret, options: [{label, description}] | null}]}`. A question with
+/// no options asks for free text.
+pub(crate) fn user_input_questions(params: &Value) -> Vec<Question> {
+    let Some(list) = params.get("questions").and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|q| {
+            let text = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let id = text("id");
+            if id.is_empty() {
+                return None;
+            }
+            let options: Vec<QuestionOption> = q
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|o| {
+                            Some(QuestionOption {
+                                label: o.get("label").and_then(Value::as_str)?.to_owned(),
+                                description: o
+                                    .get("description")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let is_other = q.get("isOther").and_then(Value::as_bool).unwrap_or(false);
+            Some(Question {
+                id,
+                header: text("header"),
+                question: text("question"),
+                allow_other: is_other || options.is_empty(),
+                options,
+                multi_select: false,
+            })
+        })
+        .collect()
+}
+
+/// `ToolRequestUserInputResponse` (verified schema): question id →
+/// `{answers: [..]}`. Skipped or unanswered questions are left out.
+pub(crate) fn user_input_response(questions: &[Question], answers: &[QuestionAnswer]) -> Value {
+    let map: Map<String, Value> = questions
+        .iter()
+        .zip(answers)
+        .filter(|(_, a)| !a.is_empty())
+        .map(|(q, a)| (q.id.clone(), json!({ "answers": a.values() })))
+        .collect();
+    json!({ "answers": map })
 }
 
 /// Whether `account/read` shows a usable sign-in. Verified signed-out answer
@@ -644,6 +698,40 @@ mod tests {
             text.starts_with("look\n\nAttached files:\n- ") && text.ends_with("a.rs"),
             "{text}"
         );
+
+        let input = UserInput {
+            text: "see".into(),
+            files: vec!["C:\\x\\a.rs".into(), "C:\\x\\missing.png".into()],
+        };
+        let turn = turn_params("th", &input, None, None, None);
+        let items = turn["input"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(!items[0]["text"].as_str().unwrap().contains("missing.png"));
+        assert_eq!(items[1], json!({ "type": "localImage", "path": "C:\\x\\missing.png" }));
+    }
+
+    #[test]
+    fn user_input_requests_are_read_and_answered() {
+        let params = json!({ "threadId": "t", "turnId": "u", "itemId": "i", "isBlocking": true, "questions": [
+            { "id": "q1", "header": "Pick", "question": "Which?", "isOther": true, "isSecret": false,
+              "options": [{ "label": "A", "description": "first" }] },
+            { "id": "q2", "header": "Name", "question": "What name?", "options": null },
+            { "header": "no id", "question": "?" }
+        ]});
+        let qs = user_input_questions(&params);
+        assert_eq!(qs.len(), 2);
+        assert!(qs[0].allow_other && !qs[0].multi_select);
+        assert_eq!(qs[0].options[0].description, "first");
+        assert!(qs[1].allow_other && qs[1].options.is_empty());
+        let answers = [
+            QuestionAnswer { selected: vec!["A".into()], other: None },
+            QuestionAnswer { selected: vec![], other: Some("Bhippi".into()) },
+        ];
+        assert_eq!(
+            user_input_response(&qs, &answers),
+            json!({ "answers": { "q1": { "answers": ["A"] }, "q2": { "answers": ["Bhippi"] } } })
+        );
+        assert_eq!(user_input_response(&qs, &[]), json!({ "answers": {} }));
     }
 
     #[test]

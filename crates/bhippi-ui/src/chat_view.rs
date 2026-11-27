@@ -2,10 +2,12 @@
 //! Nexa layout (home screen, folded turns, live status line, queue and
 //! steer) and Bhippi's colours.
 
+mod attach;
 mod chrome;
 mod dictation;
 mod limits_popover;
 mod picker;
+pub mod question;
 pub mod queue;
 pub mod status_line;
 pub mod turns;
@@ -13,6 +15,7 @@ pub mod turns;
 use crate::kit::Ellipsis as _;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -105,8 +108,9 @@ pub enum ChatRequest {
     Orchestrator,
     /// Restart the chat's agent session after it disconnected.
     Reconnect,
-    /// The home view (no chat yet) was sent a message: start a chat with it.
-    StartChat(String),
+    /// The home view (no chat yet) was sent a message (and files): start a
+    /// chat with it.
+    StartChat(String, Vec<PathBuf>),
     /// Open the Usage panel, on this provider's tab when given.
     OpenUsage { agent_id: Option<String> },
     /// Open Settings › Voice (the composer's dictation hint).
@@ -127,6 +131,10 @@ pub enum ChatDemo {
     /// Working, with the usage-limits popover open on a Team plan's
     /// reading (the percentages captured from Claude Code).
     Limits,
+    /// The agent asks two questions (one pick, one multi-select).
+    Question,
+    /// The composer with an image and a file attached.
+    Attachments,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,9 +142,19 @@ pub enum ChatViewEvent {
     /// The user sent a message. The view does not add it to the transcript:
     /// the core echoes it back as `AgentEvent::UserMessage`.
     Send(String),
+    /// A message with files attached (images included). Like `Send`.
+    SendFiles {
+        text: String,
+        files: Vec<PathBuf>,
+    },
     Approve {
         approval_id: String,
         decision: ApprovalDecision,
+    },
+    /// The user answered (or skipped, `None`) a question card.
+    Answer {
+        question_id: String,
+        answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
     },
     /// The user pressed Stop (or Escape) while the agent was running.
     Interrupt,
@@ -336,6 +354,10 @@ pub struct ChatView {
     dictation: dictation::Dictation,
     /// A view of what a subagent did: no composer.
     read_only: bool,
+    /// Files attached to the next message.
+    attachments: Vec<PathBuf>,
+    /// The question card waiting for the user, if any.
+    question_ui: Option<question::QuestionUi>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -364,6 +386,11 @@ impl ChatView {
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 TextInputEvent::Submit(text) => this.submit(text, window, cx),
                 TextInputEvent::Changed => cx.notify(),
+                TextInputEvent::PasteImage { format, bytes } => {
+                    if !this.compact && !this.read_only {
+                        this.paste_image(*format, bytes, cx);
+                    }
+                }
             }),
             cx.subscribe(&search, |this, _, event, cx| {
                 if *event == TextInputEvent::Changed {
@@ -434,6 +461,8 @@ impl ChatView {
             mic: None,
             dictation: dictation::Dictation::default(),
             read_only: false,
+            attachments: Vec::new(),
+            question_ui: None,
             _subscriptions: subscriptions,
         }
     }
@@ -573,6 +602,8 @@ impl ChatView {
         self.rebuild_rows(0);
         self.list_state.reset(self.rows.len());
         self.thinking_times.clear();
+        self.question_ui = None;
+        self.sync_question(cx);
         self.sync_ticker(cx);
         self.sync_live(cx);
         cx.notify();
@@ -636,9 +667,18 @@ impl ChatView {
         // The turn ended: the next queued message goes out by itself.
         if was_busy && !self.busy() {
             let ok = self.transcript.status() != ChatStatus::Error;
-            if let Some(text) = self.queue.turn_ended(ok) {
-                cx.emit(ChatViewEvent::Send(text));
+            if let Some(message) = self.queue.turn_ended(ok) {
+                emit_send(message.text, message.files, cx);
             }
+        }
+        if matches!(
+            event,
+            AgentEvent::Question { .. }
+                | AgentEvent::QuestionAnswered { .. }
+                | AgentEvent::Status { .. }
+                | AgentEvent::ToolEnd { .. }
+        ) {
+            self.sync_question(cx);
         }
         self.sync_live(cx);
         cx.notify();
@@ -675,6 +715,7 @@ impl ChatView {
         let user = |id: &str, text: &str| AgentEvent::UserMessage {
             message_id: id.into(),
             text: text.into(),
+            files: Vec::new(),
         };
         let status = |status| AgentEvent::Status { status };
         let tool = |id: &str, kind, title: &str| AgentEvent::ToolStart {
@@ -713,6 +754,54 @@ impl ChatView {
         let mut events = Vec::new();
         match demo {
             ChatDemo::Home => {}
+            ChatDemo::Question => {
+                use bhippi_protocol::{Question, QuestionOption};
+                let option = |label: &str, description: &str| QuestionOption {
+                    label: label.into(),
+                    description: description.into(),
+                };
+                events.extend(earlier);
+                events.extend([
+                    (user("d-u2", "Add date parsing to the importer."), now - 30_000),
+                    (status(ChatStatus::Running), now - 30_000),
+                    (tool("d-r2", K::Read, "crates/importer/Cargo.toml"), now - 26_000),
+                    (done("d-r2"), now - 25_000),
+                    (
+                        AgentEvent::Question {
+                            question_id: "d-q1".into(),
+                            tool_call_id: None,
+                            questions: vec![
+                                Question {
+                                    id: "lib".into(),
+                                    header: "Library".into(),
+                                    question: "Which library should parse the dates?".into(),
+                                    options: vec![
+                                        option("chrono", "Full-featured, time zones included"),
+                                        option("time", "Smaller and faster to build"),
+                                        option("jiff", "Newest, careful about time zones"),
+                                    ],
+                                    multi_select: false,
+                                    allow_other: true,
+                                },
+                                Question {
+                                    id: "checks".into(),
+                                    header: "Checks".into(),
+                                    question: "What should run when it is done?".into(),
+                                    options: vec![
+                                        option("Tests", "cargo test for the importer"),
+                                        option("Lints", "cargo clippy, warnings as errors"),
+                                    ],
+                                    multi_select: true,
+                                    allow_other: true,
+                                },
+                            ],
+                        },
+                        now - 20_000,
+                    ),
+                    (status(ChatStatus::Waiting), now - 20_000),
+                ]);
+            }
+            ChatDemo::Attachments => events.extend(earlier),
             ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
@@ -751,8 +840,25 @@ impl ChatView {
             }
         }
         self.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
-        if matches!(demo, ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits) {
+        if matches!(
+            demo,
+            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits | ChatDemo::Question
+        ) {
             self.live = true;
+        }
+        if demo == ChatDemo::Question
+            && let Some(ui) = self.question_ui.as_mut()
+        {
+            ui.picks.toggle(0, question::RowKind::Option(0));
+            ui.picks.toggle(1, question::RowKind::Option(0));
+            ui.picks.toggle(1, question::RowKind::Option(1));
+            ui.picks.cursor = 1;
+        }
+        if demo == ChatDemo::Attachments {
+            self.attachments = demo_attachments();
+            self.input.update(cx, |input, cx| {
+                input.set_text("Here is the screenshot and the log from the failed run.", cx)
+            });
         }
         if demo == ChatDemo::Limits {
             let secs = now / 1000;
@@ -783,7 +889,7 @@ impl ChatView {
         }
         if demo == ChatDemo::Queue {
             for text in ["Also update the user guide.", "Then commit it."] {
-                self.queue.submit(text, true);
+                self.queue.submit(text, Vec::new(), true);
             }
             self.input.update(cx, |input, cx| input.set_text("and bump the version", cx));
         }
@@ -927,17 +1033,19 @@ impl ChatView {
         } else {
             text
         };
-        match self.queue.submit(text, self.busy()) {
+        let files = self.attachments.clone();
+        match self.queue.submit(text, files, self.busy()) {
             ComposerAction::Nothing | ComposerAction::Steer(_) => return,
-            ComposerAction::Send(text) => {
+            ComposerAction::Send(text, files) => {
                 if self.home && self.transcript.is_empty() {
-                    cx.emit(ChatViewEvent::Request(ChatRequest::StartChat(text)));
+                    cx.emit(ChatViewEvent::Request(ChatRequest::StartChat(text, files)));
                 } else {
-                    cx.emit(ChatViewEvent::Send(text));
+                    emit_send(text, files, cx);
                 }
             }
             ComposerAction::Queued(_) => {}
         }
+        self.attachments.clear();
         self.input.update(cx, |input, cx| input.clear(cx));
         self.following = true;
         cx.notify();
@@ -949,7 +1057,8 @@ impl ChatView {
         match self.queue.steer(&text, self.busy()) {
             ComposerAction::Steer(text) => {
                 cx.emit(ChatViewEvent::Interrupt);
-                cx.emit(ChatViewEvent::Send(text));
+                let files = self.take_attachments();
+                emit_send(text, files, cx);
                 self.input.update(cx, |input, cx| input.clear(cx));
                 self.following = true;
                 cx.notify();
@@ -958,13 +1067,16 @@ impl ChatView {
         }
     }
 
-    fn stop(&mut self, _: &Stop, _: &mut Window, cx: &mut Context<Self>) {
+    fn stop(&mut self, _: &Stop, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_dictating() {
             // Esc drops the words being recognised and stops listening.
             self.stop_dictation(crate::dictation::DictationStop::Escape, cx);
         } else if self.rename.is_some() {
             self.rename = None;
             cx.notify();
+        } else if self.question_ui.as_ref().is_some_and(|ui| ui.focus.is_focused(window)) {
+            // Esc on a question card goes back to the composer.
+            self.focus_input(window, cx);
         } else if self.title_menu_open || self.attach_menu_open {
             self.title_menu_open = false;
             self.attach_menu_open = false;
@@ -1676,7 +1788,7 @@ impl ChatView {
                 }
             }
             TranscriptItem::User(message) => {
-                if message.text.is_empty() {
+                if message.text.is_empty() && message.files.is_empty() {
                     return div().into_any_element();
                 }
                 match &message.brief_from {
@@ -1696,7 +1808,15 @@ impl ChatView {
                         let body = render_markdown(&format!("md-{key}"), parsed.blocks(), &style);
                         brief_card(from, body, &theme).into_any_element()
                     }
-                    None => user_bubble(&message.text, &theme, ui_prefs(cx).chat_text_size)
+                    None => div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .w_full()
+                        .when(!message.text.is_empty(), |d| {
+                            d.child(user_bubble(&message.text, &theme, ui_prefs(cx).chat_text_size))
+                        })
+                        .children(attach::sent_files(&message.files, &theme))
                         .into_any_element(),
                 }
             }
@@ -1801,6 +1921,10 @@ impl ChatView {
             }
             TranscriptItem::Approval(approval) => {
                 approval_card(approval, &theme, cx).into_any_element()
+            }
+            TranscriptItem::Question(card) => {
+                let card = card.clone();
+                self.render_question(&card, &theme, window, cx)
             }
             TranscriptItem::Plan(items) => {
                 if items.is_empty() {
@@ -2778,6 +2902,27 @@ fn pill_button(
         .when_some(border, |button, border| button.border_1().border_color(border))
         .hover(|style| style.opacity(0.85))
         .child(label)
+}
+
+/// Emits a message to send: `Send` for text alone, else `SendFiles`.
+fn emit_send(text: String, files: Vec<PathBuf>, cx: &mut Context<ChatView>) {
+    if files.is_empty() {
+        cx.emit(ChatViewEvent::Send(text));
+    } else {
+        cx.emit(ChatViewEvent::SendFiles { text, files });
+    }
+}
+
+/// Two made-up attachments for the smoke run: a small screenshot (written
+/// once to the temp folder) and a log file.
+fn demo_attachments() -> Vec<PathBuf> {
+    let dir = attach::paste_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let shot = dir.join("demo-screenshot.png");
+    if !shot.exists() {
+        let _ = std::fs::write(&shot, include_bytes!("../assets/brand/app/mark-3d-128.png"));
+    }
+    vec![shot, PathBuf::from("C:\\Projects\\demo\\logs\\failed-run.log")]
 }
 
 /// The last `max` lines of `text`, and how many lines were dropped.

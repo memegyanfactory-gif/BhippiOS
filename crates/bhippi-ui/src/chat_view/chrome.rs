@@ -687,7 +687,7 @@ impl ChatView {
     ) -> impl IntoElement {
         let busy = self.busy();
         let input = self.input.read(cx);
-        let has_text = !input.text().trim().is_empty();
+        let has_text = !input.text().trim().is_empty() || !self.attachments.is_empty();
         let focused = input.focus_handle(cx).is_focused(window);
         let compact = self.compact;
 
@@ -790,6 +790,20 @@ impl ChatView {
             .border_color(border)
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| this.focus_input(window, cx)));
+        // Files dropped on the composer are attached (not in the small host).
+        let drop_ring: Hsla = theme.accent_green.into();
+        let frame = if compact {
+            frame
+        } else {
+            frame
+                .drag_over::<gpui::ExternalPaths>(move |style, _, _, _| {
+                    style.border_color(drop_ring.opacity(0.7))
+                })
+                .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
+                    this.drop_paths(paths, cx);
+                    this.focus_input(window, cx);
+                }))
+        };
 
         if compact {
             return frame
@@ -837,6 +851,7 @@ impl ChatView {
             .pb(px(SPACE_SM))
             .px(px(SPACE_SM))
             .child(measure)
+            .children(self.render_attachments(theme, cx))
             .child(div().min_w_0().px(px(SPACE_SM)).py(px(2.)).child(self.input.clone()))
             .children(self.render_dictation_hint(theme, cx))
             .child(
@@ -866,23 +881,28 @@ impl ChatView {
     fn render_attach(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let open = self.attach_menu_open;
         let menu = open.then(|| {
-            let soon = div()
-                .flex()
-                .items_center()
-                .gap(px(SPACE_MD))
-                .h(px(30.))
+            let attach =
+                menu_row("attach-files", Some(Icon::Upload), "Attach files", None, false, theme)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.attach_menu_open = false;
+                        this.pick_files(cx);
+                        cx.notify();
+                    }));
+            let hint = div()
                 .px(px(SPACE_MD))
+                .pb(px(SPACE_XS))
+                .text_size(px(TEXT_META))
                 .text_color(theme.text_faint)
-                .child(icon(Icon::Upload).size(px(16.)).text_color(theme.text_faint))
-                .child(div().flex_1().child("Attach files"))
-                .child(div().text_size(px(TEXT_META)).child("Coming soon"));
+                .child("Or paste an image (Ctrl+V), or drop files here");
             let menu = popover("attach-menu", theme)
                 .w(px(240.))
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.attach_menu_open = false;
                     cx.notify();
                 }))
-                .child(soon)
+                .child(attach)
+                .child(hint)
                 .child(crate::kit::menu_separator(theme))
                 .child(
                     menu_row("attach-new-chat", Some(Icon::Pencil), "New chat", None, false, theme)

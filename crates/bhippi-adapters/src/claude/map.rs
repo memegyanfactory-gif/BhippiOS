@@ -7,7 +7,7 @@
 
 use bhippi_protocol::{
     AgentEvent, ExhaustedReason, McpServerRef, ModelInfo, PermissionMode, PlanItem, PlanItemStatus,
-    ToolKind, UserInput,
+    Question, QuestionAnswer, QuestionOption, ToolKind, UserInput,
 };
 use serde_json::{Map, Value, json};
 
@@ -468,25 +468,29 @@ pub(crate) fn mcp_config(servers: &[McpServerRef]) -> Option<String> {
     Some(json!({ "mcpServers": servers }).to_string())
 }
 
-/// One stream-JSON user message. Attached files are listed as absolute paths
-/// after the text for the model to read (`@` mentions in `-p` input are not
+/// One stream-JSON user message. Attached images go as base64 `image`
+/// content blocks (the Messages API shape the CLI passes on); other files,
+/// and images that cannot be read, are listed as absolute paths after the
+/// text for the model to read (`@` mentions in `-p` input are not
 /// verified, so they are not relied on).
 pub(crate) fn user_message(input: &UserInput, session_id: &str) -> Value {
-    let mut text = input.text.clone();
-    if !input.files.is_empty() {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str("Attached files:");
-        for file in &input.files {
-            let path = std::path::absolute(file).unwrap_or_else(|_| file.clone());
-            text.push_str("\n- ");
-            text.push_str(&path.to_string_lossy());
+    let (images, mut others) = crate::attach::split(input);
+    let mut blocks = Vec::new();
+    for path in images {
+        match crate::attach::load_image(&path) {
+            Ok(image) => blocks.push(json!({
+                "type": "image",
+                "source": { "type": "base64", "media_type": image.media_type, "data": image.base64() }
+            })),
+            Err(_) => others.push(path),
         }
     }
+    let text = crate::attach::text_with_files(&input.text, &others);
+    let mut content = vec![json!({ "type": "text", "text": text })];
+    content.extend(blocks);
     json!({
         "type": "user",
-        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+        "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
         "session_id": session_id
     })
@@ -521,6 +525,69 @@ pub(crate) fn allow(request_id: &str, input: &Value, updated_permissions: Option
         result["updatedPermissions"] = perms.clone();
     }
     control_success(request_id, result)
+}
+
+/// The questions of an `AskUserQuestion` tool call. Verified shape (the
+/// SDK's `AskUserQuestionInput`): `{questions: [{question, header,
+/// options: [{label, description, preview?}], multiSelect}]}`; "Other" is
+/// always offered by the client.
+pub(crate) fn questions(input: &Value) -> Vec<Question> {
+    let Some(list) = input.get("questions").and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|q| {
+            let text = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let question = text("question");
+            if question.is_empty() {
+                return None;
+            }
+            let options = q
+                .get("options")
+                .and_then(Value::as_array)
+                .map(|options| {
+                    options
+                        .iter()
+                        .filter_map(|o| {
+                            let label = o.get("label").and_then(Value::as_str)?.to_owned();
+                            let description = o
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_owned();
+                            Some(QuestionOption { label, description })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Some(Question {
+                id: question.clone(),
+                header: text("header"),
+                question,
+                options,
+                multi_select: q.get("multiSelect").and_then(Value::as_bool).unwrap_or(false),
+                allow_other: true,
+            })
+        })
+        .collect()
+}
+
+/// `AskUserQuestion` answered: allowed with the input plus `answers`
+/// (question text → the answer; picked labels joined with ", ", the SDK's
+/// `AskUserQuestionOutput` shape).
+pub(crate) fn answer_questions(
+    request_id: &str,
+    input: &Value,
+    questions: &[Question],
+    answers: &[QuestionAnswer],
+) -> Value {
+    let map: Map<String, Value> = questions
+        .iter()
+        .zip(answers)
+        .filter(|(_, a)| !a.is_empty())
+        .map(|(q, a)| (q.question.clone(), Value::String(a.joined())))
+        .collect();
+    let mut updated = if input.is_object() { input.clone() } else { json!({}) };
+    updated["answers"] = Value::Object(map);
+    control_success(request_id, json!({ "behavior": "allow", "updatedInput": updated }))
 }
 
 /// `can_use_tool` deny; `interrupt` also stops the turn.
@@ -885,5 +952,62 @@ mod tests {
         let text = msg["message"]["content"][0]["text"].as_str().unwrap_or_default();
         assert!(text.starts_with("look\n\nAttached files:\n- "), "{text}");
         assert!(text.ends_with("a.rs"), "{text}");
+    }
+
+    #[test]
+    fn attached_images_go_as_base64_blocks() {
+        let dir = std::env::temp_dir().join(format!("bhippi-claude-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("shot.png");
+        let mut bytes = Vec::new();
+        image::RgbImage::new(3, 2)
+            .write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&png, &bytes).unwrap();
+        let missing = dir.join("gone.png");
+        let msg = user_message(
+            &UserInput { text: "see".into(), files: vec![png, missing, "C:\\x\\a.rs".into()] },
+            "s1",
+        );
+        let content = msg["message"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2, "{content:?}");
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(text.contains("gone.png") && text.contains("a.rs") && !text.contains("shot"));
+        assert_eq!(content[1]["type"], "image");
+        assert_eq!(content[1]["source"]["media_type"], "image/png");
+        use base64::Engine as _;
+        let data = content[1]["source"]["data"].as_str().unwrap();
+        assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(), bytes);
+    }
+
+    #[test]
+    fn ask_user_question_is_read_and_answered() {
+        let input = json!({ "questions": [
+            { "question": "Which library?", "header": "Library", "multiSelect": false,
+              "options": [{ "label": "chrono", "description": "Full" }, { "label": "time", "description": "Small" }] },
+            { "question": "Which parts?", "header": "Parts", "multiSelect": true,
+              "options": [{ "label": "A", "description": "" }, { "label": "B", "description": "" }] },
+            { "header": "no text" }
+        ]});
+        let qs = questions(&input);
+        assert_eq!(qs.len(), 2);
+        assert_eq!(qs[0].header, "Library");
+        assert_eq!(
+            qs[0].options[1],
+            QuestionOption { label: "time".into(), description: "Small".into() }
+        );
+        assert!(qs[1].multi_select && qs[1].allow_other);
+        let answers = [
+            QuestionAnswer { selected: vec![], other: Some("jiff".into()) },
+            QuestionAnswer { selected: vec!["A".into(), "B".into()], other: None },
+        ];
+        let msg = answer_questions("r1", &input, &qs, &answers);
+        let result = &msg["response"]["response"];
+        assert_eq!(result["behavior"], "allow");
+        assert_eq!(result["updatedInput"]["questions"], input["questions"]);
+        assert_eq!(
+            result["updatedInput"]["answers"],
+            json!({ "Which library?": "jiff", "Which parts?": "A, B" })
+        );
     }
 }

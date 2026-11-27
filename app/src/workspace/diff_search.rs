@@ -55,6 +55,7 @@ impl Workspace {
                 cx.notify();
             }
             TextInputEvent::Submit(_) => this.step_diff_hit(1, window, cx),
+            TextInputEvent::PasteImage { .. } => {}
         })
         .detach();
         input.update(cx, |i, _| i.focus(window));

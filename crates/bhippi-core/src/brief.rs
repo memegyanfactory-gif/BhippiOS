@@ -407,7 +407,7 @@ mod tests {
     }
 
     fn user(text: &str) -> AgentEvent {
-        AgentEvent::UserMessage { message_id: "u".into(), text: text.into() }
+        AgentEvent::UserMessage { message_id: "u".into(), text: text.into(), files: Vec::new() }
     }
 
     fn reply(text: &str) -> AgentEvent {

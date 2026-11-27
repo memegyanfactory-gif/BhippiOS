@@ -672,7 +672,8 @@ impl Shell {
     ) {
         let hub = self.workspace.read(cx).hub();
         match event {
-            ChatViewEvent::Send(text) => {
+            // The bubble's composer has no attach button: files never come from it.
+            ChatViewEvent::Send(text) | ChatViewEvent::SendFiles { text, .. } => {
                 if let Err(err) = hub.send(chat_id, text) {
                     self.orchestrator.notice = Some(err.to_string().into());
                 }
@@ -681,6 +682,11 @@ impl Shell {
                 let (id, approval, decision) =
                     (chat_id.to_string(), approval_id.clone(), *decision);
                 self.workspace.update(cx, |w, _| w.core().approve(&id, approval, decision));
+            }
+            ChatViewEvent::Answer { question_id, answers } => {
+                let (id, question, answers) =
+                    (chat_id.to_string(), question_id.clone(), answers.clone());
+                self.workspace.update(cx, |w, _| w.core().answer_question(&id, question, answers));
             }
             ChatViewEvent::Interrupt => {
                 let id = chat_id.to_string();

@@ -113,10 +113,15 @@ pub struct ChatSettings {
 }
 
 enum ChatCommand {
-    Send(String, ChatTarget),
+    /// The text, the attached files and where to run it.
+    Send(String, Vec<PathBuf>, ChatTarget),
     Approve {
         approval_id: String,
         decision: ApprovalDecision,
+    },
+    Answer {
+        question_id: String,
+        answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
     },
     Interrupt,
     /// Stop one background task of the running session.
@@ -348,7 +353,24 @@ impl Core {
     /// and a message sent while the chat is queued or mid-turn waits behind that
     /// turn, so the agent always gets a chat's messages one turn at a time, in order.
     pub fn send_message(&self, target: ChatTarget, text: String) {
-        self.command(target.clone(), ChatCommand::Send(text, target));
+        self.send_message_with_files(target, text, Vec::new());
+    }
+
+    /// [`Core::send_message`] with files attached (images included); the
+    /// agent gets them with the text, and the chat's log lists them.
+    pub fn send_message_with_files(&self, target: ChatTarget, text: String, files: Vec<PathBuf>) {
+        self.command(target.clone(), ChatCommand::Send(text, files, target));
+    }
+
+    /// Answers a question the chat's agent asked (`None`: skipped). The
+    /// answer is kept in the chat's log.
+    pub fn answer_question(
+        &self,
+        chat_id: &str,
+        question_id: String,
+        answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
+    ) {
+        self.command_existing(chat_id, ChatCommand::Answer { question_id, answers });
     }
 
     pub fn approve(&self, chat_id: &str, approval_id: String, decision: ApprovalDecision) {
@@ -1120,6 +1142,7 @@ async fn next_event(session: &Option<SessionHandle>) -> Option<AgentEvent> {
 /// A message already recorded but not yet handed to the agent.
 struct Pending {
     text: String,
+    files: Vec<PathBuf>,
     target: ChatTarget,
     /// The stored sequence number of its `UserMessage`, which bounds the
     /// history a continuation carries.
@@ -1129,6 +1152,7 @@ struct Pending {
 /// The message of the turn in flight (or waiting for an account).
 struct Turn {
     text: String,
+    files: Vec<PathBuf>,
     seq: Option<i64>,
     /// Accounts that failed this turn, never tried again for it.
     tried: Vec<String>,
@@ -1178,15 +1202,16 @@ impl ChatActor {
         lock(&self.inner.scheduler).release(self.chat_id());
     }
 
-    async fn on_send(&mut self, text: String, target: ChatTarget) {
+    async fn on_send(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget) {
         let seq = self.inner.record(
             self.chat_id(),
             AgentEvent::UserMessage {
                 message_id: uuid::Uuid::new_v4().to_string(),
                 text: text.clone(),
+                files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(),
             },
         );
-        self.pending.push_back(Pending { text, target, seq });
+        self.pending.push_back(Pending { text, files, target, seq });
         self.pump().await;
     }
 
@@ -1229,7 +1254,8 @@ impl ChatActor {
             return;
         };
         self.switch_to(&next.target).await;
-        self.turn = Some(Turn { text: next.text, seq: next.seq, tried: Vec::new() });
+        self.turn =
+            Some(Turn { text: next.text, files: next.files, seq: next.seq, tried: Vec::new() });
         self.run_turn(None).await;
     }
 
@@ -1358,7 +1384,8 @@ impl ChatActor {
             };
             let sent = match &self.session {
                 Some(handle) => {
-                    handle.commands.send(SessionCommand::Send(UserInput::text(text))).await.is_ok()
+                    let input = UserInput { text, files: turn.files.clone() };
+                    handle.commands.send(SessionCommand::Send(input)).await.is_ok()
                 }
                 None => false,
             };
@@ -1388,7 +1415,12 @@ impl ChatActor {
         };
         if let Some(turn) = self.turn.take() {
             let target = self.target.clone();
-            self.pending.push_front(Pending { text: turn.text, target, seq: turn.seq });
+            self.pending.push_front(Pending {
+                text: turn.text,
+                files: turn.files,
+                target,
+                seq: turn.seq,
+            });
         }
         self.in_turn = false;
         self.waiting_until = Some(at);
@@ -1606,7 +1638,21 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         tokio::select! {
             command = commands.recv() => match command {
                 Err(_) | Ok(ChatCommand::Close) => break,
-                Ok(ChatCommand::Send(text, target)) => actor.on_send(text, target).await,
+                Ok(ChatCommand::Send(text, files, target)) => {
+                    actor.on_send(text, files, target).await;
+                }
+                Ok(ChatCommand::Answer { question_id, answers }) => {
+                    actor.inner.record(
+                        actor.chat_id(),
+                        AgentEvent::QuestionAnswered {
+                            question_id: question_id.clone(),
+                            answers: answers.clone(),
+                        },
+                    );
+                    if let Some(handle) = &actor.session {
+                        let _ = handle.commands.send(SessionCommand::Answer { question_id, answers }).await;
+                    }
+                }
                 Ok(ChatCommand::Approve { approval_id, decision }) => {
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::Approve { approval_id, decision }).await;

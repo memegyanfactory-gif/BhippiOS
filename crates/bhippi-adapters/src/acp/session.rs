@@ -153,6 +153,8 @@ pub(crate) struct Setup {
     pub models: Vec<ModelInfo>,
     /// Problems worth telling the user about once the session is up.
     warnings: Vec<String>,
+    /// `promptCapabilities.image`: prompts may carry `image` blocks.
+    images: bool,
 }
 
 /// Present in a handshake failure message when the agent answered with the
@@ -208,6 +210,8 @@ pub(crate) async fn handshake(
     let can_load = caps.get("loadSession").and_then(Value::as_bool).unwrap_or(false);
     let can_resume = caps.pointer("/sessionCapabilities/resume").is_some_and(Value::is_object);
     let http_mcp = caps.pointer("/mcpCapabilities/http").and_then(Value::as_bool).unwrap_or(false);
+    let images =
+        caps.pointer("/promptCapabilities/image").and_then(Value::as_bool).unwrap_or(false);
 
     let mut warnings = Vec::new();
     let unattached = opts.mcp_servers.iter().filter(|s| s.stdio.is_none()).count();
@@ -239,6 +243,7 @@ pub(crate) async fn handshake(
                             modes: map::session_modes(&result),
                             models: map::models(&result),
                             warnings,
+                            images,
                         });
                     }
                     Err(CallError::Rpc(e)) if e.code != AUTH_REQUIRED => warnings.push(format!(
@@ -269,6 +274,7 @@ pub(crate) async fn handshake(
         modes: map::session_modes(&result),
         models: map::models(&result),
         warnings,
+        images,
     })
 }
 
@@ -379,6 +385,8 @@ pub(crate) struct Session {
     tools: HashMap<String, ToolInfo>,
     /// Tool calls started and not yet ended, in start order.
     open_tools: Vec<String>,
+    /// The agent takes `image` prompt blocks.
+    images: bool,
 }
 
 impl Session {
@@ -405,6 +413,7 @@ impl Session {
             calls: HashMap::new(),
             tools: HashMap::new(),
             open_tools: Vec::new(),
+            images: setup.images,
         };
         for warning in setup.warnings {
             session.warn(warning);
@@ -692,6 +701,8 @@ impl Session {
                     self.status(ChatStatus::Running);
                 }
             }
+            // This client asks no ACP questions (elicitation is not offered).
+            SessionCommand::Answer { .. } => {}
             SessionCommand::Interrupt => {
                 self.queued.clear();
                 self.cancel_turn();
@@ -710,6 +721,18 @@ impl Session {
             prompt.push(json!({ "type": "text", "text": input.text }));
         }
         for file in &input.files {
+            // Images inline when the agent takes them (`promptCapabilities.image`);
+            // otherwise, and for every other file, a `resource_link` (baseline).
+            if self.images
+                && bhippi_protocol::is_image_path(file)
+                && let Ok(image) = crate::attach::load_image(file)
+            {
+                prompt.push(json!({
+                    "type": "image", "mimeType": image.media_type, "data": image.base64(),
+                    "uri": map::file_uri(file)
+                }));
+                continue;
+            }
             let name = file
                 .file_name()
                 .map_or_else(|| file.to_string_lossy(), |n| n.to_string_lossy())

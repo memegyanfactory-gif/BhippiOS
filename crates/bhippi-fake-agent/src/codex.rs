@@ -23,9 +23,12 @@
 //! | `edit`       | a file change that asks approval; writes `hello.txt` when accepted   |
 //! | `lookup`     | an MCP tool call and a web search                                    |
 //! | `plan`       | `turn/plan/updated`, then a reply                                    |
+//! | `question`   | `item/tool/requestUserInput` (an option question with "Other" and |
+//! |              | a free-text one); replies `answers=<json of the response>`           |
 //! | `usage`      | two `thread/tokenUsage/updated` readings, then a reply               |
 //! | `slow`       | 40 deltas 50 ms apart; honours `turn/interrupt`                      |
-//! | `info`       | replies with cwd, env, settings, MCP config and the prompt text      |
+//! | `info`       | replies with cwd, env, settings, MCP config, the prompt text and     |
+//! |              | its `localImage` paths (`images=`)                                   |
 //! | otherwise    | streamed reasoning summary and a markdown reply                      |
 //!
 //! `FAKE_CODEX_LOGGED_OUT=1` makes `account/read` report no account
@@ -59,6 +62,7 @@ pub(crate) fn run(args: &[String]) {
         mcp: Vec::new(),
         turns: 0,
         next_request: 0,
+        images: Vec::new(),
     };
     server.run();
 }
@@ -100,6 +104,8 @@ struct Codex {
     mcp: Vec<String>,
     turns: u32,
     next_request: u32,
+    /// The last `turn/start`'s `localImage` paths (`info` echoes them).
+    images: Vec<String>,
 }
 
 impl Codex {
@@ -255,6 +261,16 @@ impl Codex {
                 items.iter().filter_map(|i| i["text"].as_str()).collect::<Vec<_>>().join(" ")
             })
             .unwrap_or_default();
+        self.images = params["input"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter(|i| i["type"] == "localImage")
+                    .filter_map(|i| i["path"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
         let turn_value = |status: &str, error: Value| {
             json!({ "id": turn_id, "items": [], "itemsView": "notLoaded", "status": status, "error": error,
                     "startedAt": null, "completedAt": null, "durationMs": null })
@@ -311,7 +327,10 @@ impl Codex {
             self.raw("{this is not json");
             self.raw("42");
             self.notify("something/fromTheFuture", json!({ "x": 1 }));
-            let request = self.request("item/tool/requestUserInput", json!({ "threadId": self.thread, "turnId": turn_id, "itemId": "q", "questions": [] }));
+            let request = self.request(
+                "item/tool/somethingFromTheFuture",
+                json!({ "threadId": self.thread, "turnId": turn_id, "itemId": "q" }),
+            );
             let answer = match self.wait_for(&request, Duration::from_secs(10)) {
                 Some(Wait::Answer(answer)) => answer,
                 Some(Wait::Interrupted) => return Outcome::Interrupted,
@@ -325,6 +344,26 @@ impl Codex {
                 &format!("{msg}-b"),
                 &[&format!("unknown request answered with error {code}")],
             );
+            Outcome::Completed
+        } else if text.contains("question") {
+            let questions = json!([
+                { "id": "lib", "header": "Library", "question": "Which library should we use?",
+                  "isOther": true, "isSecret": false,
+                  "options": [{ "label": "chrono", "description": "Full-featured" }, { "label": "time", "description": "Smaller" }] },
+                { "id": "name", "header": "Name", "question": "What should the crate be called?",
+                  "isOther": false, "isSecret": false, "options": null }
+            ]);
+            let request = self.request(
+                "item/tool/requestUserInput",
+                json!({ "threadId": self.thread, "turnId": turn_id, "itemId": "ask-1",
+                        "isBlocking": true, "questions": questions }),
+            );
+            let answer = match self.wait_for(&request, Duration::from_secs(30)) {
+                Some(Wait::Answer(answer)) => answer,
+                Some(Wait::Interrupted) => return Outcome::Interrupted,
+                None => Value::Null,
+            };
+            self.message(turn_id, &msg, &[&format!("answers={}", answer["result"]["answers"])]);
             Outcome::Completed
         } else if text.contains("command") {
             self.command(
@@ -394,7 +433,7 @@ impl Codex {
             Outcome::Completed
         } else if text.contains("info") {
             let reply = format!(
-                "cwd={}\nprocess_cwd={}\nenv={}\ncodex_home={}\nmodel={}\neffort={}\napproval={}\nsandbox={}\nresume={}\nthread={}\nmcp={}\nargs={}\nprompt={}",
+                "cwd={}\nprocess_cwd={}\nenv={}\ncodex_home={}\nmodel={}\neffort={}\napproval={}\nsandbox={}\nresume={}\nthread={}\nmcp={}\nargs={}\nimages={}\nprompt={}",
                 self.cwd,
                 cwd(),
                 std::env::var("FAKE_AGENT_ECHO").unwrap_or_default(),
@@ -407,6 +446,7 @@ impl Codex {
                 self.thread,
                 self.mcp.join(","),
                 self.args,
+                self.images.join(","),
                 text
             );
             self.message(turn_id, &msg, &[&reply]);

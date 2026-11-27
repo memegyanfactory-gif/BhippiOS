@@ -259,7 +259,7 @@ pub struct Workspace {
     /// Folder each chat's agent works in, once known.
     cwds: HashMap<String, PathBuf>,
     /// Chats whose worktree is being created, with the messages sent meanwhile.
-    preparing: HashMap<String, Vec<String>>,
+    preparing: HashMap<String, Vec<(String, Vec<PathBuf>)>>,
     /// Agent given to new chats.
     default_agent: String,
     /// True once the user has picked the default agent themselves.
@@ -1216,8 +1216,8 @@ impl Workspace {
                 );
             }
         }
-        for text in self.preparing.remove(chat_id).unwrap_or_default() {
-            self.send_message(chat_id, text);
+        for (text, files) in self.preparing.remove(chat_id).unwrap_or_default() {
+            self.send_message_with_files(chat_id, text, files);
         }
         cx.notify();
     }
@@ -1251,8 +1251,18 @@ impl Workspace {
     /// Sends the text to a chat's agent, in the chat's own folder. False when
     /// the chat is unknown or its folder cannot be found.
     pub fn send_message(&mut self, chat_id: &str, text: String) -> bool {
+        self.send_message_with_files(chat_id, text, Vec::new())
+    }
+
+    /// [`Self::send_message`] with files attached (images included).
+    pub fn send_message_with_files(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        files: Vec<PathBuf>,
+    ) -> bool {
         if let Some(waiting) = self.preparing.get_mut(chat_id) {
-            waiting.push(text);
+            waiting.push((text, files));
             return true;
         }
         let Some((chat, project)) = self.chat_and_project(chat_id) else { return false };
@@ -1278,7 +1288,7 @@ impl Workspace {
         };
         self.cwds.insert(chat_id.to_string(), cwd.clone());
         let target = ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings };
-        self.core.send_message(target, text);
+        self.core.send_message_with_files(target, text, files);
         true
     }
 
@@ -1306,6 +1316,12 @@ impl Workspace {
             }
             ChatViewEvent::Send(text) => {
                 self.send_message(chat_id, text.clone());
+            }
+            ChatViewEvent::SendFiles { text, files } => {
+                self.send_message_with_files(chat_id, text.clone(), files.clone());
+            }
+            ChatViewEvent::Answer { question_id, answers } => {
+                self.core.answer_question(chat_id, question_id.clone(), answers.clone());
             }
             ChatViewEvent::OpenChat { chat_id: other } => {
                 self.open_chat(other, OpenMode::Replace, window, cx);
@@ -1374,10 +1390,10 @@ impl Workspace {
                 ChatRequest::NewChat => self.new_chat_here(window, cx),
                 // Ends the session; the next message starts the agent again.
                 ChatRequest::Reconnect => self.core.close_chat(chat_id),
-                ChatRequest::StartChat(text) => {
+                ChatRequest::StartChat(text, files) => {
                     self.new_chat_here(window, cx);
                     if let Some(id) = self.focused_chat_id() {
-                        self.send_message(&id, text.clone());
+                        self.send_message_with_files(&id, text.clone(), files.clone());
                     }
                 }
                 ChatRequest::Appearance
@@ -1822,6 +1838,9 @@ fn activity_line(event: &AgentEvent) -> Option<String> {
         AgentEvent::MessageDone { text, .. } => text.clone(),
         AgentEvent::ToolStart { title, .. } => title.clone(),
         AgentEvent::ApprovalRequest { title, .. } => format!("Needs approval: {title}"),
+        AgentEvent::Question { questions, .. } => {
+            format!("Asks: {}", questions.first().map_or("", |q| q.question.as_str()))
+        }
         AgentEvent::Error { message, .. } => format!("Error: {message}"),
         _ => return None,
     };

@@ -574,7 +574,11 @@ mod unit_tests {
 
     #[test]
     fn continuation_frames_recent_history_then_the_request() {
-        let user = |t: &str| AgentEvent::UserMessage { message_id: "u".into(), text: t.into() };
+        let user = |t: &str| AgentEvent::UserMessage {
+            message_id: "u".into(),
+            text: t.into(),
+            files: Vec::new(),
+        };
         let done = |t: &str| AgentEvent::MessageDone { message_id: "m".into(), text: t.into() };
         assert_eq!(continuation_message(&[], "go on"), "go on");
 

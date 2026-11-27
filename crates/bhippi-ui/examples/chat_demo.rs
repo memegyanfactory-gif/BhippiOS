@@ -255,6 +255,7 @@ fn opening_script(fast: bool) -> Vec<Step> {
             text: "Can you add retry with exponential backoff to the HTTP client in net/client.rs, \
                    and make sure the tests still pass?"
                 .into(),
+            files: Vec::new(),
         }),
         step(t(200), status(ChatStatus::Running)),
         step(t(100), AgentEvent::SessionReady { native_session_id: Some("demo".into()) }),
@@ -446,7 +447,14 @@ fn resume_script(decision: ApprovalDecision, fast: bool) -> Vec<Step> {
 
 fn echo_script(message_id: &str, reply_id: &str, text: &str) -> Vec<Step> {
     let mut steps = vec![
-        step(0, AgentEvent::UserMessage { message_id: message_id.into(), text: text.into() }),
+        step(
+            0,
+            AgentEvent::UserMessage {
+                message_id: message_id.into(),
+                text: text.into(),
+                files: Vec::new(),
+            },
+        ),
         step(150, status(ChatStatus::Running)),
     ];
     let quoted: String = text.lines().map(|line| format!("> {line}\n")).collect();
@@ -670,6 +678,10 @@ fn subscribe(
             ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
             ChatViewEvent::Rename(title) => eprintln!("rename: {title}"),
+            ChatViewEvent::SendFiles { text, files } => eprintln!("send {text:?} with {files:?}"),
+            ChatViewEvent::Answer { question_id, answers } => {
+                eprintln!("answer {question_id}: {answers:?}");
+            }
             ChatViewEvent::Request(request) => eprintln!("request: {request:?}"),
             ChatViewEvent::Close
             | ChatViewEvent::Activated

@@ -83,6 +83,8 @@ struct ScriptedAdapter {
     received: Arc<Mutex<Vec<String>>>,
     /// Every other command the sessions received, in order.
     controls: Arc<Mutex<Vec<SessionCommand>>>,
+    /// The files attached to each message the agent received.
+    files: Arc<Mutex<Vec<Vec<PathBuf>>>>,
     /// Each turn reports plan limits (`used_pct` 42) before it ends.
     report_limits: bool,
 }
@@ -99,6 +101,7 @@ impl ScriptedAdapter {
             holds: Arc::default(),
             received: Arc::default(),
             controls: Arc::default(),
+            files: Arc::default(),
             report_limits: false,
         }
     }
@@ -147,6 +150,7 @@ impl AgentAdapter for ScriptedAdapter {
         let holds = self.holds.clone();
         let received = self.received.clone();
         let controls = self.controls.clone();
+        let files = self.files.clone();
         let report_limits = self.report_limits;
 
         tokio::spawn(async move {
@@ -167,6 +171,7 @@ impl AgentAdapter for ScriptedAdapter {
                     }
                 };
                 lock(&received).push(input.text.clone());
+                lock(&files).push(input.files.clone());
                 let limit = lock(&limits).get(&account_key).copied();
                 if let Some((reason, resets_at)) = limit {
                     // As the real adapters do: a warning, the signal, then the turn fails.
@@ -434,6 +439,48 @@ fn an_approval_is_forwarded_to_the_agent() {
         seen.iter()
             .any(|e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "ap-1: Deny"))
     );
+}
+
+#[test]
+fn attached_files_reach_the_agent_and_the_log() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let files = adapter.files.clone();
+    let h = harness(adapter);
+    let attached = vec![PathBuf::from(r"C:\shots\a.png"), PathBuf::from(r"C:\logs\b.log")];
+    h.core.send_message_with_files(h.target.clone(), "look".into(), attached.clone());
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&files).clone(), [attached]);
+    assert!(h.stored_events().iter().any(|e| matches!(
+        e,
+        AgentEvent::UserMessage { text, files, .. }
+            if text == "look" && files == &[r"C:\shots\a.png", r"C:\logs\b.log"]
+    )));
+}
+
+#[test]
+fn answers_to_questions_are_kept_and_reach_the_agent() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let controls = adapter.controls.clone();
+    let h = harness(adapter);
+    h.send("hi");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let answers =
+        vec![bhippi_protocol::QuestionAnswer { selected: vec!["chrono".into()], other: None }];
+    h.core.answer_question(&h.target.chat_id, "q-1".into(), Some(answers.clone()));
+    h.collect_until(|e| matches!(e, AgentEvent::QuestionAnswered { .. }));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while lock(&controls).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "the answer never reached the agent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        lock(&controls)[0],
+        SessionCommand::Answer { question_id: "q-1".into(), answers: Some(answers.clone()) }
+    );
+    assert!(h.stored_events().contains(&AgentEvent::QuestionAnswered {
+        question_id: "q-1".into(),
+        answers: Some(answers),
+    }));
 }
 
 #[test]

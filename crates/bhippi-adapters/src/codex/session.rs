@@ -152,6 +152,19 @@ struct PendingApproval {
     request_id: Value,
     /// `humanCommand` approvals take only one-time decisions.
     session_allowed: bool,
+    /// A user-input request, answered with `SessionCommand::Answer`.
+    questions: Option<Vec<bhippi_protocol::Question>>,
+}
+
+impl PendingApproval {
+    /// The answer that withdraws it: `cancel` for an approval, no answers
+    /// for a question.
+    fn cancel(&self) -> Value {
+        match self.questions {
+            Some(_) => json!({ "answers": {} }),
+            None => json!({ "decision": "cancel" }),
+        }
+    }
 }
 
 pub(crate) struct Session {
@@ -348,6 +361,9 @@ impl Session {
     }
 
     fn on_request(&mut self, id: &Value, method: &str, params: &Value) {
+        if method == "item/tool/requestUserInput" {
+            return self.on_user_input(id, params);
+        }
         let kind = match method {
             "item/commandExecution/requestApproval" => ToolKind::Bash,
             "item/fileChange/requestApproval" => ToolKind::Edit,
@@ -391,6 +407,7 @@ impl Session {
             approval_id: approval_id.clone(),
             request_id: id.clone(),
             session_allowed: text("kind") != Some("humanCommand"),
+            questions: None,
         });
         self.emit(AgentEvent::ApprovalRequest {
             approval_id,
@@ -399,6 +416,25 @@ impl Session {
             title,
             detail,
         });
+        self.status(ChatStatus::Waiting);
+    }
+
+    /// `item/tool/requestUserInput`: the agent asks the user questions.
+    fn on_user_input(&mut self, id: &Value, params: &Value) {
+        let questions = map::user_input_questions(params);
+        if questions.is_empty() || self.turn.as_ref().is_some_and(|t| t.cancel_deadline.is_some()) {
+            self.t.respond(id, json!({ "answers": {} }));
+            return;
+        }
+        let question_id = uuid::Uuid::new_v4().to_string();
+        self.approvals.push(PendingApproval {
+            approval_id: question_id.clone(),
+            request_id: id.clone(),
+            session_allowed: false,
+            questions: Some(questions.clone()),
+        });
+        let tool_call_id = params.get("itemId").and_then(Value::as_str).map(str::to_owned);
+        self.emit(AgentEvent::Question { question_id, tool_call_id, questions });
         self.status(ChatStatus::Waiting);
     }
 
@@ -438,13 +474,32 @@ impl Session {
                 }
             }
             SessionCommand::Approve { approval_id, decision } => {
-                let Some(index) = self.approvals.iter().position(|a| a.approval_id == approval_id)
+                let Some(index) = self
+                    .approvals
+                    .iter()
+                    .position(|a| a.approval_id == approval_id && a.questions.is_none())
                 else {
                     return;
                 };
                 let approval = self.approvals.remove(index);
                 let decision = map::approval_decision(decision, approval.session_allowed);
                 self.t.respond(&approval.request_id, json!({ "decision": decision }));
+                if self.approvals.is_empty() && self.turn.is_some() {
+                    self.status(ChatStatus::Running);
+                }
+            }
+            SessionCommand::Answer { question_id, answers } => {
+                let Some(index) = self
+                    .approvals
+                    .iter()
+                    .position(|a| a.approval_id == question_id && a.questions.is_some())
+                else {
+                    return;
+                };
+                let pending = self.approvals.remove(index);
+                let questions = pending.questions.unwrap_or_default();
+                let answers = answers.unwrap_or_default();
+                self.t.respond(&pending.request_id, map::user_input_response(&questions, &answers));
                 if self.approvals.is_empty() && self.turn.is_some() {
                     self.status(ChatStatus::Running);
                 }
@@ -485,7 +540,7 @@ impl Session {
         let was_waiting = !self.approvals.is_empty();
         // `cancel` declines and interrupts the turn on the server too.
         for approval in std::mem::take(&mut self.approvals) {
-            self.t.respond(&approval.request_id, json!({ "decision": "cancel" }));
+            self.t.respond(&approval.request_id, approval.cancel());
         }
         if was_waiting {
             self.status(ChatStatus::Running);
@@ -517,7 +572,7 @@ impl Session {
         };
         let cancelled = turn.cancel_deadline.is_some();
         for approval in std::mem::take(&mut self.approvals) {
-            self.t.respond(&approval.request_id, json!({ "decision": "cancel" }));
+            self.t.respond(&approval.request_id, approval.cancel());
         }
         for event in out {
             self.emit(event);

@@ -10,8 +10,8 @@ use std::time::Duration;
 use bhippi_adapters::CodexAdapter;
 use bhippi_protocol::{
     AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason,
-    FileChange, McpServerRef, PermissionMode, PlanItemStatus, SessionCommand, SessionHandle,
-    StartOptions, ToolKind, UserInput,
+    FileChange, McpServerRef, PermissionMode, PlanItemStatus, QuestionAnswer, SessionCommand,
+    SessionHandle, StartOptions, ToolKind, UserInput,
 };
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -327,6 +327,77 @@ async fn ask_permission(handle: &SessionHandle) -> String {
     assert_eq!(detail.as_deref(), Some("Write README.md outside the sandbox?"));
     assert_eq!(handle.events.recv().await.expect("status"), status(ChatStatus::Waiting));
     approval_id.clone()
+}
+
+/// Writes a `w`×`h` PNG into a fresh temp folder.
+fn png_file(name: &str, w: u32, h: u32) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bhippi-img-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create image dir");
+    let path = dir.join(format!("{name}.png"));
+    image::RgbImage::from_pixel(w, h, image::Rgb([20, 200, 90])).save(&path).expect("save png");
+    path
+}
+
+#[tokio::test]
+async fn user_input_request_round_trip() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let send = SessionCommand::Send(UserInput::text("question please"));
+        handle.commands.send(send).await.expect("send");
+        let events = until(&handle, |e| matches!(e, AgentEvent::Question { .. })).await;
+        let Some(AgentEvent::Question { question_id, tool_call_id, questions }) = events.last()
+        else {
+            unreachable!()
+        };
+        assert_eq!(tool_call_id.as_deref(), Some("ask-1"));
+        assert_eq!(questions.len(), 2);
+        assert_eq!(questions[0].id, "lib");
+        assert!(questions[0].allow_other && !questions[0].multi_select);
+        assert!(questions[1].options.is_empty() && questions[1].allow_other);
+        assert_eq!(handle.events.recv().await.expect("status"), status(ChatStatus::Waiting));
+        let answers = vec![
+            QuestionAnswer { selected: vec!["time".into()], other: None },
+            QuestionAnswer { selected: vec![], other: Some("bhippi-dates".into()) },
+        ];
+        let answer =
+            SessionCommand::Answer { question_id: question_id.clone(), answers: Some(answers) };
+        handle.commands.send(answer).await.expect("answer");
+        let events = until(&handle, is_turn_end).await;
+        assert_eq!(events.first(), Some(&status(ChatStatus::Running)));
+        let text = done_texts(&events).join("");
+        assert_eq!(
+            text,
+            r#"answers={"lib":{"answers":["time"]},"name":{"answers":["bhippi-dates"]}}"#
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn attached_images_go_as_local_images() {
+    let adapter = adapter();
+    timed(async {
+        let small = png_file("codex-small", 8, 6);
+        let big = png_file("codex-big", 2400, 100);
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let input = UserInput {
+            text: "info".into(),
+            files: vec![small.clone(), big.clone(), cwd().join("Cargo.toml")],
+        };
+        handle.commands.send(SessionCommand::Send(input)).await.expect("send");
+        let text = done_texts(&until(&handle, is_turn_end).await).join("");
+        let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();
+        let paths: Vec<&str> = images.split(',').collect();
+        assert_eq!(paths.len(), 2, "{text}");
+        assert_eq!(PathBuf::from(paths[0]), small);
+        // The too-wide image is sent as a smaller copy.
+        assert_ne!(PathBuf::from(paths[1]), big);
+        let (w, h) = image::image_dimensions(paths[1]).expect("copy");
+        assert!(w == 2000 && (83..=84).contains(&h), "{w}x{h}");
+        assert!(text.contains("Attached files:") && text.contains("Cargo.toml"), "{text}");
+    })
+    .await;
 }
 
 async fn approve(handle: &SessionHandle, approval_id: String, decision: ApprovalDecision) {

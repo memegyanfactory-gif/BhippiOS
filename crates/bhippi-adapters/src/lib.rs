@@ -5,6 +5,7 @@
 //! - [`CodexAdapter`]: the OpenAI Codex CLI through `codex app-server`.
 
 mod acp;
+mod attach;
 mod claude;
 mod codex;
 pub mod locate;

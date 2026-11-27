@@ -587,7 +587,9 @@ version = "0.1.5"
 dependencies = [
  "async-channel 2.5.0",
  "async-trait",
+ "base64 0.22.1",
  "bhippi-protocol",
+ "image",
  "serde_json",
  "tokio",
  "uuid",
