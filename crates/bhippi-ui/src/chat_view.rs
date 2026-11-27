@@ -456,10 +456,10 @@ impl ChatView {
         self.picker.choice()
     }
 
-    /// True once a chat has started: other providers are shown disabled
-    /// ("Start a new chat to switch providers"); models stay changeable.
-    pub fn set_provider_locked(&mut self, locked: bool, cx: &mut Context<Self>) {
-        self.picker.set_locked(locked);
+    /// True once a chat has started. Every provider stays pickable; the
+    /// picker notes that a new provider picks the chat up with a summary.
+    pub fn set_chat_started(&mut self, started: bool, cx: &mut Context<Self>) {
+        self.picker.set_started(started);
         cx.notify();
     }
 

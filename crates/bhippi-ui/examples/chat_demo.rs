@@ -530,7 +530,7 @@ fn main() {
                     },
                     cx,
                 );
-                view.set_provider_locked(args.locked, cx);
+                view.set_chat_started(args.locked, cx);
                 view
             })
         }) {

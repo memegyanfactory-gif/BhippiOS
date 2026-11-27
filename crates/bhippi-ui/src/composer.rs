@@ -51,7 +51,8 @@ pub struct ComposerChoice {
 }
 
 /// The hint on providers that cannot be picked once a chat has started.
-pub const LOCKED_HINT: &str = "Start a new chat to switch providers";
+/// Footer hint in a started chat: another provider can take it over.
+pub const SWITCH_HINT: &str = "Another provider picks this chat up with a summary of it";
 
 /// The permission modes in menu order, with a label and a one-line explanation.
 /// The first entry is the recommended one.
@@ -127,7 +128,7 @@ pub enum RowKind {
 pub struct PickerRow {
     pub provider: usize,
     pub kind: RowKind,
-    /// False for rows of other providers while the provider is locked.
+    /// Whether the row can be picked (always, today; kept for disabled rows).
     pub enabled: bool,
 }
 
@@ -159,7 +160,8 @@ pub struct ChipSummary {
 pub struct PickerState {
     providers: Vec<ProviderOption>,
     choice: Option<ComposerChoice>,
-    locked: bool,
+    /// The chat has messages: switching provider hands it over with a summary.
+    started: bool,
     /// The provider tab shown in the list.
     tab: usize,
     query: String,
@@ -179,11 +181,10 @@ impl PickerState {
         self.choice.as_ref()
     }
 
-    /// Whether other providers are locked out. A chat whose own agent is
-    /// not available (not in this build, not installed, signed out) is never
-    /// locked: it can only go on with another provider.
-    pub fn is_locked(&self) -> bool {
-        self.locked && self.current_available()
+    /// Whether the chat has started, so a switch of provider is a hand-over
+    /// (the new agent gets a summary; it cannot resume the old session).
+    pub fn is_started(&self) -> bool {
+        self.started
     }
 
     /// Whether the chosen provider is known and ready.
@@ -227,14 +228,8 @@ impl PickerState {
         }
     }
 
-    pub fn set_locked(&mut self, locked: bool) {
-        self.locked = locked;
-        if self.is_locked()
-            && let Some(current) = self.current_provider()
-        {
-            self.tab = current;
-            self.clamp_highlight();
-        }
+    pub fn set_started(&mut self, started: bool) {
+        self.started = started;
     }
 
     /// Index of the chosen provider.
@@ -243,9 +238,10 @@ impl PickerState {
         self.providers.iter().position(|p| p.id == choice.agent_id)
     }
 
-    /// Whether the rail tile can be selected (not locked out).
+    /// Whether the rail tile can be selected. Every provider can: a started
+    /// chat switching agent goes on with a summary of the conversation.
     pub fn tab_enabled(&self, ix: usize) -> bool {
-        ix < self.providers.len() && (!self.is_locked() || Some(ix) == self.current_provider())
+        ix < self.providers.len()
     }
 
     /// Resets the picker for opening: the current provider's tab, an empty
@@ -469,7 +465,7 @@ impl PickerState {
         PickerAction::None
     }
 
-    /// Shows a provider's tab (from a rail click). False if it is locked out.
+    /// Shows a provider's tab (from a rail click). False for an unknown index.
     pub fn select_tab(&mut self, ix: usize) -> bool {
         if !self.tab_enabled(ix) {
             return false;
@@ -810,32 +806,34 @@ mod tests {
     }
 
     #[test]
-    fn locked_provider_disables_others() {
+    fn a_started_chat_can_switch_to_any_provider() {
+        // The user's bug: other providers were greyed out once a chat had
+        // messages. The core hands the chat over with a summary instead.
         let mut state = state("claude", Some("opus"), None);
-        state.set_locked(true);
-        assert!(state.tab_enabled(0));
-        assert!(!state.tab_enabled(2));
-        assert!(!state.select_tab(2));
-        state.left();
-        state.move_by(1);
-        assert_eq!(state.tab(), 0);
-        // Search shows other providers' models disabled and unpickable.
+        state.set_started(true);
+        assert!(state.is_started());
+        assert!(state.tab_enabled(2) && state.select_tab(2));
+        assert_eq!(
+            state.choose_row(0),
+            PickerAction::Choose {
+                agent_id: "gemini".into(),
+                model: Some("g-pro".into()),
+                effort: None
+            }
+        );
+        // Search spans every ready provider, all pickable.
+        let mut state = super::tests::state("claude", None, None);
+        state.set_started(true);
         state.set_query("o");
         let rows = state.rows();
-        let gemini = rows.iter().position(|r| r.provider == 2).expect("gemini row");
-        assert!(!rows[gemini].enabled);
-        assert_eq!(state.choose_row(gemini), PickerAction::None);
-        // Locking jumps the tab back to the current provider.
-        let mut state = super::tests::state("claude", None, None);
-        state.select_tab(2);
-        state.set_locked(true);
-        assert_eq!(state.tab(), 0);
+        assert!(rows.iter().any(|r| r.provider == 2));
+        assert!(rows.iter().all(|r| r.enabled));
+        // A signed-out provider still shows no rows (its status panel instead).
+        assert!(!rows.iter().any(|r| r.provider == 1));
     }
 
     #[test]
-    fn an_unavailable_agent_unlocks_every_ready_provider() {
-        // Signed out (installed but unusable), not installed, and not in this
-        // build at all (an old "demo" chat): none of them holds the chat.
+    fn an_unavailable_agent_opens_on_the_first_ready_provider() {
         for (agent, status) in [
             ("codex", None),
             ("codex", Some(ProviderStatus::NotInstalled { install_page: "https://x".into() })),
@@ -847,58 +845,15 @@ mod tests {
                 providers[1].status = status;
                 state.set_providers(providers);
             }
-            state.set_locked(true);
-            assert!(!state.is_locked(), "{agent}");
+            state.set_started(true);
             assert!(!state.current_available());
-            // Opens on the first provider it can use, with its models pickable.
             state.open();
             assert_eq!(state.tab(), 0);
-            assert!(state.rows().iter().all(|r| r.enabled));
-            assert!(state.tab_enabled(2) && state.select_tab(2));
-            assert_eq!(
-                state.choose_row(0),
-                PickerAction::Choose {
-                    agent_id: "gemini".into(),
-                    model: Some("g-pro".into()),
-                    effort: None
-                }
-            );
-            // Search spans every ready provider, all enabled.
-            let mut state = super::tests::state(agent, None, None);
-            state.set_locked(true);
-            state.set_query("o");
-            assert!(!state.rows().is_empty());
             assert!(state.rows().iter().all(|r| r.enabled));
         }
         let state = state("demo", None, None);
         let chip = state.chip().expect("chip");
         assert_eq!((chip.model.as_str(), chip.unavailable), ("Demo", true));
-    }
-
-    #[test]
-    fn rows_are_greyed_only_for_a_locked_ready_provider() {
-        // Locked to a ready provider: others are greyed, and an unavailable
-        // provider shows no rows at all (its status panel instead).
-        let mut state = state("claude", None, None);
-        state.set_locked(true);
-        state.set_query("o");
-        let rows = state.rows();
-        assert!(rows.iter().filter(|r| r.provider == 0).all(|r| r.enabled));
-        assert!(rows.iter().filter(|r| r.provider != 0).all(|r| !r.enabled));
-        assert!(!rows.iter().any(|r| r.provider == 1));
-    }
-
-    #[test]
-    fn moving_skips_disabled_rows() {
-        let mut state = state("gemini", None, None);
-        state.set_locked(true);
-        state.set_query("o");
-        // Rows: Opus, Sonnet (claude, disabled), Gemini Pro (enabled).
-        let rows = state.rows();
-        assert_eq!(rows.len(), 3);
-        assert_eq!(state.highlight(), 2);
-        state.move_by(-1);
-        assert_eq!(state.highlight(), 2);
     }
 
     #[test]

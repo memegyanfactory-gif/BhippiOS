@@ -659,7 +659,7 @@ impl Shell {
             let started = !view.transcript().is_empty();
             view.set_providers(providers, cx);
             view.set_choice(choice, cx);
-            view.set_provider_locked(started, cx);
+            view.set_chat_started(started, cx);
         });
     }
 

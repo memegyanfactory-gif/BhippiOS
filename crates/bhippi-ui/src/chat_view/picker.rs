@@ -12,8 +12,8 @@ use gpui::{
 
 use super::{ChatView, ChatViewEvent};
 use crate::composer::{
-    LOCKED_HINT, MODES, PickerAction, PickerFocus, PickerRow, ProviderOption, ProviderStatus,
-    RowKind, effort_label, mode_index, mode_label,
+    MODES, PickerAction, PickerFocus, PickerRow, ProviderOption, ProviderStatus, RowKind,
+    SWITCH_HINT, effort_label, mode_index, mode_label,
 };
 use crate::icons::{Icon, icon};
 use crate::kit::tooltip;
@@ -550,7 +550,7 @@ impl ChatView {
         let enabled = self.picker.tab_enabled(ix);
         let rail_focused = self.picker.focus() == PickerFocus::Rail;
         let hint = if !enabled {
-            format!("{}: {LOCKED_HINT}", provider.name)
+            provider.name.to_string()
         } else {
             match &provider.status {
                 ProviderStatus::Ready => match &provider.update {
@@ -710,7 +710,6 @@ impl ChatView {
             .when(has_efforts, |r| {
                 r.child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint))
             })
-            .when(!row.enabled, |r| r.tooltip(tooltip(LOCKED_HINT)))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered && this.picker.highlight() != ix {
                     this.picker.hover_row(ix);
@@ -868,7 +867,7 @@ impl ChatView {
         let update = provider
             .filter(|_| !searching)
             .and_then(|p| p.update.clone().map(|version| (p.id.clone(), version)));
-        if update.is_none() && !self.picker.is_locked() {
+        if update.is_none() && !self.picker.is_started() {
             return None;
         }
         let link = theme.link;
@@ -899,8 +898,8 @@ impl ChatView {
                     )
                 })
                 .child(div().flex_1())
-                .when(self.picker.is_locked(), |footer| {
-                    footer.child(div().text_color(theme.text_faint).child(LOCKED_HINT))
+                .when(self.picker.is_started(), |footer| {
+                    footer.child(div().text_color(theme.text_faint).child(SWITCH_HINT))
                 }),
         )
     }
