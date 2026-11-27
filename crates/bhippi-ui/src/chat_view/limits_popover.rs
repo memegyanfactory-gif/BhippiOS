@@ -189,13 +189,17 @@ impl ChatView {
         let windows: Vec<Div> = snapshot
             .map(|s| s.windows.iter().map(|w| window_row(w, now, theme)).collect())
             .unwrap_or_default();
-        let note = |text: &'static str| {
+        let note = |text: String| {
             div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text)
         };
         let body = if !self.limits.supported {
-            vec![note("This agent doesn't report usage limits")]
+            let agent = self.picker.chip().map(|chip| chip.provider_name.to_string());
+            vec![note(match agent {
+                Some(agent) => format!("Limits not reported by {agent}"),
+                None => "This agent doesn't report usage limits".into(),
+            })]
         } else if windows.is_empty() {
-            vec![note("Send a message to see your limits")]
+            vec![note("Send a message to see your limits".into())]
         } else {
             windows
         };
