@@ -3,6 +3,7 @@
 //! steer) and Bhippi's colours.
 
 mod chrome;
+mod limits_popover;
 mod picker;
 pub mod queue;
 pub mod status_line;
@@ -98,13 +99,8 @@ pub enum ChatRequest {
     Reconnect,
     /// The home view (no chat yet) was sent a message: start a chat with it.
     StartChat(String),
-}
-
-/// A turn-limit reading for the header ("Week 52%").
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UsageLimit {
-    pub label: SharedString,
-    pub percent: u8,
+    /// Open the Usage panel, on this provider's tab when given.
+    OpenUsage { agent_id: Option<String> },
 }
 
 /// Made-up states for the smoke run's screenshots (in memory only).
@@ -118,6 +114,9 @@ pub enum ChatDemo {
     Failed,
     /// Working, with two messages queued and one being typed.
     Queue,
+    /// Working, with the usage-limits popover open on a Team plan's
+    /// reading (the percentages captured from Claude Code).
+    Limits,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,8 +285,13 @@ pub struct ChatView {
     home: bool,
     /// The agent's session is up (seen live since the view loaded).
     live: bool,
-    /// Turn limits the agent reported, for the header's chips.
-    usage_limits: Vec<(SharedString, u8)>,
+    /// The plan limits of the chat's account: the ring, its popover and
+    /// the header's chips.
+    limits: crate::limits::ChatLimits,
+    limits_open: bool,
+    /// Shows made-up limits (the smoke run): `set_limits` leaves them.
+    limits_demo: bool,
+    limits_focus: FocusHandle,
     title_menu_open: bool,
     attach_menu_open: bool,
     /// The title's rename box while renaming.
@@ -392,7 +396,10 @@ impl ChatView {
             list_view: None,
             home: false,
             live: false,
-            usage_limits: Vec::new(),
+            limits: crate::limits::ChatLimits::default(),
+            limits_open: false,
+            limits_demo: false,
+            limits_focus: cx.focus_handle(),
             title_menu_open: false,
             attach_menu_open: false,
             rename: None,
@@ -688,7 +695,7 @@ impl ChatView {
         let mut events = Vec::new();
         match demo {
             ChatDemo::Home => {}
-            ChatDemo::Working | ChatDemo::Queue => {
+            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
                     (user("d-u2", "Now run the tests and fix anything that fails."), now - 46_000),
@@ -726,8 +733,35 @@ impl ChatView {
             }
         }
         self.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
-        if matches!(demo, ChatDemo::Working | ChatDemo::Queue) {
+        if matches!(demo, ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits) {
             self.live = true;
+        }
+        if demo == ChatDemo::Limits {
+            let secs = now / 1000;
+            let reading =
+                |kind: &str, label: &str, pct: f64, resets_in: i64| bhippi_protocol::LimitWindow {
+                    kind: kind.into(),
+                    label: label.into(),
+                    used_pct: pct,
+                    resets_at: Some(secs + resets_in),
+                };
+            self.limits_demo = true;
+            self.limits = crate::limits::ChatLimits {
+                supported: true,
+                snapshot: Some(bhippi_protocol::LimitsSnapshot {
+                    agent_id: "claude".into(),
+                    plan: Some("Team".into()),
+                    windows: vec![
+                        reading("five_hour", "5-hour limit", 4.0, 3 * 3600 + 20 * 60),
+                        reading("seven_day", "Weekly · all models", 79.0, 31 * 3600),
+                    ],
+                    updated_at_ms: now - 2 * min,
+                }),
+            };
+            self.sync_live(cx);
+            self.open_limits(window, cx);
+            cx.notify();
+            return;
         }
         if demo == ChatDemo::Queue {
             for text in ["Also update the user guide.", "Then commit it."] {
@@ -765,7 +799,7 @@ impl ChatView {
                 self.thinking_times.entry(message_id.clone()).or_insert((Instant::now(), None));
                 None
             }
-            AgentEvent::Usage { .. } => None,
+            AgentEvent::Usage { .. } | AgentEvent::UsageLimits { .. } => None,
             _ => {
                 let mut ended = Vec::new();
                 for (id, (start, took)) in &mut self.thinking_times {
@@ -978,14 +1012,18 @@ impl ChatView {
         }
     }
 
-    /// Turn limits the agent reported ("Week" 52, "5-hour" 45), shown as
-    /// chips in the header; empty hides them.
-    pub fn set_usage_limits(&mut self, limits: Vec<UsageLimit>, cx: &mut Context<Self>) {
-        let limits: Vec<_> = limits.into_iter().map(|l| (l.label, l.percent.min(100))).collect();
-        if self.usage_limits != limits {
-            self.usage_limits = limits;
+    /// The plan limits of the chat's account (the composer's ring and its
+    /// popover, the header's chips). The host keeps it current.
+    pub fn set_limits(&mut self, limits: crate::limits::ChatLimits, cx: &mut Context<Self>) {
+        // The smoke run's made-up reading stays put.
+        if !self.limits_demo && self.limits != limits {
+            self.limits = limits;
             cx.notify();
         }
+    }
+
+    pub fn limits(&self) -> &crate::limits::ChatLimits {
+        &self.limits
     }
 
     /// The messages queued for after the running turn.

@@ -82,6 +82,8 @@ struct ScriptedAdapter {
     received: Arc<Mutex<Vec<String>>>,
     /// Every other command the sessions received, in order.
     controls: Arc<Mutex<Vec<SessionCommand>>>,
+    /// Each turn reports plan limits (`used_pct` 42) before it ends.
+    report_limits: bool,
 }
 
 impl ScriptedAdapter {
@@ -96,6 +98,7 @@ impl ScriptedAdapter {
             holds: Arc::default(),
             received: Arc::default(),
             controls: Arc::default(),
+            report_limits: false,
         }
     }
 }
@@ -136,6 +139,7 @@ impl AgentAdapter for ScriptedAdapter {
         let holds = self.holds.clone();
         let received = self.received.clone();
         let controls = self.controls.clone();
+        let report_limits = self.report_limits;
 
         tokio::spawn(async move {
             let status = |status| AgentEvent::Status { status };
@@ -226,6 +230,17 @@ impl AgentAdapter for ScriptedAdapter {
                             .await;
                     }
                 }
+                if report_limits {
+                    let window = bhippi_protocol::LimitWindow {
+                        kind: "five_hour".into(),
+                        label: "5-hour limit".into(),
+                        used_pct: 42.0,
+                        resets_at: Some(1_900_000_000),
+                    };
+                    let limits =
+                        AgentEvent::UsageLimits { plan: Some("Max".into()), windows: vec![window] };
+                    let _ = events.send(limits).await;
+                }
                 let _ = events.send(status(ChatStatus::Idle)).await;
                 if script == Script::ReplyThenExit {
                     return;
@@ -303,6 +318,25 @@ fn is_status(wanted: ChatStatus) -> impl Fn(&AgentEvent) -> bool {
 
 fn type_names(events: &[AgentEvent]) -> Vec<&'static str> {
     events.iter().map(AgentEvent::type_name).collect()
+}
+
+#[test]
+fn usage_limits_are_kept_for_the_account_and_not_logged() {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.report_limits = true;
+    let h = harness(adapter);
+    h.send("world");
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    // The UI hears of it ...
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::UsageLimits { .. })), "{seen:?}");
+    // ... the chat's log does not keep it ...
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::UsageLimits { .. })));
+    // ... and the agent's own sign-in has it as its latest reading.
+    let kept = lock(&h.store).usage_limits("scripted:default").unwrap().unwrap();
+    assert_eq!(kept.agent_id, "scripted");
+    assert_eq!(kept.plan.as_deref(), Some("Max"));
+    assert_eq!(kept.windows[0].used_pct, 42.0);
+    assert!(kept.updated_at_ms > 0);
 }
 
 #[test]

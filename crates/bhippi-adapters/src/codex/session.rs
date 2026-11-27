@@ -279,8 +279,10 @@ impl Session {
                     }
                 }
                 Some(Call::RateLimits) => {
-                    if let Ok(response) = result {
-                        self.tr.record_rate_limits(&response);
+                    if let Ok(response) = result
+                        && let Some(limits) = self.tr.record_rate_limits(&response)
+                    {
+                        self.emit(limits);
                     }
                 }
                 None => {}

@@ -7,7 +7,7 @@ use bhippi_protocol::PermissionMode;
 use gpui::{
     AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent,
     MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
-    hsla, point, prelude::*, px, svg,
+    hsla, point, prelude::*, px,
 };
 
 use super::{ChatView, ChatViewEvent};
@@ -15,12 +15,13 @@ use crate::composer::{
     LOCKED_HINT, MODES, PickerAction, PickerFocus, PickerRow, ProviderOption, ProviderStatus,
     RowKind, effort_label, mode_index, mode_label,
 };
-use crate::icons::{Icon, icon, ring_path, ring_track_path};
+use crate::icons::{Icon, icon};
 use crate::kit::tooltip;
 use crate::theme::{BUTTON_H, FONT_UI, RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme};
 
 const PICKER_CONTEXT: &str = "BhippiModelPicker";
 const MODE_CONTEXT: &str = "BhippiModeMenu";
+pub(super) const LIMITS_CONTEXT: &str = "BhippiLimitsPopover";
 const PICKER_WIDTH: f32 = 560.;
 const PICKER_HEIGHT: f32 = 344.;
 const MODE_MENU_WIDTH: f32 = 316.;
@@ -47,6 +48,7 @@ pub(super) fn init(cx: &mut App) {
         KeyBinding::new("down", MenuDown, Some(MODE_CONTEXT)),
         KeyBinding::new("enter", MenuConfirm, Some(MODE_CONTEXT)),
         KeyBinding::new("escape", MenuDismiss, Some(MODE_CONTEXT)),
+        KeyBinding::new("escape", MenuDismiss, Some(LIMITS_CONTEXT)),
     ]);
     cx.bind_keys(bindings);
 }
@@ -57,6 +59,7 @@ pub(super) fn init(cx: &mut App) {
 pub(super) enum Popup {
     Picker,
     Modes,
+    Limits,
 }
 
 // Opening, closing and acting.
@@ -70,6 +73,7 @@ impl ChatView {
         self.search.update(cx, |search, cx| search.clear(cx));
         self.picker_open = true;
         self.mode_menu_open = false;
+        self.limits_open = false;
         window.focus(&self.search.focus_handle(cx));
         self.picker_scroll.scroll_to_item(self.picker.highlight());
         cx.notify();
@@ -81,14 +85,16 @@ impl ChatView {
         self.mode_highlight = mode_index(choice.mode);
         self.mode_menu_open = true;
         self.picker_open = false;
+        self.limits_open = false;
         window.focus(&self.mode_focus);
         cx.notify();
     }
 
     pub(super) fn close_popups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker_open || self.mode_menu_open {
+        if self.picker_open || self.mode_menu_open || self.limits_open {
             self.picker_open = false;
             self.mode_menu_open = false;
+            self.limits_open = false;
             self.focus_input(window, cx);
             cx.notify();
         }
@@ -178,13 +184,18 @@ impl ChatView {
         }
     }
 
-    fn menu_dismiss(&mut self, _: &MenuDismiss, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn menu_dismiss(
+        &mut self,
+        _: &MenuDismiss,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_popups(window, cx);
     }
 
     /// Mouse-down on a chip: toggles its popover, unless that very mouse-down
     /// just closed it from outside.
-    fn chip_pressed(
+    pub(super) fn chip_pressed(
         &mut self,
         popup: Popup,
         event: &MouseDownEvent,
@@ -199,17 +210,20 @@ impl ChatView {
         let open = match popup {
             Popup::Picker => self.picker_open,
             Popup::Modes => self.mode_menu_open,
+            Popup::Limits => self.limits_open,
         };
         if open {
             self.close_popups(window, cx);
-        } else if popup == Popup::Picker {
-            self.open_model_picker(window, cx);
         } else {
-            self.open_mode_menu(window, cx);
+            match popup {
+                Popup::Picker => self.open_model_picker(window, cx),
+                Popup::Modes => self.open_mode_menu(window, cx),
+                Popup::Limits => self.open_limits(window, cx),
+            }
         }
     }
 
-    fn dismiss_from_outside(
+    pub(super) fn dismiss_from_outside(
         &mut self,
         popup: Popup,
         event: &MouseDownEvent,
@@ -326,32 +340,6 @@ impl ChatView {
                     this.chip_pressed(Popup::Picker, event, window, cx)
                 }),
             ),
-        )
-    }
-
-    /// A small circular meter of the context window used, when the agent
-    /// reports it (an empty ring until then).
-    pub(super) fn render_context_ring(&self, theme: &Theme) -> Option<Stateful<Div>> {
-        self.picker.choice()?;
-        let usage = self.transcript.usage();
-        let ring = div().id("context-ring").relative().flex_none().mx_1p5().size(px(16.)).child(
-            svg().path(ring_track_path()).absolute().size(px(16.)).text_color(theme.bg_active),
-        );
-        let Some(fraction) = usage.and_then(|usage| usage.context_fraction()) else {
-            return Some(ring.tooltip(tooltip("No context reading yet")));
-        };
-        let percent = (fraction * 100.).round() as u8;
-        let mut hint = format!("{percent}% of context used");
-        if let Some(tokens) = usage.and_then(|usage| usage.total_tokens()) {
-            hint.push_str(&format!(" · {tokens} tokens"));
-        }
-        if let Some(cost) = usage.and_then(|usage| usage.cost_usd) {
-            hint.push_str(&format!(" · ${cost:.2}"));
-        }
-        let color = if fraction >= 0.8 { theme.progress } else { theme.text_muted };
-        Some(
-            ring.child(svg().path(ring_path(percent)).absolute().size(px(16.)).text_color(color))
-                .tooltip(tooltip(hint)),
         )
     }
 

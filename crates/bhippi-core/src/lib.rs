@@ -854,6 +854,31 @@ impl Inner {
         seq
     }
 
+    /// Keeps an account's latest plan limits (under `key`, see
+    /// [`bhippi_protocol::limits_key`]) and tells the UI. Not written to the
+    /// chat's log: only the latest reading matters.
+    fn keep_usage_limits(
+        &self,
+        chat_id: &str,
+        key: &str,
+        agent_id: String,
+        plan: Option<String>,
+        windows: Vec<bhippi_protocol::LimitWindow>,
+    ) {
+        let snapshot = bhippi_protocol::LimitsSnapshot {
+            agent_id,
+            plan: plan.clone(),
+            windows: windows.clone(),
+            updated_at_ms: self.clock.now_millis(),
+        };
+        if let Err(err) = lock(&self.store).set_usage_limits(key, &snapshot) {
+            eprintln!("could not save the usage limits of {key}: {err}");
+        }
+        let event = AgentEvent::UsageLimits { plan, windows };
+        let _ =
+            self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq: None });
+    }
+
     fn status(&self, chat_id: &str, status: ChatStatus) {
         self.record(chat_id, AgentEvent::Status { status });
     }
@@ -1483,6 +1508,13 @@ impl ChatActor {
                 self.inner
                     .record(self.chat_id(), AgentEvent::AccountExhausted { reason, resets_at });
                 self.on_exhausted(reason, resets_at).await;
+            }
+            Some(AgentEvent::UsageLimits { plan, windows }) => {
+                let agent_id =
+                    self.session_target.as_ref().unwrap_or(&self.target).agent_id.clone();
+                let account = self.account.as_ref().map(|a| a.id.as_str());
+                let key = bhippi_protocol::limits_key(&agent_id, account);
+                self.inner.keep_usage_limits(self.chat_id(), &key, agent_id, plan, windows);
             }
             Some(event) => {
                 self.inner.record(self.chat_id(), event);

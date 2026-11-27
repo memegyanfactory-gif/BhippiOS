@@ -128,6 +128,7 @@ impl Translator {
         if method == "account/rateLimits/updated" {
             if let Some(snapshot) = params.get("rateLimits") {
                 self.merge_limits(snapshot);
+                out.extend(self.usage_limits());
             }
             return None;
         }
@@ -403,8 +404,9 @@ impl Translator {
         self.limits.entry(id).or_default().merge(snapshot);
     }
 
-    /// Takes an `account/rateLimits/read` answer (`{rateLimits, rateLimitsByLimitId}`).
-    pub(crate) fn record_rate_limits(&mut self, response: &Value) {
+    /// Takes an `account/rateLimits/read` answer (`{rateLimits,
+    /// rateLimitsByLimitId}`); returns the account's limits to report.
+    pub(crate) fn record_rate_limits(&mut self, response: &Value) -> Option<AgentEvent> {
         if let Some(by_id) = response.get("rateLimitsByLimitId").and_then(Value::as_object) {
             for snapshot in by_id.values() {
                 self.merge_limits(snapshot);
@@ -412,6 +414,25 @@ impl Translator {
         } else if let Some(snapshot) = response.get("rateLimits") {
             self.merge_limits(snapshot);
         }
+        self.usage_limits()
+    }
+
+    /// Every bucket's windows (the main `codex` bucket first), and the plan.
+    /// `None` until a reading has windows.
+    pub(crate) fn usage_limits(&self) -> Option<AgentEvent> {
+        let mut ids: Vec<&String> = self.limits.keys().collect();
+        ids.sort_by_key(|id| (id.as_str() != map::MAIN_LIMIT, id.as_str()));
+        let windows: Vec<_> =
+            ids.iter().flat_map(|id| self.limits[id.as_str()].limit_windows(id)).collect();
+        if windows.is_empty() {
+            return None;
+        }
+        let plan = self
+            .limits
+            .get(map::MAIN_LIMIT)
+            .and_then(RateLimits::plan_name)
+            .or_else(|| ids.iter().find_map(|id| self.limits[id.as_str()].plan_name()));
+        Some(AgentEvent::UsageLimits { plan, windows })
     }
 
     fn rate_limits(&self) -> RateLimits {
@@ -629,7 +650,72 @@ mod tests {
         });
         assert!(end.error.is_some_and(|e| e.contains("usage limit")));
         assert_eq!(end.exhausted, Some((ExhaustedReason::UsageLimit, Some(1_767_225_600))));
-        assert!(events.is_empty(), "{events:?}");
+        // The rate-limit update is reported as the account's limits.
+        let [AgentEvent::UsageLimits { plan, windows }] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(plan.as_deref(), Some("Plus"));
+        let got: Vec<_> = windows.iter().map(|w| (w.label.as_str(), w.used_pct)).collect();
+        assert_eq!(got, [("5-hour limit", 100.0), ("Weekly limit", 61.0)]);
+    }
+
+    /// Schema-derived (codex-cli 0.172.0 `GetAccountRateLimitsResponse`;
+    /// the CLI here was signed out, so no live reading).
+    const RATE_LIMITS_READ: &str = include_str!("../../tests/fixtures/codex/rate_limits_read.json");
+
+    #[test]
+    fn rate_limits_read_reports_every_bucket_and_the_plan() {
+        let mut t = translator();
+        let response: Value = serde_json::from_str(RATE_LIMITS_READ).unwrap();
+        let Some(AgentEvent::UsageLimits { plan, windows }) = t.record_rate_limits(&response)
+        else {
+            panic!()
+        };
+        assert_eq!(plan.as_deref(), Some("Plus"));
+        let got: Vec<_> = windows
+            .iter()
+            .map(|w| (w.kind.as_str(), w.label.as_str(), w.used_pct, w.resets_at))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("codex:primary", "5-hour limit", 3.0, Some(1_795_805_400)),
+                ("codex:secondary", "Weekly limit", 79.0, Some(1_795_863_600)),
+                (
+                    "codex_bengalfox:primary",
+                    "5-hour limit · GPT-5.3-Codex-Spark",
+                    0.0,
+                    Some(1_795_805_400)
+                ),
+                (
+                    "codex_bengalfox:secondary",
+                    "Weekly limit · GPT-5.3-Codex-Spark",
+                    12.0,
+                    Some(1_795_863_600)
+                ),
+            ]
+        );
+
+        // A sparse update keeps the plan, the null window and the other bucket.
+        let mut out = Vec::new();
+        t.handle(
+            "account/rateLimits/updated",
+            &serde_json::json!({ "rateLimits": { "limitId": "codex", "planType": null,
+                "primary": { "usedPercent": 9, "windowDurationMins": 300, "resetsAt": 1_795_805_400 },
+                "secondary": null } }),
+            &mut out,
+        );
+        let [AgentEvent::UsageLimits { plan, windows }] = out.as_slice() else { panic!("{out:?}") };
+        assert_eq!(plan.as_deref(), Some("Plus"));
+        assert_eq!(windows.len(), 4);
+        assert_eq!((windows[0].used_pct, windows[1].used_pct), (9.0, 79.0));
+    }
+
+    #[test]
+    fn no_windows_no_limits() {
+        let mut t = translator();
+        let response = serde_json::json!({ "rateLimits": { "limitId": "codex" } });
+        assert_eq!(t.record_rate_limits(&response), None);
     }
 
     #[test]

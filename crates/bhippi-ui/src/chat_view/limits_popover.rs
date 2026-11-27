@@ -1,0 +1,255 @@
+//! The composer's usage ring and its popover: "Your usage limits · Team",
+//! one meter per plan-limit window, the chat's context use, and when the
+//! reading was taken.
+//!
+//! The ring shows the fullest limit window (else the context window); a
+//! click opens the popover above it, right-aligned. Esc or a click outside
+//! closes it.
+
+use bhippi_protocol::{RingValue, now_ms};
+use gpui::{
+    AnyElement, Context, Corner, Div, FontWeight, MouseButton, SharedString, Stateful, Window,
+    anchored, deferred, div, point, prelude::*, px, svg,
+};
+
+use super::picker::{LIMITS_CONTEXT, Popup};
+use super::{ChatRequest, ChatView, ChatViewEvent};
+use crate::icons::{Icon, icon, ring_path, ring_track_path};
+use crate::kit::tooltip;
+use crate::limits::{level_color, meter_row, ring_hint, tokens_short, updated_text, window_row};
+use crate::theme::{
+    FONT_UI, ICON_XS, RADIUS, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META,
+    TEXT_UI, Theme,
+};
+
+/// The popover's width.
+const WIDTH: f32 = 340.;
+const RING: f32 = 16.;
+
+impl ChatView {
+    /// Opens the usage-limits popover.
+    pub(super) fn open_limits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.limits_open = true;
+        self.picker_open = false;
+        self.mode_menu_open = false;
+        window.focus(&self.limits_focus);
+        cx.notify();
+    }
+
+    /// What the ring shows now.
+    fn ring_value(&self, now: i64) -> RingValue {
+        let context = self
+            .transcript
+            .usage()
+            .and_then(|usage| usage.context_fraction())
+            .map(|fraction| fraction * 100.);
+        RingValue::pick(self.limits.snapshot.as_ref(), context, now)
+    }
+
+    /// The small round meter left of the mic: the fullest limit window's
+    /// share (else the context window's), coloured by how full it is.
+    pub(super) fn render_context_ring(
+        &self,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        self.picker.choice()?;
+        let now = now_ms() / 1000;
+        let value = self.ring_value(now);
+        let hover = theme.bg_hover;
+        let mut ring = div()
+            .id("context-ring")
+            .relative()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(RING + 8.))
+            .mx(px(2.))
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .when(self.limits_open, |d| d.bg(hover))
+            .when(!self.limits_open, |d| d.hover(move |s| s.bg(hover)))
+            .child(
+                svg().path(ring_track_path()).absolute().size(px(RING)).text_color(theme.bg_active),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event, window, cx| {
+                    this.chip_pressed(Popup::Limits, event, window, cx)
+                }),
+            );
+        if let Some(pct) = value.pct() {
+            let percent = bhippi_protocol::percent_floor(pct);
+            ring = ring.child(
+                svg()
+                    .path(ring_path(percent))
+                    .absolute()
+                    .size(px(RING))
+                    .text_color(level_color(pct, theme)),
+            );
+        }
+        let hint = match &value {
+            RingValue::Limit { .. } => {
+                let window = self.limits.snapshot.as_ref().and_then(|s| s.most_used(now));
+                window.map(|w| ring_hint(w, now)).unwrap_or_default()
+            }
+            RingValue::Context(pct) => {
+                format!("{}% of context used", bhippi_protocol::percent_floor(*pct))
+            }
+            RingValue::Empty => "Usage".into(),
+        };
+        if !self.limits_open {
+            ring = ring.tooltip(tooltip(format!("{hint} · click for usage limits")));
+        }
+        Some(ring.children(self.limits_open.then(|| self.render_limits_anchor(theme, cx))))
+    }
+
+    /// The popover, anchored at the ring's top-right corner.
+    fn render_limits_anchor(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .w(px(0.))
+            .h(px(0.))
+            .child(
+                deferred(
+                    anchored()
+                        .anchor(Corner::BottomRight)
+                        .offset(point(px(0.), px(-10.)))
+                        .snap_to_window_with_margin(px(8.))
+                        .child(self.render_limits_popover(theme, cx)),
+                )
+                .with_priority(1),
+            )
+            .into_any_element()
+    }
+
+    fn render_limits_popover(&self, theme: &Theme, cx: &mut Context<Self>) -> Stateful<Div> {
+        let now_ms = now_ms();
+        let now = now_ms / 1000;
+        let snapshot = self.limits.snapshot.as_ref();
+        let agent_id = self.picker.choice().map(|c| c.agent_id.to_string());
+
+        let plan = snapshot.and_then(|s| s.plan.clone());
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .flex_1()
+            .min_w_0()
+            .text_size(px(TEXT_UI))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(if self.limits.supported { "Your usage limits" } else { "Usage" })
+            .when_some(plan, |d, plan| {
+                d.child(
+                    div()
+                        .font_weight(FontWeight::NORMAL)
+                        .text_color(theme.text_muted)
+                        .child(format!("· {plan}")),
+                )
+            });
+        let muted = theme.text_muted;
+        let text = theme.text;
+        let see_all = div()
+            .id("limits-see-all")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .px(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .text_size(px(TEXT_META))
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |s| s.text_color(text))
+            .child("See all")
+            .child(icon(Icon::ArrowRight).size(px(ICON_XS)).text_color(muted))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_popups(window, cx);
+                cx.emit(ChatViewEvent::Request(ChatRequest::OpenUsage {
+                    agent_id: agent_id.clone(),
+                }));
+            }));
+        let header = div().flex().items_center().gap(px(SPACE_MD)).child(title).child(see_all);
+
+        let windows: Vec<Div> = snapshot
+            .map(|s| s.windows.iter().map(|w| window_row(w, now, theme)).collect())
+            .unwrap_or_default();
+        let note = |text: &'static str| {
+            div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(text)
+        };
+        let body = if !self.limits.supported {
+            vec![note("This agent doesn't report usage limits")]
+        } else if windows.is_empty() {
+            vec![note("Send a message to see your limits")]
+        } else {
+            windows
+        };
+
+        let footer = snapshot.map(|s| {
+            div()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_faint)
+                .child(updated_text(s.updated_at_ms, now_ms))
+        });
+
+        div()
+            .id("limits-popover")
+            .key_context(LIMITS_CONTEXT)
+            .track_focus(&self.limits_focus)
+            .on_action(cx.listener(Self::menu_dismiss))
+            .on_mouse_down_out(cx.listener(|this, event, window, cx| {
+                this.dismiss_from_outside(Popup::Limits, event, window, cx)
+            }))
+            .occlude()
+            .cursor_default()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_LG))
+            .w(px(WIDTH))
+            .p(px(SPACE_LG + 2.))
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow_lg()
+            .font_family(FONT_UI)
+            .text_color(theme.text)
+            .child(header)
+            .children(body)
+            .child(div().h(px(1.)).w_full().bg(theme.border))
+            .child(self.render_context_meter(theme))
+            .children(footer)
+    }
+
+    /// "Context · 102k / 200k tokens · 51%", or a note before any reading.
+    fn render_context_meter(&self, theme: &Theme) -> Div {
+        let usage = self.transcript.usage();
+        match usage.and_then(|u| u.context_fraction().map(|f| (u, f * 100.))) {
+            Some((usage, pct)) => {
+                let detail: SharedString = match (usage.context_used, usage.context_limit) {
+                    (Some(used), Some(limit)) => {
+                        format!("{} / {} tokens", tokens_short(used), tokens_short(limit)).into()
+                    }
+                    _ => SharedString::default(),
+                };
+                meter_row("Context", detail, pct, bhippi_protocol::percent_floor(pct), theme)
+            }
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .text_size(px(TEXT_UI))
+                .child(div().flex_1().child("Context"))
+                .child(div().text_size(px(TEXT_META)).text_color(theme.text_faint).child(
+                    match usage.and_then(|u| u.total_tokens()) {
+                        Some(tokens) => format!("{} tokens this chat", tokens_short(tokens)),
+                        None => "No reading yet".into(),
+                    },
+                )),
+        }
+    }
+}
