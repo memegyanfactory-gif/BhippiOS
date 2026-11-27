@@ -346,7 +346,7 @@ pub(crate) fn plan_items(plan: &Value) -> Option<Vec<PlanItem>> {
                     Some("completed") => PlanItemStatus::Completed,
                     _ => PlanItemStatus::Pending,
                 };
-                Some(PlanItem { content, status })
+                Some(PlanItem { content, status, active_form: None })
             })
             .collect(),
     )

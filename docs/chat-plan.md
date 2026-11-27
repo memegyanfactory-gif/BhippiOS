@@ -39,6 +39,10 @@ From the docs (code.claude.com/docs/en/…):
   `Esc` interrupts the turn and keeps what was queued (sent right away). `Up` from the
   first line pulls queued messages back into the input.
 - **Interrupt** keeps the session; the response ends with `error_during_execution`.
+  The `interrupt` answer lists `still_queued`: messages sent mid-turn that survive it and
+  run right after as a turn of their own (from the schema embedded in the 2.1.33x binary;
+  a message just taken in is put back when it was sent with
+  `requeue_if_interrupted_within_ms`, which Bhippi sets).
 - **Bypass:** "You can't enter `bypassPermissions` from a session you started without
   it enabled" → launch with `--allow-dangerously-skip-permissions` once the user opted in
   (done in 6e698c4).
@@ -129,7 +133,7 @@ Assistant prose…
 | 2 | `step_label` + activity line + expandable steps; no empty rows | bhippi-ui chat_view | chat helper |
 | 3 | Mid-turn send with uuid + `--replay-user-messages`; pending state; Send now / retract / Up / Ctrl+Enter / Esc | adapters, core, chat_view/queue | chat helper |
 | 4 | Task list card (TodoWrite + Task tools), `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` | adapters, chat_view | chat helper |
-| 5 | Plan card for ExitPlanMode with the three choices | adapters, chat_view | after 1–4 |
+| 5 | Plan card for ExitPlanMode with the three choices | adapters, chat_view | done (plan in the `can_use_tool` input's `plan`, filled in by the CLI with `planFilePath`; a go-ahead answers with a `setMode` permission update) |
 | 6 | Motion + typography pass, smoke demo modes + screenshots | chat_view | chat helper |
 | 7 | Compact background-task rows | app tasks_pane | UI helper |
 | 8 | Bypass switch | adapters/claude | done (6e698c4) |

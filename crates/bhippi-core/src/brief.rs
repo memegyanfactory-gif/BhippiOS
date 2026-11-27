@@ -421,9 +421,21 @@ mod tests {
             user("Add a CSV export"),
             AgentEvent::PlanUpdate {
                 items: vec![
-                    PlanItem { content: "Schema".into(), status: PlanItemStatus::Completed },
-                    PlanItem { content: "CSV export".into(), status: PlanItemStatus::InProgress },
-                    PlanItem { content: "Tests".into(), status: PlanItemStatus::Pending },
+                    PlanItem {
+                        content: "Schema".into(),
+                        status: PlanItemStatus::Completed,
+                        active_form: None,
+                    },
+                    PlanItem {
+                        content: "CSV export".into(),
+                        status: PlanItemStatus::InProgress,
+                        active_form: None,
+                    },
+                    PlanItem {
+                        content: "Tests".into(),
+                        status: PlanItemStatus::Pending,
+                        active_form: None,
+                    },
                 ],
             },
             AgentEvent::FileChanged { path: "src\\export.rs".into(), change: FileChange::Created },

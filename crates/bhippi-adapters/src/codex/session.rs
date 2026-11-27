@@ -525,6 +525,8 @@ impl Session {
                     self.status(ChatStatus::Running);
                 }
             }
+            // Plan approvals are Claude Code's.
+            SessionCommand::DecidePlan { .. } => {}
             SessionCommand::Answer { question_id, answers } => {
                 let Some(index) = self
                     .approvals

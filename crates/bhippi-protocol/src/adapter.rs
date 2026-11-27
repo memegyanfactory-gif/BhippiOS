@@ -150,7 +150,14 @@ pub enum SessionCommand {
         question_id: String,
         answers: Option<Vec<QuestionAnswer>>,
     },
-    /// Stop the current turn; the session stays usable.
+    /// Answer a `PlanApproval`: go ahead in a mode, or keep planning.
+    DecidePlan {
+        approval_id: String,
+        decision: crate::PlanDecision,
+    },
+    /// Stop the current turn; the session stays usable. Messages sent
+    /// mid-turn that the agent has not taken in yet stay with it: it
+    /// reads them right after, as a turn of their own.
     Interrupt,
     /// Stop one background task (a subagent or command) whose `TaskStarted`
     /// said it is stoppable. Adapters that cannot ignore it.

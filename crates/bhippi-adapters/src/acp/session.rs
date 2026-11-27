@@ -756,6 +756,8 @@ impl Session {
             }
             // This client asks no ACP questions (elicitation is not offered).
             SessionCommand::Answer { .. } => {}
+            // Plan approvals are Claude Code's.
+            SessionCommand::DecidePlan { .. } => {}
             SessionCommand::Interrupt => {
                 self.queued.clear();
                 self.cancel_turn();

@@ -1489,6 +1489,10 @@ impl Workspace {
             ChatViewEvent::Answer { question_id, answers } => {
                 self.core.answer_question(chat_id, question_id.clone(), answers.clone());
             }
+            // A go-ahead's mode arrives as `ChooseMode` right after.
+            ChatViewEvent::DecidePlan { approval_id, decision } => {
+                self.core.decide_plan(chat_id, approval_id.clone(), decision.clone());
+            }
             ChatViewEvent::OpenChat { chat_id: other } => {
                 self.open_chat(other, OpenMode::Replace, window, cx);
             }
@@ -2008,6 +2012,7 @@ fn activity_line(event: &AgentEvent) -> Option<String> {
         AgentEvent::Question { questions, .. } => {
             format!("Asks: {}", questions.first().map_or("", |q| q.question.as_str()))
         }
+        AgentEvent::PlanApproval { .. } => "Plan ready for your go-ahead".into(),
         AgentEvent::Error { message, .. } => format!("Error: {message}"),
         _ => return None,
     };

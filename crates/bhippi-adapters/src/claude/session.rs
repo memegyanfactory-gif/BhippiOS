@@ -6,7 +6,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, PermissionMode, SessionCommand, UserInput,
+    AgentEvent, ApprovalDecision, ChatStatus, PermissionMode, PlanDecision, SessionCommand,
+    UserInput,
 };
 use serde_json::{Value, json};
 use tokio::process::Child;
@@ -141,6 +142,8 @@ struct PendingApproval {
     suggestions: Option<Value>,
     /// An `AskUserQuestion` call, answered with `SessionCommand::Answer`.
     questions: Option<Vec<bhippi_protocol::Question>>,
+    /// An `ExitPlanMode` call, answered with `SessionCommand::DecidePlan`.
+    plan: bool,
 }
 
 pub(crate) struct Session {
@@ -150,13 +153,16 @@ pub(crate) struct Session {
     events: async_channel::Sender<AgentEvent>,
     tr: Translator,
     turn: Option<Turn>,
-    queued: VecDeque<UserInput>,
+    /// Messages for after the turn; a message sent mid-turn keeps its id.
+    queued: VecDeque<(UserInput, Option<String>)>,
     /// Ids of messages sent mid-turn (`Steer`) that Claude has not taken
     /// in yet (no echo, not in a result's `user_message_uuids`).
     unread: Vec<String>,
     approvals: Vec<PendingApproval>,
     /// Our control requests awaiting an answer; the text completes "could not …".
     calls: HashMap<String, &'static str>,
+    /// The id of our `interrupt` request while its answer is due.
+    interrupt_call: Option<String>,
 }
 
 impl Session {
@@ -181,6 +187,7 @@ impl Session {
             unread: Vec::new(),
             approvals: Vec::new(),
             calls: HashMap::new(),
+            interrupt_call: None,
         }
     }
 
@@ -243,8 +250,14 @@ impl Session {
         match message.get("type").and_then(Value::as_str) {
             Some("control_request") => self.on_control_request(message),
             Some("control_response") => {
-                if let Some((id, result)) = map::control_response(message)
-                    && let Some(what) = self.calls.remove(&id)
+                let Some((id, result)) = map::control_response(message) else { return };
+                if self.interrupt_call.as_deref() == Some(id.as_str()) {
+                    self.interrupt_call = None;
+                    if let Ok(response) = &result {
+                        self.after_interrupt(response);
+                    }
+                }
+                if let Some(what) = self.calls.remove(&id)
                     && let Err(e) = result
                 {
                     self.warn(format!("{} could not {what}: {e}", self.name));
@@ -262,6 +275,9 @@ impl Session {
                 }
             }
             _ => {
+                // Messages sent mid-turn were still unread: output with no
+                // turn of ours is Claude going on with them.
+                let expecting = !self.unread.is_empty();
                 // Claude took in a message sent mid-turn (its echo, or the
                 // result listing it).
                 let mut read: Vec<String> =
@@ -269,20 +285,20 @@ impl Session {
                 if message.get("type").and_then(Value::as_str) == Some("result") {
                     read.extend(map::result_message_uuids(message));
                 }
+                let mut took = false;
                 for id in read {
                     if let Some(ix) = self.unread.iter().position(|u| *u == id) {
                         self.unread.remove(ix);
                         self.emit(AgentEvent::MessageRead { message_id: id });
+                        took = true;
                     }
                 }
                 let mut out = Vec::new();
                 let result = self.tr.handle(message, &mut out);
                 // Claude goes on with messages sent before an interrupt (or
-                // at the very end of a turn): their turn runs as ours.
-                if result.is_none()
-                    && self.turn.is_none()
-                    && !self.unread.is_empty()
-                    && !out.is_empty()
+                // at the very end of a turn): their turn runs as ours. Its
+                // echo of one of them, or any work, says it started.
+                if result.is_none() && self.turn.is_none() && (took || expecting && !out.is_empty())
                 {
                     self.turn = Some(Turn { cancel_deadline: None, settle: None });
                     self.status(ChatStatus::Running);
@@ -342,6 +358,21 @@ impl Session {
         }
         let tool_name = request.get("tool_name").and_then(Value::as_str).unwrap_or("Tool");
         let tool_call_id = request.get("tool_use_id").and_then(Value::as_str).map(str::to_owned);
+        if tool_name == "ExitPlanMode" {
+            let plan = map::exit_plan_text(&input, |path| std::fs::read_to_string(path).ok());
+            let approval_id = new_id();
+            self.approvals.push(PendingApproval {
+                approval_id: approval_id.clone(),
+                request_id: request_id.to_owned(),
+                input,
+                suggestions: None,
+                questions: None,
+                plan: true,
+            });
+            self.emit(AgentEvent::PlanApproval { approval_id, tool_call_id, plan });
+            self.status(ChatStatus::Waiting);
+            return;
+        }
         if tool_name == "AskUserQuestion" {
             let questions = map::questions(&input);
             if !questions.is_empty() {
@@ -352,6 +383,7 @@ impl Session {
                     input,
                     suggestions: None,
                     questions: Some(questions.clone()),
+                    plan: false,
                 });
                 self.emit(AgentEvent::Question { question_id, tool_call_id, questions });
                 self.status(ChatStatus::Waiting);
@@ -379,6 +411,7 @@ impl Session {
             input,
             suggestions: request.get("permission_suggestions").cloned(),
             questions: None,
+            plan: false,
         });
         self.emit(AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail });
         self.status(ChatStatus::Waiting);
@@ -414,9 +447,9 @@ impl Session {
         match command {
             SessionCommand::Send(input) => {
                 if self.turn.is_some() {
-                    self.queued.push_back(input);
+                    self.queued.push_back((input, None));
                 } else {
-                    self.start_turn(&input);
+                    self.start_turn(&input, None);
                 }
             }
             // Written to the CLI at once: in stream-json input mode it reads
@@ -432,14 +465,15 @@ impl Session {
                         turn.settle = Some((Instant::now() + STEER_SETTLE, result));
                     }
                 }
-                Some(_) => self.queued.push_back(input),
-                None => self.start_turn(&input),
+                // The turn is being interrupted: it goes right after.
+                Some(_) => self.queued.push_back((input, Some(message_id))),
+                None => self.start_turn(&input, Some(message_id)),
             },
             SessionCommand::Approve { approval_id, decision } => {
                 let Some(index) = self
                     .approvals
                     .iter()
-                    .position(|a| a.approval_id == approval_id && a.questions.is_none())
+                    .position(|a| a.approval_id == approval_id && a.questions.is_none() && !a.plan)
                 else {
                     return;
                 };
@@ -490,10 +524,36 @@ impl Session {
                     self.status(ChatStatus::Running);
                 }
             }
+            SessionCommand::DecidePlan { approval_id, decision } => {
+                let Some(index) =
+                    self.approvals.iter().position(|a| a.approval_id == approval_id && a.plan)
+                else {
+                    return;
+                };
+                let pending = self.approvals.remove(index);
+                let reply = match decision {
+                    PlanDecision::Approve { mode } => {
+                        map::allow_plan(&pending.request_id, &pending.input, mode)
+                    }
+                    PlanDecision::KeepPlanning { feedback } => {
+                        let feedback = feedback.trim();
+                        let message = if feedback.is_empty() {
+                            "The user wants to keep planning: stay in plan mode and refine the plan."
+                        } else {
+                            feedback
+                        };
+                        map::deny(&pending.request_id, message, false)
+                    }
+                };
+                self.t.send(&reply);
+                if self.approvals.is_empty() && self.turn.is_some() {
+                    self.status(ChatStatus::Running);
+                }
+            }
             SessionCommand::Interrupt => {
-                // Messages Claude has not read yet stay in its input: it
-                // reads them after the interrupt, as a turn of their own.
-                self.queued.clear();
+                // Messages Claude has not read yet stay in its input (and
+                // ours, for after the turn): it reads them right after the
+                // interrupt, as a turn of their own.
                 self.interrupt();
             }
             SessionCommand::StopTask(task_id) => {
@@ -519,9 +579,17 @@ impl Session {
         self.calls.insert(id, "change the permission mode");
     }
 
-    fn start_turn(&mut self, input: &UserInput) {
+    /// Starts a turn with `input`. `message_id`: it was sent mid-turn (and
+    /// shows as waiting until Claude takes it in).
+    fn start_turn(&mut self, input: &UserInput, message_id: Option<String>) {
         let session_id = self.tr.session_id().unwrap_or_default().to_owned();
-        self.t.send(&map::user_message(input, &session_id));
+        match message_id {
+            Some(id) => {
+                self.t.send(&map::steer_message(input, &session_id, &id, false));
+                self.unread.push(id);
+            }
+            None => self.t.send(&map::user_message(input, &session_id)),
+        }
         self.turn = Some(Turn { cancel_deadline: None, settle: None });
         self.status(ChatStatus::Running);
     }
@@ -533,7 +601,8 @@ impl Session {
         }
         turn.cancel_deadline = Some(Instant::now() + CANCEL_GRACE);
         let id = self.t.request(json!({ "subtype": "interrupt" }));
-        self.calls.insert(id, "interrupt the turn");
+        self.calls.insert(id.clone(), "interrupt the turn");
+        self.interrupt_call = Some(id);
         let was_waiting = !self.approvals.is_empty();
         for approval in std::mem::take(&mut self.approvals) {
             self.t.send(&map::deny(&approval.request_id, "The user interrupted the turn.", true));
@@ -566,8 +635,22 @@ impl Session {
             // interrupt the CLI never confirmed.
             _ => self.status(ChatStatus::Idle),
         }
-        if let Some(next) = self.queued.pop_front() {
-            self.start_turn(&next);
+        if let Some((next, message_id)) = self.queued.pop_front() {
+            self.start_turn(&next, message_id);
+        }
+    }
+
+    /// The CLI answered our `interrupt`. Messages sent mid-turn that it
+    /// lists under `still_queued` survive and run right after (they stay
+    /// waiting until Claude takes them in); the others were already taken
+    /// in by the stopped turn. An answer without the list says nothing.
+    fn after_interrupt(&mut self, response: &Value) {
+        let Some(still_queued) = map::still_queued(response) else { return };
+        let (waiting, taken): (Vec<String>, Vec<String>) =
+            std::mem::take(&mut self.unread).into_iter().partition(|id| still_queued.contains(id));
+        self.unread = waiting;
+        for message_id in taken {
+            self.emit(AgentEvent::MessageRead { message_id });
         }
     }
 }

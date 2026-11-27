@@ -16,6 +16,10 @@
 //! | `limit`      | a rejected `rate_limit_event` and a `rate_limit` API error        |
 //! | `garbage`    | malformed and unknown lines, then the default reply               |
 //! | `tool`       | a Read tool (ok) and a Bash tool (error), then text               |
+//! | `exitplan`   | an `ExitPlanMode` call asked through `can_use_tool` (input with   |
+//! |              | `plan` and `planFilePath`, as the CLI fills them in); allowed:   |
+//! |              | takes the `setMode` update, replies `approved mode=<mode>`;      |
+//! |              | denied: replies `keep planning: <message>`                       |
 //! | `plan`       | a `TodoWrite` call, then text                                     |
 //! | `tasks`      | `TaskCreate` twice and a `TaskUpdate`, then text                  |
 //! | `permission` | an Edit that asks `can_use_tool` (unless bypassPermissions)       |
@@ -24,10 +28,15 @@
 //! | `steer`      | a Bash step; a message sent mid-turn is read in the same turn,   |
 //! |              | echoed, answered "I saw your message: …" (one result)            |
 //! | `slow`       | 40 text deltas 50 ms apart; honours the `interrupt` request       |
+//! |              | (messages sent meanwhile stay queued: the answer lists them under |
+//! |              | `still_queued` and they run right after, as the real CLI does)    |
 //! | `usage`      | text, then a result with usage, cost and `modelUsage`             |
 //! | `info`       | replies with cwd, env, flags, MCP config, the prompt text and its |
 //! |              | image blocks (`images=<media type>:<bytes>,...`)                  |
 //! | otherwise    | streamed thinking and a markdown reply                            |
+//!
+//! With `--replay-user-messages`, a user message carrying a `uuid` is echoed
+//! back when its turn starts (and when a turn takes it in mid-way).
 //!
 //! A `fake-limit` file in `CLAUDE_CONFIG_DIR` makes every turn hit the
 //! 5-hour limit (resetting an hour later), whatever the prompt; `auth status`
@@ -222,7 +231,7 @@ impl Claude {
                 self.success(id, json!({ "mode": mode }));
                 self.send(&json!({ "type": "system", "subtype": "status", "status": null, "permissionMode": mode, "session_id": self.session }));
             }
-            "interrupt" => self.success(id, json!({ "still_queued": [] })),
+            "interrupt" => self.answer_interrupt(id),
             other => self.send(&json!({
                 "type": "control_response",
                 "response": { "subtype": "error", "request_id": id, "error": format!("unsupported: {other}") }
@@ -258,9 +267,14 @@ impl Claude {
                     .collect()
             })
             .unwrap_or_default();
+        if self.args.contains("--replay-user-messages") && message["uuid"].is_string() {
+            let mut echo = message.clone();
+            echo["isReplay"] = Value::Bool(true);
+            self.send(&echo);
+        }
         self.send(&json!({
             "type": "system", "subtype": "init", "cwd": cwd(), "session_id": self.session,
-            "tools": ["Bash", "Edit", "Read", "TodoWrite", "TaskCreate", "TaskUpdate"],
+            "tools": ["Bash", "Edit", "Read", "TodoWrite", "TaskCreate", "TaskUpdate", "ExitPlanMode"],
             "mcp_servers": [], "model": self.flags.model, "permissionMode": self.flags.mode,
             "apiKeySource": "none", "claude_code_version": "2.1.331-fake",
             "uuid": format!("init-{turn}")
@@ -306,6 +320,8 @@ impl Claude {
             self.tool_result("t-bash", "exit code 1", true, None);
             self.stream_text(&format!("msg-{turn}-end"), 0, &["The file has a title."]);
             self.result_ok(None);
+        } else if text.contains("exitplan") {
+            self.exit_plan_turn(turn);
         } else if text.contains("plan") {
             self.tool_use(
                 turn,
@@ -460,7 +476,7 @@ impl Claude {
                 }
                 Some("control_request") if message["request"]["subtype"] == "interrupt" => {
                     let id = message["request_id"].as_str().unwrap_or_default().to_owned();
-                    self.success(&id, json!({ "still_queued": [] }));
+                    self.answer_interrupt(&id);
                 }
                 _ => self.backlog.push_back(message),
             }
@@ -517,7 +533,7 @@ impl Claude {
                 Some("control_request") if message["request"]["subtype"] == "interrupt" => {
                     interrupted = true;
                     let id = message["request_id"].as_str().unwrap_or_default().to_owned();
-                    self.success(&id, json!({ "still_queued": [] }));
+                    self.answer_interrupt(&id);
                 }
                 _ => self.backlog.push_back(message),
             }
@@ -578,7 +594,7 @@ impl Claude {
                     if m["type"] == "control_request" && m["request"]["subtype"] == "interrupt" =>
                 {
                     let id = m["request_id"].as_str().unwrap_or_default().to_owned();
-                    self.success(&id, json!({ "still_queued": [] }));
+                    self.answer_interrupt(&id);
                     self.send(&json!({
                         "type": "result", "subtype": "error_during_execution", "is_error": true,
                         "session_id": self.session, "errors": ["Request was aborted."], "uuid": "res"
@@ -633,6 +649,69 @@ impl Claude {
         self.result_ok(Some(json!({ "num_turns": 2, "user_message_uuids": uuids })));
     }
 
+    /// `exitplan`: Claude leaves plan mode with `ExitPlanMode`. The model's
+    /// call has no plan in it; the CLI adds `plan` (the plan file's text)
+    /// and `planFilePath` to the input it asks about.
+    fn exit_plan_turn(&mut self, turn: u32) {
+        self.tool_use(turn, "t-exit", "ExitPlanMode", json!({}));
+        let plan = "# Plan\n\n1. Read the parser\n2. Add the date column\n3. Run the tests";
+        let input = json!({ "plan": plan, "planFilePath": "C:\\fake\\plans\\plan.md" });
+        let request_id = format!("exit-{turn}");
+        self.send(&json!({
+            "type": "control_request",
+            "request_id": request_id,
+            "request": {
+                "subtype": "can_use_tool", "tool_name": "ExitPlanMode",
+                "display_name": "ExitPlanMode", "input": input, "tool_use_id": "t-exit"
+            }
+        }));
+        let answer = loop {
+            let Ok(message) = self.rx.recv() else { std::process::exit(0) };
+            match message["type"].as_str() {
+                Some("control_response")
+                    if message["response"]["request_id"] == request_id.as_str() =>
+                {
+                    break message["response"]["response"].clone();
+                }
+                Some("control_request") if message["request"]["subtype"] == "interrupt" => {
+                    let id = message["request_id"].as_str().unwrap_or_default().to_owned();
+                    self.answer_interrupt(&id);
+                }
+                _ => self.backlog.push_back(message),
+            }
+        };
+        let reply = if answer["behavior"] == "allow" {
+            let set_mode = answer["updatedPermissions"]
+                .as_array()
+                .and_then(|updates| updates.iter().find(|u| u["type"] == "setMode"))
+                .and_then(|u| u["mode"].as_str());
+            if let Some(mode) = set_mode {
+                self.flags.mode = mode.to_owned();
+            }
+            self.tool_result("t-exit", "User has approved your plan.", false, None);
+            format!("approved mode={}", self.flags.mode)
+        } else {
+            let reason = answer["message"].as_str().unwrap_or("denied").to_owned();
+            self.tool_result("t-exit", &reason, true, None);
+            format!("keep planning: {reason}")
+        };
+        self.stream_text(&format!("msg-{turn}-end"), 0, &[&reply]);
+        self.result_ok(None);
+    }
+
+    /// Answers `interrupt` like the real CLI: user messages that came in
+    /// meanwhile and were not taken in yet survive (`still_queued`) and run
+    /// after the stopped turn.
+    fn answer_interrupt(&mut self, id: &str) {
+        let still_queued: Vec<Value> = self
+            .backlog
+            .iter()
+            .filter(|m| m["type"] == "user")
+            .filter_map(|m| m["uuid"].as_str().map(|u| Value::String(u.to_owned())))
+            .collect();
+        self.success(id, json!({ "still_queued": still_queued }));
+    }
+
     /// True when an `interrupt` control request arrives within `wait`.
     fn wait_for_interrupt(&mut self, wait: Duration) -> bool {
         let deadline = Instant::now() + wait;
@@ -643,7 +722,7 @@ impl Claude {
                     if m["type"] == "control_request" && m["request"]["subtype"] == "interrupt" =>
                 {
                     let id = m["request_id"].as_str().unwrap_or_default().to_owned();
-                    self.success(&id, json!({ "still_queued": [] }));
+                    self.answer_interrupt(&id);
                     return true;
                 }
                 Ok(m) => self.backlog.push_back(m),

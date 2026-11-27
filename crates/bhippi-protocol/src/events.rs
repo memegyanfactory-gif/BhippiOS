@@ -115,6 +115,24 @@ pub enum PlanItemStatus {
 pub struct PlanItem {
     pub content: String,
     pub status: PlanItemStatus,
+    /// What the agent says while doing it, in the present tense ("Running
+    /// the tests"; Claude's TodoWrite `activeForm`), when it gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_form: Option<String>,
+}
+
+/// What the user chose on a plan card (Claude Code's `ExitPlanMode`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "choice", rename_all = "kebab-case")]
+pub enum PlanDecision {
+    /// Go ahead with the plan, the chat now in `mode` (Auto, or Manual:
+    /// edits approved one by one).
+    Approve { mode: PermissionMode },
+    /// Not yet: the agent keeps planning, told `feedback` (may be empty).
+    KeepPlanning {
+        #[serde(default)]
+        feedback: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,6 +303,20 @@ pub enum AgentEvent {
         question_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answers: Option<Vec<QuestionAnswer>>,
+    },
+    /// The agent finished planning and asks to go ahead (Claude Code's
+    /// `ExitPlanMode`): `plan` is the plan, in markdown. Answered with
+    /// `SessionCommand::DecidePlan`; the chat waits meanwhile.
+    PlanApproval {
+        approval_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_call_id: Option<String>,
+        plan: String,
+    },
+    /// Written by the core: what the user chose on a plan card.
+    PlanDecided {
+        approval_id: String,
+        decision: PlanDecision,
     },
     /// Written by the core: the approval was answered "allow once" by
     /// itself because a per-project allow rule (Settings › Permissions)
@@ -541,6 +573,8 @@ impl AgentEvent {
             Self::ApprovalAutoAllowed { .. } => "approval-auto-allowed",
             Self::Question { .. } => "question",
             Self::QuestionAnswered { .. } => "question-answered",
+            Self::PlanApproval { .. } => "plan-approval",
+            Self::PlanDecided { .. } => "plan-decided",
             Self::PlanUpdate { .. } => "plan-update",
             Self::FileChanged { .. } => "file-changed",
             Self::Usage { .. } => "usage",
@@ -661,6 +695,28 @@ mod tests {
                     selected: vec!["A".into()],
                     other: Some("mine".into()),
                 }]),
+            },
+            AgentEvent::PlanApproval {
+                approval_id: "p1".into(),
+                tool_call_id: Some("t2".into()),
+                plan: "# Plan
+- one"
+                    .into(),
+            },
+            AgentEvent::PlanDecided {
+                approval_id: "p1".into(),
+                decision: PlanDecision::Approve { mode: PermissionMode::Auto },
+            },
+            AgentEvent::PlanDecided {
+                approval_id: "p1".into(),
+                decision: PlanDecision::KeepPlanning { feedback: "smaller".into() },
+            },
+            AgentEvent::PlanUpdate {
+                items: vec![PlanItem {
+                    content: "Test".into(),
+                    status: PlanItemStatus::InProgress,
+                    active_form: Some("Testing".into()),
+                }],
             },
             AgentEvent::UserMessage {
                 message_id: "u".into(),

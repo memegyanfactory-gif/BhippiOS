@@ -710,6 +710,11 @@ impl Shell {
                     (chat_id.to_string(), question_id.clone(), answers.clone());
                 self.workspace.update(cx, |w, _| w.core().answer_question(&id, question, answers));
             }
+            ChatViewEvent::DecidePlan { approval_id, decision } => {
+                let (id, approval, decision) =
+                    (chat_id.to_string(), approval_id.clone(), decision.clone());
+                self.workspace.update(cx, |w, _| w.core().decide_plan(&id, approval, decision));
+            }
             ChatViewEvent::Interrupt => {
                 let id = chat_id.to_string();
                 self.workspace.update(cx, |w, _| w.core().interrupt(&id));

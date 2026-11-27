@@ -8,6 +8,7 @@ mod demo;
 mod dictation;
 mod limits_popover;
 mod picker;
+pub mod plan_review;
 pub mod question;
 pub mod queue;
 pub mod status_line;
@@ -155,6 +156,8 @@ pub enum ChatDemo {
     Steps,
     /// A running turn with its task list card.
     Tasks,
+    /// Claude finished planning and asks to go ahead: the plan card.
+    PlanCard,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +188,12 @@ pub enum ChatViewEvent {
     Answer {
         question_id: String,
         answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
+    },
+    /// The user chose on a plan card. Approving also emits `ChooseMode`
+    /// with the mode the chat goes on in.
+    DecidePlan {
+        approval_id: String,
+        decision: bhippi_protocol::PlanDecision,
     },
     /// The user pressed Stop (or Escape) while the agent was running.
     Interrupt,
@@ -415,6 +424,10 @@ pub struct ChatView {
     attachments: Vec<PathBuf>,
     /// The question card waiting for the user, if any.
     question_ui: Option<question::QuestionUi>,
+    /// The plan card waiting for a go-ahead, if any.
+    plan_ui: Option<plan_review::PlanUi>,
+    /// Focus the composer at the next draw (a card was just answered).
+    focus_input_next: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -524,6 +537,8 @@ impl ChatView {
             read_only: false,
             attachments: Vec::new(),
             question_ui: None,
+            plan_ui: None,
+            focus_input_next: false,
             _subscriptions: subscriptions,
         }
     }
@@ -672,6 +687,8 @@ impl ChatView {
         self.born_epoch += 1;
         self.question_ui = None;
         self.sync_question(cx);
+        self.plan_ui = None;
+        self.sync_plan_review(cx);
         self.sync_ticker(cx);
         self.sync_live(cx);
         cx.notify();
@@ -768,10 +785,13 @@ impl ChatView {
             event,
             AgentEvent::Question { .. }
                 | AgentEvent::QuestionAnswered { .. }
+                | AgentEvent::PlanApproval { .. }
+                | AgentEvent::PlanDecided { .. }
                 | AgentEvent::Status { .. }
                 | AgentEvent::ToolEnd { .. }
         ) {
             self.sync_question(cx);
+            self.sync_plan_review(cx);
         }
         self.sync_live(cx);
         cx.notify();
@@ -786,9 +806,11 @@ impl ChatView {
     fn sync_live(&mut self, cx: &mut Context<Self>) {
         let live =
             turns::live_status(self.transcript.items(), self.transcript.status()).map(|live| {
+                // Claude's own label for the step; else what its task list
+                // says it is doing ("Running the tests").
                 turns::with_agent_words(
                     live,
-                    self.transcript.activity(),
+                    self.transcript.activity().or(self.transcript.active_task()),
                     self.transcript.thinking_tokens(),
                 )
             });
@@ -918,6 +940,10 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::tasks_turn(now));
             }
+            ChatDemo::PlanCard => {
+                events.extend(earlier);
+                events.extend(demo::plan_turn(now));
+            }
             ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
@@ -964,6 +990,7 @@ impl ChatView {
                 | ChatDemo::Question
                 | ChatDemo::Activity
                 | ChatDemo::Tasks
+                | ChatDemo::PlanCard
         ) {
             self.live = true;
         }
@@ -1307,8 +1334,10 @@ impl ChatView {
         } else if self.rename.is_some() {
             self.rename = None;
             cx.notify();
-        } else if self.question_ui.as_ref().is_some_and(|ui| ui.focus.is_focused(window)) {
-            // Esc on a question card goes back to the composer.
+        } else if self.question_ui.as_ref().is_some_and(|ui| ui.focus.is_focused(window))
+            || self.plan_ui.as_ref().is_some_and(|ui| ui.has_focus(window, cx))
+        {
+            // Esc on a question or plan card goes back to the composer.
             self.focus_input(window, cx);
         } else if self.title_menu_open || self.attach_menu_open {
             self.title_menu_open = false;
@@ -1446,6 +1475,29 @@ impl ChatView {
             cx.emit(ChatViewEvent::Approve { approval_id: approval_id.to_string(), decision });
         }
         cx.notify();
+    }
+
+    /// Whether user message `ix`, sent while a turn ran, still waits for the
+    /// agent to take it in: until it says so, while the turn runs, and
+    /// after an interrupt (it goes in right after) as long as the session
+    /// lives and the agent has said nothing since.
+    fn awaits_reading(&self, ix: usize, message: &crate::transcript::UserMessage) -> bool {
+        if !message.mid_turn || message.read {
+            return false;
+        }
+        if self.busy() {
+            return true;
+        }
+        self.live
+            && !self.transcript.items()[ix + 1..].iter().any(|item| {
+                matches!(
+                    item,
+                    TranscriptItem::Assistant(_)
+                        | TranscriptItem::Tool(_)
+                        | TranscriptItem::Thinking(_)
+                        | TranscriptItem::Error(_)
+                )
+            })
     }
 
     /// The newest group of tool calls while one of them runs: its key and
@@ -1793,6 +1845,10 @@ impl Render for ChatView {
         if self.user_scrolled.take() {
             self.following = self.is_at_bottom();
         }
+        // A card was answered: typing goes back to the composer.
+        if std::mem::take(&mut self.focus_input_next) {
+            self.focus_input(window, cx);
+        }
         // From the last layout, before following moves the scroll position.
         let scrollbar = self.render_scrollbar(&theme, cx);
         if self.following {
@@ -2063,7 +2119,7 @@ impl ChatView {
                     }
                     None => {
                         // Sent while the agent works: grey until it reads it.
-                        let waiting = message.mid_turn && !message.read && self.busy();
+                        let waiting = self.awaits_reading(ix, message);
                         let agent = if self.agent_name.is_empty() {
                             "the agent".to_string()
                         } else {
@@ -2150,7 +2206,12 @@ impl ChatView {
                 if items.is_empty() {
                     return div().into_any_element();
                 }
-                plan_card(items, &theme).into_any_element()
+                let running = self.busy() && crate::status::motion(cx);
+                plan_card(items, ix, running, &theme).into_any_element()
+            }
+            TranscriptItem::PlanReview(review) => {
+                let review = review.clone();
+                self.render_plan_review(&review, ix, &theme, window, cx)
             }
             TranscriptItem::Error(error) => error_notice(error, &theme).into_any_element(),
             TranscriptItem::AccountNotice(notice) => {
@@ -2626,9 +2687,11 @@ fn approval_card(
 
 /// The task list (Claude's TodoWrite, Codex's plan): a card with a header
 /// ("Tasks · 2 of 5 done") and one row per task behind a circle: empty
-/// while pending, half filled while in progress, filled with a check when
-/// done. The current task reads in the text colour, done ones are muted.
-fn plan_card(items: &[PlanItem], theme: &Theme) -> impl IntoElement {
+/// while pending, a small spinner while in progress (turning while the turn
+/// runs; its row says what the agent is doing, the `activeForm`, when it
+/// gives one), filled with a check when done. The current task reads in the
+/// text colour, done ones are muted.
+fn plan_card(items: &[PlanItem], ix: usize, running: bool, theme: &Theme) -> impl IntoElement {
     let done = items.iter().filter(|i| i.status == PlanItemStatus::Completed).count();
     let header = div()
         .flex()
@@ -2663,7 +2726,7 @@ fn plan_card(items: &[PlanItem], theme: &Theme) -> impl IntoElement {
         .border_color(theme.border)
         .bg(theme.panel)
         .child(header)
-        .children(items.iter().map(|item| {
+        .children(items.iter().enumerate().map(|(row, item)| {
             let text = div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.45));
             let text = match item.status {
                 PlanItemStatus::Completed => text.text_color(theme.text_faint),
@@ -2672,26 +2735,36 @@ fn plan_card(items: &[PlanItem], theme: &Theme) -> impl IntoElement {
                 }
                 PlanItemStatus::Pending => text.text_color(theme.text_muted),
             };
+            let label = match (item.status, item.active_form.as_deref().map(str::trim)) {
+                (PlanItemStatus::InProgress, Some(doing)) if !doing.is_empty() => doing.to_string(),
+                _ => item.content.clone(),
+            };
+            let mark = match item.status {
+                PlanItemStatus::InProgress => crate::status::spinner(
+                    SharedString::from(format!("task-spin-{ix}-{row}")),
+                    15.,
+                    theme.text,
+                    running,
+                ),
+                status => task_circle(status, theme).into_any_element(),
+            };
             div()
                 .flex()
                 .items_start()
                 .gap(px(10.))
-                .child(div().flex_none().pt(px(3.)).child(task_circle(item.status, theme)))
-                .child(text.child(item.content.clone()))
+                .child(div().flex_none().pt(px(3.)).child(mark))
+                .child(text.child(label))
         }))
 }
 
-/// A task's 15 px circle: a ring (pending), a ring around a dot (in
-/// progress), or filled with a check (done). Still: no frames spent.
+/// A task's 15 px circle: a ring (pending) or filled with a check (done).
+/// Still: no frames spent. (In progress is a spinner.)
 fn task_circle(status: PlanItemStatus, theme: &Theme) -> impl IntoElement {
     let size = 15.;
     let ring =
         div().flex().items_center().justify_center().size(px(size)).rounded_full().border(px(1.5));
     match status {
-        PlanItemStatus::Pending => ring.border_color(theme.text_faint),
-        PlanItemStatus::InProgress => {
-            ring.border_color(theme.text).child(div().size(px(7.)).rounded_full().bg(theme.text))
-        }
+        PlanItemStatus::Pending | PlanItemStatus::InProgress => ring.border_color(theme.text_faint),
         PlanItemStatus::Completed => ring
             .border_color(theme.text_faint)
             .bg(theme.text_faint)

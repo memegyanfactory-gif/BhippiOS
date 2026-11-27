@@ -10,8 +10,8 @@ use std::time::Duration;
 use bhippi_adapters::ClaudeAdapter;
 use bhippi_protocol::{
     AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason,
-    FileChange, McpServerRef, PermissionMode, PlanItem, PlanItemStatus, QuestionAnswer,
-    SessionCommand, SessionHandle, StartOptions, ToolKind, UserInput,
+    FileChange, McpServerRef, PermissionMode, PlanDecision, PlanItem, PlanItemStatus,
+    QuestionAnswer, SessionCommand, SessionHandle, StartOptions, ToolKind, UserInput,
 };
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -302,8 +302,16 @@ async fn task_tools_become_a_plan() {
         assert_eq!(
             plans[2],
             [
-                PlanItem { content: "Write code".into(), status: PlanItemStatus::InProgress },
-                PlanItem { content: "Test it".into(), status: PlanItemStatus::Pending },
+                PlanItem {
+                    content: "Write code".into(),
+                    status: PlanItemStatus::InProgress,
+                    active_form: None
+                },
+                PlanItem {
+                    content: "Test it".into(),
+                    status: PlanItemStatus::Pending,
+                    active_form: None
+                },
             ]
         );
     })
@@ -499,6 +507,106 @@ async fn interrupt_mid_turn_then_a_second_turn_works() {
 
         let next = turn(&handle, "hello").await;
         assert!(done_texts(&next)[0].contains("(turn 2)"));
+    })
+    .await;
+}
+
+/// Starts the `exitplan` turn and returns the plan approval's id and plan.
+async fn ask_plan(handle: &SessionHandle) -> (String, String) {
+    let send = SessionCommand::Send(UserInput::text("exitplan please"));
+    handle.commands.send(send).await.expect("send");
+    let events = until(handle, |e| matches!(e, AgentEvent::PlanApproval { .. })).await;
+    assert!(
+        !events.iter().any(|e| matches!(e, AgentEvent::ApprovalRequest { .. })),
+        "ExitPlanMode must not show as a plain approval: {events:?}"
+    );
+    let Some(AgentEvent::PlanApproval { approval_id, tool_call_id, plan }) = events.last() else {
+        unreachable!()
+    };
+    assert_eq!(tool_call_id.as_deref(), Some("t-exit"));
+    assert_eq!(handle.events.recv().await.expect("status"), status(ChatStatus::Waiting));
+    (approval_id.clone(), plan.clone())
+}
+
+#[tokio::test]
+async fn exit_plan_mode_round_trip() {
+    let adapter = adapter();
+    timed(async {
+        let opts = StartOptions { mode: PermissionMode::Plan, ..StartOptions::new(cwd()) };
+        let handle = start(&adapter, opts).await;
+        // Keep planning: denied with the feedback as the message.
+        let (approval_id, plan) = ask_plan(&handle).await;
+        assert!(plan.starts_with("# Plan") && plan.contains("2. Add the date column"), "{plan}");
+        let decision = PlanDecision::KeepPlanning { feedback: "Split step 2".into() };
+        let ignored = SessionCommand::Approve {
+            approval_id: approval_id.clone(),
+            decision: ApprovalDecision::AllowOnce,
+        };
+        handle.commands.send(ignored).await.expect("approve"); // not a plain approval
+        handle.commands.send(SessionCommand::DecidePlan { approval_id, decision }).await.unwrap();
+        let events = until(&handle, is_turn_end).await;
+        assert_eq!(events.first(), Some(&status(ChatStatus::Running)));
+        assert_eq!(done_texts(&events), ["keep planning: Split step 2"]);
+
+        // Yes, and use Auto mode: allowed, and the session's mode moves.
+        for (mode, name) in [(PermissionMode::Auto, "auto"), (PermissionMode::Ask, "default")] {
+            let (approval_id, _) = ask_plan(&handle).await;
+            let decision = PlanDecision::Approve { mode };
+            handle
+                .commands
+                .send(SessionCommand::DecidePlan { approval_id, decision })
+                .await
+                .unwrap();
+            let events = until(&handle, is_turn_end).await;
+            assert_eq!(done_texts(&events), [format!("approved mode={name}")]);
+            assert!(events.contains(&AgentEvent::ToolEnd {
+                tool_call_id: "t-exit".into(),
+                ok: true,
+                output: Some("User has approved your plan.".into()),
+            }));
+            assert_eq!(events.last(), Some(&status(ChatStatus::Idle)));
+        }
+        let text = done_texts(&turn(&handle, "info").await).join("");
+        assert!(text.contains("mode=default\n"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn messages_sent_mid_turn_survive_an_interrupt() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("go slow"))).await.unwrap();
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        let id = "5e0c1f8a-2b7d-4c3e-9f10-aa55bb66cc77".to_string();
+        let steer = SessionCommand::Steer {
+            input: UserInput::text("info after the stop"),
+            message_id: id.clone(),
+            now: false,
+        };
+        handle.commands.send(steer).await.unwrap();
+        handle.commands.send(SessionCommand::Interrupt).await.unwrap();
+        // The stopped turn ends; the message has not been read yet.
+        let stopped = until(&handle, is_turn_end).await;
+        assert_eq!(stopped.last(), Some(&status(ChatStatus::Idle)));
+        assert!(
+            !stopped.iter().any(|e| matches!(e, AgentEvent::MessageRead { .. })),
+            "{stopped:?}"
+        );
+        // Right after, Claude takes it in as a turn of its own.
+        let next = until(&handle, is_turn_end).await;
+        let running = position(&next, |e| *e == status(ChatStatus::Running));
+        let read = position(
+            &next,
+            |e| matches!(e, AgentEvent::MessageRead { message_id } if *message_id == id),
+        );
+        let reply = position(&next, |e| {
+            matches!(e, AgentEvent::MessageDone { text, .. } if text.contains("prompt=info after the stop"))
+        });
+        assert!(read < reply && running < reply, "{next:?}");
+        assert_eq!(next.last(), Some(&status(ChatStatus::Idle)));
+        assert!(errors(&next).is_empty(), "{next:?}");
     })
     .await;
 }

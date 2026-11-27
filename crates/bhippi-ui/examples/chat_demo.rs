@@ -199,7 +199,11 @@ fn plan(statuses: [PlanItemStatus; 4]) -> AgentEvent {
         items: tasks
             .iter()
             .zip(statuses)
-            .map(|(content, status)| PlanItem { content: (*content).into(), status })
+            .map(|(content, status)| PlanItem {
+                content: (*content).into(),
+                status,
+                active_form: None,
+            })
             .collect(),
     }
 }
@@ -688,6 +692,9 @@ fn subscribe(
             ChatViewEvent::SendFiles { text, files } => eprintln!("send {text:?} with {files:?}"),
             ChatViewEvent::Answer { question_id, answers } => {
                 eprintln!("answer {question_id}: {answers:?}");
+            }
+            ChatViewEvent::DecidePlan { approval_id, decision } => {
+                eprintln!("plan {approval_id}: {decision:?}");
             }
             ChatViewEvent::Request(request) => eprintln!("request: {request:?}"),
             ChatViewEvent::Close

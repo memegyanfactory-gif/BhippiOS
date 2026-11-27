@@ -510,6 +510,31 @@ fn answers_to_questions_are_kept_and_reach_the_agent() {
 }
 
 #[test]
+fn plan_decisions_are_kept_and_reach_the_agent() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let controls = adapter.controls.clone();
+    let h = harness(adapter);
+    h.send("hi");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let decision = bhippi_protocol::PlanDecision::Approve { mode: PermissionMode::Auto };
+    h.core.decide_plan(&h.target.chat_id, "p-1".into(), decision.clone());
+    h.collect_until(|e| matches!(e, AgentEvent::PlanDecided { .. }));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while lock(&controls).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "the decision never reached the agent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        lock(&controls)[0],
+        SessionCommand::DecidePlan { approval_id: "p-1".into(), decision: decision.clone() }
+    );
+    assert!(
+        h.stored_events()
+            .contains(&AgentEvent::PlanDecided { approval_id: "p-1".into(), decision })
+    );
+}
+
+#[test]
 fn a_project_allow_rule_answers_the_approval_and_reaches_the_cli() {
     let h = harness(ScriptedAdapter::new(Script::AskFirst));
     let project_id = lock(&h.store).list_projects().unwrap()[0].id.clone();
@@ -956,6 +981,22 @@ fn interrupting_a_queued_chat_drops_its_message_without_starting_the_agent() {
     assert_eq!(lock(&h.starts).len(), 1);
     assert_eq!(h.received(), ["a", "a2"]);
     h.holds.finish("a2");
+    h.wait_status(0, ChatStatus::Idle);
+}
+
+#[test]
+fn interrupting_a_running_turn_keeps_the_messages_sent_meanwhile() {
+    let h = multi(1, 1);
+    h.send(0, "a");
+    h.holds.wait_held("a");
+    // Sent while "a" runs: waits for the turn to end.
+    h.send(0, "b");
+    h.core.interrupt(h.id(0));
+    h.holds.finish("a");
+    // The stopped turn ends and "b" goes right after.
+    h.holds.wait_held("b");
+    assert_eq!(h.received(), ["a", "b"]);
+    h.holds.finish("b");
     h.wait_status(0, ChatStatus::Idle);
 }
 

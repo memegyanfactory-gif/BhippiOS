@@ -331,6 +331,7 @@ pub fn live_status(items: &[TranscriptItem], status: ChatStatus) -> Option<LiveS
     let pending = items.iter().rev().take(8).any(|item| match item {
         TranscriptItem::Approval(a) => a.state == ApprovalState::Pending,
         TranscriptItem::Question(q) => q.state == crate::transcript::QuestionState::Pending,
+        TranscriptItem::PlanReview(r) => r.state == crate::transcript::PlanReviewState::Pending,
         _ => false,
     });
     if pending {

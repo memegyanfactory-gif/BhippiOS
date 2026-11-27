@@ -8,8 +8,8 @@
 use std::collections::HashMap;
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, HandoffDirection, PlanItem,
-    Question, QuestionAnswer, TaskKind, TaskStatus, ToolKind,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, HandoffDirection, PlanDecision,
+    PlanItem, PlanItemStatus, Question, QuestionAnswer, TaskKind, TaskStatus, ToolKind,
 };
 
 /// One renderable row of the transcript.
@@ -22,6 +22,9 @@ pub enum TranscriptItem {
     Approval(Approval),
     /// Questions the agent asked the user (options, "Other", Submit).
     Question(QuestionCard),
+    /// The agent's finished plan, waiting for a go-ahead (Claude Code's
+    /// `ExitPlanMode`), or folded to what the user chose.
+    PlanReview(PlanReview),
     /// A snapshot of the agent's plan; updated in place within one turn.
     Plan(Vec<PlanItem>),
     Error(ErrorNotice),
@@ -133,6 +136,24 @@ pub enum QuestionState {
     Answered(Option<Vec<QuestionAnswer>>),
     /// Later events show the agent moved on; the answer is not known here.
     Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanReviewState {
+    Pending,
+    /// The user chose, from this UI or the stored log.
+    Decided(PlanDecision),
+    /// Later events show the agent moved on; the choice is not known here.
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanReview {
+    pub approval_id: String,
+    pub tool_call_id: Option<String>,
+    /// The plan, in markdown.
+    pub plan: String,
+    pub state: PlanReviewState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,6 +309,7 @@ enum Key {
     Tool(String),
     Approval(String),
     Question(String),
+    PlanReview(String),
     /// A subagent group, by its first task's id.
     Subagents(String),
 }
@@ -537,6 +559,50 @@ impl Transcript {
         })
     }
 
+    /// The most recent plan still waiting for a go-ahead.
+    pub fn pending_plan_review(&self) -> Option<&PlanReview> {
+        self.items.iter().rev().find_map(|item| match item {
+            TranscriptItem::PlanReview(review) if review.state == PlanReviewState::Pending => {
+                Some(review)
+            }
+            _ => None,
+        })
+    }
+
+    /// Records the user's choice on a pending plan. Returns the changed
+    /// item's index, or `None` when the id is unknown or already decided.
+    pub fn decide_plan(&mut self, approval_id: &str, decision: PlanDecision) -> Option<usize> {
+        let ix = self.find(&Key::PlanReview(approval_id.to_string()))?;
+        match self.items.get_mut(ix) {
+            Some(TranscriptItem::PlanReview(review))
+                if review.state == PlanReviewState::Pending =>
+            {
+                review.state = PlanReviewState::Decided(decision);
+                Some(ix)
+            }
+            _ => None,
+        }
+    }
+
+    /// What the agent says it is doing on the current turn's task list
+    /// ("Running the tests": the in-progress task's `activeForm`), when
+    /// the list is this turn's and the task has one.
+    pub fn active_task(&self) -> Option<&str> {
+        let plan_ix = self.plan_ix?;
+        let later_turn = self.items[plan_ix..]
+            .iter()
+            .any(|item| matches!(item, TranscriptItem::User(m) if !m.mid_turn));
+        if later_turn {
+            return None;
+        }
+        self.plan
+            .iter()
+            .find(|item| item.status == PlanItemStatus::InProgress)
+            .and_then(|item| item.active_form.as_deref())
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
     /// Records the user's answer to a pending question (`None`: skipped).
     /// Returns the changed item's index, or `None` when the id is unknown
     /// or already answered.
@@ -656,6 +722,33 @@ impl Transcript {
                         }),
                     ))
                 }
+            }
+            AgentEvent::PlanApproval { approval_id, tool_call_id, plan } => {
+                let key = Key::PlanReview(approval_id.clone());
+                if let Some(ix) = self.find(&key) {
+                    if let Some(TranscriptItem::PlanReview(review)) = self.items.get_mut(ix) {
+                        review.tool_call_id.clone_from(tool_call_id);
+                        review.plan.clone_from(plan);
+                    }
+                    Some(ix)
+                } else {
+                    Some(self.push(
+                        Some(key),
+                        TranscriptItem::PlanReview(PlanReview {
+                            approval_id: approval_id.clone(),
+                            tool_call_id: tool_call_id.clone(),
+                            plan: plan.clone(),
+                            state: PlanReviewState::Pending,
+                        }),
+                    ))
+                }
+            }
+            AgentEvent::PlanDecided { approval_id, decision } => {
+                let ix = self.find(&Key::PlanReview(approval_id.clone()))?;
+                if let Some(TranscriptItem::PlanReview(review)) = self.items.get_mut(ix) {
+                    review.state = PlanReviewState::Decided(decision.clone());
+                }
+                Some(ix)
             }
             AgentEvent::QuestionAnswered { question_id, answers } => {
                 let ix = self.find(&Key::Question(question_id.clone()))?;
@@ -981,19 +1074,21 @@ impl Transcript {
         self.resolve_where(
             |approval| approval.tool_call_id.as_deref() == Some(tool_call_id),
             |card| card.tool_call_id.as_deref() == Some(tool_call_id),
+            |plan_tool| plan_tool == Some(tool_call_id),
         )
     }
 
-    /// Marks pending approvals that match, and every pending question,
-    /// as resolved (the agent moved on).
+    /// Marks pending approvals that match, and every pending question and
+    /// plan, as resolved (the agent moved on).
     fn resolve_pending_where(&mut self, matches: impl Fn(&Approval) -> bool) -> Option<usize> {
-        self.resolve_where(matches, |_| true)
+        self.resolve_where(matches, |_| true, |_| true)
     }
 
     fn resolve_where(
         &mut self,
         approvals: impl Fn(&Approval) -> bool,
         questions: impl Fn(&QuestionCard) -> bool,
+        plans: impl Fn(Option<&str>) -> bool,
     ) -> Option<usize> {
         let mut lowest = None;
         for (ix, item) in self.items.iter_mut().enumerate() {
@@ -1008,6 +1103,13 @@ impl Transcript {
                     if card.state == QuestionState::Pending && questions(card) =>
                 {
                     card.state = QuestionState::Resolved;
+                    lowest = min_ix(lowest, Some(ix));
+                }
+                TranscriptItem::PlanReview(review)
+                    if review.state == PlanReviewState::Pending
+                        && plans(review.tool_call_id.as_deref()) =>
+                {
+                    review.state = PlanReviewState::Resolved;
                     lowest = min_ix(lowest, Some(ix));
                 }
                 _ => {}
@@ -1045,6 +1147,7 @@ impl Transcript {
                 TranscriptItem::Tool(tool) => Key::Tool(tool.tool_call_id.clone()),
                 TranscriptItem::Approval(approval) => Key::Approval(approval.approval_id.clone()),
                 TranscriptItem::Question(card) => Key::Question(card.question_id.clone()),
+                TranscriptItem::PlanReview(review) => Key::PlanReview(review.approval_id.clone()),
                 TranscriptItem::Subagents(group) => Key::Subagents(group.task_ids[0].clone()),
                 TranscriptItem::Plan(_) => {
                     self.plan_ix = Some(ix);
@@ -1123,7 +1226,11 @@ mod tests {
         AgentEvent::PlanUpdate {
             items: items
                 .iter()
-                .map(|(content, status)| PlanItem { content: (*content).into(), status: *status })
+                .map(|(content, status)| PlanItem {
+                    content: (*content).into(),
+                    status: *status,
+                    active_form: None,
+                })
                 .collect(),
         }
     }
@@ -1477,6 +1584,84 @@ mod tests {
         assert_eq!(t.len(), 5);
         assert!(matches!(&t.items()[4], TranscriptItem::Plan(items) if items[0].content == "c"));
         assert_eq!(t.plan()[0].content, "c");
+    }
+
+    #[test]
+    fn a_plan_waits_for_a_go_ahead_then_folds_to_the_choice() {
+        let ask = AgentEvent::PlanApproval {
+            approval_id: "p1".into(),
+            tool_call_id: Some("t-exit".into()),
+            plan: "# Plan".into(),
+        };
+        let mut t = Transcript::from_events(&[
+            user("u1", "plan it"),
+            AgentEvent::Status { status: ChatStatus::Running },
+            ask.clone(),
+            AgentEvent::Status { status: ChatStatus::Waiting },
+        ]);
+        assert_eq!(t.pending_plan_review().map(|r| r.plan.as_str()), Some("# Plan"));
+        let decision = PlanDecision::Approve { mode: bhippi_protocol::PermissionMode::Auto };
+        assert!(t.decide_plan("p1", decision.clone()).is_some());
+        assert!(t.decide_plan("p1", decision.clone()).is_none(), "decided once");
+        assert!(t.pending_plan_review().is_none());
+        assert!(matches!(
+            &t.items()[1],
+            TranscriptItem::PlanReview(r) if r.state == PlanReviewState::Decided(decision.clone())
+        ));
+
+        // From the stored log; an unanswered one is resolved once the turn ends.
+        let t = Transcript::from_events(&[
+            user("u1", "plan it"),
+            ask.clone(),
+            AgentEvent::PlanDecided {
+                approval_id: "p1".into(),
+                decision: PlanDecision::KeepPlanning { feedback: "smaller".into() },
+            },
+        ]);
+        assert!(matches!(
+            &t.items()[1],
+            TranscriptItem::PlanReview(r) if matches!(r.state, PlanReviewState::Decided(PlanDecision::KeepPlanning { .. }))
+        ));
+        let t = Transcript::from_events(&[
+            user("u1", "plan it"),
+            ask,
+            AgentEvent::Status { status: ChatStatus::Idle },
+        ]);
+        assert!(
+            matches!(&t.items()[1], TranscriptItem::PlanReview(r) if r.state == PlanReviewState::Resolved)
+        );
+    }
+
+    #[test]
+    fn the_active_task_says_what_the_agent_is_doing() {
+        let mut t = Transcript::from_events(&[user("u1", "go")]);
+        assert_eq!(t.active_task(), None);
+        t.apply(&AgentEvent::PlanUpdate {
+            items: vec![
+                PlanItem {
+                    content: "Read".into(),
+                    status: PlanItemStatus::Completed,
+                    active_form: Some("Reading".into()),
+                },
+                PlanItem {
+                    content: "Run the tests".into(),
+                    status: PlanItemStatus::InProgress,
+                    active_form: Some("Running the tests".into()),
+                },
+            ],
+        });
+        assert_eq!(t.active_task(), Some("Running the tests"));
+        t.apply(&AgentEvent::PlanUpdate {
+            items: vec![PlanItem {
+                content: "Ship it".into(),
+                status: PlanItemStatus::InProgress,
+                active_form: Some("Shipping it".into()),
+            }],
+        });
+        assert_eq!(t.active_task(), Some("Shipping it"));
+        // A later turn without a list of its own: last turn's task is not news.
+        t.apply(&user("u2", "next"));
+        assert_eq!(t.active_task(), None);
     }
 
     #[test]

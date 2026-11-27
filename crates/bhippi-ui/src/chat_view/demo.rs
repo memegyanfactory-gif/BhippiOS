@@ -227,13 +227,33 @@ pub fn finished_open_keys() -> Vec<String> {
 pub fn tasks_turn(now: i64) -> Timed {
     let t0 = now - 2 * 60_000 - 5_000;
     let s = 1_000;
-    let todo = |content: &str, status: PlanItemStatus| PlanItem { content: content.into(), status };
+    let todo = |content: &str, doing: &str, status: PlanItemStatus| PlanItem {
+        content: content.into(),
+        status,
+        active_form: Some(doing.into()),
+    };
     let items = vec![
-        todo("Find why the format hook is skipped", PlanItemStatus::Completed),
-        todo("Read the field Claude Code sends", PlanItemStatus::Completed),
-        todo("Fix the field name in hook.rs", PlanItemStatus::InProgress),
-        todo("Add tests for Edit, Write and MultiEdit", PlanItemStatus::Pending),
-        todo("Run the hook tests", PlanItemStatus::Pending),
+        todo(
+            "Find why the format hook is skipped",
+            "Finding why the format hook is skipped",
+            PlanItemStatus::Completed,
+        ),
+        todo(
+            "Read the field Claude Code sends",
+            "Reading the field Claude Code sends",
+            PlanItemStatus::Completed,
+        ),
+        todo(
+            "Fix the field name in hook.rs",
+            "Fixing the field name in hook.rs",
+            PlanItemStatus::InProgress,
+        ),
+        todo(
+            "Add tests for Edit, Write and MultiEdit",
+            "Adding tests for Edit, Write and MultiEdit",
+            PlanItemStatus::Pending,
+        ),
+        todo("Run the hook tests", "Running the hook tests", PlanItemStatus::Pending),
     ];
     let todos: Vec<serde_json::Value> = items
         .iter()
@@ -243,7 +263,7 @@ pub fn tasks_turn(now: i64) -> Timed {
                 PlanItemStatus::InProgress => "in_progress",
                 PlanItemStatus::Completed => "completed",
             };
-            json!({ "content": i.content, "status": status, "activeForm": i.content })
+            json!({ "content": i.content, "status": status, "activeForm": i.active_form })
         })
         .collect();
     vec![
@@ -276,5 +296,57 @@ pub fn tasks_turn(now: i64) -> Timed {
             ),
             t0 + 9 * s,
         ),
+    ]
+}
+
+/// A turn in plan mode: Claude looked around read-only and now asks to go
+/// ahead with its plan (`ExitPlanMode`), the chat waiting for the user.
+pub fn plan_turn(now: i64) -> Timed {
+    let t0 = now - 95_000;
+    let s = 1_000;
+    let plan = concat!(
+        "## Add a date column to the CSV import\n\n",
+        "1. **Parse** the `date` field in `importer/src/row.rs` with `jiff`, accepting ",
+        "`YYYY-MM-DD` and `DD.MM.YYYY`.\n",
+        "2. **Store** it as a new nullable `imported_on` column (migration `0007`).\n",
+        "3. **Show** it in the table view, sortable, empty rows last.\n",
+        "4. **Test** both formats, a bad date (row kept, field empty) and the sort order.\n\n",
+        "Files: `row.rs`, `schema.rs`, `migrations/0007_imported_on.sql`, `table.rs`.",
+    );
+    vec![
+        (user("z-u", "Plan how to add a date column to the CSV import."), t0),
+        (status(ChatStatus::Running), t0),
+        (think("z-t1", "Looking at how rows are parsed and stored."), t0 + 2 * s),
+        (
+            tool(
+                "z-r1",
+                ToolKind::Read,
+                "Read D:\\Projects\\ledger\\importer\\src\\row.rs",
+                json!({ "file_path": "D:\\Projects\\ledger\\importer\\src\\row.rs" }),
+            ),
+            t0 + 5 * s,
+        ),
+        (end("z-r1", true, "pub struct Row { … }"), t0 + 6 * s),
+        (
+            tool(
+                "z-g1",
+                ToolKind::Search,
+                "Grep imported",
+                json!({ "pattern": "imported", "path": "D:\\Projects\\ledger" }),
+            ),
+            t0 + 8 * s,
+        ),
+        (end("z-g1", true, "schema.rs:14\ntable.rs:88"), t0 + 9 * s),
+        (say("z-a1", "I looked at the parser, the schema and the table view."), t0 + 30 * s),
+        (tool("z-exit", ToolKind::Other, "ExitPlanMode", json!({})), t0 + 31 * s),
+        (
+            AgentEvent::PlanApproval {
+                approval_id: "z-plan".into(),
+                tool_call_id: Some("z-exit".into()),
+                plan: plan.into(),
+            },
+            t0 + 31 * s,
+        ),
+        (status(ChatStatus::Waiting), t0 + 31 * s),
     ]
 }

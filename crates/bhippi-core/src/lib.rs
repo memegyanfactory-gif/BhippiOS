@@ -32,8 +32,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use async_channel::{Receiver, Sender};
 use bhippi_protocol::{
     Account, AccountKind, AdapterError, AgentAdapter, AgentEvent, ApprovalDecision, ChatStatus,
-    ExhaustedReason, Install, McpServerRef, ModelInfo, PermissionMode, SessionCommand,
-    SessionHandle, StartOptions, SwitchStrategy, UserInput,
+    ExhaustedReason, Install, McpServerRef, ModelInfo, PermissionMode, PlanDecision,
+    SessionCommand, SessionHandle, StartOptions, SwitchStrategy, UserInput,
 };
 use bhippi_store::{NewAccount, Store};
 
@@ -131,6 +131,10 @@ enum ChatCommand {
     Answer {
         question_id: String,
         answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
+    },
+    DecidePlan {
+        approval_id: String,
+        decision: PlanDecision,
     },
     Interrupt,
     /// Stop one background task of the running session.
@@ -424,9 +428,18 @@ impl Core {
         self.command_existing(chat_id, ChatCommand::Approve { approval_id, decision });
     }
 
-    /// Stops the current turn and drops the chat's messages that have not
-    /// reached the agent yet. A queued chat leaves the queue and goes back to
-    /// `Idle` without starting its agent. The chat stays usable.
+    /// Answers a plan card (Claude Code's `ExitPlanMode`). The choice is
+    /// kept in the chat's log; approving moves the live session to the
+    /// chosen mode (the caller stores it as the chat's mode).
+    pub fn decide_plan(&self, chat_id: &str, approval_id: String, decision: PlanDecision) {
+        self.command_existing(chat_id, ChatCommand::DecidePlan { approval_id, decision });
+    }
+
+    /// Stops the current turn. Messages sent while it ran go to the agent
+    /// right after (the ones it had not read yet, and any waiting here for
+    /// the turn to end). A queued chat leaves the queue, drops its message
+    /// and goes back to `Idle` without starting its agent. The chat stays
+    /// usable.
     pub fn interrupt(&self, chat_id: &str) {
         self.command_existing(chat_id, ChatCommand::Interrupt);
     }
@@ -1775,7 +1788,10 @@ impl ChatActor {
     }
 
     async fn on_interrupt(&mut self) {
-        self.pending.clear();
+        // A running turn's later messages stay: they go right after it.
+        if !self.in_turn {
+            self.pending.clear();
+        }
         if self.waiting_until.take().is_some() {
             self.resuming = false;
             self.inner.status(self.chat_id(), ChatStatus::Idle);
@@ -1825,6 +1841,15 @@ impl ChatActor {
                 self.release();
                 self.inner.status(self.chat_id(), status);
                 self.pump().await;
+            }
+            // The agent went on by itself after a turn ended (messages sent
+            // mid-turn that it read only after an interrupt): a turn of
+            // ours until it ends, so new messages go into it.
+            Some(AgentEvent::Status { status: ChatStatus::Running })
+                if !self.in_turn && self.session.is_some() && self.pending.is_empty() =>
+            {
+                self.in_turn = true;
+                self.inner.status(self.chat_id(), ChatStatus::Running);
             }
             Some(AgentEvent::ApprovalRequest {
                 approval_id,
@@ -1941,6 +1966,25 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                     );
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::Answer { question_id, answers }).await;
+                    }
+                }
+                Ok(ChatCommand::DecidePlan { approval_id, decision }) => {
+                    actor.inner.record(
+                        actor.chat_id(),
+                        AgentEvent::PlanDecided {
+                            approval_id: approval_id.clone(),
+                            decision: decision.clone(),
+                        },
+                    );
+                    // The session moves to the mode by itself (the answer
+                    // carries it): the next message must not switch again.
+                    if let PlanDecision::Approve { mode } = &decision
+                        && let Some(target) = actor.session_target.as_mut()
+                    {
+                        target.settings.mode = *mode;
+                    }
+                    if let Some(handle) = &actor.session {
+                        let _ = handle.commands.send(SessionCommand::DecidePlan { approval_id, decision }).await;
                     }
                 }
                 Ok(ChatCommand::Approve { approval_id, decision }) => {

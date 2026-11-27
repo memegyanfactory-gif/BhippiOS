@@ -119,6 +119,12 @@ pub(crate) fn todo_items(input: &Value) -> Option<Vec<PlanItem>> {
                 Some(PlanItem {
                     content: t.get("content").and_then(Value::as_str)?.to_owned(),
                     status: plan_status(t.get("status").and_then(Value::as_str)),
+                    active_form: t
+                        .get("activeForm")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
                 })
             })
             .collect(),
@@ -160,8 +166,11 @@ impl TaskBoard {
                     .or_else(|| text.and_then(created_task_id))
                     .unwrap_or_else(|| (self.tasks.len() + 1).to_string());
                 self.tasks.retain(|(t, _)| *t != id);
-                let item =
-                    PlanItem { content: subject.to_owned(), status: PlanItemStatus::Pending };
+                let item = PlanItem {
+                    content: subject.to_owned(),
+                    status: PlanItemStatus::Pending,
+                    active_form: None,
+                };
                 self.tasks.push((id, item));
                 true
             }
@@ -195,7 +204,7 @@ impl TaskBoard {
                         let id = t.get("id").and_then(Value::as_str)?.to_owned();
                         let content = t.get("subject").and_then(Value::as_str)?.to_owned();
                         let status = plan_status(t.get("status").and_then(Value::as_str));
-                        Some((id, PlanItem { content, status }))
+                        Some((id, PlanItem { content, status, active_form: None }))
                     })
                     .collect();
                 true
@@ -521,13 +530,74 @@ pub(crate) fn user_message(input: &UserInput, session_id: &str) -> Value {
 /// `user_message_uuids` name it once Claude took it in) and, for "Send
 /// now", `priority: "now"` (else Claude's default "next": read as soon as
 /// the running tool calls finish).
+///
+/// It also asks Claude (`requeue_if_interrupted_within_ms`, read by CLIs
+/// that advertise `interrupt_requeue_taken_v1`, ignored by others) to put
+/// the message back in its queue when an interrupt stops the turn that had
+/// just taken it in, so Esc never swallows it: it runs right after instead.
 pub(crate) fn steer_message(input: &UserInput, session_id: &str, uuid: &str, now: bool) -> Value {
     let mut message = user_message(input, session_id);
     message["uuid"] = Value::String(uuid.to_owned());
     if now {
         message["priority"] = Value::String("now".to_owned());
     }
+    message["requeue_if_interrupted_within_ms"] = json!(REQUEUE_WINDOW_MS);
     message
+}
+
+/// The longest window Claude honours for putting a message back after an interrupt.
+const REQUEUE_WINDOW_MS: u64 = 10_000;
+
+/// The ids an `interrupt` answer lists under `still_queued`: messages sent
+/// mid-turn that survive the interrupt and run right after it. `None` when
+/// the answer does not say (older CLIs).
+pub(crate) fn still_queued(response: &Value) -> Option<Vec<String>> {
+    let list = response.get("still_queued")?.as_array()?;
+    Some(list.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+}
+
+/// The plan of an `ExitPlanMode` call. Claude Code adds `plan` (the plan
+/// file's text) and `planFilePath` to the tool's input before asking
+/// (`sdk-tools.d.ts` of 2.1.33x lists neither: the CLI fills them in);
+/// without `plan` the file is read (`read_file`), else any other text
+/// field is taken.
+pub(crate) fn exit_plan_text(input: &Value, read_file: impl Fn(&str) -> Option<String>) -> String {
+    let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    if let Some(plan) = input.get("plan").and_then(text) {
+        return plan;
+    }
+    if let Some(plan) = input
+        .get("planFilePath")
+        .and_then(Value::as_str)
+        .and_then(read_file)
+        .and_then(|raw| text(&Value::String(raw)))
+    {
+        return plan;
+    }
+    input
+        .as_object()
+        .and_then(|fields| {
+            fields.iter().filter(|(k, _)| k.as_str() != "planFilePath").find_map(|(_, v)| text(v))
+        })
+        .unwrap_or_default()
+}
+
+/// The mode's name in a `setMode` permission update. "default" rather
+/// than the "manual" alias, which only some schemas take.
+fn set_mode_name(mode: PermissionMode) -> &'static str {
+    match mode {
+        PermissionMode::Ask => "default",
+        other => permission_mode_name(other),
+    }
+}
+
+/// Allows an `ExitPlanMode` call and moves the session to `mode` with it,
+/// the way Claude's own app does ("Yes, and use auto mode" / "Yes,
+/// manually approve edits"): a `setMode` permission update for the session.
+pub(crate) fn allow_plan(request_id: &str, input: &Value, mode: PermissionMode) -> Value {
+    let update =
+        json!([{ "type": "setMode", "mode": set_mode_name(mode), "destination": "session" }]);
+    allow(request_id, input, Some(&update))
 }
 
 /// The id of a user message Claude echoed back (`--replay-user-messages`):
@@ -787,8 +857,16 @@ mod tests {
         assert_eq!(
             board.items(),
             [
-                PlanItem { content: "Write code".into(), status: PlanItemStatus::Completed },
-                PlanItem { content: "Test".into(), status: PlanItemStatus::Pending },
+                PlanItem {
+                    content: "Write code".into(),
+                    status: PlanItemStatus::Completed,
+                    active_form: None
+                },
+                PlanItem {
+                    content: "Test".into(),
+                    status: PlanItemStatus::Pending,
+                    active_form: None
+                },
             ]
         );
         assert!(board.apply(
@@ -1076,6 +1154,50 @@ mod tests {
         use base64::Engine as _;
         let data = content[1]["source"]["data"].as_str().unwrap();
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(data).unwrap(), bytes);
+    }
+
+    #[test]
+    fn exit_plan_mode_gives_its_plan_and_allowing_sets_the_mode() {
+        let none = |_: &str| None;
+        let input = json!({ "plan": "# Plan\n- one", "planFilePath": "C:/p.md" });
+        assert_eq!(exit_plan_text(&input, none), "# Plan\n- one");
+        // Without `plan`: the file, else any other text.
+        let input = json!({ "planFilePath": "C:/p.md" });
+        assert_eq!(exit_plan_text(&input, |p| Some(format!("from {p}"))), "from C:/p.md");
+        assert_eq!(exit_plan_text(&input, none), "");
+        assert_eq!(exit_plan_text(&json!({ "text": " Do it " }), none), "Do it");
+
+        let msg = allow_plan("r1", &json!({ "plan": "x" }), PermissionMode::Auto);
+        let result = &msg["response"]["response"];
+        assert_eq!(result["behavior"], "allow");
+        assert_eq!(result["updatedInput"]["plan"], "x");
+        assert_eq!(
+            result["updatedPermissions"],
+            json!([{ "type": "setMode", "mode": "auto", "destination": "session" }])
+        );
+        let msg = allow_plan("r1", &json!({}), PermissionMode::Ask);
+        assert_eq!(msg["response"]["response"]["updatedPermissions"][0]["mode"], "default");
+    }
+
+    #[test]
+    fn steer_messages_ask_to_be_put_back_after_an_interrupt() {
+        let msg = steer_message(&UserInput::text("also"), "s1", "u-1", false);
+        assert_eq!(msg["uuid"], "u-1");
+        assert_eq!(msg["requeue_if_interrupted_within_ms"], 10_000);
+        assert!(msg.get("priority").is_none());
+        assert_eq!(still_queued(&json!({ "still_queued": ["a", "b"] })).unwrap(), ["a", "b"]);
+        assert_eq!(still_queued(&json!({})), None);
+    }
+
+    #[test]
+    fn todo_items_keep_the_active_form() {
+        let items = todo_items(&json!({ "todos": [
+            { "content": "Run tests", "status": "in_progress", "activeForm": "Running tests" },
+            { "content": "Ship", "status": "pending", "activeForm": " " }
+        ]}))
+        .unwrap();
+        assert_eq!(items[0].active_form.as_deref(), Some("Running tests"));
+        assert_eq!(items[1].active_form, None);
     }
 
     #[test]

@@ -1016,7 +1016,11 @@ mod tests {
 42"#,
         );
         assert!(events.contains(&AgentEvent::PlanUpdate {
-            items: vec![PlanItem { content: "Do it".into(), status: PlanItemStatus::InProgress }]
+            items: vec![PlanItem {
+                content: "Do it".into(),
+                status: PlanItemStatus::InProgress,
+                active_form: Some("Doing it".into())
+            }]
         }));
         assert!(!events.iter().any(|e| matches!(e, AgentEvent::MessageDone { .. })));
     }

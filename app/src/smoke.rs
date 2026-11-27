@@ -122,7 +122,9 @@
 //!   `chat-activity` (a running turn: replies between finished activity
 //!   lines and the live line on a running command), `chat-steps` (the
 //!   turn finished and opened: step rows, one command opened to its input
-//!   and output), `chat-tasks` (a running turn with its task list card).
+//!   and output), `chat-tasks` (a running turn with its task list card),
+//!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
+//!   its three choices; nobody waits on it).
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -286,7 +288,7 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" => {
+                    | "chat-tasks" | "plan-card" => {
                         let demo = match show.as_str() {
                             "home" => bhippi_ui::ChatDemo::Home,
                             "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
@@ -297,6 +299,7 @@ pub fn run(
                             "chat-activity" => bhippi_ui::ChatDemo::Activity,
                             "chat-steps" => bhippi_ui::ChatDemo::Steps,
                             "chat-tasks" => bhippi_ui::ChatDemo::Tasks,
+                            "plan-card" => bhippi_ui::ChatDemo::PlanCard,
                             "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
@@ -311,6 +314,7 @@ pub fn run(
                                 | "chat-activity"
                                 | "chat-steps"
                                 | "chat-tasks"
+                                | "plan-card"
                                 | "home-draft"
                         ) && let Some(id) = workspace.open_chats().1
                         {

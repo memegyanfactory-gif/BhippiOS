@@ -796,8 +796,16 @@ mod tests {
         }));
         assert!(events.contains(&AgentEvent::PlanUpdate {
             items: vec![
-                PlanItem { content: "List files".into(), status: PlanItemStatus::Completed },
-                PlanItem { content: "Answer".into(), status: PlanItemStatus::InProgress },
+                PlanItem {
+                    content: "List files".into(),
+                    status: PlanItemStatus::Completed,
+                    active_form: None
+                },
+                PlanItem {
+                    content: "Answer".into(),
+                    status: PlanItemStatus::InProgress,
+                    active_form: None
+                },
             ]
         }));
         let deltas: Vec<_> = events
