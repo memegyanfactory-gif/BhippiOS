@@ -192,6 +192,7 @@ fn main() -> Result<()> {
         bhippi_ui::init(cx);
         workspace::init(cx);
         bhippi_terminal::init(cx);
+        bhippi_editor::keys::init(cx);
         shell::keys::init(cx);
         shell::orchestrator::init(cx);
         // Settings › Keyboard: the user's own keys replace the defaults.

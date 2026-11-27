@@ -36,8 +36,14 @@ impl Workspace {
             tabs
         });
         cx.subscribe(&tabs, |this, _, event: &TerminalTabsEvent, cx| {
-            if let TerminalTabsEvent::SpawnFailed(message) = event {
-                this.error = Some(format!("Could not start the terminal: {message}").into());
+            match event {
+                TerminalTabsEvent::SpawnFailed(message) => {
+                    this.error = Some(format!("Could not start the terminal: {message}").into());
+                }
+                TerminalTabsEvent::Exited { tab, status } => {
+                    this.editor_run_exited(*tab, status.success(), cx);
+                }
+                _ => {}
             }
             cx.notify();
         })

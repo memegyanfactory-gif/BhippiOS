@@ -1,0 +1,1356 @@
+//! The code view: one buffer drawn with a gutter, syntax colours, carets
+//! and selections, scrolled both ways, and edited with the keyboard, the
+//! mouse and the IME.
+//!
+//! Text is laid out on a monospace grid: x = display column × the width
+//! of one cell (tabs expand to stops), which keeps hit-testing exact and
+//! cheap; each visible line is shaped once per frame for its colours.
+
+use std::ops::Range;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use bhippi_ui::theme::{active_theme, mono_family};
+use gpui::{
+    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, EntityInputHandler,
+    EventEmitter, FocusHandle, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PaintQuad, Pixels, Point, Render, ScrollWheelEvent, ShapedLine, SharedString,
+    Task, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, font, point,
+    prelude::*, px, size,
+};
+
+use crate::buffer::{Buffer, EditKind, Selection};
+use crate::colors::EditorColors;
+use crate::highlight::Syntax;
+use crate::keys::*;
+use crate::lang::Lang;
+use crate::layout::{char_for_display_col, display_col, expand_tabs, line_width};
+use crate::movement;
+use crate::problems::Severity;
+
+pub const DEFAULT_FONT_SIZE: f32 = 13.;
+const MIN_FONT_SIZE: f32 = 8.;
+const MAX_FONT_SIZE: f32 = 32.;
+/// How long the caret stays shown, then hidden, while blinking.
+const CARET_BLINK: Duration = Duration::from_millis(530);
+/// Lines longer than this are cut when drawn (the text itself is kept).
+const MAX_DRAWN_COLS: usize = 4000;
+/// Empty space kept past the last line, in lines, so the end can scroll up.
+const OVERSCROLL_LINES: f32 = 3.;
+
+/// What changed, for the panel (dirty dot, status bar).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EditorEvent {
+    Edited,
+    SelectionChanged,
+}
+
+/// The last copy from any editor: whether it was whole lines, so pasting
+/// it puts the lines above the caret, as VS Code does.
+static LAST_COPY: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+/// Where the text was last drawn, for the mouse and the IME.
+#[derive(Debug, Clone, Copy)]
+struct Geometry {
+    bounds: Bounds<Pixels>,
+    /// Window x of display column 0 before horizontal scrolling.
+    text_x: f32,
+    char_w: f32,
+    line_h: f32,
+}
+
+#[derive(Debug, Clone)]
+enum Drag {
+    Chars(usize),
+    Words(Range<usize>),
+    Lines(usize),
+}
+
+/// A line problem (from the last build) marked in the gutter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineMark {
+    /// 0-based.
+    pub line: usize,
+    pub severity: Severity,
+}
+
+pub struct CodeEditor {
+    pub buffer: Buffer,
+    syntax: Syntax,
+    focus: FocusHandle,
+    scroll_x: f32,
+    scroll_y: f32,
+    /// Bring the primary caret into view at the next frame.
+    autoscroll: bool,
+    /// ...in the middle of the view (a jump from search or Problems).
+    center: bool,
+    font_size: f32,
+    /// IME composition, in chars.
+    marked: Option<Range<usize>>,
+    drag: Option<Drag>,
+    geometry: Option<Geometry>,
+    /// Find matches (char ranges) and the current one.
+    matches: Vec<Range<usize>>,
+    current_match: Option<usize>,
+    marks: Vec<LineMark>,
+    /// Widest line in display columns (only grows until the next reload).
+    widest: usize,
+    caret_on: bool,
+    blink: Option<Task<()>>,
+    blink_key: (u64, usize),
+}
+
+impl EventEmitter<EditorEvent> for CodeEditor {}
+
+impl Focusable for CodeEditor {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl CodeEditor {
+    pub fn new(text: &str, lang: Lang, cx: &mut Context<Self>) -> Self {
+        let buffer = Buffer::new(text, lang);
+        let widest = widest_line(&buffer);
+        Self {
+            buffer,
+            syntax: Syntax::new(lang),
+            focus: cx.focus_handle(),
+            scroll_x: 0.,
+            scroll_y: 0.,
+            autoscroll: false,
+            center: false,
+            font_size: DEFAULT_FONT_SIZE,
+            marked: None,
+            drag: None,
+            geometry: None,
+            matches: Vec::new(),
+            current_match: None,
+            marks: Vec::new(),
+            widest,
+            caret_on: true,
+            blink: None,
+            blink_key: (0, 0),
+        }
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.buffer.lang
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.buffer.is_dirty()
+    }
+
+    pub fn focus(&self, window: &mut Window) {
+        window.focus(&self.focus);
+    }
+
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    pub fn font_size(&self) -> f32 {
+        self.font_size
+    }
+
+    pub fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        self.font_size = size.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+        cx.notify();
+    }
+
+    /// Replaces the text with the file's new contents (kept as one undo step).
+    pub fn reload(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.buffer.reload(text);
+        self.widest = widest_line(&self.buffer);
+        self.edited(cx);
+    }
+
+    pub fn mark_saved(&mut self, cx: &mut Context<Self>) {
+        self.buffer.mark_saved();
+        cx.emit(EditorEvent::Edited);
+        cx.notify();
+    }
+
+    /// Puts the caret at (0-based) `line`, `col` and centres it.
+    pub fn go_to(&mut self, line: usize, col: usize, cx: &mut Context<Self>) {
+        let at = self.buffer.offset(line, col);
+        self.buffer.set_caret(at);
+        self.autoscroll = true;
+        self.center = true;
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    /// Selects `range` (chars) and centres it.
+    pub fn select_range(&mut self, range: Range<usize>, cx: &mut Context<Self>) {
+        self.buffer.set_selections(vec![Selection::new(range.start, range.end)]);
+        self.autoscroll = true;
+        self.center = true;
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    /// Highlights find matches; `current` is drawn stronger.
+    pub fn set_matches(
+        &mut self,
+        matches: Vec<Range<usize>>,
+        current: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.matches = matches;
+        self.current_match = current;
+        cx.notify();
+    }
+
+    pub fn set_marks(&mut self, marks: Vec<LineMark>, cx: &mut Context<Self>) {
+        self.marks = marks;
+        cx.notify();
+    }
+
+    /// The selected text when it is on one line (to seed the find box).
+    pub fn selected_word(&self) -> Option<String> {
+        let s = self.buffer.primary();
+        let text = if s.is_empty() {
+            let word = movement::word_range(&self.buffer, s.head);
+            self.buffer.slice(word)
+        } else {
+            self.buffer.slice(s.range())
+        };
+        (!text.is_empty() && !text.contains('\n')).then_some(text)
+    }
+
+    /// Runs `f` as an edit: notifies, scrolls to the caret, updates caches.
+    pub fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Buffer)) {
+        f(&mut self.buffer);
+        self.edited(cx);
+    }
+
+    fn edited(&mut self, cx: &mut Context<Self>) {
+        if let Some(lines) = self.buffer.take_touched_lines() {
+            let tab = self.buffer.tab_size;
+            let rope = self.buffer.rope();
+            for line in lines.start..lines.end.min(rope.len_lines()) {
+                self.widest = self.widest.max(line_width(rope.line(line).chars(), tab));
+            }
+        }
+        self.marked = None;
+        self.autoscroll = true;
+        self.caret_on = true;
+        cx.emit(EditorEvent::Edited);
+        cx.notify();
+    }
+
+    fn moved(&mut self, cx: &mut Context<Self>) {
+        self.autoscroll = true;
+        self.caret_on = true;
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ motion
+
+    fn horizontal(&mut self, extend: bool, cx: &mut Context<Self>, f: fn(&Buffer, usize) -> usize) {
+        self.buffer.move_selections(extend, |b, s| {
+            if !extend && !s.is_empty() {
+                // A selection collapses to its edge in the move's direction.
+                let next = f(b, s.head);
+                return (if next < s.head { s.start() } else { s.end() }, None);
+            }
+            (f(b, s.head), None)
+        });
+        self.moved(cx);
+    }
+
+    fn vertical(&mut self, rows: isize, extend: bool, cx: &mut Context<Self>) {
+        let tab = self.buffer.tab_size;
+        self.buffer.move_selections(extend, |b, s| {
+            let (line, col) = b.line_col(s.head);
+            let goal = s.goal.unwrap_or_else(|| display_col(&b.line_text(line), col, tab));
+            let target = line as isize + rows;
+            if target < 0 {
+                return (0, Some(goal));
+            }
+            let target = target as usize;
+            if target >= b.line_count() {
+                return (b.len(), Some(goal));
+            }
+            let c = char_for_display_col(&b.line_text(target), goal, tab);
+            (b.line_start(target) + c, Some(goal))
+        });
+        self.moved(cx);
+    }
+
+    fn page_rows(&self) -> isize {
+        self.geometry
+            .map(|g| ((f32::from(g.bounds.size.height) / g.line_h).floor() as isize - 1).max(1))
+            .unwrap_or(20)
+    }
+
+    fn move_left(&mut self, _: &MoveLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(false, cx, movement::prev_grapheme);
+    }
+    fn move_right(&mut self, _: &MoveRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(false, cx, movement::next_grapheme);
+    }
+    fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(true, cx, movement::prev_grapheme);
+    }
+    fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(true, cx, movement::next_grapheme);
+    }
+    fn word_left(&mut self, _: &WordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(false, cx, movement::prev_word_start);
+    }
+    fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(false, cx, movement::next_word_end);
+    }
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(true, cx, movement::prev_word_start);
+    }
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.horizontal(true, cx, movement::next_word_end);
+    }
+    fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(false, |b, s| (movement::smart_home(b, s.head), None));
+        self.moved(cx);
+    }
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(true, |b, s| (movement::smart_home(b, s.head), None));
+        self.moved(cx);
+    }
+    fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(false, |b, s| (b.line_end(b.char_to_line(s.head)), None));
+        self.moved(cx);
+    }
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(true, |b, s| (b.line_end(b.char_to_line(s.head)), None));
+        self.moved(cx);
+    }
+    fn move_up(&mut self, _: &MoveUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(-1, false, cx);
+    }
+    fn move_down(&mut self, _: &MoveDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(1, false, cx);
+    }
+    fn select_up(&mut self, _: &SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(-1, true, cx);
+    }
+    fn select_down(&mut self, _: &SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(1, true, cx);
+    }
+    fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.page_rows();
+        self.scroll_by_lines(-rows);
+        self.vertical(-rows, false, cx);
+    }
+    fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.page_rows();
+        self.scroll_by_lines(rows);
+        self.vertical(rows, false, cx);
+    }
+    fn select_page_up(&mut self, _: &SelectPageUp, _: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.page_rows();
+        self.scroll_by_lines(-rows);
+        self.vertical(-rows, true, cx);
+    }
+    fn select_page_down(&mut self, _: &SelectPageDown, _: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.page_rows();
+        self.scroll_by_lines(rows);
+        self.vertical(rows, true, cx);
+    }
+    fn doc_start(&mut self, _: &DocStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(false, |_, _| (0, None));
+        self.buffer.single_selection();
+        self.moved(cx);
+    }
+    fn doc_end(&mut self, _: &DocEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(false, |b, _| (b.len(), None));
+        self.buffer.single_selection();
+        self.moved(cx);
+    }
+    fn select_doc_start(&mut self, _: &SelectDocStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(true, |_, _| (0, None));
+        self.moved(cx);
+    }
+    fn select_doc_end(&mut self, _: &SelectDocEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.move_selections(true, |b, _| (b.len(), None));
+        self.moved(cx);
+    }
+
+    fn scroll_by_lines(&mut self, rows: isize) {
+        if let Some(g) = self.geometry {
+            self.scroll_y += rows as f32 * g.line_h;
+        }
+    }
+
+    // ------------------------------------------------------------ edits
+
+    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::backspace);
+    }
+    fn delete(&mut self, _: &Delete, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::delete_forward);
+    }
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.delete_word(false));
+    }
+    fn delete_word_right(&mut self, _: &DeleteWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.delete_word(true));
+    }
+    fn newline(&mut self, _: &Newline, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::newline);
+    }
+    fn newline_below(&mut self, _: &NewlineBelow, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.open_line(false));
+    }
+    fn newline_above(&mut self, _: &NewlineAbove, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.open_line(true));
+    }
+    fn indent(&mut self, _: &Indent, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::indent);
+    }
+    fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::outdent);
+    }
+    fn toggle_comment(&mut self, _: &ToggleComment, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::toggle_comment);
+    }
+    fn move_line_up(&mut self, _: &MoveLineUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.move_lines(false));
+    }
+    fn move_line_down(&mut self, _: &MoveLineDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.move_lines(true));
+    }
+    fn copy_line_up(&mut self, _: &CopyLineUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.copy_lines(false));
+    }
+    fn copy_line_down(&mut self, _: &CopyLineDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, |b| b.copy_lines(true));
+    }
+    fn delete_line(&mut self, _: &DeleteLine, _: &mut Window, cx: &mut Context<Self>) {
+        self.edit(cx, Buffer::delete_lines);
+    }
+    fn select_line(&mut self, _: &SelectLine, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.select_line();
+        self.moved(cx);
+    }
+    fn select_next(&mut self, _: &SelectNextOccurrence, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.add_next_occurrence();
+        self.moved(cx);
+    }
+    fn add_caret_above(&mut self, _: &AddCaretAbove, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.add_caret_vertically(false);
+        self.moved(cx);
+    }
+    fn add_caret_below(&mut self, _: &AddCaretBelow, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.add_caret_vertically(true);
+        self.moved(cx);
+    }
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.buffer.select_all();
+        self.caret_on = true;
+        cx.emit(EditorEvent::SelectionChanged);
+        cx.notify();
+    }
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let (text, whole) = self.buffer.copy_text();
+        remember_copy(&text, whole);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+    fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        let mut copied = (String::new(), false);
+        self.edit(cx, |b| copied = b.cut());
+        remember_copy(&copied.0, copied.1);
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.0));
+    }
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        let text = crate::textfile::normalize(&text);
+        let whole = LAST_COPY
+            .lock()
+            .ok()
+            .and_then(|last| last.as_ref().map(|(t, w)| *w && *t == text))
+            .unwrap_or(false);
+        self.edit(cx, |b| b.paste(&text, whole));
+    }
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.undo() {
+            self.edited(cx);
+        }
+    }
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.redo() {
+            self.edited(cx);
+        }
+    }
+    fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
+        if self.buffer.single_selection() {
+            self.moved(cx);
+        } else if self.buffer.has_selection() {
+            let head = self.buffer.primary().head;
+            self.buffer.set_caret(head);
+            self.moved(cx);
+        } else {
+            // Let the panel close its find bar.
+            cx.propagate();
+        }
+    }
+    fn zoom_in(&mut self, _: &ZoomIn, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_font_size(self.font_size + 1., cx);
+    }
+    fn zoom_out(&mut self, _: &ZoomOut, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_font_size(self.font_size - 1., cx);
+    }
+    fn zoom_reset(&mut self, _: &ZoomReset, _: &mut Window, cx: &mut Context<Self>) {
+        self.set_font_size(DEFAULT_FONT_SIZE, cx);
+    }
+    fn character_palette(
+        &mut self,
+        _: &ShowCharacterPalette,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        window.show_character_palette();
+    }
+
+    // ------------------------------------------------------------ mouse
+
+    /// The char offset under a window position.
+    fn offset_at(&self, position: Point<Pixels>) -> usize {
+        let Some(g) = self.geometry else { return 0 };
+        let y = f32::from(position.y) - f32::from(g.bounds.origin.y) + self.scroll_y;
+        let line = ((y / g.line_h).floor().max(0.) as usize).min(self.buffer.line_count() - 1);
+        let x = f32::from(position.x) - g.text_x + self.scroll_x;
+        let col = (x / g.char_w).round().max(0.) as usize;
+        let text = self.buffer.line_text(line);
+        self.buffer.line_start(line) + char_for_display_col(&text, col, self.buffer.tab_size)
+    }
+
+    fn in_gutter(&self, position: Point<Pixels>) -> bool {
+        self.geometry.is_some_and(|g| f32::from(position.x) < g.text_x - 4.)
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus);
+        let at = self.offset_at(event.position);
+        if self.in_gutter(event.position) {
+            let line = self.buffer.char_to_line(at);
+            self.drag = Some(Drag::Lines(line));
+            self.select_lines(line, line);
+        } else if event.modifiers.alt && event.click_count == 1 {
+            self.buffer.add_selection(Selection::caret(at));
+            self.drag = Some(Drag::Chars(at));
+        } else if event.modifiers.shift {
+            let anchor = self.buffer.primary().anchor;
+            self.buffer.set_selections(vec![Selection::new(anchor, at)]);
+            self.drag = Some(Drag::Chars(anchor));
+        } else {
+            match event.click_count {
+                2 => {
+                    let word = movement::word_range(&self.buffer, at);
+                    let word = if word.is_empty() { at..at } else { word };
+                    self.buffer.set_selections(vec![Selection::new(word.start, word.end)]);
+                    self.drag = Some(Drag::Words(word));
+                }
+                n if n >= 3 => {
+                    let line = self.buffer.char_to_line(at);
+                    self.select_lines(line, line);
+                    self.drag = Some(Drag::Lines(line));
+                }
+                _ => {
+                    self.buffer.set_caret(at);
+                    self.drag = Some(Drag::Chars(at));
+                }
+            }
+        }
+        self.moved(cx);
+    }
+
+    fn select_lines(&mut self, a: usize, b: usize) {
+        let (first, last) = (a.min(b), a.max(b));
+        let start = self.buffer.line_start(first);
+        let end = if last + 1 < self.buffer.line_count() {
+            self.buffer.line_start(last + 1)
+        } else {
+            self.buffer.len()
+        };
+        let sel = if b < a { Selection::new(end, start) } else { Selection::new(start, end) };
+        self.buffer.set_selections(vec![sel]);
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(drag) = self.drag.clone() else { return };
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag = None;
+            return;
+        }
+        let at = self.offset_at(event.position);
+        let mut sels = self.buffer.selections().to_vec();
+        let ix = self.buffer.primary_index();
+        let new = match drag {
+            Drag::Chars(anchor) => Selection::new(anchor, at),
+            Drag::Words(word) => {
+                let here = movement::word_range(&self.buffer, at);
+                if at < word.start {
+                    Selection::new(word.end, here.start.min(at))
+                } else {
+                    Selection::new(word.start, here.end.max(at))
+                }
+            }
+            Drag::Lines(line) => {
+                let to = self.buffer.char_to_line(at);
+                self.select_lines(line, to);
+                self.moved(cx);
+                return;
+            }
+        };
+        sels.remove(ix);
+        sels.push(new);
+        self.buffer.set_selections(sels);
+        self.moved(cx);
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.drag = None;
+    }
+
+    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let line_h = self.geometry.map_or(20., |g| g.line_h);
+        let delta = event.delta.pixel_delta(px(line_h));
+        let (mut dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        let mut dy = dy;
+        if event.modifiers.shift && dx == 0. {
+            dx = dy;
+            dy = 0.;
+        }
+        self.scroll_x -= dx;
+        self.scroll_y -= dy;
+        self.clamp_scroll();
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn clamp_scroll(&mut self) {
+        let Some(g) = self.geometry else { return };
+        let height = f32::from(g.bounds.size.height);
+        let content = (self.buffer.line_count() as f32 + OVERSCROLL_LINES) * g.line_h;
+        self.scroll_y = self.scroll_y.min((content - height).max(0.)).max(0.);
+        let text_w = f32::from(g.bounds.size.width) - (g.text_x - f32::from(g.bounds.origin.x));
+        let wide = (self.widest.min(MAX_DRAWN_COLS) as f32 + 4.) * g.char_w;
+        self.scroll_x = self.scroll_x.min((wide - text_w).max(0.)).max(0.);
+    }
+
+    // ------------------------------------------------------------ frame
+
+    fn sync_blink(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) {
+            self.blink = None;
+            self.caret_on = true;
+            return;
+        }
+        let key = (self.buffer.version(), self.buffer.primary().head);
+        if self.blink.is_some() && key == self.blink_key {
+            return;
+        }
+        self.blink_key = key;
+        self.caret_on = true;
+        self.blink = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CARET_BLINK).await;
+                let alive = this.update(cx, |this, cx| {
+                    this.caret_on = !this.caret_on;
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Lays out the visible lines and everything drawn with them.
+    fn frame(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Frame {
+        let theme = active_theme(window, cx);
+        let colors = EditorColors::new(&theme);
+        let family = mono_family(cx);
+        let mono = font(family);
+        let font_size = px(self.font_size);
+        let run = |len: usize, color: Hsla| TextRun {
+            len,
+            font: mono.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text_system = window.text_system().clone();
+        let char_w = f32::from(
+            text_system
+                .shape_line("0000000000".into(), font_size, &[run(10, colors.text.into())], None)
+                .width,
+        ) / 10.;
+        let line_h = (self.font_size * 1.5).round();
+        let line_count = self.buffer.line_count();
+        let digits = line_count.to_string().len().max(3);
+        let gutter_w = (digits as f32 + 1.) * char_w + 28.;
+        let origin_x = f32::from(bounds.origin.x);
+        let origin_y = f32::from(bounds.origin.y);
+        let width = f32::from(bounds.size.width);
+        let height = f32::from(bounds.size.height);
+        let text_x = origin_x + gutter_w;
+        self.geometry = Some(Geometry { bounds, text_x, char_w, line_h });
+
+        // Syntax tree up to date with the edits.
+        let edits = self.buffer.take_syntax_edits();
+        self.syntax.edit(&edits);
+        self.syntax.reparse(self.buffer.rope());
+
+        // Keep the caret in sight.
+        let tab = self.buffer.tab_size;
+        if self.autoscroll {
+            let head = self.buffer.primary().head;
+            let (line, col) = self.buffer.line_col(head);
+            let x = display_col(&self.buffer.line_text(line), col, tab) as f32 * char_w;
+            let y = line as f32 * line_h;
+            if self.center {
+                if y < self.scroll_y || y + line_h > self.scroll_y + height {
+                    self.scroll_y = y - height / 3.;
+                }
+            } else if y < self.scroll_y {
+                self.scroll_y = y;
+            } else if y + line_h > self.scroll_y + height {
+                self.scroll_y = y + line_h - height;
+            }
+            let text_w = width - gutter_w;
+            let margin = 4. * char_w;
+            if x < self.scroll_x + margin {
+                self.scroll_x = (x - margin).max(0.);
+            } else if x > self.scroll_x + text_w - margin {
+                self.scroll_x = x - text_w + margin;
+            }
+            self.autoscroll = false;
+            self.center = false;
+        }
+        self.clamp_scroll();
+        let (scroll_x, scroll_y) = (self.scroll_x, self.scroll_y);
+
+        let first = (scroll_y / line_h).floor().max(0.) as usize;
+        let last = (((scroll_y + height) / line_h).ceil() as usize + 1).min(line_count);
+        let first = first.min(last);
+        let line_top = |line: usize| origin_y + line as f32 * line_h - scroll_y;
+        let col_x = |col: usize| text_x + col as f32 * char_w - scroll_x;
+
+        let focused = self.focus.is_focused(window);
+        let mut under: Vec<PaintQuad> = Vec::new();
+        let mut over: Vec<PaintQuad> = Vec::new();
+        let rope = self.buffer.rope();
+
+        // Current lines (only for carets, as VS Code).
+        let primary = self.buffer.primary();
+        let caret_lines: Vec<usize> = self
+            .buffer
+            .selections()
+            .iter()
+            .filter(|s| s.is_empty())
+            .map(|s| self.buffer.char_to_line(s.head))
+            .collect();
+        for &line in &caret_lines {
+            if (first..last).contains(&line) {
+                under.push(fill(
+                    Bounds::new(
+                        point(px(origin_x), px(line_top(line))),
+                        size(px(width), px(line_h)),
+                    ),
+                    colors.current_line,
+                ));
+            }
+        }
+
+        // Ranges painted as boxes behind the text: find matches, selections, bracket pair.
+        let boxes = |range: Range<usize>, color: Hsla, quads: &mut Vec<PaintQuad>| {
+            if range.end < self.buffer.line_start(first) {
+                return;
+            }
+            let start_line = self.buffer.char_to_line(range.start);
+            let end_line = self.buffer.char_to_line(range.end);
+            for line in start_line.max(first)..=end_line.min(last.saturating_sub(1)) {
+                let text = self.buffer.line_text(line);
+                let ls = self.buffer.line_start(line);
+                let a = if line == start_line { range.start - ls } else { 0 };
+                let b = if line == end_line { range.end - ls } else { text.chars().count() };
+                let x0 = display_col(&text, a, tab);
+                let mut x1 = display_col(&text, b, tab);
+                if line != end_line {
+                    x1 += 1; // the line break
+                }
+                if x1 <= x0 {
+                    continue;
+                }
+                quads.push(fill(
+                    Bounds::new(
+                        point(px(col_x(x0)), px(line_top(line))),
+                        size(px((x1 - x0) as f32 * char_w), px(line_h)),
+                    ),
+                    color,
+                ));
+            }
+        };
+        let visible_chars = self.buffer.line_start(first)..if last < line_count {
+            self.buffer.line_start(last)
+        } else {
+            self.buffer.len()
+        };
+        for (ix, m) in self.matches.iter().enumerate() {
+            if m.end < visible_chars.start || m.start > visible_chars.end {
+                continue;
+            }
+            let current = self.current_match == Some(ix);
+            let color = if current { colors.find_current } else { colors.find_match };
+            boxes(m.clone(), color.into(), &mut under);
+        }
+        let selection_color: Hsla =
+            if focused { colors.selection.into() } else { colors.selection_inactive.into() };
+        for s in self.buffer.selections() {
+            if !s.is_empty() {
+                boxes(s.range(), selection_color, &mut under);
+            }
+        }
+        if focused && let Some((a, b)) = self.buffer.matching_bracket() {
+            for at in [a, b] {
+                boxes(at..at + 1, Hsla::from(colors.bracket_border).opacity(0.35), &mut under);
+            }
+        }
+
+        // The lines' text, coloured.
+        let byte_start = rope.char_to_byte(visible_chars.start);
+        let byte_end = rope.char_to_byte(visible_chars.end);
+        let spans = self.syntax.highlights(rope, byte_start..byte_end);
+        let mut span_ix = 0;
+        let mut lines: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
+        let marked = self.marked.clone();
+        for line in first..last {
+            let raw = self.buffer.line_text(line);
+            let line_byte = rope.line_to_byte(line);
+            let (mut shown, offsets) = expand_tabs(&raw, tab);
+            // Display byte offset of each source byte boundary.
+            let mut src_to_shown = Vec::with_capacity(raw.len() + 1);
+            for (ci, (bi, c)) in raw.char_indices().enumerate() {
+                for _ in 0..c.len_utf8() {
+                    src_to_shown.push(offsets[ci]);
+                }
+                let _ = bi;
+            }
+            src_to_shown.push(shown.len());
+            let mut cut = shown.len();
+            if shown.chars().count() > MAX_DRAWN_COLS {
+                cut = shown.char_indices().nth(MAX_DRAWN_COLS).map_or(shown.len(), |(i, _)| i);
+                shown.truncate(cut);
+            }
+            if shown.is_empty() {
+                continue;
+            }
+            // Colour runs over the shown text.
+            let mut runs: Vec<TextRun> = Vec::new();
+            let mut pos = 0usize;
+            let line_end_byte = line_byte + raw.len();
+            while span_ix < spans.len() && spans[span_ix].0.end <= line_byte {
+                span_ix += 1;
+            }
+            let mut k = span_ix;
+            while k < spans.len() && spans[k].0.start < line_end_byte {
+                let (r, hl) = &spans[k];
+                let s = src_to_shown[r.start.max(line_byte) - line_byte].min(cut);
+                let e = src_to_shown[r.end.min(line_end_byte) - line_byte].min(cut);
+                if s > pos {
+                    runs.push(run(s - pos, colors.text.into()));
+                }
+                if e > s.max(pos) {
+                    runs.push(run(e - s.max(pos), colors.syntax(*hl).into()));
+                    pos = e;
+                }
+                k += 1;
+            }
+            if pos < shown.len() {
+                runs.push(run(shown.len() - pos, colors.text.into()));
+            }
+            // The IME's composition is underlined.
+            if let Some(m) = marked.as_ref() {
+                let ls = self.buffer.line_start(line);
+                let le = ls + raw.chars().count();
+                if m.start <= le && m.end >= ls && !m.is_empty() {
+                    let a = offsets[m.start.max(ls) - ls].min(cut);
+                    let b = offsets[m.end.min(le) - ls].min(cut);
+                    runs = underline_runs(runs, a..b, colors.text.into());
+                }
+            }
+            let shaped = text_system.shape_line(SharedString::from(shown), font_size, &runs, None);
+            lines.push((point(px(col_x(0)), px(line_top(line))), shaped));
+        }
+
+        // Gutter numbers and problem marks.
+        let active_lines: Vec<usize> =
+            self.buffer.selections().iter().map(|s| self.buffer.char_to_line(s.head)).collect();
+        let mut gutter: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
+        let mut gutter_quads: Vec<PaintQuad> = Vec::new();
+        for line in first..last {
+            let number = (line + 1).to_string();
+            let mark = self.marks.iter().filter(|m| m.line == line).map(|m| m.severity).min();
+            let color: Hsla = match mark {
+                Some(Severity::Error) => colors.error.into(),
+                Some(Severity::Warning) => colors.warning.into(),
+                _ if active_lines.contains(&line) => colors.gutter_active.into(),
+                _ => colors.gutter_text.into(),
+            };
+            let len = number.len();
+            let shaped = text_system.shape_line(number.into(), font_size, &[run(len, color)], None);
+            let x = origin_x + gutter_w - 16. - len as f32 * char_w;
+            gutter.push((point(px(x), px(line_top(line))), shaped));
+            if let Some(severity) = mark {
+                let dot: Hsla = match severity {
+                    Severity::Error => colors.error.into(),
+                    Severity::Warning => colors.warning.into(),
+                    Severity::Info => colors.info.into(),
+                };
+                let d = 6.;
+                gutter_quads.push(
+                    fill(
+                        Bounds::new(
+                            point(px(origin_x + 6.), px(line_top(line) + (line_h - d) / 2.)),
+                            size(px(d), px(d)),
+                        ),
+                        dot,
+                    )
+                    .corner_radii(px(d / 2.)),
+                );
+            }
+        }
+
+        // Carets.
+        if focused && self.caret_on {
+            for s in self.buffer.selections() {
+                let (line, col) = self.buffer.line_col(s.head);
+                if !(first..last).contains(&line) {
+                    continue;
+                }
+                let x = col_x(display_col(&self.buffer.line_text(line), col, tab));
+                let w = if *s == primary { 2. } else { 1.5 };
+                over.push(fill(
+                    Bounds::new(point(px(x - 0.5), px(line_top(line))), size(px(w), px(line_h))),
+                    colors.caret,
+                ));
+            }
+        }
+
+        // Scrollbar thumbs (drawn only when there is something to scroll).
+        let mut bars: Vec<PaintQuad> = Vec::new();
+        let content_h = (line_count as f32 + OVERSCROLL_LINES) * line_h;
+        if content_h > height + 1. {
+            let thumb_h = (height * height / content_h).max(24.);
+            let y = origin_y + (height - thumb_h) * (scroll_y / (content_h - height)).clamp(0., 1.);
+            bars.push(
+                fill(
+                    Bounds::new(
+                        point(px(origin_x + width - 10.), px(y)),
+                        size(px(8.), px(thumb_h)),
+                    ),
+                    colors.scrollbar,
+                )
+                .corner_radii(px(4.)),
+            );
+            // Problems and the current find match on the track.
+            for m in &self.marks {
+                let y = origin_y + height * (m.line as f32 / line_count.max(1) as f32);
+                let c = if m.severity == Severity::Error { colors.error } else { colors.warning };
+                bars.push(fill(
+                    Bounds::new(point(px(origin_x + width - 6.), px(y)), size(px(6.), px(2.))),
+                    c,
+                ));
+            }
+        }
+        let text_w = width - gutter_w;
+        let content_w = (self.widest.min(MAX_DRAWN_COLS) as f32 + 4.) * char_w;
+        if content_w > text_w + 1. {
+            let thumb_w = (text_w * text_w / content_w).max(24.);
+            let x = text_x + (text_w - thumb_w) * (scroll_x / (content_w - text_w)).clamp(0., 1.);
+            bars.push(
+                fill(
+                    Bounds::new(
+                        point(px(x), px(origin_y + height - 10.)),
+                        size(px(thumb_w), px(8.)),
+                    ),
+                    colors.scrollbar,
+                )
+                .corner_radii(px(4.)),
+            );
+        }
+
+        let text_bounds = Bounds::new(
+            point(px(text_x - 2.), bounds.origin.y),
+            size(px((width - gutter_w + 2.).max(0.)), bounds.size.height),
+        );
+        Frame {
+            bg: colors.bg.into(),
+            line_h,
+            text_bounds,
+            under,
+            lines,
+            over,
+            gutter,
+            gutter_quads,
+            bars,
+            focus: self.focus.clone(),
+        }
+    }
+
+    /// The window bounds of a char range's first line (for the IME window).
+    fn range_bounds(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
+        let g = self.geometry?;
+        let (line, col) = self.buffer.line_col(range.start);
+        let text = self.buffer.line_text(line);
+        let tab = self.buffer.tab_size;
+        let x = g.text_x + display_col(&text, col, tab) as f32 * g.char_w - self.scroll_x;
+        let y = f32::from(g.bounds.origin.y) + line as f32 * g.line_h - self.scroll_y;
+        let end_col = if self.buffer.char_to_line(range.end) == line {
+            display_col(&text, range.end - self.buffer.line_start(line), tab)
+        } else {
+            text.chars().count()
+        };
+        let w = ((end_col as f32 - display_col(&text, col, tab) as f32) * g.char_w).max(2.);
+        Some(Bounds::new(point(px(x), px(y)), size(px(w), px(g.line_h))))
+    }
+
+    fn utf16_to_char(&self, utf16: usize) -> usize {
+        let rope = self.buffer.rope();
+        rope.utf16_cu_to_char(utf16.min(rope.len_utf16_cu()))
+    }
+
+    fn char_to_utf16(&self, at: usize) -> usize {
+        let rope = self.buffer.rope();
+        rope.char_to_utf16_cu(at.min(rope.len_chars()))
+    }
+
+    fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
+        let start = self.utf16_to_char(range.start);
+        start..self.utf16_to_char(range.end).max(start)
+    }
+}
+
+fn remember_copy(text: &str, whole: bool) {
+    if let Ok(mut last) = LAST_COPY.lock() {
+        *last = Some((text.to_string(), whole));
+    }
+}
+
+fn widest_line(buffer: &Buffer) -> usize {
+    let tab = buffer.tab_size;
+    let rope = buffer.rope();
+    // Very long files: the first lines give a good enough estimate.
+    rope.lines().take(50_000).map(|l| line_width(l.chars(), tab)).max().unwrap_or(0)
+}
+
+/// Splits `runs` so `range` (shown bytes) is underlined.
+fn underline_runs(runs: Vec<TextRun>, range: Range<usize>, color: Hsla) -> Vec<TextRun> {
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut at = 0;
+    for run in runs {
+        let (s, e) = (at, at + run.len);
+        at = e;
+        let cuts = [s, range.start.clamp(s, e), range.end.clamp(s, e), e];
+        for w in cuts.windows(2) {
+            if w[1] > w[0] {
+                let inside = w[0] >= range.start && w[1] <= range.end;
+                out.push(TextRun {
+                    len: w[1] - w[0],
+                    underline: inside.then_some(UnderlineStyle {
+                        color: Some(color),
+                        thickness: px(1.),
+                        wavy: false,
+                    }),
+                    ..run.clone()
+                });
+            }
+        }
+    }
+    out
+}
+
+/// One frame's drawing, built in prepaint.
+struct Frame {
+    bg: Hsla,
+    line_h: f32,
+    text_bounds: Bounds<Pixels>,
+    under: Vec<PaintQuad>,
+    lines: Vec<(Point<Pixels>, ShapedLine)>,
+    over: Vec<PaintQuad>,
+    gutter: Vec<(Point<Pixels>, ShapedLine)>,
+    gutter_quads: Vec<PaintQuad>,
+    bars: Vec<PaintQuad>,
+    focus: FocusHandle,
+}
+
+impl Render for CodeEditor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_blink(window, cx);
+        let entity = cx.entity();
+        let paint_entity = entity.clone();
+        div()
+            .id("code-editor")
+            .key_context(EDITOR_CONTEXT)
+            .track_focus(&self.focus)
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .cursor(CursorStyle::IBeam)
+            .on_action(cx.listener(Self::move_left))
+            .on_action(cx.listener(Self::move_right))
+            .on_action(cx.listener(Self::move_up))
+            .on_action(cx.listener(Self::move_down))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::home))
+            .on_action(cx.listener(Self::end))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::select_page_up))
+            .on_action(cx.listener(Self::select_page_down))
+            .on_action(cx.listener(Self::doc_start))
+            .on_action(cx.listener(Self::doc_end))
+            .on_action(cx.listener(Self::select_doc_start))
+            .on_action(cx.listener(Self::select_doc_end))
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::newline_below))
+            .on_action(cx.listener(Self::newline_above))
+            .on_action(cx.listener(Self::indent))
+            .on_action(cx.listener(Self::outdent))
+            .on_action(cx.listener(Self::toggle_comment))
+            .on_action(cx.listener(Self::move_line_up))
+            .on_action(cx.listener(Self::move_line_down))
+            .on_action(cx.listener(Self::copy_line_up))
+            .on_action(cx.listener(Self::copy_line_down))
+            .on_action(cx.listener(Self::delete_line))
+            .on_action(cx.listener(Self::select_line))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::add_caret_above))
+            .on_action(cx.listener(Self::add_caret_below))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::escape))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::zoom_reset))
+            .on_action(cx.listener(Self::character_palette))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        entity.update(cx, |this, cx| this.frame(bounds, window, cx))
+                    },
+                    move |bounds, frame, window, cx| {
+                        window.handle_input(
+                            &frame.focus,
+                            ElementInputHandler::new(bounds, paint_entity.clone()),
+                            cx,
+                        );
+                        window.paint_quad(fill(bounds, frame.bg));
+                        let line_h = px(frame.line_h);
+                        window.with_content_mask(
+                            Some(gpui::ContentMask { bounds: frame.text_bounds }),
+                            |window| {
+                                for quad in frame.under {
+                                    window.paint_quad(quad);
+                                }
+                                for (origin, line) in &frame.lines {
+                                    line.paint(*origin, line_h, window, cx).ok();
+                                }
+                                for quad in frame.over {
+                                    window.paint_quad(quad);
+                                }
+                            },
+                        );
+                        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+                            for quad in frame.gutter_quads {
+                                window.paint_quad(quad);
+                            }
+                            for (origin, line) in &frame.gutter {
+                                line.paint(*origin, line_h, window, cx).ok();
+                            }
+                            for quad in frame.bars {
+                                window.paint_quad(quad);
+                            }
+                        });
+                    },
+                )
+                .size_full(),
+            )
+    }
+}
+
+impl EntityInputHandler for CodeEditor {
+    fn text_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        actual_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let range = self.range_from_utf16(&range_utf16);
+        actual_range.replace(self.char_to_utf16(range.start)..self.char_to_utf16(range.end));
+        Some(self.buffer.slice(range))
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let s = self.buffer.primary();
+        Some(UTF16Selection {
+            range: self.char_to_utf16(s.start())..self.char_to_utf16(s.end()),
+            reversed: s.reversed(),
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked.as_ref().map(|m| self.char_to_utf16(m.start)..self.char_to_utf16(m.end))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.marked = None;
+        cx.notify();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = crate::textfile::normalize(new_text);
+        let range = range_utf16.map(|r| self.range_from_utf16(&r)).or(self.marked.take());
+        match range {
+            Some(range) => {
+                self.buffer.apply(vec![(range, text)], EditKind::Typing, |_, ranges| {
+                    vec![Selection::caret(ranges[0].end)]
+                });
+            }
+            None => {
+                let mut chars = text.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) => self.buffer.type_char(c),
+                    _ => self.buffer.insert(&text),
+                }
+            }
+        }
+        self.edited(cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range_utf16: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range_utf16: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let range = range_utf16
+            .map(|r| self.range_from_utf16(&r))
+            .or(self.marked.clone())
+            .unwrap_or_else(|| self.buffer.primary().range());
+        let mut inserted = range.start..range.start;
+        self.buffer.apply(vec![(range, new_text.to_string())], EditKind::Typing, |_, ranges| {
+            inserted = ranges[0].clone();
+            vec![Selection::caret(ranges[0].end)]
+        });
+        if let Some(sel) = new_selected_range_utf16 {
+            // Offsets within the new text, in UTF-16.
+            let to_char = |u: usize| {
+                let mut units = 0;
+                let mut chars = 0;
+                for c in new_text.chars() {
+                    if units >= u {
+                        break;
+                    }
+                    units += c.len_utf16();
+                    chars += 1;
+                }
+                chars
+            };
+            let a = inserted.start + to_char(sel.start);
+            let b = inserted.start + to_char(sel.end);
+            self.buffer.set_selections(vec![Selection::new(a, b.max(a))]);
+        }
+        self.edited(cx);
+        self.marked = (!new_text.is_empty()).then_some(inserted);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        let range = self.range_from_utf16(&range_utf16);
+        self.range_bounds(range)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.char_to_utf16(self.offset_at(point)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn underlines_split_runs() {
+        let base = TextRun {
+            len: 10,
+            font: font("Mono"),
+            color: Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs =
+            underline_runs(vec![base.clone(), TextRun { len: 5, ..base }], 8..12, Hsla::default());
+        let lens: Vec<(usize, bool)> =
+            runs.iter().map(|r| (r.len, r.underline.is_some())).collect();
+        assert_eq!(lens, vec![(8, false), (2, true), (2, true), (3, false)]);
+    }
+}

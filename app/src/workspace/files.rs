@@ -1,27 +1,23 @@
 //! Side pane → Files: the focused chat's folder as a tree with a filter, and
-//! the files the user opens, as tabs, with line numbers. Changed files and
+//! the code editor (bhippi-editor) for the files the user opens. Changed files and
 //! the folders holding them are marked in amber.
 
 use bhippi_ui::kit::Ellipsis as _;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use bhippi_editor::tasks::Task;
+use bhippi_editor::{EditorPanel, PanelEvent};
 use bhippi_git::Change;
+use bhippi_terminal::TabId;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{
-    BUTTON_H, RADIUS_SM, TAB_H, TEXT_META, TEXT_UI, TOOLBAR_H, Theme, mono_family,
-};
+use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, TEXT_META, TEXT_UI, TOOLBAR_H, Theme, mono_family};
 use bhippi_ui::{TextInput, TextInputEvent};
-use gpui::{AnyElement, AppContext as _, Context, Focusable, Window, div, prelude::*, px};
+use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable, Window, div, prelude::*, px};
 
-use super::Workspace;
-use super::diff_pane::empty_state;
 use super::file_tree::{Tree, ancestors};
+use super::{PaneTab, Workspace};
 
-/// Files read for the viewer are cut off past this size.
-const MAX_FILE_BYTES: usize = 2 * 1024 * 1024;
-/// Lines drawn in the viewer.
-const MAX_VIEW_LINES: usize = 5000;
 /// Files listed when walking a folder that is not a git repository.
 const MAX_WALK: usize = 20_000;
 /// Width of the tree column.
@@ -34,16 +30,12 @@ pub struct BrowserState {
     pub tree: Option<Result<Tree, String>>,
     pub open_dirs: HashSet<String>,
     pub filter: Option<gpui::Entity<TextInput>>,
-    /// Open files, left to right, and which one is shown.
-    pub tabs: Vec<OpenFile>,
-    pub active: usize,
+    /// The code editor beside the tree (made the first time it is needed).
+    pub editor: Option<Entity<EditorPanel>>,
+    /// Builds and runs started from the editor: their terminal tab and
+    /// the log their output is copied to.
+    pub runs: Vec<(TabId, PathBuf)>,
     generation: u64,
-}
-
-pub struct OpenFile {
-    pub path: String,
-    /// The file's lines once read, or why it could not be shown.
-    pub lines: Option<Result<Vec<String>, String>>,
 }
 
 impl Workspace {
@@ -56,7 +48,13 @@ impl Workspace {
         };
         if self.browser.dir.as_ref() != Some(&dir) {
             let filter = self.browser.filter.take();
-            self.browser = BrowserState { dir: Some(dir.clone()), filter, ..Default::default() };
+            let editor = self.browser.editor.take();
+            let runs = std::mem::take(&mut self.browser.runs);
+            self.browser =
+                BrowserState { dir: Some(dir.clone()), filter, editor, runs, ..Default::default() };
+            if let Some(editor) = &self.browser.editor {
+                editor.update(cx, |e, cx| e.set_root(Some(dir.clone()), cx));
+            }
         }
         self.browser.generation += 1;
         let generation = self.browser.generation;
@@ -105,45 +103,155 @@ impl Workspace {
         self.browser.filter = Some(input);
     }
 
-    /// Opens `path` (relative to the chat's folder) in a viewer tab, or shows
-    /// its tab when it is already open.
-    pub fn open_file(&mut self, path: &str, cx: &mut Context<Self>) {
-        if let Some(ix) = self.browser.tabs.iter().position(|t| t.path == path) {
-            self.browser.active = ix;
-            cx.notify();
-            return;
+    /// The Editor panel, made (and wired to the terminal) the first time.
+    pub(super) fn ensure_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorPanel> {
+        if let Some(editor) = &self.browser.editor {
+            return editor.clone();
         }
+        let root = self.browser.dir.clone().or_else(|| self.focused_dir());
+        let editor = cx.new(|cx| {
+            let mut panel = EditorPanel::new(cx);
+            panel.set_root(root, cx);
+            panel
+        });
+        cx.subscribe_in(&editor, window, |this, _, event: &PanelEvent, window, cx| match event {
+            PanelEvent::RunTask { task, cwd } => this.run_editor_task(task, cwd, window, cx),
+            PanelEvent::ActiveFile(_) => cx.notify(),
+        })
+        .detach();
+        self.browser.editor = Some(editor.clone());
+        editor
+    }
+
+    /// Opens `path` (relative to the chat's folder) in an editor tab, or
+    /// shows its tab when it is already open.
+    pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.browser.dir.clone().or_else(|| self.focused_dir()) else { return };
         self.browser.dir = Some(dir.clone());
         for folder in ancestors(path) {
             self.browser.open_dirs.insert(folder);
         }
-        self.browser.tabs.push(OpenFile { path: path.to_string(), lines: None });
-        self.browser.active = self.browser.tabs.len() - 1;
-        let full = dir.join(native(path));
-        let task = cx.background_spawn(async move { read_lines(&full) });
-        let path = path.to_string();
-        cx.spawn(async move |this, cx| {
-            let lines = task.await;
-            this.update(cx, |this, cx| {
-                if let Some(tab) = this.browser.tabs.iter_mut().find(|t| t.path == path) {
-                    tab.lines = Some(lines);
-                    cx.notify();
-                }
-            })
-            .ok();
-        })
-        .detach();
+        let editor = self.ensure_editor(window, cx);
+        editor.update(cx, |e, cx| {
+            e.set_root(Some(dir), cx);
+            e.open(path, None, cx);
+        });
         cx.notify();
     }
 
-    fn close_file(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if ix >= self.browser.tabs.len() {
+    /// Runs an editor task (build, run) in a Terminal tab, copying its
+    /// output to a log that fills the Problems list when it ends.
+    fn run_editor_task(
+        &mut self,
+        task: &Task,
+        cwd: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let fail = |this: &mut Self, message: String, cx: &mut Context<Self>| {
+            if let Some(editor) = &this.browser.editor {
+                editor.update(cx, |e, cx| e.finish_run(&message, false, cx));
+            }
+            this.error = Some(message.into());
+            cx.notify();
+        };
+        let slot = self.browser.runs.len() % 8;
+        let dir = self.data_dir.join("editor-runs").join(slot.to_string());
+        let log = dir.join("output.log");
+        let wrapper = bhippi_editor::tasks::wrapper(&task.command, &dir, &log);
+        let written = std::fs::create_dir_all(&dir).and_then(|()| {
+            let _ = std::fs::remove_file(&log);
+            wrapper.files.iter().try_for_each(|(name, text)| std::fs::write(dir.join(name), text))
+        });
+        if let Err(err) = written {
+            fail(self, format!("Could not prepare {}: {err}", task.label), cx);
             return;
         }
-        self.browser.tabs.remove(ix);
-        if self.browser.active > ix || self.browser.active >= self.browser.tabs.len() {
-            self.browser.active = self.browser.active.saturating_sub(1);
+        self.show_panel(PaneTab::Terminal, window, cx);
+        let Some(tabs) = self.terminals.clone() else { return };
+        let result = tabs.update(cx, |tabs, cx| {
+            tabs.new_program(
+                task.label.clone(),
+                wrapper.program.clone(),
+                wrapper.args.clone(),
+                Some(cwd.to_path_buf()),
+                Vec::new(),
+                window,
+                cx,
+            )
+        });
+        match result {
+            Ok(tab) => {
+                self.browser.runs.retain(|(_, l)| *l != log);
+                self.browser.runs.push((tab, log));
+            }
+            Err(err) => fail(self, format!("Could not start {}: {err}", task.label), cx),
+        }
+    }
+
+    /// Smoke screens of the editor once its file has loaded:
+    /// `pane-editor` (an edit, so the tab shows its dirty dot, and three
+    /// carets), `pane-editor-find` (the find bar with "word") and
+    /// `pane-editor-problems` (made-up cargo output in the Problems list).
+    /// Nothing is saved, built or run.
+    pub fn demo_editor(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
+        const OUTPUT: &str = "   Compiling demo v0.1.0\n\
+error[E0425]: cannot find value `total` in this scope\n --> src/main.rs:14:31\n\
+warning: unused variable: `counter`\n --> src/main.rs:11:13\n\
+warning: field `words` is never read\n --> src/main.rs:8:5\n\
+error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnings emitted\n";
+        let panel = self.ensure_editor(window, cx);
+        if mode == "pane-editor-problems" {
+            panel.update(cx, |p, cx| p.finish_run(OUTPUT, false, cx));
+        }
+        let mode = mode.to_string();
+        cx.spawn_in(window, async move |_, cx| {
+            for _ in 0..100 {
+                cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+                let done = cx
+                    .update(|window, cx| {
+                        panel.update(cx, |p, cx| {
+                            let Some(code) = p.active_editor() else { return false };
+                            match mode.as_str() {
+                                "pane-editor-find" => p.set_find_query("word", window, cx),
+                                "pane-editor" => code.update(cx, |e, cx| {
+                                    e.go_to(12, 4, cx);
+                                    e.edit(cx, |b| {
+                                        b.insert("// Edited in Bhippi.\n    ");
+                                        b.add_caret_vertically(true);
+                                        b.add_caret_vertically(true);
+                                    });
+                                }),
+                                _ => {}
+                            }
+                            true
+                        })
+                    })
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A terminal tab ended: when it was an editor run, its output goes to
+    /// the Problems list.
+    pub(super) fn editor_run_exited(&mut self, tab: TabId, success: bool, cx: &mut Context<Self>) {
+        let Some(ix) = self.browser.runs.iter().position(|(t, _)| *t == tab) else { return };
+        let (_, log) = self.browser.runs.remove(ix);
+        let output = std::fs::read(&log)
+            .ok()
+            .and_then(|bytes| bhippi_editor::textfile::decode(&bytes).ok())
+            .map(|d| d.text)
+            .unwrap_or_default();
+        if let Some(editor) = &self.browser.editor {
+            editor.update(cx, |e, cx| e.finish_run(&output, success, cx));
         }
         cx.notify();
     }
@@ -204,133 +312,24 @@ impl Workspace {
         )
     }
 
-    /// Open files as tabs over the shown file, or the empty state.
+    /// The editor (tabs, code, find, problems), or the empty state.
     fn render_viewer(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let Some(open) = self.browser.tabs.get(self.browser.active) else {
-            return div()
+        match &self.browser.editor {
+            Some(editor) if editor.read(cx).has_tabs() => div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(editor.clone())
+                .into_any_element(),
+            _ => div()
                 .flex()
                 .flex_1()
                 .min_w_0()
                 .child(self.render_files_empty(theme, cx))
-                .into_any_element();
-        };
-
-        let mut strip = div()
-            .id("file-tabs")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .h(px(TOOLBAR_H))
-            .px_1p5()
-            .overflow_x_scroll()
-            .border_b_1()
-            .border_color(theme.border);
-        for (ix, tab) in self.browser.tabs.iter().enumerate() {
-            let active = ix == self.browser.active;
-            let hover = theme.bg_hover;
-            let name = tab.path.rsplit('/').next().unwrap_or(&tab.path).to_string();
-            strip = strip.child(
-                div()
-                    .id(("file-tab", ix))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .h(px(TAB_H))
-                    .pl_2p5()
-                    .pr_1()
-                    .rounded(px(RADIUS_SM))
-                    .text_size(px(TEXT_UI))
-                    .cursor_pointer()
-                    .when(active, |s| s.bg(theme.bg_active))
-                    .when(!active, |s| s.text_color(theme.text_muted).hover(move |s| s.bg(hover)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.browser.active = ix;
-                        cx.notify();
-                    }))
-                    .child(name)
-                    .child(
-                        div()
-                            .id(("file-tab-close", ix))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(18.))
-                            .rounded(px(4.))
-                            .hover(|s| s.bg(theme.bg_hover))
-                            .child(icon(Icon::Close).size(px(12.)).text_color(theme.text_faint))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.close_file(ix, cx);
-                            })),
-                    ),
-            );
+                .into_any_element(),
         }
-
-        let body = match &open.lines {
-            None => empty_state(Icon::Loader, "Opening…", "", theme),
-            Some(Err(message)) => empty_state(Icon::File, "Cannot show this file", message, theme),
-            Some(Ok(lines)) => {
-                let digits = lines.len().max(1).to_string().len();
-                let number_w = 14. + 7.5 * digits as f32;
-                // As wide as the longest line: long lines scroll sideways (Shift+wheel).
-                let mut column = div()
-                    .flex()
-                    .flex_col()
-                    .flex_none()
-                    .min_w_full()
-                    .py_1()
-                    .font_family(mono_family(cx))
-                    .text_size(px(12.))
-                    .line_height(px(19.));
-                let language = bhippi_ui::syntax::Language::from_path(&open.path);
-                let mut syntax_state = bhippi_ui::syntax::LineState::default();
-                for (n, line) in lines.iter().take(MAX_VIEW_LINES).enumerate() {
-                    let text =
-                        if line.is_empty() { " ".to_string() } else { line.replace('\t', "    ") };
-                    let marks =
-                        bhippi_ui::syntax::highlights(&text, language, &mut syntax_state, theme);
-                    column = column.child(
-                        div()
-                            .flex()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(number_w))
-                                    .pr_3()
-                                    .text_right()
-                                    .text_color(theme.text_faint)
-                                    .child((n + 1).to_string()),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .pr_4()
-                                    .whitespace_nowrap()
-                                    .text_color(theme.text)
-                                    .child(gpui::StyledText::new(text).with_highlights(marks)),
-                            ),
-                    );
-                }
-                if lines.len() > MAX_VIEW_LINES {
-                    column =
-                        column.child(div().px_4().py_2().text_color(theme.text_muted).child(
-                            format!("{} more lines not shown", lines.len() - MAX_VIEW_LINES),
-                        ));
-                }
-                div()
-                    .id(gpui::SharedString::from(format!("file-view-{}", open.path)))
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_scroll()
-                    .child(column)
-                    .into_any_element()
-            }
-        };
-
-        div().flex().flex_col().flex_1().min_w_0().child(strip).child(body).into_any_element()
     }
 
     /// The filter box over the folder tree.
@@ -392,8 +391,9 @@ impl Workspace {
                 } else {
                     let changed: Vec<(&str, Change)> =
                         self.changes.files().iter().map(|f| (f.path.as_str(), f.change)).collect();
-                    let active =
-                        self.browser.tabs.get(self.browser.active).map(|t| t.path.as_str());
+                    let active_path =
+                        self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path());
+                    let active = active_path.as_deref();
                     let mut list = div().flex().flex_col().pb_2();
                     for (ix, row) in rows.into_iter().enumerate() {
                         let change = if row.is_dir {
@@ -464,14 +464,14 @@ impl Workspace {
             .cursor_pointer()
             .when(selected, |s| s.bg(theme.bg_active))
             .when(!selected, |s| s.hover(move |s| s.bg(hover)))
-            .on_click(cx.listener(move |this, _, _, cx| {
+            .on_click(cx.listener(move |this, _, window, cx| {
                 if is_dir {
                     if !this.browser.open_dirs.remove(&path) {
                         this.browser.open_dirs.insert(path.clone());
                     }
                     cx.notify();
                 } else {
-                    this.open_file(&path, cx);
+                    this.open_file(&path, window, cx);
                 }
             }))
             .child(if row.is_dir {
@@ -511,26 +511,6 @@ fn tree_note(text: &str, theme: &Theme) -> AnyElement {
         .text_color(theme.text_muted)
         .child(text.to_string())
         .into_any_element()
-}
-
-fn native(path: &str) -> PathBuf {
-    if cfg!(windows) { PathBuf::from(path.replace('/', "\\")) } else { PathBuf::from(path) }
-}
-
-/// A file's lines for the viewer; binary and very large files are refused.
-fn read_lines(path: &Path) -> Result<Vec<String>, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_FILE_BYTES {
-        return Err(format!(
-            "It is {} MB; files over 2 MB are not shown.",
-            bytes.len() / (1024 * 1024)
-        ));
-    }
-    if bytes.iter().take(8192).any(|b| *b == 0) {
-        return Err("It is a binary file.".into());
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(text.lines().map(|l| l.trim_end_matches('\r').to_string()).collect())
 }
 
 /// Every file under `dir`, for folders that are not git repositories.

@@ -28,6 +28,7 @@ bhippi-computer.workspace = true
 bhippi-updater.workspace = true
 bhippi-github.workspace = true
 bhippi-pets.workspace = true
+bhippi-editor.workspace = true
 semver = "1"
 raw-window-handle = "0.6"
 anyhow.workspace = true
