@@ -16,6 +16,7 @@ mod shell;
 mod shortcuts;
 mod smoke;
 mod splash;
+mod terminal_launch;
 mod tray;
 mod workspace;
 

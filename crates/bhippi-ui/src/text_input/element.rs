@@ -433,7 +433,18 @@ impl Element for TextElement {
             &mut prepaint.layout,
             InputLayout::new(Vec::new(), line_height, true, None),
         );
-        self.input.update(cx, |input, _| input.last_layout = Some(layout));
+        self.input.update(cx, |input, cx| {
+            let rows = |l: &Option<InputLayout>| {
+                l.as_ref().filter(|l| !l.is_placeholder).map_or(1, InputLayout::row_count)
+            };
+            let before = rows(&input.last_layout);
+            input.last_layout = Some(layout);
+            // A soft wrap added or removed a row: views that lay out around
+            // the box (the home screen's chips) redraw with the new height.
+            if rows(&input.last_layout) != before {
+                cx.notify();
+            }
+        });
     }
 }
 

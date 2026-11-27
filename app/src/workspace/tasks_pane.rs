@@ -374,7 +374,11 @@ impl Workspace {
             );
         }
         for task in &running {
-            body = body.child(self.render_task_card(chat_id, task, now, theme, cx));
+            body = body.child(if task.kind == TaskKind::Command {
+                self.render_command_task(chat_id, task, now, true, theme, cx)
+            } else {
+                self.render_task_card(chat_id, task, now, theme, cx)
+            });
         }
         // Finished, folded until opened.
         let finished_key = "finished".to_string();
@@ -403,7 +407,11 @@ impl Workspace {
         if finished_open {
             let mut list = div().flex().flex_col().pl_3();
             for task in finished.iter().rev() {
-                list = list.child(self.task_row(chat_id, task, now, theme, cx));
+                list = list.child(if task.kind == TaskKind::Command {
+                    self.render_command_task(chat_id, task, now, false, theme, cx)
+                } else {
+                    self.task_row(chat_id, task, now, theme, cx)
+                });
             }
             body = body.child(list);
         }
@@ -459,7 +467,7 @@ impl Workspace {
                     .gap_1()
                     .cursor_pointer()
                     .text_size(px(TEXT_UI))
-                    .child(div().min_w_0().truncate().child(task.description.clone()))
+                    .child(div().min_w_0().truncate().child(task_label(&task.description)))
                     .child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_faint))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if task_kind_is_agent(this, &open_chat, &open_id, cx) {
@@ -718,7 +726,7 @@ impl Workspace {
             .when(agent, |r| r.cursor_pointer().hover(move |s| s.bg(hover)))
             .text_size(px(TEXT_UI))
             .child(div().size(px(8.)).flex_none().rounded_full().bg(task_color(task.state, theme)))
-            .child(div().flex_1().min_w_0().ellipsis().child(task.description.clone()))
+            .child(div().flex_1().min_w_0().ellipsis().child(task_label(&task.description)))
             .children(task.elapsed_ms(now).map(|ms| {
                 div()
                     .flex_none()
@@ -733,6 +741,154 @@ impl Workspace {
                     }))
             })
             .into_any_element()
+    }
+
+    /// A background command as one row: dot, a one-line label (Claude's
+    /// description, else the command's first line), elapsed time and, while
+    /// it runs, a stop button. A click opens the full command (with Copy)
+    /// and its output under it; another click folds it again.
+    fn render_command_task(
+        &self,
+        chat_id: &str,
+        task: &TaskInfo,
+        now: i64,
+        running: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = task.task_id.clone();
+        let key = command_key(&id);
+        let open = self.tasks.open.contains(&key);
+        let hover = theme.bg_hover;
+        let stop = (running && task.stoppable).then(|| {
+            let (chat, task_id) = (chat_id.to_string(), id.clone());
+            stop_square(SharedString::from(format!("cmd-stop-{id}")), theme).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.core.stop_task(&chat, &task_id);
+                    cx.notify();
+                },
+            ))
+        });
+        let row = div()
+            .id(SharedString::from(format!("cmd-row-{id}")))
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_h(px(32.))
+            .px_1()
+            .rounded(px(RADIUS_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .text_size(px(TEXT_UI))
+            .child(
+                icon(if open { Icon::ChevronDown } else { Icon::ChevronRight })
+                    .size(px(13.))
+                    .text_color(theme.text_faint),
+            )
+            .child(div().size(px(8.)).flex_none().rounded_full().bg(task_color(task.state, theme)))
+            .child(div().flex_1().min_w_0().ellipsis().child(task_label(&task.description)))
+            .children(task.elapsed_ms(now).map(|ms| {
+                div()
+                    .flex_none()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(elapsed_label(ms / 1000))
+            }))
+            .children(stop)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                toggle(&mut this.tasks.open, &key);
+                cx.notify();
+            }));
+        let detail = open.then(|| {
+            let (command, output) = self.command_of(chat_id, task, cx);
+            let mono = mono_font(cx);
+            let copy = command.clone();
+            let block = |id: String, text: String| {
+                div()
+                    .id(SharedString::from(id))
+                    .max_h(px(COMMAND_MAX_H))
+                    .overflow_y_scroll()
+                    .px_2()
+                    .py_1p5()
+                    .rounded(px(RADIUS_SM))
+                    .bg(theme.code_bg)
+                    .font(mono.clone())
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(text)
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .ml(px(20.))
+                .mr_1()
+                .mb_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(div().flex_1().child("Command"))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("cmd-copy-{id}")))
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_1p5()
+                                .h(px(22.))
+                                .rounded(px(RADIUS_SM))
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .text_color(theme.text_muted)
+                                .child("Copy")
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                        copy.clone(),
+                                    ));
+                                }),
+                        ),
+                )
+                .child(block(format!("cmd-text-{id}"), command))
+                .when(!output.trim().is_empty(), |d| {
+                    d.child(
+                        div().text_size(px(TEXT_META)).text_color(theme.text_faint).child("Output"),
+                    )
+                    .child(block(format!("cmd-out-{id}"), output.trim_end().to_string()))
+                })
+        });
+        div().flex().flex_col().child(row).children(detail).into_any_element()
+    }
+
+    /// A background command's full text and output: from its tool call in
+    /// the chat (the task id is the call's id), else the task's own text.
+    fn command_of(&self, chat_id: &str, task: &TaskInfo, cx: &gpui::App) -> (String, String) {
+        let call = self.task_source(chat_id).and_then(|v| {
+            v.read(cx).transcript().items().iter().find_map(|item| match item {
+                TranscriptItem::Tool(tool) if tool.tool_call_id == task.task_id => {
+                    Some(tool.clone())
+                }
+                _ => None,
+            })
+        });
+        let command = call
+            .as_ref()
+            .and_then(|t| command_text(t.input.as_deref()))
+            .unwrap_or_else(|| task.description.clone());
+        let mut output = call.map(|t| t.output).unwrap_or_default();
+        if let Some(summary) = &task.summary
+            && !output.contains(summary.as_str())
+        {
+            if !output.is_empty() {
+                output.push('\n');
+            }
+            output.push_str(summary);
+        }
+        (command, output)
     }
 
     fn render_task_detail(
@@ -761,7 +917,7 @@ impl Workspace {
             .gap_2()
             .min_w_0()
             .child(div().size(px(8.)).flex_none().rounded_full().bg(task_color(task.state, theme)))
-            .child(div().min_w_0().truncate().child(task.description.clone()));
+            .child(div().min_w_0().truncate().child(task_label(&task.description)));
         let header = self.subview_header(title, None, theme, cx);
         let meta = div()
             .flex()
@@ -874,7 +1030,7 @@ impl Workspace {
                         summary_row(
                             SharedString::from(format!("ov-task-{}", task.task_id)),
                             if agent { Icon::Agent } else { Icon::Terminal },
-                            task.description.clone(),
+                            task_label(&task.description),
                             task.elapsed_ms(now).map(short_elapsed),
                             theme,
                         )
@@ -884,6 +1040,8 @@ impl Workspace {
                                 if agent {
                                     this.open_task(&chat, &id, window, cx);
                                 } else {
+                                    // The list, with this command opened.
+                                    this.tasks.open.insert(command_key(&id));
                                     this.open_task_list(&chat, cx);
                                 }
                             },
@@ -1036,6 +1194,14 @@ impl Workspace {
                 600,
             ),
             started("demo-bg", bhippi_protocol::TaskKind::Command, "Run the dev server", 120),
+            // A long script Claude gave no description: the adapter names the
+            // task by the whole command, which the list cuts to one line.
+            started("demo-py", bhippi_protocol::TaskKind::Command, DEMO_SCRIPT, 45),
+            bash("demo-py", DEMO_SCRIPT),
+            AgentEvent::ToolUpdate {
+                tool_call_id: "demo-py".into(),
+                output: "scanned 412 files\nwrote report.csv (37 rows)".into(),
+            },
             step(
                 "demo-a",
                 say("a1", "Start the LLVM install in the background while I explore."),
@@ -1117,11 +1283,20 @@ impl Workspace {
                 self.open_task_list(&chat_id, cx);
             }
             "detail" => self.open_task(&chat_id, "demo-a", window, cx),
+            // The list with the long script opened (full command, Copy, output).
+            "commands" => {
+                self.show_panel(PaneTab::Session, window, cx);
+                self.tasks.open.insert(command_key("demo-py"));
+                self.open_task_list(&chat_id, cx);
+            }
             _ => self.show_panel(PaneTab::Session, window, cx),
         }
         cx.notify();
     }
 }
+
+/// The smoke run's long background script (a heredoc, as Claude writes them).
+const DEMO_SCRIPT: &str = "python - <<'EOF'\nimport csv, os, sys\nfrom pathlib import Path\n\nroot = Path('crates')\nrows = []\nfor path in root.rglob('*.rs'):\n    text = path.read_text(encoding='utf-8')\n    rows.append((str(path), text.count('\\n'), text.count('unwrap(')))\n\nrows.sort(key=lambda r: -r[2])\nwith open('report.csv', 'w', newline='') as f:\n    w = csv.writer(f)\n    w.writerow(['file', 'lines', 'unwraps'])\n    w.writerows(rows)\nprint(f'scanned {len(rows)} files')\nprint(f'wrote report.csv ({sum(1 for r in rows if r[2])} rows)')\nEOF";
 
 fn task_kind_is_agent(this: &Workspace, chat_id: &str, task_id: &str, cx: &gpui::App) -> bool {
     this.task_source(chat_id)
@@ -1200,6 +1375,33 @@ fn steps_of(task: &TaskInfo) -> Vec<Step> {
 fn command_text(input: Option<&str>) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(input?).ok()?;
     value.get("command").and_then(|c| c.as_str()).map(str::to_string)
+}
+
+/// The longest a task's one-line label gets before "…".
+const LABEL_CHARS: usize = 80;
+/// The tallest an opened command or its output gets before it scrolls.
+const COMMAND_MAX_H: f32 = 180.;
+
+/// The task list's key for an opened background command.
+fn command_key(task_id: &str) -> String {
+    format!("cmd:{task_id}")
+}
+
+/// A task's label on one line: its first non-empty line, cut at
+/// [`LABEL_CHARS`] with "…" (and "…" when more lines follow).
+pub(super) fn task_label(description: &str) -> String {
+    let mut lines = description.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = lines.next() else { return "Background task".into() };
+    let first = one_line(first);
+    let more = lines.next().is_some();
+    if first.chars().count() > LABEL_CHARS {
+        let cut: String = first.chars().take(LABEL_CHARS - 1).collect();
+        format!("{}…", cut.trim_end())
+    } else if more {
+        format!("{first} …")
+    } else {
+        first
+    }
 }
 
 fn one_line(text: &str) -> String {
@@ -1331,5 +1533,20 @@ mod tests {
         assert_eq!(tail("a\nb", 5), ("a\nb", false));
         assert_eq!(command_text(Some(r#"{"command":"ls -la"}"#)).as_deref(), Some("ls -la"));
         assert_eq!(one_line("a\n  b"), "a b");
+    }
+
+    #[test]
+    fn task_labels_are_one_short_line() {
+        assert_eq!(task_label("Run the dev server"), "Run the dev server");
+        assert_eq!(
+            task_label("\n  python - <<'EOF'\nimport sys\nprint(1)\nEOF\n"),
+            "python - <<'EOF' …"
+        );
+        let long = "x".repeat(200);
+        let label = task_label(&long);
+        assert_eq!(label.chars().count(), LABEL_CHARS);
+        assert!(label.ends_with('…'));
+        assert_eq!(task_label("  \n "), "Background task");
+        assert_eq!(command_key("t1"), "cmd:t1");
     }
 }

@@ -451,6 +451,7 @@ impl Shell {
 
         let mut page = page(Section::Pet, None);
         if let Some(text) = &self.pet.notice {
+            crate::diagnostics::log_notice("pet notice", text);
             page = page.child(notice_strip(text.clone()));
         }
         let mut pick = vec![setting_block("Pick a pet", "Animals.", animals)];

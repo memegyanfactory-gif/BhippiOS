@@ -1317,7 +1317,10 @@ impl Shell {
     /// A strip under a page's header with the result of the last action.
     pub(super) fn page_notice(&self, section: Section) -> Option<AnyElement> {
         let (at, text) = self.settings.notice.as_ref()?;
-        (*at == section).then(|| notice_strip(text.clone()))
+        (*at == section).then(|| {
+            crate::diagnostics::log_notice("settings notice", text);
+            notice_strip(text.clone())
+        })
     }
 }
 

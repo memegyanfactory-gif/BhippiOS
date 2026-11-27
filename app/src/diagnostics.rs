@@ -95,7 +95,59 @@ pub fn looks_like_token(word: &str) -> bool {
 /// (`token=…`, `"apiKey": "…"`, `Authorization: Bearer …`) and anything
 /// that looks like a token by itself.
 pub fn redact(text: &str) -> String {
-    text.lines().map(redact_line).collect::<Vec<_>>().join("\n")
+    text.lines().map(|line| redact_line(&redact_emails(line))).collect::<Vec<_>>().join("\n")
+}
+
+const EMAIL: &str = "[email]";
+
+/// Email addresses replaced by `[email]` (an account named by its address
+/// shows up in sign-in commands and messages).
+pub fn redact_emails(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let local = |c: char| c.is_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-');
+    let domain = |c: char| c.is_alphanumeric() || matches!(c, '.' | '-');
+    let mut out = String::with_capacity(line.len());
+    // Everything before `copied` is in `out` already.
+    let mut copied = 0;
+    for at in (0..chars.len()).filter(|&i| chars[i] == '@') {
+        if at < copied {
+            continue;
+        }
+        let mut start = at;
+        while start > copied && local(chars[start - 1]) {
+            start -= 1;
+        }
+        let mut end = at + 1;
+        while end < chars.len() && domain(chars[end]) {
+            end += 1;
+        }
+        // A trailing dot ends the sentence, not the address.
+        while end > at + 1 && chars[end - 1] == '.' {
+            end -= 1;
+        }
+        let host = &chars[at + 1..end];
+        if start < at && host.contains(&'.') && host.first().is_some_and(|c| c.is_alphanumeric()) {
+            out.extend(&chars[copied..start]);
+            out.push_str(EMAIL);
+            copied = end;
+        }
+    }
+    out.extend(&chars[copied..]);
+    out
+}
+
+/// Logs an error toast or notice the app showed, once per message in a
+/// row per kind (the views redraw it many times while it is up).
+pub fn log_notice(kind: &str, message: &str) {
+    static LAST: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match last.iter_mut().find(|(k, _)| k == kind) {
+        Some((_, shown)) if shown == message => return,
+        Some((_, shown)) => *shown = message.to_string(),
+        None => last.push((kind.to_string(), message.to_string())),
+    }
+    drop(last);
+    log(&format!("{kind}: {message}"));
 }
 
 fn redact_line(line: &str) -> String {
@@ -206,6 +258,18 @@ pub fn reveal(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emails_are_hidden() {
+        assert_eq!(
+            redact("Could not start claude auth login --email jane.doe+x@mail.example.com."),
+            "Could not start claude auth login --email [email]."
+        );
+        assert_eq!(redact_emails("<a@b.io>, c@d.org"), "<[email]>, [email]");
+        // Not addresses: npm scopes, a lone @, a host without a dot.
+        assert_eq!(redact_emails(r"node_modules\@anthropic-ai\x"), r"node_modules\@anthropic-ai\x");
+        assert_eq!(redact_emails("me @ home, user@localhost"), "me @ home, user@localhost");
+    }
 
     #[test]
     fn secret_settings_are_hidden_whole() {

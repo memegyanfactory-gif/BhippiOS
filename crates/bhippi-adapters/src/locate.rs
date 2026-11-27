@@ -292,6 +292,45 @@ pub(crate) fn resolve(agent_id: &str, command: &str, install_dirs: &[PathBuf]) -
     )
 }
 
+/// A program for a terminal tab, found the way detection finds the agents'
+/// CLIs: `program` as given when it is a path (an extension added when it
+/// has none), else `PATH` with `PATHEXT` (never the extension-less shell
+/// script npm puts next to `claude.cmd`), the registry's `PATH`, then the
+/// install folders. An npm `.cmd` shim that runs a native `.exe` is swapped
+/// for that exe. `None` when nothing is found.
+pub fn terminal_program(program: &str) -> Option<PathBuf> {
+    let process_path = std::env::var_os("PATH");
+    let pathext = std::env::var_os("PATHEXT");
+    let registry = registry_path();
+    let found = resolve_in(
+        program,
+        &Search {
+            override_path: None,
+            process_path: process_path.as_deref(),
+            registry_path: &registry,
+            install_dirs: &claude_install_dirs(),
+            pathext: pathext.as_deref(),
+        },
+    )?;
+    Some(native_target(found))
+}
+
+/// The native `.exe` an npm `.cmd` shim runs, when it exists; else `path`.
+pub fn native_target(path: PathBuf) -> PathBuf {
+    if !is_batch(&path) {
+        return path;
+    }
+    match shim_target(&path) {
+        Some(target)
+            if target.is_file()
+                && target.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) =>
+        {
+            target
+        }
+        _ => path,
+    }
+}
+
 /// How to start a resolved program: `program` with `prefix` before the
 /// adapter's own arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -398,6 +437,26 @@ mod tests {
     }
 
     const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
+
+    #[cfg(windows)]
+    #[test]
+    fn terminal_programs_run_a_shims_native_exe() {
+        let dir = scratch("native");
+        let exe = dir.join("node_modules").join("@x").join("bin").join("claude.exe");
+        touch(&exe);
+        let shim = dir.join("claude.cmd");
+        std::fs::write(&shim, "@ECHO off\r\n\"%dp0%\\node_modules\\@x\\bin\\claude.exe\"   %*\r\n")
+            .expect("write shim");
+        assert_eq!(native_target(shim), exe);
+        let plain = dir.join("tool.cmd");
+        touch(&plain);
+        assert_eq!(native_target(plain.clone()), plain);
+        assert_eq!(native_target(exe.clone()), exe);
+        // The extension-less shell script npm also writes is never picked.
+        std::fs::write(dir.join("claude"), "#!/bin/sh\n").expect("write sh");
+        let found = terminal_program(&dir.join("claude").to_string_lossy());
+        assert_eq!(found, Some(exe));
+    }
 
     #[test]
     fn merge_keeps_order_and_skips_duplicates() {

@@ -1236,6 +1236,7 @@ impl Shell {
         );
 
         let notice = self.orchestrator.notice.clone().map(|text| {
+            crate::diagnostics::log_notice("orchestrator notice", &text);
             shape(
                 div()
                     .max_w(px(PANEL_WIDTH))

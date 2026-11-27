@@ -314,6 +314,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let composer = self.render_composer_box(theme, window, cx).into_any_element();
+        let one_row = self.input.read(cx).row_count() <= 1;
         let chip = |id: &'static str, glyph: Icon, label: &'static str, request: ChatRequest| {
             let hover = theme.bg_hover;
             div()
@@ -424,7 +425,11 @@ impl ChatView {
                             .max_w(px(HOME_COMPOSER_W))
                             .child(composer),
                     )
-                    .child(self.render_home_chips(gap, chip)),
+                    // In the flow under the composer, so they move down as
+                    // it grows; gone once the draft takes more than one row
+                    // (the composer needs the room, and the chips are for
+                    // starting out).
+                    .when(one_row, |col| col.child(self.render_home_chips(gap, chip))),
             )
             .into_any_element()
     }

@@ -632,6 +632,7 @@ impl Render for Shell {
 impl Shell {
     fn render_error(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let message = self.error.clone()?;
+        crate::diagnostics::log_notice("error toast", &message);
         Some(
             div()
                 .absolute()
