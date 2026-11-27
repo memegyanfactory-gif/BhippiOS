@@ -45,7 +45,10 @@
 //!   (two tabs, an unsaved edit with its dirty dot and three carets),
 //!   `pane-editor-find` (the find bar with "word" and its matches),
 //!   `pane-editor-problems` (made-up cargo output in the Problems list and
-//!   the gutter; nothing is built). Nothing is saved.
+//!   the gutter; nothing is built), `pane-editor-wrap` (soft wrap on a long
+//!   line), `pane-editor-close` (the Save / Don't save / Cancel prompt),
+//!   `pane-editor-conflict` (the "changed on disk" bar),
+//!   `pane-editor-quickopen` (Ctrl+P, second row selected). Nothing is saved.
 //!   `site-prompt`: an agent's "Mercury wants to use example.com" in the
 //!   Browser pane (nobody waits on it); `download-bar`: made-up download
 //!   bars (asking, saving, saved; nothing is downloaded); `pane-diff-split`:
@@ -383,9 +386,7 @@ pub fn run(
                             let code = show == "pane-code" || show.starts_with("pane-editor");
                             let tabs = match show.as_str() {
                                 "pane-code" => "files".to_string(),
-                                "pane-editor" | "pane-editor-find" | "pane-editor-problems" => {
-                                    "files".to_string()
-                                }
+                                editor if editor.starts_with("pane-editor") => "files".to_string(),
                                 "pane-diff-split" | "pane-diff-search" => "diff".to_string(),
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 other => other.trim_start_matches("pane-").to_string(),

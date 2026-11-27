@@ -66,6 +66,7 @@ actions!(
         ZoomOut,
         ZoomReset,
         ShowCharacterPalette,
+        ToggleWrap,
     ]
 );
 
@@ -161,6 +162,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl--", ZoomOut, e),
         KeyBinding::new("ctrl-0", ZoomReset, e),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, e),
+        KeyBinding::new("alt-z", ToggleWrap, e),
         // The panel.
         KeyBinding::new("ctrl-s", Save, p),
         KeyBinding::new("ctrl-shift-s", SaveAs, p),
@@ -183,6 +185,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-shift-b", Build, p),
         KeyBinding::new("f5", Run, p),
         KeyBinding::new("ctrl-shift-e", ToggleTree, p),
+        // Over the workspace's sidebar toggle while the editor has focus.
+        KeyBinding::new("ctrl-b", ToggleTree, p),
         KeyBinding::new("ctrl-shift-m", ToggleProblems, p),
         KeyBinding::new("f2", RenameFile, p),
     ]);

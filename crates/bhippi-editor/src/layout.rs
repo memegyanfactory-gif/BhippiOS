@@ -2,6 +2,7 @@
 //! screen rows. Pure, so the view and the buffer share it.
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use ropey::Rope;
 
@@ -60,19 +61,25 @@ pub fn line_width(line: impl Iterator<Item = char>, tab: usize) -> usize {
 
 /// Where `line` breaks into rows of at most `cols` display columns: the
 /// char index each row after the first starts at. Breaks after the last
-/// space that fits, else mid-word.
+/// space that fits, else mid-word. Tabs keep the line's own tab stops, so
+/// a row's width is measured from the display column it starts at.
 pub fn wrap_breaks(line: &str, tab: usize, cols: usize) -> Vec<usize> {
     let cols = cols.max(8);
-    let mut breaks = Vec::new();
+    let chars: Vec<char> = line.chars().collect();
+    // Display column at every char boundary.
+    let mut xs = Vec::with_capacity(chars.len() + 1);
     let mut x = 0;
+    for &c in &chars {
+        xs.push(x);
+        x = advance(x, c, tab);
+    }
+    xs.push(x);
+    let mut breaks = Vec::new();
     let mut row_start = 0;
     let mut last_space: Option<usize> = None;
-    let chars: Vec<char> = line.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        let c = chars[i];
-        let next = advance(x, c, tab);
-        if next > cols && i > row_start {
+        if xs[i + 1] - xs[row_start] > cols && i > row_start {
             let at = match last_space {
                 Some(s) if s > row_start => s,
                 _ => i,
@@ -80,17 +87,16 @@ pub fn wrap_breaks(line: &str, tab: usize, cols: usize) -> Vec<usize> {
             breaks.push(at);
             row_start = at;
             last_space = None;
-            // Re-measure from the break.
-            x = 0;
             i = at;
             continue;
         }
-        if c == ' ' || c == '\t' {
+        if chars[i] == ' ' || chars[i] == '\t' {
             last_space = Some(i + 1);
         }
-        x = next;
         i += 1;
     }
+    // A break at the very end would leave an empty row.
+    breaks.retain(|&b| b < chars.len());
     breaks
 }
 
@@ -107,6 +113,7 @@ pub struct WrapMap {
 
 impl WrapMap {
     pub fn new(rope: &Rope, tab: usize, cols: usize) -> Self {
+        let cols = cols.max(8);
         let lines = rope.len_lines();
         let mut first_row = Vec::with_capacity(lines + 1);
         let mut breaks = HashMap::new();
@@ -114,8 +121,10 @@ impl WrapMap {
         for line in 0..lines {
             first_row.push(row);
             let slice = rope.line(line);
-            // Cheap check first: most lines fit.
-            if slice.len_chars() <= cols {
+            // Cheap check first: most lines fit even with every tab at full width.
+            if slice.len_chars() * tab.max(1) <= cols
+                || (slice.len_chars() <= cols && !slice.chars().any(|c| c == '\t'))
+            {
                 row += 1;
                 continue;
             }
@@ -131,7 +140,7 @@ impl WrapMap {
     }
 
     pub fn rows(&self) -> usize {
-        *self.first_row.last().unwrap_or(&1)
+        (*self.first_row.last().unwrap_or(&1)).max(1)
     }
 
     pub fn line_row(&self, line: usize) -> usize {
@@ -141,8 +150,15 @@ impl WrapMap {
     /// The line a row belongs to, and which of its rows it is.
     pub fn row_line(&self, row: usize) -> (usize, usize) {
         let lines = self.first_row.len() - 1;
+        if lines == 0 {
+            return (0, 0);
+        }
+        let row = row.min(self.rows() - 1);
         let line = match self.first_row[..lines].binary_search(&row) {
-            Ok(l) => l,
+            Ok(l) => {
+                // Several entries can't share a row, but stay safe.
+                l
+            }
             Err(l) => l.saturating_sub(1),
         };
         (line, row - self.first_row[line])
@@ -155,6 +171,28 @@ impl WrapMap {
             out.extend(b);
         }
         out
+    }
+
+    /// The row holding char `col` of `line`, and the char its row starts at.
+    /// A caret right at a break shows at the start of the next row.
+    pub fn row_of(&self, line: usize, col: usize) -> (usize, usize) {
+        let segments = self.segments(line);
+        let seg = segments.iter().rposition(|&s| s <= col).unwrap_or(0);
+        (self.line_row(line) + seg, segments[seg])
+    }
+
+    /// The chars of `line` that a row shows: `seg`'s start up to the next
+    /// break, or `line_len` for the last row.
+    pub fn segment_range(&self, line: usize, seg: usize, line_len: usize) -> Range<usize> {
+        let segments = self.segments(line);
+        let start = segments.get(seg).copied().unwrap_or(line_len).min(line_len);
+        let end = segments.get(seg + 1).copied().unwrap_or(line_len).min(line_len);
+        start..end.max(start)
+    }
+
+    /// Whether `seg` is `line`'s last row.
+    pub fn is_last_segment(&self, line: usize, seg: usize) -> bool {
+        seg + 1 >= self.segments(line).len()
     }
 }
 
@@ -195,5 +233,39 @@ mod tests {
         assert_eq!(map.row_line(4), (2, 0));
         assert_eq!(map.segments(1), vec![0, 10, 20]);
         assert_eq!(map.line_row(2), 4);
+    }
+
+    #[test]
+    fn tabs_keep_line_stops_when_wrapping() {
+        // "	ab" is 6 wide with tab 4; every row is at most 6 wide.
+        let line = "	ab	cd	ef";
+        for b in wrap_breaks(line, 4, 8) {
+            assert!(b > 0 && b < line.chars().count());
+        }
+        let rope = Rope::from_str(
+            "				x
+",
+        );
+        let map = WrapMap::new(&rope, 4, 8);
+        assert!(map.rows() > 2, "tabs alone overflow the width");
+    }
+
+    #[test]
+    fn rows_of_positions() {
+        let rope = Rope::from_str(
+            "short
+aaaa bbbb cccc dddd eeee
+x",
+        );
+        let map = WrapMap::new(&rope, 4, 10);
+        assert_eq!(map.row_of(1, 0), (1, 0));
+        assert_eq!(map.row_of(1, 9), (1, 0));
+        assert_eq!(map.row_of(1, 10), (2, 10));
+        assert_eq!(map.row_of(1, 24), (3, 20));
+        assert_eq!(map.segment_range(1, 1, 24), 10..20);
+        assert_eq!(map.segment_range(1, 2, 24), 20..24);
+        assert!(map.is_last_segment(1, 2));
+        assert!(!map.is_last_segment(1, 0));
+        assert_eq!(map.row_line(99), (2, 0));
     }
 }
