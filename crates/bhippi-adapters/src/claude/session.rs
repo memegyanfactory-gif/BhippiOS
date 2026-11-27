@@ -19,6 +19,10 @@ use crate::process::{self, StderrTail};
 
 /// How long an interrupted turn may take to end before we stop waiting.
 const CANCEL_GRACE: Duration = Duration::from_secs(10);
+/// After a `result` while a message sent mid-turn may not have been read
+/// yet: how long to wait for the CLI to start a turn for it before the
+/// turn counts as over.
+const STEER_SETTLE: Duration = Duration::from_millis(1500);
 /// How long the CLI gets to exit after its stdin closes before it is killed.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
 
@@ -125,6 +129,9 @@ impl Transport {
 
 struct Turn {
     cancel_deadline: Option<Instant>,
+    /// A `result` came while messages sent mid-turn may still be unread:
+    /// the turn ends at this time unless the CLI goes on working.
+    settle: Option<(Instant, Option<TurnResult>)>,
 }
 
 struct PendingApproval {
@@ -144,6 +151,9 @@ pub(crate) struct Session {
     tr: Translator,
     turn: Option<Turn>,
     queued: VecDeque<UserInput>,
+    /// Ids of messages sent mid-turn (`Steer`) that Claude has not taken
+    /// in yet (no echo, not in a result's `user_message_uuids`).
+    unread: Vec<String>,
     approvals: Vec<PendingApproval>,
     /// Our control requests awaiting an answer; the text completes "could not …".
     calls: HashMap<String, &'static str>,
@@ -168,6 +178,7 @@ impl Session {
             tr,
             turn: None,
             queued: VecDeque::new(),
+            unread: Vec::new(),
             approvals: Vec::new(),
             calls: HashMap::new(),
         }
@@ -189,6 +200,8 @@ impl Session {
     pub(crate) async fn run(mut self) {
         loop {
             let cancel_deadline = self.turn.as_ref().and_then(|t| t.cancel_deadline);
+            let settle_deadline =
+                self.turn.as_ref().and_then(|t| t.settle.as_ref().map(|(at, _)| *at));
             tokio::select! {
                 biased;
                 message = self.t.incoming.recv() => match message {
@@ -206,6 +219,16 @@ impl Session {
                     let mut out = Vec::new();
                     self.tr.flush(&mut out);
                     self.end_turn(out, None);
+                }
+                () = sleep_until(settle_deadline) => {
+                    // The CLI did not go on: the messages were read within
+                    // the turn that just ended.
+                    for message_id in std::mem::take(&mut self.unread) {
+                        self.emit(AgentEvent::MessageRead { message_id });
+                    }
+                    let result =
+                        self.turn.as_mut().and_then(|t| t.settle.take()).and_then(|(_, r)| r);
+                    self.end_turn(Vec::new(), result);
                 }
             }
         }
@@ -239,9 +262,54 @@ impl Session {
                 }
             }
             _ => {
+                // Claude took in a message sent mid-turn (its echo, or the
+                // result listing it).
+                let mut read: Vec<String> =
+                    map::replayed_uuid(message).map(str::to_owned).into_iter().collect();
+                if message.get("type").and_then(Value::as_str) == Some("result") {
+                    read.extend(map::result_message_uuids(message));
+                }
+                for id in read {
+                    if let Some(ix) = self.unread.iter().position(|u| *u == id) {
+                        self.unread.remove(ix);
+                        self.emit(AgentEvent::MessageRead { message_id: id });
+                    }
+                }
                 let mut out = Vec::new();
                 let result = self.tr.handle(message, &mut out);
+                // Claude goes on with messages sent before an interrupt (or
+                // at the very end of a turn): their turn runs as ours.
+                if result.is_none()
+                    && self.turn.is_none()
+                    && !self.unread.is_empty()
+                    && !out.is_empty()
+                {
+                    self.turn = Some(Turn { cancel_deadline: None, settle: None });
+                    self.status(ChatStatus::Running);
+                }
+                // Work after a held `result`: the CLI started a turn for a
+                // message sent mid-turn. It runs on as part of this turn.
+                if result.is_none()
+                    && let Some(turn) = self.turn.as_mut()
+                    && turn.settle.is_some()
+                    && !out.is_empty()
+                {
+                    turn.settle = None;
+                }
                 match result {
+                    // Messages sent mid-turn may still be unread: hold the
+                    // end a moment to see whether the CLI goes on.
+                    Some(result)
+                        if !self.unread.is_empty()
+                            && self.turn.as_ref().is_some_and(|t| t.cancel_deadline.is_none()) =>
+                    {
+                        for event in out {
+                            self.emit(event);
+                        }
+                        if let Some(turn) = self.turn.as_mut() {
+                            turn.settle = Some((Instant::now() + STEER_SETTLE, Some(result)));
+                        }
+                    }
                     // A result with no turn of ours (e.g. late after an
                     // abandoned interrupt) only adds its events.
                     Some(result) if self.turn.is_some() => self.end_turn(out, Some(result)),
@@ -351,6 +419,22 @@ impl Session {
                     self.start_turn(&input);
                 }
             }
+            // Written to the CLI at once: in stream-json input mode it reads
+            // further user messages while a turn runs and takes them in at
+            // its next step (or right after the turn, as a turn of its own).
+            SessionCommand::Steer { input, message_id, now } => match self.turn.as_mut() {
+                Some(turn) if turn.cancel_deadline.is_none() => {
+                    let session_id = self.tr.session_id().unwrap_or_default().to_owned();
+                    self.t.send(&map::steer_message(&input, &session_id, &message_id, now));
+                    self.unread.push(message_id);
+                    // A held end is no end yet: this message gets its answer.
+                    if let Some((_, result)) = turn.settle.take() {
+                        turn.settle = Some((Instant::now() + STEER_SETTLE, result));
+                    }
+                }
+                Some(_) => self.queued.push_back(input),
+                None => self.start_turn(&input),
+            },
             SessionCommand::Approve { approval_id, decision } => {
                 let Some(index) = self
                     .approvals
@@ -407,6 +491,8 @@ impl Session {
                 }
             }
             SessionCommand::Interrupt => {
+                // Messages Claude has not read yet stay in its input: it
+                // reads them after the interrupt, as a turn of their own.
                 self.queued.clear();
                 self.interrupt();
             }
@@ -436,7 +522,7 @@ impl Session {
     fn start_turn(&mut self, input: &UserInput) {
         let session_id = self.tr.session_id().unwrap_or_default().to_owned();
         self.t.send(&map::user_message(input, &session_id));
-        self.turn = Some(Turn { cancel_deadline: None });
+        self.turn = Some(Turn { cancel_deadline: None, settle: None });
         self.status(ChatStatus::Running);
     }
 

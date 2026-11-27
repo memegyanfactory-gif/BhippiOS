@@ -10,8 +10,7 @@
 
 use bhippi_protocol::{AgentEvent, ChatStatus, ToolKind};
 
-use crate::activity::file_name;
-use crate::transcript::{ApprovalState, ToolState, TranscriptItem};
+use crate::transcript::{ApprovalState, ToolCall, ToolState, TranscriptItem};
 
 /// Turns further apart than this get a time divider between them.
 pub const DIVIDER_GAP_MS: i64 = 5 * 60 * 1000;
@@ -39,6 +38,8 @@ impl TurnTiming {
 #[derive(Debug, Clone, Default)]
 pub struct TurnClock {
     turns: Vec<(String, TurnTiming)>,
+    /// The last status said a turn runs: a message now goes into it.
+    busy: bool,
 }
 
 impl TurnClock {
@@ -46,14 +47,19 @@ impl TurnClock {
     pub fn apply(&mut self, event: &AgentEvent, at_ms: Option<i64>) {
         match event {
             AgentEvent::UserMessage { message_id, .. } => {
-                // The echo of a message already seen keeps its first time.
-                if self.turns.iter().any(|(id, _)| id == message_id) {
+                // The echo of a message already seen keeps its first time;
+                // a message sent mid-turn is part of the running turn.
+                if self.busy || self.turns.iter().any(|(id, _)| id == message_id) {
                     return;
                 }
                 let timing = TurnTiming { start_ms: at_ms, ..TurnTiming::default() };
                 self.turns.push((message_id.clone(), timing));
             }
             AgentEvent::Status { status } => {
+                self.busy = matches!(
+                    status,
+                    ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting
+                );
                 let Some((_, last)) = self.turns.last_mut() else { return };
                 match status {
                     ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting => {
@@ -171,7 +177,10 @@ pub fn turn_spans(items: &[TranscriptItem], clock: &TurnClock, busy: bool) -> Ve
         .iter()
         .enumerate()
         .filter_map(|(ix, item)| match item {
-            TranscriptItem::User(message) => Some((ix, message.message_id.as_str())),
+            // A message sent mid-turn belongs to the turn it went into.
+            TranscriptItem::User(message) if !message.mid_turn => {
+                Some((ix, message.message_id.as_str()))
+            }
             _ => None,
         })
         .collect();
@@ -242,6 +251,39 @@ pub fn dividers(spans: &[TurnSpan]) -> Vec<Option<i64>> {
         .collect()
 }
 
+/// How long each thinking block of stored events took (ms, by message id):
+/// from its first delta to the next event of another kind, as the live view
+/// times it. Blocks without known times are left out.
+pub fn thinking_spans(events: &[(AgentEvent, Option<i64>)]) -> Vec<(String, u64)> {
+    let mut open: Vec<(String, i64)> = Vec::new();
+    let mut done = Vec::new();
+    for (event, at) in events {
+        match event {
+            AgentEvent::ThinkingDelta { message_id, .. } => {
+                if let Some(at) = at
+                    && !open.iter().any(|(id, _)| id == message_id)
+                    && !done.iter().any(|(id, _): &(String, u64)| id == message_id)
+                {
+                    open.push((message_id.clone(), *at));
+                }
+            }
+            AgentEvent::Usage { .. }
+            | AgentEvent::UsageLimits { .. }
+            | AgentEvent::Activity { .. }
+            | AgentEvent::ThinkingProgress { .. }
+            | AgentEvent::MessageRead { .. } => {}
+            _ => {
+                if let Some(at) = at {
+                    for (id, start) in open.drain(..) {
+                        done.push((id, (at - start).max(0) as u64));
+                    }
+                }
+            }
+        }
+    }
+    done
+}
+
 /// "21:43": the wall-clock time of `ms` (Unix ms) in a zone `offset_secs`
 /// east of UTC.
 pub fn clock_label(ms: i64, offset_secs: i64) -> String {
@@ -300,60 +342,48 @@ pub fn live_status(items: &[TranscriptItem], status: ChatStatus) -> Option<LiveS
         if let TranscriptItem::Tool(tool) = item
             && tool.state == ToolState::Running
         {
-            return Some(tool_status(tool.kind, &tool.title));
+            return Some(tool_status(tool));
         }
     }
     Some(LiveStatus::new(LiveKind::Thinking, "Thinking deeply"))
 }
 
-fn tool_status(kind: ToolKind, title: &str) -> LiveStatus {
-    let title = title.trim();
-    match kind {
-        ToolKind::Edit => {
-            let name = file_name(title);
-            LiveStatus::new(
-                LiveKind::Editing,
-                if name.is_empty() { "Editing".to_string() } else { format!("Editing {name}") },
-            )
-        }
-        ToolKind::Read => {
-            let name = file_name(title);
-            LiveStatus::new(
-                LiveKind::Reading,
-                if name.is_empty() { "Reading".to_string() } else { format!("Reading {name}") },
-            )
-        }
-        ToolKind::Bash => {
-            let command = first_line(title, 60);
-            LiveStatus::new(
-                LiveKind::Running,
-                if command.is_empty() {
-                    "Running".to_string()
-                } else {
-                    format!("Running {command}")
-                },
-            )
-        }
-        ToolKind::Search => LiveStatus::new(LiveKind::Searching, "Searching"),
-        ToolKind::Web => LiveStatus::new(LiveKind::Searching, "Searching the web"),
-        ToolKind::Mcp | ToolKind::Other => {
-            let what = first_line(title, 60);
-            LiveStatus::new(
-                LiveKind::Running,
-                if what.is_empty() { "Working".to_string() } else { format!("Running {what}") },
-            )
-        }
+/// The live line with what the agent itself says it is doing ("Pinging
+/// localhost 8 times", Claude's `task_summary`) in place of the step's
+/// label, and "Thinking · 207 tokens" while it thinks. Waiting and queued
+/// lines stay as they are.
+pub fn with_agent_words(
+    live: LiveStatus,
+    activity: Option<&str>,
+    thinking_tokens: Option<u64>,
+) -> LiveStatus {
+    match live.kind {
+        LiveKind::Waiting | LiveKind::Queued => live,
+        _ => match (activity.map(str::trim).filter(|a| !a.is_empty()), live.kind) {
+            (Some(words), LiveKind::Thinking) => LiveStatus::new(LiveKind::Running, words),
+            (Some(words), kind) => LiveStatus::new(kind, words),
+            (None, LiveKind::Thinking) => match thinking_tokens {
+                Some(tokens) if tokens > 0 => LiveStatus::new(
+                    LiveKind::Thinking,
+                    format!("Thinking · {} tokens", super::compact_number(tokens)),
+                ),
+                _ => live,
+            },
+            (None, _) => live,
+        },
     }
 }
 
-/// The first line of `text`, cut to `max` characters with an ellipsis.
-fn first_line(text: &str, max: usize) -> String {
-    let line = text.lines().next().unwrap_or("").trim();
-    if line.chars().count() <= max {
-        return line.to_string();
-    }
-    let cut: String = line.chars().take(max.saturating_sub(1)).collect();
-    format!("{}…", cut.trim_end())
+/// The live line for a running tool: its step label in the present tense
+/// ("Reading hook.rs", "Finding newest log file").
+fn tool_status(tool: &ToolCall) -> LiveStatus {
+    let kind = match tool.kind {
+        ToolKind::Edit => LiveKind::Editing,
+        ToolKind::Read => LiveKind::Reading,
+        ToolKind::Search | ToolKind::Web => LiveKind::Searching,
+        ToolKind::Bash | ToolKind::Mcp | ToolKind::Other => LiveKind::Running,
+    };
+    LiveStatus::new(kind, crate::steps::running_text(tool))
 }
 
 #[cfg(test)]
@@ -461,6 +491,23 @@ mod tests {
     }
 
     #[test]
+    fn a_message_sent_mid_turn_stays_in_its_turn() {
+        let (transcript, clock) = clocked(&[
+            (user("u1"), 0),
+            (status(ChatStatus::Running), 0),
+            (tool("t1", ToolKind::Bash, "cargo test"), 1_000),
+            (user("u2"), 2_000),
+            (tool_end("t1"), 3_000),
+            (reply("a", "Done, docs too."), 9_000),
+            (status(ChatStatus::Done), 10_000),
+        ]);
+        let spans = turn_spans(transcript.items(), &clock, false);
+        assert_eq!(spans.len(), 1, "one turn");
+        assert_eq!(spans[0].summary().as_deref(), Some("Worked for 10s"));
+        assert!(clock.get("u2").is_none());
+    }
+
+    #[test]
     fn dividers_mark_the_first_turn_and_long_gaps() {
         let span = |start: Option<i64>, end: Option<i64>| TurnSpan {
             user_ix: 0,
@@ -485,6 +532,32 @@ mod tests {
         assert_eq!(dividers(&spans), vec![Some(0), None, Some(14 * min), None, Some(30 * min)]);
         // Unknown times before the first known one: the first known gets it.
         assert_eq!(dividers(&[span(None, None), span(Some(5), None)]), vec![None, Some(5)]);
+    }
+
+    #[test]
+    fn stored_times_time_thinking() {
+        let think =
+            |id: &str| AgentEvent::ThinkingDelta { message_id: id.into(), text: "…".into() };
+        let events = vec![
+            (user("u"), Some(0)),
+            (think("t1"), Some(1_000)),
+            (think("t1"), Some(2_000)),
+            (
+                AgentEvent::Usage {
+                    input_tokens: None,
+                    output_tokens: None,
+                    cache_tokens: None,
+                    cost_usd: None,
+                    context_used: None,
+                    context_limit: None,
+                },
+                Some(3_000),
+            ),
+            (reply("a", "x"), Some(13_500)),
+            (think("t2"), None),
+            (reply("b", "y"), Some(20_000)),
+        ];
+        assert_eq!(thinking_spans(&events), vec![("t1".to_string(), 12_500)]);
     }
 
     #[test]
@@ -541,10 +614,33 @@ mod tests {
     }
 
     #[test]
+    fn the_agents_own_words_lead() {
+        let running = LiveStatus::new(LiveKind::Running, "Running ping -n 8 localhost");
+        let live = with_agent_words(running.clone(), Some("Pinging localhost 8 times"), None);
+        assert_eq!(live.text, "Pinging localhost 8 times");
+        assert_eq!(with_agent_words(running.clone(), None, None), running);
+        let thinking = LiveStatus::new(LiveKind::Thinking, "Thinking deeply");
+        assert_eq!(
+            with_agent_words(thinking.clone(), None, Some(207)).text,
+            "Thinking · 207 tokens"
+        );
+        let waiting = LiveStatus::new(LiveKind::Waiting, "Waiting for you");
+        assert_eq!(with_agent_words(waiting.clone(), Some("x"), Some(5)), waiting);
+    }
+
+    #[test]
     fn long_commands_are_cut() {
         let long = "x".repeat(100);
-        let status = tool_status(ToolKind::Bash, &format!("{long}\nsecond line"));
-        assert_eq!(status.text.chars().count(), "Running ".len() + 60);
+        let tool = ToolCall {
+            tool_call_id: "t".into(),
+            kind: ToolKind::Bash,
+            title: format!("{long}\nsecond line"),
+            input: None,
+            output: String::new(),
+            state: ToolState::Running,
+        };
+        let status = tool_status(&tool);
+        assert_eq!(status.text.chars().count(), "Running ".len() + crate::steps::MAX_SUBJECT);
         assert!(status.text.ends_with('…'));
     }
 }

@@ -26,6 +26,10 @@ pub struct Capabilities {
     pub mcp: bool,
     pub usage: bool,
     pub plan: bool,
+    /// A message sent while a turn runs reaches that turn (`SessionCommand::Steer`):
+    /// the agent reads it at its next step. Without it the message waits for
+    /// the turn to end.
+    pub steer: bool,
 }
 
 /// A model an agent offers, as its CLI reports it.
@@ -122,6 +126,19 @@ impl UserInput {
 pub enum SessionCommand {
     /// Start a turn. The adapter answers with events ending in `Status(Idle | Done | Error)`.
     Send(UserInput),
+    /// A message for the turn that is running: the agent reads it at its
+    /// next step and adjusts (Claude Code reads extra stdin messages
+    /// mid-turn; Codex takes `turn/steer`). With no turn running it starts
+    /// one, like `Send`. Adapters without [`Capabilities::steer`] treat it
+    /// as `Send` (it waits for the turn to end). `message_id` is the
+    /// recorded `UserMessage`'s id: the adapter reports `MessageRead` with it
+    /// once the agent took the message in. `now`: the agent should take it
+    /// at once (Claude's priority "now") rather than after its running steps.
+    Steer {
+        input: UserInput,
+        message_id: String,
+        now: bool,
+    },
     /// Answer an `ApprovalRequest`.
     Approve {
         approval_id: String,

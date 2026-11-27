@@ -131,6 +131,41 @@ fn position(events: &[AgentEvent], pred: impl Fn(&AgentEvent) -> bool) -> usize 
 }
 
 #[tokio::test]
+async fn a_message_sent_mid_turn_is_read_in_the_same_turn() {
+    timed(async {
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("steer please"))).await.unwrap();
+        // The step runs and Claude says what it does.
+        let early = until(&handle, |e| matches!(e, AgentEvent::Activity { text: Some(_) })).await;
+        assert!(early.iter().any(|e| matches!(e, AgentEvent::ToolStart { .. })));
+        let id = "0b9d7c1e-6f1a-4a51-9a0e-3c2f1d5e8a77".to_string();
+        let steer = SessionCommand::Steer {
+            input: UserInput::text("also count the replies"),
+            message_id: id.clone(),
+            now: false,
+        };
+        handle.commands.send(steer).await.unwrap();
+        let events = until(&handle, is_turn_end).await;
+        let read = position(
+            &events,
+            |e| matches!(e, AgentEvent::MessageRead { message_id } if *message_id == id),
+        );
+        let answer = position(&events, |e| {
+            matches!(e, AgentEvent::MessageDone { text, .. }
+                if text.contains("I saw your message: also count the replies"))
+        });
+        assert!(read < answer, "{events:?}");
+        assert!(events.iter().any(
+            |e| matches!(e, AgentEvent::TurnSummary { detail, .. } if detail.contains("8/8"))
+        ));
+        // One turn: a single end, and it never went back to running.
+        assert_eq!(events.iter().filter(|e| is_turn_end(e)).count(), 1, "{events:?}");
+        assert!(!events.iter().any(|e| *e == status(ChatStatus::Running)));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn happy_path_streams_thinking_and_text() {
     let adapter = adapter();
     timed(async {

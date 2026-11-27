@@ -659,7 +659,7 @@ fn subscribe(
     cx.subscribe(view, move |view, event: &ChatViewEvent, cx| {
         let weak = view.downgrade();
         match event {
-            ChatViewEvent::Send(text) => {
+            ChatViewEvent::Send(text) | ChatViewEvent::SendNow { text, .. } => {
                 let n = next_id.get();
                 next_id.set(n + 1);
                 let steps = echo_script(&format!("echo-u{n}"), &format!("echo-m{n}"), text);

@@ -1002,7 +1002,9 @@ impl Workspace {
                 mode: chat.mode,
                 account: self.choice_account(&chat.id, &chat.agent_id),
             };
+            let can_steer = self.core.can_steer(&chat.agent_id);
             pane.view.update(cx, |view, cx| {
+                view.set_can_steer(can_steer, cx);
                 // A chat that has started stays with its agent; models can still change.
                 let started = !view.transcript().is_empty();
                 view.set_providers(providers, cx);
@@ -1394,6 +1396,30 @@ impl Workspace {
         text: String,
         files: Vec<PathBuf>,
     ) -> bool {
+        self.deliver(chat_id, text, files, None)
+    }
+
+    /// Sends into the chat's running turn (the agent reads it at its next
+    /// step); like [`Self::send_message_with_files`] when none runs.
+    /// `now`: the agent takes it at once instead of after its running steps.
+    pub fn steer_message(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        files: Vec<PathBuf>,
+        now: bool,
+    ) -> bool {
+        self.deliver(chat_id, text, files, Some(now))
+    }
+
+    /// `steer`: `None` sends normally, `Some(now)` into the running turn.
+    fn deliver(
+        &mut self,
+        chat_id: &str,
+        text: String,
+        files: Vec<PathBuf>,
+        steer: Option<bool>,
+    ) -> bool {
         if let Some(waiting) = self.preparing.get_mut(chat_id) {
             waiting.push((text, files));
             return true;
@@ -1421,7 +1447,11 @@ impl Workspace {
         };
         self.cwds.insert(chat_id.to_string(), cwd.clone());
         let target = ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings };
-        self.core.send_message_with_files(target, text, files);
+        if let Some(now) = steer {
+            self.core.steer_message_with_files(target, text, files, now);
+        } else {
+            self.core.send_message_with_files(target, text, files);
+        }
         true
     }
 
@@ -1452,6 +1482,9 @@ impl Workspace {
             }
             ChatViewEvent::SendFiles { text, files } => {
                 self.send_message_with_files(chat_id, text.clone(), files.clone());
+            }
+            ChatViewEvent::SendNow { text, files, now } => {
+                self.steer_message(chat_id, text.clone(), files.clone(), *now);
             }
             ChatViewEvent::Answer { question_id, answers } => {
                 self.core.answer_question(chat_id, question_id.clone(), answers.clone());

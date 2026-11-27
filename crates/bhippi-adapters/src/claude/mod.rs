@@ -113,6 +113,9 @@ impl ClaudeAdapter {
                 "--verbose",
                 "--include-partial-messages",
                 "--permission-prompt-tool=stdio",
+                // Echoes each stdin user message when Claude takes it in:
+                // a message sent mid-turn stops showing as waiting then.
+                "--replay-user-messages",
             ]
             .map(str::to_owned),
         );
@@ -219,7 +222,7 @@ impl AgentAdapter for ClaudeAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true }
+        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true, steer: true }
     }
 
     async fn detect(&self) -> Option<Install> {
@@ -354,6 +357,8 @@ impl ClaudeAdapter {
 
         let mut cmd = program.command();
         cmd.args(args)
+            // Newer models keep a task list only with this on (the task card).
+            .env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
             .stdin(Stdio::piped())
@@ -398,7 +403,7 @@ mod tests {
         assert_eq!(
             args.join(" "),
             "-p --input-format stream-json --output-format stream-json --verbose \
-             --include-partial-messages --permission-prompt-tool=stdio \
+             --include-partial-messages --permission-prompt-tool=stdio --replay-user-messages \
              --session-id 11111111-2222-3333-4444-555555555555 --permission-mode manual"
         );
 
@@ -418,7 +423,7 @@ mod tests {
         let args =
             ClaudeAdapter::with_command("fake", ["claude-stream"]).arguments(&opts, "unused");
         assert_eq!(args[0], "claude-stream");
-        let tail = args[9..].join(" ");
+        let tail = args[10..].join(" ");
         assert_eq!(
             tail,
             "--resume abc --model sonnet --effort high --permission-mode bypassPermissions \

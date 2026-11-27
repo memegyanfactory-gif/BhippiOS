@@ -3,6 +3,7 @@
 //! - [`theme`]: colors and fonts.
 //! - [`icons`]: thin line icons and the asset source that serves them.
 //! - [`activity`]: groups consecutive tool calls into one summary line (pure Rust).
+//! - [`steps`]: the human label of each step (tool call) of a turn (pure Rust).
 //! - [`transcript`]: folds the agent event stream into renderable items (pure Rust).
 //! - [`markdown`]: markdown parsing (pure) and rendering to GPUI elements.
 //! - [`text_input`]: a multi-line composer input.
@@ -32,6 +33,7 @@ pub mod limits;
 pub mod logos;
 pub mod markdown;
 pub mod status;
+pub mod steps;
 pub mod syntax;
 pub mod text_input;
 pub mod theme;

@@ -21,6 +21,8 @@
 //! | `permission` | an Edit that asks `can_use_tool` (unless bypassPermissions)       |
 //! | `question`   | an `AskUserQuestion` call (two questions, one multi-select) asked |
 //! |              | through `can_use_tool`; replies `answers=<json>` or `skipped=..`   |
+//! | `steer`      | a Bash step; a message sent mid-turn is read in the same turn,   |
+//! |              | echoed, answered "I saw your message: …" (one result)            |
 //! | `slow`       | 40 text deltas 50 ms apart; honours the `interrupt` request       |
 //! | `usage`      | text, then a result with usage, cost and `modelUsage`             |
 //! | `info`       | replies with cwd, env, flags, MCP config, the prompt text and its |
@@ -351,6 +353,8 @@ impl Claude {
             self.permission_turn(turn);
         } else if text.contains("question") {
             self.question_turn(turn);
+        } else if text.contains("steer") {
+            self.steer_turn(turn);
         } else if text.contains("slow") {
             let id = format!("msg-{turn}");
             self.message_start(&id);
@@ -546,6 +550,87 @@ impl Claude {
                 self.result_ok(None);
             }
         }
+    }
+
+    /// `steer`: as observed from 2.1.332, a Bash step runs (`task_summary`
+    /// says what it does) and a user message written to stdin meanwhile is
+    /// read in the same turn once the step ends: echoed back (with
+    /// `--replay-user-messages`), answered ("I saw your message: …"), and
+    /// listed in the one `result`'s `user_message_uuids`. Without a message
+    /// within 3 s the turn just ends.
+    fn steer_turn(&mut self, turn: u32) {
+        let replay = self.args.contains("--replay-user-messages");
+        self.tool_use(
+            turn,
+            "toolu_ping",
+            "Bash",
+            json!({ "command": "ping -n 8 localhost", "description": "Ping localhost 8 times" }),
+        );
+        self.send(&json!({ "type": "system", "subtype": "task_summary", "detail": "Pinging localhost 8 times", "session_id": self.session }));
+        // Wait for a message sent mid-turn (or an interrupt).
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut steered: Option<Value> = None;
+        while steered.is_none() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.rx.recv_timeout(left) {
+                Ok(m) if m["type"] == "user" => steered = Some(m),
+                Ok(m)
+                    if m["type"] == "control_request" && m["request"]["subtype"] == "interrupt" =>
+                {
+                    let id = m["request_id"].as_str().unwrap_or_default().to_owned();
+                    self.success(&id, json!({ "still_queued": [] }));
+                    self.send(&json!({
+                        "type": "result", "subtype": "error_during_execution", "is_error": true,
+                        "session_id": self.session, "errors": ["Request was aborted."], "uuid": "res"
+                    }));
+                    return;
+                }
+                Ok(m) => self.backlog.push_back(m),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => std::process::exit(0),
+            }
+        }
+        self.tool_result(
+            "toolu_ping",
+            "8 packets transmitted, 8 received, 0% packet loss",
+            false,
+            None,
+        );
+        self.send(&json!({ "type": "system", "subtype": "task_summary", "detail": null, "session_id": self.session }));
+        let mut uuids = Vec::new();
+        match steered {
+            Some(message) => {
+                let uuid = message["uuid"].as_str().unwrap_or("no-uuid").to_owned();
+                if replay {
+                    let mut echo = message.clone();
+                    echo["isReplay"] = Value::Bool(true);
+                    self.send(&echo);
+                }
+                let said = match &message["message"]["content"] {
+                    Value::String(s) => s.clone(),
+                    Value::Array(blocks) => blocks
+                        .iter()
+                        .filter_map(|b| b["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => String::new(),
+                };
+                let priority = message["priority"].as_str().unwrap_or("next");
+                self.stream_text(
+                    &format!("msg-{turn}-steer"),
+                    0,
+                    &["I saw your message: ", &said, &format!(" (priority {priority})")],
+                );
+                uuids.push(Value::String(uuid));
+            }
+            None => self.stream_text(&format!("msg-{turn}"), 0, &["8/8 received."]),
+        }
+        self.send(&json!({
+            "type": "system", "subtype": "post_turn_summary", "status_category": "completed",
+            "status_detail": "ping to 127.0.0.1: 8/8 received, 0% loss", "needs_action": "",
+            "session_id": self.session
+        }));
+        self.result_ok(Some(json!({ "num_turns": 2, "user_message_uuids": uuids })));
     }
 
     /// True when an `interrupt` control request arrives within `wait`.

@@ -225,6 +225,14 @@ impl Translator {
             }));
             return;
         }
+        // Claude Code reports every foreground command's run as a task too;
+        // its tool call already shows it. Only commands sent to the
+        // background (or subagents) become tasks here.
+        let local_bash = msg.get("task_type").and_then(Value::as_str) == Some("local_bash");
+        let backgrounded = msg.get("is_backgrounded").and_then(Value::as_bool) == Some(true);
+        if local_bash && !backgrounded && !self.bg.contains_key(&id) {
+            return;
+        }
         self.native_tasks.insert(native.to_owned(), id.clone());
         let description = msg.get("description").and_then(Value::as_str).unwrap_or_default();
         let track = self.bg.entry(id.clone()).or_insert_with(|| TaskTrack {
@@ -381,6 +389,56 @@ impl Translator {
                 }
                 Some("task_started") => self.on_task_started(msg, out),
                 Some("task_notification") => self.on_task_notification(msg, out),
+                // What Claude is doing now, in its words ("Pinging localhost
+                // 8 times"); `detail: null` clears it.
+                Some("task_summary") if !from_subagent => {
+                    let text = msg
+                        .get("detail")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|t| !t.is_empty())
+                        .map(str::to_owned);
+                    out.push(AgentEvent::Activity { text });
+                }
+                Some("thinking_tokens") if !from_subagent => {
+                    if let Some(tokens) = msg.get("estimated_tokens").and_then(Value::as_u64) {
+                        out.push(AgentEvent::ThinkingProgress { tokens });
+                    }
+                }
+                // The request to the model is under way (no step runs now),
+                // or Claude compacts the conversation.
+                Some("status") if !from_subagent => {
+                    match msg.get("status").and_then(Value::as_str) {
+                        Some("requesting") => out.push(AgentEvent::Activity { text: None }),
+                        Some("compacting") => out.push(AgentEvent::Activity {
+                            text: Some("Compacting the conversation".to_owned()),
+                        }),
+                        _ => {}
+                    }
+                }
+                Some("api_retry") if !from_subagent => {
+                    let n = |k: &str| msg.get(k).and_then(Value::as_u64);
+                    let text = match (n("attempt"), n("max_retries")) {
+                        (Some(a), Some(m)) => format!("Retrying the request ({a}/{m})"),
+                        _ => "Retrying the request".to_owned(),
+                    };
+                    out.push(AgentEvent::Activity { text: Some(text) });
+                }
+                Some("post_turn_summary") if !from_subagent => {
+                    let field = |k: &str| {
+                        msg.get(k)
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|t| !t.is_empty())
+                            .map(str::to_owned)
+                    };
+                    if let Some(detail) = field("status_detail") {
+                        out.push(AgentEvent::TurnSummary {
+                            detail,
+                            needs_action: field("needs_action"),
+                        });
+                    }
+                }
                 _ => {}
             },
             "stream_event" if !from_subagent => {
@@ -733,6 +791,74 @@ mod tests {
                         resets_at: Some(1_795_863_600),
                     },
                 ],
+            }]
+        );
+    }
+
+    /// The system lines a live 2.1.332 Haiku turn sent around a foreground
+    /// Bash step (probed 2026-11-28; ids shortened).
+    const LIVE_SYSTEM_LINES: &str = r#"{"type":"system","subtype":"status","status":"requesting","session_id":"s"}
+{"type":"system","subtype":"thinking_tokens","estimated_tokens":207,"session_id":"s"}
+{"type":"assistant","message":{"id":"m1","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"ping -n 8 localhost","description":"Ping localhost 8 times"}}]},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"toolu_1","description":"Ping localhost 8 times","task_type":"local_bash","is_backgrounded":false,"session_id":"s"}
+{"type":"system","subtype":"task_summary","detail":"Pinging localhost 8 times","session_id":"s"}
+{"type":"system","subtype":"task_notification","task_id":"b1","tool_use_id":"toolu_1","status":"completed","summary":"done","session_id":"s"}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"8 received","is_error":false}]},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"system","subtype":"task_summary","detail":null,"session_id":"s"}
+{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":500,"session_id":"s"}
+{"type":"system","subtype":"status","status":"compacting","session_id":"s"}
+{"type":"system","subtype":"post_turn_summary","status_category":"completed","status_detail":"ping to 127.0.0.1: 8/8 received, 0% loss","needs_action":"","session_id":"s"}"#;
+
+    #[test]
+    fn live_system_lines_become_activity_and_a_turn_summary() {
+        let mut t = Translator::new(None);
+        let (events, _) = feed(&mut t, LIVE_SYSTEM_LINES);
+        let expected = [
+            AgentEvent::Activity { text: None },
+            AgentEvent::ThinkingProgress { tokens: 207 },
+            AgentEvent::Activity { text: Some("Pinging localhost 8 times".into()) },
+            AgentEvent::Activity { text: None },
+            AgentEvent::Activity { text: Some("Retrying the request (2/10)".into()) },
+            AgentEvent::Activity { text: Some("Compacting the conversation".into()) },
+            AgentEvent::TurnSummary {
+                detail: "ping to 127.0.0.1: 8/8 received, 0% loss".into(),
+                needs_action: None,
+            },
+        ];
+        let live: Vec<&AgentEvent> = events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    AgentEvent::Activity { .. }
+                        | AgentEvent::ThinkingProgress { .. }
+                        | AgentEvent::TurnSummary { .. }
+                )
+            })
+            .collect();
+        assert_eq!(live, expected.iter().collect::<Vec<_>>());
+        // A foreground command's run is its tool call, not a background task.
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::TaskStarted { .. })), "{events:?}");
+        let tool = events.iter().find_map(|e| match e {
+            AgentEvent::ToolStart { kind, title, input, .. } => Some((*kind, title, input)),
+            _ => None,
+        });
+        let (kind, title, input) = tool.expect("the Bash call");
+        assert_eq!(kind, ToolKind::Bash);
+        assert_eq!(title, "ping -n 8 localhost");
+        assert!(input.as_deref().is_some_and(|i| i.contains("Ping localhost 8 times")));
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::ToolEnd { ok: true, .. })));
+        // A turn that needs the user says so.
+        let mut t = Translator::new(None);
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"system","subtype":"post_turn_summary","status_category":"blocked","status_detail":"Tests fail","needs_action":"Pick a library"}"#,
+        );
+        assert_eq!(
+            events,
+            vec![AgentEvent::TurnSummary {
+                detail: "Tests fail".into(),
+                needs_action: Some("Pick a library".into())
             }]
         );
     }

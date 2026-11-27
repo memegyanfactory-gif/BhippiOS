@@ -121,6 +121,9 @@ pub struct ChatSettings {
 enum ChatCommand {
     /// The text, the attached files and where to run it.
     Send(String, Vec<PathBuf>, ChatTarget),
+    /// Like `Send`, but while a turn runs it goes into that turn at once
+    /// (when the agent can take it; else it waits like `Send`).
+    Steer(String, Vec<PathBuf>, ChatTarget, bool),
     Approve {
         approval_id: String,
         decision: ApprovalDecision,
@@ -382,6 +385,28 @@ impl Core {
     /// agent gets them with the text, and the chat's log lists them.
     pub fn send_message_with_files(&self, target: ChatTarget, text: String, files: Vec<PathBuf>) {
         self.command(target.clone(), ChatCommand::Send(text, files, target));
+    }
+
+    /// Sends a message into the chat's running turn: the agent reads it at
+    /// its next step and adjusts. It is recorded at once like any message.
+    /// With no turn running, or for an agent that cannot take messages
+    /// mid-turn ([`Core::can_steer`]), it behaves like
+    /// [`Core::send_message_with_files`].
+    /// `now`: the agent should take it at once ("Send now", Ctrl+Enter)
+    /// instead of after its running steps.
+    pub fn steer_message_with_files(
+        &self,
+        target: ChatTarget,
+        text: String,
+        files: Vec<PathBuf>,
+        now: bool,
+    ) {
+        self.command(target.clone(), ChatCommand::Steer(text, files, target, now));
+    }
+
+    /// Whether this agent reads messages sent while its turn runs.
+    pub fn can_steer(&self, agent_id: &str) -> bool {
+        self.inner.adapters.get(agent_id).is_some_and(|a| a.capabilities().steer)
     }
 
     /// Answers a question the chat's agent asked (`None`: skipped). The
@@ -997,8 +1022,14 @@ impl Inner {
                 reports.extend(cards);
                 deliver = parents;
             }
-            // `MessageDone` carries the full text, so streaming deltas are not kept.
-            if !matches!(event, AgentEvent::MessageDelta { .. }) {
+            // `MessageDone` carries the full text, so streaming deltas are not
+            // kept; nor are the live "doing now" lines.
+            if !matches!(
+                event,
+                AgentEvent::MessageDelta { .. }
+                    | AgentEvent::Activity { .. }
+                    | AgentEvent::ThinkingProgress { .. }
+            ) {
                 match store.append_event(chat_id, &event) {
                     Ok(n) => seq = Some(n),
                     Err(err) => eprintln!("could not save event for chat {chat_id}: {err}"),
@@ -1433,6 +1464,44 @@ impl ChatActor {
         self.pump().await;
     }
 
+    /// A message for the running turn: handed to the live session at once
+    /// when its agent takes messages mid-turn; otherwise sent like any other.
+    async fn on_steer(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget, now: bool) {
+        let steerable = self.in_turn
+            && self.pending.is_empty()
+            && self.session.is_some()
+            && self
+                .inner
+                .adapters
+                .get(&self.target.agent_id)
+                .is_some_and(|a| a.capabilities().steer);
+        if !steerable {
+            return self.on_send(text, files, target).await;
+        }
+        let message_id = uuid::Uuid::new_v4().to_string();
+        self.inner.record(
+            self.chat_id(),
+            AgentEvent::UserMessage {
+                message_id: message_id.clone(),
+                text: text.clone(),
+                files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(),
+            },
+        );
+        let sent = match &self.session {
+            Some(handle) => {
+                let input = UserInput { text: text.clone(), files: files.clone() };
+                let command = SessionCommand::Steer { input, message_id, now };
+                handle.commands.send(command).await.is_ok()
+            }
+            None => false,
+        };
+        if !sent {
+            // The session went away: the message runs as the next turn.
+            self.pending.push_back(Pending { text, files, target, seq: None });
+            self.pump().await;
+        }
+    }
+
     /// Starts the next pending message if nothing else is in the way.
     async fn pump(&mut self) {
         while !self.in_turn
@@ -1858,6 +1927,9 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                 Err(_) | Ok(ChatCommand::Close) => break,
                 Ok(ChatCommand::Send(text, files, target)) => {
                     actor.on_send(text, files, target).await;
+                }
+                Ok(ChatCommand::Steer(text, files, target, now)) => {
+                    actor.on_steer(text, files, target, now).await;
                 }
                 Ok(ChatCommand::Answer { question_id, answers }) => {
                     actor.inner.record(

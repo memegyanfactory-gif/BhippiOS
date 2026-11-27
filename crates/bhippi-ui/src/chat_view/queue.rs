@@ -1,7 +1,13 @@
-//! What the composer does with a message while a turn runs (pure logic):
-//! Enter queues it (sent by itself when the turn ends, one per turn), Tab
-//! steers (stops the turn and sends it at once). Queued messages show as
-//! chips above the composer and can be removed.
+//! What the composer does with a message while a turn runs (pure logic),
+//! the way Claude's app does it:
+//!
+//! - Enter sends it into the running turn at once, for agents that read
+//!   messages mid-turn (Claude Code, Codex): the agent takes it in at its
+//!   next step and adjusts. For other agents Enter queues it.
+//! - Alt+Enter queues it for after the turn (sent by itself when the turn
+//!   ends, one per turn). Queued messages show as chips above the composer,
+//!   with "Send now" (into the running turn) and ×.
+//! - Tab steers hard: stops the turn and sends the message at once.
 
 /// A message waiting for the current turn to end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +25,8 @@ pub enum ComposerAction {
     Nothing,
     /// Send now (no turn runs), with the attached files.
     Send(String, Vec<std::path::PathBuf>),
+    /// Into the running turn, now (the agent reads it at its next step).
+    SendNow(String, Vec<std::path::PathBuf>),
     /// Kept for after the turn, under this id.
     Queued(u64),
     /// Stop the turn, then send this.
@@ -43,13 +51,27 @@ impl SendQueue {
         self.items.is_empty()
     }
 
-    /// Enter. `busy`: a turn runs (or waits for a slot, or for the user).
-    /// Files alone (no text) are a message too.
+    /// Alt+Enter, or Enter for an agent that cannot take messages mid-turn:
+    /// sends when idle, else queues for after the turn. `busy`: a turn runs
+    /// (or waits for a slot, or for the user). Files alone (no text) are a
+    /// message too.
     pub fn submit(
         &mut self,
         text: &str,
         files: Vec<std::path::PathBuf>,
         busy: bool,
+    ) -> ComposerAction {
+        self.submit_as(text, files, busy, false)
+    }
+
+    /// Enter. `steer`: the agent reads messages mid-turn, so while busy the
+    /// message goes into the running turn now instead of the queue.
+    pub fn submit_as(
+        &mut self,
+        text: &str,
+        files: Vec<std::path::PathBuf>,
+        busy: bool,
+        steer: bool,
     ) -> ComposerAction {
         let text = text.trim();
         if text.is_empty() && files.is_empty() {
@@ -57,6 +79,9 @@ impl SendQueue {
         }
         if !busy {
             return ComposerAction::Send(text.to_string(), files);
+        }
+        if steer {
+            return ComposerAction::SendNow(text.to_string(), files);
         }
         self.next_id += 1;
         self.items.push(QueuedMessage { id: self.next_id, text: text.to_string(), files });
@@ -87,6 +112,12 @@ impl SendQueue {
             return None;
         }
         Some(self.items.remove(0))
+    }
+
+    /// Takes a queued message out to send it now (its chip's "Send now").
+    pub fn take(&mut self, id: u64) -> Option<QueuedMessage> {
+        let ix = self.items.iter().position(|item| item.id == id)?;
+        Some(self.items.remove(ix))
     }
 
     /// Removes a queued message (its chip's ×). False when it is gone already.
@@ -129,6 +160,28 @@ mod tests {
         assert_eq!(queue.turn_ended(true).map(|m| m.text).as_deref(), Some("one"));
         assert_eq!(queue.turn_ended(true).map(|m| m.text).as_deref(), Some("two"));
         assert!(queue.turn_ended(true).is_none());
+    }
+
+    #[test]
+    fn enter_goes_into_the_running_turn_when_the_agent_reads_it() {
+        let mut queue = SendQueue::default();
+        assert_eq!(
+            queue.submit_as(" also check docs ", vec![], true, true),
+            ComposerAction::SendNow("also check docs".into(), vec![])
+        );
+        assert!(queue.is_empty(), "nothing waits");
+        // Idle: a plain send either way.
+        assert_eq!(
+            queue.submit_as("hi", vec![], false, true),
+            ComposerAction::Send("hi".into(), vec![])
+        );
+        // An agent without mid-turn input: queued.
+        assert_eq!(queue.submit_as("later", vec![], true, false), ComposerAction::Queued(1));
+        // A queued one can still be sent now.
+        let taken = queue.take(1).unwrap();
+        assert_eq!(taken.text, "later");
+        assert!(queue.take(1).is_none());
+        assert!(queue.is_empty());
     }
 
     #[test]

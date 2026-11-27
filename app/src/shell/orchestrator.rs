@@ -693,7 +693,9 @@ impl Shell {
         let hub = self.workspace.read(cx).hub();
         match event {
             // The bubble's composer has no attach button: files never come from it.
-            ChatViewEvent::Send(text) | ChatViewEvent::SendFiles { text, .. } => {
+            ChatViewEvent::Send(text)
+            | ChatViewEvent::SendFiles { text, .. }
+            | ChatViewEvent::SendNow { text, .. } => {
                 if let Err(err) = hub.send(chat_id, text) {
                     self.orchestrator.notice = Some(err.to_string().into());
                 }
