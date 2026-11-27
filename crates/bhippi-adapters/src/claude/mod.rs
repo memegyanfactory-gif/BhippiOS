@@ -44,6 +44,7 @@ use bhippi_protocol::{
 use serde_json::Value;
 use tokio::time::Instant;
 
+use crate::locate::{self, Launch};
 use crate::process;
 use session::{Session, StartError, Transport};
 
@@ -146,8 +147,11 @@ impl ClaudeAdapter {
         args
     }
 
-    fn program(&self) -> Option<PathBuf> {
-        process::find_program(&self.command).map(native_executable)
+    /// Resolved afresh on every call (see [`crate::locate`]), so an install
+    /// that moved since the app started is still found.
+    fn program(&self) -> Option<Launch> {
+        let found = locate::resolve("claude", &self.command, &locate::claude_install_dirs())?;
+        Some(locate::launch_for(native_executable(found)))
     }
 }
 
@@ -214,10 +218,11 @@ impl AgentAdapter for ClaudeAdapter {
     }
 
     async fn detect(&self) -> Option<Install> {
-        let path = self.program()?;
+        let launch = self.program()?;
         let mut args = self.leading_args.clone();
         args.push("--version".to_owned());
-        let version = process::first_output_line(&path, &args, VERSION_TIMEOUT).await;
+        let version = process::first_output_line(&launch, &args, VERSION_TIMEOUT).await;
+        let path = launch.shown();
         let env_token = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"]
             .iter()
             .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
@@ -295,7 +300,7 @@ impl ClaudeAdapter {
             )));
         }
 
-        let mut cmd = process::command(&program);
+        let mut cmd = program.command();
         cmd.args(args)
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
@@ -303,8 +308,9 @@ impl ClaudeAdapter {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child =
-            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let child = cmd
+            .spawn()
+            .map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.shown().display())))?;
         let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
 
         let message = match transport.initialize(Instant::now() + timeout).await {

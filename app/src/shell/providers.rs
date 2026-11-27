@@ -552,10 +552,91 @@ impl Shell {
                         })),
                 )],
             ))
+            .child(self.render_provider_program(agent, cx))
             .child(models)
             .child(accounts)
             .child(self.render_account_switching(cx))
             .into_any_element()
+    }
+
+    /// Where the agent's CLI was found, and a program path to use instead.
+    fn render_provider_program(&self, agent: &AgentInfo, cx: &mut Context<Self>) -> AnyElement {
+        let chosen = prefs::agent_program(&self.store, &agent.id);
+        let shown = match (&chosen, &agent.install) {
+            (Some(path), _) => path.display().to_string(),
+            (None, Some(install)) => install.path.display().to_string(),
+            (None, None) => "Not found".to_string(),
+        };
+        let (pick_id, reset_id) = (agent.id.clone(), agent.id.clone());
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_MD))
+            .child(
+                div()
+                    .max_w(px(300.))
+                    .truncate()
+                    .text_color(glass::muted())
+                    .child(SharedString::from(shown)),
+            )
+            .child(
+                icon_button(
+                    SharedString::from(format!("provider-program-{}", agent.id)),
+                    Icon::Folder,
+                    "Choose…",
+                )
+                .on_click(cx.listener(move |this, _, _, cx| this.pick_agent_program(&pick_id, cx))),
+            )
+            .when(chosen.is_some(), |row| {
+                row.child(
+                    button(
+                        SharedString::from(format!("provider-program-reset-{}", agent.id)),
+                        "Reset",
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_agent_program(&reset_id, None, cx)
+                    })),
+                )
+            });
+        section(
+            "Program",
+            [setting_row(
+                "Program path",
+                "Bhippi looks in PATH and the usual install folders each time a chat starts. \
+                 Choose a program here to use it first.",
+                controls,
+            )],
+        )
+        .into_any_element()
+    }
+
+    fn pick_agent_program(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Use this program".into()),
+        });
+        let agent_id = agent_id.to_string();
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update(cx, |this, cx| this.set_agent_program(&agent_id, Some(path), cx)).ok();
+        })
+        .detach();
+    }
+
+    fn set_agent_program(
+        &mut self,
+        agent_id: &str,
+        path: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(err) = prefs::save_agent_program(&self.store, agent_id, path.as_deref()) {
+            self.error = Some(format!("Could not save: {err}").into());
+        }
+        self.workspace.update(cx, |w, cx| w.redetect_agents(cx));
+        cx.notify();
     }
 
     /// The terminal under the header while one was opened for this agent.
@@ -603,6 +684,8 @@ impl Shell {
                         .child(button("provider-terminal-close", "Close").on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.settings.provider_terminal = None;
+                                // An install or sign-in may have just finished there.
+                                this.workspace.update(cx, |w, cx| w.redetect_agents(cx));
                                 cx.notify();
                             },
                         ))),

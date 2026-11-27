@@ -34,6 +34,7 @@ use bhippi_protocol::{
     StartOptions,
 };
 
+use crate::locate::{self, Launch};
 use crate::process;
 use session::{Session, Setup, Transport};
 
@@ -109,6 +110,13 @@ impl AcpAdapter {
         &self.config
     }
 
+    /// Resolved afresh on every call (see [`crate::locate`]).
+    fn program(&self) -> Option<Launch> {
+        let command = &self.config.command;
+        let found = locate::resolve(&self.config.id, command, &locate::acp_install_dirs(command))?;
+        Some(locate::launch_for(found))
+    }
+
     /// Launches the agent in `cwd` and runs `initialize` + `session/new` (or
     /// `session/load`). On failure the agent is already shut down.
     async fn set_up(
@@ -118,8 +126,7 @@ impl AcpAdapter {
         timeout: Duration,
     ) -> Result<(Transport, Setup), AdapterError> {
         let name = &self.config.display_name;
-        let program = process::find_program(&self.config.command)
-            .ok_or_else(|| AdapterError::NotInstalled(name.clone()))?;
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(name.clone()))?;
         if !cwd.is_dir() {
             return Err(AdapterError::Spawn(format!(
                 "working directory {} does not exist",
@@ -127,7 +134,7 @@ impl AcpAdapter {
             )));
         }
 
-        let mut cmd = process::command(&program);
+        let mut cmd = program.command();
         cmd.args(&self.config.args)
             .envs(self.config.env.iter().map(|(k, v)| (k, v)))
             .envs(opts.env.iter().map(|(k, v)| (k, v)))
@@ -136,8 +143,9 @@ impl AcpAdapter {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child =
-            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let child = cmd
+            .spawn()
+            .map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.shown().display())))?;
         let mut transport = Transport::new(child).map_err(AdapterError::Spawn)?;
 
         match session::handshake(&mut transport, opts, cwd, timeout).await {
@@ -174,13 +182,13 @@ impl AgentAdapter for AcpAdapter {
     }
 
     async fn detect(&self) -> Option<Install> {
-        let path = process::find_program(&self.config.command)?;
+        let launch = self.program()?;
         let version = if self.config.version_args.is_empty() {
             None
         } else {
-            process::first_output_line(&path, &self.config.version_args, VERSION_TIMEOUT).await
+            process::first_output_line(&launch, &self.config.version_args, VERSION_TIMEOUT).await
         };
-        Some(Install { path, version, logged_in: None })
+        Some(Install { path: launch.shown(), version, logged_in: None })
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {

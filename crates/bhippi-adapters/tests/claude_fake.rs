@@ -582,6 +582,46 @@ async fn start_options_reach_the_cli() {
     .await;
 }
 
+/// Only an npm `.cmd` shim, no native binary next to it: the shim itself is
+/// run (through `cmd.exe`), and arguments with JSON, quotes, `%`, `&` and `^`
+/// reach the CLI unchanged.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_cmd_shim_without_its_native_binary_gets_its_arguments_intact() {
+    let dir = std::env::temp_dir().join(format!("bhippi-claude-cmd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let shim = dir.join("claude.cmd");
+    std::fs::write(&shim, format!("@\"{}\" claude-stream %*\r\n", fake_agent().display()))
+        .expect("write shim");
+    let adapter = ClaudeAdapter::with_command(shim.to_string_lossy(), Vec::<String>::new());
+    let model = r#"so&n %PATH% "q" ^x|y"#;
+    timed(async {
+        let install = adapter.detect().await.expect("detected through the shim");
+        assert_eq!(install.path, shim);
+        let opts = StartOptions {
+            model: Some(model.into()),
+            mcp_servers: vec![McpServerRef {
+                name: "bhippi".into(),
+                url: "http://127.0.0.1:1234/mcp".into(),
+                headers: vec![("Authorization".into(), "Bearer x".into())],
+                stdio: None,
+            }],
+            ..StartOptions::new(cwd())
+        };
+        let handle = start(&adapter, opts).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("info"))).await.expect("send");
+        let events = until(&handle, is_turn_end).await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let text = done_texts(&events).join("");
+        assert!(text.contains(&format!("model={model}\n")), "{text}");
+        assert!(text.contains("mcp=http:bhippi:http://127.0.0.1:1234/mcp:1\n"), "{text}");
+        let _ = handle.commands.send(SessionCommand::Dispose).await;
+    })
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn resume_uses_the_given_session_id() {
     let adapter = adapter();

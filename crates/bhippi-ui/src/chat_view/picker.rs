@@ -319,7 +319,14 @@ impl ChatView {
                 row.child(div().flex_none().size(px(6.)).rounded_full().bg(theme.danger))
             })
             .child(icon(Icon::ChevronDown).size(px(12.)).text_color(theme.text_faint))
-            .tooltip(tooltip(format!("{} · choose a model and effort", chip.provider_name)))
+            .tooltip(tooltip(if chip.unavailable {
+                format!(
+                    "{} isn't available · pick another provider to continue",
+                    chip.provider_name
+                )
+            } else {
+                format!("{} · choose a model and effort", chip.provider_name)
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event, window, cx| {

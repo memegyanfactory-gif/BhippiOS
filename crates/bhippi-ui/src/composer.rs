@@ -179,8 +179,16 @@ impl PickerState {
         self.choice.as_ref()
     }
 
+    /// Whether other providers are locked out. A chat whose own agent is
+    /// not available (not in this build, not installed, signed out) is never
+    /// locked: it can only go on with another provider.
     pub fn is_locked(&self) -> bool {
-        self.locked
+        self.locked && self.current_available()
+    }
+
+    /// Whether the chosen provider is known and ready.
+    pub fn current_available(&self) -> bool {
+        self.current_provider().is_some_and(|ix| self.providers[ix].status.is_ready())
     }
 
     pub fn tab(&self) -> usize {
@@ -221,7 +229,9 @@ impl PickerState {
 
     pub fn set_locked(&mut self, locked: bool) {
         self.locked = locked;
-        if locked && let Some(current) = self.current_provider() {
+        if self.is_locked()
+            && let Some(current) = self.current_provider()
+        {
             self.tab = current;
             self.clamp_highlight();
         }
@@ -235,7 +245,7 @@ impl PickerState {
 
     /// Whether the rail tile can be selected (not locked out).
     pub fn tab_enabled(&self, ix: usize) -> bool {
-        ix < self.providers.len() && (!self.locked || Some(ix) == self.current_provider())
+        ix < self.providers.len() && (!self.is_locked() || Some(ix) == self.current_provider())
     }
 
     /// Resets the picker for opening: the current provider's tab, an empty
@@ -243,7 +253,12 @@ impl PickerState {
     pub fn open(&mut self) {
         self.query.clear();
         self.focus = Some(PickerFocus::List);
-        self.tab = self.current_provider().unwrap_or(0);
+        // A chat whose agent is unavailable opens on the first provider it can use.
+        let first_ready = || self.providers.iter().position(|p| p.status.is_ready());
+        self.tab = match self.current_provider() {
+            Some(ix) if self.providers[ix].status.is_ready() => ix,
+            current => first_ready().or(current).unwrap_or(0),
+        };
         self.highlight = self.rows().iter().position(|row| self.is_current(row)).unwrap_or(0);
         self.clamp_highlight();
         self.reset_effort_highlight();
@@ -561,14 +576,19 @@ impl PickerState {
             None => models.iter().find(|model| model.is_default),
             Some(id) => models.iter().find(|model| &model.id == id),
         };
+        let unavailable = !provider.is_some_and(|p| p.status.is_ready());
+        let provider_name =
+            provider.map_or_else(|| agent_name(&choice.agent_id).into(), |p| p.name.clone());
         let model = match (info, &choice.model) {
+            // "<Agent> · Unavailable": the agent is what needs fixing.
+            _ if unavailable => provider_name.to_string(),
             (Some(info), _) => model_label(info),
             (None, Some(id)) => id.clone(),
             (None, None) => "Default".to_string(),
         };
         let has_efforts = info.is_some_and(|info| !info.reasoning_efforts.is_empty());
         Some(ChipSummary {
-            provider_name: provider.map_or_else(|| choice.agent_id.clone(), |p| p.name.clone()),
+            provider_name,
             model,
             // The chosen effort, else the model's own default when the CLI reports one.
             effort: choice
@@ -576,9 +596,14 @@ impl PickerState {
                 .clone()
                 .or_else(|| info.and_then(|i| i.default_effort.clone()))
                 .filter(|_| has_efforts),
-            unavailable: !provider.is_some_and(|p| p.status.is_ready()),
+            unavailable,
         })
     }
+}
+
+/// A name for an agent this build does not know: its id, capitalised ("demo" -> "Demo").
+fn agent_name(agent_id: &str) -> String {
+    effort_label(agent_id)
 }
 
 #[cfg(test)]
@@ -808,6 +833,62 @@ mod tests {
     }
 
     #[test]
+    fn an_unavailable_agent_unlocks_every_ready_provider() {
+        // Signed out (installed but unusable), not installed, and not in this
+        // build at all (an old "demo" chat): none of them holds the chat.
+        for (agent, status) in [
+            ("codex", None),
+            ("codex", Some(ProviderStatus::NotInstalled { install_page: "https://x".into() })),
+            ("demo", None),
+        ] {
+            let mut state = state(agent, None, None);
+            if let Some(status) = status {
+                let mut providers = providers();
+                providers[1].status = status;
+                state.set_providers(providers);
+            }
+            state.set_locked(true);
+            assert!(!state.is_locked(), "{agent}");
+            assert!(!state.current_available());
+            // Opens on the first provider it can use, with its models pickable.
+            state.open();
+            assert_eq!(state.tab(), 0);
+            assert!(state.rows().iter().all(|r| r.enabled));
+            assert!(state.tab_enabled(2) && state.select_tab(2));
+            assert_eq!(
+                state.choose_row(0),
+                PickerAction::Choose {
+                    agent_id: "gemini".into(),
+                    model: Some("g-pro".into()),
+                    effort: None
+                }
+            );
+            // Search spans every ready provider, all enabled.
+            let mut state = super::tests::state(agent, None, None);
+            state.set_locked(true);
+            state.set_query("o");
+            assert!(!state.rows().is_empty());
+            assert!(state.rows().iter().all(|r| r.enabled));
+        }
+        let state = state("demo", None, None);
+        let chip = state.chip().expect("chip");
+        assert_eq!((chip.model.as_str(), chip.unavailable), ("Demo", true));
+    }
+
+    #[test]
+    fn rows_are_greyed_only_for_a_locked_ready_provider() {
+        // Locked to a ready provider: others are greyed, and an unavailable
+        // provider shows no rows at all (its status panel instead).
+        let mut state = state("claude", None, None);
+        state.set_locked(true);
+        state.set_query("o");
+        let rows = state.rows();
+        assert!(rows.iter().filter(|r| r.provider == 0).all(|r| r.enabled));
+        assert!(rows.iter().filter(|r| r.provider != 0).all(|r| !r.enabled));
+        assert!(!rows.iter().any(|r| r.provider == 1));
+    }
+
+    #[test]
     fn moving_skips_disabled_rows() {
         let mut state = state("gemini", None, None);
         state.set_locked(true);
@@ -829,9 +910,12 @@ mod tests {
         assert!(!chip.unavailable);
         let state = super::tests::state("codex", None, None);
         let chip = state.chip().expect("chip");
-        // The CLI's default is named by the model it stands for.
-        assert_eq!(chip.model, "GPT X");
+        // An unavailable agent is named, as that is what needs fixing.
+        assert_eq!(chip.model, "Codex");
         assert!(chip.unavailable);
+        let state = super::tests::state("gemini", None, None);
+        // The CLI's default is named by the model it stands for.
+        assert_eq!(state.chip().map(|c| c.model), Some("Gemini Pro".into()));
         let state = super::tests::state("acp", Some("custom-1"), None);
         assert_eq!(state.chip().map(|c| c.model), Some("custom-1".into()));
     }

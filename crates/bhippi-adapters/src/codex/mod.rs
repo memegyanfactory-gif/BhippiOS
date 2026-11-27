@@ -44,6 +44,7 @@ use bhippi_protocol::{
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use crate::locate::{self, Launch};
 use crate::process;
 use session::{Session, StartError, Transport};
 
@@ -101,8 +102,10 @@ impl CodexAdapter {
         args
     }
 
-    fn program(&self) -> Option<PathBuf> {
-        process::find_program(&self.command).map(native_executable)
+    /// Resolved afresh on every call (see [`crate::locate`]).
+    fn program(&self) -> Option<Launch> {
+        let found = locate::resolve("codex", &self.command, &locate::codex_install_dirs())?;
+        Some(locate::launch_for(native_executable(found)))
     }
 }
 
@@ -179,10 +182,11 @@ impl AgentAdapter for CodexAdapter {
     }
 
     async fn detect(&self) -> Option<Install> {
-        let path = self.program()?;
+        let launch = self.program()?;
         let mut args = self.leading_args.clone();
         args.push("--version".to_owned());
-        let version = process::first_output_line(&path, &args, VERSION_TIMEOUT).await;
+        let version = process::first_output_line(&launch, &args, VERSION_TIMEOUT).await;
+        let path = launch.shown();
         let env_key = ["OPENAI_API_KEY", "CODEX_API_KEY"]
             .iter()
             .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()));
@@ -257,7 +261,7 @@ impl CodexAdapter {
                 cwd.display()
             )));
         }
-        let mut cmd = process::command(&program);
+        let mut cmd = program.command();
         cmd.args(self.arguments())
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
@@ -265,8 +269,9 @@ impl CodexAdapter {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child =
-            cmd.spawn().map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.display())))?;
+        let child = cmd
+            .spawn()
+            .map_err(|e| AdapterError::Spawn(format!("{}: {e}", program.shown().display())))?;
         let transport = Transport::new(child).map_err(AdapterError::Spawn)?;
         Ok((transport, cwd))
     }
