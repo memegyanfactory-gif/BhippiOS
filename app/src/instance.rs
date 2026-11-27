@@ -17,6 +17,18 @@ pub enum Activation {
     OpenChat(String),
     /// Just come forward.
     Show,
+    /// Nothing to show: a sign-in start ([`BACKGROUND_ARG`]) while Bhippi
+    /// already runs.
+    Stay,
+}
+
+/// The Run command's argument: start straight to the notification area,
+/// with no window and no splash.
+pub const BACKGROUND_ARG: &str = "--background";
+
+/// Whether a launch asked to start in the notification area.
+pub fn is_background(args: &[String]) -> bool {
+    args.iter().any(|a| a == BACKGROUND_ARG)
 }
 
 /// The URL scheme notifications launch Bhippi with.
@@ -41,7 +53,7 @@ pub fn parse_activation(args: &[String]) -> Activation {
             return Activation::OpenChat(id);
         }
     }
-    Activation::Show
+    if is_background(args) { Activation::Stay } else { Activation::Show }
 }
 
 /// `bhippi://chat/<id>` (a trailing `/` and a query are ignored).
@@ -273,6 +285,19 @@ mod tests {
         assert_eq!(parse_activation(&args(&["bhippi://settings"])), Activation::Show);
         assert_eq!(parse_activation(&args(&["--open-chat"])), Activation::Show);
         assert_eq!(parse_activation(&args(&["https://chat/abc"])), Activation::Show);
+    }
+
+    #[test]
+    fn a_background_start_stays_in_the_notification_area() {
+        assert_eq!(parse_activation(&args(&["--background"])), Activation::Stay);
+        assert!(is_background(&args(&["--background"])));
+        assert!(!is_background(&args(&["--smoke"])));
+        // A chat link still opens its chat.
+        let id = "0b3f6c2e";
+        assert_eq!(
+            parse_activation(&args(&["--background", &chat_url(id)])),
+            Activation::OpenChat(id.into())
+        );
     }
 
     #[test]

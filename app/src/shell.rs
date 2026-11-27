@@ -22,6 +22,7 @@ mod settings_extra;
 mod settings_pages;
 mod settings_pet;
 pub(crate) mod top_bar;
+mod tray_ui;
 mod updates;
 pub mod voice;
 mod voice_ui;
@@ -219,19 +220,29 @@ impl Shell {
         window.set_window_title("Bhippi OS");
         Self::register_ctrl_taps(window, cx);
         if remember_window {
-            // Ctrl+Q and Alt+F4 quit; the close button closes the window
-            // (which then quits). Either way the window's place is saved.
+            // Ctrl+Q quits; the close button (and Alt+F4) hides the window to
+            // the notification area, or closes it (which then quits). Either
+            // way the window's place is saved.
             cx.on_app_quit(|this, _| {
                 this.save_places();
                 async {}
             })
             .detach();
-            let shell = cx.entity().downgrade();
-            window.on_window_should_close(cx, move |_, cx| {
-                shell.update(cx, |this, _| this.save_places()).ok();
-                true
-            });
         }
+        let shell = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_, cx| {
+            if remember_window {
+                shell.update(cx, |this, _| this.save_places()).ok();
+            }
+            // Settings › General › Keep running when closed (only while the
+            // icon is there to bring it back).
+            if crate::tray::close_hides() {
+                crate::tray::hide_main();
+                shell.update(cx, |this, _| this.hidden_to_tray()).ok();
+                return false;
+            }
+            true
+        });
         // Settings › Updates › Install updates when Bhippi quits.
         cx.on_app_quit(|this, _| {
             this.install_update_on_quit();
@@ -397,8 +408,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        restore_window(self.hwnd);
-        window.activate_window();
+        if activation == crate::instance::Activation::Stay {
+            return;
+        }
+        self.bring_back(window);
         if let crate::instance::Activation::OpenChat(chat_id) = activation {
             let known = self.workspace.read(cx).chats().iter().any(|c| c.id == chat_id);
             if known {
@@ -673,15 +686,25 @@ fn hide_window_border(hwnd: isize) {
     let _ = hwnd;
 }
 
-/// Brings a minimised window back to where it was.
+/// Brings a minimised window back to where it was, and a window hidden to
+/// the notification area back on screen. (A window never shown yet, in a
+/// background start, is placed and shown by `activate_window`.)
 fn restore_window(hwnd: isize) {
     #[cfg(windows)]
-    if is_minimized(hwnd) {
+    {
         use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsWindowVisible, SW_RESTORE, SW_SHOW, ShowWindow,
+        };
+        let handle = HWND(hwnd as *mut _);
         // SAFETY: ShowWindow on this app's own window.
         unsafe {
-            let _ = ShowWindow(HWND(hwnd as *mut _), SW_RESTORE);
+            if is_minimized(hwnd) {
+                // Also shows it when it was hidden while minimised.
+                let _ = ShowWindow(handle, SW_RESTORE);
+            } else if !IsWindowVisible(handle).as_bool() && crate::tray::was_shown() {
+                let _ = ShowWindow(handle, SW_SHOW);
+            }
         }
     }
     #[cfg(not(windows))]
