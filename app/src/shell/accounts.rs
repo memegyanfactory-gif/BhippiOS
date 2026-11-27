@@ -43,6 +43,8 @@ pub struct SignInFlow {
     pub tab: Option<TabId>,
     /// The sign-in page, once the CLI printed it (or handed it to Bhippi).
     pub url: Option<String>,
+    /// How the page was opened by itself, e.g. "a Chrome incognito window".
+    pub opened: Option<String>,
     pub outcome: SignInOutcome,
 }
 
@@ -499,9 +501,9 @@ impl Shell {
                     .child(format!("Signing in \u{201c}{label}\u{201d}")),
             )
             .child(note(format!(
-                "Sign in with the account you want to add. If your browser is already signed in \
-                 to {site} with another email, it would add that one again: use \u{201c}Open in \
-                 Bhippi's browser (fresh)\u{201d}, or copy the link into a private window."
+                "Sign in on {site} with the account you want to add. Bhippi opens the page in a \
+                 private window of your browser, so the account you are already signed in to is \
+                 not picked again. This card updates by itself when the sign-in finishes."
             )));
 
         match &flow.url {
@@ -511,15 +513,33 @@ impl Shell {
             }
             None => {}
             Some(url) => {
-                let (fresh, copy, own) = (url.clone(), url.clone(), url.clone());
+                let (fresh, copy) = (url.clone(), url.clone());
                 let account_id = flow.account_id.clone();
+                if let Some(how) = &flow.opened {
+                    card = card.child(note(format!(
+                        "Opened in {how}. Finish signing in there; you can close that window \
+                         afterwards."
+                    )));
+                }
                 card = card.child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap(px(SPACE_SM))
                         .child(
-                            icon_button("signin-open-fresh", Icon::Globe, "Open in Bhippi's browser (fresh)")
+                            icon_button(
+                                "signin-open-private",
+                                Icon::ExternalLink,
+                                if flow.opened.is_some() {
+                                    "Open private window again"
+                                } else {
+                                    "Open in a private window"
+                                },
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.open_sign_in_private(cx))),
+                        )
+                        .child(
+                            icon_button("signin-open-fresh", Icon::Globe, "Use Bhippi's browser")
                                 .tooltip(bhippi_ui::kit::tooltip(
                                     "An empty browser of its own for this account: no other login is there",
                                 ))
@@ -536,11 +556,7 @@ impl Shell {
                                 ));
                                 cx.notify();
                             }),
-                        ))
-                        .child(
-                            icon_button("signin-open-own", Icon::ExternalLink, "Open in my browser")
-                                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&own))),
-                        ),
+                        )),
                 );
             }
         }
@@ -682,6 +698,9 @@ impl Shell {
         match event {
             TerminalTabsEvent::SignInUrl { tab, url } if flow.tab == Some(*tab) => {
                 flow.url = Some(url.clone());
+                if flow.opened.is_none() {
+                    self.open_sign_in_private(cx);
+                }
                 cx.notify();
             }
             TerminalTabsEvent::Exited { tab, .. } if flow.tab == Some(*tab) => {
@@ -705,13 +724,38 @@ impl Shell {
                     account_id: account_id.to_string(),
                     tab: None,
                     url: Some(url),
+                    opened: None,
                     outcome: SignInOutcome::Waiting,
                 })
             }
         }
+        // Open the page at once, in a window with no login of its own.
+        if self.settings.sign_in.as_ref().is_some_and(|f| f.opened.is_none()) {
+            self.open_sign_in_private(cx);
+        }
         if !self.settings_open || self.settings.provider.as_deref() != Some(&account.agent_id) {
             self.open_settings(Section::Providers, cx);
             self.settings.provider = Some(account.agent_id.clone());
+        }
+        cx.notify();
+    }
+
+    /// Opens the sign-in page in a private window of the user's browser: no
+    /// login there yet (so the right account is added), Google sign-in works,
+    /// and the CLI's `localhost` callback is reachable.
+    fn open_sign_in_private(&mut self, cx: &mut Context<Self>) {
+        let Some(flow) = self.settings.sign_in.as_mut() else { return };
+        let Some(url) = flow.url.clone() else { return };
+        match crate::private_browser::open(&url) {
+            Ok(how) => flow.opened = Some(how),
+            Err(why) => {
+                // Not retried by itself; the buttons stay.
+                flow.opened = Some("no window (use Copy link)".into());
+                self.error = Some(
+                    format!("Could not open a private window: {why}. Use Copy link instead.")
+                        .into(),
+                );
+            }
         }
         cx.notify();
     }

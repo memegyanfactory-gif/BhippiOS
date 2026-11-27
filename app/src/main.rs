@@ -11,6 +11,7 @@ mod notify;
 mod perf;
 mod pets;
 mod prefs;
+mod private_browser;
 mod shell;
 mod shortcuts;
 mod smoke;

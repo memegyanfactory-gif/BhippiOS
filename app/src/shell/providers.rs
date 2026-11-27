@@ -506,6 +506,7 @@ impl Shell {
             account_id: account_id.to_string(),
             tab,
             url: None,
+            opened: None,
             outcome: super::accounts::SignInOutcome::Waiting,
         });
         if let Some(hint) = command.hint {
