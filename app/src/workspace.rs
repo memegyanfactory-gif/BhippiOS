@@ -991,6 +991,7 @@ impl Workspace {
                 model: chat.model.clone(),
                 effort: chat.effort.clone(),
                 mode: chat.mode,
+                account: self.choice_account(&chat.id, &chat.agent_id),
             };
             pane.view.update(cx, |view, cx| {
                 // A chat that has started stays with its agent; models can still change.
@@ -1046,7 +1047,7 @@ impl Workspace {
         self.agents
             .iter()
             .filter(|a| a.id != DEMO_AGENT || a.install.is_some())
-            .map(|agent| {
+            .flat_map(|agent| {
                 let extras = self.extras.get(&agent.id);
                 let status = match &agent.install {
                     None => ProviderStatus::NotInstalled {
@@ -1074,15 +1075,65 @@ impl Workspace {
                     Some(Ok(models)) => models.clone(),
                     _ => Vec::new(),
                 };
-                ProviderOption {
+                let base = ProviderOption {
                     id: agent.id.clone().into(),
                     name: agent.display_name.clone().into(),
                     status,
                     update,
                     models,
-                }
+                    account: None,
+                };
+                self.account_tiles(base)
             })
             .collect()
+    }
+
+    /// One tile per usable account when an agent has several (two Claude
+    /// sign-ins show two Claude tiles, badged 1 and 2); else the agent's tile.
+    fn account_tiles(&self, base: ProviderOption) -> Vec<ProviderOption> {
+        let accounts: Vec<_> = self
+            .core
+            .accounts(&base.id)
+            .into_iter()
+            .filter(|a| a.state != bhippi_core::AccountState::Disabled)
+            .collect();
+        if accounts.len() < 2 || !base.status.is_ready() {
+            return vec![base];
+        }
+        accounts
+            .into_iter()
+            .enumerate()
+            .map(|(ix, status)| {
+                let mut tile = base.clone();
+                if status.state == bhippi_core::AccountState::NeedsLogin {
+                    tile.status = ProviderStatus::SignedOut;
+                }
+                tile.account = Some(bhippi_ui::ProviderAccount {
+                    id: status.account.id.clone().into(),
+                    label: status.account.shown_name().into(),
+                    badge: (ix + 1).to_string().into(),
+                });
+                tile
+            })
+            .collect()
+    }
+
+    /// The account a chat is on, when its agent shows several account tiles.
+    pub(crate) fn choice_account(&self, chat_id: &str, agent_id: &str) -> Option<SharedString> {
+        (self.core.accounts(agent_id).len() > 1)
+            .then(|| self.core.chat_account(chat_id))
+            .flatten()
+            .map(|status| status.account.id.into())
+    }
+
+    /// Pins a chat to the account tile the user picked; the next turn runs
+    /// there (with a summary when the session cannot carry over).
+    pub(crate) fn pin_account(&mut self, chat_id: &str, account: Option<&str>) {
+        if let Some(account) = account
+            && let Err(err) = self.core.set_chat_account(chat_id, Some(account))
+        {
+            self.error = Some(format!("Could not switch account: {err}").into());
+        }
     }
 
     /// Saves a chat's agent, model, effort or mode; the next message uses them.
@@ -1327,7 +1378,7 @@ impl Workspace {
                     self.close_pane(ix, window, cx);
                 }
             }
-            ChatViewEvent::ChooseModel { agent_id, model, effort } => {
+            ChatViewEvent::ChooseModel { agent_id, model, effort, account } => {
                 self.choose(
                     chat_id,
                     Some(agent_id),
@@ -1336,6 +1387,8 @@ impl Workspace {
                     None,
                     cx,
                 );
+                self.pin_account(chat_id, account.as_deref());
+                self.push_composer_state(cx);
             }
             ChatViewEvent::ChooseMode(mode) => {
                 if *mode == PermissionMode::FullAuto && !crate::prefs::bypass_allowed(&self.store) {

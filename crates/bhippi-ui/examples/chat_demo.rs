@@ -115,6 +115,7 @@ fn fake_providers() -> Vec<ProviderOption> {
                     &["low", "high"],
                 ),
             ],
+            account: None,
         },
         ProviderOption {
             id: "codex".into(),
@@ -122,6 +123,7 @@ fn fake_providers() -> Vec<ProviderOption> {
             status: ProviderStatus::SignedOut,
             update: None,
             models: vec![model("gpt-5-codex", "GPT-5 Codex", "", true, &["low", "medium", "high"])],
+            account: None,
         },
         ProviderOption {
             id: "gemini".into(),
@@ -131,6 +133,7 @@ fn fake_providers() -> Vec<ProviderOption> {
             },
             update: None,
             models: Vec::new(),
+            account: None,
         },
         ProviderOption {
             id: "acp".into(),
@@ -138,6 +141,7 @@ fn fake_providers() -> Vec<ProviderOption> {
             status: ProviderStatus::Ready,
             update: Some("0.14.2".into()),
             models: Vec::new(),
+            account: None,
         },
     ]
 }
@@ -527,6 +531,7 @@ fn main() {
                         model: args.agent.is_none().then(|| "opus".into()),
                         effort: args.agent.is_none().then(|| "high".into()),
                         mode: parse_mode(args.mode.as_deref()),
+                        account: None,
                     },
                     cx,
                 );
@@ -660,8 +665,10 @@ fn subscribe(
                 player.stop();
                 view.update(cx, |view, cx| view.push(&status(ChatStatus::Idle), cx));
             }
-            ChatViewEvent::ChooseModel { agent_id, model, effort } => {
-                eprintln!("choose model: {agent_id} {model:?} effort {effort:?}");
+            ChatViewEvent::ChooseModel { agent_id, model, effort, account } => {
+                eprintln!(
+                    "choose model: {agent_id} {model:?} effort {effort:?} account {account:?}"
+                );
             }
             ChatViewEvent::ChooseMode(mode) => eprintln!("choose mode: {mode:?}"),
             ChatViewEvent::OpenProviderSetup { agent_id } => {

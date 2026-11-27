@@ -654,6 +654,7 @@ impl Shell {
             model: chat.model.clone(),
             effort: chat.effort.clone(),
             mode: chat.mode,
+            account: workspace.choice_account(&chat_id, &chat.agent_id),
         };
         view.update(cx, |view, cx| {
             let started = !view.transcript().is_empty();
@@ -686,7 +687,7 @@ impl Shell {
                 let id = chat_id.to_string();
                 self.workspace.update(cx, |w, _| w.core().interrupt(&id));
             }
-            ChatViewEvent::ChooseModel { agent_id, model, effort } => {
+            ChatViewEvent::ChooseModel { agent_id, model, effort, account } => {
                 let Ok(chat) = hub.chat(chat_id) else { return };
                 let saved = hub.with_store(|s| {
                     s.set_chat_settings(
@@ -710,6 +711,11 @@ impl Shell {
                 });
                 if let Err(err) = saved {
                     self.orchestrator.notice = Some(err.to_string().into());
+                }
+                if account.is_some() {
+                    self.workspace.update(cx, |workspace, _| {
+                        workspace.pin_account(chat_id, account.as_deref())
+                    });
                 }
                 self.push_orchestrator_choice(cx);
             }

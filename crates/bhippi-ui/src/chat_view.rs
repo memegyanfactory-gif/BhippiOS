@@ -151,6 +151,8 @@ pub enum ChatViewEvent {
         agent_id: String,
         model: Option<String>,
         effort: Option<String>,
+        /// The account tile it was picked on (agents with several accounts).
+        account: Option<String>,
     },
     /// The user picked a permission mode from the composer's mode control.
     ChooseMode(PermissionMode),
@@ -2822,6 +2824,7 @@ mod tests {
             status,
             update: None,
             models: Vec::new(),
+            account: None,
         };
         assert_eq!(provider_notice(&provider(ProviderStatus::Ready)), None);
         let (text, action) = provider_notice(&provider(ProviderStatus::SignedOut)).unwrap();

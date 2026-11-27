@@ -38,6 +38,19 @@ pub struct ProviderOption {
     /// A newer CLI version is available, e.g. "2.1.340".
     pub update: Option<SharedString>,
     pub models: Vec<ModelInfo>,
+    /// One of several signed-in accounts of this agent: each gets its own
+    /// rail tile. `None` when the agent has a single account.
+    pub account: Option<ProviderAccount>,
+}
+
+/// An account shown as its own provider tile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderAccount {
+    pub id: SharedString,
+    /// Masked, e.g. "Work · w•••@example.com".
+    pub label: SharedString,
+    /// A short mark on the tile, e.g. "1".
+    pub badge: SharedString,
 }
 
 /// What the composer will send with the next message.
@@ -48,6 +61,8 @@ pub struct ComposerChoice {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mode: PermissionMode,
+    /// The account tile picked (`None` = the agent's account switching decides).
+    pub account: Option<SharedString>,
 }
 
 /// The hint on providers that cannot be picked once a chat has started.
@@ -138,7 +153,13 @@ pub enum PickerAction {
     /// Nothing outside the picker changes (it may have moved its highlight).
     None,
     /// Pick this model and effort; the view closes the picker.
-    Choose { agent_id: SharedString, model: Option<String>, effort: Option<String> },
+    Choose {
+        agent_id: SharedString,
+        model: Option<String>,
+        effort: Option<String>,
+        /// The account tile it was picked on, if the agent shows several.
+        account: Option<SharedString>,
+    },
     /// Open install / sign-in / update for this provider; the view closes the picker.
     Setup { agent_id: SharedString },
     /// The key was not for the picker (e.g. Left inside a non-empty search).
@@ -235,7 +256,22 @@ impl PickerState {
     /// Index of the chosen provider.
     pub fn current_provider(&self) -> Option<usize> {
         let choice = self.choice.as_ref()?;
-        self.providers.iter().position(|p| p.id == choice.agent_id)
+        let same_account =
+            |p: &ProviderOption| p.account.as_ref().map(|a| &a.id) == choice.account.as_ref();
+        self.providers
+            .iter()
+            .position(|p| p.id == choice.agent_id && same_account(p))
+            .or_else(|| self.providers.iter().position(|p| p.id == choice.agent_id))
+    }
+
+    /// Whether search lists this tile's models: an agent with several account
+    /// tiles lists them once (on the current tile, else its first).
+    fn searched(&self, ix: usize) -> bool {
+        let id = &self.providers[ix].id;
+        match self.current_provider() {
+            Some(current) if self.providers[current].id == *id => current == ix,
+            _ => self.providers.iter().position(|p| p.id == *id) == Some(ix),
+        }
     }
 
     /// Whether the rail tile can be selected. Every provider can: a started
@@ -284,7 +320,7 @@ impl PickerState {
             let terms: Vec<String> =
                 self.query.split_whitespace().map(|term| term.to_lowercase()).collect();
             for (provider_ix, provider) in self.providers.iter().enumerate() {
-                if !provider.status.is_ready() {
+                if !provider.status.is_ready() || !self.searched(provider_ix) {
                     continue;
                 }
                 let enabled = self.tab_enabled(provider_ix);
@@ -344,8 +380,9 @@ impl PickerState {
     /// Whether the row is the composer's current choice (gets a check mark).
     pub fn is_current(&self, row: &PickerRow) -> bool {
         let Some(choice) = &self.choice else { return false };
-        let Some(provider) = self.providers.get(row.provider) else { return false };
-        if provider.id != choice.agent_id {
+        if self.providers.get(row.provider).is_none()
+            || self.current_provider() != Some(row.provider)
+        {
             return false;
         }
         match (&row.kind, &choice.model) {
@@ -551,6 +588,7 @@ impl PickerState {
     fn choose(&mut self, row: &PickerRow, effort: Option<String>) -> PickerAction {
         let Some(provider) = self.providers.get(row.provider) else { return PickerAction::None };
         let agent_id = provider.id.clone();
+        let account = provider.account.as_ref().map(|a| a.id.clone());
         let model = self.row_model_id(row);
         let mode = self.choice.as_ref().map(|choice| choice.mode).unwrap_or_default();
         self.choice = Some(ComposerChoice {
@@ -558,8 +596,9 @@ impl PickerState {
             model: model.clone(),
             effort: effort.clone(),
             mode,
+            account: account.clone(),
         });
-        PickerAction::Choose { agent_id, model, effort }
+        PickerAction::Choose { agent_id, model, effort, account }
     }
 
     /// What the closed chip shows, or `None` before a choice is set.
@@ -629,6 +668,7 @@ mod tests {
                     model("sonnet", "Sonnet", true, &["low", "high"]),
                     model("haiku", "Haiku", false, &[]),
                 ],
+                account: None,
             },
             ProviderOption {
                 id: "codex".into(),
@@ -636,6 +676,7 @@ mod tests {
                 status: ProviderStatus::SignedOut,
                 update: None,
                 models: vec![model("gpt-x", "GPT X", true, &[])],
+                account: None,
             },
             ProviderOption {
                 id: "gemini".into(),
@@ -643,6 +684,7 @@ mod tests {
                 status: ProviderStatus::Ready,
                 update: Some("1.2.0".into()),
                 models: vec![model("g-pro", "Gemini Pro", true, &[])],
+                account: None,
             },
             ProviderOption {
                 id: "acp".into(),
@@ -650,6 +692,7 @@ mod tests {
                 status: ProviderStatus::Ready,
                 update: None,
                 models: vec![],
+                account: None,
             },
         ]
     }
@@ -662,6 +705,7 @@ mod tests {
             model: model.map(str::to_string),
             effort: effort.map(str::to_string),
             mode: PermissionMode::AutoEdit,
+            account: None,
         });
         state.open();
         state
@@ -716,7 +760,8 @@ mod tests {
             PickerAction::Choose {
                 agent_id: "acp".into(),
                 model: Some("my-model-7".into()),
-                effort: None
+                effort: None,
+                account: None,
             }
         );
     }
@@ -735,7 +780,8 @@ mod tests {
             PickerAction::Choose {
                 agent_id: "claude".into(),
                 model: Some("sonnet".into()),
-                effort: Some("high".into())
+                effort: Some("high".into()),
+                account: None,
             }
         );
         state.open();
@@ -748,7 +794,8 @@ mod tests {
             PickerAction::Choose {
                 agent_id: "claude".into(),
                 model: Some("haiku".into()),
-                effort: None
+                effort: None,
+                account: None,
             }
         );
     }
@@ -769,7 +816,8 @@ mod tests {
             PickerAction::Choose {
                 agent_id: "claude".into(),
                 model: Some("opus".into()),
-                effort: Some("high".into())
+                effort: Some("high".into()),
+                account: None,
             }
         );
         state.open();
@@ -783,7 +831,8 @@ mod tests {
             PickerAction::Choose {
                 agent_id: "claude".into(),
                 model: Some("opus".into()),
-                effort: None
+                effort: None,
+                account: None,
             }
         );
     }
@@ -818,7 +867,8 @@ mod tests {
             PickerAction::Choose {
                 agent_id: "gemini".into(),
                 model: Some("g-pro".into()),
-                effort: None
+                effort: None,
+                account: None,
             }
         );
         // Search spans every ready provider, all pickable.
@@ -854,6 +904,50 @@ mod tests {
         let state = state("demo", None, None);
         let chip = state.chip().expect("chip");
         assert_eq!((chip.model.as_str(), chip.unavailable), ("Demo", true));
+    }
+
+    #[test]
+    fn each_account_gets_its_own_tile() {
+        // Two Claude sign-ins: two Claude tiles, picked per account.
+        let mut providers = providers();
+        let tile = |id: &str, badge: &str| {
+            let mut tile = providers[0].clone();
+            tile.account = Some(ProviderAccount {
+                id: id.to_string().into(),
+                label: format!("Account {badge}").into(),
+                badge: badge.to_string().into(),
+            });
+            tile
+        };
+        let (first, second) = (tile("acc-1", "1"), tile("acc-2", "2"));
+        providers.splice(0..1, [first, second]);
+        let mut state = PickerState::default();
+        state.set_providers(providers);
+        state.set_choice(ComposerChoice {
+            agent_id: "claude".into(),
+            model: None,
+            effort: None,
+            mode: PermissionMode::Auto,
+            account: Some("acc-2".into()),
+        });
+        state.open();
+        // Opens on the chat's own account tile.
+        assert_eq!(state.tab(), 1);
+        assert!(state.is_current(&state.rows()[1]));
+        // Picking on the other tile carries that account.
+        assert!(state.select_tab(0));
+        assert!(!state.rows().iter().any(|row| state.is_current(row)));
+        match state.choose_row(0) {
+            PickerAction::Choose { agent_id, account, .. } => {
+                assert_eq!(agent_id.as_ref(), "claude");
+                assert_eq!(account.as_ref().map(|id| id.as_ref()), Some("acc-1"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(state.current_provider(), Some(0));
+        // Search lists Claude's models once, not once per account.
+        state.set_query("opus");
+        assert_eq!(state.rows().len(), 1);
     }
 
     #[test]

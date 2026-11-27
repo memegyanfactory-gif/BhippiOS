@@ -114,11 +114,12 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            PickerAction::Choose { agent_id, model, effort } => {
+            PickerAction::Choose { agent_id, model, effort, account } => {
                 cx.emit(ChatViewEvent::ChooseModel {
                     agent_id: agent_id.to_string(),
                     model,
                     effort,
+                    account: account.map(|id| id.to_string()),
                 });
                 self.close_popups(window, cx);
             }
@@ -549,17 +550,22 @@ impl ChatView {
         let selected = ix == self.picker.tab();
         let enabled = self.picker.tab_enabled(ix);
         let rail_focused = self.picker.focus() == PickerFocus::Rail;
+        // An account tile names its account: "Claude Code · Work · w•••@x.com".
+        let name = match &provider.account {
+            Some(account) => format!("{} · {}", provider.name, account.label),
+            None => provider.name.to_string(),
+        };
         let hint = if !enabled {
-            provider.name.to_string()
+            name.clone()
         } else {
             match &provider.status {
                 ProviderStatus::Ready => match &provider.update {
-                    Some(version) => format!("{} · update {version} available", provider.name),
-                    None => provider.name.to_string(),
+                    Some(version) => format!("{name} · update {version} available"),
+                    None => name.clone(),
                 },
-                ProviderStatus::NotInstalled { .. } => format!("{}: not installed", provider.name),
-                ProviderStatus::SignedOut => format!("{}: signed out", provider.name),
-                ProviderStatus::Error(message) => format!("{}: {message}", provider.name),
+                ProviderStatus::NotInstalled { .. } => format!("{name}: not installed"),
+                ProviderStatus::SignedOut => format!("{name}: signed out"),
+                ProviderStatus::Error(message) => format!("{name}: {message}"),
             }
         };
         let hover = theme.bg_hover;
@@ -591,6 +597,28 @@ impl ChatView {
                         .border_1()
                         .border_color(theme.bg_sidebar)
                         .bg(theme.accent),
+                )
+            })
+            .when_some(provider.account.as_ref(), |tile, account| {
+                // Which account: a small numbered badge at the bottom right.
+                tile.child(
+                    div()
+                        .absolute()
+                        .bottom(px(1.))
+                        .right(px(1.))
+                        .min_w(px(14.))
+                        .h(px(14.))
+                        .px(px(3.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme.bg_sidebar)
+                        .bg(theme.bg_active)
+                        .text_size(px(9.))
+                        .text_color(theme.text)
+                        .child(account.badge.clone()),
                 )
             })
             .tooltip(tooltip(hint))

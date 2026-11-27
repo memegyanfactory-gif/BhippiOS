@@ -38,7 +38,7 @@ pub mod theme;
 pub mod transcript;
 
 pub use chat_view::{ChatDemo, ChatRequest, ChatView, ChatViewEvent};
-pub use composer::{ComposerChoice, ProviderOption, ProviderStatus};
+pub use composer::{ComposerChoice, ProviderAccount, ProviderOption, ProviderStatus};
 pub use limits::ChatLimits;
 pub use text_input::{TextInput, TextInputEvent};
 pub use transcript::{Transcript, TranscriptItem};
