@@ -21,9 +21,16 @@
 //!   `settings-voice`: Settings › Voice (`settings-voice-wake`: its wake
 //!   word and dictation part); `voice-listening`: the bubble
 //!   listening, with a made-up level stream (the mic is never opened).
+//!   Voice conversation (2026-11-27): `voice-conversation` (the bubble's
+//!   voice card listening, with made-up live captions), `voice-thinking`
+//!   (the orb thinking after a turn was sent), `voice-speaking` (the orb
+//!   speaking a made-up reply sentence). No mic is opened, nothing is
+//!   spoken and Deepgram is not called.
 //!   `settings-computer`: Settings › Computer use (left off);
-//!   `computer-banner`: the in-control strip as it would look (no
-//!   screenshot is taken and no input is sent).
+//!   `computer-banner` or `computer-overlay`: the in-control look in the
+//!   app window as it would be (the green glow with travelling comets, the
+//!   status pill with Stop, and a looping click ripple; no screenshot is
+//!   taken, no input is sent and the native overlay is not opened).
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
 //!   downloaded update and the title bar badge (no network, no token read).
@@ -640,7 +647,20 @@ pub fn run(
                     shell.demo_allow_list(cx);
                     shell.open_settings(Section::ComputerUse, cx);
                 }
-                "computer-banner" => shell.demo_computer(cx),
+                "computer-banner" | "computer-overlay" => shell.demo_computer(cx),
+                // The conversation card; no mic, no speech, no Deepgram.
+                "voice-conversation" | "voice-thinking" | "voice-speaking" => {
+                    use crate::shell::voice_talk::TalkPhase;
+                    shell.open_orchestrator(cx);
+                    shell.demo_talk(
+                        match show.as_str() {
+                            "voice-thinking" => TalkPhase::Thinking,
+                            "voice-speaking" => TalkPhase::Speaking,
+                            _ => TalkPhase::Listening,
+                        },
+                        cx,
+                    );
+                }
                 // Settings › Updates as the run left it (offline: no checks),
                 // or with a made-up downloaded update and the title bar badge.
                 "settings-updates" => shell.open_settings(Section::About, cx),

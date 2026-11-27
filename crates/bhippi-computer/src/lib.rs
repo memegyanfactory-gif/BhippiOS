@@ -3,9 +3,12 @@
 //! - [`guard`] and [`keys`]: computer use's pure rules (triple Esc, the
 //!   allow-list, target checks, coordinate scaling, key combos).
 //! - [`Controller`]: the Orchestrator's computer use (screenshots, mouse,
-//!   keyboard) behind those rules, with a red "in control" overlay.
+//!   keyboard) behind those rules, with an "in control" overlay (a green
+//!   glow round the screen, a status pill with Stop, click ripples; its look
+//!   is in [`glow`]).
 //! - [`top_windows`]: the windows open now (computer use's allow-list suggestions).
 
+pub mod glow;
 pub mod guard;
 pub mod keys;
 
@@ -25,7 +28,7 @@ use std::path::PathBuf;
 #[cfg(windows)]
 pub use control::Button;
 #[cfg(windows)]
-pub use overlay::BANNER;
+pub use overlay::{BANNER, BANNER_HINT};
 #[cfg(windows)]
 pub use session::{ComputerConfig, ComputerEvent, Controller, SHOT_EDGE, Screenshot};
 

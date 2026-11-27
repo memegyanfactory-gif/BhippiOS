@@ -2,7 +2,7 @@
 //! checks that computer use is on and not stopped for this run; input
 //! actions also check the target window (an allow-listed app, not
 //! elevated, not a password field) before anything is sent. While an agent
-//! is in control the red overlay shows and Esc is watched: three presses
+//! is in control the green glow overlay shows and Esc is watched: three presses
 //! within 1.5 s stop it and revoke control for the rest of that run.
 
 use std::collections::HashSet;
@@ -125,10 +125,26 @@ impl Controller {
     fn overlay(&self, show: bool) {
         let mut overlay = self.inner.overlay.lock().unwrap_or_else(PoisonError::into_inner);
         if overlay.is_none() && show {
-            *overlay = Overlay::start().ok();
+            // The pill's Stop button; weak, so the overlay never keeps the
+            // controller alive.
+            let inner = Arc::downgrade(&self.inner);
+            *overlay = Overlay::start(Arc::new(move || {
+                if let Some(inner) = inner.upgrade() {
+                    Controller { inner }.stop("Stop pressed");
+                }
+            }))
+            .ok();
         }
         if let Some(overlay) = overlay.as_ref() {
             if show { overlay.show() } else { overlay.hide() }
+        }
+    }
+
+    /// A ripple on the overlay where a click lands.
+    fn ripple(&self, x: i32, y: i32) {
+        let overlay = self.inner.overlay.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(overlay) = overlay.as_ref() {
+            overlay.ripple(x, y);
         }
     }
 
@@ -260,6 +276,7 @@ impl Controller {
             .check_window(control::window_at(sx, sy), &config.allow)
             .map_err(|r| r.to_string())?;
         self.quiet();
+        self.ripple(sx, sy);
         let result = control::click(sx, sy, button, count);
         self.done();
         result.map(|_| format!("Clicked ({x}, {y}) in \"{title}\"."))

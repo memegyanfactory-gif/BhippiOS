@@ -11,7 +11,8 @@ use bhippi_ui::theme::{SPACE_MD, SPACE_XS, TEXT_META};
 use bhippi_voice::model::{Download, DownloadEvent, ModelState, model_path};
 use bhippi_voice::service::ServiceConfig;
 use bhippi_voice::settings::{
-    AURA_VOICES, DEEPGRAM_SECRET, MAX_SILENCE_MS, MIN_SILENCE_MS, ReplyVoice,
+    AURA_VOICES, DEEPGRAM_SECRET, MAX_NO_SPEECH_S, MAX_SILENCE_MS, MAX_TURN_PAUSE_MS,
+    MIN_NO_SPEECH_S, MIN_SILENCE_MS, MIN_TURN_PAUSE_MS, ReplyVoice,
 };
 use bhippi_voice::stt::WHISPER_BUILT;
 use bhippi_voice::{Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
@@ -247,7 +248,13 @@ impl Shell {
 
     /// An update for the bubble, from the service or a [`super::voice::VoiceInput`]'s poll.
     pub(super) fn on_voice_update(&mut self, update: VoiceUpdate, cx: &mut Context<Self>) {
+        // The reply to this turn is the first assistant message after the
+        // ones there now.
+        if matches!(update, VoiceUpdate::Final(_)) {
+            self.orchestrator.talk.reply_after = self.assistant_count(cx);
+        }
         let state = &mut self.orchestrator;
+        state.talk.apply(&update);
         match update {
             VoiceUpdate::Listening => {
                 state.listening = true;
@@ -268,7 +275,8 @@ impl Shell {
                 }
             }
             VoiceUpdate::Final(text) => {
-                state.listening = false;
+                // The conversation goes on: the mic stays open for the
+                // next turn (and for talking over the reply).
                 state.transcribing = false;
                 if let Some(view) = state.view.clone().filter(|_| state.open) {
                     view.update(cx, |v, cx| {
@@ -284,6 +292,17 @@ impl Shell {
                 state.transcribing = false;
             }
             VoiceUpdate::Notice(text) => state.notice = Some(text.into()),
+            VoiceUpdate::Ended(why) => {
+                state.listening = false;
+                state.transcribing = false;
+                state.notice = Some(why.into());
+            }
+            VoiceUpdate::Heard { .. }
+            | VoiceUpdate::Thinking
+            | VoiceUpdate::BargeIn
+            | VoiceUpdate::Nudge(_)
+            | VoiceUpdate::SpeakerLevel(_)
+            | VoiceUpdate::Sentence(_) => {}
             VoiceUpdate::Unavailable(why) => {
                 state.listening = false;
                 state.transcribing = false;
@@ -347,6 +366,11 @@ impl Shell {
         });
         let Some((id, text)) = latest else { return };
         if self.orchestrator.spoken.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        // In a conversation the voice service speaks the reply as it streams.
+        if self.orchestrator.talk.active() {
+            self.orchestrator.spoken = Some(id);
             return;
         }
         let busy = self.orchestrator.chat_id.as_deref().is_some_and(|chat| {
@@ -631,8 +655,8 @@ impl Shell {
                 [
                     setting_row(
                         "Voice input",
-                        "The Orchestrator's mic button records you and sends what you say when \
-                         you pause. The chat composer's mic (Ctrl+M) writes what you say into \
+                        "The Orchestrator's mic starts a conversation: what you say is sent \
+                         when you pause, the reply is read, and Bhippi listens again. The chat composer's mic (Ctrl+M) writes what you say into \
                          the message as you speak.",
                         toggle("voice-input", s.input)
                             .on_click(cx.listener(save(|s| s.input = !s.input))),
@@ -645,8 +669,9 @@ impl Shell {
                     ),
                     setting_row(
                         "Speak replies",
-                        "Reads the Orchestrator's replies aloud. Talking or pressing the mic \
-                         interrupts it.",
+                        "Reads the Orchestrator's replies aloud, sentence by sentence as they \
+                         are written. Talking over it (or pressing the orb) stops it and Bhippi \
+                         listens; its own voice coming back from the speakers is ignored.",
                         toggle("voice-speak", s.speak_replies)
                             .on_click(cx.listener(save(|s| s.speak_replies = !s.speak_replies))),
                     ),
@@ -665,8 +690,52 @@ impl Shell {
                         aura_choices,
                     ),
                     setting_row(
-                        "Send after a pause of",
-                        "How long you stay quiet before the message is sent.",
+                        "End my turn after a pause of",
+                        "In a conversation, how long you stay quiet before what you said is \
+                         sent. Bhippi waits about a second longer when your words sound \
+                         unfinished (\u{201c}and\u{2026}\u{201d}, \u{201c}um\u{201d}), and \
+                         never cuts you off mid-sentence.",
+                        stepper(
+                            "turn-pause",
+                            format!("{:.1} s", s.turn_pause_ms as f32 / 1000.),
+                            56.,
+                            cx.listener(save(|s| {
+                                s.turn_pause_ms =
+                                    s.turn_pause_ms.saturating_sub(100).max(MIN_TURN_PAUSE_MS)
+                            })),
+                            cx.listener(save(|s| {
+                                s.turn_pause_ms = (s.turn_pause_ms + 100).min(MAX_TURN_PAUSE_MS)
+                            })),
+                        ),
+                    ),
+                    setting_row(
+                        "Stop listening after",
+                        "A conversation ends when nobody speaks for this long (Bhippi says \
+                         so). Say \u{201c}Chamunda\u{201d} or press the mic to start again.",
+                        stepper(
+                            "no-speech",
+                            format!("{} s", s.no_speech_s),
+                            56.,
+                            cx.listener(save(|s| {
+                                s.no_speech_s = s.no_speech_s.saturating_sub(1).max(MIN_NO_SPEECH_S)
+                            })),
+                            cx.listener(save(|s| {
+                                s.no_speech_s = (s.no_speech_s + 1).min(MAX_NO_SPEECH_S)
+                            })),
+                        ),
+                    ),
+                    setting_row(
+                        "Chime in",
+                        "Bhippi may gently say \u{201c}Take your time\u{201d} after asking you \
+                         something, or \u{201c}Want me to go ahead?\u{201d} after a long turn. \
+                         At most once a turn.",
+                        toggle("voice-chime-in", s.chime_in)
+                            .on_click(cx.listener(save(|s| s.chime_in = !s.chime_in))),
+                    ),
+                    setting_row(
+                        "Dictation pause",
+                        "How long you stay quiet before dictated words are typed, or the \
+                         composer's mic stops.",
                         stepper(
                             "silence",
                             format!("{:.1} s", silence as f32 / 1000.),

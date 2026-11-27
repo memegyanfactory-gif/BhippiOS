@@ -26,6 +26,7 @@ mod tray_ui;
 mod updates;
 pub mod voice;
 mod voice_compose;
+pub mod voice_talk;
 mod voice_ui;
 mod welcome;
 pub mod window_state;
@@ -561,7 +562,7 @@ impl Render for Shell {
         }
         let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);
-        let computer_strip = self.render_computer_strip(cx);
+        let computer_strip = self.render_computer_strip(window, cx);
         let orchestrator = self.render_docked_orchestrator(window, cx);
         let palette = self.render_palette(window, cx);
 

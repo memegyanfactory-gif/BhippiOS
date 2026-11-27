@@ -33,6 +33,7 @@ use super::double_tap::{DoubleTap, Input};
 use super::global_ctrl::GlobalCtrl;
 use super::motion::Presence;
 use super::voice::{NoVoice, VoiceInput};
+use super::voice_talk::{Talk, VOICE_CARD_HEIGHT};
 use super::{Shell, TITLE_BAR_HEIGHT, art};
 
 /// The bubble's panel: its width, its height for an empty run and the most
@@ -85,6 +86,8 @@ pub(crate) struct OrchestratorState {
     pub transcribing: bool,
     /// Recent input levels for the pill's waveform, oldest first.
     pub levels: VecDeque<f32>,
+    /// The spoken conversation (orb and captions), while one runs.
+    pub talk: Talk,
     /// The newest reply already read aloud (or there before the run loaded).
     pub spoken: Option<String>,
     /// A short notice under the pill (voice not available, an error).
@@ -118,6 +121,7 @@ impl Default for OrchestratorState {
             listening: false,
             transcribing: false,
             levels: VecDeque::new(),
+            talk: Talk::default(),
             spoken: None,
             notice: None,
             _view_events: None,
@@ -407,10 +411,11 @@ impl Shell {
     /// Hides the bubble; the run goes on. Its window goes once it has faded.
     pub fn close_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.orchestrator.open = false;
-        if self.orchestrator.listening {
+        if self.orchestrator.listening || self.orchestrator.talk.active() {
             self.orchestrator.voice.stop(false);
             self.orchestrator.listening = false;
             self.orchestrator.transcribing = false;
+            self.orchestrator.talk = Talk::default();
         }
         self.orchestrator.double_tap.reset();
         self.save_bubble_anchor();
@@ -775,6 +780,9 @@ impl Shell {
     /// reading a new reply aloud. Runs from every window that draws the run.
     pub(super) fn tick_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.speak_new_reply(cx);
+        if self.orchestrator.talk.active() {
+            self.stream_reply_to_voice(cx);
+        }
         while let Some(update) = self.orchestrator.voice.poll() {
             self.on_voice_update(update, cx);
         }
@@ -1009,7 +1017,8 @@ impl Shell {
             return None;
         }
         let o = &self.orchestrator;
-        if o.fx.is_animating(now) || o.panel_fx.is_animating(now) || o.listening {
+        if o.fx.is_animating(now) || o.panel_fx.is_animating(now) || o.listening || o.talk.active()
+        {
             window.request_animation_frame();
         }
         let shown = o.fx.value(now);
@@ -1048,7 +1057,12 @@ impl Shell {
         // conversation.
         let empty =
             self.orchestrator.view.as_ref().is_none_or(|v| v.read(cx).transcript().is_empty());
+        let talking = self.orchestrator.talk.active();
         let full_height = if empty { PANEL_EMPTY_HEIGHT } else { PANEL_MAX_HEIGHT };
+        // The voice card sits between the panel and the pill: the panel
+        // gives up its room so both fit the bubble's window.
+        let full_height =
+            if talking && !empty { full_height - VOICE_CARD_HEIGHT - 8. } else { full_height };
         let panel = (unfolded > 0.01).then(|| {
             let (bg, edge) = (theme.popover, theme.window_border);
             shape(
@@ -1079,6 +1093,7 @@ impl Shell {
                 view.set_compact(true, cx);
             });
         }
+        let voice_card = self.render_voice_card(&theme, cx);
         let waveform = mic_on.then(|| self.render_waveform());
         let pill = shape(
             div()
@@ -1130,7 +1145,14 @@ impl Shell {
                             .bg(rgba(0xf06060ff))
                             .hover(|s| s.opacity(0.85))
                             .child(icon(Icon::Stop).size(px(12.)).text_color(rgba(0xffffffff)))
-                            .on_click(cx.listener(|this, _, _, cx| this.press_mic(cx))),
+                            // In a conversation it ends it; else it sends now.
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if this.orchestrator.talk.active() {
+                                    this.end_talk(cx)
+                                } else {
+                                    this.press_mic(cx)
+                                }
+                            })),
                     )
                 }),
             f32::INFINITY,
@@ -1168,6 +1190,7 @@ impl Shell {
                 .opacity(shown)
                 .font_family(bhippi_ui::theme::FONT_UI)
                 .children(panel)
+                .children(voice_card)
                 .child(pill)
                 .children(notice)
                 .into_any_element(),

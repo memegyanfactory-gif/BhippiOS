@@ -140,6 +140,15 @@ impl SpeechToText for Deepgram {
         Ok(true)
     }
 
+    fn stream_start_with(
+        &mut self,
+        options: &crate::stt::StreamOptions,
+    ) -> Result<bool, VoiceError> {
+        let url = crate::deepgram_live::conversation_url(options);
+        self.live = Some(crate::deepgram_live::Live::connect_to(&self.key, &url)?);
+        Ok(true)
+    }
+
     fn stream_push(&mut self, frame: &[f32]) -> Result<Vec<crate::stt::Heard>, VoiceError> {
         let Some(live) = &mut self.live else { return Ok(Vec::new()) };
         let heard = live.push(frame);
