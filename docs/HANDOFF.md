@@ -64,6 +64,11 @@ models, Grok `authenticate`, Antigravity `--process-per-session`, cached model p
 attachments/images, archived chat restore/delete, Hand off search, "Focus one project",
 Codex sub-agents in Tasks and a cost estimate for the Orchestrator budget.
 
+0.1.7 (2026-11-28): the chat behaves like Claude's app (see `docs/chat-plan.md`: labelled steps,
+live activity line from Claude's own `task_summary`, messages sent mid-turn, task and plan cards);
+second accounts sign in through a private browser window with the resolved CLI path; Bypass can be
+switched on in a running chat; compact background tasks; errors are logged.
+
 Smoke data folders are now unique per run (no more PID reuse); `%TEMP%hippi-smoke-*` were
 cleaned on 2026-11-28.
 
