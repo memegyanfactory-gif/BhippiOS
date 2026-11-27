@@ -1,7 +1,15 @@
-//! The voice thread: owns the mic, the engine and the pipeline. The mic is
-//! open only while something needs it (an Orchestrator utterance, typing,
-//! or the always-on wake word / voice dictation) and closed otherwise.
-//! Everything it has to say arrives as [`VoiceEvent`]s on one channel.
+//! The voice thread: owns the mic, the engine, the pipeline and the
+//! speaker. The mic is open only while something needs it (a conversation
+//! with the Orchestrator, typing, or the always-on wake word / voice
+//! dictation) and closed otherwise. Everything it has to say arrives as
+//! [`VoiceEvent`]s on one channel.
+//!
+//! A conversation is a loop: the user's turn is sent (`Final`), the app
+//! streams the reply back with [`VoiceService::reply`], each finished
+//! sentence is spoken as soon as it is complete, and once the reply is done
+//! and spoken the next turn opens. While Bhippi speaks, the mic only
+//! listens for the user talking over it (the speaker's live level tells
+//! its echo apart); nothing goes to the recogniser.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
@@ -9,11 +17,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::capture::{FrameGate, Mic, MicProblem};
+use crate::conversation::{EchoPath, Envelope, SentenceChunker, asks_question, is_headphones};
 use crate::hotkey::Hotkey;
-use crate::pipeline::{Output, Pipeline, PipelineConfig};
+use crate::pipeline::{BARGE_FADE_MS, Output, Pipeline, PipelineConfig, Playback};
 use crate::settings::{Engine, VoiceSettings};
 use crate::stt::{self, SpeechToText};
-use crate::tts::{Speaker, Voice, speakable};
+use crate::tts::{Speaker, SpeakerEvent, Voice, speakable};
 use crate::wake::WakeEvent;
 use crate::{VoiceUpdate, typing};
 
@@ -21,8 +30,13 @@ use crate::{VoiceUpdate, typing};
 const SPEAK_LIMIT: usize = 600;
 /// How often the Windows default mic is checked while the mic follows it.
 const DEFAULT_POLL: Duration = Duration::from_millis(1000);
-/// Frames waiting for the voice thread before new ones are dropped (2 s).
-const FRAME_BACKLOG: usize = 100;
+/// Frames waiting for the voice thread before new ones are dropped (5 s:
+/// the words after "Chamunda" wait here while the wake word is checked and
+/// live recognition connects).
+const FRAME_BACKLOG: usize = 250;
+/// How far back the speaker's level is held for the echo guard (the echo
+/// reaches the mic a little after the sound leaves).
+const ECHO_SPAN_MS: u32 = 120;
 /// What the voice preview says.
 pub const PREVIEW_TEXT: &str = "Hi, I'm Bhippi. This is how I'll read replies to you.";
 
@@ -87,6 +101,8 @@ impl ServiceConfig {
             wake_sensitivity: self.settings.wake_sensitivity,
             dictation_voice: self.settings.dictation,
             silence_ms: self.settings.silence_ms,
+            endpoint: self.settings.endpoint(),
+            chime_in: self.settings.chime_in,
         }
     }
 }
@@ -101,12 +117,23 @@ enum EngineSpec {
 enum Msg {
     Config(Box<ServiceConfig>),
     StartUtterance,
-    StopUtterance { send: bool },
+    StopUtterance {
+        send: bool,
+    },
     ToggleDictation,
     StartCompose,
-    StopCompose { cancel: bool },
+    StopCompose {
+        cancel: bool,
+    },
     Hotkey,
     Speak(String),
+    /// The reply to the conversation's last turn so far (`done` once complete).
+    Reply {
+        id: String,
+        text: String,
+        done: bool,
+    },
+    Speaker(SpeakerEvent),
     Preview(String),
     StopSpeaking,
     Audio(Vec<f32>),
@@ -158,11 +185,14 @@ impl VoiceService {
         let _ = self.tx.send(Msg::Config(Box::new(config)));
     }
 
+    /// Starts a conversation (or, while Bhippi speaks, interrupts it and
+    /// listens).
     pub fn start_utterance(&self) {
         let _ = self.tx.send(Msg::StartUtterance);
     }
 
-    /// Stops listening; with `send`, what was said becomes the message.
+    /// With `send`: sends what was said so far now (or, while Bhippi
+    /// speaks, stops it and listens). Without: ends the conversation.
     pub fn stop_utterance(&self, send: bool) {
         let _ = self.tx.send(Msg::StopUtterance { send });
     }
@@ -192,6 +222,14 @@ impl VoiceService {
         let _ = self.tx.send(Msg::Speak(text.to_string()));
     }
 
+    /// The Orchestrator's reply (message `id`) to the conversation's last
+    /// turn, as far as it has been written; `done` once it is complete.
+    /// Its sentences are spoken as they finish; once it is done and spoken,
+    /// the next turn opens.
+    pub fn reply(&self, id: &str, text: &str, done: bool) {
+        let _ = self.tx.send(Msg::Reply { id: id.to_string(), text: text.to_string(), done });
+    }
+
     pub fn stop_speaking(&self) {
         let _ = self.tx.send(Msg::StopSpeaking);
     }
@@ -212,6 +250,12 @@ struct Worker {
     default_checked: Instant,
     gate: FrameGate,
     speaker: Option<Speaker>,
+    /// The speaker's recent loudest level (what the mic may hear back).
+    envelope: Envelope,
+    /// The reply being spoken in the conversation.
+    reply: Option<ReplyState>,
+    /// Frames heard (the speaker's level goes to the bubble every other one).
+    frames: u64,
     hotkey: Option<Hotkey>,
     tx: mpsc::Sender<Msg>,
     events: async_channel::Sender<VoiceEvent>,
@@ -234,6 +278,9 @@ impl Worker {
             default_checked: Instant::now(),
             gate: FrameGate::new(FRAME_BACKLOG),
             speaker: None,
+            envelope: Envelope::new(ECHO_SPAN_MS),
+            reply: None,
+            frames: 0,
             hotkey: None,
             tx,
             events,
@@ -273,10 +320,7 @@ impl Worker {
                     Vec::new()
                 }
                 Msg::StartUtterance => self.start_utterance(),
-                Msg::StopUtterance { send } => match self.engine.as_deref_mut() {
-                    Some(engine) => self.pipeline.stop_utterance(send, engine),
-                    None => vec![Output::Bubble(VoiceUpdate::Stopped)],
-                },
+                Msg::StopUtterance { send } => self.stop_utterance(send),
                 Msg::ToggleDictation => {
                     if self.ensure_engine() {
                         self.pipeline.toggle_dictation()
@@ -311,6 +355,8 @@ impl Worker {
                     }
                     Vec::new()
                 }
+                Msg::Reply { id, text, done } => self.on_reply(&id, &text, done),
+                Msg::Speaker(event) => self.on_speaker(event),
                 Msg::Preview(voice) => {
                     let device = self.config.settings.speaker.clone();
                     match self.config.deepgram_key.clone().filter(|k| !k.trim().is_empty()) {
@@ -326,16 +372,13 @@ impl Worker {
                 }
                 Msg::StopSpeaking => {
                     if let Some(speaker) = &self.speaker {
-                        speaker.stop();
+                        speaker.stop(0);
                     }
                     Vec::new()
                 }
                 Msg::Audio(frame) => {
                     self.gate.done();
-                    match (self.mic.is_some(), self.engine.as_deref_mut()) {
-                        (true, Some(engine)) => self.pipeline.push(&frame, engine),
-                        _ => Vec::new(),
-                    }
+                    self.audio(&frame)
                 }
                 Msg::MicProblem(MicProblem::Glitch, _) => Vec::new(),
                 Msg::MicProblem(MicProblem::Reopen, _) => {
@@ -362,12 +405,111 @@ impl Worker {
     }
 
     fn speaker(&mut self) -> &Speaker {
-        let events = self.events.clone();
+        let tx = self.tx.clone();
         self.speaker.get_or_insert_with(|| {
-            Speaker::new(move |err| {
-                let _ = events.send_blocking(VoiceEvent::Notice(err));
+            Speaker::new(move |event| {
+                let _ = tx.send(Msg::Speaker(event));
             })
         })
+    }
+
+    /// Queues one sentence of the conversation (when replies are spoken).
+    fn say(&mut self, text: &str) {
+        if !self.config.settings.speak_replies {
+            return;
+        }
+        let device = self.config.settings.speaker.clone();
+        let voice = self.config.reply_voice();
+        self.speaker().say(text, device, voice);
+    }
+
+    /// One mic frame, with what is playing (for the echo guard).
+    fn audio(&mut self, frame: &[f32]) -> Vec<Output> {
+        let speaking = self.speaker.as_ref().filter(|s| s.is_busy());
+        let level = self.envelope.push(speaking.and_then(Speaker::level_db));
+        let path = match speaking.and_then(Speaker::output_name) {
+            Some(name) if is_headphones(&name) => EchoPath::Safe,
+            _ => EchoPath::Open,
+        };
+        let playback = Playback { level_db: level, path };
+        self.frames += 1;
+        if self.pipeline.is_waiting()
+            && self.frames.is_multiple_of(2)
+            && let Some(db) = speaking.and_then(Speaker::level_db)
+        {
+            let level = ((db + 60.) / 50.).clamp(0., 1.);
+            self.emit(VoiceEvent::Bubble(VoiceUpdate::SpeakerLevel(level)));
+        }
+        match (self.mic.is_some(), self.engine.as_deref_mut()) {
+            (true, Some(engine)) => self.pipeline.push_with(frame, playback, engine),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The mic button or Esc while a conversation runs.
+    fn stop_utterance(&mut self, send: bool) -> Vec<Output> {
+        let Some(engine) = self.engine.as_deref_mut() else {
+            return vec![Output::Bubble(VoiceUpdate::Stopped)];
+        };
+        if send {
+            return self.pipeline.send_now(engine);
+        }
+        let out = self.pipeline.end_conversation(engine);
+        self.reply = None;
+        if let Some(speaker) = &self.speaker {
+            speaker.stop(BARGE_FADE_MS);
+        }
+        if out.is_empty() { vec![Output::Bubble(VoiceUpdate::Stopped)] } else { out }
+    }
+
+    /// More of the reply to the last turn: its finished sentences are spoken.
+    fn on_reply(&mut self, id: &str, text: &str, done: bool) -> Vec<Output> {
+        if !self.pipeline.is_waiting() {
+            return Vec::new();
+        }
+        let Some(reply) = &mut self.reply else { return Vec::new() };
+        // The first reply after the turn is the one; others are not spoken.
+        if reply.id.get_or_insert_with(|| id.to_string()) != id || reply.done {
+            return Vec::new();
+        }
+        let sentences = if done { reply.chunker.finish(text) } else { reply.chunker.push(text) };
+        if done {
+            reply.done = true;
+            reply.asked = asks_question(text);
+        }
+        for sentence in sentences {
+            self.pipeline.spoke(&sentence);
+            self.say(&sentence);
+        }
+        self.resume_if_spoken()
+    }
+
+    fn on_speaker(&mut self, event: SpeakerEvent) -> Vec<Output> {
+        match event {
+            SpeakerEvent::Started(sentence) => {
+                vec![Output::Bubble(VoiceUpdate::Sentence(Some(sentence)))]
+            }
+            SpeakerEvent::Idle => {
+                let mut out = vec![Output::Bubble(VoiceUpdate::Sentence(None))];
+                out.extend(self.resume_if_spoken());
+                out
+            }
+            SpeakerEvent::Error(message) => vec![Output::Error(message)],
+        }
+    }
+
+    /// The reply is complete and nothing is left to say: the next turn opens.
+    fn resume_if_spoken(&mut self) -> Vec<Output> {
+        let done = self.reply.as_ref().is_some_and(|r| r.done);
+        let speaking = self.speaker.as_ref().is_some_and(Speaker::is_busy);
+        if !done || speaking || !self.pipeline.is_waiting() {
+            return Vec::new();
+        }
+        let asked = self.reply.take().is_some_and(|r| r.asked);
+        match self.engine.as_deref_mut() {
+            Some(engine) => self.pipeline.resume_listening(asked, engine),
+            None => Vec::new(),
+        }
     }
 
     fn apply_config(&mut self, config: ServiceConfig) {
@@ -444,12 +586,18 @@ impl Worker {
                 "Speech recognition could not start. See Settings › Voice.".into(),
             ))];
         }
-        // A reply being read aloud stops when you start talking back.
-        if let Some(speaker) = &self.speaker {
-            speaker.stop();
+        // A reply being read aloud (outside a conversation) stops when you
+        // start talking back; inside one, the pipeline fades it (barge-in).
+        if !self.pipeline.is_listening()
+            && let Some(speaker) = &self.speaker
+        {
+            speaker.stop(0);
         }
         self.mic_failed = false;
-        self.pipeline.start_utterance()
+        match self.engine.as_deref_mut() {
+            Some(engine) => self.pipeline.start_conversation(None, engine),
+            None => Vec::new(),
+        }
     }
 
     /// Starts dictating into the composer, or says why it cannot.
@@ -464,7 +612,7 @@ impl Worker {
         }
         // Talking back stops a reply being read aloud.
         if let Some(speaker) = &self.speaker {
-            speaker.stop();
+            speaker.stop(0);
         }
         self.mic_failed = false;
         match self.engine.as_deref_mut() {
@@ -501,13 +649,28 @@ impl Worker {
 
     fn handle(&mut self, output: Output) {
         match output {
-            Output::Bubble(update) => self.emit(VoiceEvent::Bubble(update)),
+            Output::Bubble(update) => {
+                match &update {
+                    // A turn was sent: its reply is the next one spoken.
+                    VoiceUpdate::Final(_) => self.reply = Some(ReplyState::default()),
+                    VoiceUpdate::Stopped | VoiceUpdate::Ended(_) => self.reply = None,
+                    _ => {}
+                }
+                self.emit(VoiceEvent::Bubble(update));
+            }
+            Output::Say(text) => self.say(&text),
+            Output::StopSpeaking { fade_ms } => {
+                self.reply = None;
+                if let Some(speaker) = &self.speaker {
+                    speaker.stop(fade_ms);
+                }
+            }
             Output::Compose(update) => self.emit(VoiceEvent::Compose(update)),
             Output::SpeechStarted => {
                 if (self.pipeline.is_listening() || self.pipeline.is_composing())
                     && let Some(speaker) = &self.speaker
                 {
-                    speaker.stop();
+                    speaker.stop(0);
                 }
             }
             Output::Wake(event) => self.emit(VoiceEvent::Wake(event)),
@@ -578,6 +741,18 @@ impl Worker {
             self.emit(VoiceEvent::MicLive(false));
         }
     }
+}
+
+/// The reply to the conversation's last turn, while it is spoken.
+#[derive(Default)]
+struct ReplyState {
+    /// The message being spoken (the first one that arrived).
+    id: Option<String>,
+    chunker: SentenceChunker,
+    /// The whole reply has arrived.
+    done: bool,
+    /// It ended with a question.
+    asked: bool,
 }
 
 /// "Switched to …" when the chosen mic is gone and the default opened in

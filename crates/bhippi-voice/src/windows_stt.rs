@@ -176,6 +176,11 @@ impl SpeechToText for WindowsSpeech {
         "Windows"
     }
 
+    /// Windows' dictation writes no full stops.
+    fn punctuates(&self) -> bool {
+        false
+    }
+
     fn transcribe(&mut self, audio: &[f32], phrases: &[String]) -> Result<String, VoiceError> {
         if audio.is_empty() {
             return Ok(String::new());

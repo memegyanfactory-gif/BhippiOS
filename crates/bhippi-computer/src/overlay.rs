@@ -1,115 +1,339 @@
-//! The "Orchestrator is controlling your PC" overlay: a red frame around
-//! the primary monitor and a banner at the top, in a topmost, click-through
-//! window of its own (it shows over other apps, where Bhippi's own window
-//! cannot). It is left out of screen captures, so the agent's screenshots
-//! do not show it.
+//! The "Bhippi is using your PC" overlay, in topmost windows of its own
+//! (they show over other apps, where Bhippi's own window cannot):
+//!
+//! - a soft toxic-green glow along the primary monitor's edges, with two
+//!   comets travelling round it (four thin click-through layered windows,
+//!   one per edge, redrawn about 30 times a second while shown);
+//! - a dark status pill at the top with a Stop button (its own layered
+//!   window, the only part that takes clicks);
+//! - a ripple where each of the agent's clicks lands (a small click-through
+//!   window moved there).
+//!
+//! All of them are left out of screen captures, so the agent's screenshots
+//! do not show them. The look comes from [`crate::glow`].
 
-use std::sync::mpsc;
+use std::cell::RefCell;
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
 
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush,
-    DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint,
-    FW_SEMIBOLD, FillRect, HGDIOBJ, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SelectObject, SetBkMode,
+    AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW,
+    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
+    DeleteDC, DeleteObject, DrawTextW, FW_MEDIUM, FW_SEMIBOLD, GdiFlush, GetDC, GetDeviceCaps,
+    HBITMAP, HDC, HGDIOBJ, LOGPIXELSX, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW, HWND_TOPMOST,
-    LWA_COLORKEY, MSG, PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SetLayeredWindowAttributes, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    TranslateMessage, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_PAINT, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, HWND_TOPMOST, IDC_ARROW,
+    IDC_HAND, KillTimer, LoadCursorW, MA_NOACTIVATE, MSG, PostMessageW, RegisterClassW, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SetCursor, SetTimer, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WDA_EXCLUDEFROMCAPTURE, WINDOW_EX_STYLE, WM_APP, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_SETCURSOR,
+    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
-use windows::core::{HSTRING, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
-/// The banner's words.
-pub const BANNER: &str = "Orchestrator is controlling your PC  —  Esc ×3 to stop";
+use crate::glow;
+
+/// The pill's words.
+pub const BANNER: &str = "Bhippi is using your PC";
+/// The hint after them.
+pub const BANNER_HINT: &str = "Esc \u{d7}3 to stop";
 
 const SHOW: u32 = WM_APP + 1;
 const HIDE: u32 = WM_APP + 2;
-/// Painted where the window is see-through.
-const KEY: COLORREF = COLORREF(0x00FF00FF);
-/// #E5484D as 0x00BBGGRR.
-const RED: COLORREF = COLORREF(0x004D48E5);
-const BORDER: i32 = 5;
+/// A click landed: wparam x, lparam y (screen pixels).
+const RIPPLE: u32 = WM_APP + 3;
+const TIMER: usize = 1;
+const FRAME_MS: u32 = 33;
 
-/// The overlay's window, on its own thread.
+/// The pill, in pixels at 100 % scale.
+const PILL_W: f32 = 372.;
+const PILL_H: f32 = 40.;
+const PILL_TOP: f32 = 14.;
+const STOP_W: f32 = 62.;
+/// #161618 and the Stop button's #E5484D, as BGR.
+const PILL_BG: [u8; 3] = [0x18, 0x16, 0x16];
+const STOP_BG: [u8; 3] = [0x4D, 0x48, 0xE5];
+
+/// What the agent's Stop button does (set by the controller).
+pub type OnStop = Arc<dyn Fn() + Send + Sync>;
+
+/// The overlay's windows, on their own thread.
 pub struct Overlay {
+    /// The pill's window: it gets the commands and runs the animation.
     hwnd: isize,
 }
 
 impl Overlay {
-    /// Creates the (hidden) overlay window.
-    pub fn start() -> Result<Self, String> {
+    /// Creates the (hidden) overlay windows.
+    pub fn start(on_stop: OnStop) -> Result<Self, String> {
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("bhippi-computer-overlay".into())
-            .spawn(move || run(&tx))
+            .spawn(move || run(&tx, on_stop))
             .map_err(|e| e.to_string())?;
         let hwnd = rx.recv().map_err(|_| "the overlay thread ended".to_string())??;
         Ok(Self { hwnd })
     }
 
     pub fn show(&self) {
-        self.post(SHOW);
+        self.post(SHOW, 0, 0);
     }
 
     pub fn hide(&self) {
-        self.post(HIDE);
+        self.post(HIDE, 0, 0);
     }
 
-    fn post(&self, message: u32) {
+    /// A ripple at the screen point `(x, y)`.
+    pub fn ripple(&self, x: i32, y: i32) {
+        self.post(RIPPLE, x as usize, y as isize);
+    }
+
+    fn post(&self, message: u32, wparam: usize, lparam: isize) {
         // SAFETY: posting to the overlay's own window.
         let _ = unsafe {
-            PostMessageW(Some(crate::win::hwnd(self.hwnd)), message, WPARAM(0), LPARAM(0))
+            PostMessageW(Some(crate::win::hwnd(self.hwnd)), message, WPARAM(wparam), LPARAM(lparam))
         };
     }
 }
 
-fn run(tx: &mpsc::Sender<Result<isize, String>>) {
-    let (sw, sh) = crate::control::primary_size();
-    // SAFETY: a window class and window owned by this thread, then its message loop.
-    unsafe {
-        let instance = match GetModuleHandleW(None) {
-            Ok(module) => module.into(),
-            Err(err) => {
-                let _ = tx.send(Err(err.message()));
-                return;
-            }
-        };
-        let class = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: instance,
-            lpszClassName: w!("BhippiComputerOverlay"),
+/// A 32-bit top-down DIB selected into a memory DC.
+struct Dib {
+    dc: HDC,
+    bitmap: HBITMAP,
+    bits: *mut u8,
+    w: i32,
+    h: i32,
+}
+
+impl Dib {
+    fn new(w: i32, h: i32) -> Option<Self> {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
             ..Default::default()
         };
-        RegisterClassW(&class);
-        let window = CreateWindowExW(
-            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-            w!("BhippiComputerOverlay"),
-            &HSTRING::from("Bhippi computer use"),
-            WS_POPUP,
-            0,
-            0,
-            sw as i32,
-            sh as i32,
-            None,
-            None,
-            Some(instance),
-            None,
-        );
-        let window = match window {
-            Ok(window) => window,
-            Err(err) => {
-                let _ = tx.send(Err(err.message()));
-                return;
+        let mut bits = std::ptr::null_mut();
+        // SAFETY: a memory DC and a DIB this struct owns (freed in Drop);
+        // CreateDIBSection points `bits` at w × h × 4 bytes it owns.
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            if dc.is_invalid() {
+                return None;
             }
+            let Ok(bitmap) = CreateDIBSection(Some(dc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            else {
+                let _ = DeleteDC(dc);
+                return None;
+            };
+            if bits.is_null() {
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(dc);
+                return None;
+            }
+            SelectObject(dc, bitmap.into());
+            Some(Self { dc, bitmap, bits: bits.cast(), w, h })
+        }
+    }
+
+    fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: the DIB's pixels, w × h × 4 bytes, alive while self is.
+        unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h * 4) as usize) }
+    }
+}
+
+impl Drop for Dib {
+    fn drop(&mut self) {
+        // SAFETY: frees what `new` made.
+        unsafe {
+            let _ = DeleteObject(self.bitmap.into());
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+
+/// One layered window and its pixels.
+struct Layer {
+    hwnd: HWND,
+    dib: Dib,
+    x: i32,
+    y: i32,
+}
+
+impl Layer {
+    fn new(class: PCWSTR, extra: WINDOW_EX_STYLE, x: i32, y: i32, w: i32, h: i32) -> Option<Self> {
+        let dib = Dib::new(w.max(1), h.max(1))?;
+        // SAFETY: a window of a class this thread registered.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | extra,
+                class,
+                &HSTRING::from("Bhippi computer use"),
+                WS_POPUP,
+                x,
+                y,
+                w,
+                h,
+                None,
+                None,
+                GetModuleHandleW(None).ok().map(Into::into),
+                None,
+            )
+        }
+        .ok()?;
+        // SAFETY: keeps this thread's own window out of screenshots.
+        unsafe {
+            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        }
+        Some(Self { hwnd, dib, x, y })
+    }
+
+    /// Shows the pixels (premultiplied BGRA) at the layer's place.
+    fn present(&mut self) {
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
         };
-        let _ = SetLayeredWindowAttributes(window, KEY, 255, LWA_COLORKEY);
-        // Keep it out of screenshots (Windows 10 2004 and later).
-        let _ = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
-        let _ = tx.send(Ok(window.0 as isize));
+        let at = POINT { x: self.x, y: self.y };
+        let origin = POINT::default();
+        let size = SIZE { cx: self.dib.w, cy: self.dib.h };
+        // SAFETY: shows the DIB on this thread's own layered window.
+        unsafe {
+            let _ = GdiFlush();
+            let _ = UpdateLayeredWindow(
+                self.hwnd,
+                None,
+                Some(&raw const at),
+                Some(&raw const size),
+                Some(self.dib.dc),
+                Some(&raw const origin),
+                COLORREF(0),
+                Some(&raw const blend),
+                ULW_ALPHA,
+            );
+        }
+    }
+
+    fn show(&self, on: bool) {
+        // SAFETY: this thread's own window.
+        unsafe {
+            if on {
+                let _ = SetWindowPos(
+                    self.hwnd,
+                    Some(HWND_TOPMOST),
+                    self.x,
+                    self.y,
+                    0,
+                    0,
+                    SWP_NOACTIVATE | SWP_NOSIZE,
+                );
+                let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            } else {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+    }
+}
+
+struct State {
+    pill: Layer,
+    edges: Vec<Layer>,
+    ripple: Option<Layer>,
+    /// The latest click: when, and where (screen pixels).
+    click: Option<(Instant, i32, i32)>,
+    since: Instant,
+    screen: (f32, f32),
+    /// The Stop button, in the pill's pixels.
+    stop: RECT,
+    on_stop: OnStop,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+fn run(tx: &mpsc::Sender<Result<isize, String>>, on_stop: OnStop) {
+    let (sw, sh) = crate::control::primary_size();
+    let (sw, sh) = (sw as i32, sh as i32);
+    // SAFETY: the screen DC, released at once.
+    let scale = unsafe {
+        let screen = GetDC(None);
+        let dpi = GetDeviceCaps(Some(screen), LOGPIXELSX);
+        ReleaseDC(None, screen);
+        if dpi > 0 { dpi as f32 / 96. } else { 1. }
+    };
+    // SAFETY: window classes owned by this thread.
+    unsafe {
+        let instance = GetModuleHandleW(None).ok().map(Into::into);
+        for (name, proc) in [
+            (w!("BhippiComputerGlow"), glow_proc as unsafe extern "system" fn(_, _, _, _) -> _),
+            (w!("BhippiComputerPill"), pill_proc),
+        ] {
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: instance.unwrap_or_default(),
+                lpszClassName: name,
+                ..Default::default()
+            });
+        }
+    }
+    let glow_class = w!("BhippiComputerGlow");
+    let band = (glow::GLOW_PX as f32 * scale).round() as i32;
+    let edges: Vec<Layer> = [
+        (0, 0, sw, band),
+        (0, sh - band, sw, band),
+        (0, band, band, sh - 2 * band),
+        (sw - band, band, band, sh - 2 * band),
+    ]
+    .into_iter()
+    .filter_map(|(x, y, w, h)| Layer::new(glow_class, WS_EX_TRANSPARENT, x, y, w, h))
+    .collect();
+    let rsize = ((glow::RIPPLE_MAX_PX + 8.) * 2. * scale).round() as i32;
+    let ripple = Layer::new(glow_class, WS_EX_TRANSPARENT, 0, 0, rsize, rsize);
+    let (pw, ph) = ((PILL_W * scale).round() as i32, (PILL_H * scale).round() as i32);
+    let Some(mut pill) = Layer::new(
+        w!("BhippiComputerPill"),
+        WINDOW_EX_STYLE(0),
+        (sw - pw) / 2,
+        (PILL_TOP * scale).round() as i32,
+        pw,
+        ph,
+    ) else {
+        let _ = tx.send(Err("the overlay window could not be made".into()));
+        return;
+    };
+    let stop = draw_pill(&mut pill.dib, scale);
+    pill.present();
+    let hwnd = pill.hwnd;
+    STATE.with_borrow_mut(|s| {
+        *s = Some(State {
+            pill,
+            edges,
+            ripple,
+            click: None,
+            since: Instant::now(),
+            screen: (sw as f32, sh as f32),
+            stop,
+            on_stop,
+        });
+    });
+    let _ = tx.send(Ok(hwnd.0 as isize));
+    // SAFETY: this thread's message loop.
+    unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -118,95 +342,248 @@ fn run(tx: &mpsc::Sender<Result<isize, String>>) {
     }
 }
 
-unsafe extern "system" fn proc(
+unsafe extern "system" fn glow_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    // SAFETY: the default handling for this thread's own window.
+    unsafe { DefWindowProcW(h, msg, w, l) }
+}
+
+unsafe extern "system" fn pill_proc(
     window: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // SAFETY: called by Windows on the overlay thread for its own window.
-    unsafe {
-        match message {
-            SHOW => {
-                let (sw, sh) = crate::control::primary_size();
-                let _ = SetWindowPos(
-                    window,
-                    Some(HWND_TOPMOST),
-                    0,
-                    0,
-                    sw as i32,
-                    sh as i32,
-                    SWP_NOACTIVATE,
-                );
-                let _ = ShowWindow(window, SW_SHOWNOACTIVATE);
-                LRESULT(0)
+    match message {
+        SHOW => {
+            STATE.with_borrow_mut(|s| {
+                if let Some(s) = s {
+                    s.since = Instant::now();
+                    frame(s);
+                    for edge in &s.edges {
+                        edge.show(true);
+                    }
+                    s.pill.show(true);
+                }
+            });
+            // SAFETY: a timer on this thread's own window.
+            unsafe {
+                SetTimer(Some(window), TIMER, FRAME_MS, None);
             }
-            HIDE => {
-                let _ = ShowWindow(window, SW_HIDE);
-                LRESULT(0)
-            }
-            WM_PAINT => {
-                paint(window);
-                LRESULT(0)
-            }
-            _ => DefWindowProcW(window, message, wparam, lparam),
+            LRESULT(0)
         }
+        HIDE => {
+            // SAFETY: this thread's own window's timer.
+            unsafe {
+                let _ = KillTimer(Some(window), TIMER);
+            }
+            STATE.with_borrow_mut(|s| {
+                if let Some(s) = s {
+                    for edge in &s.edges {
+                        edge.show(false);
+                    }
+                    if let Some(ripple) = &s.ripple {
+                        ripple.show(false);
+                    }
+                    s.click = None;
+                    s.pill.show(false);
+                }
+            });
+            LRESULT(0)
+        }
+        RIPPLE => {
+            STATE.with_borrow_mut(|s| {
+                if let Some(s) = s {
+                    s.click = Some((Instant::now(), wparam.0 as i32, lparam.0 as i32));
+                }
+            });
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            STATE.with_borrow_mut(|s| {
+                if let Some(s) = s {
+                    frame(s);
+                }
+            });
+            LRESULT(0)
+        }
+        // Clicking the pill never takes focus from the app being used.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_SETCURSOR => {
+            let over = STATE.with_borrow(|s| s.as_ref().is_some_and(|s| over_stop(s, window)));
+            // SAFETY: the system's own cursors.
+            unsafe {
+                let cursor = LoadCursorW(None, if over { IDC_HAND } else { IDC_ARROW });
+                SetCursor(cursor.ok());
+            }
+            LRESULT(1)
+        }
+        WM_LBUTTONUP => {
+            let stop = STATE.with_borrow(|s| {
+                s.as_ref().filter(|s| over_stop(s, window)).map(|s| s.on_stop.clone())
+            });
+            // Called with the state released: stopping hides the overlay.
+            if let Some(stop) = stop {
+                stop();
+            }
+            LRESULT(0)
+        }
+        // SAFETY: the default handling for this thread's own window.
+        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
 }
 
-/// See-through everywhere except the red frame and the banner.
-unsafe fn paint(window: HWND) {
-    // SAFETY: painting the overlay's own window inside BeginPaint/EndPaint.
+/// The pointer is over the Stop button.
+fn over_stop(s: &State, window: HWND) -> bool {
+    use windows::Win32::Graphics::Gdi::ScreenToClient;
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT::default();
+    // SAFETY: reads the cursor and maps it into this thread's own window.
     unsafe {
-        let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(window, &mut ps);
-        let mut client = RECT::default();
-        let _ = GetClientRect(window, &mut client);
-        let clear = CreateSolidBrush(KEY);
-        let red = CreateSolidBrush(RED);
-        FillRect(dc, &client, clear);
-        let (r, b) = (client.right, client.bottom);
-        for edge in [
-            RECT { left: 0, top: 0, right: r, bottom: BORDER },
-            RECT { left: 0, top: b - BORDER, right: r, bottom: b },
-            RECT { left: 0, top: 0, right: BORDER, bottom: b },
-            RECT { left: r - BORDER, top: 0, right: r, bottom: b },
-        ] {
-            FillRect(dc, &edge, red);
+        if GetCursorPos(&mut p).is_err() || !ScreenToClient(window, &mut p).as_bool() {
+            return false;
         }
-        let width = 600.min(r - 40);
-        let mut banner = RECT {
-            left: (r - width) / 2,
-            top: BORDER,
-            right: (r + width) / 2,
-            bottom: BORDER + 38,
-        };
-        FillRect(dc, &banner, red);
-        let font = CreateFontW(
-            -17,
-            0,
-            0,
-            0,
-            FW_SEMIBOLD.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            CLEARTYPE_QUALITY,
-            0,
-            w!("Segoe UI"),
-        );
-        let old = SelectObject(dc, HGDIOBJ(font.0));
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, COLORREF(0x00FFFFFF));
-        let mut text: Vec<u16> = BANNER.encode_utf16().collect();
-        DrawTextW(dc, &mut text, &mut banner, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-        SelectObject(dc, old);
-        let _ = DeleteObject(HGDIOBJ(font.0));
-        let _ = DeleteObject(HGDIOBJ(clear.0));
-        let _ = DeleteObject(HGDIOBJ(red.0));
-        let _ = EndPaint(window, &ps);
     }
+    let r = s.stop;
+    p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom
+}
+
+/// One animation frame: the edges' glow and the latest click's ripple.
+fn frame(s: &mut State) {
+    let t = s.since.elapsed().as_secs_f32();
+    let (sw, sh) = s.screen;
+    for edge in &mut s.edges {
+        let (ox, oy, w) = (edge.x, edge.y, edge.dib.w);
+        for (i, px) in edge.dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (lx, ly) = ((i as i32 % w) as f32, (i as i32 / w) as f32);
+            let (along, d) =
+                glow::perimeter_position(ox as f32 + lx + 0.5, oy as f32 + ly + 0.5, sw, sh);
+            px.copy_from_slice(&glow::green_bgra(glow::glow_alpha(d, along, t)));
+        }
+        edge.present();
+    }
+    let Some(ripple) = &mut s.ripple else { return };
+    let Some((at, cx, cy)) = s.click else { return };
+    let rt = at.elapsed().as_secs_f32();
+    if glow::ripple(rt).is_none() {
+        s.click = None;
+        ripple.show(false);
+        return;
+    }
+    let size = ripple.dib.w;
+    let half = size as f32 / 2.;
+    let scale = size as f32 / ((glow::RIPPLE_MAX_PX + 8.) * 2.);
+    for (i, px) in ripple.dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % size) as f32 + 0.5 - half, (i as i32 / size) as f32 + 0.5 - half);
+        let r = (x * x + y * y).sqrt() / scale;
+        px.copy_from_slice(&glow::green_bgra(glow::ripple_alpha(r, rt)));
+    }
+    ripple.x = cx - size / 2;
+    ripple.y = cy - size / 2;
+    ripple.present();
+    ripple.show(true);
+}
+
+/// The pill: a dark capsule with a green dot, the words and a Stop button.
+/// Returns the button's rectangle.
+fn draw_pill(dib: &mut Dib, scale: f32) -> RECT {
+    let (w, h) = (dib.w, dib.h);
+    let (wf, hf) = (w as f32, h as f32);
+    let pad = 5. * scale;
+    let stop = RECT {
+        left: (wf - pad - STOP_W * scale) as i32,
+        top: pad as i32,
+        right: (wf - pad) as i32,
+        bottom: (hf - pad) as i32,
+    };
+    let dot = (18. * scale, hf / 2., 4. * scale);
+    for (i, px) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % w) as f32 + 0.5, (i as i32 / w) as f32 + 0.5);
+        let in_stop = rounded_coverage(
+            x,
+            y,
+            stop.left as f32,
+            stop.top as f32,
+            stop.right as f32,
+            stop.bottom as f32,
+            (stop.bottom - stop.top) as f32 / 2.,
+        );
+        let in_dot =
+            (dot.2 + 0.5 - ((x - dot.0).powi(2) + (y - dot.1).powi(2)).sqrt()).clamp(0., 1.);
+        let (gb, gg, gr) = (glow::GREEN.2, glow::GREEN.1, glow::GREEN.0);
+        let mix = |a: u8, b: u8, k: f32| (f32::from(a) * (1. - k) + f32::from(b) * k) as u8;
+        let mut c = PILL_BG;
+        c = [
+            mix(c[0], STOP_BG[0], in_stop),
+            mix(c[1], STOP_BG[1], in_stop),
+            mix(c[2], STOP_BG[2], in_stop),
+        ];
+        c = [mix(c[0], gb, in_dot), mix(c[1], gg, in_dot), mix(c[2], gr, in_dot)];
+        px.copy_from_slice(&[c[0], c[1], c[2], 255]);
+    }
+    // SAFETY: GDI text into the DIB this function draws; the font is freed.
+    unsafe {
+        let dc = dib.dc;
+        SetBkMode(dc, TRANSPARENT);
+        let font = |size: f32, weight: u32| {
+            CreateFontW(
+                -(size * scale).round() as i32,
+                0,
+                0,
+                0,
+                weight as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                CLEARTYPE_QUALITY,
+                0,
+                w!("Segoe UI"),
+            )
+        };
+        let bold = font(14., FW_SEMIBOLD.0);
+        let light = font(13., FW_MEDIUM.0);
+        let old = SelectObject(dc, HGDIOBJ(bold.0));
+        let mut text: Vec<u16> = BANNER.encode_utf16().collect();
+        let mut rect = RECT { left: (32. * scale) as i32, top: 0, right: stop.left - 8, bottom: h };
+        let mut measure = rect;
+        DrawTextW(dc, &mut text, &mut measure, DT_LEFT | DT_SINGLELINE | DT_CALCRECT);
+        SetTextColor(dc, COLORREF(0x00F7F5F5));
+        DrawTextW(dc, &mut text, &mut rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, HGDIOBJ(light.0));
+        SetTextColor(dc, COLORREF(0x00918C8C));
+        let mut hint: Vec<u16> = format!("\u{b7}  {BANNER_HINT}").encode_utf16().collect();
+        let mut rect = RECT { left: measure.right + (8. * scale) as i32, ..rect };
+        DrawTextW(dc, &mut hint, &mut rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, HGDIOBJ(bold.0));
+        SetTextColor(dc, COLORREF(0x00FFFFFF));
+        let mut label: Vec<u16> = "Stop".encode_utf16().collect();
+        let mut button = stop;
+        DrawTextW(dc, &mut label, &mut button, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(bold.0));
+        let _ = DeleteObject(HGDIOBJ(light.0));
+        let _ = GdiFlush();
+    }
+    // The capsule's shape as alpha (GDI leaves alpha alone or clears it),
+    // premultiplied.
+    for (i, px) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % w) as f32 + 0.5, (i as i32 / w) as f32 + 0.5);
+        let a = rounded_coverage(x, y, 0., 0., wf, hf, hf / 2.);
+        for c in &mut px[..3] {
+            *c = (f32::from(*c) * a).round() as u8;
+        }
+        px[3] = (a * 255.).round() as u8;
+    }
+    stop
+}
+
+/// How much of the pixel centred at `(x, y)` a rounded rectangle covers
+/// (a one-pixel soft edge).
+fn rounded_coverage(x: f32, y: f32, l: f32, t: f32, r: f32, b: f32, radius: f32) -> f32 {
+    let cx = x.clamp(l + radius, r - radius);
+    let cy = y.clamp(t + radius, b - radius);
+    let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+    (radius + 0.5 - d).clamp(0., 1.)
 }

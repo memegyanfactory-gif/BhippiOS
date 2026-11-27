@@ -30,6 +30,22 @@ pub fn live_url() -> String {
     )
 }
 
+/// The live endpoint for a conversation turn: as [`live_url`], plus
+/// Deepgram's own end-of-speech detection set to the turn's pause
+/// (`endpointing`, and `utterance_end_ms`, which Deepgram keeps at 1 s or
+/// more), with the wake word as a key term so it is spelled the same way.
+pub fn conversation_url(options: &crate::stt::StreamOptions) -> String {
+    let mut url = live_url();
+    if let Some(ms) = options.endpointing_ms {
+        url.push_str(&format!("&endpointing={ms}"));
+    }
+    if let Some(ms) = options.utterance_end_ms {
+        url.push_str(&format!("&utterance_end_ms={}&vad_events=true", ms.max(1000)));
+    }
+    url.push_str("&keyterm=Chamunda");
+    url
+}
+
 /// The words in one message from the live API (`None` for metadata and
 /// other messages).
 pub fn parse_message(text: &str) -> Option<Heard> {
@@ -73,6 +89,11 @@ pub struct Live {
 impl Live {
     /// Connects (blocking, a few seconds at most).
     pub fn connect(key: &str) -> Result<Self, VoiceError> {
+        Self::connect_to(key, &live_url())
+    }
+
+    /// Connects to `url` (a [`live_url`] or [`conversation_url`]).
+    pub fn connect_to(key: &str, url: &str) -> Result<Self, VoiceError> {
         let addr = (HOST, 443)
             .to_socket_addrs()
             .map_err(|_| unreachable())?
@@ -95,7 +116,7 @@ impl Live {
         let conn =
             rustls::ClientConnection::new(Arc::new(config), name).map_err(|_| unreachable())?;
         let tls = rustls::StreamOwned::new(conn, tcp);
-        let mut request = live_url().into_client_request().map_err(describe)?;
+        let mut request = url.into_client_request().map_err(describe)?;
         let auth = format!("Token {}", key.trim())
             .parse()
             .map_err(|_| VoiceError::Deepgram("the API key has characters it cannot use".into()))?;
@@ -174,6 +195,23 @@ mod tests {
             assert!(url.contains(part), "{part} in {url}");
         }
         assert!(!url.contains("Token"));
+    }
+
+    #[test]
+    fn conversation_turns_use_deepgrams_endpointing() {
+        let options =
+            crate::stt::StreamOptions { endpointing_ms: Some(1600), utterance_end_ms: Some(1600) };
+        let url = conversation_url(&options);
+        assert!(url.starts_with(&live_url()));
+        for part in
+            ["&endpointing=1600", "&utterance_end_ms=1600", "&vad_events=true", "keyterm=Chamunda"]
+        {
+            assert!(url.contains(part), "{part} in {url}");
+        }
+        // Deepgram needs at least a second for utterance ends.
+        let short = crate::stt::StreamOptions { endpointing_ms: None, utterance_end_ms: Some(300) };
+        assert!(conversation_url(&short).contains("utterance_end_ms=1000"));
+        assert!(!conversation_url(&short).contains("&endpointing="));
     }
 
     #[test]

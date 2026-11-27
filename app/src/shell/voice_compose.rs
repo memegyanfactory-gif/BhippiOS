@@ -35,6 +35,16 @@ pub fn for_composer(update: VoiceUpdate) -> DictationUpdate {
         VoiceUpdate::Stopped => DictationUpdate::Stopped,
         VoiceUpdate::Notice(text) => DictationUpdate::Notice(text),
         VoiceUpdate::Unavailable(why) => DictationUpdate::Unavailable(why),
+        // Conversation updates never reach a composer; mapped for completeness.
+        VoiceUpdate::Heard { text, interim } => {
+            DictationUpdate::Interim(format!("{text} {interim}").trim().to_string())
+        }
+        VoiceUpdate::Ended(why) => DictationUpdate::Notice(why),
+        VoiceUpdate::SpeakerLevel(_) => DictationUpdate::Level(0.),
+        VoiceUpdate::Thinking
+        | VoiceUpdate::BargeIn
+        | VoiceUpdate::Nudge(_)
+        | VoiceUpdate::Sentence(_) => DictationUpdate::Transcribing,
     }
 }
 

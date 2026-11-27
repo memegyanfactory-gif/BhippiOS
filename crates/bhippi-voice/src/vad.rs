@@ -116,6 +116,13 @@ impl Vad {
         self.floor_db
     }
 
+    /// Starts from a floor learned elsewhere (the same room, another listener).
+    pub fn set_floor_db(&mut self, db: f32) {
+        if db.is_finite() {
+            self.floor_db = db.clamp(-90., -10.);
+        }
+    }
+
     /// Forgets everything (a new utterance starts clean). The noise floor is kept.
     pub fn reset(&mut self) {
         self.state = State::Silence;

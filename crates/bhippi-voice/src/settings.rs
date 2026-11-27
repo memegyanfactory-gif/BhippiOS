@@ -24,10 +24,23 @@ const MIC: &str = "voice.mic";
 const SPEAKER: &str = "voice.speaker";
 const REPLY_VOICE: &str = "voice.reply_voice";
 const AURA_VOICE: &str = "voice.aura_voice";
+const TURN_PAUSE_MS: &str = "voice.turn_pause_ms";
+const NO_SPEECH_S: &str = "voice.no_speech_s";
+const CHIME_IN: &str = "voice.chime_in";
 
 pub const DEFAULT_SILENCE_MS: u32 = 800;
 pub const MIN_SILENCE_MS: u32 = 300;
 pub const MAX_SILENCE_MS: u32 = 3000;
+
+/// A conversation turn ends after this pause (longer when the words so far
+/// sound unfinished; see `conversation::Endpointer`).
+pub const DEFAULT_TURN_PAUSE_MS: u32 = crate::conversation::DEFAULT_GAP_MS;
+pub const MIN_TURN_PAUSE_MS: u32 = 1000;
+pub const MAX_TURN_PAUSE_MS: u32 = 2500;
+/// A conversation stops listening when nobody speaks for this long.
+pub const DEFAULT_NO_SPEECH_S: u32 = crate::conversation::DEFAULT_IDLE_CAP_MS / 1000;
+pub const MIN_NO_SPEECH_S: u32 = 5;
+pub const MAX_NO_SPEECH_S: u32 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Engine {
@@ -172,6 +185,12 @@ pub struct VoiceSettings {
     pub reply_voice: ReplyVoice,
     /// The Aura voice (an id from [`AURA_VOICES`]).
     pub aura_voice: String,
+    /// The pause that ends a conversation turn.
+    pub turn_pause_ms: u32,
+    /// Seconds without speech before a conversation stops listening.
+    pub no_speech_s: u32,
+    /// Bhippi may gently chime in ("Take your time.").
+    pub chime_in: bool,
 }
 
 impl Default for VoiceSettings {
@@ -190,6 +209,9 @@ impl Default for VoiceSettings {
             speaker: None,
             reply_voice: ReplyVoice::Automatic,
             aura_voice: DEFAULT_AURA_VOICE.into(),
+            turn_pause_ms: DEFAULT_TURN_PAUSE_MS,
+            no_speech_s: DEFAULT_NO_SPEECH_S,
+            chime_in: true,
         }
     }
 }
@@ -224,6 +246,16 @@ impl VoiceSettings {
             aura_voice: get(AURA_VOICE)
                 .filter(|v| AURA_VOICES.iter().any(|(id, _)| id == v))
                 .unwrap_or(defaults.aura_voice),
+            turn_pause_ms: get(TURN_PAUSE_MS)
+                .and_then(|v| v.parse().ok())
+                .map_or(defaults.turn_pause_ms, |v: u32| {
+                    v.clamp(MIN_TURN_PAUSE_MS, MAX_TURN_PAUSE_MS)
+                }),
+            no_speech_s: get(NO_SPEECH_S)
+                .and_then(|v| v.parse().ok())
+                .map_or(defaults.no_speech_s, |v: u32| v.clamp(MIN_NO_SPEECH_S, MAX_NO_SPEECH_S)),
+            // On unless turned off.
+            chime_in: get(CHIME_IN).is_none_or(|v| v != "off"),
         }
     }
 
@@ -242,7 +274,18 @@ impl VoiceSettings {
         store.set_setting(MIC, self.mic.as_deref().unwrap_or(""))?;
         store.set_setting(SPEAKER, self.speaker.as_deref().unwrap_or(""))?;
         store.set_setting(REPLY_VOICE, self.reply_voice.id())?;
-        store.set_setting(AURA_VOICE, &self.aura_voice)
+        store.set_setting(AURA_VOICE, &self.aura_voice)?;
+        store.set_setting(TURN_PAUSE_MS, &self.turn_pause_ms.to_string())?;
+        store.set_setting(NO_SPEECH_S, &self.no_speech_s.to_string())?;
+        store.set_setting(CHIME_IN, flag(self.chime_in))
+    }
+
+    /// How patient a conversation is, from these settings.
+    pub fn endpoint(&self) -> crate::conversation::EndpointConfig {
+        crate::conversation::EndpointConfig::new(
+            self.turn_pause_ms.clamp(MIN_TURN_PAUSE_MS, MAX_TURN_PAUSE_MS),
+            self.no_speech_s.clamp(MIN_NO_SPEECH_S, MAX_NO_SPEECH_S),
+        )
     }
 
     /// Something needs the mic open all the time (wake word or voice dictation).
@@ -264,6 +307,10 @@ mod tests {
         assert!(!settings.speak_replies && !settings.listen_on_open);
         assert!(!settings.dictation_shortcut && !settings.always_listening());
         assert_eq!(settings.engine, Engine::Automatic);
+        // A patient conversation: 1.6 s pauses, 12 s without speech.
+        let endpoint = settings.endpoint();
+        assert_eq!((endpoint.gap_ms, endpoint.idle_cap_ms), (1_600, 12_000));
+        assert!(settings.chime_in);
     }
 
     #[test]
@@ -283,6 +330,9 @@ mod tests {
             speaker: Some("Headphones (Realtek® Audio)".into()),
             reply_voice: ReplyVoice::Deepgram,
             aura_voice: "luna".into(),
+            turn_pause_ms: 2000,
+            no_speech_s: 30,
+            chime_in: false,
         };
         chosen.save(&store).unwrap();
         assert_eq!(VoiceSettings::load(&store), chosen);
@@ -322,6 +372,8 @@ mod tests {
         store.set_setting(WAKE, "yes").unwrap();
         store.set_setting(AURA_VOICE, "nobody").unwrap();
         store.set_setting(REPLY_VOICE, "robot").unwrap();
+        store.set_setting(TURN_PAUSE_MS, "90000").unwrap();
+        store.set_setting(NO_SPEECH_S, "1").unwrap();
         let s = VoiceSettings::load(&store);
         assert_eq!(s.wake_sensitivity, 1.);
         assert_eq!(s.silence_ms, MIN_SILENCE_MS);
@@ -329,6 +381,8 @@ mod tests {
         assert!(!s.wake);
         assert_eq!(s.aura_voice, DEFAULT_AURA_VOICE);
         assert_eq!(s.reply_voice, ReplyVoice::Automatic);
+        assert_eq!((s.turn_pause_ms, s.no_speech_s), (MAX_TURN_PAUSE_MS, MIN_NO_SPEECH_S));
+        assert!(s.chime_in, "on unless turned off");
         assert!(ReplyVoice::Automatic.uses_deepgram(true));
         assert!(!ReplyVoice::Automatic.uses_deepgram(false));
         assert!(!ReplyVoice::Windows.uses_deepgram(true));

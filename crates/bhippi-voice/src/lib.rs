@@ -23,6 +23,7 @@
 //! Local Whisper runs on this PC.
 
 pub mod capture;
+pub mod conversation;
 pub mod deepgram;
 pub mod deepgram_live;
 pub mod dictation;
@@ -44,7 +45,7 @@ pub mod whisper;
 mod windows_stt;
 
 pub use dictation::{Dictation, DictationAction};
-pub use pipeline::{Output, Pipeline, PipelineConfig};
+pub use pipeline::{Output, Pipeline, PipelineConfig, Playback};
 pub use service::{VoiceEvent, VoiceService};
 pub use settings::{Engine, VoiceSettings};
 pub use stt::SpeechToText;
@@ -69,6 +70,21 @@ pub enum VoiceUpdate {
     Partial(String),
     /// The user stopped speaking: send this text.
     Final(String),
+    /// Live captions of the user's turn: the words settled so far and the
+    /// words still being recognised (shown in italics).
+    Heard { text: String, interim: String },
+    /// The turn was sent; Bhippi is working on its reply.
+    Thinking,
+    /// The user talked over the reply: it stops, and listening starts.
+    BargeIn,
+    /// Bhippi chimed in (also spoken).
+    Nudge(String),
+    /// How loud Bhippi's voice is right now, 0–1 (while it speaks).
+    SpeakerLevel(f32),
+    /// The sentence being spoken (`None` once nothing is).
+    Sentence(Option<String>),
+    /// The conversation ended on its own; the reason is shown (and spoken).
+    Ended(String),
     /// Listening stopped (by the user, the engine, or nothing was heard).
     Stopped,
     /// A short message for under the pill ("Didn't hear anything").

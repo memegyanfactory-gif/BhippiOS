@@ -19,6 +19,19 @@ pub trait SpeechToText {
         Ok(false)
     }
 
+    /// Starts live recognition for one conversation turn, with the engine's
+    /// own end-of-speech detection set as `options` asks (when it has one).
+    fn stream_start_with(&mut self, options: &StreamOptions) -> Result<bool, VoiceError> {
+        let _ = options;
+        self.stream_start()
+    }
+
+    /// Whether the text comes with punctuation (a missing full stop then
+    /// suggests the speaker is not done).
+    fn punctuates(&self) -> bool {
+        true
+    }
+
     /// Feeds one frame to the live recognition; what was heard since.
     fn stream_push(&mut self, _frame: &[f32]) -> Result<Vec<Heard>, VoiceError> {
         Ok(Vec::new())
@@ -31,6 +44,16 @@ pub trait SpeechToText {
 
     /// Drops the live recognition without waiting for its words.
     fn stream_cancel(&mut self) {}
+}
+
+/// How a conversation turn's live recognition is set up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StreamOptions {
+    /// Silence that finalises the words so far.
+    pub endpointing_ms: Option<u32>,
+    /// Silence after the last word that the engine reports as the end of
+    /// an utterance.
+    pub utterance_end_ms: Option<u32>,
 }
 
 /// Words from live recognition.
@@ -170,6 +193,10 @@ pub struct Scripted {
     pub tail: Vec<Heard>,
     /// A live recognition is running.
     pub streaming: bool,
+    /// Live recognitions started.
+    pub starts: usize,
+    /// Frames pushed to live recognition.
+    pub pushed: usize,
 }
 
 impl Scripted {
@@ -194,10 +221,12 @@ impl SpeechToText for Scripted {
 
     fn stream_start(&mut self) -> Result<bool, VoiceError> {
         self.streaming = self.live.is_some();
+        self.starts += 1;
         Ok(self.streaming)
     }
 
     fn stream_push(&mut self, _: &[f32]) -> Result<Vec<Heard>, VoiceError> {
+        self.pushed += 1;
         Ok(self.live.as_mut().and_then(|l| l.pop_front()).unwrap_or_default())
     }
 
