@@ -26,9 +26,16 @@
 //! `fake-huge`; `fake-small` is current) and a `thought_level` option `effort`
 //! (low, medium, high; `info` echoes it). `FAKE_ACP_NO_MODELS=1` leaves the
 //! option out; `FAKE_ACP_AUTH=1` refuses `session/new` with -32000.
+//! `FAKE_ACP_OLD_MODELS=1` offers the same models the older way instead
+//! (`models.availableModels` / `currentModelId`, switched with the unstable
+//! `session/set_model`; there is no `model` config option then).
+//! `FAKE_ACP_AUTH_METHOD=<id>` advertises `<id>` (plus an interactive
+//! `oauth-personal`) in `authMethods` and refuses `session/new` with -32000
+//! until `authenticate {methodId: <id>}` succeeded; `FAKE_ACP_AUTH_FAILS=1`
+//! makes that `authenticate` fail with -32000 (an expired token).
 //!
 //! In every mode, `FAKE_AGENT_LOG=<file>` appends `start <args>` at launch and
-//! `prompt <mode>` for every turn.
+//! `prompt <mode>` for every turn (and, over ACP, `authenticate <id>`).
 //!
 //! With `claude-stream` as the first argument it emulates Claude Code's
 //! stream-JSON mode instead (see `claude.rs`); with `codex-app-server` it
@@ -75,6 +82,7 @@ fn main() {
         mode: "default".into(),
         model: "fake-small".into(),
         effort: "medium".into(),
+        authenticated: None,
     };
     agent.run();
 }
@@ -121,6 +129,17 @@ struct Agent {
     mode: String,
     model: String,
     effort: String,
+    /// The auth method `authenticate` accepted, if any.
+    authenticated: Option<String>,
+}
+
+fn env_is(name: &str, value: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v == value)
+}
+
+/// The non-interactive auth method `FAKE_ACP_AUTH_METHOD` names, if set.
+fn auth_method() -> Option<String> {
+    std::env::var("FAKE_ACP_AUTH_METHOD").ok().filter(|m| !m.is_empty())
 }
 
 impl Agent {
@@ -143,7 +162,16 @@ impl Agent {
         let id = message.get("id").cloned();
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         match (method, id) {
-            ("initialize", Some(id)) => self.respond(
+            ("initialize", Some(id)) => {
+                let auth_methods: Vec<Value> = auth_method()
+                    .map(|m| {
+                        vec![
+                            json!({ "id": m, "name": "Cached token" }),
+                            json!({ "id": "oauth-personal", "name": "Sign in with a browser" }),
+                        ]
+                    })
+                    .unwrap_or_default();
+                self.respond(
                 &id,
                 json!({
                     "protocolVersion": 1,
@@ -152,12 +180,26 @@ impl Agent {
                         "promptCapabilities": { "image": false, "audio": false, "embeddedContext": false },
                         "mcpCapabilities": { "http": true, "sse": false }
                     },
-                    "authMethods": [],
+                    "authMethods": auth_methods,
                     "agentInfo": { "name": "bhippi-fake-agent", "version": env!("CARGO_PKG_VERSION") }
                 }),
-            ),
+                );
+            }
+            ("authenticate", Some(id)) => {
+                let method = params["methodId"].as_str().unwrap_or_default().to_owned();
+                log(&format!("authenticate {method}"));
+                if auth_method().as_deref() == Some(method.as_str())
+                    && !env_is("FAKE_ACP_AUTH_FAILS", "1")
+                {
+                    self.authenticated = Some(method);
+                    self.respond(&id, json!({}));
+                } else {
+                    self.respond_error(&id, -32000, "Authentication required");
+                }
+            }
             ("session/new", Some(id)) => {
-                if std::env::var("FAKE_ACP_AUTH").is_ok_and(|v| v == "1") {
+                let needs_auth = auth_method().is_some() && self.authenticated.is_none();
+                if env_is("FAKE_ACP_AUTH", "1") || needs_auth {
                     self.respond_error(&id, -32000, "Authentication required");
                     return;
                 }
@@ -176,7 +218,8 @@ impl Agent {
                         { "value": "high", "name": "High" }
                     ]
                 })];
-                if !std::env::var("FAKE_ACP_NO_MODELS").is_ok_and(|v| v == "1") {
+                let old_models = env_is("FAKE_ACP_OLD_MODELS", "1");
+                if !env_is("FAKE_ACP_NO_MODELS", "1") && !old_models {
                     config_options.push(json!({
                         "id": "model",
                         "name": "Model",
@@ -194,7 +237,7 @@ impl Agent {
                         ]
                     }));
                 }
-                let result = json!({
+                let mut result = json!({
                     "sessionId": session_id,
                     "modes": {
                         "currentModeId": "default",
@@ -207,6 +250,16 @@ impl Agent {
                     },
                     "configOptions": config_options
                 });
+                if old_models {
+                    result["models"] = json!({
+                        "currentModelId": "fake-small",
+                        "availableModels": [
+                            { "modelId": "fake-small", "name": "Small", "description": "Quick and cheap" },
+                            { "modelId": "fake-large", "name": "Large" },
+                            { "modelId": "fake-huge", "name": "Huge", "description": "Slow and thorough" }
+                        ]
+                    });
+                }
                 self.respond(&id, result);
             }
             ("session/load", Some(id)) => {
@@ -228,8 +281,12 @@ impl Agent {
                 self.mode = params["modeId"].as_str().unwrap_or_default().to_owned();
                 self.respond(&id, json!({}));
             }
+            ("session/set_model", Some(id)) if env_is("FAKE_ACP_OLD_MODELS", "1") => {
+                self.model = params["modelId"].as_str().unwrap_or_default().to_owned();
+                self.respond(&id, json!({}));
+            }
             ("session/set_config_option", Some(id)) => {
-                if params["configId"] == "model" {
+                if params["configId"] == "model" && !env_is("FAKE_ACP_OLD_MODELS", "1") {
                     self.model = params["value"].as_str().unwrap_or_default().to_owned();
                     self.respond(&id, json!({ "configOptions": [] }));
                 } else if params["configId"] == "effort" {
@@ -239,7 +296,9 @@ impl Agent {
                     self.respond_error(&id, -32602, "unknown config option");
                 }
             }
-            (_, Some(id)) => self.respond_error(&id, -32601, &format!("Method not found: {method}")),
+            (_, Some(id)) => {
+                self.respond_error(&id, -32601, &format!("Method not found: {method}"))
+            }
             // `session/cancel` outside a turn and unknown notifications.
             (_, None) => {}
         }
@@ -346,7 +405,7 @@ impl Agent {
                 std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default();
             let env = std::env::var("FAKE_AGENT_ECHO").unwrap_or_default();
             let reply = format!(
-                "session_cwd={}\nprocess_cwd={}\nenv={}\nmcp={}\nmode={}\nmodel={}\neffort={}\nfiles={}",
+                "session_cwd={}\nprocess_cwd={}\nenv={}\nmcp={}\nmode={}\nmodel={}\neffort={}\nauth={}\nfiles={}",
                 self.cwd,
                 process_cwd,
                 env,
@@ -354,6 +413,7 @@ impl Agent {
                 self.mode,
                 self.model,
                 self.effort,
+                self.authenticated.as_deref().unwrap_or("none"),
                 files.join(",")
             );
             self.chunk(&session, &reply);

@@ -277,15 +277,79 @@ pub(crate) fn session_modes(result: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-/// The id of the session config option in the `model` category, if any.
-pub(crate) fn model_config_id(result: &Value) -> Option<String> {
-    config_id(result, "model")
+/// How a session lets the client switch its model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModelSwitch {
+    /// `session/set_config_option` with this config id (schema v1).
+    ConfigOption(String),
+    /// The older, unstable `session/set_model` (agents that list their models
+    /// in `models.availableModels`, e.g. Gemini CLI).
+    SetModel,
+    /// The agent offers no model selection.
+    None,
 }
 
-/// The id of the session config option in the `thought_level` category (the
-/// schema's reasoning-level selector), if any.
+/// How to switch the model of a session set up with `result`: the `model`
+/// config option when there is one, else `session/set_model` when the agent
+/// listed its models the older way.
+pub(crate) fn model_switch(result: &Value) -> ModelSwitch {
+    if let Some(id) = config_id(result, "model") {
+        ModelSwitch::ConfigOption(id)
+    } else if !legacy_models(result).is_empty() {
+        ModelSwitch::SetModel
+    } else {
+        ModelSwitch::None
+    }
+}
+
+/// The session's reasoning-level config option: the one in the
+/// `thought_level` category (the schema's reasoning-level selector), else a
+/// select option named like one (`effort`, `reasoning_effort`, ...).
+fn effort_option(result: &Value) -> Option<&Value> {
+    let options = result.get("configOptions")?.as_array()?;
+    let in_category =
+        |o: &&Value| o.get("category").and_then(Value::as_str) == Some("thought_level");
+    let named = |o: &&Value| {
+        let is_select = o.get("type").and_then(Value::as_str) == Some("select");
+        is_select
+            && ["id", "name"].iter().filter_map(|f| o.get(*f).and_then(Value::as_str)).any(|n| {
+                matches!(
+                    normalize(n).as_str(),
+                    "effort"
+                        | "reasoningeffort"
+                        | "reasoning"
+                        | "thoughtlevel"
+                        | "thinkinglevel"
+                        | "thinkingeffort"
+                )
+            })
+    };
+    options.iter().find(in_category).or_else(|| options.iter().find(named))
+}
+
+/// The id of the session's reasoning-level config option, if any.
 pub(crate) fn effort_config_id(result: &Value) -> Option<String> {
-    config_id(result, "thought_level")
+    effort_option(result).and_then(|o| o.get("id").and_then(Value::as_str)).map(str::to_owned)
+}
+
+/// The values the reasoning-level option offers and its current one (the
+/// agent's default in a fresh session).
+fn efforts(result: &Value) -> (Vec<String>, Option<String>) {
+    let Some(option) = effort_option(result) else { return (Vec::new(), None) };
+    let mut values: Vec<String> = Vec::new();
+    for choice in select_choices(option) {
+        if let Some(value) = non_empty(choice, "value")
+            && !values.iter().any(|v| v == value)
+        {
+            values.push(value.to_owned());
+        }
+    }
+    let current = option
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .filter(|c| values.iter().any(|v| v == c))
+        .map(str::to_owned);
+    (values, current)
 }
 
 fn config_id(result: &Value, category: &str) -> Option<String> {
@@ -298,13 +362,56 @@ fn config_id(result: &Value, category: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The choices of the `model`-category select option in a session setup
-/// response (`configOptions[]`, schema v1 `SessionConfigOption`): flat
-/// `options: [{value, name, description?}]` or grouped `options: [{group,
-/// name, options: [...]}]`. The `currentValue` of a fresh session is the
-/// agent's default. Reasoning levels are a separate, session-wide
-/// `thought_level` option in ACP, not per model, so they are left empty.
+/// A select option's choices, groups flattened: flat `options: [{value,
+/// name, description?}]` or grouped `options: [{group, name, options: [...]}]`.
+fn select_choices(option: &Value) -> Vec<&Value> {
+    let choices = option.get("options").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    choices
+        .iter()
+        .flat_map(|choice| match choice.get("options") {
+            // A group: its own options.
+            Some(Value::Array(inner)) if choice.get("group").is_some() => inner.iter().collect(),
+            _ => vec![choice],
+        })
+        .collect()
+}
+
+fn non_empty<'a>(value: &'a Value, field: &str) -> Option<&'a str> {
+    value.get(field).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// The models a session setup response offers. Schema v1 puts them in the
+/// `model`-category select of `configOptions[]` (whose `currentValue` in a
+/// fresh session is the agent's default); older agents (Gemini CLI) send
+/// `models: {availableModels: [{modelId, name, description?}],
+/// currentModelId}` instead, which is used when there is no such option.
+/// Reasoning levels are one session-wide option in ACP, not per model: every
+/// model gets that option's values, and its current value as the default.
 pub(crate) fn models(result: &Value) -> Vec<ModelInfo> {
+    let mut out = config_models(result);
+    if out.is_empty() {
+        out = legacy_models(result);
+    }
+    let (reasoning_efforts, default_effort) = efforts(result);
+    for model in &mut out {
+        model.reasoning_efforts.clone_from(&reasoning_efforts);
+        model.default_effort.clone_from(&default_effort);
+    }
+    out
+}
+
+fn model_info(id: &str, choice: &Value, current: Option<&str>) -> ModelInfo {
+    ModelInfo {
+        id: id.to_owned(),
+        display_name: non_empty(choice, "name").unwrap_or(id).to_owned(),
+        description: non_empty(choice, "description").map(str::to_owned),
+        is_default: current == Some(id),
+        default_effort: None,
+        reasoning_efforts: Vec::new(),
+    }
+}
+
+fn config_models(result: &Value) -> Vec<ModelInfo> {
     let Some(option) = result.get("configOptions").and_then(Value::as_array).and_then(|options| {
         options.iter().find(|o| {
             o.get("category").and_then(Value::as_str) == Some("model")
@@ -314,35 +421,45 @@ pub(crate) fn models(result: &Value) -> Vec<ModelInfo> {
         return Vec::new();
     };
     let current = option.get("currentValue").and_then(Value::as_str);
-    let choices = option.get("options").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
-    let flat = choices.iter().flat_map(|choice| match choice.get("options") {
-        // A group: its own options.
-        Some(Value::Array(inner)) if choice.get("group").is_some() => inner.iter().collect(),
-        _ => vec![choice],
-    });
     let mut out: Vec<ModelInfo> = Vec::new();
-    for choice in flat {
-        let Some(id) = choice.get("value").and_then(Value::as_str).filter(|v| !v.is_empty()) else {
-            continue;
-        };
-        if out.iter().any(|m| m.id == id) {
-            continue;
+    for choice in select_choices(option) {
+        let Some(id) = non_empty(choice, "value") else { continue };
+        if !out.iter().any(|m| m.id == id) {
+            out.push(model_info(id, choice, current));
         }
-        let name = choice.get("name").and_then(Value::as_str).filter(|n| !n.is_empty());
-        out.push(ModelInfo {
-            id: id.to_owned(),
-            display_name: name.unwrap_or(id).to_owned(),
-            description: choice
-                .get("description")
-                .and_then(Value::as_str)
-                .filter(|d| !d.is_empty())
-                .map(str::to_owned),
-            is_default: current == Some(id),
-            default_effort: None,
-            reasoning_efforts: Vec::new(),
-        });
     }
     out
+}
+
+/// `models.availableModels` (the unstable `SessionModelState`).
+fn legacy_models(result: &Value) -> Vec<ModelInfo> {
+    let Some(state) = result.get("models").filter(|m| m.is_object()) else { return Vec::new() };
+    let current = state.get("currentModelId").and_then(Value::as_str);
+    let mut out: Vec<ModelInfo> = Vec::new();
+    for choice in state.get("availableModels").and_then(Value::as_array).into_iter().flatten() {
+        let Some(id) = non_empty(choice, "modelId") else { continue };
+        if !out.iter().any(|m| m.id == id) {
+            out.push(model_info(id, choice, current));
+        }
+    }
+    out
+}
+
+/// The `authMethods` entry from `initialize` that needs no user action (a
+/// token the CLI cached at its own sign-in, e.g. Grok Build's
+/// `cached_token`), if the agent offers one.
+pub(crate) fn cached_auth_method(init: &Value) -> Option<String> {
+    init.get("authMethods")?
+        .as_array()?
+        .iter()
+        .filter_map(|m| m.get("id").and_then(Value::as_str))
+        .find(|id| normalize(id).contains("cached"))
+        .map(str::to_owned)
+}
+
+/// Lower-case ASCII letters and digits only, for loose name matching.
+fn normalize(s: &str) -> String {
+    s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// Agents name their modes freely; match ours by common ids and names.
@@ -355,9 +472,6 @@ pub(crate) fn find_mode(modes: &[(String, String)], mode: PermissionMode) -> Opt
         PermissionMode::FullAuto => {
             &["bypasspermissions", "yolo", "fullauto", "alwaysapprove", "fullaccess"]
         }
-    };
-    let normalize = |s: &str| -> String {
-        s.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
     };
     wanted.iter().find_map(|want| {
         modes
@@ -500,24 +614,24 @@ mod tests {
                     display_name: "Model A".into(),
                     description: Some("Fast".into()),
                     is_default: false,
-                    default_effort: None,
-                    reasoning_efforts: vec![],
+                    default_effort: Some("high".into()),
+                    reasoning_efforts: vec!["high".into()],
                 },
                 ModelInfo {
                     id: "b".into(),
                     display_name: "Model B".into(),
                     description: None,
                     is_default: true,
-                    default_effort: None,
-                    reasoning_efforts: vec![],
+                    default_effort: Some("high".into()),
+                    reasoning_efforts: vec!["high".into()],
                 },
                 ModelInfo {
                     id: "c".into(),
                     display_name: "c".into(),
                     description: None,
                     is_default: false,
-                    default_effort: None,
-                    reasoning_efforts: vec![],
+                    default_effort: Some("high".into()),
+                    reasoning_efforts: vec!["high".into()],
                 },
             ]
         );
@@ -531,7 +645,7 @@ mod tests {
                 ] }]
         });
         assert_eq!(effort_config_id(&flat).as_deref(), Some("effort"));
-        assert_eq!(model_config_id(&flat).as_deref(), Some("model"));
+        assert_eq!(model_switch(&flat), ModelSwitch::ConfigOption("model".into()));
         assert_eq!(effort_config_id(&grouped), None);
         let got = models(&grouped);
         assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["x", "y"]);
@@ -542,6 +656,76 @@ mod tests {
                 "type": "boolean", "currentValue": true }] }))
             .is_empty()
         );
+        assert!(got.iter().all(|m| m.reasoning_efforts.is_empty() && m.default_effort.is_none()));
+    }
+
+    #[test]
+    fn older_agents_list_models_in_session_model_state() {
+        // Gemini CLI style: `models` instead of a `model` config option, and
+        // a reasoning option found by its name rather than its category.
+        let result = json!({
+            "sessionId": "s",
+            "models": {
+                "currentModelId": "gemini-pro",
+                "availableModels": [
+                    { "modelId": "gemini-pro", "name": "Pro", "description": "Smart" },
+                    { "modelId": "gemini-flash", "name": "" },
+                    { "name": "no id" }
+                ]
+            },
+            "configOptions": [
+                { "id": "reasoning_effort", "name": "Reasoning effort", "type": "select",
+                  "currentValue": "low",
+                  "options": [{ "value": "low", "name": "Low" }, { "value": "high", "name": "High" }] }
+            ]
+        });
+        let got = models(&result);
+        assert_eq!(
+            got,
+            [
+                ModelInfo {
+                    id: "gemini-pro".into(),
+                    display_name: "Pro".into(),
+                    description: Some("Smart".into()),
+                    is_default: true,
+                    default_effort: Some("low".into()),
+                    reasoning_efforts: vec!["low".into(), "high".into()],
+                },
+                ModelInfo {
+                    id: "gemini-flash".into(),
+                    display_name: "gemini-flash".into(),
+                    description: None,
+                    is_default: false,
+                    default_effort: Some("low".into()),
+                    reasoning_efforts: vec!["low".into(), "high".into()],
+                },
+            ]
+        );
+        assert_eq!(model_switch(&result), ModelSwitch::SetModel);
+        assert_eq!(effort_config_id(&result).as_deref(), Some("reasoning_effort"));
+        assert_eq!(model_switch(&json!({ "sessionId": "s" })), ModelSwitch::None);
+        // A `model` config option wins over the older list.
+        let both = json!({
+            "models": { "currentModelId": "old", "availableModels": [{ "modelId": "old", "name": "Old" }] },
+            "configOptions": [{ "id": "m", "category": "model", "type": "select", "currentValue": "new",
+                "options": [{ "value": "new", "name": "New" }] }]
+        });
+        assert_eq!(models(&both).iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["new"]);
+        assert_eq!(model_switch(&both), ModelSwitch::ConfigOption("m".into()));
+    }
+
+    #[test]
+    fn picks_only_a_cached_auth_method() {
+        let grok = json!({ "authMethods": [
+            { "id": "xai.api_key", "name": "API key" },
+            { "id": "cached_token", "name": "Cached token" }
+        ] });
+        assert_eq!(cached_auth_method(&grok).as_deref(), Some("cached_token"));
+        let interactive =
+            json!({ "authMethods": [{ "id": "oauth-personal" }, { "id": "terminal" }] });
+        assert_eq!(cached_auth_method(&interactive), None);
+        assert_eq!(cached_auth_method(&json!({ "authMethods": [] })), None);
+        assert_eq!(cached_auth_method(&json!({})), None);
     }
 
     #[test]

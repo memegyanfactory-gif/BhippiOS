@@ -651,7 +651,15 @@ fn builtin_agents_match_the_spike() {
         agents.iter().map(|a| format!("{} {}", a.command, a.args.join(" "))).collect();
     assert_eq!(
         commands,
-        ["opencode acp", "agy acp", "grok agent stdio", "kimi acp", "gemini --acp"]
+        [
+            "opencode acp",
+            // `--process-per-session`: needed for client-supplied HTTP MCP
+            // servers (docs/cli-spike.md §5b, §5g).
+            "agy acp --process-per-session",
+            "grok agent stdio",
+            "kimi acp",
+            "gemini --acp"
+        ]
     );
     assert!(agents.iter().all(|a| a.version_args == ["--version"]));
 }
@@ -677,7 +685,9 @@ async fn models_come_from_the_session_model_option_and_no_prompt_is_sent() {
     assert_eq!(models[0].display_name, "Small");
     assert_eq!(models[0].description.as_deref(), Some("Quick and cheap"));
     assert_eq!(models[1].description, None);
-    assert!(models.iter().all(|m| m.reasoning_efforts.is_empty()));
+    // The session's `thought_level` option is offered with every model.
+    assert!(models.iter().all(|m| m.reasoning_efforts == ["low", "medium", "high"]));
+    assert!(models.iter().all(|m| m.default_effort.as_deref() == Some("medium")));
 
     let log = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(log.lines().any(|l| l.starts_with("start")), "{log}");
@@ -733,6 +743,145 @@ async fn reasoning_effort_sets_the_thought_level_option() {
         let handle = start(&adapter(), StartOptions::new(cwd())).await;
         let text = done_texts(&turn(&handle, "info").await).join("\n");
         assert!(text.lines().any(|l| l == "effort=medium"), "agent default kept: {text}");
+    })
+    .await;
+}
+
+// -- older model fields, authenticate, sign-in errors, probe cache -----------
+
+fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+}
+
+/// Launches recorded in an agent log, `--version` runs left out.
+fn session_starts(log: &Path) -> usize {
+    std::fs::read_to_string(log)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.starts_with("start") && !l.contains("--version"))
+        .count()
+}
+
+#[tokio::test]
+async fn models_from_the_older_session_model_state() {
+    let (_log, mut env) = agent_log("old-models");
+    env.push(("FAKE_ACP_OLD_MODELS".into(), "1".into()));
+    let models = timed(adapter().models(&env)).await.expect("models");
+    let ids: Vec<_> = models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["fake-small", "fake-large", "fake-huge"]);
+    let defaults: Vec<_> = models.iter().filter(|m| m.is_default).map(|m| m.id.as_str()).collect();
+    assert_eq!(defaults, ["fake-small"]);
+    assert_eq!(models[2].display_name, "Huge");
+    assert_eq!(models[2].description.as_deref(), Some("Slow and thorough"));
+    assert!(models.iter().all(|m| m.reasoning_efforts == ["low", "medium", "high"]));
+}
+
+#[tokio::test]
+async fn model_switch_falls_back_to_session_set_model() {
+    timed(async {
+        let opts = StartOptions {
+            model: Some("fake-large".into()),
+            env: env(&[("FAKE_ACP_OLD_MODELS", "1")]),
+            ..StartOptions::new(cwd())
+        };
+        let handle = start(&adapter(), opts).await;
+        let events = turn(&handle, "info").await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let text = done_texts(&events).join("\n");
+        assert!(text.lines().any(|l| l == "model=fake-large"), "{text}");
+
+        handle.commands.send(SessionCommand::SetModel("fake-huge".into())).await.expect("send");
+        let events = turn(&handle, "info").await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let text = done_texts(&events).join("\n");
+        assert!(text.lines().any(|l| l == "model=fake-huge"), "{text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cached_token_auth_method_is_used_before_session_new() {
+    let (log, mut agent_env) = agent_log("authenticate");
+    agent_env.push(("FAKE_ACP_AUTH_METHOD".into(), "cached_token".into()));
+    timed(async {
+        let opts = StartOptions { env: agent_env.clone(), ..StartOptions::new(cwd()) };
+        let handle = start(&adapter(), opts).await;
+        let events = turn(&handle, "info").await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let text = done_texts(&events).join("\n");
+        assert!(text.lines().any(|l| l == "auth=cached_token"), "{text}");
+
+        // Listing models goes through the same handshake.
+        let models = adapter().models(&agent_env).await.expect("models");
+        assert_eq!(models.len(), 3);
+    })
+    .await;
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    let authenticated: Vec<_> = log.lines().filter(|l| l.starts_with("authenticate")).collect();
+    // Never the interactive `oauth-personal` method the agent also offers.
+    assert_eq!(authenticated, ["authenticate cached_token"; 2], "{log}");
+}
+
+#[tokio::test]
+async fn auth_required_is_a_sign_in_error() {
+    let refused = env(&[("FAKE_ACP_AUTH", "1")]);
+    let expired = env(&[("FAKE_ACP_AUTH_METHOD", "cached_token"), ("FAKE_ACP_AUTH_FAILS", "1")]);
+    timed(async {
+        for agent_env in [refused, expired] {
+            let opts = StartOptions { env: agent_env.clone(), ..StartOptions::new(cwd()) };
+            match adapter().start(opts).await {
+                Err(error @ AdapterError::AuthRequired(_)) => {
+                    let text = error.to_string();
+                    // What the app's Providers page and model picker look for.
+                    assert!(text.contains("sign in"), "{text}");
+                    assert!(text.contains("Fake Agent"), "{text}");
+                }
+                Err(other) => panic!("expected AuthRequired for {agent_env:?}, got {other:?}"),
+                Ok(_) => panic!("expected AuthRequired for {agent_env:?}, the session started"),
+            }
+            match adapter().models(&agent_env).await {
+                Err(AdapterError::AuthRequired(_)) => {}
+                other => panic!("expected AuthRequired for {agent_env:?}, got {other:?}"),
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn handshake_failures_say_what_failed() {
+    let silent =
+        AcpAdapter::new(config(&["--silent"])).with_startup_timeout(Duration::from_millis(500));
+    match timed(silent.models(&[])).await {
+        Err(error @ AdapterError::Protocol(_)) => {
+            let text = error.to_string();
+            assert!(text.contains("Fake Agent did not start"), "{text}");
+            assert!(text.contains("no answer to `initialize`"), "{text}");
+            assert!(!text.contains("sign in"), "not a sign-in problem: {text}");
+        }
+        other => panic!("expected a protocol error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn models_are_cached_until_refreshed() {
+    let (log, env) = agent_log("cache");
+    let adapter = adapter();
+    timed(async {
+        let first = adapter.models(&env).await.expect("models");
+        assert_eq!(session_starts(&log), 1);
+        // Asked again (also through another adapter for the same program):
+        // answered from memory, nothing is started.
+        assert_eq!(adapter.models(&env).await.expect("models"), first);
+        assert_eq!(AcpAdapter::new(config(&[])).models(&env).await.expect("models"), first);
+        assert_eq!(session_starts(&log), 1);
+        // Asked at the same time as a refresh: the one probe serves both.
+        let (a, b) = tokio::join!(adapter.refresh_models(&env), adapter.models(&env));
+        assert_eq!(a.expect("refresh"), first);
+        assert_eq!(b.expect("models"), first);
+        assert_eq!(session_starts(&log), 2);
+        assert_eq!(adapter.refresh_models(&env).await.expect("refresh"), first);
+        assert_eq!(session_starts(&log), 3);
     })
     .await;
 }

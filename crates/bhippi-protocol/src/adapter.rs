@@ -180,4 +180,13 @@ pub trait AgentAdapter: Send + Sync {
         let _ = env;
         Ok(Vec::new())
     }
+
+    /// Like [`AgentAdapter::models`], but never answered from a cache: for a
+    /// "Refresh models" button. Adapters that do not cache just call `models`.
+    async fn refresh_models(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<Vec<ModelInfo>, AdapterError> {
+        self.models(env).await
+    }
 }
