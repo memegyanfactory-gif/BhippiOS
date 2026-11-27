@@ -52,8 +52,19 @@ scratchpad; `scripts/record-window.ps1` records a window.
 
 ## Work in progress when this was written (4 helpers, each in its own git worktree)
 
-Each helper commits on its own branch when done. If a branch has no new commit after `bc8f586`,
-that work was not finished — redo it from the brief below.
+**All four were STOPPED partway on 2026-11-27 (account change).** None committed. Their
+unfinished, uncompiled changes are still in their worktree folders (not in git history):
+
+| Worktree folder (`.claude\worktrees\…`) | Changed files | Stopped while |
+|---|---|---|
+| `agent-a6aa92f7415a43077` (pets; based on v0.1.4) | 31 | writing a preview tool for the new pet art |
+| `agent-a573ea4a55d39308d` (accounts) | 33 | rewriting `crates/bhippi-core/src/accounts.rs` |
+| `agent-a0cad56506a514495` (voice + computer-use overlay) | 9 | rewriting the speaker in `crates/bhippi-voice/src/tts.rs` |
+| `agent-a93e208c199afc1a7` (code editor) | 3 | checking tree-sitter APIs (barely started) |
+
+To continue one: `git -C "<folder>" status` and `git -C "<folder>" diff` to see what's there,
+finish it in that folder (it's on its own branch), run the checks, commit, then merge into
+`main`. If the half-done changes look wrong, discard them and redo the item from the table below.
 
 | Work | Branch / worktree |
 |---|---|
