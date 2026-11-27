@@ -350,6 +350,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .flex()
             .flex_1()
             .min_h_0()
+            .min_w_0()
+            .overflow_hidden()
             .child(self.render_viewer(theme, cx))
             .when(show_tree, |d| d.child(self.render_tree(theme, window, cx)))
             .into_any_element()
@@ -380,6 +382,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .overflow_hidden()
                 .child(editor.clone())
                 .into_any_element(),
             _ => div()
@@ -477,8 +480,13 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         div()
             .flex()
             .flex_col()
-            .flex_none()
+            // In a narrow pane the tree takes at most 40%, the editor the rest
+            // (Ctrl+B hides the tree).
+            .flex_shrink()
             .w(px(TREE_WIDTH))
+            .max_w(gpui::relative(0.4))
+            .min_w_0()
+            .overflow_hidden()
             .h_full()
             .border_l_1()
             .border_color(theme.border)

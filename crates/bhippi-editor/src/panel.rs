@@ -1301,6 +1301,8 @@ impl EditorPanel {
             .items_center()
             .gap_1()
             .h(px(TOOLBAR_H))
+            .min_w_0()
+            .overflow_hidden()
             .px_1p5()
             .border_b_1()
             .border_color(theme.border)
@@ -1316,7 +1318,8 @@ impl EditorPanel {
                 bhippi_ui::kit::icon_button_sm("editor-problems", Icon::AlertTriangle, theme)
                     .when(errors > 0, |b| b.text_color(theme.danger))
                     .tooltip(bhippi_ui::kit::tooltip(format!(
-                        "Problems: {errors} errors, {warnings} warnings (Ctrl+Shift+M)"
+                        "Problems: {} (Ctrl+Shift+M)",
+                        problem_summary(errors, warnings)
                     )))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_problems = !this.show_problems;
@@ -1382,7 +1385,7 @@ impl EditorPanel {
             div()
                 .flex()
                 .flex_1()
-                .min_w(px(120.))
+                .min_w(px(96.))
                 .items_center()
                 .h(px(26.))
                 .px_2()
@@ -1401,10 +1404,13 @@ impl EditorPanel {
             (None, n, None) => format!("{n} results"),
         };
         let no_results = bar.matches.is_empty() && !bar.query.read(cx).text().is_empty();
+        // Narrow panels: the buttons wrap under the box instead of overflowing.
         let find_row = div()
             .flex()
+            .flex_wrap()
             .items_center()
             .gap_1()
+            .min_w_0()
             .child(
                 bhippi_ui::kit::icon_button_sm(
                     "find-toggle-replace",
@@ -1450,7 +1456,8 @@ impl EditorPanel {
             .child(
                 div()
                     .flex_none()
-                    .min_w(px(72.))
+                    .min_w(px(56.))
+                    .whitespace_nowrap()
                     .px_1()
                     .text_size(px(TEXT_META))
                     .text_color(if no_results || bar.error.is_some() {
@@ -1485,6 +1492,8 @@ impl EditorPanel {
             .gap_1()
             .px_2()
             .py_1p5()
+            .min_w_0()
+            .overflow_hidden()
             .bg(theme.panel)
             .border_b_1()
             .border_color(theme.border)
@@ -1493,8 +1502,10 @@ impl EditorPanel {
             column = column.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_1()
+                    .min_w_0()
                     .pl(px(28.))
                     .child(field(&bar.replace, theme))
                     .child(
@@ -1879,24 +1890,31 @@ impl EditorPanel {
             .items_center()
             .gap_2()
             .h(px(28.))
-            .px_3()
+            .pl_3()
+            .pr_1()
+            .min_w_0()
+            .overflow_hidden()
             .border_b_1()
             .border_color(theme.border)
             .text_size(px(TEXT_META))
             .child(
                 div()
+                    .flex_none()
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(theme.text)
                     .child("PROBLEMS"),
             )
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .ellipsis()
                     .text_color(theme.text_muted)
-                    .child(format!("{errors} errors · {warnings} warnings")),
+                    .child(problem_summary(errors, warnings)),
             )
-            .child(div().flex_1())
             .child(
                 bhippi_ui::kit::icon_button_sm("problems-close", Icon::Close, theme)
+                    .flex_none()
                     .tooltip(bhippi_ui::kit::tooltip("Hide problems (Ctrl+Shift+M)"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_problems = false;
@@ -1920,34 +1938,55 @@ impl EditorPanel {
             };
             let hover = theme.bg_hover;
             list = list.child(
+                // Two lines, so neither part pushes the other out: the message,
+                // then where it is, both cut with an ellipsis; the tooltip has all.
                 div()
                     .id(("problem-row", ix))
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap_2()
-                    .h(px(24.))
+                    .py_1()
                     .px_3()
-                    .text_size(px(TEXT_UI))
+                    .min_w_0()
+                    .overflow_hidden()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .tooltip(bhippi_ui::kit::tooltip(format!(
+                        "{}
+{}:{}:{}",
+                        p.message, p.path, p.line, p.col
+                    )))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_problem(ix, window, cx)),
-                    )
-                    .child(icon(glyph).size(px(14.)).text_color(color))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .ellipsis()
-                            .text_color(theme.text)
-                            .child(p.message.clone()),
                     )
                     .child(
                         div()
                             .flex_none()
-                            .text_size(px(TEXT_META))
-                            .text_color(theme.text_faint)
-                            .child(format!("{} [{}, {}]", p.path, p.line, p.col)),
+                            .pt(px(2.))
+                            .child(icon(glyph).size(px(14.)).text_color(color)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .ellipsis()
+                                    .text_size(px(TEXT_UI))
+                                    .text_color(theme.text)
+                                    .child(p.message.clone()),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .ellipsis()
+                                    .text_size(px(TEXT_META))
+                                    .text_color(theme.text_faint)
+                                    .child(format!("{}:{}:{}", p.path, p.line, p.col)),
+                            ),
                     ),
             );
         }
@@ -1956,6 +1995,10 @@ impl EditorPanel {
             .flex_col()
             .flex_none()
             .h(px(PROBLEMS_H))
+            // Leaves the code at least half of a short panel.
+            .max_h(gpui::relative(0.45))
+            .min_w_0()
+            .overflow_hidden()
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.panel)
@@ -1965,8 +2008,18 @@ impl EditorPanel {
     }
 
     fn render_status(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut left = div().flex().items_center().gap_3().min_w_0();
-        let mut right = div().flex().flex_none().items_center().gap_3();
+        // Both sides clip rather than push the bar wider than the panel; the
+        // position (first on the right) is the last thing to go.
+        let mut left =
+            div().flex().flex_shrink().items_center().gap_3().min_w_0().overflow_hidden();
+        let mut right = div()
+            .flex()
+            .flex_shrink()
+            .items_center()
+            .gap_3()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap();
         let (errors, warnings) = crate::problems::counts(&self.problems);
         left = left.child(
             div()
@@ -2070,6 +2123,9 @@ impl EditorPanel {
             .gap_3()
             .h(px(24.))
             .px_3()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.panel)
@@ -2138,6 +2194,7 @@ impl Render for EditorPanel {
             .size_full()
             .min_w_0()
             .min_h_0()
+            .overflow_hidden()
             .on_action(cx.listener(Self::on_save))
             .on_action(cx.listener(Self::on_save_as))
             .on_action(cx.listener(Self::on_new_file))
@@ -2170,6 +2227,12 @@ impl Render for EditorPanel {
 /// A question bar's button: id, label, primary, what it does.
 type Answer =
     (&'static str, &'static str, bool, Box<dyn Fn(&mut EditorPanel, &mut Context<EditorPanel>)>);
+
+/// "1 error · 2 warnings".
+pub fn problem_summary(errors: usize, warnings: usize) -> String {
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    format!("{} · {}", plural(errors, "error"), plural(warnings, "warning"))
+}
 
 /// The close prompt's answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2237,6 +2300,8 @@ fn result_row(
         .items_center()
         .gap_2()
         .min_h(px(26.))
+        .min_w_0()
+        .overflow_hidden()
         .px_3()
         .mx_1()
         .rounded(px(RADIUS_SM))
@@ -2258,7 +2323,10 @@ fn highlighted(text: &str, hits: &[usize], color: gpui::Rgba, accent: gpui::Rgba
         }
     }
     div()
-        .flex_none()
+        .flex_shrink_0()
+        .max_w(gpui::relative(0.7))
+        .overflow_hidden()
+        .whitespace_nowrap()
         .text_color(color)
         .child(gpui::StyledText::new(SharedString::from(text.to_string())).with_highlights(marks))
         .into_any_element()
@@ -2396,5 +2464,11 @@ two
         std::fs::remove_file(&file).unwrap();
         assert!(check_disk(vec![(1, file, old)]).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn summaries_use_plurals() {
+        assert_eq!(problem_summary(1, 2), "1 error · 2 warnings");
+        assert_eq!(problem_summary(0, 1), "0 errors · 1 warning");
     }
 }

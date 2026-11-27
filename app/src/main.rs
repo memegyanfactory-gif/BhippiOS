@@ -50,11 +50,26 @@ struct Launch {
     background: bool,
 }
 
+/// A fresh, empty data folder for a smoke run. The process id alone is not
+/// enough: a run's folder can outlive it (the browser's profile is still
+/// locked when the app removes it), Windows reuses ids, and a run that
+/// started on an old run's database saw its projects and chats and failed.
+fn smoke_data_dir(temp: &std::path::Path) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let base = format!("bhippi-smoke-{}-{nanos}", std::process::id());
+    (0..)
+        .map(|n| temp.join(if n == 0 { base.clone() } else { format!("{base}-{n}") }))
+        .find(|dir| !dir.exists())
+        .expect("an unused name")
+}
+
 fn parse_launch() -> Result<Launch> {
     let perf = std::env::args().any(|arg| arg == "--perf");
     let smoke = perf || std::env::args().any(|arg| arg == "--smoke");
     let data_dir = if smoke {
-        std::env::temp_dir().join(format!("bhippi-smoke-{}", std::process::id()))
+        smoke_data_dir(&std::env::temp_dir())
     } else if let Some(dir) = std::env::var_os("BHIPPI_DATA_DIR") {
         PathBuf::from(dir)
     } else {
@@ -488,4 +503,23 @@ fn show_behind_splash(window: gpui::WindowHandle<Shell>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod smoke_dir_tests {
+    use super::smoke_data_dir;
+
+    #[test]
+    fn never_reuses_a_left_over_folder() {
+        let temp =
+            std::env::temp_dir().join(format!("bhippi-smoke-dir-test-{}", std::process::id()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let first = smoke_data_dir(&temp);
+        assert!(!first.exists());
+        std::fs::create_dir_all(&first).unwrap();
+        let second = smoke_data_dir(&temp);
+        assert_ne!(first, second);
+        assert!(!second.exists());
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 }
