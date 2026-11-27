@@ -43,6 +43,27 @@ mod imp {
                 std::mem::size_of_val(&value) as u32,
             );
         }
+        if !on {
+            ensure_shown(h);
+        }
+    }
+
+    /// The app window must end up on screen when the splash hands over: a
+    /// window minimised (or hidden to the notification area) while it waited
+    /// behind the splash is restored and shown.
+    fn ensure_shown(h: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW, ShowWindow,
+        };
+        // SAFETY: plain state queries and show calls on the app's own window.
+        unsafe {
+            let window = hwnd(h);
+            if IsIconic(window).as_bool() {
+                let _ = ShowWindow(window, SW_RESTORE);
+            } else if !IsWindowVisible(window).as_bool() {
+                let _ = ShowWindow(window, SW_SHOW);
+            }
+        }
     }
 
     pub fn round_corners(h: isize, on: bool) {

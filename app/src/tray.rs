@@ -782,6 +782,22 @@ mod win {
         }
     }
 
+    /// Whether DWM has the window cloaked (the launch splash does this).
+    fn is_cloaked(hwnd: HWND) -> bool {
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+        let mut cloaked: u32 = 0;
+        // SAFETY: reads one u32 attribute of a window into a local.
+        let ok = unsafe {
+            DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                std::ptr::from_mut(&mut cloaked).cast(),
+                std::mem::size_of::<u32>() as u32,
+            )
+        };
+        ok.is_ok() && cloaked != 0
+    }
+
     /// Minimising the app window hides it to the icon.
     unsafe extern "system" fn on_win_event(
         _hook: HWINEVENTHOOK,
@@ -801,6 +817,11 @@ mod win {
             return;
         }
         if !MINIMIZE.load(Ordering::SeqCst) || !ADDED.load(Ordering::SeqCst) {
+            return;
+        }
+        // While the window still waits, cloaked, behind the launch splash, a
+        // minimise is part of the launch, not the user's: leave it alone.
+        if is_cloaked(hwnd) {
             return;
         }
         // SAFETY: checks and hides (asynchronously) the app window.
