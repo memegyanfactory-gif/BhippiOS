@@ -227,6 +227,9 @@ pub enum WorkspaceEvent {
     /// A chat view asked for something the shell owns (appearance, the
     /// Terminal panel, the Orchestrator).
     ChatRequest(ChatRequest),
+    /// Show Settings › Providers › this agent (sign-in, or why it is not
+    /// working), asked from a composer's provider panel.
+    OpenProviderPage(String),
     /// A chat composer's mic: dictate into it (the shell owns the voice).
     Dictate(Entity<ChatView>),
     /// Dictation into a composer was stopped there (Enter, Esc, the mic).
@@ -1058,9 +1061,12 @@ impl Workspace {
                     },
                     Some(install) if install.logged_in == Some(false) => ProviderStatus::SignedOut,
                     Some(_) => match extras.and_then(|e| e.models.as_ref()) {
-                        Some(Err(message)) if message.contains("sign in") => {
+                        Some(Err(message)) if agents::is_sign_in_error(message) => {
                             ProviderStatus::SignedOut
                         }
+                        // Installed, but its handshake or model list failed:
+                        // dimmed in the picker, with the reason.
+                        Some(Err(message)) => ProviderStatus::Error(message.clone().into()),
                         _ => ProviderStatus::Ready,
                     },
                 };

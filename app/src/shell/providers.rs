@@ -31,6 +31,9 @@ pub enum ProviderState {
     Missing,
     /// Found, but its sign-in is missing or expired.
     SignInNeeded,
+    /// Found and not signed out, but asking it for its models failed (its
+    /// handshake broke, it timed out, …): chats would fail too.
+    NotWorking,
     /// A newer CLI is out (or an update the user started is running).
     UpdateAvailable,
     Updating,
@@ -55,9 +58,11 @@ impl ProviderState {
             return Self::Updating;
         }
         let signed_out = logged_in == Some(false)
-            || models_error.is_some_and(|e| e.to_lowercase().contains("sign in"));
+            || models_error.is_some_and(crate::workspace::agents::is_sign_in_error);
         if signed_out {
             Self::SignInNeeded
+        } else if models_error.is_some() {
+            Self::NotWorking
         } else if update {
             Self::UpdateAvailable
         } else {
@@ -69,6 +74,7 @@ impl ProviderState {
         match self {
             Self::Missing => "Missing CLI",
             Self::SignInNeeded => "Sign in needed",
+            Self::NotWorking => "Not working",
             Self::UpdateAvailable => "Update available",
             Self::Updating => "Updating…",
             Self::Ready { signed_in: true } => "Signed in",
@@ -85,6 +91,7 @@ impl ProviderState {
         match self {
             Self::Missing => glass::faint(),
             Self::SignInNeeded => glass::warn(),
+            Self::NotWorking => glass::danger(),
             Self::UpdateAvailable | Self::Updating => glass::accent(),
             Self::Ready { .. } => glass::success(),
         }
@@ -101,27 +108,23 @@ pub fn connections_summary(states: &[(ProviderState, bool)]) -> String {
 /// The title of the card listing every agent CLI.
 const CONNECTIONS: &str = "Connections";
 
-/// The command that starts an agent's interactive CLI.
-fn cli_program(agent_id: &str) -> Option<&'static str> {
-    Some(match agent_id {
-        "claude" => "claude",
-        "codex" => "codex",
-        "opencode" => "opencode",
-        "antigravity" => "agy",
-        "grok" => "grok",
-        "kimi" => "kimi",
-        "gemini" => "gemini",
-        _ => return None,
-    })
+/// What `cmd.exe` gets after `/k` to run `program` with `args` and stay open
+/// when it ends. Each is its own argument (quoted where it has spaces), so a
+/// program path under "Program Files" still runs.
+fn cmd_keep_open(program: String, args: Vec<String>) -> Vec<String> {
+    std::iter::once("/k".to_string()).chain(std::iter::once(program)).chain(args).collect()
 }
 
-/// The command line that signs an agent's own CLI in.
-fn sign_in_command(agent_id: &str) -> Option<String> {
-    let program = cli_program(agent_id)?;
-    Some(match agent_id {
-        "codex" => format!("{program} login"),
-        _ => program.to_string(),
-    })
+/// What the provider page says about an agent's usage limits.
+pub fn limits_note(agent_id: &str, name: &str) -> String {
+    if bhippi_protocol::reports_usage_limits(agent_id) {
+        format!(
+            "{name} reports its plan limits while a chat runs: see the composer's usage ring \
+             and the Usage panel."
+        )
+    } else {
+        format!("Limits not reported by {name}.")
+    }
 }
 
 /// A provider's logo on its tile (or its first letter), `size` square.
@@ -393,16 +396,65 @@ impl Shell {
         }
     }
 
-    fn sign_in_provider(&mut self, agent_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(command) = sign_in_command(agent_id) else {
-            self.workspace.update(cx, |w, cx| w.open_provider_setup(agent_id, cx));
-            return;
+    /// Runs the agent's own CLI (from its Settings program path or where it
+    /// was found) with `args` in the detail view's terminal, through cmd so
+    /// the tab stays open when it ends.
+    fn run_cli_in_provider_terminal(
+        &mut self,
+        agent_id: &str,
+        title: String,
+        args: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(program) = self.workspace.read(cx).agent_cli_program(agent_id) else {
+            return false;
         };
-        self.run_in_provider_terminal(agent_id, "Sign in".into(), command, Vec::new(), window, cx);
+        self.run_program_in_provider_terminal(
+            agent_id,
+            title,
+            "cmd.exe".into(),
+            cmd_keep_open(program, args),
+            Vec::new(),
+            window,
+            cx,
+        );
+        true
+    }
+
+    fn sign_in_provider(&mut self, agent_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let args = crate::workspace::agents::sign_in_args(agent_id);
+        if !self.run_cli_in_provider_terminal(agent_id, "Sign in".into(), args, window, cx) {
+            self.settings.notice = Some((
+                Section::Providers,
+                "This agent has no command line to sign in with.".into(),
+            ));
+            cx.notify();
+            return;
+        }
         self.settings.notice = Some((
             Section::Providers,
-            "Finish signing in in the terminal below, then press Detect again.".into(),
+            "Finish signing in in the terminal below, then press Check again.".into(),
         ));
+    }
+
+    /// Settings › Providers › this agent, e.g. from a composer's "Sign in".
+    pub fn open_provider_page(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        if !self.settings_open || self.settings.provider.as_deref() != Some(agent_id) {
+            self.open_settings(Section::Providers, cx);
+            self.settings.provider = Some(agent_id.to_string());
+            self.check_all_accounts(agent_id, cx);
+        }
+        cx.notify();
+    }
+
+    /// "Check again": detects the CLIs again and asks this one for its
+    /// models past any cache (after signing in, say).
+    fn check_provider_again(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        let id = agent_id.to_string();
+        self.workspace.update(cx, |w, cx| w.check_agent_again(&id, cx));
+        self.settings.notice = Some((Section::Providers, "Checking again…".into()));
+        cx.notify();
     }
 
     /// A separate sign-in (profile account) in the detail view's terminal,
@@ -517,23 +569,23 @@ impl Shell {
             }
             _ => {}
         }
-        if installed && cli_program(&agent.id).is_some() {
+        if installed && crate::workspace::agents::cli_command(&agent.id).is_some() {
             actions = actions
                 .child(action("Sign in", Icon::ExternalLink, "sign-in", |this, id, w, cx| {
                     this.sign_in_provider(id, w, cx)
                 }))
                 .child(action("Open terminal", Icon::Terminal, "terminal", |this, id, w, cx| {
-                    if let Some(program) = cli_program(id) {
-                        this.run_in_provider_terminal(
-                            id,
-                            program.to_string(),
-                            program.to_string(),
-                            Vec::new(),
-                            w,
-                            cx,
-                        );
-                    }
+                    let title = crate::workspace::agents::cli_command(id).unwrap_or(id).to_string();
+                    this.run_cli_in_provider_terminal(id, title, Vec::new(), w, cx);
                 }));
+        }
+        if installed {
+            actions = actions.child(
+                action("Check again", Icon::Refresh, "check", |this, id, _, cx| {
+                    this.check_provider_again(id, cx)
+                })
+                .tooltip(kit::tooltip("Look for the CLI again and ask it for its models")),
+            );
         }
         let header = kit::card(&theme).child(
             div()
@@ -570,6 +622,38 @@ impl Shell {
                 .child(actions),
         );
 
+        // Why it is not working (or needs a sign-in), as the CLI said it.
+        let models_error = self
+            .workspace
+            .read(cx)
+            .agent_extras(&agent.id)
+            .and_then(|e| e.models.as_ref())
+            .and_then(|m| m.as_ref().err())
+            .cloned();
+        let problem = match (state, models_error) {
+            (ProviderState::NotWorking, Some(why)) => Some(section(
+                "Not working",
+                [note_row(format!(
+                    "{} is installed but did not answer as expected: {why}. Chats with it \
+                     would fail. Fix it (update, sign in, or choose its program below), then \
+                     press Check again.",
+                    agent.display_name
+                ))],
+            )),
+            (ProviderState::SignInNeeded, why) => Some(section(
+                "Sign in needed",
+                [note_row(match why {
+                    Some(why) => format!(
+                        "{why}. Press Sign in to sign in in a terminal here, then Check again."
+                    ),
+                    None => {
+                        "Press Sign in to sign in in a terminal here, then Check again.".to_string()
+                    }
+                })],
+            )),
+            _ => None,
+        };
+
         let terminal = self.render_provider_terminal(&agent.id, cx);
         let models = self.render_provider_models(agent, cx);
         let accounts = self.render_provider_accounts(&agent.id, cx);
@@ -578,17 +662,21 @@ impl Shell {
             .child(back)
             .child(header)
             .children(self.page_notice(Section::Providers))
+            .children(problem)
             .children(terminal)
             .child(section(
                 "In chats",
-                [setting_row(
-                    "Use in chats",
-                    "Off: new chats cannot pick this agent. Chats that already use it keep it.",
-                    toggle(SharedString::from(format!("provider-detail-on-{}", agent.id)), on)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_provider_on(&toggle_id, !on, cx)
-                        })),
-                )],
+                [
+                    setting_row(
+                        "Use in chats",
+                        "Off: new chats cannot pick this agent. Chats that already use it keep it.",
+                        toggle(SharedString::from(format!("provider-detail-on-{}", agent.id)), on)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.set_provider_on(&toggle_id, !on, cx)
+                            })),
+                    ),
+                    note_row(limits_note(&agent.id, &agent.display_name)),
+                ],
             ))
             .child(self.render_provider_program(agent, cx))
             .child(models)
@@ -709,14 +797,11 @@ impl Shell {
                                 .child("Terminal"),
                         )
                         .child(
-                            icon_button("provider-terminal-detect", Icon::Refresh, "Detect again")
+                            icon_button("provider-terminal-detect", Icon::Refresh, "Check again")
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.workspace.update(cx, |w, cx| w.redetect_agents(cx));
-                                    this.settings.notice = Some((
-                                        Section::Providers,
-                                        "Looking for the agent CLIs again…".into(),
-                                    ));
-                                    cx.notify();
+                                    if let Some(id) = this.settings.provider.clone() {
+                                        this.check_provider_again(&id, cx);
+                                    }
                                 })),
                         )
                         .child(button("provider-terminal-close", "Close").on_click(cx.listener(
@@ -934,10 +1019,37 @@ mod tests {
     }
 
     #[test]
-    fn sign_in_commands() {
-        assert_eq!(sign_in_command("codex").as_deref(), Some("codex login"));
-        assert_eq!(sign_in_command("claude").as_deref(), Some("claude"));
-        assert_eq!(sign_in_command("antigravity").as_deref(), Some("agy"));
-        assert_eq!(sign_in_command("unknown"), None);
+    fn a_models_error_that_is_not_a_sign_in_is_not_working() {
+        let broken = "the agent did not follow its protocol: session/new timed out";
+        let state = ProviderState::of(true, None, Some(broken), false, false);
+        assert_eq!(state, ProviderState::NotWorking);
+        assert_eq!(state.label(), "Not working");
+        assert!(!state.connected());
+        // Not working wins over an update being out; signed out wins over both.
+        assert_eq!(ProviderState::of(true, None, Some(broken), true, false), state);
+        assert_eq!(
+            ProviderState::of(true, Some(false), Some(broken), false, false),
+            ProviderState::SignInNeeded
+        );
+        assert_eq!(
+            ProviderState::of(true, None, Some("the agent needs you to sign in: x"), false, false),
+            ProviderState::SignInNeeded
+        );
+        let states = [(state, true), (ProviderState::Ready { signed_in: false }, true)];
+        assert_eq!(connections_summary(&states), "Connections · 1 connected · 1 in chat");
+    }
+
+    #[test]
+    fn cli_commands_stay_one_argument_each() {
+        assert_eq!(
+            cmd_keep_open(r"C:\Program Files\Codex\codex.cmd".into(), vec!["login".into()]),
+            ["/k", r"C:\Program Files\Codex\codex.cmd", "login"]
+        );
+    }
+
+    #[test]
+    fn limits_are_named_for_agents_that_do_not_report_them() {
+        assert_eq!(limits_note("gemini", "Gemini"), "Limits not reported by Gemini.");
+        assert!(limits_note("claude", "Claude Code").contains("usage ring"));
     }
 }

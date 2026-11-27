@@ -709,7 +709,7 @@ impl Workspace {
                     }
                     None if reading.is_some() => String::new(),
                     None if !bhippi_protocol::reports_usage_limits(&group.provider) => {
-                        "This agent doesn't report usage limits.".into()
+                        format!("Limits not reported by {}", self.agent_label(&group.provider))
                     }
                     None => "No limits reported yet.".into(),
                 },

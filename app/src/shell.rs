@@ -201,6 +201,9 @@ impl Shell {
                     WorkspaceEvent::ChatRequest(request) => {
                         this.on_chat_request(request, window, cx);
                     }
+                    WorkspaceEvent::OpenProviderPage(agent_id) => {
+                        this.open_provider_page(agent_id, cx);
+                    }
                     WorkspaceEvent::Dictate(view) => this.dictate_into(view.clone(), cx),
                     WorkspaceEvent::StopDictation { cancel } => this.stop_dictating(*cancel),
                 }

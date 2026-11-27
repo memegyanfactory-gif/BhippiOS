@@ -739,8 +739,27 @@ impl Shell {
                 self.push_orchestrator_choice(cx);
             }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
+                // Sign-in (or why it is not working) is on the agent's
+                // Settings page in the app window: bring that window up.
                 let agent = agent_id.clone();
-                self.workspace.update(cx, |w, cx| w.open_provider_setup(&agent, cx));
+                let to_settings =
+                    self.workspace.update(cx, |w, cx| w.open_provider_setup(&agent, cx));
+                if to_settings {
+                    let docked_here = self.orchestrator.view_window == Some(window.window_handle())
+                        && self.orchestrator.docked;
+                    if docked_here {
+                        self.orchestrator.docked = false;
+                    }
+                    let (shell, main) = (cx.entity(), self.main_window);
+                    cx.defer(move |cx| {
+                        main.update(cx, |_, window, cx| {
+                            super::restore_window(crate::browser::window_hwnd(window));
+                            window.activate_window();
+                            shell.update(cx, |shell, cx| shell.open_provider_page(&agent, cx));
+                        })
+                        .ok();
+                    });
+                }
             }
             ChatViewEvent::OpenChat { chat_id: other } => {
                 // A chat the run started: shown in the app window.

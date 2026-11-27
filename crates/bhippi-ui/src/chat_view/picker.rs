@@ -565,7 +565,7 @@ impl ChatView {
                 },
                 ProviderStatus::NotInstalled { .. } => format!("{name}: not installed"),
                 ProviderStatus::SignedOut => format!("{name}: signed out"),
-                ProviderStatus::Error(message) => format!("{name}: {message}"),
+                ProviderStatus::Error(message) => format!("{name} isn't working: {message}"),
             }
         };
         let hover = theme.bg_hover;
@@ -834,11 +834,12 @@ impl ChatView {
             ),
             ProviderStatus::SignedOut => (
                 format!("{name} is signed out"),
-                format!("Sign in to {name} in a terminal, then come back."),
-                "Open setup".to_string(),
+                format!("Sign in to {name} from its Settings page, then come back."),
+                "Sign in".to_string(),
             ),
+            // Installed, but it failed when asked for its models.
             ProviderStatus::Error(message) => {
-                (format!("{name} is unavailable"), message.to_string(), "Open setup".to_string())
+                (format!("{name} isn't working"), message.to_string(), "Open settings".to_string())
             }
             ProviderStatus::Ready => return div(),
         };

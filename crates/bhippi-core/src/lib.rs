@@ -329,6 +329,16 @@ impl Core {
     /// Asks an agent's CLI which models it offers. The answer arrives once on
     /// the returned channel; an unknown agent answers with an error.
     pub fn list_models(&self, agent_id: &str) -> Receiver<Result<Vec<ModelInfo>, String>> {
+        self.models_of(agent_id, false)
+    }
+
+    /// Like [`Core::list_models`], but never answered from an adapter's cache
+    /// (a Refresh or "Check again" button the user pressed).
+    pub fn list_models_fresh(&self, agent_id: &str) -> Receiver<Result<Vec<ModelInfo>, String>> {
+        self.models_of(agent_id, true)
+    }
+
+    fn models_of(&self, agent_id: &str, fresh: bool) -> Receiver<Result<Vec<ModelInfo>, String>> {
         let (tx, rx) = async_channel::bounded(1);
         let adapter = self.inner.adapters.get(agent_id).cloned();
         // Asked through the account chats would use first, so a CLI whose
@@ -337,6 +347,9 @@ impl Core {
         let agent_id = agent_id.to_string();
         self.runtime.spawn(async move {
             let result = match adapter {
+                Some(adapter) if fresh => {
+                    adapter.refresh_models(&env).await.map_err(|e| e.to_string())
+                }
                 Some(adapter) => adapter.models(&env).await.map_err(|e| e.to_string()),
                 None => Err(format!("No agent named \"{agent_id}\" is set up.")),
             };
