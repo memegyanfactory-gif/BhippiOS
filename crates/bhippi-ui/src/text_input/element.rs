@@ -190,6 +190,8 @@ pub(super) struct TextElement {
     input: Entity<TextInput>,
     text_color: Hsla,
     placeholder_color: Hsla,
+    /// Words being dictated.
+    ghost_color: Hsla,
     selection_color: Hsla,
     cursor_color: Hsla,
 }
@@ -200,6 +202,7 @@ impl TextElement {
             input,
             text_color: if disabled { theme.text_faint.into() } else { theme.text.into() },
             placeholder_color: theme.text_faint.into(),
+            ghost_color: theme.text_muted.into(),
             selection_color: theme.selection.into(),
             cursor_color: theme.accent.into(),
         }
@@ -238,7 +241,27 @@ impl TextElement {
             .into_iter()
             .filter(|run| run.len > 0)
             .collect(),
-            _ => vec![base],
+            // Dictated words not yet final: italic and muted.
+            _ => match input.ghost.as_ref().filter(|_| !is_placeholder && !masked) {
+                Some(ghost) if ghost.end <= text.len() => {
+                    let mut italic = base.font.clone();
+                    italic.style = gpui::FontStyle::Italic;
+                    [
+                        TextRun { len: ghost.start, ..base.clone() },
+                        TextRun {
+                            len: ghost.end - ghost.start,
+                            font: italic,
+                            color: self.ghost_color,
+                            ..base.clone()
+                        },
+                        TextRun { len: text.len() - ghost.end, ..base },
+                    ]
+                    .into_iter()
+                    .filter(|run| run.len > 0)
+                    .collect()
+                }
+                _ => vec![base],
+            },
         };
         (text, runs, is_placeholder, mask)
     }
@@ -295,6 +318,7 @@ impl Element for TextElement {
             input: self.input.clone(),
             text_color: self.text_color,
             placeholder_color: self.placeholder_color,
+            ghost_color: self.ghost_color,
             selection_color: self.selection_color,
             cursor_color: self.cursor_color,
         };

@@ -21,6 +21,7 @@ pub mod avatars;
 pub mod chat_view;
 pub mod composer;
 pub mod dialog;
+pub mod dictation;
 pub mod empty;
 pub mod focus;
 pub mod graph;
@@ -42,15 +43,16 @@ pub use transcript::{Transcript, TranscriptItem};
 
 /// Registers the key bindings for every component in this crate.
 pub fn init(cx: &mut gpui::App) {
-    bind_keys(cx, chat_view::STOP_KEY);
+    bind_keys(cx, chat_view::STOP_KEY, chat_view::DICTATE_KEY);
 }
 
 /// Binds every key of this crate's views, with `stop` (Esc by default)
-/// stopping a running agent. Called again after the keymap is cleared
-/// (rebinding shortcuts).
-pub fn bind_keys(cx: &mut gpui::App, stop: &str) {
+/// stopping a running agent and `dictate` (Ctrl+M) dictating into the
+/// focused composer. Called again after the keymap is cleared (rebinding
+/// shortcuts).
+pub fn bind_keys(cx: &mut gpui::App, stop: &str, dictate: &str) {
     text_input::init(cx);
-    chat_view::bind_keys(cx, stop);
+    chat_view::bind_keys(cx, stop, dictate);
     focus::init(cx);
     // After the focus keys: Tab in a busy composer steers before it moves focus.
     chat_view::bind_late_keys(cx);

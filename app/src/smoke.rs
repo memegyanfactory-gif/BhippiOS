@@ -508,6 +508,9 @@ pub fn run(
                         shell.demo_collapse_orchestrator(cx);
                     }
                 }
+                // The focused chat's composer dictating: made-up levels and
+                // words (no mic is opened).
+                "composer-dictating" => shell.demo_composer_dictating(cx),
                 "orchestrator-docked" => {
                     shell.send_to_orchestrator(
                         "Plan the invoice tracker, then start its backend in Demo Project.",

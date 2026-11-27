@@ -227,6 +227,10 @@ pub enum WorkspaceEvent {
     /// A chat view asked for something the shell owns (appearance, the
     /// Terminal panel, the Orchestrator).
     ChatRequest(ChatRequest),
+    /// A chat composer's mic: dictate into it (the shell owns the voice).
+    Dictate(Entity<ChatView>),
+    /// Dictation into a composer was stopped there (Enter, Esc, the mic).
+    StopDictation { cancel: bool },
 }
 
 /// One chat on screen, with its own live view.
@@ -1293,8 +1297,15 @@ impl Workspace {
                     self.refresh_pane_headers(cx);
                 }
             }
-            // Project chats keep the mic off ("coming soon").
-            ChatViewEvent::Mic => {}
+            // The composer's mic dictates into it; the shell has the voice.
+            ChatViewEvent::Mic => {
+                if let Some(view) = self.chat_view(chat_id).cloned() {
+                    cx.emit(WorkspaceEvent::Dictate(view));
+                }
+            }
+            ChatViewEvent::StopDictation { cancel } => {
+                cx.emit(WorkspaceEvent::StopDictation { cancel: *cancel });
+            }
             ChatViewEvent::Rename(title) => {
                 let (id, title) = (chat_id.to_string(), title.clone());
                 if self.with_store(|store| store.rename_chat(&id, &title)).is_some() {
@@ -1311,7 +1322,10 @@ impl Workspace {
                         self.send_message(&id, text.clone());
                     }
                 }
-                ChatRequest::Appearance | ChatRequest::Terminal | ChatRequest::Orchestrator => {
+                ChatRequest::Appearance
+                | ChatRequest::Terminal
+                | ChatRequest::Orchestrator
+                | ChatRequest::VoiceSettings => {
                     cx.emit(WorkspaceEvent::ChatRequest(request.clone()));
                 }
             },
@@ -1505,6 +1519,20 @@ impl Workspace {
         self.panes.clear();
         self.panels.tools.clear();
         cx.notify();
+    }
+
+    /// The chat view whose composer has the keyboard focus, if any.
+    pub fn focused_composer(&self, window: &Window, cx: &gpui::App) -> Option<Entity<ChatView>> {
+        self.panes
+            .iter()
+            .map(|p| &p.view)
+            .find(|v| v.read(cx).composer_focused(window, cx))
+            .cloned()
+    }
+
+    /// The focused pane's chat view.
+    pub fn focused_view(&self) -> Option<Entity<ChatView>> {
+        self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned())
     }
 
     /// The smoke run's error toast (nothing failed).

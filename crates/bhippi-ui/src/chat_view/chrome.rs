@@ -695,7 +695,15 @@ impl ChatView {
         let focused = input.focus_handle(cx).is_focused(window);
         let compact = self.compact;
 
-        let button = if busy && !has_text {
+        let button = if self.is_dictating() {
+            // While dictating, Enter sends what is shown: the button says so.
+            send_button("send", Icon::Return, theme, ButtonLook::Send)
+                .tooltip(tooltip("Send (Enter)"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let text = this.input.read(cx).text().to_string();
+                    this.submit(&text, window, cx);
+                }))
+        } else if busy && !has_text {
             send_button("stop", Icon::Stop, theme, ButtonLook::Stop)
                 .tooltip(tooltip("Stop (Esc)"))
                 .on_click(cx.listener(|this, _, window, cx| this.stop(&Stop, window, cx)))
@@ -710,8 +718,8 @@ impl ChatView {
             send_button("send", Icon::ArrowUp, theme, ButtonLook::Off)
         };
         let mic = match self.mic {
-            None => crate::kit::icon_button("dictate", Icon::Mic, false, theme)
-                .tooltip(tooltip("Dictation (coming soon)")),
+            // Dictates into this composer.
+            None => self.render_dictation_mic(theme, cx),
             Some(listening) => crate::focus::tab_stop(
                 crate::kit::icon_button(
                     "dictate",
@@ -739,7 +747,11 @@ impl ChatView {
         // last paint): the ring goes first, then the mode's word, then the
         // model's name; +, mic and send always stay.
         let (mode_chars, model_chars) = self.chip_chars();
-        let fit = ComposerFit::new(self.composer_w.get(), mode_chars, model_chars);
+        let fit = ComposerFit::new(
+            self.composer_w.get() - self.dictation_wave_width(),
+            mode_chars,
+            model_chars,
+        );
         let measure = {
             let width = self.composer_w.clone();
             let entity = cx.entity_id();
@@ -767,6 +779,13 @@ impl ChatView {
             .id("composer")
             .key_context(super::COMPOSER_CONTEXT)
             .on_action(cx.listener(Self::steer))
+            .on_action(cx.listener(|this, _: &super::ToggleDictation, _, cx| {
+                if this.mic.is_none() {
+                    this.toggle_dictation(cx);
+                } else {
+                    cx.emit(ChatViewEvent::Mic);
+                }
+            }))
             .relative()
             .w_full()
             .rounded(px(if compact { RADIUS_XL } else { RADIUS_XL + 2. }))
@@ -823,6 +842,7 @@ impl ChatView {
             .px(px(SPACE_SM))
             .child(measure)
             .child(div().min_w_0().px(px(SPACE_SM)).py(px(2.)).child(self.input.clone()))
+            .children(self.render_dictation_hint(theme, cx))
             .child(
                 div()
                     .flex()
@@ -836,6 +856,7 @@ impl ChatView {
                     .children(self.render_mode_chip(fit.mode_label, theme, cx))
                     .children(connection)
                     .child(div().flex_1().min_w_0())
+                    .children(self.render_dictation_wave(theme))
                     .children(self.render_model_chip(fit.model_label, theme, cx))
                     .when(fit.ring, |row| row.children(self.render_context_ring(theme)))
                     .child(mic)

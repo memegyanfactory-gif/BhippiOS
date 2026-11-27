@@ -22,6 +22,8 @@ const ENGINE_V2: &str = "voice.engine_v2";
 const SILENCE_MS: &str = "voice.silence_ms";
 const MIC: &str = "voice.mic";
 const SPEAKER: &str = "voice.speaker";
+const REPLY_VOICE: &str = "voice.reply_voice";
+const AURA_VOICE: &str = "voice.aura_voice";
 
 pub const DEFAULT_SILENCE_MS: u32 = 800;
 pub const MIN_SILENCE_MS: u32 = 300;
@@ -78,6 +80,71 @@ impl Engine {
     }
 }
 
+/// Which voice reads replies aloud.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReplyVoice {
+    /// Deepgram's Aura voice when a key is saved, else Windows.
+    #[default]
+    Automatic,
+    /// Deepgram's Aura (needs the key).
+    Deepgram,
+    /// The Windows voices on this PC.
+    Windows,
+}
+
+impl ReplyVoice {
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::Deepgram, Self::Windows];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Automatic => "auto",
+            Self::Deepgram => "deepgram",
+            Self::Windows => "windows",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic",
+            Self::Deepgram => "Deepgram Aura",
+            Self::Windows => "Windows (built-in)",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|v| v.id() == id)
+    }
+
+    /// Whether Deepgram reads replies, given whether a key is saved.
+    pub fn uses_deepgram(self, key_saved: bool) -> bool {
+        match self {
+            Self::Automatic | Self::Deepgram => key_saved,
+            Self::Windows => false,
+        }
+    }
+}
+
+/// Deepgram Aura-2 English voices offered in Settings › Voice: id and a
+/// short description.
+pub const AURA_VOICES: &[(&str, &str)] = &[
+    ("thalia", "Thalia · clear, confident"),
+    ("andromeda", "Andromeda · casual, expressive"),
+    ("helena", "Helena · caring, friendly"),
+    ("luna", "Luna · soft, calm"),
+    ("asteria", "Asteria · bright, knowledgeable"),
+    ("apollo", "Apollo · comfortable, casual"),
+    ("arcas", "Arcas · natural, smooth"),
+    ("orion", "Orion · calm, polite"),
+    ("zeus", "Zeus · deep, trustworthy"),
+];
+
+pub const DEFAULT_AURA_VOICE: &str = "thalia";
+
+/// The label of an Aura voice id.
+pub fn aura_label(id: &str) -> &'static str {
+    AURA_VOICES.iter().find(|(v, _)| *v == id).map_or("Thalia · clear, confident", |(_, l)| l)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct VoiceSettings {
     /// The Orchestrator's mic button records and transcribes.
@@ -101,6 +168,10 @@ pub struct VoiceSettings {
     pub mic: Option<String>,
     /// Where spoken replies play, by name; `None` follows the Windows default.
     pub speaker: Option<String>,
+    /// Who reads replies aloud.
+    pub reply_voice: ReplyVoice,
+    /// The Aura voice (an id from [`AURA_VOICES`]).
+    pub aura_voice: String,
 }
 
 impl Default for VoiceSettings {
@@ -117,6 +188,8 @@ impl Default for VoiceSettings {
             silence_ms: DEFAULT_SILENCE_MS,
             mic: None,
             speaker: None,
+            reply_voice: ReplyVoice::Automatic,
+            aura_voice: DEFAULT_AURA_VOICE.into(),
         }
     }
 }
@@ -147,6 +220,10 @@ impl VoiceSettings {
                 .map_or(defaults.silence_ms, |v: u32| v.clamp(MIN_SILENCE_MS, MAX_SILENCE_MS)),
             mic: get(MIC).filter(|d| !d.trim().is_empty()),
             speaker: get(SPEAKER).filter(|d| !d.trim().is_empty()),
+            reply_voice: get(REPLY_VOICE).and_then(|v| ReplyVoice::from_id(&v)).unwrap_or_default(),
+            aura_voice: get(AURA_VOICE)
+                .filter(|v| AURA_VOICES.iter().any(|(id, _)| id == v))
+                .unwrap_or(defaults.aura_voice),
         }
     }
 
@@ -163,7 +240,9 @@ impl VoiceSettings {
         store.set_setting(ENGINE_V2, "on")?;
         store.set_setting(SILENCE_MS, &self.silence_ms.to_string())?;
         store.set_setting(MIC, self.mic.as_deref().unwrap_or(""))?;
-        store.set_setting(SPEAKER, self.speaker.as_deref().unwrap_or(""))
+        store.set_setting(SPEAKER, self.speaker.as_deref().unwrap_or(""))?;
+        store.set_setting(REPLY_VOICE, self.reply_voice.id())?;
+        store.set_setting(AURA_VOICE, &self.aura_voice)
     }
 
     /// Something needs the mic open all the time (wake word or voice dictation).
@@ -202,6 +281,8 @@ mod tests {
             silence_ms: 1200,
             mic: Some("Microphone (USB Audio Device)".into()),
             speaker: Some("Headphones (Realtek® Audio)".into()),
+            reply_voice: ReplyVoice::Deepgram,
+            aura_voice: "luna".into(),
         };
         chosen.save(&store).unwrap();
         assert_eq!(VoiceSettings::load(&store), chosen);
@@ -239,11 +320,18 @@ mod tests {
         store.set_setting(SILENCE_MS, "10").unwrap();
         store.set_setting(ENGINE, "whisper-large").unwrap();
         store.set_setting(WAKE, "yes").unwrap();
+        store.set_setting(AURA_VOICE, "nobody").unwrap();
+        store.set_setting(REPLY_VOICE, "robot").unwrap();
         let s = VoiceSettings::load(&store);
         assert_eq!(s.wake_sensitivity, 1.);
         assert_eq!(s.silence_ms, MIN_SILENCE_MS);
         assert_eq!(s.engine, Engine::Automatic);
         assert!(!s.wake);
+        assert_eq!(s.aura_voice, DEFAULT_AURA_VOICE);
+        assert_eq!(s.reply_voice, ReplyVoice::Automatic);
+        assert!(ReplyVoice::Automatic.uses_deepgram(true));
+        assert!(!ReplyVoice::Automatic.uses_deepgram(false));
+        assert!(!ReplyVoice::Windows.uses_deepgram(true));
         store.set_setting(WAKE_SENSITIVITY, "NaN").unwrap();
         assert_eq!(VoiceSettings::load(&store).wake_sensitivity, 0.5);
     }

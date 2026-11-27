@@ -12,6 +12,44 @@ pub trait SpeechToText {
     /// grammars listen for them alongside free dictation; others may use them
     /// as hints or ignore them. An empty string means nothing was recognised.
     fn transcribe(&mut self, audio: &[f32], phrases: &[String]) -> Result<String, VoiceError>;
+
+    /// Starts live recognition (words while speaking). `Ok(false)`: this
+    /// engine only does whole segments (the default), so nothing is streamed.
+    fn stream_start(&mut self) -> Result<bool, VoiceError> {
+        Ok(false)
+    }
+
+    /// Feeds one frame to the live recognition; what was heard since.
+    fn stream_push(&mut self, _frame: &[f32]) -> Result<Vec<Heard>, VoiceError> {
+        Ok(Vec::new())
+    }
+
+    /// Ends the live recognition after the audio so far; the last words.
+    fn stream_finish(&mut self) -> Result<Vec<Heard>, VoiceError> {
+        Ok(Vec::new())
+    }
+
+    /// Drops the live recognition without waiting for its words.
+    fn stream_cancel(&mut self) {}
+}
+
+/// Words from live recognition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Heard {
+    pub text: String,
+    /// Final for this stretch of speech; otherwise a guess that the next
+    /// interim or final result replaces.
+    pub is_final: bool,
+}
+
+impl Heard {
+    pub fn interim(text: &str) -> Self {
+        Self { text: text.into(), is_final: false }
+    }
+
+    pub fn last(text: &str) -> Self {
+        Self { text: text.into(), is_final: true }
+    }
 }
 
 /// What engines could run right now.
@@ -121,16 +159,26 @@ fn windows_engine() -> Result<Box<dyn SpeechToText>, VoiceError> {
 }
 
 /// A scripted engine for tests: returns the given texts in order, then "".
+/// With `live`, it streams: each pushed frame takes the next scripted batch
+/// of [`Heard`]s (none once they run out), and finishing gives `tail`.
 #[derive(Debug, Default)]
 pub struct Scripted {
     pub replies: std::collections::VecDeque<String>,
     /// The `phrases` each call was given.
     pub calls: Vec<Vec<String>>,
+    pub live: Option<std::collections::VecDeque<Vec<Heard>>>,
+    pub tail: Vec<Heard>,
+    /// A live recognition is running.
+    pub streaming: bool,
 }
 
 impl Scripted {
     pub fn new(replies: &[&str]) -> Self {
-        Self { replies: replies.iter().map(|s| s.to_string()).collect(), calls: Vec::new() }
+        Self { replies: replies.iter().map(|s| s.to_string()).collect(), ..Self::default() }
+    }
+
+    pub fn live(batches: Vec<Vec<Heard>>, tail: Vec<Heard>) -> Self {
+        Self { live: Some(batches.into()), tail, ..Self::default() }
     }
 }
 
@@ -142,6 +190,24 @@ impl SpeechToText for Scripted {
     fn transcribe(&mut self, _: &[f32], phrases: &[String]) -> Result<String, VoiceError> {
         self.calls.push(phrases.to_vec());
         Ok(self.replies.pop_front().unwrap_or_default())
+    }
+
+    fn stream_start(&mut self) -> Result<bool, VoiceError> {
+        self.streaming = self.live.is_some();
+        Ok(self.streaming)
+    }
+
+    fn stream_push(&mut self, _: &[f32]) -> Result<Vec<Heard>, VoiceError> {
+        Ok(self.live.as_mut().and_then(|l| l.pop_front()).unwrap_or_default())
+    }
+
+    fn stream_finish(&mut self) -> Result<Vec<Heard>, VoiceError> {
+        self.streaming = false;
+        Ok(std::mem::take(&mut self.tail))
+    }
+
+    fn stream_cancel(&mut self) {
+        self.streaming = false;
     }
 }
 

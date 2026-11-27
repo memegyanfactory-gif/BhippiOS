@@ -117,6 +117,9 @@ pub struct TextInput {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
+    /// Words being dictated: shown in italic and muted until they are
+    /// final (see [`crate::dictation`]).
+    ghost: Option<Range<usize>>,
     disabled: bool,
     is_selecting: bool,
     max_lines: usize,
@@ -156,6 +159,7 @@ impl TextInput {
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
+            ghost: None,
             disabled: false,
             is_selecting: false,
             max_lines: 8,
@@ -224,8 +228,32 @@ impl TextInput {
         self.selected_range = end..end;
         self.selection_reversed = false;
         self.marked_range = None;
+        self.ghost = None;
         self.goal_x = None;
         self.scroll_to_cursor = true;
+        cx.notify();
+    }
+
+    /// The text, caret and dictation ghost.
+    pub fn draft(&self) -> crate::dictation::Draft {
+        crate::dictation::Draft {
+            text: self.content.clone(),
+            caret: self.cursor_offset(),
+            ghost: self.ghost.clone(),
+        }
+    }
+
+    /// Shows a dictation draft: its text, caret and ghost. Emits `Changed`.
+    pub fn set_draft(&mut self, draft: crate::dictation::Draft, cx: &mut Context<Self>) {
+        self.content = movement::normalize_newlines(&draft.text);
+        let caret = movement::clamp(&self.content, draft.caret);
+        self.selected_range = caret..caret;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        self.ghost = draft.ghost.filter(|g| g.start <= g.end && g.end <= self.content.len());
+        self.goal_x = None;
+        self.scroll_to_cursor = true;
+        cx.emit(TextInputEvent::Changed);
         cx.notify();
     }
 
@@ -594,6 +622,7 @@ impl TextInput {
     fn replace(&mut self, range: Range<usize>, new_text: &str) -> Range<usize> {
         let start = movement::clamp(&self.content, range.start);
         let end = movement::clamp(&self.content, range.end.max(start));
+        self.ghost = crate::dictation::shift_ghost(self.ghost.take(), start..end, new_text.len());
         self.content.replace_range(start..end, new_text);
         start..start + new_text.len()
     }

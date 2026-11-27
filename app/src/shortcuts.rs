@@ -68,6 +68,7 @@ pub const CLOSE_PANE: &str = "close_pane";
 pub const NEXT_PANE: &str = "next_pane";
 pub const FIND_IN_DIFF: &str = "find_in_diff";
 pub const STOP_AGENT: &str = "chat.stop";
+pub const DICTATE: &str = "chat.dictate";
 pub const TERMINAL_COPY: &str = "terminal.copy";
 pub const TERMINAL_PASTE: &str = "terminal.paste";
 
@@ -116,6 +117,12 @@ pub const REBINDABLE: &[Rebindable] = &[
         what: "Stop the agent while it runs",
         scope: Scope::Chat,
         default: "escape",
+    },
+    Rebindable {
+        id: DICTATE,
+        what: "Dictate into the chat composer (start or stop)",
+        scope: Scope::Chat,
+        default: "ctrl-m",
     },
     Rebindable {
         id: TERMINAL_COPY,
@@ -421,7 +428,7 @@ pub fn display_for(cx: &App, id: &str) -> String {
 pub fn apply(cx: &mut App, overrides: &Overrides) {
     let keys = |id: &str| effective(overrides, id);
     cx.clear_key_bindings();
-    bhippi_ui::bind_keys(cx, &keys(STOP_AGENT));
+    bhippi_ui::bind_keys(cx, &keys(STOP_AGENT), &keys(DICTATE));
     bhippi_terminal::bind_keys(cx, &keys(TERMINAL_COPY), &keys(TERMINAL_PASTE));
     crate::workspace::bind_keys(cx, &keys);
     crate::shell::keys::bind_keys(cx, &keys(HIDE), &keys(QUIT));

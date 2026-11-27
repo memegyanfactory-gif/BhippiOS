@@ -6,18 +6,25 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use crate::capture::Mic;
+use crate::capture::{FrameGate, Mic, MicProblem};
 use crate::hotkey::Hotkey;
 use crate::pipeline::{Output, Pipeline, PipelineConfig};
 use crate::settings::{Engine, VoiceSettings};
 use crate::stt::{self, SpeechToText};
-use crate::tts::{Speaker, speakable};
+use crate::tts::{Speaker, Voice, speakable};
 use crate::wake::WakeEvent;
 use crate::{VoiceUpdate, typing};
 
 /// The longest reply read aloud, in characters.
 const SPEAK_LIMIT: usize = 600;
+/// How often the Windows default mic is checked while the mic follows it.
+const DEFAULT_POLL: Duration = Duration::from_millis(1000);
+/// Frames waiting for the voice thread before new ones are dropped (2 s).
+const FRAME_BACKLOG: usize = 100;
+/// What the voice preview says.
+pub const PREVIEW_TEXT: &str = "Hi, I'm Bhippi. This is how I'll read replies to you.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceEvent {
@@ -28,6 +35,11 @@ pub enum VoiceEvent {
     Wake(WakeEvent),
     /// Typing into other apps turned on or off.
     Dictation(bool),
+    /// For the chat composer being dictated into (see [`Output::Compose`]).
+    Compose(VoiceUpdate),
+    /// The dictation shortcut was pressed while Bhippi is in front (or
+    /// while dictating into its composer): the app decides what it means.
+    Hotkey,
     /// Something to tell the user.
     Notice(String),
 }
@@ -58,6 +70,17 @@ impl ServiceConfig {
         }
     }
 
+    /// Who reads replies: Deepgram Aura when chosen (or Automatic) and a
+    /// key is saved, else Windows.
+    pub fn reply_voice(&self) -> Voice {
+        match self.deepgram_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            Some(key) if self.settings.reply_voice.uses_deepgram(true) => {
+                Voice::Deepgram { key: key.to_string(), voice: self.settings.aura_voice.clone() }
+            }
+            _ => Voice::Windows,
+        }
+    }
+
     fn pipeline(&self) -> PipelineConfig {
         PipelineConfig {
             wake: self.settings.wake,
@@ -80,10 +103,14 @@ enum Msg {
     StartUtterance,
     StopUtterance { send: bool },
     ToggleDictation,
+    StartCompose,
+    StopCompose { cancel: bool },
+    Hotkey,
     Speak(String),
+    Preview(String),
     StopSpeaking,
     Audio(Vec<f32>),
-    MicFailed(String),
+    MicProblem(MicProblem, String),
     Shutdown,
 }
 
@@ -144,6 +171,22 @@ impl VoiceService {
         let _ = self.tx.send(Msg::ToggleDictation);
     }
 
+    /// Starts dictating into Bhippi's chat composer: `VoiceEvent::Compose`
+    /// updates follow.
+    pub fn start_compose(&self) {
+        let _ = self.tx.send(Msg::StartCompose);
+    }
+
+    /// Stops composer dictation; with `cancel`, nothing more is written.
+    pub fn stop_compose(&self, cancel: bool) {
+        let _ = self.tx.send(Msg::StopCompose { cancel });
+    }
+
+    /// Reads a short sample with the Aura voice `voice` (Settings › Voice).
+    pub fn preview_voice(&self, voice: &str) {
+        let _ = self.tx.send(Msg::Preview(voice.to_string()));
+    }
+
     /// Reads a reply aloud (markdown stripped, long replies shortened).
     pub fn speak(&self, text: &str) {
         let _ = self.tx.send(Msg::Speak(text.to_string()));
@@ -163,6 +206,11 @@ struct Worker {
     mic: Option<Mic>,
     /// The mic failed to open; not retried until the settings change.
     mic_failed: bool,
+    /// The device the mic was last opened on (to say when it switched).
+    mic_device: Option<String>,
+    /// The last check of the Windows default mic.
+    default_checked: Instant,
+    gate: FrameGate,
     speaker: Option<Speaker>,
     hotkey: Option<Hotkey>,
     tx: mpsc::Sender<Msg>,
@@ -182,6 +230,9 @@ impl Worker {
             engine_spec: None,
             mic: None,
             mic_failed: false,
+            mic_device: None,
+            default_checked: Instant::now(),
+            gate: FrameGate::new(FRAME_BACKLOG),
             speaker: None,
             hotkey: None,
             tx,
@@ -198,7 +249,23 @@ impl Worker {
         crate::windows_stt::init_com();
         let config = self.config.clone();
         self.apply_config(config);
-        while let Ok(msg) = rx.recv() {
+        loop {
+            // While the mic follows the Windows default, wake up now and then
+            // to see whether the default moved (earphones, a headset).
+            let msg = if self.mic.as_ref().is_some_and(Mic::on_default) {
+                match rx.recv_timeout(DEFAULT_POLL) {
+                    Ok(msg) => Some(msg),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                match rx.recv() {
+                    Ok(msg) => Some(msg),
+                    Err(_) => break,
+                }
+            };
+            self.check_default_mic();
+            let Some(msg) = msg else { continue };
             let outputs = match msg {
                 Msg::Shutdown => break,
                 Msg::Config(config) => {
@@ -217,11 +284,43 @@ impl Worker {
                         Vec::new()
                     }
                 }
+                Msg::Hotkey => {
+                    if !self.pipeline.is_typing()
+                        && (self.pipeline.is_composing() || typing::bhippi_in_front())
+                    {
+                        // Bhippi's own composer may be the target: the app decides.
+                        self.emit(VoiceEvent::Hotkey);
+                        Vec::new()
+                    } else if self.ensure_engine() {
+                        self.pipeline.toggle_dictation()
+                    } else {
+                        Vec::new()
+                    }
+                }
+                Msg::StartCompose => self.start_compose(),
+                Msg::StopCompose { cancel } => match self.engine.as_deref_mut() {
+                    Some(engine) => self.pipeline.stop_compose(cancel, engine),
+                    None => vec![Output::Compose(VoiceUpdate::Stopped)],
+                },
                 Msg::Speak(text) => {
                     let text = speakable(&text, SPEAK_LIMIT);
                     if !text.is_empty() {
                         let device = self.config.settings.speaker.clone();
-                        self.speaker().speak(&text, device);
+                        let voice = self.config.reply_voice();
+                        self.speaker().speak(&text, device, voice);
+                    }
+                    Vec::new()
+                }
+                Msg::Preview(voice) => {
+                    let device = self.config.settings.speaker.clone();
+                    match self.config.deepgram_key.clone().filter(|k| !k.trim().is_empty()) {
+                        Some(key) => {
+                            let voice = Voice::Deepgram { key, voice };
+                            self.speaker().speak(PREVIEW_TEXT, device, voice);
+                        }
+                        None => self.emit(VoiceEvent::Notice(
+                            "Save a Deepgram key to hear its voices.".into(),
+                        )),
                     }
                     Vec::new()
                 }
@@ -231,14 +330,25 @@ impl Worker {
                     }
                     Vec::new()
                 }
-                Msg::Audio(frame) => match (self.mic.is_some(), self.engine.as_deref_mut()) {
-                    (true, Some(engine)) => self.pipeline.push(&frame, engine),
-                    _ => Vec::new(),
-                },
-                Msg::MicFailed(why) => {
+                Msg::Audio(frame) => {
+                    self.gate.done();
+                    match (self.mic.is_some(), self.engine.as_deref_mut()) {
+                        (true, Some(engine)) => self.pipeline.push(&frame, engine),
+                        _ => Vec::new(),
+                    }
+                }
+                Msg::MicProblem(MicProblem::Glitch, _) => Vec::new(),
+                Msg::MicProblem(MicProblem::Reopen, _) => {
+                    // The device went away or the default moved: the next
+                    // sync opens the mic again (on the default if needed),
+                    // and whatever is in progress carries on.
+                    self.mic = None;
+                    Vec::new()
+                }
+                Msg::MicProblem(MicProblem::Fatal, why) => {
                     self.close_mic();
                     self.mic_failed = true;
-                    let mut out = self.pipeline.reset();
+                    let mut out = self.reset_pipeline();
                     out.push(Output::Error(format!("The microphone stopped: {why}")));
                     out
                 }
@@ -274,9 +384,11 @@ impl Worker {
         self.pipeline.set_config(config.pipeline());
         self.config = config;
 
-        // Turning voice input off ends a running utterance.
-        if !self.config.settings.input && self.pipeline.is_listening() {
-            for output in self.pipeline.reset() {
+        // Turning voice input off ends a running utterance or dictation.
+        if !self.config.settings.input
+            && (self.pipeline.is_listening() || self.pipeline.is_composing())
+        {
+            for output in self.reset_pipeline() {
                 self.handle(output);
             }
         }
@@ -288,7 +400,7 @@ impl Worker {
             (true, false) => {
                 let tx = self.tx.clone();
                 match Hotkey::register(move || {
-                    let _ = tx.send(Msg::ToggleDictation);
+                    let _ = tx.send(Msg::Hotkey);
                 }) {
                     Ok(hotkey) => self.hotkey = Some(hotkey),
                     Err(err) => self.emit(VoiceEvent::Notice(err.to_string())),
@@ -340,11 +452,59 @@ impl Worker {
         self.pipeline.start_utterance()
     }
 
+    /// Starts dictating into the composer, or says why it cannot.
+    fn start_compose(&mut self) -> Vec<Output> {
+        if !self.config.settings.input {
+            return vec![Output::Compose(VoiceUpdate::Unavailable("Voice input is off.".into()))];
+        }
+        if !self.ensure_engine() {
+            return vec![Output::Compose(VoiceUpdate::Unavailable(
+                "Speech recognition could not start.".into(),
+            ))];
+        }
+        // Talking back stops a reply being read aloud.
+        if let Some(speaker) = &self.speaker {
+            speaker.stop();
+        }
+        self.mic_failed = false;
+        match self.engine.as_deref_mut() {
+            Some(engine) => self.pipeline.start_compose(engine),
+            None => Vec::new(),
+        }
+    }
+
+    /// Ends everything in progress (and any live recognition).
+    fn reset_pipeline(&mut self) -> Vec<Output> {
+        if let Some(engine) = self.engine.as_deref_mut() {
+            engine.stream_cancel();
+        }
+        self.pipeline.reset()
+    }
+
+    /// While the mic follows the Windows default: reopens it when the
+    /// default moved (at most once a second).
+    fn check_default_mic(&mut self) {
+        if self.default_checked.elapsed() < DEFAULT_POLL {
+            return;
+        }
+        self.default_checked = Instant::now();
+        let Some(mic) = self.mic.as_ref().filter(|m| m.on_default()) else { return };
+        let open = mic.id().map(str::to_string);
+        if crate::capture::default_moved(
+            open.as_deref(),
+            crate::capture::default_input_id().as_deref(),
+        ) {
+            self.mic = None;
+            self.sync_mic();
+        }
+    }
+
     fn handle(&mut self, output: Output) {
         match output {
             Output::Bubble(update) => self.emit(VoiceEvent::Bubble(update)),
+            Output::Compose(update) => self.emit(VoiceEvent::Compose(update)),
             Output::SpeechStarted => {
-                if self.pipeline.is_listening()
+                if (self.pipeline.is_listening() || self.pipeline.is_composing())
                     && let Some(speaker) = &self.speaker
                 {
                     speaker.stop();
@@ -366,29 +526,43 @@ impl Worker {
         let need = self.pipeline.needs_mic() && self.engine.is_some() && !self.mic_failed;
         if need && self.mic.is_none() {
             let (frames, failures) = (self.tx.clone(), self.tx.clone());
+            let gate = self.gate.clone();
             let failed = Arc::new(Mutex::new(false));
+            let chosen = self.config.settings.mic.clone();
             let opened = Mic::open(
-                self.config.settings.mic.as_deref(),
+                chosen.as_deref(),
                 move |frame| {
-                    let _ = frames.send(Msg::Audio(frame));
+                    // Never blocks the audio thread: a frame the voice
+                    // thread has no room for is dropped.
+                    if gate.try_enter() && frames.send(Msg::Audio(frame)).is_err() {
+                        gate.done();
+                    }
                 },
-                move |why| {
-                    // Report a lost device once.
+                move |problem, why| {
+                    // Report each stream's problem once.
                     let mut failed = failed.lock().unwrap_or_else(|e| e.into_inner());
                     if !*failed {
                         *failed = true;
-                        let _ = failures.send(Msg::MicFailed(why));
+                        let _ = failures.send(Msg::MicProblem(problem, why));
                     }
                 },
             );
             match opened {
                 Ok(mic) => {
+                    // A chosen device that is gone: say where it went.
+                    if let Some(note) =
+                        switch_notice(chosen.as_deref(), self.mic_device.as_deref(), &mic)
+                    {
+                        self.emit(VoiceEvent::Notice(note));
+                    }
+                    self.mic_device = Some(mic.name().to_string());
                     self.mic = Some(mic);
                     self.emit(VoiceEvent::MicLive(true));
                 }
                 Err(err) => {
                     self.mic_failed = true;
-                    for output in self.pipeline.reset() {
+                    self.emit(VoiceEvent::MicLive(false));
+                    for output in self.reset_pipeline() {
                         self.handle(output);
                     }
                     self.emit(VoiceEvent::Notice(err.to_string()));
@@ -406,9 +580,57 @@ impl Worker {
     }
 }
 
+/// "Switched to …" when the chosen mic is gone and the default opened in
+/// its place (said once: not again while it stays on that device).
+fn switch_notice(chosen: Option<&str>, last: Option<&str>, opened: &Mic) -> Option<String> {
+    switch_message(chosen, last, opened.name(), opened.on_default())
+}
+
+fn switch_message(
+    chosen: Option<&str>,
+    last: Option<&str>,
+    opened: &str,
+    on_default: bool,
+) -> Option<String> {
+    let chosen = chosen.map(str::trim).filter(|c| !c.is_empty())?;
+    (on_default && last != Some(opened))
+        .then(|| format!("Switched to {opened} (\u{201c}{chosen}\u{201d} is not connected)."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_chosen_mic_is_reported_once() {
+        let headset = Some("Headset (USB)");
+        // The chosen one opened: nothing to say.
+        assert_eq!(switch_message(headset, None, "Headset (USB)", false), None);
+        // Gone: the default opened in its place.
+        let note = switch_message(headset, Some("Headset (USB)"), "Microphone (Realtek)", true);
+        assert!(note.unwrap().starts_with("Switched to Microphone (Realtek)"));
+        // Reopened on the same default again: not repeated.
+        assert_eq!(
+            switch_message(headset, Some("Microphone (Realtek)"), "Microphone (Realtek)", true),
+            None
+        );
+        // Following the default (nothing chosen): switches are silent.
+        assert_eq!(switch_message(None, Some("A"), "B", true), None);
+    }
+
+    #[test]
+    fn replies_use_deepgram_only_with_a_key() {
+        let mut config = ServiceConfig::default();
+        assert_eq!(config.reply_voice(), Voice::Windows);
+        config.deepgram_key = Some("k".into());
+        assert_eq!(
+            config.reply_voice(),
+            Voice::Deepgram { key: "k".into(), voice: "thalia".into() }
+        );
+        assert!(!format!("{:?}", config.reply_voice()).contains('k'), "the key is never shown");
+        config.settings.reply_voice = crate::settings::ReplyVoice::Windows;
+        assert_eq!(config.reply_voice(), Voice::Windows);
+    }
 
     #[test]
     fn a_new_engine_only_when_the_running_one_changes() {

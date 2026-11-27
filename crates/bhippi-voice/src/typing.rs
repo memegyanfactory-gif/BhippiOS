@@ -51,6 +51,28 @@ pub fn type_text(_: &str) -> Result<(), VoiceError> {
     Err(VoiceError::Unavailable("Typing needs Windows.".into()))
 }
 
+/// Whether the window in front belongs to Bhippi itself (then dictation
+/// goes into its own composer instead of being typed).
+#[cfg(windows)]
+pub fn bhippi_in_front() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    // SAFETY: plain queries about the foreground window.
+    unsafe {
+        let window = GetForegroundWindow();
+        if window.is_invalid() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        pid == std::process::id()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn bhippi_in_front() -> bool {
+    false
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use windows::Win32::UI::Input::KeyboardAndMouse::{KEYEVENTF_KEYUP, VK_RETURN};

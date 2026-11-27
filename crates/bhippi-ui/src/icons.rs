@@ -89,10 +89,12 @@ pub enum Icon {
     Bell,
     Keyboard,
     Lock,
+    /// ↵: Enter (the send button while dictating).
+    Return,
 }
 
 impl Icon {
-    pub const ALL: [Self; 73] = [
+    pub const ALL: [Self; 74] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -166,6 +168,7 @@ impl Icon {
         Self::Bell,
         Self::Keyboard,
         Self::Lock,
+        Self::Return,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -244,6 +247,7 @@ impl Icon {
             Self::Bell => "bell",
             Self::Keyboard => "keyboard",
             Self::Lock => "lock",
+            Self::Return => "return",
         }
     }
 
@@ -418,6 +422,7 @@ impl Icon {
             Self::Lock => {
                 r#"<rect width="16" height="11" x="4" y="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>"#
             }
+            Self::Return => r#"<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }
