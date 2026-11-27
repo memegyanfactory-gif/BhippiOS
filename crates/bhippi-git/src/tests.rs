@@ -261,6 +261,9 @@ fn pushes_a_branch_to_a_local_remote_and_counts_its_commits() {
         ("GIT_CONFIG_VALUE_0".to_string(), "simple".to_string()),
     ];
     remote::push_branch(&repo, "origin", "bhippi/mars", &env).unwrap();
-    assert_eq!(must(&bare, &["rev-list", "--count", "bhippi/mars"]), "3");
+    // Named with --git-dir rather than run inside the bare repo, which git
+    // refuses where safe.bareRepository is "explicit".
+    let git_dir = format!("--git-dir={}", bare.display());
+    assert_eq!(must(&tmp.0, &[&git_dir, "rev-list", "--count", "bhippi/mars"]), "3");
     assert!(remote::push_branch(&repo, "nowhere", "bhippi/mars", &[]).is_err());
 }
