@@ -90,6 +90,8 @@ pub enum TerminalViewEvent {
     Bell,
     /// The program printed a new local URL (a dev server starting).
     DevServer(String),
+    /// An agent CLI printed the page to sign in at.
+    SignInUrl(String),
 }
 
 /// The terminal's palette for a UI theme: ANSI colours for its brightness,
@@ -281,6 +283,11 @@ impl TerminalView {
             && let Some(url) = self.terminal.dev_url()
         {
             cx.emit(TerminalViewEvent::DevServer(url));
+        }
+        if self.terminal.take_sign_in_url_changed()
+            && let Some(url) = self.terminal.sign_in_url()
+        {
+            cx.emit(TerminalViewEvent::SignInUrl(url));
         }
         if !self.exit_reported
             && let Some(status) = self.terminal.exit_status()

@@ -111,6 +111,9 @@ pub(crate) enum Command {
     Create {
         id: TabId,
         url: String,
+        /// Its own WebView2 user-data folder instead of the browser's shared
+        /// profile (a sign-in that must not see the user's other logins).
+        profile: Option<PathBuf>,
     },
     Close(TabId),
     Navigate(TabId, String),
@@ -338,6 +341,28 @@ impl BrowserHost {
     /// Opens a tab on `input` (or, for the user, the homepage; else a blank
     /// page) and makes it the active one.
     pub fn open_tab(&self, input: Option<&str>, owner: TabOwner) -> Result<TabId, Blocked> {
+        self.open_tab_in(input, owner, None)
+    }
+
+    /// Like [`BrowserHost::open_tab`], in its own browser profile kept in
+    /// `profile_dir`: none of the shared profile's cookies or logins (nor the
+    /// user's own browsers') reach it. Used to sign an agent account in as
+    /// someone other than whoever is signed in elsewhere.
+    pub fn open_tab_in_profile(
+        &self,
+        url: &str,
+        owner: TabOwner,
+        profile_dir: PathBuf,
+    ) -> Result<TabId, Blocked> {
+        self.open_tab_in(Some(url), owner, Some(profile_dir))
+    }
+
+    fn open_tab_in(
+        &self,
+        input: Option<&str>,
+        owner: TabOwner,
+        profile: Option<PathBuf>,
+    ) -> Result<TabId, Blocked> {
         let homepage = match owner {
             TabOwner::User => self.homepage(),
             TabOwner::Agent { .. } => None,
@@ -364,7 +389,7 @@ impl BrowserHost {
             });
             table.active = Some(id);
         }
-        self.shared.send(Command::Create { id, url });
+        self.shared.send(Command::Create { id, url, profile });
         self.shared.notify();
         Ok(id)
     }

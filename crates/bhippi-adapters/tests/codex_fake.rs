@@ -138,6 +138,23 @@ fn position(events: &[AgentEvent], pred: impl Fn(&AgentEvent) -> bool) -> usize 
 }
 
 #[tokio::test]
+async fn account_status_reads_the_account_and_sign_out_runs_logout() {
+    let adapter = adapter();
+    timed(async {
+        let report = adapter.account_status(&[]).await.expect("status");
+        assert_eq!(report.logged_in, Some(true));
+        let identity = report.identity.expect("identity");
+        assert_eq!(identity.email.as_deref(), Some("fake@example.com"));
+        assert_eq!(identity.plan.as_deref(), Some("Plus"));
+        let env = vec![("FAKE_CODEX_LOGGED_OUT".to_owned(), "1".to_owned())];
+        let report = adapter.account_status(&env).await.expect("status");
+        assert_eq!((report.logged_in, report.identity), (Some(false), None));
+        adapter.sign_out(&[]).await.expect("logout");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn happy_path_streams_reasoning_and_text() {
     let adapter = adapter();
     timed(async {

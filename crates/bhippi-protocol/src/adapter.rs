@@ -180,4 +180,30 @@ pub trait AgentAdapter: Send + Sync {
         let _ = env;
         Ok(Vec::new())
     }
+
+    /// Whether the account `env` selects is signed in, and as whom, as the
+    /// CLI itself reports it (never starts a session or sends a prompt).
+    /// Agents that cannot tell return [`AccountStatusReport::default`].
+    async fn account_status(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<AccountStatusReport, AdapterError> {
+        let _ = env;
+        Ok(AccountStatusReport::default())
+    }
+
+    /// Signs out the account `env` selects, and only that one. Agents that
+    /// cannot return `Spawn` with the reason.
+    async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
+        let _ = env;
+        Err(AdapterError::Spawn(format!("{} cannot sign out from Bhippi", self.display_name())))
+    }
+}
+
+/// What [`AgentAdapter::account_status`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountStatusReport {
+    /// `None`: the CLI cannot say.
+    pub logged_in: Option<bool>,
+    pub identity: Option<crate::AccountIdentity>,
 }

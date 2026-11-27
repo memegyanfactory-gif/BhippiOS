@@ -959,7 +959,7 @@ impl Workspace {
             if self.core.accounts(&chat.agent_id).len() > 1
                 && let Some(account) = self.core.chat_account(&chat.id)
             {
-                agent = format!("{agent} · {}", account.account.label);
+                agent = format!("{agent} · {}", account.account.shown_name());
             }
             let branch = chat.branch.clone().map(SharedString::from);
             let focused = split && ix == self.focused;
@@ -1017,7 +1017,12 @@ impl Workspace {
         } else {
             None
         };
-        bhippi_ui::ChatLimits { supported, snapshot }
+        // The composer names the account when there is more than one to be on.
+        let account = (self.core.accounts(agent_id).len() > 1)
+            .then(|| self.core.chat_account(chat_id))
+            .flatten()
+            .map(|status| status.account.shown_name().into());
+        bhippi_ui::ChatLimits { supported, snapshot, account }
     }
 
     /// Gives every open chat view its account's latest plan limits.

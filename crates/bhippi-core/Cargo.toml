@@ -20,3 +20,5 @@ keyring = { version = "3.6", features = ["windows-native"] }
 
 [dev-dependencies]
 async-trait.workspace = true
+# The account tests run the real Claude adapter against bhippi-fake-agent.
+bhippi-adapters.workspace = true

@@ -83,6 +83,8 @@ pub(crate) fn spawn(
                 tx,
                 parent,
                 context: WebContext::new(Some(profile_dir)),
+                profiles: HashMap::new(),
+                separate: Default::default(),
                 views: HashMap::new(),
                 shown: None,
                 last_size: None,
@@ -133,6 +135,10 @@ struct Engine {
     tx: Sender<Command>,
     parent: isize,
     context: WebContext,
+    /// Separate profiles (one per folder), for tabs opened in their own.
+    profiles: HashMap<PathBuf, WebContext>,
+    /// Tabs in a separate profile.
+    separate: std::collections::HashSet<TabId>,
     views: HashMap<TabId, WebView>,
     shown: Option<(TabId, PhysRect)>,
     /// The size tabs were last shown at, for painting hidden tabs off screen.
@@ -176,10 +182,11 @@ impl Engine {
 
     fn handle(&mut self, command: Command) {
         match command {
-            Command::Create { id, url } => self.create(id, &url),
+            Command::Create { id, url, profile } => self.create(id, &url, profile),
             Command::Close(id) => {
                 self.views.remove(&id);
                 self.regions.remove(&id);
+                self.separate.remove(&id);
                 if self.shown.is_some_and(|(t, _)| t == id) {
                     self.shown = None;
                 }
@@ -244,11 +251,19 @@ impl Engine {
         }
     }
 
-    fn create(&mut self, id: TabId, url: &str) {
+    fn create(&mut self, id: TabId, url: &str, profile: Option<PathBuf>) {
         // Closed again before it got here.
         if !lock(&self.shared.table).tabs.iter().any(|t| t.id == id) {
             return;
         }
+        let context = match profile {
+            Some(dir) => {
+                let _ = std::fs::create_dir_all(&dir);
+                self.separate.insert(id);
+                self.profiles.entry(dir.clone()).or_insert_with(|| WebContext::new(Some(dir)))
+            }
+            None => &mut self.context,
+        };
         let tx = self.tx.clone();
         let event = move |event: TabEvent| {
             let _ = tx.send(Command::Event(id, event));
@@ -259,7 +274,7 @@ impl Engine {
         let on_navigate = event.clone();
         let shared = self.shared.clone();
 
-        let builder = WebViewBuilder::new_with_web_context(&mut self.context)
+        let builder = WebViewBuilder::new_with_web_context(context)
             .with_url(url)
             .with_visible(false)
             .with_bounds(Rect {
@@ -526,7 +541,10 @@ impl Engine {
     /// Clears the profile's browsing data through any web view (they share
     /// one profile); with no tab open, a hidden blank one is made for it.
     fn clear_data(&mut self, reply: Sender<Result<(), String>>) {
-        let result = match self.views.values().next() {
+        // A tab in a separate profile would clear that one instead.
+        let shared_view =
+            self.views.iter().find(|(id, _)| !self.separate.contains(id)).map(|(_, view)| view);
+        let result = match shared_view {
             Some(view) => view.clear_all_browsing_data().map_err(|e| e.to_string()),
             None => WebViewBuilder::new_with_web_context(&mut self.context)
                 .with_url(crate::BLANK)

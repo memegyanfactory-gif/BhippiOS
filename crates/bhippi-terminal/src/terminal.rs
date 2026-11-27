@@ -421,6 +421,17 @@ impl Terminal {
         lock(&self.shared.dev_urls).take_changed()
     }
 
+    /// The newest sign-in page URL an agent CLI printed (see
+    /// [`crate::dev_url::is_sign_in_url`]).
+    pub fn sign_in_url(&self) -> Option<String> {
+        lock(&self.shared.dev_urls).sign_in_url().map(str::to_string)
+    }
+
+    /// True once after the program printed a new sign-in URL.
+    pub fn take_sign_in_url_changed(&self) -> bool {
+        lock(&self.shared.dev_urls).take_sign_in_changed()
+    }
+
     /// `Some` once the program has exited.
     pub fn exit_status(&self) -> Option<ExitStatus> {
         *lock(&self.shared.exit)

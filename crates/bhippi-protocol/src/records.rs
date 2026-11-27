@@ -223,9 +223,68 @@ pub struct Account {
     pub last_used_at: Option<i64>,
     /// Unix milliseconds.
     pub created_at: i64,
+    /// Who the account is signed in as, as its CLI last reported it.
+    pub identity: Option<AccountIdentity>,
+}
+
+/// Who an account is signed in as, as its CLI reports it. Every field is
+/// optional: an API key has no email, a personal plan has no organization.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountIdentity {
+    pub email: Option<String>,
+    pub org_id: Option<String>,
+    pub org_name: Option<String>,
+    /// The plan, already readable ("Max", "Team", "Plus").
+    pub plan: Option<String>,
+}
+
+impl AccountIdentity {
+    /// Whether `other` is the same sign-in: the same email (ignoring case),
+    /// unless both name an organization and they differ (one person on a
+    /// personal plan and on a team plan has two separate limits).
+    pub fn same_as(&self, other: &Self) -> bool {
+        let (Some(a), Some(b)) = (&self.email, &other.email) else { return false };
+        if !a.trim().eq_ignore_ascii_case(b.trim()) {
+            return false;
+        }
+        match (&self.org_id, &other.org_id) {
+            (Some(x), Some(y)) => x == y,
+            _ => true,
+        }
+    }
+
+    /// "a•••@example.com · Team": the masked email and the plan, when known.
+    pub fn summary(&self) -> Option<String> {
+        let parts: Vec<String> = [self.email.as_deref().map(masked_email), self.plan.clone()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
+    }
+}
+
+/// "alice@example.com" → "a•••@example.com": enough to tell accounts apart
+/// on screen without showing the whole address.
+pub fn masked_email(email: &str) -> String {
+    let email = email.trim();
+    let (local, domain) = email.split_once('@').unwrap_or((email, ""));
+    let first: String = local.chars().take(1).collect();
+    if domain.is_empty() {
+        format!("{first}\u{2022}\u{2022}\u{2022}")
+    } else {
+        format!("{first}\u{2022}\u{2022}\u{2022}@{domain}")
+    }
 }
 
 impl Account {
+    /// The name chats show: "Work · w•••@example.com" once its email is known.
+    pub fn shown_name(&self) -> String {
+        match self.identity.as_ref().and_then(|i| i.email.as_deref()) {
+            Some(email) => format!("{} \u{b7} {}", self.label, masked_email(email)),
+            None => self.label.clone(),
+        }
+    }
+
     /// Whether the account is exhausted at `now` (Unix seconds).
     pub fn is_exhausted(&self, now: i64) -> bool {
         self.exhausted_until.is_some_and(|until| until > now)
@@ -272,5 +331,37 @@ impl SwitchStrategy {
             Self::RoundRobin => "Round robin",
             Self::LeastRecentlyUsed => "Least recently used",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(email: &str, org: Option<&str>) -> AccountIdentity {
+        AccountIdentity {
+            email: Some(email.into()),
+            org_id: org.map(Into::into),
+            ..AccountIdentity::default()
+        }
+    }
+
+    #[test]
+    fn identities_match_on_email_unless_their_organizations_differ() {
+        assert!(id("A@x.com", None).same_as(&id("a@x.com ", Some("o1"))));
+        assert!(id("a@x.com", Some("o1")).same_as(&id("a@x.com", Some("o1"))));
+        assert!(!id("a@x.com", Some("o1")).same_as(&id("a@x.com", Some("o2"))));
+        assert!(!id("a@x.com", None).same_as(&id("b@x.com", None)));
+        assert!(!AccountIdentity::default().same_as(&AccountIdentity::default()));
+    }
+
+    #[test]
+    fn emails_are_masked() {
+        assert_eq!(masked_email("alice@example.com"), "a\u{2022}\u{2022}\u{2022}@example.com");
+        assert_eq!(masked_email("bob"), "b\u{2022}\u{2022}\u{2022}");
+        let mut identity = id("bob@corp.io", None);
+        identity.plan = Some("Team".into());
+        assert_eq!(identity.summary().unwrap(), "b\u{2022}\u{2022}\u{2022}@corp.io \u{b7} Team");
+        assert_eq!(AccountIdentity::default().summary(), None);
     }
 }

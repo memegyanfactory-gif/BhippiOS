@@ -30,6 +30,8 @@ pub enum TerminalTabsEvent {
     SpawnFailed(String),
     /// A tab printed a local URL ("http://localhost:5173/").
     DevServer { tab: TabId, url: String },
+    /// A tab printed an agent CLI's sign-in page.
+    SignInUrl { tab: TabId, url: String },
 }
 
 /// Settings › Terminal.
@@ -255,6 +257,9 @@ impl TerminalTabs {
             TerminalViewEvent::DevServer(url) => {
                 tab.dev_url = Some(url.clone());
                 cx.emit(TerminalTabsEvent::DevServer { tab: id, url: url.clone() });
+            }
+            TerminalViewEvent::SignInUrl(url) => {
+                cx.emit(TerminalTabsEvent::SignInUrl { tab: id, url: url.clone() });
             }
         }
         cx.notify();

@@ -419,6 +419,11 @@ impl Shell {
                 cx.quit();
                 return;
             }
+            crate::instance::Activation::SignInUrl { account_id, url } => {
+                self.bring_back(window);
+                self.on_sign_in_url(&account_id, url, cx);
+                return;
+            }
             _ => {}
         }
         self.bring_back(window);

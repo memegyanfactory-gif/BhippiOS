@@ -21,6 +21,9 @@ pub struct ChatLimits {
     pub supported: bool,
     /// The latest reading, once there is one.
     pub snapshot: Option<LimitsSnapshot>,
+    /// The account the chat runs on ("Work · w•••@example.com"), when the
+    /// agent has more than one: the limits shown are that account's.
+    pub account: Option<SharedString>,
 }
 
 /// The colour of a meter filled to `pct`.

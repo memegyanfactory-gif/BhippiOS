@@ -24,7 +24,12 @@
 //!   (found in the binary, not exercised: there is no command for it yet).
 //! - `models()` sends only `initialize` and reads its `models`; no prompt.
 //! - Sign-in is per config dir: pass `CLAUDE_CONFIG_DIR` in
-//!   [`StartOptions::env`] to pick an account profile.
+//!   [`StartOptions::env`] to pick an account profile. On Windows (2.1.332)
+//!   the login itself lives in Credential Manager under
+//!   `Claude Code-credentials-<first 8 hex of sha256(config dir)>`, or with no
+//!   suffix when `CLAUDE_CONFIG_DIR` is unset or `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+//!   is set but empty; `.claude.json` (with `oauthAccount`) moves into the
+//!   folder. `bhippi_core` sets both variables to the same folder.
 //! - Subagent output (`parent_tool_use_id` set) is not shown; the subagent's
 //!   `Task` tool call is.
 
@@ -274,7 +279,52 @@ impl AgentAdapter for ClaudeAdapter {
         }
         Ok(models)
     }
+
+    /// `claude auth status --json` with `env` (read-only; exits 1 when
+    /// signed out, still printing its JSON).
+    async fn account_status(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<bhippi_protocol::AccountStatusReport, AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let mut args = self.leading_args.clone();
+        args.extend(["auth", "status", "--json"].map(str::to_owned));
+        let output = process::output_with_env(&program, &args, env, AUTH_TIMEOUT)
+            .await
+            .ok_or_else(|| AdapterError::Spawn("`claude auth status` did not answer".into()))?;
+        let text = String::from_utf8_lossy(&output.stdout);
+        let json = text.find('{').map_or("", |at| &text[at..]);
+        let value: Value = serde_json::from_str(json.trim()).map_err(|_| {
+            AdapterError::Protocol(format!(
+                "`claude auth status --json` printed no JSON: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        })?;
+        Ok(map::auth_status(&value))
+    }
+
+    /// `claude auth logout` with `env`: only that config folder's sign-in
+    /// (its file and its own Credential Manager entry) is removed.
+    async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
+        let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
+        let mut args = self.leading_args.clone();
+        args.extend(["auth", "logout"].map(str::to_owned));
+        let output = process::output_with_env(&program, &args, env, AUTH_TIMEOUT)
+            .await
+            .ok_or_else(|| AdapterError::Spawn("`claude auth logout` did not finish".into()))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(AdapterError::Spawn(format!(
+                "`claude auth logout` failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
+    }
 }
+
+/// How long `claude auth status` / `logout` may take.
+const AUTH_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn signed_out() -> AdapterError {
     AdapterError::AuthRequired(format!(
