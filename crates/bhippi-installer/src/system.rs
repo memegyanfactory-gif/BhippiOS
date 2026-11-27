@@ -147,6 +147,32 @@ pub fn ask(title: &str, text: &str, question: bool) -> bool {
     }
 }
 
+/// A warning with Retry and Cancel. Returns true for Retry.
+pub fn retry(title: &str, text: &str) -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            IDRETRY, MB_ICONWARNING, MB_RETRYCANCEL, MessageBoxW,
+        };
+        use windows::core::HSTRING;
+        // SAFETY: owned strings; no parent window.
+        let answer = unsafe {
+            MessageBoxW(
+                None,
+                &HSTRING::from(text),
+                &HSTRING::from(title),
+                MB_RETRYCANCEL | MB_ICONWARNING,
+            )
+        };
+        answer == IDRETRY
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (title, text);
+        false
+    }
+}
+
 pub fn error(title: &str, text: &str) {
     #[cfg(windows)]
     {

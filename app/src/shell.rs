@@ -411,8 +411,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if activation == crate::instance::Activation::Stay {
-            return;
+        match activation {
+            crate::instance::Activation::Stay => return,
+            // `bhippi.exe --quit` (the installer): really quit, as Ctrl+Q
+            // does (the icon is removed as the app quits).
+            crate::instance::Activation::Quit => {
+                cx.quit();
+                return;
+            }
+            _ => {}
         }
         self.bring_back(window);
         if let crate::instance::Activation::OpenChat(chat_id) = activation {

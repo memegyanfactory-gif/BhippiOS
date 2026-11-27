@@ -7,6 +7,9 @@
 //! default security: this user and administrators), carries at most 64 KB
 //! of JSON (a list of strings), and only [`parse_activation`]'s narrow
 //! commands are acted on.
+//!
+//! `bhippi.exe --quit` (the installer, before it replaces the files) uses
+//! the same pipe to make the running app really quit, then waits for it.
 
 use std::path::Path;
 
@@ -20,6 +23,23 @@ pub enum Activation {
     /// Nothing to show: a sign-in start ([`BACKGROUND_ARG`]) while Bhippi
     /// already runs.
     Stay,
+    /// Really quit, as Ctrl+Q does ([`QUIT_ARG`]: the installer before it
+    /// replaces the files). Closing the window only hides it to the
+    /// notification area, so `WM_CLOSE` is not enough.
+    Quit,
+}
+
+/// `bhippi.exe --quit`: the running Bhippi (for this data folder) quits,
+/// and this launch waits up to [`QUIT_WAIT`] for it to be gone. It never
+/// starts the app.
+pub const QUIT_ARG: &str = "--quit";
+
+/// How long a `--quit` launch waits for the running Bhippi to end.
+pub const QUIT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Whether a launch asked the running Bhippi to quit.
+pub fn is_quit(args: &[String]) -> bool {
+    args.iter().any(|a| a == QUIT_ARG)
 }
 
 /// The Run command's argument: start straight to the notification area,
@@ -41,6 +61,9 @@ pub fn chat_url(chat_id: &str) -> String {
 
 /// Reads a launch's arguments (without the program name).
 pub fn parse_activation(args: &[String]) -> Activation {
+    if is_quit(args) {
+        return Activation::Quit;
+    }
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         if arg == "--open-chat" {
@@ -112,6 +135,102 @@ pub enum Instance {
     Forwarded,
 }
 
+/// What a `--quit` launch found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitOutcome {
+    /// No Bhippi runs for this data folder.
+    NotRunning,
+    /// It was asked to quit and is gone.
+    Quit,
+    /// It runs but did not take the request, or is still there after [`QUIT_WAIT`].
+    StillRunning,
+}
+
+/// Polls `running` every `poll` until it says false or `timeout` has
+/// passed; true when it ended in time. `sleep` is injected for tests.
+pub fn wait_until_gone(
+    timeout: std::time::Duration,
+    poll: std::time::Duration,
+    mut running: impl FnMut() -> bool,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> bool {
+    let mut waited = std::time::Duration::ZERO;
+    loop {
+        if !running() {
+            return true;
+        }
+        if waited >= timeout {
+            return false;
+        }
+        sleep(poll);
+        waited += poll;
+    }
+}
+
+/// `bhippi.exe --quit`: forwards the request to the Bhippi that runs for
+/// `data_dir` (through the single-instance pipe) and waits for it to exit.
+#[cfg(windows)]
+pub fn quit_running(data_dir: &Path) -> QuitOutcome {
+    let name = instance_name(data_dir);
+    if !mutex_exists(&name) {
+        return QuitOutcome::NotRunning;
+    }
+    if !forward(&pipe_name(&name), &[QUIT_ARG.to_string()]) {
+        // It may have exited meanwhile.
+        return if mutex_exists(&name) {
+            QuitOutcome::StillRunning
+        } else {
+            QuitOutcome::NotRunning
+        };
+    }
+    let gone = wait_until_gone(
+        QUIT_WAIT,
+        std::time::Duration::from_millis(100),
+        || mutex_exists(&name),
+        std::thread::sleep,
+    );
+    if gone { QuitOutcome::Quit } else { QuitOutcome::StillRunning }
+}
+
+#[cfg(not(windows))]
+pub fn quit_running(_data_dir: &Path) -> QuitOutcome {
+    QuitOutcome::NotRunning
+}
+
+/// Whether a Bhippi holds the instance mutex (it lives exactly as long as
+/// the process that created it).
+#[cfg(windows)]
+fn mutex_exists(name: &str) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, E_ACCESSDENIED};
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    use windows::core::HSTRING;
+    // SAFETY: opens (and at once closes) a named mutex; nothing is waited on.
+    let mutex = HSTRING::from(mutex_name(name));
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &mutex) } {
+        Ok(handle) => {
+            // SAFETY: the handle was just opened here.
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            true
+        }
+        // There, but not ours to open: still running.
+        Err(err) => err.code() == E_ACCESSDENIED,
+    }
+}
+
+/// The single-instance pipe for an instance name.
+#[cfg(windows)]
+fn pipe_name(name: &str) -> String {
+    format!(r"\\.\pipe\{name}")
+}
+
+/// The single-instance mutex for an instance name (this session only).
+#[cfg(windows)]
+fn mutex_name(name: &str) -> String {
+    format!(r"Local\{name}")
+}
+
 /// Becomes the one Bhippi for `data_dir`, or hands `args` to the one that is.
 #[cfg(windows)]
 pub fn claim(data_dir: &Path, args: &[String]) -> Instance {
@@ -122,7 +241,7 @@ pub fn claim(data_dir: &Path, args: &[String]) -> Instance {
     let name = instance_name(data_dir);
     // SAFETY: a named mutex owned by this process for its whole life (the
     // handle is never closed, so the name stays taken until exit).
-    let created = unsafe { CreateMutexW(None, false, &HSTRING::from(format!("Local\\{name}"))) };
+    let created = unsafe { CreateMutexW(None, false, &HSTRING::from(mutex_name(&name))) };
     let first = match created {
         Ok(_) => {
             // SAFETY: reads this thread's last error, set by CreateMutexW.
@@ -132,7 +251,7 @@ pub fn claim(data_dir: &Path, args: &[String]) -> Instance {
         // Cannot tell: run normally.
         Err(_) => true,
     };
-    let pipe = format!(r"\\.\pipe\{name}");
+    let pipe = pipe_name(&name);
     // A new version started by the update guard runs while the old one is
     // still quitting: it must not hand its start to that one.
     let updating = args.iter().any(|a| a == bhippi_updater::apply::UPDATED_ARG);
@@ -319,5 +438,68 @@ mod tests {
         assert_eq!(a, b);
         assert_ne!(a, c);
         assert!(a.starts_with("BhippiOS-"));
+    }
+
+    #[test]
+    fn quit_is_its_own_request_and_wins() {
+        assert_eq!(parse_activation(&args(&["--quit"])), Activation::Quit);
+        assert!(is_quit(&args(&["--quit"])));
+        assert!(!is_quit(&args(&["--quiet", "--background"])));
+        // Whatever else the launch carries, it quits rather than opens.
+        let link = chat_url("0b3f6c2e");
+        assert_eq!(parse_activation(&args(&[&link, "--quit"])), Activation::Quit);
+        assert_eq!(parse_activation(&args(&["--background", "--quit"])), Activation::Quit);
+        // Forwarded as-is through the pipe's message format.
+        let message = encode(&args(&[QUIT_ARG]));
+        assert_eq!(decode(&message).map(|a| parse_activation(&a)), Some(Activation::Quit));
+    }
+
+    #[test]
+    fn waiting_for_quit_stops_once_gone_or_after_the_timeout() {
+        use std::time::Duration;
+        let poll = Duration::from_millis(100);
+        // Gone after three polls.
+        let mut left = 3;
+        let mut slept = Duration::ZERO;
+        let gone = wait_until_gone(
+            QUIT_WAIT,
+            poll,
+            || {
+                left -= 1;
+                left >= 0
+            },
+            |d| slept += d,
+        );
+        assert!(gone);
+        assert_eq!(slept, poll * 3);
+        // Never gone: gives up after the timeout, not before.
+        let mut slept = Duration::ZERO;
+        assert!(!wait_until_gone(QUIT_WAIT, poll, || true, |d| slept += d));
+        assert_eq!(slept, QUIT_WAIT);
+        // Not running at all: no wait.
+        let mut slept = Duration::ZERO;
+        assert!(wait_until_gone(QUIT_WAIT, poll, || false, |d| slept += d));
+        assert_eq!(slept, Duration::ZERO);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quit_with_nothing_running_returns_at_once() {
+        let dir = std::env::temp_dir().join(format!("bhippi-no-instance-{}", std::process::id()));
+        let started = std::time::Instant::now();
+        assert_eq!(quit_running(&dir), QuitOutcome::NotRunning);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn quit_is_forwarded_through_the_pipe() {
+        let pipe = pipe_name(&format!("BhippiOS-test-quit-{}", std::process::id()));
+        let (tx, rx) = async_channel::unbounded();
+        let server = pipe.clone();
+        std::thread::spawn(move || serve(&server, &tx));
+        assert!(forward(&pipe, &args(&[QUIT_ARG])));
+        let received = rx.recv_blocking().expect("a forwarded launch");
+        assert_eq!(parse_activation(&received), Activation::Quit);
     }
 }

@@ -19,7 +19,8 @@ use std::process::Command;
 
 use bhippi_installer::install::{self, APP_NAME, Layout, REG_NAME};
 use bhippi_installer::payload;
-use bhippi_installer::system::{WindowsSystem, ask, error};
+use bhippi_installer::running::{self, Closing, WindowsProcesses};
+use bhippi_installer::system::{WindowsSystem, ask, error, retry};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -131,6 +132,10 @@ fn run_install(args: &Args) -> i32 {
         reg_name: args.reg_name.clone().unwrap_or_else(|| REG_NAME.into()),
         autostart,
     };
+    // A running Bhippi first quits (closing its window only hides it).
+    if let Some(code) = close_running_bhippi(&layout.install_dir, args.silent) {
+        return code;
+    }
     log(&format!("installing {VERSION} to {}", layout.install_dir.display()));
     let done = install::install(zip, &layout, VERSION, &WindowsSystem, |out| {
         payload::write_stub(&exe, Some(stub_len), out)
@@ -148,6 +153,39 @@ fn run_install(args: &Args) -> i32 {
         let _ = Command::new(layout.exe()).current_dir(&layout.install_dir).spawn();
     }
     0
+}
+
+/// Asks a Bhippi running from `install_dir` to quit and waits for it.
+/// `None` to go on; otherwise the exit code. If it does not quit, the user
+/// is asked to quit it and retry; silent setup fails. Nothing is killed.
+fn close_running_bhippi(install_dir: &Path, silent: bool) -> Option<i32> {
+    loop {
+        match running::close_running(&WindowsProcesses, install_dir, running::QUIT_WAIT) {
+            Closing::NotRunning => return None,
+            Closing::Quit => {
+                log("the running Bhippi OS quit");
+                return None;
+            }
+            Closing::StillRunning(left) => {
+                let list =
+                    left.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ");
+                log(&format!("still running after {} s: {list}", running::QUIT_WAIT.as_secs()));
+                let message = format!(
+                    "Bhippi OS is still running and did not quit within {} seconds.\n\n\
+                     Quit it (Ctrl+Q, or right-click its icon by the clock and choose Quit), \
+                     then {}.",
+                    running::QUIT_WAIT.as_secs(),
+                    if silent { "run setup again" } else { "choose Retry" }
+                );
+                if silent {
+                    return Some(fail(true, &message));
+                }
+                if !retry("Bhippi OS Setup", &message) {
+                    return Some(2);
+                }
+            }
+        }
+    }
 }
 
 fn inside(path: &Path, dir: &Path) -> bool {
@@ -196,6 +234,12 @@ fn run_uninstall(args: &Args) -> i32 {
             )
         })
     };
+    if let Some(code) = close_running_bhippi(&dir, args.silent) {
+        if args.relocated {
+            delete_self_later(&exe);
+        }
+        return code;
+    }
     let data = remove_data.then(install::data_dir).flatten();
     log(&format!("uninstalling {} (remove data: {remove_data})", dir.display()));
     let result = install::uninstall(&dir, &reg_name, &WindowsSystem, data.as_deref());

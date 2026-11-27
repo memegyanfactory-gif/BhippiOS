@@ -155,6 +155,17 @@ fn main() -> Result<()> {
     // hands its arguments over and exits. The smoke and benchmark runs use
     // their own throwaway folder and never forward.
     let launch_args: Vec<String> = std::env::args().skip(1).collect();
+    // `--quit` (the installer, before it replaces the files): the running
+    // Bhippi really quits, and this launch waits for it; it never starts one.
+    if !launch.smoke && instance::is_quit(&launch_args) {
+        return match instance::quit_running(&launch.data_dir) {
+            instance::QuitOutcome::NotRunning | instance::QuitOutcome::Quit => Ok(()),
+            instance::QuitOutcome::StillRunning => anyhow::bail!(
+                "Bhippi OS is still running after {} s",
+                instance::QUIT_WAIT.as_secs()
+            ),
+        };
+    }
     let forwarded = if launch.smoke {
         async_channel::unbounded().1
     } else {
