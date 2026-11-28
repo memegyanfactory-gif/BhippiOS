@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use gpui::{
     AnyElement, AnyView, App, Bounds, Div, ElementId, FontWeight, Hsla, PathBuilder, Pixels, Rgba,
-    SharedString, Stateful, Window, canvas, div, point, prelude::*, px,
+    SharedString, Stateful, Window, canvas, div, point, prelude::*, px, relative,
 };
 
 use crate::focus::tab_stop;
@@ -154,7 +154,11 @@ pub fn settings_row(
                     )
                 }),
         )
-        .child(div().flex_none().child(control))
+        // The text keeps room to be read; wide controls (a long path
+        // beside its buttons) give way and cut their value short.
+        .child(
+            div().flex().justify_end().flex_shrink().min_w_0().max_w(relative(0.6)).child(control),
+        )
 }
 
 /// A floating panel for menus and pickers: popover fill, hairline, 8 px

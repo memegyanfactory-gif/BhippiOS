@@ -314,14 +314,20 @@ impl Workspace {
                         .w_full()
                         .cursor_pointer()
                         .hover(move |s| s.bg(chip_hover))
-                        .tooltip(kit::tooltip("Open in Explorer"))
+                        .tooltip(kit::tooltip(format!(
+                            "{} (click to open in Explorer)",
+                            project.path
+                        )))
                         .on_click(move |_, _, _| {
                             crate::diagnostics::reveal(std::path::Path::new(&path))
                         }),
                 )
-                .children(
-                    branch.map(|branch| kit::chip(Some(Icon::Branch), branch, theme).max_w_full()),
-                )
+                .children(branch.map(|branch| {
+                    kit::chip(Some(Icon::Branch), branch.clone(), theme)
+                        .id("panel-branch")
+                        .max_w_full()
+                        .tooltip(kit::tooltip(branch))
+                }))
         });
 
         div()

@@ -29,6 +29,13 @@ pub struct FileDiff {
     pub removed: usize,
     /// Git reported a binary file: there are no lines to show.
     pub binary: bool,
+    /// Columns of the longest line (tabs as four), for sideways scrolling.
+    pub widest: usize,
+}
+
+/// Columns a line takes in the monospace view (tabs as four).
+pub fn columns(text: &str) -> usize {
+    text.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum()
 }
 
 /// What the viewer draws, top to bottom.
@@ -93,6 +100,7 @@ pub fn parse_unified(text: &str) -> FileDiff {
             }
         }
     }
+    diff.widest = diff.lines.iter().map(|l| columns(&l.text)).max().unwrap_or(0);
     diff
 }
 
@@ -259,12 +267,17 @@ pub fn fold_hiding(rows: &[Row], line: usize) -> Option<usize> {
 
 /// How far down (in px) `line`'s row starts in the unified view, given the
 /// heights of line rows and fold rows; `None` when it is not shown.
-pub fn unified_offset(rows: &[Row], line: usize, row_h: f32, fold_h: f32) -> Option<f32> {
+pub fn unified_offset(
+    rows: &[Row],
+    line: usize,
+    row_h: impl Fn(usize) -> f32,
+    fold_h: f32,
+) -> Option<f32> {
     let mut y = 0.;
     for row in rows {
         match *row {
             Row::Line(ix) if ix == line => return Some(y),
-            Row::Line(_) => y += row_h,
+            Row::Line(ix) => y += row_h(ix),
             Row::Fold { .. } => y += fold_h,
         }
     }
@@ -272,14 +285,21 @@ pub fn unified_offset(rows: &[Row], line: usize, row_h: f32, fold_h: f32) -> Opt
 }
 
 /// The same for the side-by-side view.
-pub fn split_offset(rows: &[SplitRow], line: usize, row_h: f32, fold_h: f32) -> Option<f32> {
+pub fn split_offset(
+    rows: &[SplitRow],
+    line: usize,
+    row_h: impl Fn(usize) -> f32,
+    fold_h: f32,
+) -> Option<f32> {
     let mut y = 0.;
     for row in rows {
         match *row {
             SplitRow::Pair { left, right } if left == Some(line) || right == Some(line) => {
                 return Some(y);
             }
-            SplitRow::Pair { .. } => y += row_h,
+            SplitRow::Pair { left, right } => {
+                y += left.map_or(0., &row_h).max(right.map_or(0., &row_h));
+            }
             SplitRow::Fold { .. } => y += fold_h,
         }
     }
@@ -464,13 +484,13 @@ index 1111111..2222222 100644
         let l = lines("..........+..........");
         let rows = fold_rows(&l, 3, 3, &HashSet::new());
         // Fold (26 px) then lines 7, 8, 9 (20 px each) before line 10.
-        assert_eq!(unified_offset(&rows, 10, 20., 26.), Some(26. + 60.));
-        assert_eq!(unified_offset(&rows, 2, 20., 26.), None);
+        assert_eq!(unified_offset(&rows, 10, |_| 20., 26.), Some(26. + 60.));
+        assert_eq!(unified_offset(&rows, 2, |_| 20., 26.), None);
         assert_eq!(fold_hiding(&rows, 2), Some(0));
         assert_eq!(fold_hiding(&rows, 8), None);
         let split = split_rows(&l, &rows);
-        assert_eq!(split_offset(&split, 10, 20., 26.), Some(86.));
-        assert_eq!(split_offset(&split, 12, 20., 26.), Some(126.));
+        assert_eq!(split_offset(&split, 10, |_| 20., 26.), Some(86.));
+        assert_eq!(split_offset(&split, 12, |_| 20., 26.), Some(126.));
     }
 
     #[test]

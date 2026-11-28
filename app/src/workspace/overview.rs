@@ -109,6 +109,7 @@ impl Workspace {
             .flex_col()
             .gap_2()
             .w(px(300.))
+            .max_w_full()
             .p_4()
             .rounded(px(RADIUS))
             .bg(theme.bg_raised)
@@ -161,26 +162,28 @@ impl Workspace {
                             .mr(px(2.))
                             .child(bhippi_ui::avatars::avatar(&avatar, 16.)),
                     )
-                    .child(div().min_w_0().truncate().child(project))
+                    .child(div().min_w_0().ellipsis().child(project))
                     .child("·")
                     .child(div().flex_none().child(self.agent_name(&chat.agent_id)))
                     .when_some(parent, |row, parent| {
                         row.child("·").child(
                             div()
-                                .flex_none()
+                                .min_w_0()
                                 .flex()
                                 .items_center()
                                 .gap_1()
                                 .child(
                                     icon(Icon::Branch).size(px(12.)).text_color(theme.text_faint),
                                 )
-                                .child(format!("under {parent}")),
+                                .child(div().min_w_0().ellipsis().child(format!("under {parent}"))),
                         )
                     }),
             )
             .child(
                 div()
-                    // Two lines of the last activity.
+                    // Two lines of the last activity, then "…".
+                    .text_ellipsis()
+                    .line_clamp(2)
                     .h(px(40.))
                     .overflow_hidden()
                     .text_size(px(TEXT_UI))

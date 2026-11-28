@@ -1,23 +1,38 @@
 //! Side pane → Diff: every changed file of the focused chat as a unified or
 //! side-by-side diff with line numbers, long unchanged runs folded, long
-//! lines scrolling sideways (Shift+wheel), a file list with line counts,
-//! search (Ctrl+F, see `diff_search`), and reverting a file.
+//! lines scrolling sideways together (Shift+wheel, a sideways swipe or the
+//! bottom scrollbar) while the line numbers stay put, or wrapping ("Wrap
+//! lines", remembered), a file list with line counts, search (Ctrl+F, see
+//! `diff_search`), and reverting a file.
 
 use std::ops::Range;
 
 use bhippi_git::{Change, FileChange};
 use bhippi_ui::dialog::{self, ButtonKind};
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::{
     RADIUS, RADIUS_SM, TEXT_META, TEXT_UI, Theme, mono_family, with_alpha as tint,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, HighlightStyle, Rgba, SharedString, Window, div, prelude::*,
-    px, relative,
+    AnyElement, App, Context, FontWeight, HighlightStyle, Rgba, SharedString, Window, div,
+    prelude::*, px, relative,
 };
 
 use super::Workspace;
-use super::diff_model::{FileDiff, LineKind, Row, SplitRow, fold_rows, overlay, split_rows};
+use super::diff_model::{
+    FileDiff, LineKind, Row, SplitRow, columns, fold_rows, overlay, split_rows,
+};
+
+/// Size of the code text.
+const CODE_TEXT: f32 = 12.;
+/// Narrowest line-number column (wider for 5-digit line numbers).
+const NUM_W: f32 = 42.;
+/// The coloured bar at the left edge of changed lines.
+const BAR_W: f32 = 3.;
+/// Space before and after a line's text.
+const TEXT_PAD_L: f32 = 8.;
+const TEXT_PAD_R: f32 = 16.;
 
 /// Unchanged lines kept next to each change.
 const CONTEXT: usize = 3;
@@ -33,6 +48,8 @@ pub(super) const FOLD_H: f32 = 26.;
 pub(super) const FILE_HEADER_H: f32 = 36.;
 /// Below this pane width the file list sits above the diffs, not beside them.
 const LIST_BESIDE_MIN_WIDTH: f32 = 640.;
+/// Below this pane width the header shows one view toggle, not two labels.
+const COMPACT_HEADER_WIDTH: f32 = 560.;
 
 impl Workspace {
     /// "main → working tree", for the Diff pane's header.
@@ -49,6 +66,7 @@ impl Workspace {
         let all_collapsed =
             !files.is_empty() && files.iter().all(|p| self.changes.collapsed.contains(p));
         let split = self.changes.split;
+        let wrap = self.changes.wrap;
         let mode = |id: &'static str, label: &'static str, on: bool| {
             let hover = theme.bg_hover;
             div()
@@ -65,25 +83,56 @@ impl Workspace {
                 .when(!on, |b| b.hover(move |s| s.bg(hover)))
                 .child(label)
         };
+        // A narrow pane trades the Unified/Split labels for one toggle, so
+        // the title keeps room to be read.
+        let compact = self.tool_width(super::PaneTab::Diff) < COMPACT_HEADER_WIDTH;
+        let modes = if compact {
+            bhippi_ui::kit::icon_button_sm("diff-split-toggle", Icon::Columns, theme)
+                .when(split, |b| b.bg(theme.bg_active))
+                .tooltip(bhippi_ui::kit::tooltip(if split {
+                    "Side by side: on"
+                } else {
+                    "Side by side"
+                }))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.set_diff_split(!split, window, cx)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .p(px(2.))
+                .mr_1()
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(theme.border)
+                .child(mode("diff-unified", "Unified", !split).on_click(
+                    cx.listener(|this, _, window, cx| this.set_diff_split(false, window, cx)),
+                ))
+                .child(mode("diff-split", "Split", split).on_click(
+                    cx.listener(|this, _, window, cx| this.set_diff_split(true, window, cx)),
+                ))
+                .into_any_element()
+        };
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(2.))
+            .child(modes)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .p(px(2.))
-                    .mr_1()
-                    .rounded(px(RADIUS))
-                    .border_1()
-                    .border_color(theme.border)
-                    .child(mode("diff-unified", "Unified", !split).on_click(
-                        cx.listener(|this, _, window, cx| this.set_diff_split(false, window, cx)),
-                    ))
-                    .child(mode("diff-split", "Split", split).on_click(
-                        cx.listener(|this, _, window, cx| this.set_diff_split(true, window, cx)),
-                    )),
+                bhippi_ui::kit::icon_button_sm("diff-wrap", Icon::WrapText, theme)
+                    .when(wrap, |b| b.bg(theme.bg_active))
+                    .tooltip(bhippi_ui::kit::tooltip(if wrap {
+                        "Wrap lines: on"
+                    } else {
+                        "Wrap lines"
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_diff_wrap(!wrap, window, cx)
+                    })),
             )
             .child(
                 bhippi_ui::kit::icon_button_sm("diff-search", Icon::Search, theme)
@@ -141,6 +190,8 @@ impl Workspace {
     pub fn set_diff_split(&mut self, split: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.changes.split != split {
             self.changes.split = split;
+            let value = if split { "on" } else { "off" };
+            let _ = crate::prefs::set(&self.store, crate::prefs::DIFF_SPLIT_KEY, value);
             if self.changes.search.as_ref().is_some_and(|s| !s.hits.is_empty()) {
                 self.step_diff_hit(0, window, cx);
             }
@@ -190,7 +241,7 @@ impl Workspace {
     fn render_diff_content(
         &self,
         theme: &Theme,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let files = match &self.changes.list {
@@ -214,20 +265,68 @@ impl Workspace {
             Some(Ok(files)) => files.clone(),
         };
 
-        let mono = mono_family(cx);
+        let geo = self.diff_geometry(window, cx);
         let mut body = div()
             .id("diff-scroll")
+            .flex()
+            .flex_col()
+            .size_full()
+            .pb(px(bhippi_ui::scrollbar::BAR))
+            .overflow_y_scroll()
+            .track_scroll(&self.diff_scroll)
+            // Shift+wheel and sideways wheels scroll the lines (not the
+            // whole pane); plain wheel turns stay vertical.
+            .on_scroll_wheel(cx.listener(|this, event: &gpui::ScrollWheelEvent, window, cx| {
+                this.diff_wheel(event, window, cx)
+            }));
+        body.style().restrict_scroll_to_axis = Some(true);
+        let mut budget = MAX_ROWS;
+        for (ix, file) in files.iter().enumerate() {
+            body = body.child(self.render_file_diff(ix, file, &mut budget, &geo, theme, cx));
+        }
+        let vbar = bhippi_ui::scrollbar::for_handle(
+            "diff-vbar",
+            bhippi_ui::scrollbar::Axis::Vertical,
+            &self.diff_scroll,
+            theme,
+            window,
+            cx,
+        );
+        let entity = cx.entity().downgrade();
+        let hbar = (!geo.wrap)
+            .then(|| {
+                bhippi_ui::scrollbar::scrollbar(
+                    "diff-hbar",
+                    bhippi_ui::scrollbar::Axis::Horizontal,
+                    bhippi_ui::scrollbar::ScrollModel {
+                        offset: geo.hx,
+                        max: geo.max_hx,
+                        viewport: geo.text_w,
+                    },
+                    move |to, _, cx| {
+                        entity
+                            .update(cx, |this, cx| {
+                                this.changes.hx = to;
+                                cx.notify();
+                            })
+                            .ok();
+                    },
+                    theme,
+                    window,
+                    cx,
+                )
+            })
+            .flatten();
+        let body = div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.diff_scroll);
-        let mut budget = MAX_ROWS;
-        for (ix, file) in files.iter().enumerate() {
-            body = body.child(self.render_file_diff(ix, file, &mut budget, &mono, theme, cx));
-        }
+            .child(body)
+            .children(vbar)
+            .children(hbar);
 
         if self.changes.hide_list {
             return body.into_any_element();
@@ -276,6 +375,131 @@ impl Workspace {
         }
     }
 
+    /// Widths the rows are laid out with this frame: the monospace character,
+    /// the line-number columns, the room for text and how far it scrolls.
+    pub(super) fn diff_geometry(&self, window: &Window, cx: &App) -> Geometry {
+        let mono = mono_family(cx);
+        let font = bhippi_ui::theme::mono_font(cx);
+        let text_system = window.text_system();
+        let char_w = text_system
+            .advance(text_system.resolve_font(&font), px(CODE_TEXT), 'm')
+            .map(|s| f32::from(s.width))
+            .ok()
+            .filter(|w| *w > 0.)
+            .unwrap_or(7.2);
+        let (mut widest, mut last_line) = (0usize, 0u32);
+        for file in self.changes.files() {
+            if self.changes.collapsed.contains(&file.path) {
+                continue;
+            }
+            if let Some(Ok(diff)) = self.changes.diffs.get(&file.path) {
+                widest = widest.max(diff.widest);
+                let last = |f: fn(&super::diff_model::DiffLine) -> Option<u32>| {
+                    diff.lines.iter().rev().find_map(f).unwrap_or(0)
+                };
+                last_line = last_line.max(last(|l| l.old)).max(last(|l| l.new));
+            }
+        }
+        let digits = last_line.max(1).ilog10() as f32 + 1.;
+        let num_w = (digits * char_w + 12.).max(NUM_W);
+        let mut body_w = f32::from(self.diff_scroll.bounds().size.width);
+        if body_w <= 1. {
+            body_w = self.tool_width(super::PaneTab::Diff).max(320.);
+        }
+        let split = self.changes.split;
+        let (column_w, gutter) =
+            if split { ((body_w - 1.) / 2., BAR_W + num_w) } else { (body_w, BAR_W + 2. * num_w) };
+        let text_w = (column_w - gutter - TEXT_PAD_L - TEXT_PAD_R).max(char_w * 8.);
+        let max_hx = (widest as f32 * char_w - text_w).max(0.);
+        let wrap = self.changes.wrap;
+        Geometry {
+            mono,
+            char_w,
+            num_w,
+            text_w,
+            max_hx,
+            hx: if wrap { 0. } else { self.changes.hx.clamp(0., max_hx) },
+            wrap,
+        }
+    }
+
+    /// Sideways wheel turns (Shift+wheel, a trackpad swipe) scroll the lines.
+    fn diff_wheel(
+        &mut self,
+        event: &gpui::ScrollWheelEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.changes.wrap {
+            return;
+        }
+        let delta = event.delta.pixel_delta(window.line_height());
+        if f32::from(delta.x) == 0. {
+            return;
+        }
+        let geo = self.diff_geometry(window, cx);
+        let next = (geo.hx - f32::from(delta.x)).clamp(0., geo.max_hx);
+        if next != self.changes.hx {
+            self.changes.hx = next;
+            cx.stop_propagation();
+            cx.notify();
+        }
+    }
+
+    /// Wraps long lines instead of scrolling them sideways (remembered).
+    pub fn set_diff_wrap(&mut self, wrap: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.changes.wrap == wrap {
+            return;
+        }
+        self.changes.wrap = wrap;
+        let _ = crate::prefs::set(
+            &self.store,
+            crate::prefs::DIFF_WRAP_KEY,
+            if wrap { "on" } else { "off" },
+        );
+        if self.changes.search.as_ref().is_some_and(|s| !s.hits.is_empty()) {
+            self.step_diff_hit(0, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Shows a made-up branch name in the header once the changes have
+    /// loaded (for screenshots of long names).
+    pub fn demo_diff_branch(&mut self, branch: &str, cx: &mut Context<Self>) {
+        let branch = branch.to_string();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+            this.update(cx, |this, cx| {
+                this.changes.branch = Some(branch);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Searches the diff once the changes have loaded, as a user typing
+    /// would (for screenshots of the jump to a hit).
+    pub fn demo_diff_search_later(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query = query.to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
+            this.update_in(cx, |this, window, cx| this.demo_diff_search(&query, window, cx)).ok();
+        })
+        .detach();
+    }
+
+    /// Scrolls the lines sideways (for screenshots and tests).
+    pub fn demo_diff_hscroll(&mut self, x: f32, cx: &mut Context<Self>) {
+        self.changes.hx = x;
+        cx.notify();
+    }
+
     /// One row per changed file: icon, name (new files green), folder, counts.
     fn render_diff_list(
         &self,
@@ -298,6 +522,7 @@ impl Workspace {
                     .px_3()
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
+                    .tooltip(bhippi_ui::kit::tooltip(file.path.clone()))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.changes.collapsed.remove(&path);
                         this.diff_scroll.scroll_to_top_of_item(ix);
@@ -314,16 +539,16 @@ impl Workspace {
                             .text_size(px(TEXT_UI))
                             .child(
                                 div()
-                                    .flex_none()
-                                    .max_w_full()
-                                    .truncate()
+                                    .flex_shrink_0()
+                                    .max_w(relative(0.7))
+                                    .ellipsis()
                                     .text_color(name_colour(file.change, theme))
                                     .child(name.to_string()),
                             )
                             .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
+                                    .ellipsis()
                                     .text_size(px(TEXT_META))
                                     .text_color(theme.text_faint)
                                     .child(dir.to_string()),
@@ -361,7 +586,7 @@ impl Workspace {
         ix: usize,
         file: &FileChange,
         budget: &mut usize,
-        mono: &SharedString,
+        geo: &Geometry,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -386,6 +611,7 @@ impl Workspace {
             .border_color(theme.border)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
+            .tooltip(bhippi_ui::kit::tooltip(file.path.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if !this.changes.collapsed.remove(&toggle_path) {
                     this.changes.collapsed.insert(toggle_path.clone());
@@ -407,13 +633,15 @@ impl Workspace {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
+                            .ellipsis()
                             .text_color(theme.text_muted)
                             .child(dir.to_string()),
                     )
                     .child(
                         div()
-                            .flex_none()
+                            .flex_shrink_0()
+                            .max_w(relative(0.85))
+                            .ellipsis()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(name_colour(file.change, theme))
                             .child(name.to_string()),
@@ -463,9 +691,7 @@ impl Workspace {
             }
             Some(Ok(diff)) => diff,
         };
-        block
-            .child(self.render_lines(&file.path, lines, budget, mono, theme, cx))
-            .into_any_element()
+        block.child(self.render_lines(&file.path, lines, budget, geo, theme, cx)).into_any_element()
     }
 
     fn render_lines(
@@ -473,7 +699,7 @@ impl Workspace {
         path: &str,
         diff: &FileDiff,
         budget: &mut usize,
-        mono: &SharedString,
+        geo: &Geometry,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -487,73 +713,54 @@ impl Workspace {
             del_bg: tint(theme.diff_del, 0.11),
             hit_bg: tint(theme.warn, 0.35),
             current_bg: tint(theme.accent, 0.6),
+            geo,
             theme,
         };
-        let hscroll = self.changes.hscroll_for(path);
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .font_family(geo.mono.clone())
+            .text_size(px(CODE_TEXT))
+            .line_height(px(ROW_H));
         if self.changes.split {
             let split = split_rows(&diff.lines, &rows);
-            let mut left = Column::new(mono);
-            let mut right = Column::new(mono);
             let (mut left_state, mut right_state) = Default::default();
             for (shown, row) in split.iter().enumerate() {
                 if *budget == 0 {
                     let rest = split.len() - shown;
-                    left.push(note_row(&format!("{rest} more rows not shown"), theme));
-                    right.push(div().h(px(33.)).into_any_element());
+                    column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
                     break;
                 }
                 *budget -= 1;
-                match *row {
-                    SplitRow::Pair { left: l, right: r } => {
-                        left.push(paint.side_row(diff, l, Side::Old, &mut left_state));
-                        right.push(paint.side_row(diff, r, Side::New, &mut right_state));
+                column = column.child(match *row {
+                    SplitRow::Pair { left, right } => {
+                        paint.split_row(diff, left, right, &mut left_state, &mut right_state)
                     }
                     SplitRow::Fold { start, len } => {
-                        left.push(self.fold_row(path, start, len, true, theme, cx));
-                        right.push(self.fold_row(path, start, len, false, theme, cx));
+                        self.fold_row(path, start, len, geo, theme, cx)
                     }
-                }
+                });
             }
-            return div()
-                .flex()
-                .w_full()
-                .child(
-                    h_scroll(SharedString::from(format!("diff-l-{path}")), &hscroll.0)
-                        .flex_none()
-                        .w(relative(0.5))
-                        .child(left.finish()),
-                )
-                .child(div().flex_none().w(px(1.)).bg(theme.border))
-                .child(
-                    h_scroll(SharedString::from(format!("diff-r-{path}")), &hscroll.1)
-                        .flex_1()
-                        .min_w_0()
-                        .child(right.finish()),
-                )
-                .into_any_element();
+            return column.into_any_element();
         }
 
         // Comments and strings that span lines carry on across shown rows.
         let mut syntax_state = bhippi_ui::syntax::LineState::default();
-        let mut column = Column::new(mono);
         for (shown, row) in rows.iter().enumerate() {
             if *budget == 0 {
                 let rest = rows.len() - shown;
-                column.push(note_row(&format!("{rest} more rows not shown"), theme));
+                column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
                 break;
             }
             *budget -= 1;
-            match *row {
-                Row::Line(ix) => column.push(paint.unified_row(diff, ix, &mut syntax_state)),
-                Row::Fold { start, len } => {
-                    column.push(self.fold_row(path, start, len, true, theme, cx));
-                }
-            }
+            column = column.child(match *row {
+                Row::Line(ix) => paint.unified_row(diff, ix, &mut syntax_state),
+                Row::Fold { start, len } => self.fold_row(path, start, len, geo, theme, cx),
+            });
         }
-        h_scroll(SharedString::from(format!("diff-u-{path}")), &hscroll.0)
-            .w_full()
-            .child(column.finish())
-            .into_any_element()
+        column.into_any_element()
     }
 
     /// The rows a file's diff shows now (folds the user opened stay open).
@@ -568,28 +775,30 @@ impl Workspace {
         fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &unfolded)
     }
 
-    /// "N unmodified lines" (with `label`), or the same band without text
-    /// for the right half of the side-by-side view; a click unfolds it.
+    /// "N unmodified lines" across the whole row (it does not scroll
+    /// sideways); a click unfolds it.
     fn fold_row(
         &self,
         path: &str,
         start: usize,
         len: usize,
-        label: bool,
+        geo: &Geometry,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = (path.to_string(), start);
         let hover = theme.bg_active;
         div()
-            .id(SharedString::from(format!("fold-{path}-{start}-{label}")))
+            .id(SharedString::from(format!("fold-{path}-{start}")))
             .flex()
             .flex_none()
+            .w_full()
             .items_center()
             .gap_2()
             .h(px(FOLD_H))
-            .pl(px(3. + 42. - 14.))
+            .pl(px(BAR_W + geo.num_w - 14.))
             .pr_4()
+            .overflow_hidden()
             .bg(tint(theme.bg_raised, 0.55))
             .border_y_1()
             .border_color(theme.border)
@@ -603,10 +812,8 @@ impl Workspace {
                 this.changes.unfolded.insert(key.clone());
                 cx.notify();
             }))
-            .when(label, |row| {
-                row.child(icon(Icon::UnfoldVertical).size(px(13.)).text_color(theme.text_faint))
-                    .child(format!("{len} unmodified line{}", if len == 1 { "" } else { "s" }))
-            })
+            .child(icon(Icon::UnfoldVertical).size(px(13.)).text_color(theme.text_faint))
+            .child(format!("{len} unmodified line{}", if len == 1 { "" } else { "s" }))
             .into_any_element()
     }
 
@@ -661,40 +868,36 @@ enum Side {
     New,
 }
 
-/// A vertical list of diff rows, as wide as its widest row (at least the
-/// pane), so long lines scroll sideways instead of being cut off.
-struct Column {
-    el: gpui::Div,
+/// How the Diff pane's rows are laid out this frame (see `diff_geometry`).
+pub(super) struct Geometry {
+    pub mono: SharedString,
+    /// Width of one monospace character at the code size.
+    pub char_w: f32,
+    /// Width of one line-number column.
+    pub num_w: f32,
+    /// Room for text in one column (the whole row, or one half), in pixels.
+    pub text_w: f32,
+    /// How far the lines can scroll sideways, and how far they are.
+    pub max_hx: f32,
+    pub hx: f32,
+    pub wrap: bool,
 }
 
-impl Column {
-    fn new(mono: &SharedString) -> Self {
-        Self {
-            el: div()
-                .flex()
-                .flex_col()
-                .flex_none()
-                .min_w_full()
-                .font_family(mono.clone())
-                .text_size(px(12.)),
+impl Geometry {
+    /// Height of a diff line: one row, or as many as it wraps onto.
+    pub fn line_h(&self, text: &str) -> f32 {
+        if !self.wrap {
+            return ROW_H;
         }
+        let width = columns(text) as f32 * self.char_w;
+        (width / self.text_w.max(1.)).ceil().max(1.) * ROW_H
     }
 
-    fn push(&mut self, row: AnyElement) {
-        self.el = std::mem::replace(&mut self.el, div()).child(row);
+    /// Where a character column starts, from the left of the text area
+    /// (before sideways scrolling).
+    pub fn column_x(&self, col: usize) -> f32 {
+        TEXT_PAD_L + col as f32 * self.char_w
     }
-
-    fn finish(self) -> gpui::Div {
-        self.el
-    }
-}
-
-/// A container that scrolls sideways with Shift+wheel (or a sideways
-/// wheel), leaving plain wheel turns to the pane's vertical scroll.
-fn h_scroll(id: SharedString, handle: &gpui::ScrollHandle) -> gpui::Stateful<gpui::Div> {
-    let mut el = div().id(id).flex().overflow_x_scroll().track_scroll(handle);
-    el.style().restrict_scroll_to_axis = Some(true);
-    el
 }
 
 /// How diff lines are drawn: colours, search hits, syntax.
@@ -706,6 +909,7 @@ struct LinePaint<'a> {
     del_bg: Rgba,
     hit_bg: Rgba,
     current_bg: Rgba,
+    geo: &'a Geometry,
     theme: &'a Theme,
 }
 
@@ -730,28 +934,58 @@ impl LinePaint<'_> {
         gpui::StyledText::new(text).with_highlights(marks)
     }
 
+    /// A line number; it stays put while the text scrolls sideways.
     fn number(&self, n: Option<u32>) -> gpui::Div {
         div()
+            .flex()
             .flex_none()
-            .w(px(42.))
+            .justify_end()
+            .items_center()
+            .w(px(self.geo.num_w))
+            .h(px(ROW_H))
             .pr_2()
-            .text_right()
             .text_color(self.theme.text_faint)
             .child(n.map(|n| n.to_string()).unwrap_or_default())
     }
 
-    fn row(&self, bg: Option<Rgba>, bar: Option<Rgba>) -> gpui::Div {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(ROW_H))
-            .when_some(bg, |d, bg| d.bg(bg))
-            .child(div().flex_none().w(px(3.)).h_full().when_some(bar, |d, bar| d.bg(bar)))
+    /// The coloured bar at the left edge of a changed line.
+    fn bar(&self, bar: Option<Rgba>) -> gpui::Div {
+        div().flex_none().w(px(BAR_W)).when_some(bar, |d, bar| d.bg(bar))
     }
 
+    /// The text: wrapped, or one line clipped to the column and moved by the
+    /// sideways scroll.
     fn text_cell(&self, text: gpui::StyledText) -> gpui::Div {
-        div().flex_none().pl_2().pr_4().whitespace_nowrap().text_color(self.theme.text).child(text)
+        if self.geo.wrap {
+            return div()
+                .flex_1()
+                .min_w_0()
+                .pl(px(TEXT_PAD_L))
+                .pr(px(TEXT_PAD_R))
+                .text_color(self.theme.text)
+                .child(text);
+        }
+        div().flex_1().min_w_0().h(px(ROW_H)).overflow_hidden().child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h_full()
+                .ml(px(-self.geo.hx))
+                .pl(px(TEXT_PAD_L))
+                .pr(px(TEXT_PAD_R))
+                .whitespace_nowrap()
+                .text_color(self.theme.text)
+                .child(text),
+        )
+    }
+
+    fn colours(&self, kind: LineKind) -> (Option<Rgba>, Option<Rgba>) {
+        match kind {
+            LineKind::Added => (Some(self.add_bg), Some(self.theme.diff_add)),
+            LineKind::Removed => (Some(self.del_bg), Some(self.theme.diff_del)),
+            LineKind::Context => (None, None),
+        }
     }
 
     /// Old and new numbers, then the line.
@@ -762,44 +996,60 @@ impl LinePaint<'_> {
         state: &mut bhippi_ui::syntax::LineState,
     ) -> AnyElement {
         let line = &diff.lines[ix];
-        let (bg, bar) = match line.kind {
-            LineKind::Added => (Some(self.add_bg), Some(self.theme.diff_add)),
-            LineKind::Removed => (Some(self.del_bg), Some(self.theme.diff_del)),
-            LineKind::Context => (None, None),
-        };
-        self.row(bg, bar)
+        let (bg, bar) = self.colours(line.kind);
+        div()
+            .flex()
+            .flex_none()
+            .w_full()
+            .min_h(px(ROW_H))
+            .when_some(bg, |d, bg| d.bg(bg))
+            .child(self.bar(bar))
             .child(self.number(line.old))
             .child(self.number(line.new))
             .child(self.text_cell(self.text(ix, &line.text, state)))
             .into_any_element()
     }
 
+    /// Both halves of a side-by-side row, drawn as one row so they stay
+    /// level when lines wrap.
+    fn split_row(
+        &self,
+        diff: &FileDiff,
+        left: Option<usize>,
+        right: Option<usize>,
+        left_state: &mut bhippi_ui::syntax::LineState,
+        right_state: &mut bhippi_ui::syntax::LineState,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_none()
+            .w_full()
+            .min_h(px(ROW_H))
+            .child(self.half(diff, left, Side::Old, left_state))
+            .child(div().flex_none().w(px(1.)).bg(self.theme.border))
+            .child(self.half(diff, right, Side::New, right_state))
+            .into_any_element()
+    }
+
     /// One half of a side-by-side row; an empty half is a shaded gap.
-    fn side_row(
+    fn half(
         &self,
         diff: &FileDiff,
         ix: Option<usize>,
         side: Side,
         state: &mut bhippi_ui::syntax::LineState,
-    ) -> AnyElement {
+    ) -> gpui::Div {
+        let half = div().flex().flex_1().flex_basis(relative(0.)).min_w_0();
         let Some(ix) = ix else {
-            return div()
-                .flex_none()
-                .h(px(ROW_H))
-                .bg(tint(self.theme.bg_raised, 0.45))
-                .into_any_element();
+            return half.bg(tint(self.theme.bg_raised, 0.45));
         };
         let line = &diff.lines[ix];
-        let (bg, bar) = match (line.kind, side) {
-            (LineKind::Removed, _) => (Some(self.del_bg), Some(self.theme.diff_del)),
-            (LineKind::Added, _) => (Some(self.add_bg), Some(self.theme.diff_add)),
-            (LineKind::Context, _) => (None, None),
-        };
+        let (bg, bar) = self.colours(line.kind);
         let number = if side == Side::Old { line.old } else { line.new };
-        self.row(bg, bar)
+        half.when_some(bg, |d, bg| d.bg(bg))
+            .child(self.bar(bar))
             .child(self.number(number))
             .child(self.text_cell(self.text(ix, &line.text, state)))
-            .into_any_element()
     }
 }
 

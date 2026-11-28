@@ -2,7 +2,9 @@
 //! (1 px border, 8 px corners, 20 px padding), a 16 px semibold title, muted
 //! 13 px body text and a right-aligned row of 28 px buttons.
 
-use gpui::{Div, ElementId, FontWeight, MouseButton, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    Div, ElementId, FontWeight, MouseButton, SharedString, Stateful, div, prelude::*, px, relative,
+};
 
 use crate::icons::{Icon, icon};
 use crate::theme::{BUTTON_H, RADIUS, RADIUS_SM, TEXT_UI, Theme};
@@ -21,6 +23,9 @@ pub fn card(id: impl Into<ElementId>, width: f32, theme: &Theme) -> Stateful<Div
         .id(id.into())
         .occlude()
         .w(px(width))
+        // Narrow windows: the card shrinks with the window instead of
+        // running off its edges.
+        .max_w(relative(0.95))
         .flex()
         .flex_col()
         .gap_3()

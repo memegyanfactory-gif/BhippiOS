@@ -47,7 +47,7 @@ impl Workspace {
     pub(super) fn render_session(
         &self,
         theme: &Theme,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(chat_id) = self.focused_chat_id() else {
@@ -251,19 +251,18 @@ impl Workspace {
         // Background tasks.
         let tasks = self.render_task_summary(&chat_id, theme, cx);
 
-        div()
+        let body = div()
             .id("session-pane")
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
             .child(self.section(Section::Environment, None, env, theme, cx))
             .child(self.section(Section::Context, context_summary, context_body, theme, cx))
             .child(self.section(Section::Connectors, connectors_summary, connectors, theme, cx))
             .child(self.section(Section::Changes, None, changes, theme, cx))
-            .child(self.section(Section::Tasks, None, tasks, theme, cx))
-            .into_any_element()
+            .child(self.section(Section::Tasks, None, tasks, theme, cx));
+        super::panels::pane_scroll("session", body, theme, window, cx)
     }
 
     /// A section with a clickable 13 px heading that folds its body away.
@@ -438,9 +437,24 @@ fn env_row(
         .overflow_hidden()
         .text_size(px(TEXT_UI))
         .child(icon(glyph).size(px(15.)).text_color(theme.text_muted))
-        .child(div().flex_none().max_w(px(170.)).truncate().child(value))
+        .child(
+            div()
+                .id(gpui::SharedString::from(format!("env-{value}")))
+                .flex_none()
+                .max_w(px(170.))
+                .ellipsis()
+                .tooltip(bhippi_ui::kit::tooltip(value.clone()))
+                .child(value),
+        )
         .children(secondary.filter(|s| !s.is_empty()).map(|s| {
-            div().flex_1().min_w_0().ellipsis().text_color(theme.text_faint).child(format!("· {s}"))
+            div()
+                .id(gpui::SharedString::from(format!("env-more-{s}")))
+                .flex_1()
+                .min_w_0()
+                .ellipsis()
+                .text_color(theme.text_faint)
+                .tooltip(bhippi_ui::kit::tooltip(s.clone()))
+                .child(format!("· {s}"))
         }))
 }
 

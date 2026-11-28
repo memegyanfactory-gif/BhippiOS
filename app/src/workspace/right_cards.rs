@@ -114,6 +114,10 @@ pub fn context_share(used: u64, limit: u64) -> Option<(f32, u8)> {
     })
 }
 
+/// Room the chats and panels keep beside the right column; below it the
+/// column steps aside.
+const MIN_SURFACE_W: f32 = 560.;
+
 impl Workspace {
     pub(super) fn load_right_cards(&mut self) {
         self.right_folds =
@@ -123,6 +127,7 @@ impl Workspace {
     /// The column is on screen now.
     pub fn right_column_visible(&self) -> bool {
         shown(self.panels.right, self.focused_chat_id().is_some())
+            && (!self.panels.right_squeezed.get() || self.panels.right_forced.get())
     }
 
     /// Which rounded corners of the working surface a panel at `rect`
@@ -134,6 +139,24 @@ impl Workspace {
         [tl, tr && right, br && right, bl]
     }
 
+    /// Steps the column aside while the window leaves the chats and panels
+    /// less than `MIN_SURFACE_W` beside it (a narrow window, a wide
+    /// sidebar), and brings it back once there is room. Reads the surface
+    /// as last laid out, plus the column if it was drawn then.
+    pub(super) fn update_right_squeeze(&mut self) {
+        let (surface_w, _) = self.panels.surface_size();
+        if surface_w <= 0. {
+            return;
+        }
+        let total = surface_w + if self.panels.right_drawn.get() { RIGHT_COLUMN_W } else { 0. };
+        let squeezed = total - RIGHT_COLUMN_W < MIN_SURFACE_W;
+        if !squeezed {
+            self.panels.right_forced.set(false);
+        }
+        self.panels.right_squeezed.set(squeezed);
+        self.panels.right_drawn.set(self.right_column_visible());
+    }
+
     /// The top bar's Session toggle: shows or hides the column.
     pub fn toggle_right_column(&mut self, cx: &mut Context<Self>) {
         self.set_right_column(!self.right_column_visible(), cx);
@@ -141,6 +164,9 @@ impl Workspace {
 
     pub fn set_right_column(&mut self, on: bool, cx: &mut Context<Self>) {
         self.panels.right = on;
+        // Asked for while the window is too narrow: shown anyway, until the
+        // window has room again.
+        self.panels.right_forced.set(on && self.panels.right_squeezed.get());
         if on {
             self.refresh_changes(cx);
         }
@@ -405,7 +431,14 @@ impl Workspace {
 
 /// `icon  value · secondary`, one line.
 fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> impl IntoElement {
+    // Cut values (a long branch or folder) show whole on hover.
+    let full = match secondary.as_deref() {
+        Some(s) if !s.is_empty() => format!("{value} · {s}"),
+        _ => value.clone(),
+    };
     div()
+        .id(gpui::SharedString::from(format!("card-row-{full}")))
+        .tooltip(bhippi_ui::kit::tooltip(full))
         .flex()
         .items_center()
         .gap(px(SPACE_MD))
@@ -414,7 +447,7 @@ fn row(glyph: Icon, value: String, secondary: Option<String>, theme: &Theme) -> 
         .overflow_hidden()
         .text_size(px(TEXT_UI))
         .child(icon(glyph).size(px(ICON_SM)).flex_none().text_color(theme.text_muted))
-        .child(div().flex_none().max_w(px(150.)).truncate().child(value))
+        .child(div().flex_none().max_w(px(150.)).ellipsis().child(value))
         .children(secondary.filter(|s| !s.is_empty()).map(|s| {
             div()
                 .flex_1()

@@ -684,12 +684,18 @@ impl Shell {
         let body = self.render_page(current, window, cx);
         ROW_QUERY.with(|q| *q.borrow_mut() = None);
 
-        let nav = self.render_settings_nav(&shown, current, &query, search, &theme, cx);
+        let nav = self.render_settings_nav(&shown, current, &query, search, window, cx);
+        let page_bar = bhippi_ui::scrollbar::for_handle(
+            "settings-body-bar",
+            bhippi_ui::scrollbar::Axis::Vertical,
+            &self.settings.scroll,
+            &theme,
+            window,
+            cx,
+        );
         let content = div()
             .id("settings-body")
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.settings.scroll)
             .child(
@@ -740,7 +746,15 @@ impl Shell {
                     // Clicks inside stay inside.
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .child(nav)
-                    .child(content)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .child(content)
+                            .children(page_bar),
+                    )
                     .child(div().absolute().top(px(SPACE_LG)).right(px(SPACE_LG)).child(close))
                     .children(confirm_reset),
             )
@@ -786,17 +800,18 @@ impl Shell {
         current: Section,
         query: &str,
         search: Entity<TextInput>,
-        theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // The sheet's own look (as in `render_settings`).
+        let theme = &glass::theme();
         let update_dot = self.update_badge().is_some();
         let mut list = div()
             .id("settings-nav")
             .flex()
             .flex_col()
             .gap(px(SPACE_2XS))
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.settings.nav_scroll)
             .px(px(SPACE_MD))
@@ -878,7 +893,16 @@ impl Shell {
             .child(logo)
             .child(self.render_scope(theme, cx))
             .child(div().px(px(SPACE_LG)).pb(px(SPACE_SM)).child(field))
-            .child(list)
+            .child(div().relative().flex().flex_col().flex_1().min_h_0().child(list).children(
+                bhippi_ui::scrollbar::for_handle(
+                    "settings-nav-bar",
+                    bhippi_ui::scrollbar::Axis::Vertical,
+                    &self.settings.nav_scroll,
+                    theme,
+                    window,
+                    cx,
+                ),
+            ))
             .child(self.render_nav_cards(theme, cx))
             .into_any_element()
     }
