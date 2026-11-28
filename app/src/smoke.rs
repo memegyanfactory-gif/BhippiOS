@@ -1807,7 +1807,8 @@ fn orchestrator_check(
     let state_settings = wait_state(11, "Showing: settings › Voice")?;
     call(12, "app_navigate", json!({ "target": "home" }))?;
     let state_home = wait_state(13, "Showing: projects window")?;
-    if !state_home.contains("This run: 1 of 6 chats started, spent $0.00 of $5.00.") {
+    // No budget and no chat limit by default (0d1f157).
+    if !state_home.contains("This run: 1 chat started, spent $0.00 (no limit).") {
         return Err(format!("app_state's run line: {state_home}"));
     }
     match call(14, "app_navigate", json!({ "target": "kitchen" })) {
