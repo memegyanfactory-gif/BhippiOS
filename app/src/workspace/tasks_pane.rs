@@ -335,14 +335,25 @@ impl Workspace {
                 cx.notify();
             }),
         );
-        let clear = hover_box("tasks-clear-box", theme)
-            .child(clear)
-            .tooltip(bhippi_ui::kit::tooltip("Clear finished"))
-            .into_any_element();
+        // Only when there is something finished to clear.
+        let clear = (!finished.is_empty()).then(|| {
+            hover_box("tasks-clear-box", theme)
+                .child(clear)
+                .tooltip(bhippi_ui::kit::tooltip("Clear finished"))
+                .into_any_element()
+        });
         let header = if in_session {
-            self.subview_header("Background tasks", Some(clear), theme, cx)
+            self.subview_header("Background tasks", clear, theme, cx)
         } else {
-            div().flex().flex_none().justify_end().px_2().pt_1().child(clear).into_any_element()
+            div()
+                .flex()
+                .flex_none()
+                .justify_end()
+                .h(px(30.))
+                .px_2()
+                .pt_1()
+                .children(clear)
+                .into_any_element()
         };
 
         if running.is_empty() && finished.is_empty() {
@@ -467,7 +478,7 @@ impl Workspace {
                     .gap_1()
                     .cursor_pointer()
                     .text_size(px(TEXT_UI))
-                    .child(div().min_w_0().truncate().child(task_label(&task.description)))
+                    .child(div().min_w_0().ellipsis().child(task_label(&task.description)))
                     .child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_faint))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if task_kind_is_agent(this, &open_chat, &open_id, cx) {
@@ -630,7 +641,7 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .text_size(px(TEXT_UI))
-                .child(div().min_w_0().truncate().child(step.label.clone()))
+                .child(div().min_w_0().ellipsis().child(step.label.clone()))
                 .child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_faint))
                 .child(div().flex_1())
                 .child(time)
@@ -917,7 +928,7 @@ impl Workspace {
             .gap_2()
             .min_w_0()
             .child(div().size(px(8.)).flex_none().rounded_full().bg(task_color(task.state, theme)))
-            .child(div().min_w_0().truncate().child(task_label(&task.description)));
+            .child(div().min_w_0().ellipsis().child(task_label(&task.description)));
         let header = self.subview_header(title, None, theme, cx);
         let meta = div()
             .flex()

@@ -70,6 +70,20 @@ pub(super) struct Panels {
     /// The surface corners each panel touched when the chats were last
     /// told (they round their own).
     corners_for: Vec<(PanelKey, [bool; 4])>,
+    /// The window is too narrow for the right column beside the chats:
+    /// it steps aside until there is room again (the user's choice stays).
+    pub right_squeezed: Cell<bool>,
+    /// The right column was drawn last frame (the surface measured without it).
+    pub right_drawn: Cell<bool>,
+    /// The user turned the column on while squeezed: it shows anyway.
+    pub right_forced: Cell<bool>,
+}
+
+impl Panels {
+    /// The working surface's size in px, as last laid out.
+    pub fn surface_size(&self) -> (f32, f32) {
+        self.surface.get()
+    }
 }
 
 impl Default for Panels {
@@ -90,6 +104,9 @@ impl Default for Panels {
             saved_line: None,
             meta: HashMap::new(),
             corners_for: Vec::new(),
+            right_squeezed: Cell::new(false),
+            right_drawn: Cell::new(false),
+            right_forced: Cell::new(false),
         }
     }
 }
@@ -585,8 +602,13 @@ impl Workspace {
             // the diff when wide enough; dividers keep panels' minimums).
             .child(
                 canvas(
-                    move |bounds, _, _| {
-                        surface.set((f32::from(bounds.size.width), f32::from(bounds.size.height)));
+                    move |bounds, window, _| {
+                        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        // A new size (the window resized) is drawn again, so
+                        // rules that read it (the right column) catch up.
+                        if surface.replace(size) != size {
+                            window.request_animation_frame();
+                        }
                     },
                     |_, _, _, _| {},
                 )
@@ -896,7 +918,19 @@ pub(super) fn header_strip(glyph: Icon, title: SharedString, theme: &Theme) -> g
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.text)
         .child(icon(glyph).size(px(ICON_SM)).text_color(theme.text_muted))
-        .child(div().min_w_0().truncate().child(title))
+        .child({
+            use bhippi_ui::kit::Ellipsis as _;
+            div()
+                .id(SharedString::from(format!("panel-title-{title}")))
+                .min_w(px(48.))
+                .flex_shrink()
+                .ellipsis()
+                // Long titles (a branch) may be cut; the whole one shows on hover.
+                .when(title.chars().count() > 16, |d| {
+                    d.tooltip(bhippi_ui::kit::tooltip(title.clone()))
+                })
+                .child(title)
+        })
         .child(div().flex_1().min_w(px(SPACE_XS)))
 }
 
@@ -935,4 +969,17 @@ fn divider_grip(d: Divider, theme: &Theme, cx: &mut Context<Workspace>) -> AnyEl
             .cursor(CursorStyle::ResizeRow),
     }
     .into_any_element()
+}
+
+/// A pane's scrolling body (`scroller`: `overflow_y_scroll()` and
+/// `size_full()`) filling the rest of the pane, with a thin scrollbar.
+pub(super) fn pane_scroll(
+    key: &str,
+    scroller: gpui::Stateful<gpui::Div>,
+    theme: &Theme,
+    window: &mut gpui::Window,
+    cx: &mut gpui::App,
+) -> AnyElement {
+    let frame = div().flex().flex_col().flex_1().min_w_0().min_h_0();
+    bhippi_ui::scrollbar::vertical(key, frame, scroller, theme, window, cx).into_any_element()
 }

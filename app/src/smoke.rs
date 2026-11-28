@@ -26,6 +26,12 @@
 //!   (the orb thinking after a turn was sent), `voice-speaking` (the orb
 //!   speaking a made-up reply sentence). No mic is opened, nothing is
 //!   spoken and Deepgram is not called.
+//!   Brain (2026-11-28): `settings-memory` (Settings › Memory with made-up
+//!   memories of each kind, in the run's throwaway data folder),
+//!   `settings-voice-personality` (Settings › Voice scrolled to its
+//!   Personality card), `voice-gist` (the bubble after a made-up spoken
+//!   exchange: the card saying the reply's short spoken line, the full
+//!   reply in the panel with that line as its caption; nothing is spoken).
 //!   `settings-computer`: Settings › Computer use (left off);
 //!   `computer-banner` or `computer-overlay`: the in-control look in the
 //!   app window as it would be (the green glow with travelling comets, the
@@ -64,6 +70,11 @@
 //!   Browser pane (nobody waits on it); `download-bar`: made-up download
 //!   bars (asking, saving, saved; nothing is downloaded); `pane-diff-split`:
 //!   the side-by-side diff; `pane-diff-search`: the diff with "line" searched;
+//!   (QA pass, 2026-11-28) `pane-diff-hscroll` and `pane-diff-split-hscroll`
+//!   (long lines scrolled sideways, numbers fixed), `pane-diff-wrap`,
+//!   `pane-diff-search-far` (a hit far right, searched once loaded),
+//!   `pane-diff-long` and `pane-files-long` (a long branch, a deeply nested
+//!   file with a long name and long lines, a 140-line file);
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
@@ -130,6 +141,17 @@
 //!   "1 subagent working"), `chat-qa` (the QA button's second pass running:
 //!   pass chips in the transcript, "QA pass 2 of 2 · …" on the live line,
 //!   Stop QA in the composer).
+//!   File cards (2026-11-28): `chat-file-cards` (a finished turn that
+//!   created todo.md and edited two files: the turn's file cards),
+//!   `chat-file-view` (the side view open on todo.md, rendered) and
+//!   `chat-file-view-diff` (the side view on settings.rs with its diff).
+//!   The files live in a demo folder in the run's own data folder.
+//!   Message actions (2026-11-28): `message-actions` (the newest message's
+//!   row: "2 minutes ago", Fork, Rewind, Edit, Copy), `rewind-menu` (its
+//!   Rewind menu open), `rewind-confirm` (the "Restore both" confirm with
+//!   made-up files), `edit-message` (the message in its edit box),
+//!   `reply-actions` (the reply's Copy, Retry and time under an
+//!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -293,8 +315,14 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" => {
+                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
+                    | "rewind-confirm" | "edit-message" | "reply-actions" => {
                         let demo = match show.as_str() {
+                            "message-actions" => bhippi_ui::ChatDemo::MessageActions,
+                            "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
+                            "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
+                            "edit-message" => bhippi_ui::ChatDemo::EditMessage,
+                            "reply-actions" => bhippi_ui::ChatDemo::ReplyActions,
                             "home" => bhippi_ui::ChatDemo::Home,
                             "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
@@ -324,6 +352,11 @@ pub fn run(
                                 | "plan-card"
                                 | "chat-plan-live"
                                 | "chat-qa"
+                                | "message-actions"
+                                | "rewind-menu"
+                                | "rewind-confirm"
+                                | "edit-message"
+                                | "reply-actions"
                                 | "home-draft"
                         ) && let Some(id) = workspace.open_chats().1
                         {
@@ -333,6 +366,20 @@ pub fn run(
                             workspace.open_chats().1.and_then(|id| workspace.chat_view(&id).cloned())
                         {
                             view.update(cx, |v, cx| v.demo(demo, window, cx));
+                        }
+                    }
+                    // File cards (2026-11-28): a turn that created todo.md and
+                    // edited two files, in a demo folder of the run's own; the
+                    // side view on the markdown file, or on an edit's diff.
+                    "chat-file-cards" | "chat-file-view" | "chat-file-view-diff" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                            let open = match show.as_str() {
+                                "chat-file-view" => Some(0),
+                                "chat-file-view-diff" => Some(1),
+                                _ => None,
+                            };
+                            workspace.demo_file_cards(&id, open, window, cx);
                         }
                     }
                     "machine-menu" => workspace.demo_bottom_menu(false, cx),
@@ -436,13 +483,20 @@ pub fn run(
                                 let _ = std::fs::write(dir.join("notes.txt"), "a new file\n");
                                 let _ = std::fs::create_dir_all(dir.join("src"));
                                 let _ = std::fs::write(dir.join("src").join("main.rs"), DEMO_RUST);
+                                // `pane-diff-long`, `pane-files-long`: long names and lines.
+                                if show.ends_with("-long") {
+                                    write_long_files(&dir);
+                                }
                             }
                             // `pane-code`: the Files pane on a Rust file, for syntax colours.
                             let code = show == "pane-code" || show.starts_with("pane-editor");
                             let tabs = match show.as_str() {
                                 "pane-code" => "files".to_string(),
                                 editor if editor.starts_with("pane-editor") => "files".to_string(),
-                                "pane-diff-split" | "pane-diff-search" => "diff".to_string(),
+                                "pane-diff-split" | "pane-diff-search" | "pane-diff-hscroll"
+                                | "pane-diff-split-hscroll" | "pane-diff-wrap"
+                                | "pane-diff-long" | "pane-diff-search-far" => "diff".to_string(),
+                                "pane-files-long" => "files".to_string(),
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 other => other.trim_start_matches("pane-").to_string(),
                             };
@@ -450,6 +504,21 @@ pub fn run(
                             match show.as_str() {
                                 "pane-diff-split" => workspace.set_diff_split(true, window, cx),
                                 "pane-diff-search" => workspace.demo_diff_search("line", window, cx),
+                                // Long lines scrolled sideways (numbers stay put).
+                                "pane-diff-hscroll" => workspace.demo_diff_hscroll(260., cx),
+                                "pane-diff-split-hscroll" => {
+                                    workspace.set_diff_split(true, window, cx);
+                                    workspace.demo_diff_hscroll(200., cx);
+                                }
+                                "pane-diff-wrap" => workspace.set_diff_wrap(true, window, cx),
+                                // A hit far to the right: the lines scroll to it.
+                                "pane-diff-search-far" => {
+                                    workspace.demo_diff_search_later("sideways", window, cx)
+                                }
+                                "pane-diff-long" => workspace.demo_diff_branch(
+                                    "feature/a-really-long-branch-name-for-the-diff-header-to-cut",
+                                    cx,
+                                ),
                                 // A tab titled Claude (cmd, nothing signed in): the /voice tap hint.
                                 "pane-claude-voice" => workspace.demo_claude_terminal(window, cx),
                                 // A shell prints a dev server's address (only an echo).
@@ -467,7 +536,13 @@ pub fn run(
                                     workspace.open_file("README.md", window, cx);
                                 }
                                 workspace.open_file(
-                                    if code { "src/main.rs" } else { "README.md" },
+                                    if show == "pane-files-long" {
+                                        "src/components/settings-and-preferences/a-folder-with-a-rather-long-name/component_with_a_really_long_file_name_for_testing_ellipsis.rs"
+                                    } else if code {
+                                        "src/main.rs"
+                                    } else {
+                                        "README.md"
+                                    },
                                     window,
                                     cx,
                                 );
@@ -705,6 +780,19 @@ pub fn run(
                 "focus-settings" => shell.open_settings(Section::General, cx),
                 "settings-agents" => shell.open_settings(Section::Providers, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),
+                "settings-memory" => {
+                    shell.demo_memories(cx);
+                    shell.open_settings(Section::Memory, cx);
+                }
+                "settings-voice-personality" => {
+                    shell.open_settings(Section::Voice, cx);
+                    shell.scroll_settings_down(980.);
+                }
+                // A made-up spoken exchange; no mic, no speech, no model.
+                "voice-gist" => {
+                    shell.open_orchestrator(cx);
+                    shell.demo_spoken_reply(cx);
+                }
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
                 "settings-voice-wake" => {
                     shell.open_settings(Section::Voice, cx);
@@ -871,6 +959,8 @@ async fn check(
         // A failed action must surface as a visible error, not vanish.
         let bad = workspace.create_chat("no-such-project", OpenMode::Split, window, cx).is_some();
         let shown_error = workspace.error().map(str::to_string);
+        // Seen; the made-up error must not sit over the screens shown later.
+        workspace.dismiss_error(cx);
 
         // Everyone talks at once (one chat only with a real agent, to spare its usage).
         let talkers = if real_agent { &chat_ids[..1] } else { &chat_ids[..] };
@@ -1917,6 +2007,29 @@ fn mcp_check(host: &str, token: &str, chat: &str) -> Result<serde_json::Value, S
 
 /// The test repo's README: enough lines that a two-line edit leaves
 /// unchanged runs to fold in the Diff pane.
+/// Edge cases for the panes: a deeply nested file with a very long name and
+/// very long lines, and a long log file (three-digit line numbers).
+fn write_long_files(dir: &std::path::Path) {
+    let deep = dir
+        .join("src")
+        .join("components")
+        .join("settings-and-preferences")
+        .join("a-folder-with-a-rather-long-name");
+    let _ = std::fs::create_dir_all(&deep);
+    let long_line = |n: usize| {
+        format!(
+            "    let value_{n} = compute_something_with_a_long_name(first_argument, second_argument, third_argument) + another_function_call(with, many, arguments, that, keep, going) * 42; // end of line {n}"
+        )
+    };
+    let body: Vec<String> = (1..=12).map(long_line).collect();
+    let _ = std::fs::write(
+        deep.join("component_with_a_really_long_file_name_for_testing_ellipsis.rs"),
+        body.join("\n") + "\n",
+    );
+    let log: Vec<String> = (1..=140).map(|n| format!("log line {n}: ok")).collect();
+    let _ = std::fs::write(dir.join("build-output.log"), log.join("\n") + "\n");
+}
+
 fn readme_lines() -> Vec<String> {
     let mut lines = vec!["# Demo".to_string(), String::new()];
     lines.extend((3..=30).map(|n| format!("Line {n} of the demo readme.")));

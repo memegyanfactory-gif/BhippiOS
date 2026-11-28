@@ -299,8 +299,8 @@ mod tests {
 
         assert!(free.to_lowercase().contains("browser"), "{free}");
 
-        let phrases = crate::wake::WakeMatcher::phrases();
         let matcher = crate::wake::WakeMatcher::default();
+        let phrases = matcher.phrases();
         let wake = speech.transcribe(&say("Chamunda"), &phrases).unwrap();
         eprintln!("wake: {wake:?}");
         assert_eq!(matcher.detect(&wake), Some(crate::wake::WakeEvent::Open), "{wake}");

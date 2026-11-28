@@ -673,7 +673,9 @@ pub const NUDGE_LONG: &str = "Want me to go ahead?";
 /// Said when Bhippi asked something and the user is quiet.
 pub const NUDGE_QUIET: &str = "Take your time.";
 /// Said (and shown) when listening stops because nobody spoke.
-pub const IDLE_GOODBYE: &str = "I'll be here. Say Chamunda when you're ready.";
+pub fn idle_goodbye(wake_word: &str) -> String {
+    format!("I'll be here. Say {wake_word} when you're ready.")
+}
 
 /// When Bhippi may gently chime in during the user's turn: at most once
 /// per turn, and only with the setting on.

@@ -94,6 +94,8 @@ struct ScriptedAdapter {
     logins: Arc<Mutex<HashMap<String, bhippi_protocol::AccountIdentity>>>,
     /// The environments `account_status` and `sign_out` ran with, in order.
     auth_calls: AuthCalls,
+    /// Rewinds and forks its own sessions (like Claude Code).
+    native: bool,
 }
 
 impl ScriptedAdapter {
@@ -112,6 +114,7 @@ impl ScriptedAdapter {
             report_limits: false,
             logins: Arc::default(),
             auth_calls: Arc::default(),
+            native: false,
         }
     }
 }
@@ -125,7 +128,7 @@ impl AgentAdapter for ScriptedAdapter {
         "Scripted"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
+        Capabilities { rewind: self.native, fork: self.native, ..Capabilities::default() }
     }
     async fn detect(&self) -> Option<Install> {
         None
@@ -178,6 +181,7 @@ impl AgentAdapter for ScriptedAdapter {
         let controls = self.controls.clone();
         let files = self.files.clone();
         let report_limits = self.report_limits;
+        let native = self.native;
 
         tokio::spawn(async move {
             let status = |status| AgentEvent::Status { status };
@@ -191,6 +195,16 @@ impl AgentAdapter for ScriptedAdapter {
                 let input = match command {
                     SessionCommand::Send(input) => input,
                     SessionCommand::Dispose => return,
+                    SessionCommand::RewindConversation { message_id } => {
+                        let error = (!native).then(|| "cannot".to_string());
+                        lock(&controls).push(SessionCommand::RewindConversation {
+                            message_id: message_id.clone(),
+                        });
+                        let _ = events
+                            .send(AgentEvent::ConversationRewound { message_id, error })
+                            .await;
+                        continue;
+                    }
                     other => {
                         lock(&controls).push(other);
                         continue;
@@ -2254,7 +2268,12 @@ fn a_run_spends_what_its_chats_report() {
         store.append_event(&lead, &usage(9.)).unwrap();
     }
     assert!((hub.run_spent(&lead) - 5.).abs() < 1e-9);
-    assert!(hub.run_budget(&lead).is_reached(), "$5.00 of the default $5.00");
+    // No budget by default: spending never stops a run on its own.
+    assert!(!hub.run_budget(&lead).is_reached(), "no limit by default");
+    crate::orchestrator::OrchestratorSettings { budget_cents: 500, ..Default::default() }
+        .save(&lock(&h.store))
+        .unwrap();
+    assert!(hub.run_budget(&lead).is_reached(), "$5.00 of a $5.00 budget the user set");
     crate::orchestrator::OrchestratorSettings { budget_cents: 0, ..Default::default() }
         .save(&lock(&h.store))
         .unwrap();
@@ -2541,4 +2560,360 @@ fn a_chat_pinned_to_an_account_runs_its_next_turn_there() {
     ));
     assert!(h.core.set_chat_account("no-chat", None).is_err());
     assert_eq!(h.chat_account(0).as_deref(), Some("B"));
+}
+
+#[test]
+fn a_finished_turn_is_remembered_as_activity() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("world");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let activity = lock(&h.store).memories_of_kind(bhippi_store::MemoryKind::Activity).unwrap();
+    assert_eq!(activity.len(), 1, "{activity:?}");
+    let text = &activity[0].text;
+    assert!(text.contains(" in demo-app (Scripted) finished: Hello, world"), "{text}");
+    // The same chat again soon after: its entry is updated, not repeated.
+    h.send("again");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let activity = lock(&h.store).memories_of_kind(bhippi_store::MemoryKind::Activity).unwrap();
+    assert_eq!(activity.len(), 1);
+    assert!(activity[0].text.ends_with("Hello, again"), "{}", activity[0].text);
+}
+
+#[test]
+fn the_orchestrator_gets_the_brains_context_when_it_changes() {
+    use bhippi_store::{MemoryKind, MemorySource};
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.hidden_project(r"D:\data\orchestrator", "Orchestrator").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    store.add_memory(MemoryKind::Person, "Goes by Sam", MemorySource::User, None).unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let (core, updates) = Core::new(store.clone(), vec![Arc::new(adapter)]).unwrap();
+    let h = Harness {
+        core,
+        updates,
+        store,
+        target: ChatTarget {
+            chat_id: chat.id,
+            agent_id: "scripted".into(),
+            cwd: project.path.into(),
+            settings: ChatSettings::default(),
+        },
+        starts: Arc::default(),
+    };
+    // The run's own messages, not the learner's questions (asked in their own session).
+    let sent = || -> Vec<String> {
+        lock(&received).iter().filter(|t| !t.starts_with("You keep the memory")).cloned().collect()
+    };
+    h.send("hi");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("again");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let first = sent();
+    assert!(first[0].starts_with("<bhippi-context>"), "{}", first[0]);
+    assert!(first[0].contains("- Goes by Sam") && first[0].ends_with("</bhippi-context>\n\nhi"));
+    assert_eq!(first[1], "again", "unchanged: not sent again");
+    // A new memory: the next turn gets the context again.
+    lock(&h.store)
+        .add_memory(MemoryKind::Preference, "Likes short answers", MemorySource::User, None)
+        .unwrap();
+    h.send("third");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let third = sent();
+    assert!(third[2].contains("Likes short answers") && third[2].ends_with("third"));
+    // The Orchestrator's own turns are not activity.
+    let activity = lock(&h.store).memories_of_kind(MemoryKind::Activity).unwrap();
+    assert!(activity.is_empty(), "{activity:?}");
+}
+
+// ----- Rewind, edit, retry, fork -----
+
+/// The ids of the user messages in the chat's log, in order.
+fn user_ids(events: &[AgentEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::UserMessage { message_id, .. } => Some(message_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn user_texts(events: &[AgentEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::UserMessage { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn rewind_now(
+    h: &Harness,
+    message_id: &str,
+    scope: RewindScope,
+    resend: Option<(String, Vec<PathBuf>)>,
+) -> Result<RewindOutcome, String> {
+    let rx = h.core.rewind(h.target.clone(), message_id.to_string(), scope, resend);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(result) = rx.try_recv() {
+            return result;
+        }
+        assert!(std::time::Instant::now() < deadline, "the rewind never answered");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn messages_reach_the_agent_with_their_recorded_id() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let h = harness(adapter);
+    h.send("world");
+    h.collect_until(is_status(ChatStatus::Idle));
+    // The id is what Claude gets as the message's `uuid` (rewinds name it).
+    let ids = user_ids(&h.stored_events());
+    assert_eq!(ids.len(), 1);
+}
+
+#[test]
+fn a_rewind_without_native_support_starts_fresh_with_only_what_is_left() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("Make it purple");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let second = user_ids(&h.stored_events())[1].clone();
+
+    let outcome = rewind_now(&h, &second, RewindScope::Conversation, None).unwrap();
+    assert!(outcome.conversation && !outcome.native);
+    // The message goes back into the composer.
+    assert_eq!(outcome.prefill, Some(("Make it purple".to_string(), Vec::new())));
+    // The store keeps everything plus the marker; the chat forgot its session.
+    let stored = h.stored_events();
+    assert!(stored.iter().any(|e| matches!(e, AgentEvent::ConversationRewound { message_id, error: None } if *message_id == second)));
+    assert_eq!(user_texts(&bhippi_protocol::visible_events(stored)), ["Fix the login page"]);
+    assert_eq!(lock(&h.store).native_session_id(&h.target.chat_id).unwrap(), None);
+
+    // The next message starts a fresh session carrying only what is left.
+    h.send("Make it green");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let last = lock(&received).last().cloned().unwrap();
+    assert!(last.starts_with("[Continuing an earlier conversation]"), "{last}");
+    assert!(last.contains("Fix the login page"), "{last}");
+    assert!(!last.contains("purple"), "{last}");
+    assert!(last.ends_with("Make it green"), "{last}");
+    assert_eq!(lock(&h.starts).len(), 2);
+}
+
+#[test]
+fn a_native_rewind_keeps_the_session_and_asks_the_agent() {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.native = true;
+    let (received, controls) = (adapter.received.clone(), adapter.controls.clone());
+    let h = harness(adapter);
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("two");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let second = user_ids(&h.stored_events())[1].clone();
+
+    let outcome = rewind_now(&h, &second, RewindScope::Conversation, None).unwrap();
+    assert!(outcome.native);
+    assert!(lock(&controls).contains(&SessionCommand::RewindConversation { message_id: second }));
+    assert_eq!(
+        lock(&h.store).native_session_id(&h.target.chat_id).unwrap().as_deref(),
+        Some("native-1")
+    );
+    // The same session goes on; no summary is needed.
+    h.send("three");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&received).last().map(String::as_str), Some("three"));
+    assert_eq!(lock(&h.starts).len(), 1);
+}
+
+#[test]
+fn a_native_rewind_resumes_a_closed_session_first() {
+    let mut adapter = ScriptedAdapter::new(Script::ReplyThenExit);
+    adapter.native = true;
+    let controls = adapter.controls.clone();
+    let h = harness(adapter);
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let first = user_ids(&h.stored_events())[0].clone();
+    std::thread::sleep(Duration::from_millis(50));
+    let outcome = rewind_now(&h, &first, RewindScope::Conversation, None).unwrap();
+    assert!(outcome.native, "{outcome:?}");
+    let starts = lock(&h.starts);
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
+    assert_eq!(lock(&controls).len(), 1);
+}
+
+#[test]
+fn edit_resends_the_new_text_from_that_point() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("Make it purple");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let second = user_ids(&h.stored_events())[1].clone();
+
+    let resend = Some(("Make it green".to_string(), Vec::new()));
+    rewind_now(&h, &second, RewindScope::Conversation, resend).unwrap();
+    h.collect_until(is_status(ChatStatus::Idle));
+    let visible = bhippi_protocol::visible_events(h.stored_events());
+    assert_eq!(user_texts(&visible), ["Fix the login page", "Make it green"]);
+    assert!(lock(&received).last().unwrap().ends_with("Make it green"));
+}
+
+#[test]
+fn a_rewind_is_refused_while_a_turn_runs() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    h.send("long job");
+    holds.wait_held("long job");
+    let id = user_ids(&h.stored_events())[0].clone();
+    let refused = rewind_now(&h, &id, RewindScope::Both, None);
+    assert_eq!(refused, Err("Stop the turn first.".to_string()));
+    holds.finish("long job");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::ConversationRewound { .. })));
+}
+
+#[test]
+fn stopping_a_turn_records_that_the_user_interrupted_it() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    h.send("long job");
+    holds.wait_held("long job");
+    h.core.interrupt(&h.target.chat_id);
+    h.collect_until(|e| matches!(e, AgentEvent::TurnInterrupted));
+    holds.finish("long job");
+}
+
+/// A scratch folder removed when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("bhippi-core-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn code_is_checkpointed_before_each_turn_and_restores_without_losing_work() {
+    let (root, work) = (TempDir::new("ckpt"), TempDir::new("work"));
+    let mut h = harness(ScriptedAdapter::new(Script::Reply));
+    h.target.cwd = work.0.clone();
+    h.core.set_checkpoints_root(Some(root.0.clone()));
+    std::fs::write(work.0.join("app.rs"), "v1\n").unwrap();
+    h.send("make it v2");
+    h.collect_until(is_status(ChatStatus::Idle));
+    // What the agent (and the user) changed during and after the turn.
+    std::fs::write(work.0.join("app.rs"), "v2\n").unwrap();
+    std::fs::write(work.0.join("notes.txt"), "mine\n").unwrap();
+    let id = user_ids(&h.stored_events())[0].clone();
+
+    let checkpoints = h.core.checkpoints().unwrap();
+    let preview = checkpoints.preview(&work.0, &h.target.chat_id, &id).unwrap();
+    assert_eq!(preview.len(), 2);
+
+    let outcome = rewind_now(&h, &id, RewindScope::Code, None).unwrap();
+    assert!(!outcome.conversation);
+    let restored = outcome.code.unwrap();
+    assert_eq!(std::fs::read_to_string(work.0.join("app.rs")).unwrap(), "v1\n");
+    assert!(!work.0.join("notes.txt").exists());
+    // The conversation is untouched.
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::ConversationRewound { .. })));
+
+    // Undo brings every later change back.
+    checkpoints.undo(&work.0, &h.target.chat_id, &restored.undo_ref).unwrap();
+    assert_eq!(std::fs::read_to_string(work.0.join("app.rs")).unwrap(), "v2\n");
+    assert_eq!(std::fs::read_to_string(work.0.join("notes.txt")).unwrap(), "mine\n");
+}
+
+#[test]
+fn restoring_code_without_checkpoints_is_refused() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let id = user_ids(&h.stored_events())[0].clone();
+    assert!(rewind_now(&h, &id, RewindScope::Code, None).is_err());
+}
+
+#[test]
+fn a_fork_copies_the_turn_and_starts_fresh_for_agents_that_cannot_fork() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("Make it purple");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let first = user_ids(&h.stored_events())[0].clone();
+
+    let fork = h.core.fork_chat(&h.target.chat_id, &first).unwrap();
+    assert_ne!(fork.id, h.target.chat_id);
+    assert!(fork.display_name().ends_with("(fork)"));
+    let copied = lock(&h.store).list_events(&fork.id).unwrap();
+    assert_eq!(user_texts(&copied), ["Fix the login page"]);
+
+    let target = ChatTarget { chat_id: fork.id.clone(), ..h.target.clone() };
+    h.core.send_message(target, "Make it green".into());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while lock(&received).len() < 3 {
+        assert!(std::time::Instant::now() < deadline, "the fork's message never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let last = lock(&received).last().cloned().unwrap();
+    assert!(last.contains("Fix the login page") && !last.contains("purple"), "{last}");
+}
+
+#[test]
+fn a_native_fork_copies_the_session_and_rewinds_the_copy() {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.native = true;
+    let (received, controls) = (adapter.received.clone(), adapter.controls.clone());
+    let h = harness(adapter);
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("two");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let ids = user_ids(&h.stored_events());
+
+    let fork = h.core.fork_chat(&h.target.chat_id, &ids[0]).unwrap();
+    let target = ChatTarget { chat_id: fork.id.clone(), ..h.target.clone() };
+    h.core.send_message(target, "three".into());
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while lock(&received).len() < 3 {
+        assert!(std::time::Instant::now() < deadline, "the fork's message never arrived");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let starts = lock(&h.starts);
+    let last = starts.last().unwrap();
+    assert_eq!(last.fork_from.as_deref(), Some("native-1"));
+    assert_eq!(last.resume_id, None);
+    // The copy is taken back to the fork point, and the message goes as is.
+    assert!(
+        lock(&controls)
+            .contains(&SessionCommand::RewindConversation { message_id: ids[1].clone() })
+    );
+    assert_eq!(lock(&received).last().map(String::as_str), Some("three"));
 }

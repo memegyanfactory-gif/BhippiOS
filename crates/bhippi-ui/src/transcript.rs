@@ -340,6 +340,11 @@ pub struct Transcript {
     /// subagent started, by task id: the card says "1 subagent working"
     /// under that row.
     task_plan_row: HashMap<String, String>,
+    /// Files each tool call created, changed or deleted (`FileChanged`
+    /// follows its tool's end), by tool call id; the file cards read them.
+    file_changes: HashMap<String, Vec<(String, bhippi_protocol::FileChange)>>,
+    /// The tool call that ended last, which a `FileChanged` belongs to.
+    last_tool_end: Option<String>,
 }
 
 impl Transcript {
@@ -353,6 +358,11 @@ impl Transcript {
 
     pub fn items(&self) -> &[TranscriptItem] {
         &self.items
+    }
+
+    /// The files tool call `tool_call_id` reported changing, in order.
+    pub fn file_changes(&self, tool_call_id: &str) -> &[(String, bhippi_protocol::FileChange)] {
+        self.file_changes.get(tool_call_id).map_or(&[], Vec::as_slice)
     }
 
     pub fn len(&self) -> usize {
@@ -658,7 +668,21 @@ impl Transcript {
             AgentEvent::UserMessage { message_id, text, files } => {
                 self.user_message(message_id, text, files)
             }
-            AgentEvent::SessionReady { .. } | AgentEvent::FileChanged { .. } => None,
+            AgentEvent::SessionReady { .. } => None,
+            AgentEvent::FileChanged { path, change } => {
+                // Its tool call's row draws the file card: that row changed.
+                let tool = self.last_tool_end.clone()?;
+                let changes = self.file_changes.entry(tool.clone()).or_default();
+                if !changes.iter().any(|(p, c)| p == path && c == change) {
+                    changes.push((path.clone(), *change));
+                }
+                self.find(&Key::Tool(tool))
+            }
+            // Rewinds are applied before folding (`visible_events`); the
+            // notices show under their turn (`message_actions`).
+            AgentEvent::ConversationRewound { .. }
+            | AgentEvent::TurnInterrupted
+            | AgentEvent::Compacted { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
             AgentEvent::ThinkingDelta { message_id, text } => self.thinking_delta(message_id, text),
@@ -679,6 +703,7 @@ impl Transcript {
                 min_ix(changed.then_some(ix), self.resolve_approvals_for_tool(tool_call_id))
             }
             AgentEvent::ToolEnd { tool_call_id, ok, output } => {
+                self.last_tool_end = Some(tool_call_id.clone());
                 let ix = self.tool_or_placeholder(tool_call_id);
                 if let Some(TranscriptItem::Tool(tool)) = self.items.get_mut(ix) {
                     tool.state = if *ok { ToolState::Ok } else { ToolState::Failed };

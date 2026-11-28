@@ -778,6 +778,13 @@ impl Session {
             }
             // This protocol has no background tasks to stop.
             SessionCommand::StopTask(_) => {}
+            // ACP has no rewind: the core starts a fresh session with a summary.
+            SessionCommand::RewindConversation { message_id } => {
+                self.emit(AgentEvent::ConversationRewound {
+                    message_id,
+                    error: Some("this agent cannot rewind its conversation".to_owned()),
+                });
+            }
             SessionCommand::SetModel(model) => self.set_model(&model),
             SessionCommand::SetMode(mode) => self.set_mode(mode),
             SessionCommand::Dispose => {} // Handled by `run`.

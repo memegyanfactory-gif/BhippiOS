@@ -203,6 +203,7 @@ impl AgentAdapter for AcpAdapter {
             usage: true,
             plan: true,
             steer: false,
+            ..Capabilities::default()
         }
     }
 

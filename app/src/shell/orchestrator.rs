@@ -20,6 +20,7 @@ use bhippi_core::orchestrator::OrchestratorSettings;
 use bhippi_core::{NewChat, Placement};
 use bhippi_protocol::{ChatOrigin, ChatStatus, PermissionMode};
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::Theme;
 use bhippi_ui::{ChatView, ChatViewEvent, ComposerChoice};
 use gpui::{
@@ -90,6 +91,8 @@ pub(crate) struct OrchestratorState {
     pub talk: Talk,
     /// The newest reply already read aloud (or there before the run loaded).
     pub spoken: Option<String>,
+    /// The reply whose spoken gist is being made (see `make_gist`).
+    pub gist_pending: Option<String>,
     /// A short notice under the pill (voice not available, an error).
     pub notice: Option<SharedString>,
     _view_events: Option<Subscription>,
@@ -123,6 +126,7 @@ impl Default for OrchestratorState {
             levels: VecDeque::new(),
             talk: Talk::default(),
             spoken: None,
+            gist_pending: None,
             notice: None,
             _view_events: None,
             _bubble_moves: None,
@@ -631,6 +635,8 @@ impl Shell {
             let mut view = ChatView::new(window, cx);
             view.load(events, cx);
             view.set_header_visible(false, cx);
+            // Replies start with their spoken line: a caption over the answer.
+            view.set_spoken_captions(true, cx);
             // The panel is rounded; its bottom corners follow.
             view.set_bottom_corners(px(15.), px(15.), cx);
             view
@@ -804,6 +810,11 @@ impl Shell {
                     w.open_external_task(&chat, &task, view, window, cx)
                 });
             }
+            // A file card: the file in the app window's side view.
+            ChatViewEvent::OpenFile(card) => {
+                let (chat, card) = (chat_id.to_string(), card.clone());
+                self.in_main_window(window, cx, move |w, _, cx| w.open_chat_file(&chat, card, cx));
+            }
             // "See all" in the usage popover: the app window's Usage panel.
             ChatViewEvent::Request(bhippi_ui::ChatRequest::OpenUsage { agent_id }) => {
                 let agent = agent_id.clone();
@@ -823,6 +834,12 @@ impl Shell {
             | ChatViewEvent::Activated
             | ChatViewEvent::Rename(_)
             | ChatViewEvent::StopDictation { .. }
+            // The bubble's compact view offers no message actions.
+            | ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::Fork { .. }
+            | ChatViewEvent::UndoRestore { .. }
             | ChatViewEvent::Request(_) => {}
         }
         cx.notify();
@@ -915,10 +932,12 @@ impl Shell {
             )
             .child(
                 div()
+                    .id("orch-meta")
                     .min_w_0()
-                    .truncate()
+                    .ellipsis()
                     .text_size(px(12.))
                     .text_color(theme.text_faint)
+                    .tooltip(bhippi_ui::kit::tooltip(meta.join(" · ")))
                     .child(meta.join(" · ")),
             )
             // The projects the run works in, each with its strongest dot.

@@ -268,7 +268,12 @@ impl Worker {
         events: async_channel::Sender<VoiceEvent>,
     ) -> Self {
         Self {
-            pipeline: Pipeline::new(config.pipeline()),
+            pipeline: {
+                let mut pipeline = Pipeline::new(config.pipeline());
+                pipeline.set_phrases(&config.settings.wake_word, &config.settings.stop_phrase);
+                crate::deepgram_live::set_keyterms(&pipeline.matcher().phrases());
+                pipeline
+            },
             config,
             engine: None,
             engine_spec: None,
@@ -524,6 +529,8 @@ impl Worker {
             self.close_mic();
         }
         self.pipeline.set_config(config.pipeline());
+        self.pipeline.set_phrases(&config.settings.wake_word, &config.settings.stop_phrase);
+        crate::deepgram_live::set_keyterms(&self.pipeline.matcher().phrases());
         self.config = config;
 
         // Turning voice input off ends a running utterance or dictation.

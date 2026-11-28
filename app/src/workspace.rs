@@ -9,9 +9,11 @@ mod diff_model;
 mod diff_pane;
 mod diff_search;
 mod file_tree;
+mod file_view;
 mod files;
 mod handoff;
 mod history;
+mod message_actions;
 mod overview;
 pub(crate) mod panel_layout;
 mod panels;
@@ -100,6 +102,7 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
         KeyBinding::new("escape", CloseDiffSearch, Some("DiffPane")),
         KeyBinding::new("f3", DiffSearchNext, Some("DiffPane")),
         KeyBinding::new("shift-f3", DiffSearchPrev, Some("DiffPane")),
+        KeyBinding::new("ctrl-s", file_view::SaveFile, Some(file_view::KEY_CONTEXT)),
     ]);
 }
 
@@ -405,6 +408,8 @@ pub struct Workspace {
     history: history::NavHistory,
     /// Back, forward or a layout preset is opening chats: not new visits.
     navigating: bool,
+    /// The side view of files opened from chat file cards.
+    file_views: file_view::FileViews,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -454,6 +459,9 @@ impl Workspace {
         let agents = core.agents();
         // Settings › Providers: program paths the user chose are tried first.
         crate::prefs::apply_agent_programs(&store, agents.iter().map(|a| a.id.as_str()));
+        let diff_on = |key| crate::prefs::get(&store, key).as_deref() == Some("on");
+        let (diff_split, diff_wrap) =
+            (diff_on(crate::prefs::DIFF_SPLIT_KEY), diff_on(crate::prefs::DIFF_WRAP_KEY));
         let detection = core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {
@@ -484,7 +492,7 @@ impl Workspace {
             next_pane_uid: 0,
             activity: HashMap::new(),
             panels: panels::Panels::default(),
-            changes: changes::ChangesState::default(),
+            changes: changes::ChangesState::viewed(diff_split, diff_wrap),
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
             right_folds: right_cards::Folds::default(),
@@ -539,6 +547,7 @@ impl Workspace {
             subchat: None,
             history: history::NavHistory::default(),
             navigating: false,
+            file_views: file_view::FileViews::default(),
         };
         this.load_sidebar_prefs();
         this.load_right_cards();
@@ -780,6 +789,13 @@ impl Workspace {
         self.error.as_ref().map(|message| message.as_ref())
     }
 
+    /// Closes the error toast.
+    pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {
+        if self.error.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// The chat ids on screen, left to right, and which one is focused.
     pub fn open_chats(&self) -> (Vec<String>, Option<String>) {
         (self.panes.iter().map(|p| p.chat_id.clone()).collect(), self.focused_chat_id())
@@ -844,9 +860,11 @@ impl Workspace {
         // With their times: turns show how long they took, and time dividers.
         let events = self.with_store(|store| store.list_events_timed(chat_id)).unwrap_or_default();
         let loaded_seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
+        let checkpoints = self.core.checkpoints().is_some();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(window, cx);
             view.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
+            view.set_code_checkpoints(checkpoints, cx);
             view
         });
         let id = chat_id.to_string();
@@ -943,6 +961,7 @@ impl Workspace {
         let split = self.panes.len() > 1;
         let (layout, _) = self.target_layout();
         for (ix, pane) in self.panes.iter().enumerate() {
+            let folder = self.chat_folder(&pane.chat_id);
             // Which of the working surface's rounded corners the pane touches.
             let key = PanelKey::Chat(pane.uid);
             let rect = layout.iter().find(|(k, _)| *k == key).map(|(_, r)| *r);
@@ -957,6 +976,7 @@ impl Workspace {
                 // (the top bar holds only icons).
                 view.set_header_visible(true, cx);
                 view.set_float_gap(under_float, cx);
+                view.set_folder(folder.clone(), cx);
                 view.set_top_corners(r(tl), r(tr), cx);
                 view.set_bottom_corners(r(bl), r(br), cx);
             });
@@ -1424,7 +1444,19 @@ impl Workspace {
             waiting.push((text, files));
             return true;
         }
-        let Some((chat, project)) = self.chat_and_project(chat_id) else { return false };
+        let Some(target) = self.chat_target(chat_id) else { return false };
+        if let Some(now) = steer {
+            self.core.steer_message_with_files(target, text, files, now);
+        } else {
+            self.core.send_message_with_files(target, text, files);
+        }
+        true
+    }
+
+    /// What the core needs to run the chat: its agent, settings and folder.
+    /// `None` (with the error shown) when its worktree cannot be found.
+    fn chat_target(&mut self, chat_id: &str) -> Option<ChatTarget> {
+        let (chat, project) = self.chat_and_project(chat_id)?;
         let agent_id = chat.agent_id.clone();
         let settings = ChatSettings {
             model: chat.model.clone(),
@@ -1442,17 +1474,11 @@ impl Workspace {
             Ok(cwd) => cwd,
             Err(err) => {
                 self.error = Some(format!("Cannot find this chat's worktree: {err}").into());
-                return false;
+                return None;
             }
         };
         self.cwds.insert(chat_id.to_string(), cwd.clone());
-        let target = ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings };
-        if let Some(now) = steer {
-            self.core.steer_message_with_files(target, text, files, now);
-        } else {
-            self.core.send_message_with_files(target, text, files);
-        }
-        true
+        Some(ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings })
     }
 
     fn on_chat_view_event(
@@ -1499,6 +1525,7 @@ impl Workspace {
             ChatViewEvent::OpenTask { task_id } => {
                 self.open_task(chat_id, task_id, window, cx);
             }
+            ChatViewEvent::OpenFile(card) => self.open_chat_file(chat_id, card.clone(), cx),
             ChatViewEvent::Approve { approval_id, decision } => {
                 self.core.approve(chat_id, approval_id.clone(), *decision);
             }
@@ -1557,6 +1584,14 @@ impl Workspace {
                 if self.with_store(|store| store.rename_chat(&id, &title)).is_some() {
                     self.reload(window, cx);
                 }
+            }
+            // Rewind, edit, retry, fork and their previews: `message_actions`.
+            ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::Fork { .. }
+            | ChatViewEvent::UndoRestore { .. } => {
+                self.on_message_action(chat_id, event, window, cx);
             }
             ChatViewEvent::Request(request) => match request {
                 ChatRequest::NewChat => self.new_chat_here(window, cx),
@@ -1635,6 +1670,11 @@ impl Workspace {
             self.activity.entry(update.chat_id.clone()).or_default().last_line = Some(line);
             changed = true;
         }
+        // A rewind hides part of the log: the chat is loaded again.
+        if matches!(update.event, AgentEvent::ConversationRewound { .. }) {
+            self.reload_chat_view(&update.chat_id, cx);
+            return true;
+        }
         if let Some(pane) = self.panes.iter().find(|p| p.chat_id == update.chat_id)
             // Skip what the view already loaded from the store.
             && update.seq.is_none_or(|seq| seq > pane.loaded_seq)
@@ -1643,6 +1683,10 @@ impl Workspace {
         }
         if let Some(view) = self.attached.get(&update.chat_id) {
             view.update(cx, |view, cx| view.push(&update.event, cx));
+        }
+        // A file open in the side view follows the agent's edits to it.
+        if let AgentEvent::FileChanged { path, .. } = &update.event {
+            self.file_changed_on_disk(&update.chat_id, path, cx);
         }
         // The focused chat's edits show up in the Files tab as they happen.
         if self.focused_chat_id().as_deref() == Some(update.chat_id.as_str())
@@ -2044,6 +2088,7 @@ impl Render for Workspace {
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
         self.ensure_connector_tick(cx);
+        self.update_right_squeeze();
 
         // The one inset working surface: the chats and tool panels tiled,
         // inside a hairline with a rounded top-left corner, flush with the
@@ -2062,6 +2107,7 @@ impl Render for Workspace {
             .border_1()
             .border_color(theme.border)
             .child(self.render_panel_surface(&theme, window, cx))
+            .children(self.render_file_view(&theme, window, cx))
             .children(self.render_right_column(&theme, cx))
             // One Orchestrator button for the whole surface, at its
             // bottom-right corner (chats there keep their composer clear).
@@ -2088,7 +2134,7 @@ impl Render for Workspace {
             .child(self.render_sidebar(&theme, window, cx))
             .child(surface)
             .children(self.render_error(&theme, cx))
-            .children(self.render_handoff(&theme, cx))
+            .children(self.render_handoff(&theme, window, cx))
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))

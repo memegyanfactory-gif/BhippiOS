@@ -556,7 +556,16 @@ impl Shell {
                                 )
                                 .child(div().flex_1().min_w_0().child(input)),
                         )
-                        .child(list)
+                        .child(div().relative().child(list).children(
+                            bhippi_ui::scrollbar::for_handle(
+                                "palette-bar",
+                                bhippi_ui::scrollbar::Axis::Vertical,
+                                &self.palette.scroll,
+                                &theme,
+                                window,
+                                cx,
+                            ),
+                        ))
                         .child(footer),
                 )
                 .into_any_element(),

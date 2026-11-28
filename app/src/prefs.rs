@@ -39,6 +39,9 @@ pub const BROWSER_ALLOWED_SITES_KEY: &str = "browser.allowed_sites";
 pub const BROWSER_DOWNLOADS_DIR_KEY: &str = "browser.downloads_dir";
 pub const WORKTREES_ROOT_KEY: &str = "git.worktrees_root";
 pub const MCP_SERVERS_KEY: &str = "mcp.servers";
+/// The Diff pane: side by side ("on") or unified, and wrapped long lines.
+pub const DIFF_SPLIT_KEY: &str = "diff.split";
+pub const DIFF_WRAP_KEY: &str = "diff.wrap";
 
 /// Choices for auto-archive, in days (0 = never).
 pub const AUTO_ARCHIVE_CHOICES: [u32; 5] = [0, 7, 14, 30, 90];

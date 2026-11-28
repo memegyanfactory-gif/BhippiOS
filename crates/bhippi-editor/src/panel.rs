@@ -127,6 +127,9 @@ pub struct EditorPanel {
     overlay: Overlay,
     /// The overlay list, and whether to bring its selected row into view.
     overlay_scroll: ScrollHandle,
+    /// The file tabs strip, and the tab last scrolled into view.
+    tabs_scroll: ScrollHandle,
+    tabs_shown: std::cell::Cell<Option<usize>>,
     scroll_selected: Cell<bool>,
     files: Vec<String>,
     files_generation: u64,
@@ -201,6 +204,8 @@ impl EditorPanel {
             find: None,
             overlay: Overlay::None,
             overlay_scroll: ScrollHandle::new(),
+            tabs_scroll: ScrollHandle::new(),
+            tabs_shown: std::cell::Cell::new(None),
             scroll_selected: Cell::new(false),
             files: Vec::new(),
             files_generation: 0,
@@ -1219,12 +1224,19 @@ impl EditorPanel {
     fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut strip = div()
             .id("editor-tabs")
+            .track_scroll(&self.tabs_scroll)
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap_1()
             .overflow_x_scroll();
+        // A newly active tab (opened, or picked with Ctrl+P) scrolls into
+        // view when the strip is too narrow for every tab.
+        if self.tabs_shown.get() != Some(self.active) {
+            self.tabs_shown.set(Some(self.active));
+            self.tabs_scroll.scroll_to_item(self.active);
+        }
         for (ix, tab) in self.tabs.iter().enumerate() {
             let active = ix == self.active;
             let dirty = matches!(&tab.state, TabState::Open(e) if e.read(cx).is_dirty());

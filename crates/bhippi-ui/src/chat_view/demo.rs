@@ -217,6 +217,57 @@ pub fn finished_turn(now: i64) -> Timed {
     events
 }
 
+/// A finished turn sent two minutes ago, for the message-action
+/// screenshots; `interrupted`: the user stopped it partway.
+pub fn actions_turn(now: i64, interrupted: bool) -> Timed {
+    let t0 = now - 2 * 60_000 - 10_000;
+    let s = 1_000;
+    let mut events = vec![
+        (
+            user(
+                "m-u",
+                "Make the save button green and add a test that it shows after editing a field.",
+            ),
+            t0,
+        ),
+        (status(ChatStatus::Running), t0),
+        (
+            tool(
+                "m-r1",
+                ToolKind::Read,
+                "app/src/shell/settings.rs",
+                json!({ "file_path": "app/src/shell/settings.rs" }),
+            ),
+            t0 + 3 * s,
+        ),
+        (end("m-r1", true, ""), t0 + 4 * s),
+        (
+            tool(
+                "m-e1",
+                ToolKind::Edit,
+                "app/src/shell/settings.rs",
+                json!({ "file_path": "app/src/shell/settings.rs" }),
+            ),
+            t0 + 9 * s,
+        ),
+        (end("m-e1", true, ""), t0 + 12 * s),
+    ];
+    if interrupted {
+        events.push((AgentEvent::TurnInterrupted, t0 + 20 * s));
+    }
+    events.extend([
+        (
+            say(
+                "m-a",
+                "The save button now uses the **accent green** and appears as soon as a field changes. I added `save_button_shows_after_edit` to the settings tests.",
+            ),
+            t0 + 24 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 25 * s),
+    ]);
+    events
+}
+
 /// The keys that open the finished turn, its middle step group and the
 /// command inside it, so the screenshot shows step rows and a detail.
 pub fn finished_open_keys() -> Vec<String> {
@@ -525,5 +576,121 @@ pub fn plan_turn(now: i64) -> Timed {
             t0 + 31 * s,
         ),
         (status(ChatStatus::Waiting), t0 + 31 * s),
+    ]
+}
+
+/// The files the file-card demo works on: path under the demo folder, the
+/// text before the turn (`None`: the turn creates it) and after it.
+pub const FILES: &[(&str, Option<&str>, &str)] = &[
+    (
+        "todo.md",
+        None,
+        "# Launch to-do\n\n- [x] Freeze the feature list\n- [ ] Write the release notes\n- [ ] Record the demo video\n- [ ] Check the installer on a clean PC\n- [ ] Tag v0.2.0 and publish\n\n## After launch\n\n- [ ] Answer the first bug reports\n- [ ] Plan the next sprint\n",
+    ),
+    (
+        "src/settings.rs",
+        Some(
+            "/// What the user picked in Settings.\npub struct Settings {\n    pub theme: String,\n    pub font_size: f32,\n}\n\nimpl Default for Settings {\n    fn default() -> Self {\n        Self { theme: \"dark\".into(), font_size: 14.0 }\n    }\n}\n",
+        ),
+        "/// What the user picked in Settings.\npub struct Settings {\n    pub theme: String,\n    pub font_size: f32,\n    /// Save files by themselves after a pause.\n    pub autosave: bool,\n}\n\nimpl Default for Settings {\n    fn default() -> Self {\n        Self { theme: \"dark\".into(), font_size: 14.0, autosave: true }\n    }\n}\n",
+    ),
+    (
+        "src/main.rs",
+        Some(
+            "mod settings;\n\nfn main() {\n    let settings = settings::Settings::default();\n    println!(\"theme: {}\", settings.theme);\n}\n",
+        ),
+        "mod settings;\n\nfn main() {\n    let settings = settings::Settings::default();\n    println!(\"theme: {}\", settings.theme);\n    if settings.autosave {\n        println!(\"autosave on\");\n    }\n}\n",
+    ),
+];
+
+/// A finished turn that created `todo.md` and edited two files (Claude
+/// Code's Write, MultiEdit and Edit), each followed by its `FileChanged`.
+/// `dir` is the demo folder (paths are absolute in it, as Claude sends them).
+pub fn files_turn(now: i64, dir: &str) -> Timed {
+    let t0 = now - 3 * 60_000;
+    let s = 1_000;
+    let sep = if dir.contains('\\') { "\\" } else { "/" };
+    let path =
+        |rel: &str| format!("{}{sep}{}", dir.trim_end_matches(['/', '\\']), rel.replace('/', sep));
+    let changed = |rel: &str, change| AgentEvent::FileChanged { path: path(rel), change };
+    use bhippi_protocol::FileChange;
+    vec![
+        (
+            user(
+                "f-u",
+                "Make a to-do list for the launch, and add an autosave setting to the app.",
+            ),
+            t0,
+        ),
+        (status(ChatStatus::Running), t0),
+        (say("f-a1", "I'll write the launch list first."), t0 + 3 * s),
+        (
+            tool(
+                "f-w1",
+                ToolKind::Edit,
+                &format!("Write {}", path("todo.md")),
+                json!({ "file_path": path("todo.md"), "content": FILES[0].2 }),
+            ),
+            t0 + 5 * s,
+        ),
+        (
+            end("f-w1", true, &format!("File created successfully at: {}", path("todo.md"))),
+            t0 + 6 * s,
+        ),
+        (changed("todo.md", FileChange::Created), t0 + 6 * s),
+        (say("f-a2", "Now the setting and where the app reads it:"), t0 + 9 * s),
+        (
+            tool(
+                "f-e1",
+                ToolKind::Edit,
+                &format!("Edit {}", path("src/settings.rs")),
+                json!({
+                    "file_path": path("src/settings.rs"),
+                    "edits": [
+                        {
+                            "old_string": "    pub font_size: f32,\n}",
+                            "new_string": "    pub font_size: f32,\n    /// Save files by themselves after a pause.\n    pub autosave: bool,\n}"
+                        },
+                        {
+                            "old_string": "        Self { theme: \"dark\".into(), font_size: 14.0 }",
+                            "new_string": "        Self { theme: \"dark\".into(), font_size: 14.0, autosave: true }"
+                        }
+                    ]
+                }),
+            ),
+            t0 + 11 * s,
+        ),
+        (end("f-e1", true, "Applied 2 edits."), t0 + 12 * s),
+        (changed("src/settings.rs", FileChange::Modified), t0 + 12 * s),
+        (
+            tool(
+                "f-e2",
+                ToolKind::Edit,
+                &format!("Edit {}", path("src/main.rs")),
+                json!({
+                    "file_path": path("src/main.rs"),
+                    "old_string": "    println!(\"theme: {}\", settings.theme);",
+                    "new_string": "    println!(\"theme: {}\", settings.theme);\n    if settings.autosave {\n        println!(\"autosave on\");\n    }"
+                }),
+            ),
+            t0 + 14 * s,
+        ),
+        (end("f-e2", true, "The file has been updated."), t0 + 15 * s),
+        (changed("src/main.rs", FileChange::Modified), t0 + 15 * s),
+        (
+            say(
+                "f-a3",
+                "Done. **todo.md** lists the launch tasks (one already ticked), and `Settings` has an `autosave` flag, on by default, which `main` reports at start.",
+            ),
+            t0 + 24 * s,
+        ),
+        (
+            AgentEvent::TurnSummary {
+                detail: "todo.md written; autosave setting added".into(),
+                needs_action: None,
+            },
+            t0 + 25 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 25 * s),
     ]
 }

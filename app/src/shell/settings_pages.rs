@@ -103,14 +103,22 @@ const LICENSES: &[(&str, &str)] = &[
 ];
 
 /// A path or value shown beside its buttons, cut short when long.
-fn value_text(text: impl Into<SharedString>) -> gpui::Div {
+/// The whole value shows on hover.
+fn value_text(text: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
     let text: SharedString = text.into();
-    div().max_w(px(300.)).truncate().text_color(glass::muted()).child(text)
+    div()
+        .id(SharedString::from(format!("value-{text}")))
+        .min_w_0()
+        .max_w(px(300.))
+        .ellipsis()
+        .text_color(glass::muted())
+        .tooltip(bhippi_ui::kit::tooltip(text.clone()))
+        .child(text)
 }
 
 /// Controls side by side.
 fn controls() -> gpui::Div {
-    div().flex().items_center().gap(px(SPACE_MD))
+    div().flex().items_center().min_w_0().gap(px(SPACE_MD))
 }
 
 impl Shell {

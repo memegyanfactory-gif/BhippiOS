@@ -688,6 +688,7 @@ fn subscribe(
             }
             ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
+            ChatViewEvent::OpenFile(card) => eprintln!("open file: {}", card.path),
             ChatViewEvent::Rename(title) => eprintln!("rename: {title}"),
             ChatViewEvent::SendFiles { text, files } => eprintln!("send {text:?} with {files:?}"),
             ChatViewEvent::Answer { question_id, answers } => {
@@ -697,6 +698,11 @@ fn subscribe(
                 eprintln!("plan {approval_id}: {decision:?}");
             }
             ChatViewEvent::Request(request) => eprintln!("request: {request:?}"),
+            ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::Fork { .. }
+            | ChatViewEvent::UndoRestore { .. } => eprintln!("message action: {event:?}"),
             ChatViewEvent::Close
             | ChatViewEvent::Activated
             | ChatViewEvent::Mic

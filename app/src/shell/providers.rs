@@ -7,6 +7,7 @@ use bhippi_core::AgentInfo;
 use bhippi_terminal::TerminalTabs;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::logos::provider_logo;
 use bhippi_ui::theme::{
     CARD_PAD, ICON_SM, RADIUS_SM, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, TEXT_META,
@@ -704,12 +705,16 @@ impl Shell {
         let controls = div()
             .flex()
             .items_center()
+            .min_w_0()
             .gap(px(SPACE_MD))
             .child(
                 div()
+                    .id(SharedString::from(format!("provider-program-path-{}", agent.id)))
+                    .min_w_0()
                     .max_w(px(300.))
-                    .truncate()
+                    .ellipsis()
                     .text_color(glass::muted())
+                    .tooltip(bhippi_ui::kit::tooltip(shown.clone()))
                     .child(SharedString::from(shown)),
             )
             .child(

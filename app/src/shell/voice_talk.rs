@@ -5,8 +5,14 @@
 //! listening, endpointing and speaking (see `bhippi_voice::conversation`);
 //! this keeps the state it reports and streams each reply back to it so it
 //! can be spoken sentence by sentence.
+//!
+//! Only a reply's gist is spoken: its `<say>` line, a short plain reply as
+//! it is, or a gist the Orchestrator's own agent makes of a long one (see
+//! `bhippi_protocol::spoken`). The full reply stays in the chat.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+use bhippi_protocol::spoken::{self, SpokenPlan};
 
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::Theme;
@@ -56,6 +62,8 @@ pub struct Talk {
     pub reply_after: usize,
     /// What was last handed to the voice service: message id, length, done.
     pub streamed: Option<(String, usize, bool)>,
+    /// The reply whose spoken line was handed over (or is being made).
+    pub voiced: Option<String>,
     /// When the orb started moving (its animations run from here).
     pub since: Option<Instant>,
 }
@@ -88,6 +96,7 @@ impl Talk {
                 self.interim.clear();
                 self.phase = TalkPhase::Thinking;
                 self.streamed = None;
+                self.voiced = None;
                 return true;
             }
             VoiceUpdate::Thinking => self.phase = TalkPhase::Thinking,
@@ -136,6 +145,22 @@ impl Talk {
         Some((id.to_string(), text.to_string(), done))
     }
 
+    /// What to hand the voice service for this state of the reply: its
+    /// spoken line once it is known, or that a gist must be made first.
+    /// Each reply is voiced once; `None` while more of it is needed.
+    pub fn voice_line(&mut self, id: &str, text: &str, done: bool) -> Option<SpokenPlan> {
+        if self.voiced.as_deref() == Some(id) {
+            return None;
+        }
+        match spoken::spoken_plan(text, done) {
+            SpokenPlan::Wait => None,
+            plan => {
+                self.voiced = Some(id.to_string());
+                Some(plan)
+            }
+        }
+    }
+
     /// The caption line: what Bhippi says while it speaks, else your words.
     pub fn caption(&self) -> (String, String, bool) {
         match (&self.said, self.phase) {
@@ -161,6 +186,18 @@ impl Talk {
     }
 }
 
+/// How long a spoken gist may take before the plain fallback is said.
+const GIST_WAIT: Duration = Duration::from_secs(12);
+
+/// Where a gist goes once made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GistTo {
+    /// The conversation's reply (the next turn opens after it).
+    Reply,
+    /// "Speak replies" outside a conversation.
+    Speak,
+}
+
 /// Assistant messages of a transcript: id, text, done.
 fn replies(items: &[TranscriptItem]) -> impl Iterator<Item = (&str, &str, bool)> {
     items.iter().filter_map(|item| match item {
@@ -182,17 +219,73 @@ impl Shell {
             .map_or(0, |v| replies(v.read(cx).transcript().items()).count())
     }
 
-    /// Hands the reply to the last spoken turn to the voice service as it
-    /// streams in (it speaks each sentence once complete).
+    /// Hands the spoken line of the reply to the last spoken turn to the
+    /// voice service once it is known (its `<say>` line as soon as that is
+    /// written; a short plain reply once done; else a gist, made first).
     pub(super) fn stream_reply_to_voice(&mut self, cx: &mut Context<Self>) {
         let Some(view) = &self.orchestrator.view else { return };
-        let Some(service) = &self.voice.service else { return };
+        if self.voice.service.is_none() {
+            return;
+        }
         let update = {
             let items = view.read(cx).transcript().items();
             self.orchestrator.talk.reply_update(replies(items))
         };
-        if let Some((id, text, done)) = update {
-            service.reply(&id, &text, done);
+        let Some((id, text, done)) = update else { return };
+        match self.orchestrator.talk.voice_line(&id, &text, done) {
+            Some(SpokenPlan::Say(line)) => {
+                if let Some(service) = &self.voice.service {
+                    service.reply(&id, &line, true);
+                }
+            }
+            Some(SpokenPlan::Gist) => self.make_gist(id, text, GistTo::Reply, cx),
+            Some(SpokenPlan::Wait) | None => {}
+        }
+    }
+
+    /// Asks the Orchestrator's own agent (its provider, model and account)
+    /// for the spoken gist of a long reply, then hands it on. If it takes
+    /// longer than [`GIST_WAIT`] or fails, the reply's first sentence and
+    /// "I've put the details in the chat" are said instead.
+    pub(super) fn make_gist(
+        &mut self,
+        id: String,
+        text: String,
+        to: GistTo,
+        cx: &mut Context<Self>,
+    ) {
+        let fallback = spoken::fallback_gist(&text);
+        self.orchestrator.gist_pending = Some(id.clone());
+        let answer = self.orchestrator.chat_id.clone().map(|chat| {
+            self.workspace.read(cx).hub().ask_chat_agent(&chat, &spoken::gist_prompt(&text))
+        });
+        let (late_id, late_line) = (id.clone(), fallback.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(GIST_WAIT).await;
+            this.update(cx, |this, _| this.deliver_gist(&late_id, &late_line, to)).ok();
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let asked = match answer {
+                Some(answer) => answer.recv().await.ok().and_then(Result::ok),
+                None => None,
+            };
+            let line = asked.and_then(|a| spoken::clean_gist_answer(&a)).unwrap_or(fallback);
+            this.update(cx, |this, _| this.deliver_gist(&id, &line, to)).ok();
+        })
+        .detach();
+    }
+
+    /// Says a gist made for reply `id`, unless one was said already.
+    fn deliver_gist(&mut self, id: &str, line: &str, to: GistTo) {
+        if self.orchestrator.gist_pending.as_deref() != Some(id) {
+            return;
+        }
+        self.orchestrator.gist_pending = None;
+        let Some(service) = &self.voice.service else { return };
+        match to {
+            GistTo::Reply => service.reply(id, line, true),
+            GistTo::Speak => service.speak(line),
         }
     }
 
@@ -218,6 +311,43 @@ impl Shell {
         }
         self.orchestrator.listening = phase != TalkPhase::Off;
         self.voice.mic_live = phase != TalkPhase::Off;
+        cx.notify();
+    }
+
+    /// The smoke run: a made-up spoken exchange in the run (stored in the
+    /// run's throwaway data folder) whose reply starts with its spoken
+    /// line, and the card speaking that line. Nothing is spoken.
+    pub fn demo_spoken_reply(&mut self, cx: &mut Context<Self>) {
+        use bhippi_protocol::AgentEvent;
+        let say = "Mercury fixed the date column and all fourteen tests pass, Sam.";
+        let reply = format!(
+            "<say>{say}</say>\n\nMercury finished in **Atlas**:\n\n\
+             - `src/parse.rs`: dates like `2026-11-28` and `28/11/2026` both parse now\n\
+             - `tests/dates.rs`: 6 new tests, 14 pass in total\n\n\
+             Nothing is pushed yet. Want me to open a pull request?"
+        );
+        let Some(chat_id) = self.orchestrator.chat_id.clone() else { return };
+        let events = [
+            AgentEvent::UserMessage {
+                message_id: "demo-voice-turn".into(),
+                text: "How did Mercury do with the date column?".into(),
+                files: Vec::new(),
+            },
+            AgentEvent::MessageDone { message_id: "demo-voice-reply".into(), text: reply },
+        ];
+        let hub = self.workspace.read(cx).hub();
+        let stored = hub.with_store(|s| {
+            s.append_events(&chat_id, &events)?;
+            s.list_events(&chat_id)
+        });
+        if let (Ok(all), Some(view)) = (stored, &self.orchestrator.view) {
+            view.update(cx, |view, cx| view.load(all, cx));
+        }
+        self.mark_replies_heard(cx);
+        self.demo_talk(TalkPhase::Speaking, cx);
+        let talk = &mut self.orchestrator.talk;
+        talk.heard = "How did Mercury do with the date column?".into();
+        talk.said = Some(say.into());
         cx.notify();
     }
 
@@ -401,6 +531,29 @@ mod tests {
         assert_eq!((talk.phase, talk.said.clone()), (TalkPhase::Listening, None));
         talk.apply(&VoiceUpdate::Ended("I'll be here.".into()));
         assert!(!talk.active());
+    }
+
+    #[test]
+    fn only_the_spoken_line_is_voiced_once() {
+        let mut talk = Talk { phase: TalkPhase::Thinking, ..Talk::default() };
+        assert_eq!(talk.voice_line("m1", "<say>Done, all", false), None, "still being written");
+        let reply = "<say>Done, all three pass.</say>\n\n```\ncargo test\n```";
+        assert_eq!(
+            talk.voice_line("m1", reply, false),
+            Some(SpokenPlan::Say("Done, all three pass.".into()))
+        );
+        assert_eq!(talk.voice_line("m1", reply, true), None, "said once");
+        // A new turn: the next reply is voiced again.
+        talk.apply(&VoiceUpdate::Final("And the docs?".into()));
+        let long = "The docs build. ".repeat(20);
+        assert_eq!(talk.voice_line("m2", &long, false), None);
+        assert_eq!(talk.voice_line("m2", &long, true), Some(SpokenPlan::Gist));
+        assert_eq!(talk.voice_line("m2", &long, true), None);
+        // A short plain reply is read as it is.
+        assert_eq!(
+            talk.voice_line("m3", "Sure, opening it.", true),
+            Some(SpokenPlan::Say("Sure, opening it.".into()))
+        );
     }
 
     #[test]
