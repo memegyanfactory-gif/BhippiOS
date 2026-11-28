@@ -668,6 +668,11 @@ impl Transcript {
                 }
                 self.find(&Key::Tool(tool))
             }
+            // Rewinds are applied before folding (`visible_events`); the
+            // notices show under their turn (`message_actions`).
+            AgentEvent::ConversationRewound { .. }
+            | AgentEvent::TurnInterrupted
+            | AgentEvent::Compacted { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
             AgentEvent::ThinkingDelta { message_id, text } => self.thinking_delta(message_id, text),

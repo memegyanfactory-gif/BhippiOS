@@ -535,7 +535,11 @@ async fn start_options_reach_the_agent() {
         let handle = start(&adapter, opts).await;
         handle
             .commands
-            .send(SessionCommand::Send(UserInput { text: "info".into(), files: vec![file] }))
+            .send(SessionCommand::Send(UserInput {
+                text: "info".into(),
+                files: vec![file],
+                ..Default::default()
+            }))
             .await
             .expect("send");
         let events = until(&handle, is_turn_end).await;
@@ -567,7 +571,8 @@ async fn images_go_inline_only_when_the_agent_takes_them() {
         {
             let opts = StartOptions { env, ..StartOptions::new(cwd()) };
             let handle = start(&adapter, opts).await;
-            let input = UserInput { text: "info".into(), files: vec![png.clone()] };
+            let input =
+                UserInput { text: "info".into(), files: vec![png.clone()], ..Default::default() };
             handle.commands.send(SessionCommand::Send(input)).await.expect("send");
             let text = done_texts(&until(&handle, is_turn_end).await).join("");
             let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();

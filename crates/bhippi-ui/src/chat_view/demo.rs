@@ -217,6 +217,57 @@ pub fn finished_turn(now: i64) -> Timed {
     events
 }
 
+/// A finished turn sent two minutes ago, for the message-action
+/// screenshots; `interrupted`: the user stopped it partway.
+pub fn actions_turn(now: i64, interrupted: bool) -> Timed {
+    let t0 = now - 2 * 60_000 - 10_000;
+    let s = 1_000;
+    let mut events = vec![
+        (
+            user(
+                "m-u",
+                "Make the save button green and add a test that it shows after editing a field.",
+            ),
+            t0,
+        ),
+        (status(ChatStatus::Running), t0),
+        (
+            tool(
+                "m-r1",
+                ToolKind::Read,
+                "app/src/shell/settings.rs",
+                json!({ "file_path": "app/src/shell/settings.rs" }),
+            ),
+            t0 + 3 * s,
+        ),
+        (end("m-r1", true, ""), t0 + 4 * s),
+        (
+            tool(
+                "m-e1",
+                ToolKind::Edit,
+                "app/src/shell/settings.rs",
+                json!({ "file_path": "app/src/shell/settings.rs" }),
+            ),
+            t0 + 9 * s,
+        ),
+        (end("m-e1", true, ""), t0 + 12 * s),
+    ];
+    if interrupted {
+        events.push((AgentEvent::TurnInterrupted, t0 + 20 * s));
+    }
+    events.extend([
+        (
+            say(
+                "m-a",
+                "The save button now uses the **accent green** and appears as soon as a field changes. I added `save_button_shows_after_edit` to the settings tests.",
+            ),
+            t0 + 24 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 25 * s),
+    ]);
+    events
+}
+
 /// The keys that open the finished turn, its middle step group and the
 /// command inside it, so the screenshot shows step rows and a detail.
 pub fn finished_open_keys() -> Vec<String> {

@@ -517,12 +517,38 @@ pub(crate) fn user_message(input: &UserInput, session_id: &str) -> Value {
     let text = crate::attach::text_with_files(&input.text, &others);
     let mut content = vec![json!({ "type": "text", "text": text })];
     content.extend(blocks);
-    json!({
+    let mut message = json!({
         "type": "user",
         "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
         "session_id": session_id
-    })
+    });
+    // Claude keeps our uuid as the message's own id: `rewind_conversation`
+    // names the message by it later (verified on 2.1.332).
+    if let Some(id) = &input.id {
+        message["uuid"] = Value::String(id.clone());
+    }
+    message
+}
+
+/// The `rewind_conversation` control request (found in the 2.1.332 binary,
+/// verified live): drops the message `uuid` and everything after it.
+pub(crate) fn rewind_conversation_request(uuid: &str) -> Value {
+    json!({ "subtype": "rewind_conversation", "target_message_uuid": uuid })
+}
+
+/// The answer to `rewind_conversation`: `Ok(())` when it rewound, else why
+/// not (`{"rewound": false, "reason": "target_not_found", "error": …}`).
+pub(crate) fn rewind_outcome(response: &Value) -> Result<(), String> {
+    if response.get("rewound").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    Err(response
+        .get("error")
+        .or_else(|| response.get("reason"))
+        .and_then(Value::as_str)
+        .unwrap_or("the conversation was not rewound")
+        .to_owned())
 }
 
 /// A user message written while a turn runs: carries the recorded
@@ -1118,9 +1144,30 @@ mod tests {
     }
 
     #[test]
+    fn a_message_with_an_id_carries_it_as_its_uuid_and_rewinds_name_it() {
+        let input = UserInput { id: Some("u-9".into()), ..UserInput::text("hi") };
+        assert_eq!(user_message(&input, "s1")["uuid"], "u-9");
+        assert!(user_message(&UserInput::text("hi"), "s1").get("uuid").is_none());
+        let request = rewind_conversation_request("u-9");
+        assert_eq!(request["subtype"], "rewind_conversation");
+        assert_eq!(request["target_message_uuid"], "u-9");
+        // Answers captured from 2.1.332.
+        let ok = json!({ "rewound": true, "targetMessageUuid": "u-9", "prefillText": "hi",
+            "precedingAssistantUuid": "a-1" });
+        assert_eq!(rewind_outcome(&ok), Ok(()));
+        let missing = json!({ "rewound": false, "prefillText": null, "precedingAssistantUuid": null,
+            "error": "target not found", "reason": "target_not_found" });
+        assert_eq!(rewind_outcome(&missing), Err("target not found".into()));
+    }
+
+    #[test]
     fn user_messages_carry_text_and_files() {
         let msg = user_message(
-            &UserInput { text: "look".into(), files: vec!["C:\\x\\a.rs".into()] },
+            &UserInput {
+                text: "look".into(),
+                files: vec!["C:\\x\\a.rs".into()],
+                ..Default::default()
+            },
             "s1",
         );
         assert_eq!(msg["type"], "user");
@@ -1142,7 +1189,11 @@ mod tests {
         std::fs::write(&png, &bytes).unwrap();
         let missing = dir.join("gone.png");
         let msg = user_message(
-            &UserInput { text: "see".into(), files: vec![png, missing, "C:\\x\\a.rs".into()] },
+            &UserInput {
+                text: "see".into(),
+                files: vec![png, missing, "C:\\x\\a.rs".into()],
+                ..Default::default()
+            },
             "s1",
         );
         let content = msg["message"]["content"].as_array().unwrap();

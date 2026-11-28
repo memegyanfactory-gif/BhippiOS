@@ -161,6 +161,8 @@ pub(crate) struct Session {
     approvals: Vec<PendingApproval>,
     /// Our control requests awaiting an answer; the text completes "could not …".
     calls: HashMap<String, &'static str>,
+    /// Our `rewind_conversation` requests awaiting an answer: the message each names.
+    rewinds: HashMap<String, String>,
     /// The id of our `interrupt` request while its answer is due.
     interrupt_call: Option<String>,
 }
@@ -187,6 +189,7 @@ impl Session {
             unread: Vec::new(),
             approvals: Vec::new(),
             calls: HashMap::new(),
+            rewinds: HashMap::new(),
             interrupt_call: None,
         }
     }
@@ -256,6 +259,11 @@ impl Session {
                     if let Ok(response) = &result {
                         self.after_interrupt(response);
                     }
+                }
+                if let Some(message_id) = self.rewinds.remove(&id) {
+                    let error = result.and_then(|r| map::rewind_outcome(&r)).err();
+                    self.emit(AgentEvent::ConversationRewound { message_id, error });
+                    return;
                 }
                 if let Some(what) = self.calls.remove(&id)
                     && let Err(e) = result
@@ -567,6 +575,17 @@ impl Session {
                 self.calls.insert(id, "switch the model");
             }
             SessionCommand::SetMode(mode) => self.set_mode(mode),
+            SessionCommand::RewindConversation { message_id } => {
+                if self.turn.is_some() || !self.queued.is_empty() {
+                    self.emit(AgentEvent::ConversationRewound {
+                        message_id,
+                        error: Some("a turn is running".to_owned()),
+                    });
+                    return;
+                }
+                let id = self.t.request(map::rewind_conversation_request(&message_id));
+                self.rewinds.insert(id, message_id);
+            }
             SessionCommand::Dispose => {} // Handled by `run`.
         }
     }

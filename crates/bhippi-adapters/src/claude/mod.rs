@@ -119,9 +119,18 @@ impl ClaudeAdapter {
             ]
             .map(str::to_owned),
         );
-        match &opts.resume_id {
-            Some(id) => args.extend(["--resume".to_owned(), id.clone()]),
-            None => args.extend(["--session-id".to_owned(), session_id.to_owned()]),
+        match (&opts.resume_id, &opts.fork_from) {
+            (Some(id), _) => args.extend(["--resume".to_owned(), id.clone()]),
+            // A forked chat: a copy of that session under our new id
+            // (verified on 2.1.332: the copy keeps the message uuids).
+            (None, Some(from)) => args.extend([
+                "--resume".to_owned(),
+                from.clone(),
+                "--fork-session".to_owned(),
+                "--session-id".to_owned(),
+                session_id.to_owned(),
+            ]),
+            (None, None) => args.extend(["--session-id".to_owned(), session_id.to_owned()]),
         }
         if let Some(model) = &opts.model {
             args.extend(["--model".to_owned(), model.clone()]);
@@ -222,7 +231,16 @@ impl AgentAdapter for ClaudeAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true, steer: true }
+        Capabilities {
+            images: true,
+            resume: true,
+            mcp: true,
+            usage: true,
+            plan: true,
+            steer: true,
+            rewind: true,
+            fork: true,
+        }
     }
 
     async fn detect(&self) -> Option<Install> {
