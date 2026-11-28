@@ -120,9 +120,9 @@ impl Workspace {
             Folds::decode(&crate::prefs::get(&self.store, FOLDED_KEY).unwrap_or_default());
     }
 
-    /// The column is on screen now.
+    /// The column is on screen now (a file's side view takes its place).
     pub fn right_column_visible(&self) -> bool {
-        shown(self.panels.right, self.focused_chat_id().is_some())
+        shown(self.panels.right, self.focused_chat_id().is_some()) && !self.file_view_open()
     }
 
     /// Which rounded corners of the working surface a panel at `rect`
@@ -130,7 +130,7 @@ impl Workspace {
     /// column shown, the right ones belong to it.
     pub(super) fn surface_corners(&self, rect: super::panel_layout::Rect) -> [bool; 4] {
         let [tl, tr, br, bl] = rect.corners();
-        let right = !self.right_column_visible();
+        let right = !self.right_column_visible() && !self.file_view_open();
         [tl, tr && right, br && right, bl]
     }
 
@@ -141,6 +141,10 @@ impl Workspace {
 
     pub fn set_right_column(&mut self, on: bool, cx: &mut Context<Self>) {
         self.panels.right = on;
+        // The column comes back in place of a file's side view.
+        if on && self.file_view_open() {
+            self.close_file_view(cx);
+        }
         if on {
             self.refresh_changes(cx);
         }

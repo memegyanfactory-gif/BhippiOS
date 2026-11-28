@@ -213,6 +213,14 @@ impl ChatView {
         let key = format!("tool:{}", tool.tool_call_id);
         let open = self.expanded.contains(&key);
         let label = steps::step_label(tool);
+        // An edit opens its file in the side view (several files: their
+        // cards); its text is never drawn here. A failed edit opens its error.
+        let reported = self.transcript.file_changes(&tool.tool_call_id);
+        let files = crate::file_cards::tool_files(tool, reported);
+        let edit = tool.kind == bhippi_protocol::ToolKind::Edit || !files.is_empty();
+        if edit && (files.len() == 1 || tool.state != ToolState::Failed && files.is_empty()) {
+            return self.edit_step(tool, &label, files.into_iter().next(), theme, mono, cx);
+        }
         let id = SharedString::from(format!("step-{}", tool.tool_call_id));
         let hover = theme.bg_hover;
         let state: Option<AnyElement> = match tool.state {
@@ -263,10 +271,83 @@ impl ChatView {
             .child(hover_chevron(open, id, theme))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, group_start, cx)));
         let mut column = div().flex().flex_col().w_full().child(row);
-        if open {
+        if open && files.len() > 1 {
+            let id = format!("step-{}", tool.tool_call_id);
+            column = column.child(
+                div()
+                    .ml(px(28.))
+                    .mt(px(2.))
+                    .mb(px(6.))
+                    .child(self.file_cards(&id, &files, theme, cx)),
+            );
+        } else if open {
             column = column.child(self.tool_detail(tool, group_start, theme, mono, cx));
         }
         column.into_any_element()
+    }
+
+    /// An edit of one file: a click shows the file (its changes) in the
+    /// side view. While it runs, or with no file known, it is a plain row.
+    fn edit_step(
+        &self,
+        tool: &ToolCall,
+        label: &StepLabel,
+        file: Option<crate::file_cards::FileCard>,
+        theme: &Theme,
+        mono: &gpui::Font,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let id = SharedString::from(format!("step-{}", tool.tool_call_id));
+        let hover = theme.bg_hover;
+        let faint = theme.text_faint;
+        let running = tool.state == ToolState::Running;
+        div()
+            .id(id.clone())
+            .group(id.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .w_full()
+            .h(px(STEP_ROW_H))
+            .px(px(6.))
+            .rounded(px(RADIUS_SM))
+            .child(
+                icon(kind_icon(tool.kind))
+                    .flex_none()
+                    .size(px(ICON_SM))
+                    .text_color(theme.text_faint),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ellipsis()
+                    .text_size(px(13.))
+                    .child(label_text(label, theme, mono)),
+            )
+            .children(label.counts.map(|counts| line_counts(counts, theme)))
+            .when(running, |row| {
+                row.child(
+                    icon(Icon::Loader).flex_none().size(px(ICON_SM)).text_color(theme.text_faint),
+                )
+            })
+            .when_some(file, |row, file| {
+                row.cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(crate::kit::tooltip(format!("Open {}", file.name())))
+                    .child(
+                        icon(Icon::ArrowRight)
+                            .flex_none()
+                            .size(px(ICON_SM))
+                            .text_color(gpui::Rgba { a: 0., ..faint })
+                            .group_hover(id, move |s| s.text_color(faint)),
+                    )
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.emit(super::ChatViewEvent::OpenFile(file.clone()));
+                    }))
+            })
+            .into_any_element()
     }
 
     /// The opened tool call: its command, changed lines or arguments, then
@@ -297,7 +378,8 @@ impl ChatView {
             .border_color(theme.code_border)
             .bg(theme.code_bg)
             .overflow_hidden();
-        if let Some((label, lines)) = steps::step_input(tool) {
+        // An edit's text belongs in the side view, not here.
+        if let Some((label, lines)) = steps::shown_input(tool) {
             let (shown, rest) = steps::clip(&lines, limit);
             hidden += rest;
             body = body.child(caps(label, theme)).child(detail_lines(shown, theme, mono));

@@ -9,6 +9,7 @@ mod diff_model;
 mod diff_pane;
 mod diff_search;
 mod file_tree;
+mod file_view;
 mod files;
 mod handoff;
 mod history;
@@ -100,6 +101,7 @@ pub fn bind_keys(cx: &mut gpui::App, keys: &dyn Fn(&str) -> String) {
         KeyBinding::new("escape", CloseDiffSearch, Some("DiffPane")),
         KeyBinding::new("f3", DiffSearchNext, Some("DiffPane")),
         KeyBinding::new("shift-f3", DiffSearchPrev, Some("DiffPane")),
+        KeyBinding::new("ctrl-s", file_view::SaveFile, Some(file_view::KEY_CONTEXT)),
     ]);
 }
 
@@ -405,6 +407,8 @@ pub struct Workspace {
     history: history::NavHistory,
     /// Back, forward or a layout preset is opening chats: not new visits.
     navigating: bool,
+    /// The side view of files opened from chat file cards.
+    file_views: file_view::FileViews,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -539,6 +543,7 @@ impl Workspace {
             subchat: None,
             history: history::NavHistory::default(),
             navigating: false,
+            file_views: file_view::FileViews::default(),
         };
         this.load_sidebar_prefs();
         this.load_right_cards();
@@ -943,6 +948,7 @@ impl Workspace {
         let split = self.panes.len() > 1;
         let (layout, _) = self.target_layout();
         for (ix, pane) in self.panes.iter().enumerate() {
+            let folder = self.chat_folder(&pane.chat_id);
             // Which of the working surface's rounded corners the pane touches.
             let key = PanelKey::Chat(pane.uid);
             let rect = layout.iter().find(|(k, _)| *k == key).map(|(_, r)| *r);
@@ -957,6 +963,7 @@ impl Workspace {
                 // (the top bar holds only icons).
                 view.set_header_visible(true, cx);
                 view.set_float_gap(under_float, cx);
+                view.set_folder(folder.clone(), cx);
                 view.set_top_corners(r(tl), r(tr), cx);
                 view.set_bottom_corners(r(bl), r(br), cx);
             });
@@ -1499,6 +1506,7 @@ impl Workspace {
             ChatViewEvent::OpenTask { task_id } => {
                 self.open_task(chat_id, task_id, window, cx);
             }
+            ChatViewEvent::OpenFile(card) => self.open_chat_file(chat_id, card.clone(), cx),
             ChatViewEvent::Approve { approval_id, decision } => {
                 self.core.approve(chat_id, approval_id.clone(), *decision);
             }
@@ -1643,6 +1651,10 @@ impl Workspace {
         }
         if let Some(view) = self.attached.get(&update.chat_id) {
             view.update(cx, |view, cx| view.push(&update.event, cx));
+        }
+        // A file open in the side view follows the agent's edits to it.
+        if let AgentEvent::FileChanged { path, .. } = &update.event {
+            self.file_changed_on_disk(&update.chat_id, path, cx);
         }
         // The focused chat's edits show up in the Files tab as they happen.
         if self.focused_chat_id().as_deref() == Some(update.chat_id.as_str())
@@ -2062,6 +2074,7 @@ impl Render for Workspace {
             .border_1()
             .border_color(theme.border)
             .child(self.render_panel_surface(&theme, window, cx))
+            .children(self.render_file_view(&theme, window, cx))
             .children(self.render_right_column(&theme, cx))
             // One Orchestrator button for the whole surface, at its
             // bottom-right corner (chats there keep their composer clear).

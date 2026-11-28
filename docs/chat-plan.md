@@ -147,3 +147,78 @@ Assistant prose…
   to one line.
 - Task lists and plans render as cards.
 - fmt, clippy, all tests and `--smoke` pass; screenshots of each demo mode reviewed.
+
+## 6. Files in the chat
+
+Added 2026-11-28 after the user's report: a to-do list the agent wrote showed up
+whole in the chat; in Claude's apps you click the file and it opens at the side.
+
+### What Claude does (researched 2026-11-28)
+
+Confirmed from Anthropic's docs:
+
+- **Claude Code desktop** ([code.claude.com/docs/en/desktop](https://code.claude.com/docs/en/desktop)):
+  normal view folds tool calls into summaries (Verbose shows every call). Edit
+  counts such as `+12 -1` show in the **Changes** card of the session panel;
+  clicking them (or Changes in the side panel or top bar) opens the **diff view**:
+  file by file, comment on a line with `+`, pop the pane out and dock it back.
+  Clicking a file path in the chat **opens the file**. HTML, PDF and video files
+  open in the Browser pane. The file pane can edit local files; it is view-only in
+  cloud, SSH and WSL sessions. Right-clicking a path (in the chat, the diff or the
+  file pane) offers Attach as context, **Open in** (VS Code, Cursor, Zed), **Show in
+  Explorer/Finder** and **Copy** (absolute path, relative path or file name).
+- **VS Code extension** ([code.claude.com/docs/en/vs-code](https://code.claude.com/docs/en/vs-code)):
+  in manual mode an edit is a side-by-side diff with Accept / Reject per change.
+  Files Claude sends make one grouped row ("Sent report.md, chart.png"); clicking a
+  name opens it in the editor.
+- **claude.ai** ([Create and edit files](https://support.claude.com/en/articles/12111783-create-and-edit-files-with-claude),
+  [What are artifacts](https://support.claude.com/en/articles/9487310-what-are-artifacts-and-how-do-i-use-them)):
+  an artifact opens in its own panel beside the chat, with view-code, copy and
+  download controls (Export on the newer kinds). Created files can be downloaded
+  or saved to Google Drive, several per chat, for the whole conversation.
+- **Nowhere** is a whole file put in the chat itself: a file goes to a panel, a
+  diff or a download.
+
+Not confirmed (no source describes it; taken from how the apps look, and treated
+as Bhippi's own design): the exact card in the transcript (a type icon, the name,
+"Created" or `+N −M`), the Preview/Source switch for markdown, and the "show the
+whole file" toggle in the diff.
+
+### What Bhippi does now
+
+- **File cards** (`bhippi-ui/src/file_cards.rs` builds them,
+  `chat_view/file_cards.rs` draws them). Once a turn ends, a card per file it
+  touched follows its last item: type icon on a tile, the name, the folder (muted,
+  relative to the chat's folder or worktree), "Created", "Deleted" or `+12 −3`,
+  and an arrow on hover. Two or more files share one box headed "3 files changed"
+  with the summed counts. Built from Claude Code's Write / Edit / MultiEdit /
+  NotebookEdit input, Codex's `fileChange` (paths as input, `path\ndiff` per file
+  as output) and ACP diffs, plus the `FileChanged` event after each tool. That
+  event is kept in the transcript by tool call, and decides Created vs Edited.
+  A file written and then edited in the same turn stays "Created", with the
+  counts summed.
+- **No file text in the chat.** An edit step's row opens the file instead of
+  expanding (a step that changed several files expands into their cards; a failed
+  one still shows its error). A permission request to edit or write a file shows
+  the file's card instead of the raw JSON with the whole content.
+- **Side view** (`app/src/workspace/file_view.rs`). It is a column at the right
+  of the working surface and takes the right card column's place while open.
+  - Header: icon, name, folder, a dot for unsaved edits, then Copy path, Open in
+    editor (the Files panel), Open folder (Explorer, the file selected) and ×.
+  - Modes, as a segmented control: **Changes** (edits; git's uncommitted diff
+    with line numbers, else the turn's own changed lines), **Preview** (markdown
+    rendered; images), **Source** / **File** (the code editor, colours included;
+    Ctrl+S saves with the file's own line endings and encoding).
+  - "Show whole file" unfolds the diff; long unchanged runs fold, and a click
+    opens one.
+  - Footer: language, lines, line ending, encoding.
+  - A missing file says "File not found" in the view, never as a toast.
+  - Opening a file that is already open shows its view again (up to 8 are kept,
+    and unsaved ones are never dropped). × asks Save / Discard for unsaved edits.
+  - A new `FileChanged` for an open file reloads it, unless it has unsaved edits.
+  - Drag the left edge to resize. The width is remembered (setting
+    `file_view_width`).
+- Paths resolve against the chat's working folder (its worktree when it has one;
+  the Orchestrator's folder for its chat). Split panes use the same side view.
+  The Orchestrator bubble opens it in the main window.
+- Smoke modes: `chat-file-cards`, `chat-file-view`, `chat-file-view-diff`.

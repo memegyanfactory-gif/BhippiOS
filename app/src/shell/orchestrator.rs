@@ -804,6 +804,11 @@ impl Shell {
                     w.open_external_task(&chat, &task, view, window, cx)
                 });
             }
+            // A file card: the file in the app window's side view.
+            ChatViewEvent::OpenFile(card) => {
+                let (chat, card) = (chat_id.to_string(), card.clone());
+                self.in_main_window(window, cx, move |w, _, cx| w.open_chat_file(&chat, card, cx));
+            }
             // "See all" in the usage popover: the app window's Usage panel.
             ChatViewEvent::Request(bhippi_ui::ChatRequest::OpenUsage { agent_id }) => {
                 let agent = agent_id.clone();

@@ -122,7 +122,9 @@ pub fn summarize<'a>(tools: impl IntoIterator<Item = &'a ToolCall>) -> ToolSumma
                 let name = file_name(&tool.title);
                 let counts = diff_counts(&tool.output)
                     .or_else(|| tool.input.as_deref().and_then(diff_counts))
-                    .or_else(|| tool.input.as_deref().and_then(input_counts));
+                    .or_else(|| {
+                        tool.input.as_deref().and_then(crate::file_cards::input_line_counts)
+                    });
                 match summary.edits.iter_mut().find(|edit| edit.name == name) {
                     Some(edit) => {
                         edit.counts = match (edit.counts, counts) {
