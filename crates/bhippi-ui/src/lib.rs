@@ -25,6 +25,7 @@ pub mod composer;
 pub mod dialog;
 pub mod dictation;
 pub mod empty;
+pub mod file_cards;
 pub mod focus;
 pub mod graph;
 pub mod hover;

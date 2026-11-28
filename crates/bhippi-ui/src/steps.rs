@@ -11,7 +11,7 @@
 use bhippi_protocol::ToolKind;
 use serde_json::Value;
 
-use crate::activity::{diff_counts, file_name, input_counts};
+use crate::activity::{diff_counts, file_name};
 use crate::transcript::ToolCall;
 
 /// Longest command or pattern shown in a label before it is cut with "…".
@@ -123,7 +123,7 @@ pub fn step_label(tool: &ToolCall) -> StepLabel {
                 }
             };
             label.counts = diff_counts(&tool.output)
-                .or_else(|| tool.input.as_deref().and_then(input_counts))
+                .or_else(|| tool.input.as_deref().and_then(crate::file_cards::input_line_counts))
                 .or_else(|| tool.input.as_deref().and_then(diff_counts));
             label
         }
@@ -349,6 +349,12 @@ pub fn step_input(tool: &ToolCall) -> Option<(&'static str, Vec<DetailLine>)> {
     }
 }
 
+/// What an opened step row draws above its output: never an edit's text
+/// (the file opens in the side view instead), else [`step_input`].
+pub fn shown_input(tool: &ToolCall) -> Option<(&'static str, Vec<DetailLine>)> {
+    if tool.kind == ToolKind::Edit { None } else { step_input(tool) }
+}
+
 /// A step's output as lines; a unified diff is coloured.
 pub fn output_lines(output: &str) -> Vec<DetailLine> {
     let diff = diff_counts(output).is_some();
@@ -502,7 +508,7 @@ mod tests {
         );
         let label = step_label(&edit);
         assert_eq!((label.verb.as_str(), label.subject.as_deref()), ("Edit", Some("hook.rs")));
-        assert_eq!(label.counts, Some((4, 2)));
+        assert_eq!(label.counts, Some((2, 0)), "the two shared lines left out");
         assert_eq!(running_text(&edit), "Editing hook.rs");
 
         let write = call(
@@ -665,6 +671,32 @@ mod tests {
         assert_eq!(running_text(&tool), "Checking the build then committing");
         // The finished row keeps the agent's own words.
         assert_eq!(step_label(&tool).plain(), "Check the build then commit");
+    }
+
+    #[test]
+    fn file_text_is_never_shown_inline() {
+        let write = call(
+            ToolKind::Edit,
+            "Write todo.md",
+            Some(r##"{"file_path":"todo.md","content":"# Todo\n- [ ] milk\n- [ ] bread"}"##),
+        );
+        assert!(step_input(&write).is_some(), "the input has the text");
+        assert_eq!(shown_input(&write), None, "but the row never draws it");
+        let edit = call(
+            ToolKind::Edit,
+            "Edit a.rs",
+            Some(r#"{"file_path":"a.rs","old_string":"x","new_string":"y"}"#),
+        );
+        assert_eq!(shown_input(&edit), None);
+        let bash = call(ToolKind::Bash, "ls", Some(r#"{"command":"ls"}"#));
+        assert!(shown_input(&bash).is_some());
+        // A permission request to write a file shows its card, not its JSON.
+        let card = crate::file_cards::proposed_file(
+            ToolKind::Edit,
+            "Write todo.md",
+            write.input.as_deref(),
+        );
+        assert!(card.is_some_and(|c| c.name() == "todo.md"));
     }
 
     #[test]

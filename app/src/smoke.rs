@@ -136,6 +136,11 @@
 //!   and output), `chat-tasks` (a running turn with its task list card),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
 //!   its three choices; nobody waits on it).
+//!   File cards (2026-11-28): `chat-file-cards` (a finished turn that
+//!   created todo.md and edited two files: the turn's file cards),
+//!   `chat-file-view` (the side view open on todo.md, rendered) and
+//!   `chat-file-view-diff` (the side view on settings.rs with its diff).
+//!   The files live in a demo folder in the run's own data folder.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -335,6 +340,20 @@ pub fn run(
                             workspace.open_chats().1.and_then(|id| workspace.chat_view(&id).cloned())
                         {
                             view.update(cx, |v, cx| v.demo(demo, window, cx));
+                        }
+                    }
+                    // File cards (2026-11-28): a turn that created todo.md and
+                    // edited two files, in a demo folder of the run's own; the
+                    // side view on the markdown file, or on an edit's diff.
+                    "chat-file-cards" | "chat-file-view" | "chat-file-view-diff" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                            let open = match show.as_str() {
+                                "chat-file-view" => Some(0),
+                                "chat-file-view-diff" => Some(1),
+                                _ => None,
+                            };
+                            workspace.demo_file_cards(&id, open, window, cx);
                         }
                     }
                     "machine-menu" => workspace.demo_bottom_menu(false, cx),

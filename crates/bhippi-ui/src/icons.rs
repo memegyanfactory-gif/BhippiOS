@@ -95,10 +95,16 @@ pub enum Icon {
     Brain,
     /// Soft wrap of long lines (Diff pane, editor).
     WrapText,
+    /// A document with lines of text (markdown, plain text).
+    FileText,
+    /// A picture file.
+    FileImage,
+    /// Two overlapping sheets: copy.
+    Copy,
 }
 
 impl Icon {
-    pub const ALL: [Self; 76] = [
+    pub const ALL: [Self; 79] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -175,6 +181,9 @@ impl Icon {
         Self::Return,
         Self::Brain,
         Self::WrapText,
+        Self::FileText,
+        Self::FileImage,
+        Self::Copy,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -256,6 +265,9 @@ impl Icon {
             Self::Return => "return",
             Self::Brain => "brain",
             Self::WrapText => "wrap-text",
+            Self::FileText => "file-text",
+            Self::FileImage => "file-image",
+            Self::Copy => "copy",
         }
     }
 
@@ -439,6 +451,15 @@ impl Icon {
             }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
+            }
+            Self::FileText => {
+                r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/>"#
+            }
+            Self::FileImage => {
+                r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><circle cx="10" cy="12" r="1.5"/><path d="m20 17-3.1-3.1a2 2 0 0 0-2.8 0L7 21"/>"#
+            }
+            Self::Copy => {
+                r#"<rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#
             }
         }
     }

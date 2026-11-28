@@ -1,0 +1,1260 @@
+//! The side view for a file an agent created or edited, opened from its
+//! card in the chat, the way Claude's apps open a file beside the
+//! conversation: a column at the right of the working surface with the
+//! file's name and folder, Copy path, Open in editor (the Files panel),
+//! Open folder (Explorer) and close; under it the file itself: markdown
+//! rendered (with Source, the editor, to edit it), code in the editor with
+//! its colours (Ctrl+S saves), an image as a picture; for an edit first its
+//! changes as a diff, with "Show whole file". A file that is gone says
+//! "File not found" there. Opening the same file again shows it again; the
+//! column's width (drag its left edge) is remembered.
+
+use std::path::{Path, PathBuf};
+
+use bhippi_editor::textfile::{self, Encoding, LineEnding};
+use bhippi_editor::{CodeEditor, EditorEvent, Lang};
+use bhippi_ui::file_cards::{FileAction, FileCard, FileKind, display_path, path_key, resolve_path};
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::{self, Ellipsis as _, Segment};
+use bhippi_ui::markdown::{self, Block, MarkdownStyle};
+use bhippi_ui::steps::DetailLine;
+use bhippi_ui::theme::{
+    FONT_UI, ICON_SM, PANE_HEADER_H, PANEL_HEADER_PAD, RADIUS_SM, SPACE_SM, TEXT_META, TEXT_UI,
+    Theme, mono_family, mono_font,
+};
+use gpui::{
+    AnyElement, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FontWeight,
+    MouseButton, ObjectFit, SharedString, Subscription, Window, actions, div, font, img,
+    prelude::*, px, relative,
+};
+
+use super::Workspace;
+use super::diff_model::{DiffLine, FileDiff, LineKind, Row, fold_rows, parse_unified};
+
+actions!(file_view, [SaveFile]);
+
+/// The key context of the side view (Ctrl+S saves the file shown).
+pub const KEY_CONTEXT: &str = "FileView";
+/// Setting holding the column's width in px.
+const WIDTH_KEY: &str = "file_view_width";
+/// The column's width before the user drags it.
+pub const DEFAULT_WIDTH: f32 = 560.;
+/// Narrowest and widest the column can be dragged.
+const MIN_WIDTH: f32 = 340.;
+const MAX_SHARE: f32 = 0.72;
+/// The invisible grip over the column's left hairline.
+const GRIP: f32 = 7.;
+/// Height of the mode and status bars.
+const BAR_H: f32 = 44.;
+/// The footer: what the file is (and room for the floating button).
+const FOOTER_H: f32 = 40.;
+/// One diff row.
+const ROW_H: f32 = 20.;
+/// Unchanged lines kept beside a change; longer runs fold.
+const CONTEXT: usize = 3;
+const MIN_FOLD: usize = 8;
+/// Diff rows drawn at most (the rest is counted).
+const MAX_ROWS: usize = 4000;
+/// Files kept open (unsaved ones are never dropped).
+const MAX_VIEWS: usize = 8;
+/// Bigger files are not loaded into the view (Open in editor instead).
+const MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// How the file is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The edit's changes, as a diff.
+    Changes,
+    /// Markdown rendered, or an image.
+    Preview,
+    /// The file in the editor.
+    Source,
+}
+
+impl Mode {
+    const fn label(self, kind: FileKind) -> &'static str {
+        match (self, kind) {
+            (Self::Changes, _) => "Changes",
+            (Self::Preview, _) => "Preview",
+            (Self::Source, FileKind::Markdown) => "Source",
+            (Self::Source, _) => "File",
+        }
+    }
+}
+
+/// The modes a card's file can be shown in, the default first.
+pub fn modes_for(card: &FileCard) -> Vec<Mode> {
+    let kind = card.kind();
+    let mut modes = Vec::new();
+    let changes =
+        card.proposed || card.action == FileAction::Deleted || card.action == FileAction::Edited;
+    if changes {
+        modes.push(Mode::Changes);
+    }
+    match kind {
+        FileKind::Image => modes.push(Mode::Preview),
+        FileKind::Markdown => modes.extend([Mode::Preview, Mode::Source]),
+        FileKind::Code | FileKind::Text => modes.push(Mode::Source),
+    }
+    // A proposed new file is shown as its proposed text until it exists.
+    if card.proposed && card.action == FileAction::Created {
+        modes.retain(|m| *m == Mode::Changes);
+    }
+    modes
+}
+
+/// What was read from disk.
+enum Content {
+    Loading,
+    Missing,
+    /// It cannot be shown here (binary, too big, unreadable): why.
+    Unshown(String),
+    Text {
+        editor: Entity<CodeEditor>,
+        blocks: Vec<Block>,
+        line_ending: LineEnding,
+        encoding: Encoding,
+        lines: usize,
+        _subscription: Subscription,
+    },
+    Image,
+}
+
+/// One open file.
+pub struct FileView {
+    pub card: FileCard,
+    pub abs: PathBuf,
+    /// The chat's working folder it was opened from.
+    dir: Option<PathBuf>,
+    /// The path shown in the header (relative to `dir` when inside it).
+    shown: String,
+    mode: Mode,
+    content: Content,
+    diff: Option<Result<FileDiff, String>>,
+    /// Where the diff came from: git ("Uncommitted changes") or the turn.
+    diff_from_git: bool,
+    /// "Show whole file": no folded runs in the diff.
+    whole: bool,
+    /// Folds the user opened, by their start line.
+    unfolded: std::collections::HashSet<usize>,
+    generation: u64,
+    scroll: gpui::ScrollHandle,
+}
+
+impl FileView {
+    fn new(card: FileCard, dir: Option<PathBuf>) -> Self {
+        let abs = resolve_path(&card.path, dir.as_deref());
+        let shown = display_path(&abs, dir.as_deref());
+        let mode = modes_for(&card).first().copied().unwrap_or(Mode::Source);
+        Self {
+            card,
+            abs,
+            dir,
+            shown,
+            mode,
+            content: Content::Loading,
+            diff: None,
+            diff_from_git: false,
+            whole: false,
+            unfolded: Default::default(),
+            generation: 0,
+            scroll: gpui::ScrollHandle::new(),
+        }
+    }
+
+    fn key(&self) -> String {
+        path_key(&self.abs.to_string_lossy())
+    }
+
+    fn name(&self) -> String {
+        self.abs
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| self.card.name().to_string())
+    }
+
+    fn is_dirty(&self, cx: &gpui::App) -> bool {
+        matches!(&self.content, Content::Text { editor, .. } if editor.read(cx).is_dirty())
+    }
+}
+
+/// The side view's state on the workspace.
+#[derive(Default)]
+pub struct FileViews {
+    views: Vec<FileView>,
+    active: usize,
+    /// The column's width in px (`None`: not read yet).
+    width: Option<f32>,
+    /// The width last saved.
+    saved_width: Option<f32>,
+    /// Close was pressed with unsaved changes: Save / Discard is asked.
+    confirm_close: bool,
+}
+
+impl FileViews {
+    pub fn is_open(&self) -> bool {
+        !self.views.is_empty()
+    }
+
+    fn active(&self) -> Option<&FileView> {
+        self.views.get(self.active)
+    }
+
+    fn active_mut(&mut self) -> Option<&mut FileView> {
+        self.views.get_mut(self.active)
+    }
+}
+
+/// The diff git gives for a file (its uncommitted changes), when the folder
+/// is a repository and the file has any.
+fn git_diff(dir: &Path, abs: &Path) -> Option<Result<FileDiff, String>> {
+    if !bhippi_git::is_repo(dir) {
+        return None;
+    }
+    let rel = display_path(abs, Some(dir));
+    if Path::new(&rel).is_absolute() || rel.starts_with('/') {
+        return None;
+    }
+    let files = bhippi_git::changed_files(dir).ok()?;
+    let file = files.into_iter().find(|f| path_key(&f.path) == path_key(&rel))?;
+    Some(
+        bhippi_git::full_file_diff(dir, &file)
+            .map(|text| parse_unified(&text))
+            .map_err(|e| e.to_string()),
+    )
+}
+
+/// The turn's own changed lines as a diff without line numbers (no git).
+pub fn turn_diff(lines: &[DetailLine]) -> FileDiff {
+    let mut diff = FileDiff::default();
+    for line in lines {
+        let (kind, text) = match line {
+            DetailLine::Added(t) => (LineKind::Added, t.clone()),
+            DetailLine::Removed(t) => (LineKind::Removed, t.clone()),
+            DetailLine::Plain(t) => (LineKind::Context, t.clone()),
+            DetailLine::Meta(t) if t.starts_with("@@") => (LineKind::Context, "\u{22ef}".into()),
+            DetailLine::Meta(t) => (LineKind::Context, t.clone()),
+        };
+        match kind {
+            LineKind::Added => diff.added += 1,
+            LineKind::Removed => diff.removed += 1,
+            LineKind::Context => {}
+        }
+        diff.lines.push(DiffLine { kind, old: None, new: None, text });
+    }
+    diff
+}
+
+impl Workspace {
+    /// Opens a chat's file card in the side view: its path is resolved in
+    /// the chat's working folder (the Orchestrator's folder for its chat).
+    pub fn open_chat_file(&mut self, chat_id: &str, card: FileCard, cx: &mut Context<Self>) {
+        let dir = self.chat_folder(chat_id).or_else(|| Some(self.orchestrator_dir.clone()));
+        self.open_file_view(card, dir, cx);
+    }
+
+    /// Shows `card`'s file in the side view (the view it already has, when
+    /// it is open).
+    pub fn open_file_view(&mut self, card: FileCard, dir: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.ensure_file_view_width();
+        let fresh = FileView::new(card.clone(), dir);
+        let key = fresh.key();
+        self.file_views.confirm_close = false;
+        if let Some(ix) = self.file_views.views.iter().position(|v| v.key() == key) {
+            self.file_views.active = ix;
+            let dirty = self.file_views.views[ix].is_dirty(cx);
+            let view = &mut self.file_views.views[ix];
+            // The newest card for the file (a later edit's counts).
+            if !card.proposed || view.card.proposed {
+                let modes = modes_for(&card);
+                if !modes.contains(&view.mode) {
+                    view.mode = modes.first().copied().unwrap_or(Mode::Source);
+                }
+                view.card = card;
+            }
+            if !dirty {
+                self.load_file_view(ix, cx);
+            }
+        } else {
+            // Room for the new one: drop the oldest views without unsaved edits.
+            while self.file_views.views.len() >= MAX_VIEWS {
+                let Some(old) = self.file_views.views.iter().position(|v| !v.is_dirty(cx)) else {
+                    break;
+                };
+                self.file_views.views.remove(old);
+            }
+            self.file_views.views.push(fresh);
+            self.file_views.active = self.file_views.views.len() - 1;
+            self.load_file_view(self.file_views.active, cx);
+        }
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// Reads the view's file (and its diff) off the UI thread.
+    fn load_file_view(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(view) = self.file_views.views.get_mut(ix) else { return };
+        view.generation += 1;
+        let generation = view.generation;
+        let key = view.key();
+        let abs = view.abs.clone();
+        let dir = view.dir.clone();
+        let image = view.card.kind() == FileKind::Image;
+        let lines = view.card.lines.clone();
+        let want_diff = modes_for(&view.card).contains(&Mode::Changes);
+        let proposed = view.card.proposed;
+        let file = abs.clone();
+        let task = cx.background_spawn(async move {
+            let abs = file;
+            let read = if !abs.exists() {
+                Err(None)
+            } else if image {
+                Ok(None)
+            } else {
+                match std::fs::metadata(&abs) {
+                    Ok(meta) if meta.is_dir() => Err(Some("It is a folder.".to_string())),
+                    Ok(meta) if meta.len() > MAX_BYTES => Err(Some(
+                        "This file is too big to show here. Open it in the editor.".to_string(),
+                    )),
+                    Ok(_) => std::fs::read(&abs)
+                        .map_err(|e| Some(format!("It could not be read: {e}")))
+                        .and_then(|bytes| textfile::decode(&bytes).map_err(Some))
+                        .map(Some),
+                    Err(e) => Err(Some(format!("It could not be read: {e}"))),
+                }
+            };
+            let diff = if want_diff {
+                // A proposed change is not on disk yet: its own lines.
+                let git = dir.as_deref().filter(|_| !proposed).and_then(|dir| git_diff(dir, &abs));
+                match git {
+                    Some(Ok(diff)) if !diff.lines.is_empty() || diff.binary => {
+                        Some((Ok(diff), true))
+                    }
+                    Some(Err(message)) if lines.is_empty() => Some((Err(message), true)),
+                    _ => Some((Ok(turn_diff(&lines)), false)),
+                }
+            } else {
+                None
+            };
+            (read, diff)
+        });
+        cx.spawn(async move |this, cx| {
+            let (read, diff) = task.await;
+            this.update(cx, |this, cx| {
+                let Some(ix) = this.file_views.views.iter().position(|v| v.key() == key) else {
+                    return;
+                };
+                if this.file_views.views[ix].generation != generation {
+                    return;
+                }
+                let content = match read {
+                    Err(None) => Content::Missing,
+                    Err(Some(message)) => Content::Unshown(message),
+                    Ok(None) => Content::Image,
+                    Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
+                };
+                let view = &mut this.file_views.views[ix];
+                view.content = content;
+                if let Some((diff, from_git)) = diff {
+                    view.diff = Some(diff);
+                    view.diff_from_git = from_git;
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn text_content(
+        &mut self,
+        abs: &Path,
+        decoded: textfile::Decoded,
+        cx: &mut Context<Self>,
+    ) -> Content {
+        let path = abs.to_string_lossy().to_string();
+        let lang = Lang::from_path(&path);
+        let editor = cx.new(|cx| CodeEditor::new(&decoded.text, lang, cx));
+        let subscription = cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
+            if *event == EditorEvent::Edited {
+                cx.notify();
+            }
+        });
+        let blocks = if FileKind::of(&path) == FileKind::Markdown {
+            markdown::parse(&decoded.text)
+        } else {
+            Vec::new()
+        };
+        Content::Text {
+            editor,
+            blocks,
+            line_ending: decoded.line_ending,
+            encoding: decoded.encoding,
+            lines: decoded.text.lines().count(),
+            _subscription: subscription,
+        }
+    }
+
+    /// The agent changed a file again: an open view of it reloads (unless
+    /// it has unsaved edits).
+    pub(super) fn file_changed_on_disk(
+        &mut self,
+        chat_id: &str,
+        path: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.file_views.is_open() {
+            return;
+        }
+        let dir = self.chat_folder(chat_id).or_else(|| Some(self.orchestrator_dir.clone()));
+        let key = path_key(&resolve_path(path, dir.as_deref()).to_string_lossy());
+        if let Some(ix) = self.file_views.views.iter().position(|v| v.key() == key)
+            && !self.file_views.views[ix].is_dirty(cx)
+        {
+            self.load_file_view(ix, cx);
+        }
+    }
+
+    /// Ctrl+S in the side view: writes the editor's text back the way the
+    /// file was (line endings, encoding).
+    fn save_file_view(&mut self, _: &SaveFile, _: &mut Window, cx: &mut Context<Self>) {
+        self.save_active_file(cx);
+    }
+
+    fn save_active_file(&mut self, cx: &mut Context<Self>) -> bool {
+        let ix = self.file_views.active;
+        let Some(view) = self.file_views.views.get(ix) else { return false };
+        let Content::Text { editor, line_ending, encoding, .. } = &view.content else {
+            return false;
+        };
+        let text = editor.read(cx).buffer.text();
+        let bytes = textfile::encode(&text, *line_ending, *encoding);
+        match std::fs::write(&view.abs, bytes) {
+            Ok(()) => {
+                editor.update(cx, |e, cx| e.mark_saved(cx));
+                let markdown = view.card.kind() == FileKind::Markdown;
+                if let Some(Content::Text { blocks, lines, .. }) =
+                    self.file_views.views.get_mut(ix).map(|v| &mut v.content)
+                {
+                    if markdown {
+                        *blocks = markdown::parse(&text);
+                    }
+                    *lines = text.lines().count();
+                }
+                self.refresh_changes(cx);
+                self.reload_diff(ix, cx);
+                cx.notify();
+                true
+            }
+            Err(err) => {
+                self.error = Some(format!("Could not save {}: {err}", view.abs.display()).into());
+                cx.notify();
+                false
+            }
+        }
+    }
+
+    /// Reads the diff again (after a save), keeping the editor.
+    fn reload_diff(&mut self, ix: usize, cx: &mut Context<Self>) {
+        let Some(view) = self.file_views.views.get(ix) else { return };
+        if !modes_for(&view.card).contains(&Mode::Changes) {
+            return;
+        }
+        let (Some(dir), abs, key) = (view.dir.clone(), view.abs.clone(), view.key()) else {
+            return;
+        };
+        let task = cx.background_spawn(async move { git_diff(&dir, &abs) });
+        cx.spawn(async move |this, cx| {
+            let diff = task.await;
+            this.update(cx, |this, cx| {
+                if let (Some(Ok(diff)), Some(view)) =
+                    (diff, this.file_views.views.iter_mut().find(|v| v.key() == key))
+                {
+                    view.diff = Some(Ok(diff));
+                    view.diff_from_git = true;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Close: the side view goes (after Save / Discard for unsaved edits).
+    pub(super) fn close_file_view(&mut self, cx: &mut Context<Self>) {
+        if let Some(dirty) = self.file_views.views.iter().position(|v| v.is_dirty(cx)) {
+            self.file_views.active = dirty;
+            self.file_views.confirm_close = true;
+        } else {
+            self.file_views.views.clear();
+            self.file_views.active = 0;
+            self.file_views.confirm_close = false;
+            self.refresh_pane_headers(cx);
+        }
+        cx.notify();
+    }
+
+    /// The unsaved file is thrown away (the confirm bar's Discard).
+    fn discard_active_file(&mut self, cx: &mut Context<Self>) {
+        if self.file_views.active < self.file_views.views.len() {
+            self.file_views.views.remove(self.file_views.active);
+        }
+        self.file_views.active = self.file_views.views.len().saturating_sub(1);
+        self.file_views.confirm_close = false;
+        self.close_file_view(cx);
+    }
+
+    fn set_file_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        let Some(view) = self.file_views.active_mut() else { return };
+        // Back to Preview: show what the editor holds now.
+        if mode == Mode::Preview
+            && let Content::Text { editor, blocks, .. } = &mut view.content
+        {
+            *blocks = markdown::parse(&editor.read(cx).buffer.text());
+        }
+        view.mode = mode;
+        cx.notify();
+    }
+
+    /// The column's width, read once from the settings.
+    fn ensure_file_view_width(&mut self) {
+        if self.file_views.width.is_none() {
+            let saved = crate::prefs::get(&self.store, WIDTH_KEY)
+                .and_then(|w| w.parse::<f32>().ok())
+                .filter(|w| w.is_finite() && *w >= MIN_WIDTH);
+            self.file_views.width = Some(saved.unwrap_or(DEFAULT_WIDTH));
+            self.file_views.saved_width = saved;
+        }
+    }
+
+    fn save_file_view_width(&mut self) {
+        let Some(width) = self.file_views.width else { return };
+        if self.file_views.saved_width != Some(width) {
+            crate::prefs::set(&self.store, WIDTH_KEY, &format!("{width:.0}")).ok();
+            self.file_views.saved_width = Some(width);
+        }
+    }
+
+    /// The side view is on screen.
+    pub fn file_view_open(&self) -> bool {
+        self.file_views.is_open()
+    }
+
+    /// The smoke run's file cards: a demo folder in the run's own data
+    /// folder (`todo.md` new, two files changed since their commit), the
+    /// focused chat showing the turn that made them, and for `open` the
+    /// side view on the file at that index (`Some(0)`: todo.md, `Some(1)`:
+    /// settings.rs with its diff). Only the demo folder is written.
+    pub fn demo_file_cards(
+        &mut self,
+        chat_id: &str,
+        open: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = self.data_dir.join("smoke-files");
+        let texts = bhippi_ui::ChatView::demo_file_texts();
+        let write = |rel: &str, text: &str| {
+            let path = dir.join(rel);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(path, text);
+        };
+        let _ = std::fs::create_dir_all(&dir);
+        for (rel, before, _) in texts {
+            if let Some(before) = before {
+                write(rel, before);
+            }
+        }
+        // A real repository, so the edits show as git's diff (best effort).
+        let git = |args: &[&str]| {
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        };
+        if git(&["init", "-q"]) {
+            git(&["-c", "user.name=Bhippi", "-c", "user.email=smoke@example.invalid", "add", "."]);
+            git(&[
+                "-c",
+                "user.name=Bhippi",
+                "-c",
+                "user.email=smoke@example.invalid",
+                "commit",
+                "-qm",
+                "Before the turn",
+            ]);
+        }
+        for (rel, _, after) in texts {
+            write(rel, after);
+        }
+        self.cwds.insert(chat_id.to_string(), dir.clone());
+        let Some(view) = self.chat_view(chat_id).cloned() else { return };
+        view.update(cx, |v, cx| v.demo_files(&dir.to_string_lossy(), cx));
+        self.refresh_pane_headers(cx);
+        if let Some(card) = open.and_then(|ix| view.read(cx).changed_files().into_iter().nth(ix)) {
+            self.open_file_view(card, Some(dir), cx);
+        }
+        let _ = window;
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ drawing
+
+    /// The side view at the right of the working surface, when open.
+    pub(super) fn render_file_view(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.file_views.active()?;
+        self.ensure_file_view_width();
+        let view = self.file_views.active()?;
+        let max = (f32::from(window.viewport_size().width) * MAX_SHARE).max(MIN_WIDTH);
+        let width = self.file_views.width.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, max);
+        let header = self.file_view_header(view, theme, cx);
+        let bar = self.file_view_bar(view, theme, cx);
+        let body = self.file_view_body(view, theme, window, cx);
+        let footer = file_view_footer(view, theme, cx);
+        let radius = px(super::surface_inner_radius());
+        Some(
+            div()
+                .id("file-view")
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w(px(width))
+                .h_full()
+                .min_h_0()
+                .overflow_hidden()
+                .bg(theme.panel)
+                .border_l_1()
+                .border_color(theme.border)
+                .rounded_tr(radius)
+                .rounded_br(radius)
+                .key_context(KEY_CONTEXT)
+                .on_action(cx.listener(Self::save_file_view))
+                .on_drag_move(cx.listener(
+                    |this, event: &DragMoveEvent<FileViewDrag>, window, cx| {
+                        let right = f32::from(event.bounds.right());
+                        let x = f32::from(event.event.position.x);
+                        let max =
+                            (f32::from(window.viewport_size().width) * MAX_SHARE).max(MIN_WIDTH);
+                        this.file_views.width = Some((right - x).clamp(MIN_WIDTH, max));
+                        cx.notify();
+                    },
+                ))
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.save_file_view_width()),
+                )
+                .on_mouse_up_out(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.save_file_view_width()),
+                )
+                .child(header)
+                .child(bar)
+                .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(body))
+                .child(footer)
+                .child(
+                    // The grip over the left hairline: drag to resize.
+                    div()
+                        .id("file-view-grip")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(-GRIP / 2.))
+                        .w(px(GRIP))
+                        .cursor(gpui::CursorStyle::ResizeColumn)
+                        .hover({
+                            let ring = theme.focus_ring;
+                            move |s| s.bg(gpui::Rgba { a: 0.5, ..ring })
+                        })
+                        .on_drag(FileViewDrag, |_, _, _, cx| cx.new(|_| NoGhost)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// File icon, name and folder; Copy path, Open in editor, Open folder, close.
+    fn file_view_header(
+        &self,
+        view: &FileView,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let folder = match view.shown.rfind('/') {
+            Some(at) => view.shown[..at].to_string(),
+            None => String::new(),
+        };
+        let abs = view.abs.clone();
+        let (copy, open, reveal) = (abs.clone(), abs.clone(), abs);
+        let dirty = view.is_dirty(cx);
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .h(px(PANE_HEADER_H))
+            .pl(px(PANEL_HEADER_PAD))
+            .pr(px(SPACE_SM))
+            .child(
+                icon(bhippi_ui::chat_view::file_icon(view.card.kind()))
+                    .flex_none()
+                    .size(px(ICON_SM))
+                    .text_color(theme.text_muted),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(relative(0.7))
+                            .ellipsis()
+                            .text_size(px(TEXT_UI))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(view.name()),
+                    )
+                    .when(dirty, |d| {
+                        d.child(div().flex_none().size(px(6.)).rounded_full().bg(theme.text_muted))
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .ellipsis()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(folder),
+                    ),
+            )
+            .child(
+                kit::icon_button_sm("file-view-copy", Icon::Copy, theme)
+                    .tooltip(kit::tooltip("Copy path"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            copy.display().to_string(),
+                        ));
+                    }),
+            )
+            .child(
+                kit::icon_button_sm("file-view-editor", Icon::Code, theme)
+                    .tooltip(kit::tooltip("Open in editor"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if open.exists() {
+                            this.open_file(&open.to_string_lossy(), window, cx);
+                            this.show_panel(super::PaneTab::Files, window, cx);
+                        }
+                    })),
+            )
+            .child(
+                kit::icon_button_sm("file-view-folder", Icon::Folder, theme)
+                    .tooltip(kit::tooltip("Open folder"))
+                    .on_click(move |_, _, _| {
+                        let target = if reveal.exists() {
+                            Some(reveal.clone())
+                        } else {
+                            reveal.parent().filter(|p| p.exists()).map(Path::to_path_buf)
+                        };
+                        if let Some(target) = target {
+                            crate::diagnostics::reveal(&target);
+                        }
+                    }),
+            )
+            .child(
+                kit::icon_button_sm("file-view-close", Icon::Close, theme)
+                    .tooltip(kit::tooltip("Close"))
+                    .on_click(cx.listener(|this, _, _, cx| this.close_file_view(cx))),
+            )
+            .into_any_element()
+    }
+
+    /// The modes (Changes · Preview · Source) and, for a diff, Show whole
+    /// file; the unsaved-changes question when closing.
+    fn file_view_bar(&self, view: &FileView, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let bar = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .h(px(BAR_H))
+            .px(px(PANEL_HEADER_PAD))
+            .border_b_1()
+            .border_color(theme.border);
+        if self.file_views.confirm_close {
+            return bar
+                .bg(theme.warn_soft)
+                .text_size(px(TEXT_UI))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .ellipsis()
+                        .child(format!("Save the changes to {}?", view.name())),
+                )
+                .child(
+                    kit::outline_button("file-view-discard", None, "Discard", theme)
+                        .on_click(cx.listener(|this, _, _, cx| this.discard_active_file(cx))),
+                )
+                .child(kit::outline_button("file-view-save", None, "Save", theme).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if this.save_active_file(cx) {
+                            this.file_views.confirm_close = false;
+                            this.close_file_view(cx);
+                        }
+                    }),
+                ))
+                .into_any_element();
+        }
+        let kind = view.card.kind();
+        let modes = modes_for(&view.card);
+        let selected = modes.iter().position(|m| *m == view.mode).unwrap_or(0);
+        let mut bar = bar;
+        if modes.len() > 1 {
+            let list = modes.clone();
+            bar = bar.child(kit::segmented(
+                "file-view-mode",
+                modes.iter().map(|m| Segment::label(m.label(kind))),
+                selected,
+                theme,
+                {
+                    let this = cx.entity().downgrade();
+                    move |ix, _, cx| {
+                        if let Some(mode) = list.get(*ix).copied() {
+                            this.update(cx, |this, cx| this.set_file_mode(mode, cx)).ok();
+                        }
+                    }
+                },
+            ));
+        } else {
+            bar =
+                bar.child(div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child(
+                    if view.card.proposed { "Proposed change" } else { modes[0].label(kind) },
+                ));
+        }
+        bar = bar.child(div().flex_1());
+        if view.mode == Mode::Changes {
+            if let Some(Ok(diff)) = &view.diff {
+                bar = bar.child(
+                    div()
+                        .flex()
+                        .gap(px(4.))
+                        .text_size(px(TEXT_META))
+                        .child(div().text_color(theme.diff_add).child(format!("+{}", diff.added)))
+                        .child(
+                            div()
+                                .text_color(theme.diff_del)
+                                .child(format!("\u{2212}{}", diff.removed)),
+                        ),
+                );
+                let whole = view.whole;
+                bar = bar.child(
+                    kit::outline_button(
+                        "file-view-whole",
+                        Some(if whole { Icon::FoldVertical } else { Icon::UnfoldVertical }),
+                        if whole { "Show changes only" } else { "Show whole file" },
+                        theme,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(view) = this.file_views.active_mut() {
+                            view.whole = !view.whole;
+                            cx.notify();
+                        }
+                    })),
+                );
+            }
+        } else if view.mode == Mode::Source && view.is_dirty(cx) {
+            bar = bar.child(
+                kit::outline_button("file-view-save-now", None, "Save", theme)
+                    .tooltip(kit::tooltip("Save (Ctrl+S)"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.save_active_file(cx);
+                    })),
+            );
+        }
+        bar.into_any_element()
+    }
+
+    fn file_view_body(
+        &self,
+        view: &FileView,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let not_found = || {
+            bhippi_ui::empty::empty_state(
+                Icon::File,
+                "File not found",
+                &format!("{} is not there anymore.", view.shown),
+                theme,
+            )
+        };
+        match view.mode {
+            Mode::Changes => match &view.diff {
+                None => note("Reading the changes\u{2026}", theme),
+                Some(Err(message)) => note(message, theme),
+                Some(Ok(diff)) if diff.binary => note("Binary file: no lines to show.", theme),
+                Some(Ok(diff)) if diff.lines.is_empty() => {
+                    if matches!(view.content, Content::Missing) {
+                        not_found()
+                    } else {
+                        note("No changes to show.", theme)
+                    }
+                }
+                Some(Ok(diff)) => self.render_file_diff_rows(view, diff, theme, cx),
+            },
+            Mode::Preview | Mode::Source => match &view.content {
+                Content::Loading => note("Opening\u{2026}", theme),
+                Content::Missing => not_found(),
+                Content::Unshown(message) => {
+                    bhippi_ui::empty::empty_state(Icon::File, "Not shown here", message, theme)
+                }
+                Content::Image => div()
+                    .flex()
+                    .flex_1()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .child(
+                        img(view.abs.clone())
+                            .max_w_full()
+                            .max_h_full()
+                            .object_fit(ObjectFit::Contain),
+                    )
+                    .into_any_element(),
+                Content::Text { editor, blocks, .. } => {
+                    if view.mode == Mode::Preview && view.card.kind() == FileKind::Markdown {
+                        let style = MarkdownStyle {
+                            theme: *theme,
+                            font: font(FONT_UI),
+                            mono: mono_font(cx),
+                            font_size: px(14.),
+                            code_font_size: px(12.5),
+                            line_height: 1.6,
+                        };
+                        div()
+                            .id("file-view-preview")
+                            .flex_1()
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&view.scroll)
+                            .px(px(24.))
+                            .py(px(20.))
+                            .child(markdown::render_markdown("file-view-md", blocks.iter(), &style))
+                            .into_any_element()
+                    } else {
+                        let _ = window;
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .size_full()
+                            .min_h_0()
+                            .child(editor.clone())
+                            .into_any_element()
+                    }
+                }
+            },
+        }
+    }
+
+    /// The diff: old and new line numbers, the line in its colours, long
+    /// unchanged runs folded (a click opens one) unless the whole file is shown.
+    fn render_file_diff_rows(
+        &self,
+        view: &FileView,
+        diff: &FileDiff,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows: Vec<Row> = if view.whole {
+            (0..diff.lines.len()).map(Row::Line).collect()
+        } else {
+            fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &view.unfolded)
+        };
+        let numbered = diff.lines.iter().any(|l| l.old.is_some() || l.new.is_some());
+        let language = bhippi_ui::syntax::Language::from_path(&view.abs.to_string_lossy());
+        let mut state = bhippi_ui::syntax::LineState::default();
+        let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { a, ..c };
+        let (add_bg, del_bg) = (tint(theme.diff_add, 0.11), tint(theme.diff_del, 0.11));
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w_full()
+            .py(px(6.))
+            .font_family(mono_family(cx))
+            .text_size(px(12.));
+        for (shown, row) in rows.iter().enumerate() {
+            if shown >= MAX_ROWS {
+                column = column.child(fold_note(
+                    &format!("{} more lines not shown", rows.len() - shown),
+                    theme,
+                ));
+                break;
+            }
+            match *row {
+                Row::Line(ix) => {
+                    let line = &diff.lines[ix];
+                    let (bg, bar, sign) = match line.kind {
+                        LineKind::Added => (Some(add_bg), Some(theme.diff_add), "+"),
+                        LineKind::Removed => (Some(del_bg), Some(theme.diff_del), "\u{2212}"),
+                        LineKind::Context => (None, None, " "),
+                    };
+                    let text = line.text.replace('\t', "    ");
+                    let highlights =
+                        bhippi_ui::syntax::highlights(&text, language, &mut state, theme);
+                    let number = |n: Option<u32>| {
+                        div()
+                            .flex_none()
+                            .w(px(38.))
+                            .pr(px(6.))
+                            .text_right()
+                            .text_color(theme.text_faint)
+                            .child(n.map(|n| n.to_string()).unwrap_or_default())
+                    };
+                    let row = div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .h(px(ROW_H))
+                        .when_some(bg, |d, bg| d.bg(bg))
+                        .child(div().flex_none().w(px(3.)).h_full().when_some(bar, |d, c| d.bg(c)))
+                        .when(numbered, |d| d.child(number(line.old)).child(number(line.new)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(16.))
+                                .pl(px(4.))
+                                .text_color(bar.unwrap_or(theme.text_faint))
+                                .child(sign),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .pr(px(16.))
+                                .whitespace_nowrap()
+                                .text_color(theme.text)
+                                .child(gpui::StyledText::new(text).with_highlights(highlights)),
+                        );
+                    column = column.child(row);
+                }
+                Row::Fold { start, len } => {
+                    let hover = theme.bg_active;
+                    column = column.child(
+                        div()
+                            .id(("file-view-fold", start))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(8.))
+                            .h(px(26.))
+                            .pl(px(if numbered { 3. + 76. - 14. } else { 12. }))
+                            .bg(tint(theme.bg_raised, 0.55))
+                            .border_y_1()
+                            .border_color(theme.border)
+                            .font_family(FONT_UI)
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .whitespace_nowrap()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover))
+                            .child(
+                                icon(Icon::UnfoldVertical)
+                                    .size(px(13.))
+                                    .text_color(theme.text_faint),
+                            )
+                            .child(format!(
+                                "{len} unmodified line{}",
+                                if len == 1 { "" } else { "s" }
+                            ))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(view) = this.file_views.active_mut() {
+                                    view.unfolded.insert(start);
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+            }
+        }
+        let source = if view.card.proposed {
+            "Proposed by the agent: not written yet"
+        } else if view.diff_from_git {
+            "Uncommitted changes"
+        } else {
+            "Changes made in this turn"
+        };
+        div()
+            .id("file-view-diff")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .size_full()
+            .overflow_scroll()
+            .track_scroll(&view.scroll)
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(PANEL_HEADER_PAD))
+                    .pt(px(10.))
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_faint)
+                    .child(source),
+            )
+            .child(column)
+            .into_any_element()
+    }
+}
+
+/// The footer: the file's language, lines, line endings and encoding.
+fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>) -> AnyElement {
+    let text = match &view.content {
+        Content::Text { line_ending, encoding, lines, .. } => {
+            let lang = match view.card.kind() {
+                FileKind::Markdown => "Markdown".to_string(),
+                FileKind::Text => "Plain text".to_string(),
+                _ => Lang::from_path(&view.abs.to_string_lossy()).name().to_string(),
+            };
+            format!(
+                "{lang} \u{b7} {lines} line{} \u{b7} {} \u{b7} {}",
+                if *lines == 1 { "" } else { "s" },
+                line_ending.label(),
+                encoding.label()
+            )
+        }
+        Content::Image => "Image".to_string(),
+        Content::Missing => "Not on disk".to_string(),
+        _ => String::new(),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(FOOTER_H))
+        .px(px(PANEL_HEADER_PAD))
+        // Clear of the floating Orchestrator button in the corner.
+        .pr(px(64.))
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(TEXT_META))
+        .text_color(theme.text_faint)
+        .child(div().min_w_0().ellipsis().child(text))
+        .into_any_element()
+}
+
+fn note(text: &str, theme: &Theme) -> AnyElement {
+    div()
+        .px(px(PANEL_HEADER_PAD))
+        .py(px(12.))
+        .text_size(px(TEXT_UI))
+        .text_color(theme.text_muted)
+        .child(text.to_string())
+        .into_any_element()
+}
+
+fn fold_note(text: &str, theme: &Theme) -> AnyElement {
+    div()
+        .px(px(12.))
+        .py(px(6.))
+        .rounded(px(RADIUS_SM))
+        .font_family(FONT_UI)
+        .text_size(px(TEXT_META))
+        .text_color(theme.text_faint)
+        .child(SharedString::from(text.to_string()))
+        .into_any_element()
+}
+
+/// Dragging the side view's left edge.
+#[derive(Debug, Clone, Copy)]
+pub struct FileViewDrag;
+
+/// What follows the mouse while dragging: nothing.
+struct NoGhost;
+
+impl Render for NoGhost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(path: &str, action: FileAction) -> FileCard {
+        FileCard { path: path.into(), action, counts: None, lines: Vec::new(), proposed: false }
+    }
+
+    #[test]
+    fn modes_follow_the_file() {
+        assert_eq!(modes_for(&card("todo.md", FileAction::Created)), [Mode::Preview, Mode::Source]);
+        assert_eq!(
+            modes_for(&card("todo.md", FileAction::Edited)),
+            [Mode::Changes, Mode::Preview, Mode::Source]
+        );
+        assert_eq!(modes_for(&card("main.rs", FileAction::Created)), [Mode::Source]);
+        assert_eq!(modes_for(&card("main.rs", FileAction::Edited)), [Mode::Changes, Mode::Source]);
+        assert_eq!(modes_for(&card("a.png", FileAction::Created)), [Mode::Preview]);
+        let mut proposed = card("new.md", FileAction::Created);
+        proposed.proposed = true;
+        assert_eq!(modes_for(&proposed), [Mode::Changes]);
+        assert_eq!(Mode::Source.label(FileKind::Markdown), "Source");
+        assert_eq!(Mode::Source.label(FileKind::Code), "File");
+    }
+
+    #[test]
+    fn turn_lines_make_a_diff_without_numbers() {
+        let diff = turn_diff(&[
+            DetailLine::Removed("old".into()),
+            DetailLine::Added("new".into()),
+            DetailLine::Meta("@@ -1 +1 @@".into()),
+            DetailLine::Plain("same".into()),
+        ]);
+        assert_eq!((diff.added, diff.removed), (1, 1));
+        assert_eq!(diff.lines.len(), 4);
+        assert!(diff.lines.iter().all(|l| l.old.is_none() && l.new.is_none()));
+        assert_eq!(diff.lines[2].text, "\u{22ef}");
+    }
+
+    #[test]
+    fn git_diffs_of_changed_files() {
+        let dir = std::env::temp_dir().join(format!("bhippi-file-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            std::process::Command::new("git").args(args).current_dir(&dir).output().ok()
+        };
+        if git(&["init", "-q"]).is_none_or(|o| !o.status.success()) {
+            return; // No git here: nothing to test.
+        }
+        git(&["config", "user.email", "t@example.invalid"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "init"]);
+        std::fs::write(dir.join("a.txt"), "one\nTWO\nthree\n").unwrap();
+        let diff = git_diff(&dir, &dir.join("a.txt")).unwrap().unwrap();
+        assert_eq!((diff.added, diff.removed), (2, 1));
+        assert!(diff.lines.iter().any(|l| l.new.is_some()));
+        // Unchanged and missing files have no git diff.
+        std::fs::write(dir.join("b.txt"), "x\n").unwrap();
+        git(&["add", "b.txt"]);
+        git(&["commit", "-qm", "b"]);
+        assert!(git_diff(&dir, &dir.join("b.txt")).is_none());
+        assert!(git_diff(&dir, &dir.join("nope.txt")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
