@@ -62,6 +62,8 @@ const KEY_CONTEXT: &str = "BhippiChatView";
 const COMPOSER_CONTEXT: &str = "BhippiComposer";
 /// Width of the readable column inside the chat area.
 pub const COLUMN_WIDTH: f32 = 760.;
+/// Below this transcript width the reading column tightens (split panes).
+const NARROW_TRANSCRIPT: f32 = 480.;
 /// The composer's text while a turn runs.
 pub const BUSY_PLACEHOLDER: &str = "Queue after current task · Tab to steer";
 /// The composer's text while a turn runs, for an agent that reads messages
@@ -366,6 +368,8 @@ pub struct ChatView {
     scrollbar: Rc<Cell<Option<ScrollbarMetrics>>>,
     /// The pointer is over the transcript (the scrollbar shows stronger).
     transcript_hovered: bool,
+    /// The transcript's width at the last layout (0 before the first).
+    transcript_w: f32,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
     user_scrolled: Rc<Cell<bool>>,
@@ -528,6 +532,7 @@ impl ChatView {
             scrollbar_drag: None,
             scrollbar: Rc::new(Cell::new(None)),
             transcript_hovered: false,
+            transcript_w: 0.,
             following: true,
             user_scrolled,
             expanded: HashSet::new(),
@@ -2034,6 +2039,7 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::render_stats::count("chat_view");
         let theme = active_theme(window, cx);
+        self.transcript_w = f32::from(self.list_state.viewport_bounds().size.width);
         if self.user_scrolled.take() {
             self.following = self.is_at_bottom();
         }
@@ -2131,20 +2137,26 @@ impl Render for ChatView {
             .child(body)
             .when(status_shown, |view| {
                 view.child(
-                    div().flex().flex_none().justify_center().w_full().px_6().child(
-                        div()
-                            .id("live-status-row")
-                            .w_full()
-                            .max_w(px(COLUMN_WIDTH))
-                            .when(self.live_group().is_some(), |row| {
-                                row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some((key, ix)) = this.live_group() {
-                                        this.toggle(&key, ix, cx);
-                                    }
-                                }))
-                            })
-                            .child(self.status_line.clone()),
-                    ),
+                    div()
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w_full()
+                        .px(px(self.side_pad()))
+                        .child(
+                            div()
+                                .id("live-status-row")
+                                .w_full()
+                                .max_w(px(COLUMN_WIDTH))
+                                .when(self.live_group().is_some(), |row| {
+                                    row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some((key, ix)) = this.live_group() {
+                                            this.toggle(&key, ix, cx);
+                                        }
+                                    }))
+                                })
+                                .child(self.status_line.clone()),
+                        ),
                 )
             })
             .when(!self.read_only, |view| {
@@ -2179,7 +2191,7 @@ impl ChatView {
                 .flex_none()
                 .justify_center()
                 .w_full()
-                .px_6()
+                .px(px(self.side_pad()))
                 .pb_2()
                 .child(
                     div()
@@ -2238,6 +2250,7 @@ impl ChatView {
     ) -> AnyElement {
         crate::render_stats::count("row");
         let theme = active_theme(window, cx);
+        let narrow = self.is_narrow();
         let last_row = row_ix + 1 == self.rows.len();
         let Some(Row { item: ix, block, extra }) = self.rows.get(row_ix).copied() else {
             return div().into_any_element();
@@ -2356,6 +2369,7 @@ impl ChatView {
                                     &message.text,
                                     &theme,
                                     ui_prefs(cx).chat_text_size,
+                                    narrow,
                                 ))
                             })
                             .children(attach::sent_files(&message.files, &theme))
@@ -2530,13 +2544,30 @@ impl ChatView {
             .into_any_element()
     }
 
+    /// The transcript is narrow (a split pane): less side padding and wider
+    /// bubbles, so text does not wrap a word per line. From the list's last
+    /// layout (unknown before the first one).
+    fn is_narrow(&self) -> bool {
+        // Not read from the list here: rows are rendered while the list
+        // lays out, with its state borrowed. `render` notes the width.
+        let width = self.transcript_w;
+        width > 0. && width < NARROW_TRANSCRIPT
+    }
+
+    /// The reading column's side padding (also the live line's and the
+    /// composer's, so they stay lined up).
+    pub(crate) fn side_pad(&self) -> f32 {
+        if self.is_narrow() { 12. } else { 24. }
+    }
+
     /// A row of the centred reading column.
     fn column_row(&self, content: AnyElement, top: f32, last_row: bool) -> AnyElement {
+        let pad = self.side_pad();
         div()
             .flex()
             .justify_center()
             .w_full()
-            .px_6()
+            .px(px(pad))
             .pt(px(top))
             .when(last_row, |row| row.pb(px(24.)))
             .child(div().w_full().max_w(px(COLUMN_WIDTH)).min_w_0().child(content))
@@ -2792,10 +2823,11 @@ pub fn missing_agent_notice(name: &str) -> String {
     )
 }
 
-fn user_bubble(text: &str, theme: &Theme, size: f32) -> impl IntoElement {
+/// `narrow`: a narrow transcript, where the bubble may take more of the width.
+fn user_bubble(text: &str, theme: &Theme, size: f32, narrow: bool) -> impl IntoElement {
     div().flex().justify_end().w_full().child(
         div()
-            .max_w(relative(0.7))
+            .max_w(relative(if narrow { 0.9 } else { 0.7 }))
             .px_4()
             .py(px(10.))
             .rounded(px(18.))

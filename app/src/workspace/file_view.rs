@@ -943,6 +943,8 @@ impl Workspace {
                             font_size: px(14.),
                             code_font_size: px(12.5),
                             line_height: 1.6,
+                            text_system: cx.text_system().clone(),
+                            streaming: false,
                         };
                         div()
                             .id("file-view-preview")

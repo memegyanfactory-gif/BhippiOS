@@ -2242,7 +2242,12 @@ fn a_run_spends_what_its_chats_report() {
         store.append_event(&lead, &usage(9.)).unwrap();
     }
     assert!((hub.run_spent(&lead) - 5.).abs() < 1e-9);
-    assert!(hub.run_budget(&lead).is_reached(), "$5.00 of the default $5.00");
+    // No budget by default; a $5.00 one is reached.
+    assert!(!hub.run_budget(&lead).is_reached(), "no budget by default");
+    crate::orchestrator::OrchestratorSettings { budget_cents: 500, ..Default::default() }
+        .save(&lock(&h.store))
+        .unwrap();
+    assert!(hub.run_budget(&lead).is_reached(), "$5.00 of a $5.00 budget");
     crate::orchestrator::OrchestratorSettings { budget_cents: 0, ..Default::default() }
         .save(&lock(&h.store))
         .unwrap();
