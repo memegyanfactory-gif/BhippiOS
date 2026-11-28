@@ -1054,17 +1054,15 @@ fn guide_mark(
         let travel = CHAT_ROW_H - GUIDE_DASH_H;
         let dash = mark(GUIDE_DASH_H).top(px(travel / 2.));
         return Some(if motion {
-            gpui::AnimationExt::with_animation(
-                dash,
-                SharedString::from(format!("guide-dash-{chat_id}")),
-                gpui::Animation::new(Duration::from_millis(1400)).repeat(),
-                move |dash, delta| {
-                    // Down the row, fading in and out at the ends.
-                    let fade = (delta * std::f32::consts::PI).sin();
-                    dash.top(px(delta * travel)).opacity(0.35 + 0.65 * fade)
-                },
-            )
-            .into_any_element()
+            // Down the row, fading in and out at the ends, on the shared
+            // ~30 fps ticker (not every display frame: see status::spinner).
+            let _ = chat_id;
+            let delta = status::loop_phase(Duration::from_millis(1400));
+            let fade = (delta * std::f32::consts::PI).sin();
+            div()
+                .child(mark(GUIDE_DASH_H).top(px(delta * travel)).opacity(0.35 + 0.65 * fade))
+                .child(status::redraw_on_tick())
+                .into_any_element()
         } else {
             dash.into_any_element()
         });
