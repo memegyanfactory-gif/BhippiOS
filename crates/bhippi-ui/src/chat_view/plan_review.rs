@@ -425,6 +425,8 @@ impl ChatView {
             font_size: px(size - 1.),
             code_font_size: px(size - 3.),
             line_height: 1.5,
+            text_system: cx.text_system().clone(),
+            streaming: false,
         };
         div()
             .px(px(14.))
@@ -433,7 +435,11 @@ impl ChatView {
             .bg(theme.bg)
             .border_1()
             .border_color(theme.border)
-            .child(render_markdown(&format!("md-{key}"), parsed.blocks(), &style))
+            .child(render_markdown(
+                &format!("md-{}-{key}", cx.entity_id()),
+                parsed.blocks(),
+                &style,
+            ))
             .into_any_element()
     }
 }

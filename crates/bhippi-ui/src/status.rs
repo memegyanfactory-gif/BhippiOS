@@ -14,28 +14,60 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use bhippi_protocol::ChatStatus;
-use gpui::{AnyElement, App, EntityId, Global, IntoElement, Rgba, Styled, Window, div, px};
+use gpui::{
+    AnyElement, App, EntityId, Global, IntoElement, ParentElement, Rgba, Styled, Window, div, px,
+};
 
 use crate::theme::Theme;
 
-/// A loader icon `size` px square that turns only while `spinning`
-/// (animation costs frames); `id` names its animation.
+/// A loader icon `size` px square that turns only while `spinning`.
+/// It turns on the shared ~30 fps ticker ([`TICK`]), not at the display's
+/// rate: a looping animation asking for every frame redraws the whole window
+/// about 144 times a second for as long as a chat runs.
 pub fn spinner(
     id: impl Into<gpui::SharedString>,
     size: f32,
     color: Rgba,
     spinning: bool,
 ) -> AnyElement {
-    use gpui::{Animation, AnimationExt as _, Transformation, percentage};
+    use gpui::{Transformation, percentage};
+    let _ = id.into();
     let base = crate::icons::icon(crate::icons::Icon::Loader).size(px(size)).text_color(color);
     if !spinning {
         return base.into_any_element();
     }
-    base.with_animation(
-        id.into(),
-        Animation::new(Duration::from_millis(900)).repeat(),
-        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+    let turn = loop_phase(Duration::from_millis(900));
+    div()
+        .relative()
+        .flex_none()
+        .child(base.with_transformation(Transformation::rotate(percentage(turn))))
+        .child(redraw_on_tick())
+        .into_any_element()
+}
+
+/// Where a looping animation of `period` stands now, 0..1, on one clock shared
+/// by every looping animation (so spinners turn in step). Pair the element
+/// with [`redraw_on_tick`] so its view is drawn again on the next tick.
+pub fn loop_phase(period: Duration) -> f32 {
+    static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let elapsed = CLOCK.get_or_init(Instant::now).elapsed().as_secs_f32();
+    (elapsed / period.as_secs_f32().max(0.001)).fract()
+}
+
+/// An invisible element that has its view drawn again on the next tick of
+/// the shared ticker (~30 fps), for looping animations built with
+/// [`loop_phase`]. It costs nothing once it is no longer on screen.
+pub fn redraw_on_tick() -> AnyElement {
+    gpui::canvas(
+        |_, window, cx| {
+            if motion(cx) {
+                wake_on_tick(window, cx);
+            }
+        },
+        |_, _, _, _| {},
     )
+    .absolute()
+    .size_0()
     .into_any_element()
 }
 

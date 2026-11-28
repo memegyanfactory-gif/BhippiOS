@@ -2097,6 +2097,7 @@ fn plain_text(line: &str) -> String {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        bhippi_ui::render_stats::count("workspace");
         let theme = active_theme(window, cx);
         let now = std::time::Instant::now();
         if self.hover_fx.is_animating(now)

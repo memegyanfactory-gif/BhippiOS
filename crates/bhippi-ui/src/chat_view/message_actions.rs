@@ -488,7 +488,9 @@ impl ChatView {
                     .items_end()
                     .gap(px(4.))
                     .w_full()
-                    .when(!message.text.is_empty(), |d| d.child(bubble(shown, theme, size)))
+                    .when(!message.text.is_empty(), |d| {
+                        d.child(bubble(shown, theme, size, self.is_narrow()))
+                    })
                     .when(cut, |d| {
                         let hover = theme.text;
                         d.child(
@@ -1483,10 +1485,11 @@ fn action_button(
 }
 
 /// The user's bubble (as in the transcript), right-aligned.
-fn bubble(text: String, theme: &Theme, size: f32) -> impl IntoElement {
+/// `narrow`: a narrow transcript, where the bubble may take more of the width.
+fn bubble(text: String, theme: &Theme, size: f32, narrow: bool) -> impl IntoElement {
     div().flex().justify_end().w_full().child(
         div()
-            .max_w(relative(0.7))
+            .max_w(relative(if narrow { 0.9 } else { 0.7 }))
             .px_4()
             .py(px(10.))
             .rounded(px(18.))

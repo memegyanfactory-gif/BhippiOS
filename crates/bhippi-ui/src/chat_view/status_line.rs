@@ -129,6 +129,7 @@ impl Default for StatusLine {
 
 impl Render for StatusLine {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::render_stats::count("status_line");
         let Some(live) = self.live.clone() else {
             return div().into_any_element();
         };

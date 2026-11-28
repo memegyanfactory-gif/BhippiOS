@@ -524,6 +524,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        bhippi_ui::render_stats::count("shell");
         let perf = crate::perf::enabled();
         if perf {
             crate::perf::render_started();

@@ -34,6 +34,7 @@ pub mod kit;
 pub mod limits;
 pub mod logos;
 pub mod markdown;
+pub mod render_stats;
 pub mod scrollbar;
 pub mod status;
 pub mod steps;

@@ -6,16 +6,17 @@ use std::sync::{Arc, OnceLock};
 
 use bhippi_protocol::ChatStatus;
 use gpui::{
-    AnyElement, Context, Corner, Div, Focusable, FontWeight, Hsla, Image, ImageFormat, MouseButton,
-    Stateful, Window, anchored, deferred, div, img, point, prelude::*, px,
+    AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, Image, ImageFormat,
+    MouseButton, SharedString, Stateful, Window, anchored, deferred, div, font, img, point,
+    prelude::*, px,
 };
 
 use super::{COLUMN_WIDTH, ChatRequest, ChatView, ChatViewEvent, Stop};
 use crate::icons::{Icon, icon};
 use crate::kit::{menu_row, popover, tooltip};
 use crate::theme::{
-    CHIP_H, ICON_SM, ICON_XS, PANE_HEADER_H, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_XL, SPACE_LG,
-    SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATUS_DOT, TEXT_META, TEXT_UI, Theme,
+    CHIP_H, FONT_UI, ICON_SM, ICON_XS, PANE_HEADER_H, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_XL,
+    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATUS_DOT, TEXT_META, TEXT_UI, Theme,
 };
 
 /// Width of the composer on the home screen.
@@ -24,6 +25,12 @@ pub const HOME_COMPOSER_W: f32 = 600.;
 pub const HOME_TITLE: &str = "What would you like to work on?";
 /// The composer's round send and stop buttons.
 const SEND_SIZE: f32 = 28.;
+/// The header's chat name and agent name at most, before "…".
+const MAX_TITLE_W: f32 = 280.;
+const MAX_AGENT_W: f32 = 200.;
+/// Room kept in the header for the close button and the usage chip.
+const ICON_BUTTON_W: f32 = 28.;
+const USAGE_CHIP_W: f32 = 120.;
 /// The gap between the controls in the composer's second row.
 const ROW_GAP: f32 = 2.;
 /// The floating Orchestrator button.
@@ -57,6 +64,35 @@ pub fn mark_image_large(theme: &Theme) -> Arc<Image> {
     }
 }
 
+/// The width of `text` on one line in `font` at `size` px (rounded up).
+fn text_width(cx: &App, text: &str, font: &gpui::Font, size: f32) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(font);
+    let width: f32 = text
+        .chars()
+        .map(|ch| system.advance(id, px(size), ch).map_or(size * 0.6, |a| f32::from(a.width)))
+        .sum();
+    width.ceil() + 1.
+}
+
+/// `text` cut to `max_w` px with "…" at the end (as is when it fits).
+fn elide(cx: &App, text: &str, font: &gpui::Font, size: f32, max_w: f32) -> SharedString {
+    if text_width(cx, text, font, size) <= max_w {
+        return SharedString::from(text.to_string());
+    }
+    let room = max_w - text_width(cx, "…", font, size);
+    let mut cut = String::new();
+    for ch in text.chars() {
+        cut.push(ch);
+        if text_width(cx, &cut, font, size) > room {
+            cut.pop();
+            break;
+        }
+    }
+    let cut = cut.trim_end();
+    if cut.is_empty() { SharedString::default() } else { SharedString::from(format!("{cut}…")) }
+}
+
 fn png(cell: &OnceLock<Arc<Image>>, bytes: &'static [u8]) -> Arc<Image> {
     cell.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))).clone()
 }
@@ -86,6 +122,36 @@ impl ChatView {
             None
         };
         let hover = theme.bg_hover;
+        let usage = self.limits.snapshot.as_ref().and_then(|snapshot| {
+            let now = bhippi_protocol::now_ms() / 1000;
+            let text = crate::limits::chip_text(snapshot, now)?;
+            Some(crate::kit::chip(Some(Icon::Gauge), text, theme))
+        });
+        // The names are cut to fit here, from the pane's width at the last
+        // layout: the chat's name keeps its room and the agent's name gives
+        // way first (hidden when too little is left). Leaving it to GPUI's
+        // clamped text cut both names even in wide panes ("De… ● V…"),
+        // because it reuses a text's first, narrow measure.
+        let mut name_font = font(FONT_UI);
+        name_font.weight = FontWeight::SEMIBOLD;
+        let mut agent_font = font(FONT_UI);
+        agent_font.weight = FontWeight::MEDIUM;
+        let pane_w = if self.transcript_w > 0. { self.transcript_w } else { f32::INFINITY };
+        let reserved = SPACE_XL
+            + SPACE_MD
+            + if self.closable { ICON_BUTTON_W + SPACE_MD } else { 0. }
+            + if usage.is_some() { USAGE_CHIP_W + SPACE_MD } else { 0. }
+            + if agent_id.is_empty() { 0. } else { 14. + SPACE_SM }
+            + if dot.is_some() { STATUS_DOT + SPACE_SM } else { 0. }
+            + ICON_XS
+            + 2. * SPACE_XS;
+        let room = (pane_w - reserved).max(40.);
+        let name_w = text_width(cx, &name, &name_font, TEXT_UI).min(MAX_TITLE_W).min(room);
+        let shown_name = elide(cx, &name, &name_font, TEXT_UI, name_w);
+        let agent_room = (room - name_w - SPACE_SM).min(MAX_AGENT_W);
+        let shown_agent = (agent_room >= 28.)
+            .then(|| elide(cx, &self.agent_name, &agent_font, TEXT_UI, agent_room))
+            .filter(|a| !a.is_empty());
         let title: AnyElement = match &self.rename {
             Some(input) => div()
                 .w(px(240.))
@@ -106,19 +172,25 @@ impl ChatView {
                 .gap(px(SPACE_XS))
                 .px(px(SPACE_XS))
                 .ml(px(-SPACE_XS))
+                .flex_none()
                 .rounded(px(RADIUS_SM))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .when(self.title_menu_open, |t| t.bg(hover))
                 .child(
                     div()
-                        .max_w(px(280.))
-                        .truncate()
+                        .flex_none()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text)
-                        .child(name),
+                        .child(shown_name),
                 )
-                .child(icon(Icon::ChevronDown).size(px(ICON_XS)).text_color(theme.text_faint))
+                .child(
+                    icon(Icon::ChevronDown)
+                        .flex_none()
+                        .size(px(ICON_XS))
+                        .text_color(theme.text_faint),
+                )
                 .tooltip(tooltip("Rename or start a new chat"))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -142,15 +214,14 @@ impl ChatView {
             .when(!agent_id.is_empty(), |row| {
                 row.child(super::picker::provider_mark(&agent_id, 14., theme))
             })
-            .when(!self.agent_name.is_empty(), |row| {
+            .when_some(shown_agent, |row, agent| {
                 row.child(
                     div()
                         .flex_none()
-                        .max_w(px(200.))
-                        .truncate()
+                        .whitespace_nowrap()
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_muted)
-                        .child(self.agent_name.clone()),
+                        .child(agent),
                 )
             })
             .when_some(dot, |row, color| {
@@ -183,12 +254,6 @@ impl ChatView {
                 })
         });
 
-        let usage = self.limits.snapshot.as_ref().and_then(|snapshot| {
-            let now = bhippi_protocol::now_ms() / 1000;
-            let text = crate::limits::chip_text(snapshot, now)?;
-            Some(crate::kit::chip(Some(Icon::Gauge), text, theme))
-        });
-
         div()
             .relative()
             .flex()
@@ -210,12 +275,14 @@ impl ChatView {
                     .flex_col()
                     .justify_center()
                     .gap(px(1.))
+                    // Takes the room the chips and the close button leave,
+                    // so its lines have a definite width to fit into.
+                    .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .child(top_line)
                     .children(project_line),
             )
-            .child(div().flex_1())
             .children(usage)
             .when(self.closable, |header| {
                 let close = crate::focus::tab_stop(
@@ -689,7 +756,7 @@ impl ChatView {
             .flex_none()
             .items_center()
             .w_full()
-            .when(!compact, |d| d.px_6().pt_1().pb(px(SPACE_LG)))
+            .when(!compact, |d| d.px(px(self.side_pad())).pt_1().pb(px(SPACE_LG)))
             // Centred between equal margins, clear of the floating button.
             .when(!compact && self.float_gap, |d| d.px(px(FLOAT_RESERVE)))
             .when(compact, |d| d.px_2().pb_2())
