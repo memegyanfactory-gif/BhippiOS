@@ -226,16 +226,18 @@ pub trait AgentAdapter: Send + Sync {
         self.models(env).await
     }
 
-    /// One short answer from the agent's small, fast model: no tools, no
-    /// saved session (e.g. naming a branch once a chat's work is
-    /// understood). Agents that cannot do this return `Spawn` with the reason.
+    /// A fast route for one short answer with `model` (`None`: the CLI's
+    /// default) and no tools or saved session, e.g. naming a branch once a
+    /// chat's work is understood. `None` (the default): the agent has no such
+    /// route and the core asks through a short session of its own instead.
     async fn quick_answer(
         &self,
         prompt: &str,
+        model: Option<&str>,
         env: &[(String, String)],
-    ) -> Result<String, AdapterError> {
-        let _ = (prompt, env);
-        Err(AdapterError::Spawn(format!("{} cannot answer one-off questions", self.display_name())))
+    ) -> Option<Result<String, AdapterError>> {
+        let _ = (prompt, model, env);
+        None
     }
 
     /// Whether the account `env` selects is signed in, and as whom, as the

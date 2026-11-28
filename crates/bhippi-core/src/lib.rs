@@ -39,6 +39,8 @@ use bhippi_store::{NewAccount, Store};
 
 pub mod accounts;
 pub mod allow_rules;
+mod ask;
+pub use ask::ask_agent;
 
 /// The setting that records the user's opt-in to Bypass permissions; the
 /// app writes it ("on"), the core reads it when it starts a session.
@@ -1122,8 +1124,21 @@ impl Inner {
             lock(&NAMING).retain(|id| id != chat_id);
             return;
         };
-        let (request, understanding) = {
+        let (request, understanding, agent, env) = {
             let store = lock(&self.store);
+            let Ok(Some(chat)) = store.chat(chat_id) else {
+                drop(store);
+                lock(&NAMING).retain(|id| id != chat_id);
+                return;
+            };
+            // The chat's own account (its config folder or key), as its turns use.
+            let env = store
+                .chat_account_id(chat_id)
+                .ok()
+                .flatten()
+                .and_then(|id| store.account(&id).ok().flatten())
+                .and_then(|a| accounts::account_env_with(&a, &*self.secrets).ok())
+                .unwrap_or_default();
             let request = store
                 .events_of_type(chat_id, "user-message")
                 .ok()
@@ -1136,26 +1151,33 @@ impl Inner {
                     })
                 })
                 .unwrap_or_default();
-            (request, latest_reply(&store, chat_id).unwrap_or_default())
+            let reply = latest_reply(&store, chat_id).unwrap_or_default();
+            (request, reply, (chat.agent_id, chat.model), env)
         };
         let store = self.store.clone();
         let notices = self.notices.0.clone();
-        // Claude's Haiku names it whatever agent the chat runs; the default
-        // sign-in pays (a few hundred tokens).
-        // Offline (smoke runs, `BHIPPI_OFFLINE`): no model call, the words decide.
+        // The chat's own agent and model name it (Antigravity for an
+        // Antigravity chat, and so on), on the chat's account. Offline
+        // (`BHIPPI_OFFLINE`, smoke runs): no model call, the words decide.
+        let (agent_id, model) = agent;
         let namer = if std::env::var_os("BHIPPI_OFFLINE").is_some() {
             None
         } else {
-            self.adapters.get("claude").cloned()
+            self.adapters.get(&agent_id).cloned()
         };
         let chat_id = chat_id.to_string();
         runtime.spawn(async move {
             let asked = match (&namer, request.trim().is_empty()) {
-                (Some(namer), false) => namer
-                    .quick_answer(&worktree::branch_name_prompt(&request, &understanding), &[])
-                    .await
-                    .ok()
-                    .and_then(|answer| worktree::clean_branch_answer(&answer)),
+                (Some(namer), false) => {
+                    let prompt = worktree::branch_name_prompt(&request, &understanding);
+                    match ask::ask_agent(namer, &prompt, model.as_deref(), &env).await {
+                        Ok(answer) => worktree::clean_branch_answer(&answer),
+                        Err(why) => {
+                            eprintln!("{agent_id} could not name the branch: {why}");
+                            None
+                        }
+                    }
+                }
                 _ => None,
             };
             let base = asked.or_else(|| worktree::task_branch_name(&request));
