@@ -883,7 +883,11 @@ impl Shell {
         let info = self.run_info(cx);
         let mut meta = vec![info.agent_name.clone()];
         if info.spawned > 0 {
-            meta.push(format!("{} of {} chats", info.spawned, info.max));
+            meta.push(if info.max == 0 {
+                format!("{} chats", info.spawned)
+            } else {
+                format!("{} of {} chats", info.spawned, info.max)
+            });
         }
         if let Some(spent) = &info.spent_text {
             meta.push(spent.clone());

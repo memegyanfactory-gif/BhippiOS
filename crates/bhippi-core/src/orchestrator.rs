@@ -10,12 +10,15 @@ pub const MAX_CHILDREN_KEY: &str = "orchestrator.max_children";
 pub const DOUBLE_CTRL_KEY: &str = "orchestrator.double_ctrl";
 pub const DOUBLE_CTRL_SCOPE_KEY: &str = "orchestrator.double_ctrl_scope";
 pub const BUDGET_KEY: &str = "orchestrator.budget_cents";
-/// What one Orchestrator run may spend on the chats it starts: $5.
-pub const DEFAULT_BUDGET_CENTS: u32 = 500;
+/// What one Orchestrator run may spend on the chats it starts: no limit
+/// unless the user sets one (like Claude Code and Codex, which never stop at
+/// a dollar amount of their own).
+pub const DEFAULT_BUDGET_CENTS: u32 = 0;
 /// The highest budget the settings page offers: $500.
 pub const MAX_BUDGET_CENTS: u32 = 50_000;
-/// Chats one Orchestrator run may start unless the user changes it.
-pub const DEFAULT_MAX_CHILDREN: usize = 6;
+/// Chats one Orchestrator run may start unless the user sets a limit: 0 is
+/// no limit (the default).
+pub const DEFAULT_MAX_CHILDREN: usize = 0;
 /// The agent the Orchestrator uses until the user picks another.
 pub const DEFAULT_AGENT: &str = "claude";
 
@@ -25,7 +28,7 @@ pub struct OrchestratorSettings {
     pub agent: String,
     /// `None`: the agent's default model.
     pub model: Option<String>,
-    /// How many chats one Orchestrator run may spawn.
+    /// How many chats one Orchestrator run may spawn; 0 is no limit.
     pub max_children: usize,
     /// Double-tapping Ctrl opens the Orchestrator.
     pub double_ctrl: bool,
@@ -60,7 +63,7 @@ impl OrchestratorSettings {
             model: get(MODEL_KEY).filter(|m| !m.is_empty()),
             max_children: get(MAX_CHILDREN_KEY)
                 .and_then(|n| n.parse().ok())
-                .map_or(defaults.max_children, |n: usize| n.clamp(1, 50)),
+                .map_or(defaults.max_children, |n: usize| n.min(50)),
             double_ctrl: get(DOUBLE_CTRL_KEY).is_none_or(|v| v != "off"),
             double_ctrl_everywhere: get(DOUBLE_CTRL_SCOPE_KEY).is_none_or(|v| v != "app"),
             budget_cents: get(BUDGET_KEY)
@@ -201,7 +204,7 @@ pub const PREAMBLE: &str = "You are the Bhippi OS Orchestrator: one lead agent a
 
 How to lead well: understand the goal, then plan before acting. Delegate real work to chats in the right project instead of doing it yourself, one chat per independent part; keep parts that depend on each other in one chat or run them in order. Pick the agent and model per part (cheaper, faster models for simple or mechanical parts; the strongest for design and hard bugs). Write self-contained briefs: goal, relevant files and context, constraints, and a definition of done with how to verify it; the chat cannot see this conversation. Two chats in the same git project get separate worktrees automatically. Wait with subchat_wait (minutes, not seconds) rather than polling chat_status in a loop; check each result against its definition of done, follow up with chat_send, retry with a clearer brief or a stronger model, or hand off. End with a short synthesized summary: what each chat did, what changed, what is left.
 
-Your run has a cost budget for the chats it starts; when it is reached, chat_spawn and chat_send are refused. Keep replies short; they are often read aloud. Work only inside the user's projects; ask before deleting anything, pushing to git or using full-auto mode.";
+If the user set a cost budget or a chat limit for runs (Settings › Orchestrator), chat_spawn and chat_send are refused once it is reached; by default there is none. Keep replies short; they are often read aloud. Work only inside the user's projects; ask before deleting anything, pushing to git or using full-auto mode.";
 
 #[cfg(test)]
 mod tests {
@@ -225,8 +228,13 @@ mod tests {
         store.set_setting(MODEL_KEY, "").unwrap();
         let loaded = OrchestratorSettings::load(&store);
         assert_eq!((loaded.max_children, loaded.model), (DEFAULT_MAX_CHILDREN, None));
+        // 0 is no limit (the default); the most a limit can be is 50.
         store.set_setting(MAX_CHILDREN_KEY, "0").unwrap();
-        assert_eq!(OrchestratorSettings::load(&store).max_children, 1);
+        assert_eq!(OrchestratorSettings::load(&store).max_children, 0);
+        store.set_setting(MAX_CHILDREN_KEY, "500").unwrap();
+        assert_eq!(OrchestratorSettings::load(&store).max_children, 50);
+        // Out of the box: no budget and no chat limit, like Claude Code and Codex.
+        assert_eq!((DEFAULT_BUDGET_CENTS, DEFAULT_MAX_CHILDREN), (0, 0));
         store.set_setting(BUDGET_KEY, "-3").unwrap();
         store.set_setting(DOUBLE_CTRL_SCOPE_KEY, "sometimes").unwrap();
         let loaded = OrchestratorSettings::load(&store);

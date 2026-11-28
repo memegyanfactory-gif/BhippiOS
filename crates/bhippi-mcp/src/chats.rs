@@ -674,8 +674,13 @@ impl ChatTools {
                 }
                 let (used, max) = (self.ops.children(me), self.ops.max_children());
                 let budget = self.ops.budget(me);
+                let started = if max == 0 {
+                    format!("{used} chat{} started", if used == 1 { "" } else { "s" })
+                } else {
+                    format!("{used} of {max} chats started")
+                };
                 out.push_str(&format!(
-                    "\nThis run: {used} of {max} chats started, spent {}{}.",
+                    "\nThis run: {started}, spent {}{}.",
                     budget.describe(),
                     if budget.is_reached() { " (budget reached)" } else { "" }
                 ));
@@ -690,7 +695,8 @@ impl ChatTools {
                     return Err(refusal);
                 }
                 let (used, max) = (self.ops.children(me), self.ops.max_children());
-                if used >= max {
+                // 0: no limit (the default).
+                if max != 0 && used >= max {
                     return Err(format!(
                         "This Orchestrator run has already started {used} chats, the limit ({max}). \
                          Reuse one with chat_send, or ask the user to raise the limit in \
@@ -708,11 +714,15 @@ impl ChatTools {
                 };
                 let chat = self.ops.spawn(me, spawn)?;
                 let note = note.map(|n| format!("{n}\n")).unwrap_or_default();
+                let count = if max == 0 {
+                    format!("chat {} this run", used + 1)
+                } else {
+                    format!("{} of {max} chats this run", used + 1)
+                };
                 Ok(format!(
-                    "{note}Started {} with the brief ({} of {max} chats this run).\n{}\nCheck on \
-                     it with chat_status or chat_result.",
+                    "{note}Started {} with the brief ({count}).\n{}\nCheck on it with \
+                     chat_status or chat_result.",
                     chat.name,
-                    used + 1,
                     chat.line()
                 ))
             }
@@ -1388,10 +1398,7 @@ mod tests {
             json!({ "project": "shop", "brief": "Write the checkout page" }),
         );
         assert!(!error, "{text}");
-        assert!(
-            text.starts_with("Started Mercury with the brief (1 of 6 chats this run)"),
-            "{text}"
-        );
+        assert!(text.starts_with("Started Mercury with the brief (chat 1 this run)"), "{text}");
         let reply = wait_for_reply(&s.tools, &s.lead, "Mercury");
         assert!(reply.ends_with("Echo: Write the checkout page"), "{reply}");
 
@@ -1539,7 +1546,7 @@ mod tests {
             .id;
         s.store.lock().unwrap().append_event(&id, &usage(0.6)).unwrap();
         let (_, state) = call(&s.tools, &s.lead, "app_state", json!({}));
-        assert!(state.contains("This run: 1 of 6 chats started, spent $0.60 of $1.00."), "{state}");
+        assert!(state.contains("This run: 1 chat started, spent $0.60 of $1.00."), "{state}");
         s.store.lock().unwrap().append_event(&id, &usage(0.4)).unwrap();
 
         for (tool, args) in [

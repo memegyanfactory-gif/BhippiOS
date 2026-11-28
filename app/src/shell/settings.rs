@@ -1695,14 +1695,14 @@ impl Shell {
                 [
                     setting_row(
                         "Chats per run",
-                        "The most chats one Orchestrator run may start. Each shows in its \
-                         project's sidebar.",
+                        "The most chats one Orchestrator run may start (none by default). \
+                         Each shows in its project's sidebar.",
                         stepper(
                             "orch-limit",
-                            limit.to_string(),
-                            28.,
+                            if limit == 0 { "No limit".to_string() } else { limit.to_string() },
+                            72.,
                             cx.listener(save(Box::new(|s| {
-                                s.max_children = s.max_children.saturating_sub(1).max(1)
+                                s.max_children = s.max_children.saturating_sub(1)
                             }))),
                             cx.listener(save(Box::new(|s| {
                                 s.max_children = (s.max_children + 1).min(50)
@@ -1711,9 +1711,9 @@ impl Shell {
                     ),
                     setting_row(
                         "Budget per run",
-                        "What the chats one Orchestrator run starts may cost in total, from their \
-                         usage reports. When it is reached, the run can no longer start or \
-                         message chats until you raise it or start a new run.",
+                        "Optional: what the chats one Orchestrator run starts may cost in total, \
+                         from their usage reports (none by default). When a limit is reached, the \
+                         run can no longer start or message chats until you raise it.",
                         stepper(
                             "orch-budget",
                             budget_label,
