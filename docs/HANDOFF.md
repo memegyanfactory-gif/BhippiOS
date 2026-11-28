@@ -75,6 +75,17 @@ each exchange through its own agent (`ask_agent`), records chat activity, and ge
 (Settings › Voice › Personality). Spoken replies are a short `<say>` gist
 (`crates/bhippi-protocol/src/spoken.rs`); the bubble shows it as a caption over the full answer.
 
+0.1.8: branches named for the work by the chat's own provider/model after its first turn
+(placeholder `new-chat-…` until then; planets are only chat names).
+0.1.9 (2026-11-28): Orchestrator brain (Settings › Memory), personality, short spoken gists,
+custom wake/stop phrases ("Chamunda stop"); no default Orchestrator budget or chat cap; file
+cards + side file view; message hover actions (Fork / Rewind with code checkpoints / Edit /
+Copy, reply Copy/Retry, Ctrl+F, Esc Esc); auto plans with a pinned live task card + QA passes
+button; Diff sideways scroll + a full UI quality pass (`docs/qa-pass.md`); tables sized to
+content with sideways scroll; steady scrollbar while streaming; looping animations on the
+~30 fps ticker; Phone mode (`docs/phone-mode-plan.md`, crate `bhippi-phone`) — not yet tried
+with a real phone.
+
 Smoke data folders are now unique per run (no more PID reuse); `%TEMP%hippi-smoke-*` were
 cleaned on 2026-11-28.
 
