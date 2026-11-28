@@ -27,6 +27,8 @@ const AURA_VOICE: &str = "voice.aura_voice";
 const TURN_PAUSE_MS: &str = "voice.turn_pause_ms";
 const NO_SPEECH_S: &str = "voice.no_speech_s";
 const CHIME_IN: &str = "voice.chime_in";
+pub const WAKE_WORD_KEY: &str = "voice.wake_word";
+pub const STOP_PHRASE_KEY: &str = "voice.stop_phrase";
 
 pub const DEFAULT_SILENCE_MS: u32 = 800;
 pub const MIN_SILENCE_MS: u32 = 300;
@@ -191,6 +193,10 @@ pub struct VoiceSettings {
     pub no_speech_s: u32,
     /// Bhippi may gently chime in ("Take your time.").
     pub chime_in: bool,
+    /// The wake word ("Chamunda" unless the user picked another).
+    pub wake_word: String,
+    /// The phrase that ends a conversation ("Chamunda stop").
+    pub stop_phrase: String,
 }
 
 impl Default for VoiceSettings {
@@ -212,6 +218,8 @@ impl Default for VoiceSettings {
             turn_pause_ms: DEFAULT_TURN_PAUSE_MS,
             no_speech_s: DEFAULT_NO_SPEECH_S,
             chime_in: true,
+            wake_word: crate::wake::WAKE_WORD.into(),
+            stop_phrase: crate::wake::STOP_PHRASE.into(),
         }
     }
 }
@@ -222,7 +230,7 @@ impl VoiceSettings {
         let get = |key| store.get_setting(key).ok().flatten();
         let on = |key| get(key).is_some_and(|v| v == "on");
         let defaults = Self::default();
-        Self {
+        let mut loaded = Self {
             input: on(INPUT),
             listen_on_open: on(LISTEN_ON_OPEN),
             speak_replies: on(SPEAK_REPLIES),
@@ -256,7 +264,21 @@ impl VoiceSettings {
                 .map_or(defaults.no_speech_s, |v: u32| v.clamp(MIN_NO_SPEECH_S, MAX_NO_SPEECH_S)),
             // On unless turned off.
             chime_in: get(CHIME_IN).is_none_or(|v| v != "off"),
+            wake_word: defaults.wake_word.clone(),
+            stop_phrase: defaults.stop_phrase.clone(),
+        };
+        // The user's own words, when they still pass the checks.
+        let wake = get(WAKE_WORD_KEY).filter(|w| !w.trim().is_empty());
+        let stop = get(STOP_PHRASE_KEY).filter(|w| !w.trim().is_empty());
+        if wake.is_some() || stop.is_some() {
+            let wake = wake.unwrap_or(defaults.wake_word);
+            let stop = stop.unwrap_or_else(|| crate::wake::default_stop_for(&wake));
+            if let Ok((wake, stop)) = crate::wake::validate_phrases(&wake, &stop) {
+                loaded.wake_word = wake;
+                loaded.stop_phrase = stop;
+            }
         }
+        loaded
     }
 
     pub fn save(&self, store: &Store) -> bhippi_store::Result<()> {
@@ -277,7 +299,9 @@ impl VoiceSettings {
         store.set_setting(AURA_VOICE, &self.aura_voice)?;
         store.set_setting(TURN_PAUSE_MS, &self.turn_pause_ms.to_string())?;
         store.set_setting(NO_SPEECH_S, &self.no_speech_s.to_string())?;
-        store.set_setting(CHIME_IN, flag(self.chime_in))
+        store.set_setting(CHIME_IN, flag(self.chime_in))?;
+        store.set_setting(WAKE_WORD_KEY, &self.wake_word)?;
+        store.set_setting(STOP_PHRASE_KEY, &self.stop_phrase)
     }
 
     /// How patient a conversation is, from these settings.
@@ -333,6 +357,8 @@ mod tests {
             turn_pause_ms: 2000,
             no_speech_s: 30,
             chime_in: false,
+            wake_word: "Hey Bhippi".into(),
+            stop_phrase: "Goodbye Bhippi".into(),
         };
         chosen.save(&store).unwrap();
         assert_eq!(VoiceSettings::load(&store), chosen);
@@ -347,6 +373,17 @@ mod tests {
         defaults.save(&store).unwrap();
         let loaded = VoiceSettings::load(&store);
         assert_eq!((loaded.mic, loaded.speaker), (None, None));
+        // Saved words that no longer pass the checks fall back to the defaults.
+        store.set_setting(STOP_PHRASE_KEY, "hey bhippi!").unwrap();
+        let loaded = VoiceSettings::load(&store);
+        assert_eq!(
+            (loaded.wake_word.as_str(), loaded.stop_phrase.as_str()),
+            ("Chamunda", "Chamunda stop")
+        );
+        // A wake word alone gets its own stop phrase.
+        store.delete_setting(STOP_PHRASE_KEY).unwrap();
+        store.set_setting(WAKE_WORD_KEY, "Jarvis").unwrap();
+        assert_eq!(VoiceSettings::load(&store).stop_phrase, "Jarvis stop");
     }
 
     #[test]

@@ -34,6 +34,29 @@ pub fn live_url() -> String {
 /// Deepgram's own end-of-speech detection set to the turn's pause
 /// (`endpointing`, and `utterance_end_ms`, which Deepgram keeps at 1 s or
 /// more), with the wake word as a key term so it is spelled the same way.
+/// Words Deepgram should spell as given (the wake word and stop phrase).
+static KEYTERMS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The wake word and stop phrase's words, as key terms for live turns.
+pub fn set_keyterms(phrases: &[String]) {
+    let mut terms: Vec<String> = Vec::new();
+    for phrase in phrases {
+        for word in crate::wake::tidy_phrase(phrase).split_whitespace() {
+            let plain = word.chars().all(|c| c.is_ascii_alphanumeric());
+            let common = ["end", "stop"].contains(&word.to_ascii_lowercase().as_str());
+            if plain && word.len() > 2 && !common && !terms.iter().any(|t| t == word) {
+                terms.push(word.to_string());
+            }
+        }
+    }
+    *KEYTERMS.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = terms;
+}
+
+fn keyterms() -> Vec<String> {
+    let terms = KEYTERMS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    if terms.is_empty() { vec!["Chamunda".into()] } else { terms }
+}
+
 pub fn conversation_url(options: &crate::stt::StreamOptions) -> String {
     let mut url = live_url();
     if let Some(ms) = options.endpointing_ms {
@@ -42,7 +65,10 @@ pub fn conversation_url(options: &crate::stt::StreamOptions) -> String {
     if let Some(ms) = options.utterance_end_ms {
         url.push_str(&format!("&utterance_end_ms={}&vad_events=true", ms.max(1000)));
     }
-    url.push_str("&keyterm=Chamunda");
+    for term in keyterms() {
+        url.push_str("&keyterm=");
+        url.push_str(&term);
+    }
     url
 }
 

@@ -86,6 +86,11 @@ impl Shell {
 
     /// A compose update from the voice service, for its composer.
     pub(super) fn on_compose_update(&mut self, update: VoiceUpdate, cx: &mut Context<Self>) {
+        // Settings › Voice is recording a wake word or stop phrase.
+        if self.voice.compose.is_none() && self.voice.phrases.recording.is_some() {
+            self.on_phrase_heard(update, cx);
+            return;
+        }
         let ends = matches!(update, VoiceUpdate::Stopped | VoiceUpdate::Unavailable(_));
         let Some(view) = self.voice.compose.as_ref().and_then(|w| w.upgrade()) else {
             return;

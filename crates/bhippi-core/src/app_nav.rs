@@ -3,7 +3,7 @@
 //! ([`NavTarget`]).
 
 /// Settings pages, by the name Settings shows.
-pub const SETTINGS_SECTIONS: [&str; 20] = [
+pub const SETTINGS_SECTIONS: [&str; 21] = [
     "General",
     "Projects",
     "Archived chats",
@@ -11,6 +11,7 @@ pub const SETTINGS_SECTIONS: [&str; 20] = [
     "MCP servers",
     "Computer use",
     "Orchestrator",
+    "Memory",
     "Voice",
     "Pet",
     "Browser",
@@ -40,6 +41,7 @@ pub fn settings_section(name: &str) -> Option<&'static str> {
         "mcp" => "mcp servers",
         "computer" => "computer use",
         "pets" | "companion" => "pet",
+        "memories" | "brain" | "remember" => "memory",
         "update" | "updates" | "version" => "about",
         "agents" | "agent" | "accounts" | "account" | "models" | "models & keys"
         | "models and keys" | "models keys" | "provider" => "providers",
