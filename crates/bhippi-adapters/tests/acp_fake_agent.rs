@@ -17,7 +17,8 @@ use bhippi_protocol::{
     StartOptions, ToolKind, UserInput,
 };
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Generous: the first test also builds the fake agent, and other builds may load the PC.
+const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn fake_agent() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -535,7 +536,11 @@ async fn start_options_reach_the_agent() {
         let handle = start(&adapter, opts).await;
         handle
             .commands
-            .send(SessionCommand::Send(UserInput { text: "info".into(), files: vec![file] }))
+            .send(SessionCommand::Send(UserInput {
+                text: "info".into(),
+                files: vec![file],
+                ..Default::default()
+            }))
             .await
             .expect("send");
         let events = until(&handle, is_turn_end).await;
@@ -567,7 +572,8 @@ async fn images_go_inline_only_when_the_agent_takes_them() {
         {
             let opts = StartOptions { env, ..StartOptions::new(cwd()) };
             let handle = start(&adapter, opts).await;
-            let input = UserInput { text: "info".into(), files: vec![png.clone()] };
+            let input =
+                UserInput { text: "info".into(), files: vec![png.clone()], ..Default::default() };
             handle.commands.send(SessionCommand::Send(input)).await.expect("send");
             let text = done_texts(&until(&handle, is_turn_end).await).join("");
             let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();
@@ -771,6 +777,26 @@ async fn reasoning_effort_sets_the_thought_level_option() {
         let handle = start(&adapter(), StartOptions::new(cwd())).await;
         let text = done_texts(&turn(&handle, "info").await).join("\n");
         assert!(text.lines().any(|l| l == "effort=medium"), "agent default kept: {text}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_instructions_go_once_with_a_new_sessions_first_prompt() {
+    timed(async {
+        let opts = StartOptions {
+            instructions: Some(bhippi_protocol::PLAN_GUIDANCE.into()),
+            ..StartOptions::new(cwd())
+        };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "instructions=1"), "{text}");
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "instructions=0"), "only once: {text}");
+
+        let plain = start(&adapter(), StartOptions::new(cwd())).await;
+        let text = done_texts(&turn(&plain, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "instructions=0"), "{text}");
     })
     .await;
 }

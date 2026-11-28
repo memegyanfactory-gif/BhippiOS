@@ -9,8 +9,11 @@ mod dictation;
 mod file_cards;
 pub use file_cards::file_icon;
 mod limits_popover;
+pub mod message_actions;
 mod picker;
+pub mod plan_card;
 pub mod plan_review;
+pub mod qa;
 pub mod question;
 pub mod queue;
 pub mod status_line;
@@ -25,8 +28,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use bhippi_protocol::{
-    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PermissionMode, PlanItem,
-    PlanItemStatus, ToolKind,
+    AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, PermissionMode, ToolKind,
 };
 use gpui::{
     AnyElement, AnyView, App, Context, Div, Entity, EventEmitter, FocusHandle, Focusable,
@@ -37,6 +39,7 @@ use gpui::{
 
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
 pub use self::dictation::LISTENING;
+pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
 pub use self::picker::provider_mark;
 use self::queue::{ComposerAction, SendQueue};
 use self::status_line::StatusLine;
@@ -73,7 +76,20 @@ pub const STEER_PLACEHOLDER: &str = "Message the agent while it works · Alt+Ent
 pub const QUEUE_ONLY_PLACEHOLDER: &str =
     "This agent reads messages after its turn: Enter queues · Tab to steer";
 
-actions!(bhippi_chat_view, [Stop, Steer, QueueMessage, SendNowMessage, ToggleDictation]);
+actions!(
+    bhippi_chat_view,
+    [
+        Stop,
+        Steer,
+        QueueMessage,
+        SendNowMessage,
+        ToggleDictation,
+        FindInChat,
+        PreviousTurn,
+        NextTurn,
+        EditLastMessage
+    ]
+);
 
 /// Registers the chat view's key bindings (Escape stops a running agent; the
 /// model picker's keys). Call after `text_input::init`.
@@ -94,6 +110,9 @@ pub fn bind_keys(cx: &mut App, stop: &str, dictate: &str) {
     cx.bind_keys([
         KeyBinding::new(stop, Stop, Some(KEY_CONTEXT)),
         KeyBinding::new(dictate, ToggleDictation, Some(COMPOSER_CONTEXT)),
+        KeyBinding::new("ctrl-f", FindInChat, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-up", PreviousTurn, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-down", NextTurn, Some(KEY_CONTEXT)),
     ]);
     picker::init(cx);
 }
@@ -107,6 +126,8 @@ pub fn bind_late_keys(cx: &mut App) {
         KeyBinding::new("tab", Steer, Some(&context)),
         KeyBinding::new("alt-enter", QueueMessage, Some(&context)),
         KeyBinding::new("ctrl-enter", SendNowMessage, Some(&context)),
+        // Up in an empty composer edits the last message (else moves the caret).
+        KeyBinding::new("up", EditLastMessage, Some(&context)),
     ]);
 }
 
@@ -167,6 +188,21 @@ pub enum ChatDemo {
     StreamingTable,
     /// A finished reply with a wide table (long inline-code names).
     WideTable,
+    /// A running turn with its live task list pinned above the composer,
+    /// one task in progress with "1 subagent working" under it.
+    PlanLive,
+    /// The QA button's second pass running after a first that fixed something.
+    Qa,
+    /// Two finished turns; the newest message's action row shown (as on hover).
+    MessageActions,
+    /// The same with its Rewind menu open.
+    RewindMenu,
+    /// The rewind confirm for "Restore both", with the files that change.
+    RewindConfirm,
+    /// The newest message being edited in place.
+    EditMessage,
+    /// A finished reply's actions and an "Interrupted" notice.
+    ReplyActions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +285,32 @@ pub enum ChatViewEvent {
     },
     /// Something for the host: a new chat, a panel, the Orchestrator, a reconnect.
     Request(ChatRequest),
+    /// Take the chat back to before this message (after the user confirmed).
+    /// The host answers with [`ChatView::rewind_done`].
+    Rewind {
+        message_id: String,
+        choice: RewindChoice,
+    },
+    /// Which files a code restore to this message would change; the host
+    /// answers with [`ChatView::set_code_preview`].
+    PreviewCode {
+        message_id: String,
+    },
+    /// Rewind the conversation to before this message and send this text
+    /// instead (Edit; Retry sends the same text again).
+    Resend {
+        message_id: String,
+        text: String,
+        files: Vec<PathBuf>,
+    },
+    /// A new chat with the conversation up to this message's turn.
+    Fork {
+        message_id: String,
+    },
+    /// Take a code restore back.
+    UndoRestore {
+        undo_ref: String,
+    },
 }
 
 /// One row of the transcript list: a whole item, one markdown block of a
@@ -270,6 +332,8 @@ enum Extra {
     Summary,
     /// The files a finished turn created or changed, after its last item.
     Files,
+    /// Under a finished turn's reply: its actions and notices.
+    Footer,
 }
 
 /// What a row is, for the space above it ([`ChatView::row_top`]).
@@ -455,12 +519,18 @@ pub struct ChatView {
     plan_ui: Option<plan_review::PlanUi>,
     /// Focus the composer at the next draw (a card was just answered).
     focus_input_next: bool,
+    /// The QA button's passes on the last request, while they run.
+    qa: qa::Qa,
+    /// The task list pinned above the composer is folded to one line.
+    plan_dock_folded: bool,
     /// The chat's working folder (its worktree, when it has one): file
     /// cards name folders relative to it.
     folder: Option<PathBuf>,
     /// The files each finished turn touched, by the turn's message id
     /// (filled with the rows).
     turn_files: HashMap<String, Vec<crate::file_cards::FileCard>>,
+    /// Message actions: hover rows, rewind, edit, find (see [`message_actions`]).
+    actions: message_actions::MessageActions,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -577,8 +647,11 @@ impl ChatView {
             question_ui: None,
             plan_ui: None,
             focus_input_next: false,
+            qa: qa::Qa::default(),
+            plan_dock_folded: false,
             folder: None,
             turn_files: HashMap::new(),
+            actions: message_actions::MessageActions::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -731,12 +804,17 @@ impl ChatView {
     /// Replaces the transcript with events and the time each was stored
     /// (Unix ms), so turns show how long they took and time dividers.
     pub fn load_timed(&mut self, events: Vec<(AgentEvent, Option<i64>)>, cx: &mut Context<Self>) {
+        // What a rewind took back is not shown.
+        let events = bhippi_protocol::visible_by(events, |(event, _)| event);
         self.clock = TurnClock::default();
+        self.reset_actions();
         for (event, at) in &events {
             self.clock.apply(event, *at);
+            self.observe_actions(event, *at, cx);
         }
         self.transcript = Transcript::from_events(events.iter().map(|(event, _)| event));
         self.queue.clear();
+        self.qa = qa::Qa::default();
         self.live = false;
         self.following = true;
         self.expanded.clear();
@@ -848,9 +926,13 @@ impl ChatView {
         // The turn ended: the next queued message goes out by itself.
         if was_busy && !self.busy() {
             let ok = self.transcript.status() != ChatStatus::Error;
-            if let Some(message) = self.queue.turn_ended(ok) {
+            let queued = self.queue.turn_ended(ok);
+            let sent_queued = queued.is_some();
+            if let Some(message) = queued {
                 emit_send(message.text, message.files, cx);
             }
+            // The next QA pass (or the automatic passes after a big task).
+            self.qa_turn_ended(ok, sent_queued, cx);
         }
         if matches!(
             event,
@@ -864,6 +946,7 @@ impl ChatView {
             self.sync_question(cx);
             self.sync_plan_review(cx);
         }
+        self.observe_actions(event, at_ms, cx);
         self.sync_live(cx);
         cx.notify();
     }
@@ -885,6 +968,8 @@ impl ChatView {
                     self.transcript.thinking_tokens(),
                 )
             });
+        // "QA pass 2 of 2 · Editing hook.rs" while the QA button's passes run.
+        let live = live.map(|live| self.qa.decorate(live));
         // The turn's start; else the line's own (kept so the clock never
         // jumps); else now.
         let started = live.as_ref().map(|_| {
@@ -1050,6 +1135,16 @@ impl ChatView {
                     (status(ChatStatus::Done), now - 20_000),
                 ]);
             }
+            ChatDemo::PlanLive => events.extend(demo::plan_live_turn(now)),
+            ChatDemo::Qa => events.extend(demo::qa_turns(now)),
+            ChatDemo::MessageActions
+            | ChatDemo::RewindMenu
+            | ChatDemo::RewindConfirm
+            | ChatDemo::EditMessage
+            | ChatDemo::ReplyActions => {
+                events.extend(earlier);
+                events.extend(demo::actions_turn(now, demo == ChatDemo::ReplyActions));
+            }
             ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
@@ -1088,6 +1183,17 @@ impl ChatView {
             }
         }
         self.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
+        let actions = match demo {
+            ChatDemo::MessageActions => Some(ActionsDemo::Hover),
+            ChatDemo::RewindMenu => Some(ActionsDemo::RewindMenu),
+            ChatDemo::RewindConfirm => Some(ActionsDemo::Confirm),
+            ChatDemo::EditMessage => Some(ActionsDemo::Edit),
+            ChatDemo::ReplyActions => Some(ActionsDemo::Assistant),
+            _ => None,
+        };
+        if let Some(actions) = actions {
+            self.demo_actions(actions, window, cx);
+        }
         if matches!(
             demo,
             ChatDemo::Working
@@ -1097,10 +1203,17 @@ impl ChatView {
                 | ChatDemo::Activity
                 | ChatDemo::Tasks
                 | ChatDemo::PlanCard
+                | ChatDemo::PlanLive
+                | ChatDemo::Qa
         ) {
             self.live = true;
         }
-        if matches!(demo, ChatDemo::Activity | ChatDemo::Tasks) {
+        if demo == ChatDemo::Qa {
+            self.qa = qa::Qa::demo(demo::QA_REQUEST, 2, 2);
+            self.sync_live(cx);
+        }
+        if matches!(demo, ChatDemo::Activity | ChatDemo::Tasks | ChatDemo::PlanLive | ChatDemo::Qa)
+        {
             // As with Claude Code: Enter goes into the running turn.
             self.can_steer = true;
             self.steer_demo = true;
@@ -1479,9 +1592,42 @@ impl ChatView {
             self.title_menu_open = false;
             self.attach_menu_open = false;
             cx.notify();
+        } else if self.actions_escape(window, cx) {
+            // A rewind menu, confirm, edit box or find bar closed (or Esc Esc
+            // opened the rewind menu).
         } else if self.busy() {
             cx.emit(ChatViewEvent::Interrupt);
         } else {
+            cx.propagate();
+        }
+    }
+
+    fn find_in_chat(&mut self, _: &FindInChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_home() {
+            cx.propagate();
+            return;
+        }
+        self.open_find(window, cx);
+    }
+
+    fn previous_turn(&mut self, _: &PreviousTurn, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_turn(-1, cx);
+    }
+
+    fn next_turn(&mut self, _: &NextTurn, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_turn(1, cx);
+    }
+
+    /// Up in an empty composer: edit the last message (as in Claude);
+    /// otherwise the caret moves as usual.
+    fn edit_last_message(
+        &mut self,
+        _: &EditLastMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let empty = self.input.read(cx).text().is_empty() && self.attachments.is_empty();
+        if !(empty && !self.compact && self.edit_last(window, cx)) {
             cx.propagate();
         }
     }
@@ -1492,12 +1638,25 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Sends the failed turn's prompt again.
+    /// Sends the failed turn's prompt again: the failed turn is taken back
+    /// first (as Retry under a reply does), so the agent answers it afresh.
     fn retry(&mut self, text: String, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
-        cx.emit(ChatViewEvent::Send(text));
+        let last =
+            self.spans.last().and_then(|span| match self.transcript.items().get(span.user_ix) {
+                Some(TranscriptItem::User(m)) if m.text == text => Some(m.clone()),
+                _ => None,
+            });
+        match last {
+            Some(message) => cx.emit(ChatViewEvent::Resend {
+                message_id: message.message_id,
+                text,
+                files: message.files.iter().map(PathBuf::from).collect(),
+            }),
+            None => cx.emit(ChatViewEvent::Send(text)),
+        }
         self.following = true;
         cx.notify();
     }
@@ -1658,7 +1817,11 @@ impl ChatView {
         let items = self.transcript.items();
         match items.get(ix) {
             Some(TranscriptItem::Assistant(message)) => !message.text.trim().is_empty(),
-            Some(TranscriptItem::Plan(plan)) => !plan.is_empty(),
+            // While its turn runs, the newest task list is pinned above
+            // the composer instead.
+            Some(TranscriptItem::Plan(plan)) => {
+                !plan.is_empty() && self.pinned_plan_ix() != Some(ix)
+            }
             Some(TranscriptItem::User(message)) => {
                 !(message.text.is_empty() && message.files.is_empty())
             }
@@ -1749,6 +1912,10 @@ impl ChatView {
             }
             if let Some(span_ix) = span {
                 self.push_turn_files(span_ix, item);
+            }
+            // Copy, Retry, time and notices under a finished turn's reply.
+            if !self.read_only && self.footer_after(item).is_some() {
+                self.rows.push(Row { item, block: None, extra: Extra::Footer });
             }
         }
     }
@@ -2052,6 +2219,7 @@ impl Render for ChatView {
             self.list_state
                 .scroll_to(ListOffset { item_ix: self.rows.len(), offset_in_item: px(0.) });
         }
+        self.sync_unseen();
         let list_view = match &self.list_view {
             Some(view) => view.clone(),
             None => {
@@ -2100,6 +2268,8 @@ impl Render for ChatView {
                         ))
                     })
                     .children(scrollbar)
+                    .children(self.render_jump_button(&theme, cx))
+                    .children(self.render_find_bar(&theme, cx))
                     .into_any_element()
             };
         let (bottom_left, bottom_right) = self.bottom_corners;
@@ -2111,6 +2281,10 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::queue_message))
             .on_action(cx.listener(Self::send_now_message))
+            .on_action(cx.listener(Self::find_in_chat))
+            .on_action(cx.listener(Self::previous_turn))
+            .on_action(cx.listener(Self::next_turn))
+            .on_action(cx.listener(Self::edit_last_message))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -2135,6 +2309,8 @@ impl Render for ChatView {
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .when(!home, |view| view.children(self.render_error_banner(&theme, cx)))
             .child(body)
+            // The running turn's task list, always in view.
+            .when(!home, |view| view.children(self.render_pinned_plan(&theme, cx)))
             .when(status_shown, |view| {
                 view.child(
                     div()
@@ -2161,8 +2337,10 @@ impl Render for ChatView {
             })
             .when(!self.read_only, |view| {
                 view.children(self.render_provider_notice(&theme, cx))
+                    .when(!home, |view| view.children(self.render_actions_notice(&theme, cx)))
                     .when(!home, |view| view.child(self.render_composer(&theme, window, cx)))
             })
+            .children(self.render_rewind_confirm(&theme, cx))
     }
 }
 
@@ -2250,7 +2428,6 @@ impl ChatView {
     ) -> AnyElement {
         crate::render_stats::count("row");
         let theme = active_theme(window, cx);
-        let narrow = self.is_narrow();
         let last_row = row_ix + 1 == self.rows.len();
         let Some(Row { item: ix, block, extra }) = self.rows.get(row_ix).copied() else {
             return div().into_any_element();
@@ -2292,6 +2469,21 @@ impl ChatView {
                 let content = self.file_cards(&format!("turn-{span}"), &cards, &theme, cx);
                 return self.column_row(content, top, last_row);
             }
+            Extra::Footer => {
+                let Some(footer) =
+                    self.span_at(ix).and_then(|s| self.render_turn_footer(s, &theme, cx))
+                else {
+                    return div().into_any_element();
+                };
+                return self.column_row(footer, top, last_row);
+            }
+        }
+        // A QA pass the QA button sent: a compact chip, not its long prompt.
+        if let TranscriptItem::User(message) = item
+            && let Some(chip) = qa::chip(&message.text, &theme)
+        {
+            let row = self.column_row(chip, top, last_row);
+            return self.appear(ix, 0, row, cx);
         }
         let content = match item {
             // One block of a live message.
@@ -2358,39 +2550,10 @@ impl ChatView {
                         } else {
                             self.agent_name.to_string()
                         };
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .w_full()
-                            .when(waiting, |d| d.opacity(0.55))
-                            .when(!message.text.is_empty(), |d| {
-                                d.child(user_bubble(
-                                    &message.text,
-                                    &theme,
-                                    ui_prefs(cx).chat_text_size,
-                                    narrow,
-                                ))
-                            })
-                            .children(attach::sent_files(&message.files, &theme))
-                            .when(waiting, |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .justify_end()
-                                        .gap(px(6.))
-                                        .items_center()
-                                        .text_size(px(TEXT_META))
-                                        .text_color(theme.text_faint)
-                                        .child(
-                                            icon(Icon::Loader)
-                                                .size(px(12.))
-                                                .text_color(theme.text_faint),
-                                        )
-                                        .child(format!("Waiting for {agent} to read this")),
-                                )
-                            })
-                            .into_any_element()
+                        let message = message.clone();
+                        // The bubble with its hover row (time, Fork, Rewind,
+                        // Edit, Copy): see `message_actions`.
+                        self.render_user_message(ix, &message, waiting, &agent, &theme, cx)
                     }
                 }
             }
@@ -2453,8 +2616,8 @@ impl ChatView {
                 if items.is_empty() {
                     return div().into_any_element();
                 }
-                let running = self.busy() && crate::status::motion(cx);
-                plan_card(items, ix, running, &theme).into_any_element()
+                let items = items.clone();
+                self.render_plan_item(&items, ix, &theme, cx)
             }
             TranscriptItem::PlanReview(review) => {
                 let review = review.clone();
@@ -2485,6 +2648,18 @@ impl ChatView {
             }
             TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
         };
+        // The find bar's current match is marked.
+        let content = if self.find_current() == Some(ix) && block.unwrap_or(0) == 0 {
+            div()
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(theme.focus_ring)
+                .p(px(4.))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
         let row = self.column_row(content, top, last_row);
         self.appear(ix, block.unwrap_or(0), row, cx)
     }
@@ -2501,11 +2676,15 @@ impl ChatView {
         if matches!(prev, Some(Row { extra: Extra::Divider(_), .. })) {
             return 12.;
         }
+        if row.extra == Extra::Footer {
+            return 2.;
+        }
         let items = self.transcript.items();
         let kind = |row: &Row| match row.extra {
             Extra::Divider(_) => RowKind::Divider,
             Extra::Summary => RowKind::Step,
             Extra::Files => RowKind::Card,
+            Extra::Footer => RowKind::Card,
             Extra::None => match items.get(row.item) {
                 Some(TranscriptItem::User(_)) => RowKind::User,
                 Some(TranscriptItem::Assistant(_)) => RowKind::Prose,
@@ -2823,21 +3002,6 @@ pub fn missing_agent_notice(name: &str) -> String {
     )
 }
 
-/// `narrow`: a narrow transcript, where the bubble may take more of the width.
-fn user_bubble(text: &str, theme: &Theme, size: f32, narrow: bool) -> impl IntoElement {
-    div().flex().justify_end().w_full().child(
-        div()
-            .max_w(relative(if narrow { 0.9 } else { 0.7 }))
-            .px_4()
-            .py(px(10.))
-            .rounded(px(18.))
-            .bg(theme.user_bubble)
-            .text_size(px(size))
-            .line_height(relative(1.55))
-            .child(text.to_string()),
-    )
-}
-
 fn chevron(open: bool, color: gpui::Rgba) -> gpui::Svg {
     icon(if open { Icon::ChevronDown } else { Icon::ChevronRight }).size(px(14.)).text_color(color)
 }
@@ -2951,93 +3115,6 @@ fn approval_card(
             };
             card.child(div().text_size(px(TEXT_META)).text_color(color).child(label))
         }
-    }
-}
-
-/// The task list (Claude's TodoWrite, Codex's plan): a card with a header
-/// ("Tasks · 2 of 5 done") and one row per task behind a circle: empty
-/// while pending, a small spinner while in progress (turning while the turn
-/// runs; its row says what the agent is doing, the `activeForm`, when it
-/// gives one), filled with a check when done. The current task reads in the
-/// text colour, done ones are muted.
-fn plan_card(items: &[PlanItem], ix: usize, running: bool, theme: &Theme) -> impl IntoElement {
-    let done = items.iter().filter(|i| i.status == PlanItemStatus::Completed).count();
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .pb(px(4.))
-        .child(icon(Icon::ListTodo).flex_none().size(px(14.)).text_color(theme.text_faint))
-        .child(
-            div()
-                .flex_1()
-                .text_size(px(TEXT_UI))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text)
-                .child("Tasks"),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(px(TEXT_META))
-                .text_color(theme.text_faint)
-                .child(format!("{done} of {} done", items.len())),
-        );
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .w_full()
-        .px(px(14.))
-        .py(px(12.))
-        .rounded(px(RADIUS_LG))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.panel)
-        .child(header)
-        .children(items.iter().enumerate().map(|(row, item)| {
-            let text = div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.45));
-            let text = match item.status {
-                PlanItemStatus::Completed => text.text_color(theme.text_faint),
-                PlanItemStatus::InProgress => {
-                    text.text_color(theme.text).font_weight(FontWeight::MEDIUM)
-                }
-                PlanItemStatus::Pending => text.text_color(theme.text_muted),
-            };
-            let label = match (item.status, item.active_form.as_deref().map(str::trim)) {
-                (PlanItemStatus::InProgress, Some(doing)) if !doing.is_empty() => doing.to_string(),
-                _ => item.content.clone(),
-            };
-            let mark = match item.status {
-                PlanItemStatus::InProgress => crate::status::spinner(
-                    SharedString::from(format!("task-spin-{ix}-{row}")),
-                    15.,
-                    theme.text,
-                    running,
-                ),
-                status => task_circle(status, theme).into_any_element(),
-            };
-            div()
-                .flex()
-                .items_start()
-                .gap(px(10.))
-                .child(div().flex_none().pt(px(3.)).child(mark))
-                .child(text.child(label))
-        }))
-}
-
-/// A task's 15 px circle: a ring (pending) or filled with a check (done).
-/// Still: no frames spent. (In progress is a spinner.)
-fn task_circle(status: PlanItemStatus, theme: &Theme) -> impl IntoElement {
-    let size = 15.;
-    let ring =
-        div().flex().items_center().justify_center().size(px(size)).rounded_full().border(px(1.5));
-    match status {
-        PlanItemStatus::Pending | PlanItemStatus::InProgress => ring.border_color(theme.text_faint),
-        PlanItemStatus::Completed => ring
-            .border_color(theme.text_faint)
-            .bg(theme.text_faint)
-            .child(icon(Icon::Check).size(px(10.)).text_color(theme.bg)),
     }
 }
 

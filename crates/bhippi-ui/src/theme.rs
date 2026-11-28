@@ -441,6 +441,12 @@ pub struct UiPrefs {
     pub ctrl_enter_sends: bool,
     /// Toxic green touches or plain greys.
     pub accent: Accent,
+    /// How many quality passes the chat's QA button runs (1–3; Settings ›
+    /// Projects › Chats).
+    pub qa_passes: u8,
+    /// Run the QA passes by themselves after a big task (one that edited
+    /// files and took more than two minutes).
+    pub auto_qa: bool,
 }
 
 impl UiPrefs {
@@ -448,6 +454,10 @@ impl UiPrefs {
     pub const CHAT_TEXT_SIZE: f32 = 15.;
     /// The sizes Settings offers.
     pub const CHAT_TEXT_SIZES: [f32; 5] = [13., 14., 15., 16., 18.];
+    /// The default number of QA passes.
+    pub const QA_PASSES: u8 = 2;
+    /// The most QA passes Settings offers.
+    pub const QA_PASSES_MAX: u8 = 3;
 }
 
 impl Default for UiPrefs {
@@ -456,6 +466,8 @@ impl Default for UiPrefs {
             chat_text_size: Self::CHAT_TEXT_SIZE,
             ctrl_enter_sends: false,
             accent: Accent::default(),
+            qa_passes: Self::QA_PASSES,
+            auto_qa: false,
         }
     }
 }

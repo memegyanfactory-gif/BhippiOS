@@ -834,6 +834,12 @@ impl Shell {
             | ChatViewEvent::Activated
             | ChatViewEvent::Rename(_)
             | ChatViewEvent::StopDictation { .. }
+            // The bubble's compact view offers no message actions.
+            | ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::Fork { .. }
+            | ChatViewEvent::UndoRestore { .. }
             | ChatViewEvent::Request(_) => {}
         }
         cx.notify();

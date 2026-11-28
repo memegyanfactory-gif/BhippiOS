@@ -416,6 +416,15 @@ impl Translator {
                         _ => {}
                     }
                 }
+                // The conversation was compacted (Agent SDK's
+                // `SDKCompactBoundaryMessage`: `compact_metadata.trigger`).
+                Some("compact_boundary") if !from_subagent => {
+                    let trigger = msg
+                        .pointer("/compact_metadata/trigger")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    out.push(AgentEvent::Compacted { trigger });
+                }
                 Some("api_retry") if !from_subagent => {
                     let n = |k: &str| msg.get(k).and_then(Value::as_u64);
                     let text = match (n("attempt"), n("max_retries")) {
@@ -808,6 +817,14 @@ mod tests {
 {"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":500,"session_id":"s"}
 {"type":"system","subtype":"status","status":"compacting","session_id":"s"}
 {"type":"system","subtype":"post_turn_summary","status_category":"completed","status_detail":"ping to 127.0.0.1: 8/8 received, 0% loss","needs_action":"","session_id":"s"}"#;
+
+    #[test]
+    fn a_compact_boundary_becomes_a_compacted_notice() {
+        let mut t = Translator::new(None);
+        let line = r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":150000},"session_id":"s"}"#;
+        let (events, _) = feed(&mut t, line);
+        assert_eq!(events, vec![AgentEvent::Compacted { trigger: Some("auto".into()) }]);
+    }
 
     #[test]
     fn live_system_lines_become_activity_and_a_turn_summary() {

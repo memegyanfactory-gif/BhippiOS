@@ -217,6 +217,57 @@ pub fn finished_turn(now: i64) -> Timed {
     events
 }
 
+/// A finished turn sent two minutes ago, for the message-action
+/// screenshots; `interrupted`: the user stopped it partway.
+pub fn actions_turn(now: i64, interrupted: bool) -> Timed {
+    let t0 = now - 2 * 60_000 - 10_000;
+    let s = 1_000;
+    let mut events = vec![
+        (
+            user(
+                "m-u",
+                "Make the save button green and add a test that it shows after editing a field.",
+            ),
+            t0,
+        ),
+        (status(ChatStatus::Running), t0),
+        (
+            tool(
+                "m-r1",
+                ToolKind::Read,
+                "app/src/shell/settings.rs",
+                json!({ "file_path": "app/src/shell/settings.rs" }),
+            ),
+            t0 + 3 * s,
+        ),
+        (end("m-r1", true, ""), t0 + 4 * s),
+        (
+            tool(
+                "m-e1",
+                ToolKind::Edit,
+                "app/src/shell/settings.rs",
+                json!({ "file_path": "app/src/shell/settings.rs" }),
+            ),
+            t0 + 9 * s,
+        ),
+        (end("m-e1", true, ""), t0 + 12 * s),
+    ];
+    if interrupted {
+        events.push((AgentEvent::TurnInterrupted, t0 + 20 * s));
+    }
+    events.extend([
+        (
+            say(
+                "m-a",
+                "The save button now uses the **accent green** and appears as soon as a field changes. I added `save_button_shows_after_edit` to the settings tests.",
+            ),
+            t0 + 24 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 25 * s),
+    ]);
+    events
+}
+
 /// The keys that open the finished turn, its middle step group and the
 /// command inside it, so the screenshot shows step rows and a detail.
 pub fn finished_open_keys() -> Vec<String> {
@@ -295,6 +346,183 @@ pub fn tasks_turn(now: i64) -> Timed {
                 }),
             ),
             t0 + 9 * s,
+        ),
+    ]
+}
+
+fn todos_json(items: &[PlanItem]) -> serde_json::Value {
+    let todos: Vec<serde_json::Value> = items
+        .iter()
+        .map(|i| {
+            let status = match i.status {
+                PlanItemStatus::Pending => "pending",
+                PlanItemStatus::InProgress => "in_progress",
+                PlanItemStatus::Completed => "completed",
+            };
+            json!({ "content": i.content, "status": status, "activeForm": i.active_form })
+        })
+        .collect();
+    json!({ "todos": todos })
+}
+
+/// A running turn whose task list (written by the agent unasked) has its
+/// third task in progress while a subagent surveys the callers.
+pub fn plan_live_turn(now: i64) -> Timed {
+    let t0 = now - 3 * 60_000 - 12_000;
+    let s = 1_000;
+    let todo = |content: &str, doing: &str, status: PlanItemStatus| PlanItem {
+        content: content.into(),
+        status,
+        active_form: Some(doing.into()),
+    };
+    let plan = |third: PlanItemStatus| {
+        vec![
+            todo(
+                "Read how settings are stored",
+                "Reading how settings are stored",
+                PlanItemStatus::Completed,
+            ),
+            todo(
+                "Add the dark mode toggle",
+                "Adding the dark mode toggle",
+                PlanItemStatus::Completed,
+            ),
+            todo(
+                "Update every screen that hard-codes colours",
+                "Updating every screen that hard-codes colours",
+                third,
+            ),
+            todo(
+                "Remember the choice across restarts",
+                "Saving the choice",
+                PlanItemStatus::Pending,
+            ),
+            todo("Run the UI tests", "Running the UI tests", PlanItemStatus::Pending),
+        ]
+    };
+    let mut first = plan(PlanItemStatus::Pending);
+    first[1].status = PlanItemStatus::InProgress;
+    let now_plan = plan(PlanItemStatus::InProgress);
+    vec![
+        (
+            user(
+                "p-u",
+                "Add a dark mode toggle to settings, make every screen follow it, remember the \
+                 choice, and run the UI tests.",
+            ),
+            t0,
+        ),
+        (status(ChatStatus::Running), t0),
+        (say("p-a1", "I'll work through this as a task list."), t0 + 3 * s),
+        (tool("p-todo1", ToolKind::Other, "Update the plan", todos_json(&first)), t0 + 4 * s),
+        (AgentEvent::PlanUpdate { items: first }, t0 + 4 * s),
+        (end("p-todo1", true, "Todos have been modified successfully"), t0 + 4 * s),
+        (
+            tool(
+                "p-e1",
+                ToolKind::Edit,
+                "Edit D:\\Projects\\notes\\src\\settings.rs",
+                json!({
+                    "file_path": "D:\\Projects\\notes\\src\\settings.rs",
+                    "old_string": "pub struct Settings {",
+                    "new_string": "pub struct Settings {\n    pub dark_mode: bool,"
+                }),
+            ),
+            t0 + 40 * s,
+        ),
+        (end("p-e1", true, ""), t0 + 41 * s),
+        (tool("p-todo2", ToolKind::Other, "Update the plan", todos_json(&now_plan)), t0 + 90 * s),
+        (AgentEvent::PlanUpdate { items: now_plan }, t0 + 90 * s),
+        (end("p-todo2", true, "Todos have been modified successfully"), t0 + 90 * s),
+        (
+            say("p-a2", "The toggle works. Now finding every screen that sets its own colours."),
+            t0 + 95 * s,
+        ),
+        (
+            tool(
+                "p-agent",
+                ToolKind::Other,
+                "Find screens with hard-coded colours",
+                json!({ "description": "Find screens with hard-coded colours", "prompt": "…", "subagent_type": "Explore" }),
+            ),
+            t0 + 100 * s,
+        ),
+        (
+            AgentEvent::TaskStarted {
+                task_id: "p-agent".into(),
+                kind: bhippi_protocol::TaskKind::Agent,
+                description: "Find screens with hard-coded colours".into(),
+                subagent_type: Some("Explore".into()),
+                model: None,
+                started_at_ms: Some(t0 + 100 * s),
+                stoppable: true,
+            },
+            t0 + 100 * s,
+        ),
+    ]
+}
+
+/// The request the QA demo checks.
+pub const QA_REQUEST: &str = "Add a search box to the notes list that filters as you type.";
+
+/// A finished turn, the QA button's first pass (it fixed something) and
+/// its second pass at work.
+pub fn qa_turns(now: i64) -> Timed {
+    let t0 = now - 6 * 60_000;
+    let s = 1_000;
+    let pass1 = super::qa::prompt(1, 2, QA_REQUEST);
+    let pass2 = super::qa::prompt(2, 2, QA_REQUEST);
+    vec![
+        (user("q-u", QA_REQUEST), t0),
+        (status(ChatStatus::Running), t0),
+        (
+            tool(
+                "q-e1",
+                ToolKind::Edit,
+                "Edit D:\\Projects\\notes\\src\\list.rs",
+                json!({ "file_path": "D:\\Projects\\notes\\src\\list.rs", "old_string": "a", "new_string": "b" }),
+            ),
+            t0 + 20 * s,
+        ),
+        (end("q-e1", true, ""), t0 + 21 * s),
+        (
+            say("q-a1", "Added a search box above the list; it filters titles as you type."),
+            t0 + 70 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 71 * s),
+        (user("q-p1", &pass1), t0 + 2 * 60_000),
+        (status(ChatStatus::Running), t0 + 2 * 60_000),
+        (
+            tool(
+                "q-b1",
+                ToolKind::Bash,
+                "cargo test -p notes",
+                json!({ "command": "cargo test -p notes", "description": "Run the notes tests" }),
+            ),
+            t0 + 2 * 60_000 + 10 * s,
+        ),
+        (end("q-b1", true, "test result: ok. 41 passed"), t0 + 2 * 60_000 + 40 * s),
+        (
+            say(
+                "q-a2",
+                "The filter ignored note bodies and kept the old results after clearing the \
+                 box. Both fixed, tests added and passing.\n\nFixed: body text is searched; \
+                 clearing the box shows every note again",
+            ),
+            t0 + 3 * 60_000,
+        ),
+        (status(ChatStatus::Done), t0 + 3 * 60_000 + s),
+        (user("q-p2", &pass2), now - 25 * s),
+        (status(ChatStatus::Running), now - 25 * s),
+        (think("q-t3", "Re-reading the request and the diff."), now - 22 * s),
+        (
+            tool(
+                "q-r3",
+                ToolKind::Read,
+                "Read D:\\Projects\\notes\\src\\list.rs",
+                json!({ "file_path": "D:\\Projects\\notes\\src\\list.rs" }),
+            ),
+            now - 6 * s,
         ),
     ]
 }

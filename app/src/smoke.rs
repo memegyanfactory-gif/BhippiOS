@@ -136,11 +136,22 @@
 //!   and output), `chat-tasks` (a running turn with its task list card),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
 //!   its three choices; nobody waits on it).
+//!   Plans and QA (2026-11-28): `chat-plan-live` (a running turn with its
+//!   live task list pinned above the composer, one task in progress with
+//!   "1 subagent working"), `chat-qa` (the QA button's second pass running:
+//!   pass chips in the transcript, "QA pass 2 of 2 · …" on the live line,
+//!   Stop QA in the composer).
 //!   File cards (2026-11-28): `chat-file-cards` (a finished turn that
 //!   created todo.md and edited two files: the turn's file cards),
 //!   `chat-file-view` (the side view open on todo.md, rendered) and
 //!   `chat-file-view-diff` (the side view on settings.rs with its diff).
 //!   The files live in a demo folder in the run's own data folder.
+//!   Message actions (2026-11-28): `message-actions` (the newest message's
+//!   row: "2 minutes ago", Fork, Rewind, Edit, Copy), `rewind-menu` (its
+//!   Rewind menu open), `rewind-confirm` (the "Restore both" confirm with
+//!   made-up files), `edit-message` (the message in its edit box),
+//!   `reply-actions` (the reply's Copy, Retry and time under an
+//!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -310,9 +321,15 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" | "chat-streaming-table" | "chat-wide-table"
-                    | "chat-wide-table-split" => {
+                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
+                    | "rewind-confirm" | "edit-message" | "reply-actions"
+                    | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split" => {
                         let demo = match show.as_str() {
+                            "message-actions" => bhippi_ui::ChatDemo::MessageActions,
+                            "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
+                            "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
+                            "edit-message" => bhippi_ui::ChatDemo::EditMessage,
+                            "reply-actions" => bhippi_ui::ChatDemo::ReplyActions,
                             "chat-streaming-table" => bhippi_ui::ChatDemo::StreamingTable,
                             "chat-wide-table" | "chat-wide-table-split" => {
                                 bhippi_ui::ChatDemo::WideTable
@@ -327,6 +344,8 @@ pub fn run(
                             "chat-steps" => bhippi_ui::ChatDemo::Steps,
                             "chat-tasks" => bhippi_ui::ChatDemo::Tasks,
                             "plan-card" => bhippi_ui::ChatDemo::PlanCard,
+                            "chat-plan-live" => bhippi_ui::ChatDemo::PlanLive,
+                            "chat-qa" => bhippi_ui::ChatDemo::Qa,
                             "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
@@ -342,6 +361,13 @@ pub fn run(
                                 | "chat-steps"
                                 | "chat-tasks"
                                 | "plan-card"
+                                | "chat-plan-live"
+                                | "chat-qa"
+                                | "message-actions"
+                                | "rewind-menu"
+                                | "rewind-confirm"
+                                | "edit-message"
+                                | "reply-actions"
                                 | "home-draft"
                                 | "chat-streaming-table"
                                 | "chat-wide-table"
@@ -1823,7 +1849,7 @@ fn orchestrator_check(
     let state_settings = wait_state(11, "Showing: settings › Voice")?;
     call(12, "app_navigate", json!({ "target": "home" }))?;
     let state_home = wait_state(13, "Showing: projects window")?;
-    // No budget and no chat limit by default.
+    // No budget and no chat limit by default (0d1f157).
     if !state_home.contains("This run: 1 chat started, spent $0.00 (no limit).") {
         return Err(format!("app_state's run line: {state_home}"));
     }

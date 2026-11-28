@@ -14,7 +14,8 @@ use bhippi_protocol::{
     QuestionAnswer, SessionCommand, SessionHandle, StartOptions, ToolKind, UserInput,
 };
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Generous: the first test also builds the fake agent, and other builds may load the PC.
+const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn fake_agent() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -318,6 +319,50 @@ async fn task_tools_become_a_plan() {
     .await;
 }
 
+#[tokio::test]
+async fn a_subagent_starts_while_a_task_is_in_progress() {
+    let adapter = adapter();
+    timed(async {
+        let opts = StartOptions {
+            instructions: Some(bhippi_protocol::PLAN_GUIDANCE.into()),
+            ..StartOptions::new(cwd())
+        };
+        let handle = start(&adapter, opts).await;
+        let events = turn(&handle, "use a subagent").await;
+        let first_plan = position(&events, |e| matches!(e, AgentEvent::PlanUpdate { .. }));
+        let agent = position(&events, |e| matches!(e, AgentEvent::TaskStarted { .. }));
+        assert!(first_plan < agent, "{events:?}");
+        let AgentEvent::PlanUpdate { items } = &events[first_plan] else { unreachable!() };
+        assert_eq!(items[1].status, PlanItemStatus::InProgress);
+        assert_eq!(items[1].active_form.as_deref(), Some("Surveying the callers"));
+        let last = events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                AgentEvent::PlanUpdate { items } => Some(items.clone()),
+                _ => None,
+            })
+            .expect("a last plan");
+        assert!(last.iter().all(|i| i.status == PlanItemStatus::Completed));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn qa_passes_end_with_a_verdict() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let first = done_texts(&turn(&handle, "[QA pass 1 of 2] Check: build it").await);
+        assert!(first.join("\n").ends_with("Fixed: the empty state now shows its hint"));
+        let second = done_texts(&turn(&handle, "[QA pass 2 of 2] Check: build it").await);
+        assert!(second.join("\n").ends_with("No issues found"));
+        let clean = done_texts(&turn(&handle, "[QA pass 1 of 3] Check: clean").await);
+        assert!(clean.join("\n").ends_with("No issues found"));
+    })
+    .await;
+}
+
 /// Runs the permission scenario up to the approval request; returns its id.
 async fn ask_permission(handle: &SessionHandle) -> String {
     handle
@@ -411,8 +456,11 @@ async fn attached_images_reach_the_cli_as_image_blocks() {
         let small = png_file("claude-small", 8, 6);
         let big = png_file("claude-big", 2400, 100);
         let handle = start(&adapter, StartOptions::new(cwd())).await;
-        let input =
-            UserInput { text: "info".into(), files: vec![small, big, cwd().join("Cargo.toml")] };
+        let input = UserInput {
+            text: "info".into(),
+            files: vec![small, big, cwd().join("Cargo.toml")],
+            ..Default::default()
+        };
         handle.commands.send(SessionCommand::Send(input)).await.expect("send");
         let text = done_texts(&until(&handle, is_turn_end).await).join("");
         let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();
@@ -827,7 +875,11 @@ async fn start_options_reach_the_cli() {
         let handle = start(&adapter, opts).await;
         handle
             .commands
-            .send(SessionCommand::Send(UserInput { text: "info".into(), files: vec![file] }))
+            .send(SessionCommand::Send(UserInput {
+                text: "info".into(),
+                files: vec![file],
+                ..Default::default()
+            }))
             .await
             .expect("send");
         let events = until(&handle, is_turn_end).await;
@@ -1059,6 +1111,68 @@ async fn reasoning_effort_is_passed_as_the_effort_flag() {
         let text = done_texts(&turn(&handle, "info").await).join("\n");
         assert!(text.lines().any(|l| l == "effort="), "no flag without an effort: {text}");
         assert!(!text.contains("--effort"), "{text}");
+    })
+    .await;
+}
+
+/// A turn whose message carries its recorded id (Claude's `uuid`).
+async fn turn_with_id(handle: &SessionHandle, text: &str, id: &str) -> Vec<AgentEvent> {
+    let input = UserInput { id: Some(id.to_owned()), ..UserInput::text(text) };
+    handle.commands.send(SessionCommand::Send(input)).await.expect("send");
+    until(handle, is_turn_end).await
+}
+
+async fn rewind(handle: &SessionHandle, id: &str) -> Option<String> {
+    let command = SessionCommand::RewindConversation { message_id: id.to_owned() };
+    handle.commands.send(command).await.expect("send");
+    let events = until(handle, |e| matches!(e, AgentEvent::ConversationRewound { .. })).await;
+    match events.last() {
+        Some(AgentEvent::ConversationRewound { message_id, error }) => {
+            assert_eq!(message_id, id);
+            error.clone()
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn the_conversation_rewinds_to_before_a_message_by_its_id() {
+    timed(async {
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        turn_with_id(&handle, "first words", "u-1").await;
+        turn_with_id(&handle, "second words", "u-2").await;
+        assert_eq!(rewind(&handle, "u-2").await, None);
+        let text = done_texts(&turn_with_id(&handle, "history please", "u-3").await).join("");
+        assert_eq!(text, "history=first words|history please");
+        // An id Claude never saw is refused, and the core falls back.
+        assert!(rewind(&handle, "nope").await.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rewind_is_refused_while_a_turn_runs() {
+    timed(async {
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("slow"))).await.expect("send");
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        assert!(rewind(&handle, "u-1").await.is_some());
+        handle.commands.send(SessionCommand::Interrupt).await.expect("send");
+        until(&handle, is_turn_end).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_forked_session_copies_the_original_under_a_new_id() {
+    timed(async {
+        let opts =
+            StartOptions { fork_from: Some("original-1".into()), ..StartOptions::new(cwd()) };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("");
+        assert!(text.contains("--resume original-1 --fork-session --session-id"), "{text}");
+        let session = text.lines().find_map(|l| l.strip_prefix("session=")).unwrap_or_default();
+        assert!(!session.is_empty() && session != "original-1", "{text}");
     })
     .await;
 }

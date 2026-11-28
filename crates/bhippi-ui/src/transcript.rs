@@ -336,6 +336,10 @@ pub struct Transcript {
     task_index: HashMap<String, usize>,
     /// Each subagent's group, by the group's first task id.
     task_group: HashMap<String, String>,
+    /// The task-list row (its `content`) that was in progress when each
+    /// subagent started, by task id: the card says "1 subagent working"
+    /// under that row.
+    task_plan_row: HashMap<String, String>,
     /// Files each tool call created, changed or deleted (`FileChanged`
     /// follows its tool's end), by tool call id; the file cards read them.
     file_changes: HashMap<String, Vec<(String, bhippi_protocol::FileChange)>>,
@@ -436,6 +440,12 @@ impl Transcript {
         let id = task.task_id.clone();
         let agent = task.kind == TaskKind::Agent;
         self.tasks.push(task);
+        if agent
+            && self.plan_in_this_turn()
+            && let Some(row) = self.plan.iter().find(|i| i.status == PlanItemStatus::InProgress)
+        {
+            self.task_plan_row.insert(id.clone(), row.content.clone());
+        }
         if agent {
             // Subagents of one turn share a group.
             let open = self.items.iter().enumerate().rev().find_map(|(ix, item)| match item {
@@ -668,6 +678,11 @@ impl Transcript {
                 }
                 self.find(&Key::Tool(tool))
             }
+            // Rewinds are applied before folding (`visible_events`); the
+            // notices show under their turn (`message_actions`).
+            AgentEvent::ConversationRewound { .. }
+            | AgentEvent::TurnInterrupted
+            | AgentEvent::Compacted { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
             AgentEvent::ThinkingDelta { message_id, text } => self.thinking_delta(message_id, text),
@@ -1064,13 +1079,35 @@ impl Transcript {
         self.push(Some(key), item)
     }
 
-    fn plan_update(&mut self, items: &[PlanItem]) -> Option<usize> {
-        self.plan = items.to_vec();
-        let in_this_turn = match (self.plan_ix, self.last_user_ix) {
+    /// The newest task-list card belongs to the current turn.
+    fn plan_in_this_turn(&self) -> bool {
+        match (self.plan_ix, self.last_user_ix) {
             (Some(plan_ix), Some(user_ix)) => plan_ix > user_ix,
             (Some(_), None) => true,
             (None, _) => false,
-        };
+        }
+    }
+
+    /// Item index of the newest task-list card, if any.
+    pub fn plan_ix(&self) -> Option<usize> {
+        self.plan_ix
+    }
+
+    /// How many subagents that started while the task-list row `content`
+    /// was in progress still run.
+    pub fn subagents_working_on(&self, content: &str) -> usize {
+        self.task_plan_row
+            .iter()
+            .filter(|(id, row)| {
+                row.as_str() == content
+                    && self.task(id).is_some_and(|t| t.state == TaskState::Running)
+            })
+            .count()
+    }
+
+    fn plan_update(&mut self, items: &[PlanItem]) -> Option<usize> {
+        self.plan = items.to_vec();
+        let in_this_turn = self.plan_in_this_turn();
         match self.plan_ix {
             Some(ix) if in_this_turn => {
                 if let Some(TranscriptItem::Plan(plan)) = self.items.get_mut(ix) {

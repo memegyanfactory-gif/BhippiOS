@@ -119,9 +119,18 @@ impl ClaudeAdapter {
             ]
             .map(str::to_owned),
         );
-        match &opts.resume_id {
-            Some(id) => args.extend(["--resume".to_owned(), id.clone()]),
-            None => args.extend(["--session-id".to_owned(), session_id.to_owned()]),
+        match (&opts.resume_id, &opts.fork_from) {
+            (Some(id), _) => args.extend(["--resume".to_owned(), id.clone()]),
+            // A forked chat: a copy of that session under our new id
+            // (verified on 2.1.332: the copy keeps the message uuids).
+            (None, Some(from)) => args.extend([
+                "--resume".to_owned(),
+                from.clone(),
+                "--fork-session".to_owned(),
+                "--session-id".to_owned(),
+                session_id.to_owned(),
+            ]),
+            (None, None) => args.extend(["--session-id".to_owned(), session_id.to_owned()]),
         }
         if let Some(model) = &opts.model {
             args.extend(["--model".to_owned(), model.clone()]);
@@ -151,6 +160,11 @@ impl ClaudeAdapter {
         }
         if let Some(config) = map::mcp_config(&opts.mcp_servers) {
             args.extend(["--mcp-config".to_owned(), config]);
+        }
+        // The app's standing guidance (plan multi-step work as a task list).
+        // Per process, so a resumed session gets it again.
+        if let Some(text) = opts.instructions.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            args.extend(["--append-system-prompt".to_owned(), text.to_owned()]);
         }
         args
     }
@@ -222,7 +236,16 @@ impl AgentAdapter for ClaudeAdapter {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { images: true, resume: true, mcp: true, usage: true, plan: true, steer: true }
+        Capabilities {
+            images: true,
+            resume: true,
+            mcp: true,
+            usage: true,
+            plan: true,
+            steer: true,
+            rewind: true,
+            fork: true,
+        }
     }
 
     async fn detect(&self) -> Option<Install> {
@@ -514,6 +537,23 @@ mod tests {
         // Allowing it does not turn it on: the mode stays what was chosen.
         let at = args.iter().position(|a| a == "--permission-mode").expect("mode");
         assert_ne!(args[at + 1], "bypassPermissions");
+    }
+
+    #[test]
+    fn the_plan_guidance_is_appended_to_the_system_prompt() {
+        let flag = "--append-system-prompt";
+        let plain = ClaudeAdapter::new().arguments(&StartOptions::new("."), "s");
+        assert!(!plain.iter().any(|a| a == flag));
+        let opts = StartOptions {
+            instructions: Some(bhippi_protocol::PLAN_GUIDANCE.into()),
+            ..StartOptions::new(".")
+        };
+        let args = ClaudeAdapter::new().arguments(&opts, "s");
+        let at = args.iter().position(|a| a == flag).expect("flag");
+        assert_eq!(args[at + 1], bhippi_protocol::PLAN_GUIDANCE);
+        assert!(args[at + 1].contains("TodoWrite") && args[at + 1].contains("TaskCreate"));
+        let blank = StartOptions { instructions: Some("  ".into()), ..StartOptions::new(".") };
+        assert!(!ClaudeAdapter::new().arguments(&blank, "s").iter().any(|a| a == flag));
     }
 
     #[test]

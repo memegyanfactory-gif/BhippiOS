@@ -43,7 +43,10 @@ pub mod text_input;
 pub mod theme;
 pub mod transcript;
 
-pub use chat_view::{ChatDemo, ChatRequest, ChatView, ChatViewEvent};
+pub use chat_view::{
+    ActionsDemo, ChatDemo, ChatRequest, ChatView, ChatViewEvent, CodeChange, CodeEffect,
+    RewindChoice, RewindReport,
+};
 pub use composer::{ComposerChoice, ProviderAccount, ProviderOption, ProviderStatus};
 pub use limits::ChatLimits;
 pub use text_input::{TextInput, TextInputEvent};

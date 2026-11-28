@@ -726,8 +726,11 @@ mod tests {
         assert_eq!(turn["approvalPolicy"], "never");
         assert_eq!(turn["sandboxPolicy"], json!({ "type": "dangerFullAccess" }));
 
-        let text =
-            prompt_text(&UserInput { text: "look".into(), files: vec!["C:\\x\\a.rs".into()] });
+        let text = prompt_text(&UserInput {
+            text: "look".into(),
+            files: vec!["C:\\x\\a.rs".into()],
+            ..Default::default()
+        });
         assert!(
             text.starts_with("look\n\nAttached files:\n- ") && text.ends_with("a.rs"),
             "{text}"
@@ -736,6 +739,7 @@ mod tests {
         let input = UserInput {
             text: "see".into(),
             files: vec!["C:\\x\\a.rs".into(), "C:\\x\\missing.png".into()],
+            ..Default::default()
         };
         let turn = turn_params("th", &input, None, None, None);
         let items = turn["input"].as_array().unwrap();
