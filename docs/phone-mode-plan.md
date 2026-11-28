@@ -1,0 +1,251 @@
+# Phone mode — plan
+
+Written 2026-11-28. Goal (the user's words, shortened): *a phone mode in Settings: scan a QR
+code and control Bhippi from the phone on the same Wi-Fi. It remembers the phone. Trackpad
+and keyboard for the PC, talk to the Orchestrator like ChatGPT voice, see every project, its
+chats and what the AI is doing in each, chat normally. Minimal, professional, nice.*
+
+No app store, no internet relay: Bhippi itself serves a small web app (a PWA) to the phone's
+browser over the local network.
+
+## 1. Architecture
+
+```
+ phone browser (PWA)                         Bhippi (Windows, one process)
+ ┌────────────────────┐   HTTPS + WSS    ┌──────────────────────────────────────────┐
+ │ index.html/app.js  │ ───────────────► │ bhippi-phone server (std threads, rustls)│
+ │ Home · Project ·   │   LAN only       │  ├─ static assets (embedded in the exe)  │
+ │ Chat · Orchestrator│                  │  ├─ pairing (codes, device tokens)       │
+ │ Trackpad · Keyboard│ ◄─────────────── │  ├─ sessions (one per phone connection)  │
+ └────────────────────┘  JSON messages   │  ├─ CoreHost: ChatHub + store (+ voice)  │
+                                         │  └─ InputSink: SendInput (bhippi-computer)│
+                                         │ app (GPUI): Settings › Phone, QR, the    │
+                                         │ "Allow <device>?" card, title-bar pill   │
+                                         └──────────────────────────────────────────┘
+```
+
+- **New crate `crates/bhippi-phone`** (no GPUI): TLS identity, LAN addresses, pairing and
+  device store, the HTTP/WebSocket server, the JSON API, the phone's view models (built from
+  the same `bhippi_ui::Transcript`, `steps::step_label` and `activity::summarize` the desktop
+  uses, so labels match), voice glue and input mapping. The phone web app lives in
+  `crates/bhippi-phone/web/` and is embedded with `include_bytes!`/`include_str!`.
+- **Server stack: plain `std::net` threads + `rustls` (ring) + `tungstenite`**, the same
+  pieces Bhippi already builds (the MCP server is hand-rolled HTTP on threads; voice already
+  uses rustls+ring and tungstenite for Deepgram). No tokio/hyper/axum: nothing new to build on
+  MSVC, small binary growth. One thread per connection; WebSocket connections poll with a
+  short read timeout so one thread can both read the phone and push events.
+- **Certificates: `rcgen`** (ring backend, default features), **QR: `qrcode`** (no image
+  feature; the matrix is painted by GPUI), **interfaces: `if-addrs`**.
+- **App wiring**: the workspace forwards every `CoreUpdate` (and hub notices) to the phone
+  server through a tap channel; the server tells the app what to show through a `PhoneEvent`
+  channel (pairing requests, connections, input activity). The app owns the server's life:
+  on when Settings › Phone › "Phone mode" is on, never in the smoke run except the
+  `settings-phone` demo, which binds loopback only.
+
+## 2. Pairing
+
+1. Settings › Phone › **Phone mode** on → the server starts and Bhippi shows a **QR code**:
+   `https://<lan-ip>:<port>/#pair=<code>&fp=<cert fingerprint prefix>`.
+2. The **pairing code** is 10 characters from an unambiguous alphabet (≈50 bits), one use,
+   valid 10 minutes, burned after 5 wrong tries; a new one is made after each pairing or
+   expiry. The page also shows the code and address for typing by hand.
+3. The phone opens the page (one-time certificate step, §3), the user names the phone
+   (prefilled "Pixel 8 · Chrome" from the user agent) and taps Pair → `POST /api/pair`.
+4. The PC shows **"Allow ‹name› from 192.168.1.23 to control Bhippi?"** (Allow / Deny) over
+   the app window and in Settings › Phone. Nothing is granted until Allow. Requests time out
+   after 2 minutes.
+5. Allowed → the phone receives a **device token** (32 random bytes, base64url) once and keeps
+   it in `localStorage`. Bhippi stores only **SHA-256(token)** with the device id, name, paired
+   time, last seen time and last address (setting `phone.devices`, JSON). Token checks hash the
+   presented token and compare in constant time.
+6. **Remembered**: next time the phone just opens the bookmark / home-screen icon and connects.
+   Settings › Phone lists paired phones with **Remove** (revokes at once: its live
+   connections are closed with `bye`).
+
+## 3. Transport security (TLS) — decision
+
+Phone browsers allow the **microphone only in a secure context** (HTTPS), and the PWA needs
+HTTPS too. Options considered:
+
+| Option | Works offline/LAN | Mic | Warnings | Notes |
+|---|---|---|---|---|
+| Plain HTTP | yes | **no** | none | ruled out (no mic, no PWA, tokens in clear) |
+| Self-signed leaf, user taps "Proceed" | yes | yes on Android Chrome (secure context with an accepted exception); iOS Safari page yes, WebSocket historically flaky | one-time interstitial per browser | simplest; no service worker in Chrome while the cert is untrusted |
+| **Per-install local CA (name-constrained) + leaf; optional "trust this PC" install** | yes | yes | one-time interstitial, or none once the CA is installed | the CA can only vouch for private IPs and `.local`; iPhone gets a clean path |
+| Public domain with a shipped wildcard cert (`*.local-ip`-style) | needs DNS | yes | none | shipping a private key of a public cert = anyone can MITM; violates CA rules. Rejected |
+| Per-user public certs via our own ACME service (Plex `plex.direct` style) | needs internet + a server | yes | none | out of scope (no backend) |
+| Chrome flag "treat insecure origin as secure" | yes | yes | none | not a product UX |
+
+**Picked: a per-install local CA plus a leaf certificate, with an optional trust step.**
+
+- On first use Bhippi makes an ECDSA P-256 **CA** ("Bhippi OS local CA (‹PC name›)", 10 years)
+  with **X.509 name constraints**: permitted IP subtrees 10.0.0.0/8, 172.16.0.0/12,
+  192.168.0.0/16, 169.254.0.0/16 and the DNS subtree `local`. Even if its key leaked it could
+  not vouch for any public site. The CA key stays in `%APPDATA%\BhippiOS\phone\` (user-only
+  ACL by virtue of the profile folder) and never leaves the PC.
+- A **leaf** (serverAuth EKU, SANs = the current private IPs + `‹pc›.local`, 397 days, the
+  Apple limit for user-trusted roots is 825) is signed by it and re-made when the LAN
+  addresses change or it nears expiry. The TLS chain served is leaf + CA.
+- **Quick path (default)**: the phone shows the browser's "not private" page once; the user
+  taps *Advanced → Proceed*. The QR carries the leaf's SHA-256 fingerprint prefix and the
+  pairing screen shows it, so a careful user can compare it with the browser's certificate
+  viewer. The PC's approval card shows the phone's IP, which exposes a relaying attacker.
+- **Trusted path (recommended on iPhone, optional elsewhere)**: the phone app's Settings has
+  **Trust this PC**: it downloads `bhippi-ca.cer` (Android: Settings › Security › Install a CA
+  certificate; iOS: install the profile, then General › About › Certificate Trust Settings).
+  After that there are no warnings, the WebSocket is reliable on iOS and the service worker
+  (offline shell) works.
+- **Fallback transport**: if the WebSocket cannot be opened (iOS with an untrusted cert),
+  the phone falls back to HTTPS long-polling (`POST /api/sync`) with the same messages.
+- Trade-off accepted: the very first visit on the quick path is trust-on-first-use. A LAN
+  attacker who answers instead of Bhippi before pairing could relay; the Allow card's IP and
+  the fingerprint are the checks, and installing the CA removes the window entirely.
+
+## 4. LAN binding and the firewall
+
+- Bhippi lists interfaces (`if-addrs`) and keeps **private IPv4 only** (RFC 1918 and
+  link-local 169.254/16); loopback only for tests and the smoke demo; every public, CGNAT
+  (100.64/10), multicast or IPv6 global address is refused. It binds **each private address
+  separately** (never `0.0.0.0`), on port 47820 by default (Settings › Phone › Port; the next
+  free one if taken). The QR uses the address on the default route (found with a UDP
+  "connect" that sends nothing).
+- Every accepted connection is checked again: a peer that is not private/loopback is dropped.
+- **Windows Firewall**: the first non-loopback listen makes Windows ask once ("Allow Bhippi
+  OS on private networks"). Bhippi never adds rules itself (that needs admin, and the user
+  should decide). Settings › Phone says before turning on: *Windows will ask once; allow on
+  Private networks only*, and how to fix a denied prompt (Windows Security › Firewall ›
+  Allow an app). A network marked **Public** will block phones; the page says so.
+
+## 5. API surface (JSON messages, WebSocket `/ws` or `POST /api/sync`)
+
+HTTP: `GET /` and the assets (no auth, nothing secret), `GET /manifest.webmanifest`,
+`GET /bhippi-ca.cer`, `POST /api/pair` `{code, name}` → `{request}`, `GET /api/pair/<request>`
+→ `{state: pending|approved|denied|expired, token?, device?}`, `POST /api/sync` (bearer token;
+messages in, events out, 20 s long-poll).
+
+WebSocket: the first message is `{t:"hello", token}`; anything else first closes it.
+
+Phone → PC (`t` field):
+- views: `home`, `project {id}`, `chat {id, limit?}` (also subscribes to its live text),
+  `unsubscribe`;
+- chat: `send {chat, text}`, `stop {chat}`, `approve {chat, id, decision}`,
+  `answer {chat, id, answers|null}`, `plan {chat, id, choice, mode?, feedback?}`;
+- Orchestrator: `orch {text}` (ensures the run like the bubble), `orch_open`;
+- voice: `voice_start {target: "orch"|chat id, conversation}`, `voice_chunk {pcm}` (base64
+  16 kHz mono s16le, ~100 ms each), `voice_end`, `voice_cancel`, `tts {text}`;
+- input: `move {dx,dy}`, `click {b,n}`, `down {b}`, `up {b}`, `scroll {dx,dy}`,
+  `text {s}`, `key {k}` ("ctrl+c", "alt+tab", "enter"), `input_stop`;
+- `ping`.
+
+PC → phone: `home`, `project`, `chat` (view models), `dirty {chats, home}` (throttled; the
+phone re-asks for what it shows), `delta {chat, id, text}` (streamed reply text for the open
+chat), voice `voice {phase}`, `heard {text, interim}`, `final {text}`, `speak {text, wav?}`,
+`input {allowed, reason}`, `error {msg}`, `bye {reason}`, `pong`.
+
+The view models: Home = projects (avatar colour, name, chats running / waiting / total, the
+latest activity line) plus the Orchestrator's state; Project = chats as a tree (sub-chats
+under parents) with status (`running/queued/waiting/error/done/idle` → the desktop's dot
+colours), title or planet name, agent, model, activity line; Chat = items folded with
+`bhippi_ui::Transcript` (user, assistant markdown, step groups with the desktop's labels and
+summary line, approvals, questions, plan reviews, task lists, errors, notes), the live
+activity line, status, and whether it can be stopped.
+
+## 6. Voice
+
+- **In**: the phone records with `getUserMedia` → an AudioWorklet (ScriptProcessor
+  fallback) → 16 kHz mono PCM16 chunks over the socket. A small energy VAD on the phone ends
+  the turn after the user's pause setting (Settings › Voice, default 1.6 s), or the user taps.
+  Bhippi runs the chunks through **its own STT** (`bhippi_voice::stt::create` with the user's
+  engine: Deepgram live streaming when a key is saved → live captions; local Whisper or
+  Windows otherwise → "Transcribing…" then the text). Audio is kept in memory only.
+- The wake phrase is optional: a transcript starting with the wake word ("Hey Chamunda …")
+  has it stripped; the stop phrase ("Chamunda stop") ends the conversation.
+- **Out**: when the Orchestrator's reply finishes, Bhippi picks the spoken line exactly as the
+  bubble does (`bhippi_protocol::spoken::spoken_plan`; a long reply without one gets the
+  first-sentence fallback + "I've put the details in the chat") and sends `speak {text}`.
+  The phone speaks it with its own `speechSynthesis` (instant, phone speaker); the phone's
+  setting "Use the PC's voice" asks for `wav` instead (Windows synthesis, sent as base64).
+- **Conversation mode** (like ChatGPT voice): big talk button → listening → thinking →
+  speaking → listening again, until tap ✕, the stop phrase or 12 s of silence. Live captions
+  of both sides.
+
+## 7. Trackpad and keyboard
+
+- Phone: one-finger move → `move` (pointer acceleration on the phone, sent at most every
+  16 ms, deltas summed); tap → left click; two-finger tap → right click; two-finger drag →
+  `scroll` (pixel deltas, Bhippi turns 1 px into 2 wheel units and sends whole units, so
+  scrolling is smooth); double-tap-and-hold or the **Drag lock** button → `down`/`up`;
+  left/right buttons under the pad.
+- Keyboard screen: a text box (Send types it, or "type as I go"), special keys Enter, Esc,
+  Tab, Backspace, arrows, Home/End, PgUp/PgDn, and modifier toggles Ctrl/Alt/Shift/Win that
+  combine with the next key (Ctrl+C, Alt+Tab, Win+D …).
+- PC: `bhippi-phone::input` maps messages to actions (pure, tested), and a sink runs them via
+  `bhippi-computer::control` (new: relative move, button down/up at the pointer, wheel at the
+  pointer). Key combos reuse `bhippi_computer::keys::parse`, which already refuses
+  Ctrl+Alt+Del and Win+L. Text is capped at 2,000 characters a message.
+
+## 8. Safety
+
+- Only paired devices get past `hello`; unpaired pages see the pairing screen only.
+- **Visible indicator**: the title bar shows a green-dot pill "Phone connected" while any
+  phone is connected, and "Phone · controlling mouse" with **Stop** while it sent input in the
+  last 3 s. Stop pauses phone input for every phone until the user presses Allow again in the
+  pill or Settings. The phone has its own Stop (releases held buttons/modifiers, stops input).
+- "Let phones control the mouse and keyboard" (Settings › Phone, on by default) switches input
+  off entirely; chats and voice still work.
+- **Rate limits**: pairing 5 tries a minute per address and 5 wrong codes per code; API
+  messages 40/s (burst 80) per connection; input 300/s per connection; messages over 256 KB
+  are refused.
+- **Locked PC / secure desktop**: before input Bhippi checks the input desktop
+  (`OpenInputDesktop` name must be `Default`); on the lock screen, UAC or Ctrl+Alt+Del input is
+  refused and the phone says "The PC is locked". SendInput cannot reach elevated windows; that
+  error is shown as is.
+- Held mouse buttons and modifier keys are released when a phone disconnects, stops or is
+  removed.
+- No tokens or codes in logs; the log says "phone paired: ‹name›" only.
+
+## 9. The phone app
+
+Vanilla JS (one `app.js`, one `app.css`, `index.html`), no build chain. Mobile-first, dark,
+Bhippi's greys (`#0E0E10` background, `#161618` cards, `#F5F5F7` text), the toxic-green
+accent `#3BE47A` only on live dots, the talk button's ring and primary actions. Screens:
+
+1. **Pair** (first run): what to do, the device name, Pair, waiting for the PC.
+2. **Home**: the PC's name and connection, an Orchestrator card, projects with running and
+   waiting counts.
+3. **Project**: its chats with live status dots, sub-chats indented, the activity line.
+4. **Chat**: the transcript with the desktop's step labels and summary lines, approvals,
+   questions and plan cards with their buttons, a composer, Stop while running.
+5. **Orchestrator**: its chat plus a big talk button, live captions, spoken replies.
+6. **Trackpad** and 7. **Keyboard** (bottom tabs: Home · Talk · Trackpad · Keyboard).
+8. **Settings** (sheet): pointer speed, natural scrolling, PC voice, Trust this PC, Forget
+   this PC.
+
+PWA: `manifest.webmanifest` (name, dark theme colour, 192/512 icons from the Branch B logo),
+`sw.js` caching the shell (registers only when the cert is trusted; ignored otherwise).
+
+## 10. Settings › Phone (desktop)
+
+Phone mode on/off; the QR code (painted from the `qrcode` matrix) with the address, port and
+code under it and **New code**; the certificate fingerprint; "Let phones control the mouse and
+keyboard"; Port; **Paired phones** (name, last seen, address, Remove); notes on the firewall and
+the trust step. The "Allow ‹device›?" card appears over the window whenever a phone asks.
+
+## 11. Tests
+
+- pairing: codes (alphabet, expiry, one use, tries), token issue/verify, hashed storage,
+  removal; LAN filter (private/loopback/public/CGNAT/link-local/IPv6); TLS identity (CA has
+  name constraints, leaf chains to it, re-made when IPs change); input mapping (scroll
+  accumulation, clamping, drag release on stop, key parsing, refusals while locked or paused)
+  with a recording sink; API handlers against `CoreHost` + an echo agent (home counts,
+  project tree, chat items, send → reply, approve routing, Orchestrator run created); HTTP
+  request parsing and the WebSocket accept key; an end-to-end loopback test (TLS + pairing +
+  WebSocket hello + home).
+- Smoke: `settings-phone` shows the page with a real QR (server on 127.0.0.1 only, no LAN
+  bind, so no firewall prompt).
+
+## 12. Out of scope now
+
+Internet relay / remote access outside the LAN, push notifications to the phone, several
+PCs in one phone app (one PC per origin works naturally), file uploads from the phone,
+screen streaming of the PC to the phone, IPv6-only networks.
