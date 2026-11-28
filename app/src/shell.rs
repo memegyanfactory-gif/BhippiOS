@@ -16,6 +16,7 @@ mod new_project;
 pub mod orchestrator;
 mod organize;
 mod palette;
+pub mod phone;
 mod providers;
 pub mod settings;
 mod settings_extra;
@@ -155,6 +156,8 @@ pub struct Shell {
     updates: updates::UpdatesState,
     /// The Orchestrator's computer use.
     computer: computer::ComputerState,
+    /// Phone mode (Settings › Phone).
+    phone: phone::PhoneState,
     /// The command palette (Ctrl+K).
     palette: palette::PaletteState,
     /// The pet (Settings › Pet).
@@ -280,6 +283,7 @@ impl Shell {
             orchestrator: orchestrator::OrchestratorState::default(),
             voice: voice_ui::VoiceState::default(),
             computer: computer::ComputerState::default(),
+            phone: phone::PhoneState::default(),
             updates: updates::UpdatesState::default(),
             palette: palette::PaletteState::default(),
             pet: settings_pet::PetState::default(),
@@ -570,6 +574,7 @@ impl Render for Shell {
                 .children(self.render_error(cx))
                 .into_any_element();
         }
+        let phone_request = self.render_phone_request(cx);
         let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);
         let computer_strip = self.render_computer_strip(window, cx);
@@ -626,6 +631,7 @@ impl Render for Shell {
             .children(self.render_error(cx))
             .children(computer_strip)
             .children(palette)
+            .children(phone_request)
             .when(perf, |root| root.child(crate::perf::probe()))
             .into_any_element()
     }

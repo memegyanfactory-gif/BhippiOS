@@ -276,6 +276,55 @@ impl ChatHub {
         }
     }
 
+    /// Answers an approval the chat's agent asked for (see [`crate::Core::approve`]).
+    pub fn approve(
+        &self,
+        chat_id: &str,
+        approval_id: String,
+        decision: bhippi_protocol::ApprovalDecision,
+    ) {
+        self.command_existing(chat_id, ChatCommand::Approve { approval_id, decision });
+    }
+
+    /// Answers the agent's questions (`None`: skipped; see [`crate::Core::answer_question`]).
+    pub fn answer_question(
+        &self,
+        chat_id: &str,
+        question_id: String,
+        answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
+    ) {
+        self.command_existing(chat_id, ChatCommand::Answer { question_id, answers });
+    }
+
+    /// Answers a plan card (see [`crate::Core::decide_plan`]). Approving
+    /// also stores the chosen mode as the chat's mode, as the app does.
+    pub fn decide_plan(
+        &self,
+        chat_id: &str,
+        approval_id: String,
+        decision: bhippi_protocol::PlanDecision,
+    ) {
+        if let bhippi_protocol::PlanDecision::Approve { mode } = &decision
+            && let Ok(chat) = self.chat(chat_id)
+        {
+            let _ = lock(&self.inner.store).set_chat_settings(
+                chat_id,
+                &chat.agent_id,
+                chat.model.as_deref(),
+                chat.effort.as_deref(),
+                *mode,
+            );
+        }
+        self.command_existing(chat_id, ChatCommand::DecidePlan { approval_id, decision });
+    }
+
+    fn command_existing(&self, chat_id: &str, command: ChatCommand) {
+        let sender = lock(&self.inner.chats).get(chat_id).cloned();
+        if let Some(sender) = sender {
+            let _ = sender.try_send(command);
+        }
+    }
+
     /// What the UI last said it shows.
     pub fn app_view(&self) -> AppView {
         lock(&self.inner.app_view).clone()

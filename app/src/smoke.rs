@@ -32,6 +32,8 @@
 //!   Personality card), `voice-gist` (the bubble after a made-up spoken
 //!   exchange: the card saying the reply's short spoken line, the full
 //!   reply in the panel with that line as its caption; nothing is spoken).
+//!   `settings-phone`: Settings › Phone with its QR code (the server
+//!   on 127.0.0.1 only, so no firewall prompt) and a made-up paired phone;
 //!   `settings-computer`: Settings › Computer use (left off);
 //!   `computer-banner` or `computer-overlay`: the in-control look in the
 //!   app window as it would be (the green glow with travelling comets, the
@@ -784,6 +786,9 @@ pub fn run(
                     shell.open_settings(Section::ComputerUse, cx);
                 }
                 "computer-banner" | "computer-overlay" => shell.demo_computer(cx),
+                // Settings › Phone with a real QR code from a server on
+                // 127.0.0.1 only (no LAN bind, no firewall prompt).
+                "settings-phone" => shell.demo_phone(cx),
                 // The conversation card; no mic, no speech, no Deepgram.
                 "voice-conversation" | "voice-thinking" | "voice-speaking" => {
                     use crate::shell::voice_talk::TalkPhase;

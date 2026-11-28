@@ -1,0 +1,33 @@
+[package]
+name = "bhippi-phone"
+description = "Phone mode: a LAN HTTPS/WebSocket server and web app to use Bhippi from a phone."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-core.workspace = true
+bhippi-store.workspace = true
+bhippi-protocol.workspace = true
+# The chat's transcript fold and step labels, so the phone reads like the app.
+bhippi-ui.workspace = true
+bhippi-voice.workspace = true
+bhippi-computer.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+async-channel.workspace = true
+# TLS with the ring provider, as bhippi-voice already builds it.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
+ring = "0.17"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+base64 = "0.22"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+if-addrs = "0.15"
+time = { version = "0.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true

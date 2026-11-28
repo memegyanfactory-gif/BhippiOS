@@ -1113,6 +1113,6 @@ impl Shell {
 }
 
 /// `<data>/models/ggml-base.en.bin`, once the data folder is known.
-fn whisper_model_path() -> Option<std::path::PathBuf> {
+pub(super) fn whisper_model_path() -> Option<std::path::PathBuf> {
     crate::diagnostics::data_dir().map(|dir| model_path(&dir))
 }

@@ -407,6 +407,9 @@ fn open_main(start: MainStart, cx: &mut App) {
                 shell.allow_global_ctrl(window, cx);
                 // The notification-area icon; never in the smoke run.
                 shell.start_tray(background, window, cx);
+                // Phone mode, if it was on (Settings › Phone); never in the
+                // smoke run, which only shows it on 127.0.0.1.
+                shell.start_phone(cx);
             }
             // Offline (BHIPPI_OFFLINE) and the smoke run make no requests.
             shell.start_updates(startup, smoke_run, cx);

@@ -59,7 +59,12 @@ pub fn log_notice(kind: &str, message: &str) {
 
 /// One setting as the diagnostics show it.
 pub fn redact_setting(key: &str, value: &str) -> String {
-    if is_secret_name(key) { REDACTED.to_string() } else { redact(value) }
+    // Paired phones carry token hashes: left out like secrets.
+    if is_secret_name(key) || key == bhippi_phone::DEVICES_KEY {
+        REDACTED.to_string()
+    } else {
+        redact(value)
+    }
 }
 
 /// What goes into the zip, gathered on the UI thread.
@@ -133,6 +138,7 @@ mod tests {
     fn secret_settings_are_hidden_whole() {
         assert_eq!(redact_setting("updates.token", "github_pat_abc"), REDACTED);
         assert_eq!(redact_setting("voice.deepgram_key", "x"), REDACTED);
+        assert_eq!(redact_setting(bhippi_phone::DEVICES_KEY, "[]"), REDACTED);
         assert_eq!(redact_setting("ui.theme", "dark"), "dark");
         assert!(!is_secret_name("keyboard.layout"));
         assert!(!is_secret_name("monkey"));

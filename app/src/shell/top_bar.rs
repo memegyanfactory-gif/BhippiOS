@@ -207,6 +207,7 @@ impl Shell {
 
         let has_folder = project_folder.is_some();
         let right = group()
+            .children(self.render_phone_indicator(theme, cx))
             .children(self.render_mic_indicator(theme, cx))
             .children(self.render_update_badge(theme, cx))
             .child(self.render_menu_button(BarMenu::Organize, theme, window, cx))

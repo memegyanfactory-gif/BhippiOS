@@ -287,6 +287,96 @@ fn extended(vk: u16) -> bool {
     matches!(vk, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0x5C | 0x5D)
 }
 
+/// Moves the pointer by `dx`, `dy` pixels from where it is (the phone's
+/// trackpad). Windows' pointer speed and acceleration apply.
+pub fn move_by(dx: i32, dy: i32) -> Result<(), String> {
+    if dx == 0 && dy == 0 {
+        return Ok(());
+    }
+    send(&[mouse(MOUSEEVENTF_MOVE, dx, dy, 0)])
+}
+
+fn button_flags(button: Button) -> (MOUSE_EVENT_FLAGS, MOUSE_EVENT_FLAGS) {
+    match button {
+        Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
+        Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
+        Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
+    }
+}
+
+/// Presses (`down`) or releases a button where the pointer is.
+pub fn button_at_pointer(button: Button, down: bool) -> Result<(), String> {
+    let (press, release) = button_flags(button);
+    send(&[mouse(if down { press } else { release }, 0, 0, 0)])
+}
+
+/// Clicks `count` times where the pointer is.
+pub fn click_at_pointer(button: Button, count: u32) -> Result<(), String> {
+    let (down, up) = button_flags(button);
+    let mut inputs = Vec::new();
+    for _ in 0..count.clamp(1, 3) {
+        inputs.push(mouse(down, 0, 0, 0));
+        inputs.push(mouse(up, 0, 0, 0));
+    }
+    send(&inputs)
+}
+
+/// Turns the wheel where the pointer is, in wheel units (120 is one notch;
+/// smaller values scroll smoothly where apps support it). Positive `dy`
+/// scrolls down, positive `dx` right.
+pub fn wheel_at_pointer(dx: i32, dy: i32) -> Result<(), String> {
+    let mut inputs = Vec::new();
+    if dy != 0 {
+        inputs.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, -dy.clamp(-2400, 2400)));
+    }
+    if dx != 0 {
+        inputs.push(mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx.clamp(-2400, 2400)));
+    }
+    send(&inputs)
+}
+
+/// Presses or releases one virtual key (a modifier held from the phone).
+pub fn key_state(vk: u16, down: bool) -> Result<(), String> {
+    let mut flags = if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    if !down {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    send(&[key(vk, 0, flags)])
+}
+
+/// Whether simulated input can reach the user's desktop now: false on the
+/// lock screen, UAC prompts and Ctrl+Alt+Del (the secure desktop), where
+/// the input desktop is not "Default" or cannot be opened at all.
+pub fn input_desktop_is_default() -> bool {
+    use windows::Win32::System::StationsAndDesktops::{
+        CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW,
+        OpenInputDesktop, UOI_NAME,
+    };
+    // SAFETY: the desktop handle is closed below; the buffer and its size are ours.
+    unsafe {
+        let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
+        else {
+            return false;
+        };
+        let mut name = [0u16; 64];
+        let mut needed = 0u32;
+        let ok = GetUserObjectInformationW(
+            windows::Win32::Foundation::HANDLE(desktop.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            (name.len() * 2) as u32,
+            Some(&mut needed),
+        )
+        .is_ok();
+        let _ = CloseDesktop(desktop);
+        if !ok {
+            return false;
+        }
+        let len = name.iter().position(|c| *c == 0).unwrap_or(name.len());
+        String::from_utf16_lossy(&name[..len]).eq_ignore_ascii_case("default")
+    }
+}
+
 /// Presses each combo: keys down in order, up in reverse.
 pub fn press(combos: &[crate::keys::Combo]) -> Result<(), String> {
     for combo in combos {

@@ -409,6 +409,8 @@ pub struct Workspace {
     navigating: bool,
     /// The side view of files opened from chat file cards.
     file_views: file_view::FileViews,
+    /// Phone mode's server, fed every core update and hub notice.
+    phone_taps: Vec<std::sync::mpsc::SyncSender<bhippi_phone::Tap>>,
 }
 
 impl EventEmitter<WorkspaceEvent> for Workspace {}
@@ -547,6 +549,7 @@ impl Workspace {
             history: history::NavHistory::default(),
             navigating: false,
             file_views: file_view::FileViews::default(),
+            phone_taps: Vec::new(),
         };
         this.load_sidebar_prefs();
         this.load_right_cards();
@@ -601,7 +604,22 @@ impl Workspace {
         self.attached.insert(chat_id.to_string(), view);
     }
 
+    /// Hands every core update and hub notice to phone mode's server too.
+    pub fn add_phone_tap(&mut self, tap: std::sync::mpsc::SyncSender<bhippi_phone::Tap>) {
+        self.phone_taps.push(tap);
+    }
+
+    fn tap_phones(&mut self, tap: impl Fn() -> bhippi_phone::Tap) {
+        use std::sync::mpsc::TrySendError;
+        // A full queue drops the update (the phone refreshes on the next);
+        // a stopped server's tap goes.
+        self.phone_taps.retain(|t| !matches!(t.try_send(tap()), Err(TrySendError::Disconnected(_))));
+    }
+
     fn on_hub_notice(&mut self, notice: HubNotice, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.phone_taps.is_empty() {
+            self.tap_phones(|| bhippi_phone::Tap::Changed);
+        }
         match notice {
             // A send found no CLI: look for the agents again (off the UI thread).
             HubNotice::AgentMissing(_) => self.redetect_agents(cx),
@@ -1602,6 +1620,11 @@ impl Workspace {
     }
 
     fn on_core_updates(&mut self, batch: Vec<CoreUpdate>, cx: &mut Context<Self>) {
+        if !self.phone_taps.is_empty() {
+            for update in &batch {
+                self.tap_phones(|| bhippi_phone::Tap::Update(update.clone()));
+            }
+        }
         let mut changed = false;
         for update in coalesce_deltas(batch) {
             changed |= self.on_core_update(update, cx);

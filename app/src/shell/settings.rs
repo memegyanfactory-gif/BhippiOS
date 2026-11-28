@@ -36,6 +36,7 @@ pub enum Section {
     Orchestrator,
     Memory,
     Voice,
+    Phone,
     Pet,
     Browser,
     Terminal,
@@ -63,6 +64,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
             Section::Orchestrator,
             Section::Memory,
             Section::Voice,
+            Section::Phone,
             Section::Pet,
             Section::Browser,
             Section::Terminal,
@@ -85,7 +87,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
 
 impl Section {
     /// Every page, in the order the page list shows them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::General,
         Self::Projects,
         Self::ArchivedChats,
@@ -95,6 +97,7 @@ impl Section {
         Self::Orchestrator,
         Self::Memory,
         Self::Voice,
+        Self::Phone,
         Self::Pet,
         Self::Browser,
         Self::Terminal,
@@ -120,6 +123,7 @@ impl Section {
             Self::Orchestrator => "Orchestrator",
             Self::Memory => "Memory",
             Self::Voice => "Voice",
+            Self::Phone => "Phone",
             Self::Pet => "Pet",
             Self::Browser => "Browser",
             Self::Terminal => "Terminal",
@@ -146,6 +150,7 @@ impl Section {
             Self::Orchestrator => Icon::Layout,
             Self::Memory => Icon::Brain,
             Self::Voice => Icon::Mic,
+            Self::Phone => Icon::Smartphone,
             Self::Pet => Icon::Palette,
             Self::Browser => Icon::Globe,
             Self::Terminal => Icon::Terminal,
@@ -173,6 +178,7 @@ impl Section {
             Self::Orchestrator => "The lead agent above every project.",
             Self::Memory => "What Bhippi remembers about you, kept on this PC.",
             Self::Voice => "Talk to the Orchestrator, a wake word and dictation.",
+            Self::Phone => "Use Bhippi from your phone on the same Wi-Fi.",
             Self::Pet => "A pixel-art companion that walks on Bhippi's panels.",
             Self::Browser => "The built-in browser and what agents may do in it.",
             Self::Terminal => "The Terminal panel's shell, text and cursor.",
@@ -216,6 +222,10 @@ impl Section {
             Self::Voice => {
                 "voice mic microphone speaker speech dictation wake word whisper model personality \
                  calm friendly playful tone stop phrase chamunda record custom words"
+            }
+            Self::Phone => {
+                "phone mobile android iphone qr code pair paired devices remote trackpad mouse \
+                 keyboard wifi lan control talk certificate"
             }
             Self::Pet => {
                 "pet pets companion animal character dog cat dragon pixel roam screen size \n                 personality import sprite"
@@ -342,6 +352,12 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::Voice, "Sensitivity", "voice.wake_sensitivity"),
         keyed(S::Voice, "Dictation", "voice.dictation"),
         keyed(S::Voice, "Shortcut Ctrl+Shift+Space", "voice.dictation_shortcut"),
+        keyed(S::Phone, "Phone mode", "phone.enabled"),
+        row(S::Phone, "Scan with your phone"),
+        keyed(S::Phone, "Let phones control the mouse and keyboard", "phone.input"),
+        keyed(S::Phone, "Port", "phone.port"),
+        kept(S::Phone, "Paired phones", "phone.devices"),
+        row(S::Phone, "Good to know"),
         keyed(S::Pet, "Show pet", "pet.show"),
         keyed(S::Pet, "Where it roams", "pet.roam"),
         keyed(S::Pet, "Size", "pet.size"),
@@ -776,6 +792,7 @@ impl Shell {
             Section::ComputerUse => self.render_computer_settings(cx),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
             Section::Memory => self.render_memory_settings(window, cx),
+            Section::Phone => self.render_phone_settings(cx),
             Section::Voice => self.render_voice_settings(window, cx),
             Section::Pet => self.render_pet_settings(cx),
             Section::Browser => self.render_browser_settings(cx),
@@ -1858,10 +1875,13 @@ mod tests {
         assert_eq!(NAV_GROUPS[3].1, [Section::Feedback, Section::About]);
         assert!(NAV_GROUPS[1].1.contains(&Section::Providers));
         assert!(NAV_GROUPS[2].1.contains(&Section::Secrets));
-        // The Pet page sits between Voice and Browser.
+        // Phone and Pet sit between Voice and Browser.
         let workspace = NAV_GROUPS[1].1;
         let voice = workspace.iter().position(|s| *s == Section::Voice).unwrap();
-        assert_eq!(workspace[voice + 1..voice + 3], [Section::Pet, Section::Browser]);
+        assert_eq!(
+            workspace[voice + 1..voice + 4],
+            [Section::Phone, Section::Pet, Section::Browser]
+        );
     }
 
     #[test]
@@ -1972,6 +1992,10 @@ mod tests {
         bhippi_core::brain::ENABLED_KEY,
         bhippi_core::brain::PERSONALITY_KEY,
         bhippi_core::brain::PERSONALITY_NOTES_KEY,
+        bhippi_phone::ENABLED_KEY,
+        bhippi_phone::INPUT_KEY,
+        bhippi_phone::PORT_KEY,
+        bhippi_phone::DEVICES_KEY,
         crate::pets::SHOW_KEY,
         crate::pets::PET_KEY,
         crate::pets::ROAM_KEY,
@@ -2007,6 +2031,7 @@ mod tests {
         include_str!("voice_ui.rs"),
         include_str!("voice_phrases.rs"),
         include_str!("computer.rs"),
+        include_str!("phone.rs"),
         include_str!("settings_pet.rs"),
         include_str!("settings_memory.rs"),
         include_str!("../notify.rs"),

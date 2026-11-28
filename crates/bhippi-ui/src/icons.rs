@@ -101,10 +101,12 @@ pub enum Icon {
     FileImage,
     /// Two overlapping sheets: copy.
     Copy,
+    /// A phone (Settings › Phone, the title bar's "Phone connected").
+    Smartphone,
 }
 
 impl Icon {
-    pub const ALL: [Self; 79] = [
+    pub const ALL: [Self; 80] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -184,6 +186,7 @@ impl Icon {
         Self::FileText,
         Self::FileImage,
         Self::Copy,
+        Self::Smartphone,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -268,6 +271,7 @@ impl Icon {
             Self::FileText => "file-text",
             Self::FileImage => "file-image",
             Self::Copy => "copy",
+            Self::Smartphone => "smartphone",
         }
     }
 
@@ -460,6 +464,9 @@ impl Icon {
             }
             Self::Copy => {
                 r#"<rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#
+            }
+            Self::Smartphone => {
+                r#"<rect width="12" height="20" x="6" y="2" rx="2.5"/><path d="M11 18h2"/>"#
             }
         }
     }
