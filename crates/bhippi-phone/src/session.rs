@@ -10,8 +10,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
-use bhippi_protocol::{AgentEvent, ApprovalDecision, ChatStatus, PermissionMode, PlanDecision, QuestionAnswer};
 use bhippi_core::CoreUpdate;
+use bhippi_protocol::{
+    AgentEvent, ApprovalDecision, ChatStatus, PermissionMode, PlanDecision, QuestionAnswer,
+};
 use serde_json::{Value, json};
 
 use crate::input::{self, InputState};
@@ -90,7 +92,8 @@ impl Link {
         out: Sender<Value>,
         sync_id: String,
     ) -> Self {
-        let long_ago = Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
+        let long_ago =
+            Instant::now().checked_sub(Duration::from_secs(10)).unwrap_or_else(Instant::now);
         Self {
             id,
             device_id: device.id.clone(),
@@ -129,7 +132,9 @@ impl Link {
                 self.send(json!({"t":"delta","chat":update.chat_id,"id":message_id,"text":text}));
                 return;
             }
-            AgentEvent::MessageDelta { .. } | AgentEvent::ThinkingDelta { .. } | AgentEvent::ThinkingProgress { .. } => return,
+            AgentEvent::MessageDelta { .. }
+            | AgentEvent::ThinkingDelta { .. }
+            | AgentEvent::ThinkingProgress { .. } => return,
             AgentEvent::Status { status } => {
                 watch.dirty_lists = true;
                 if let Some(speak) = watch.speak.as_mut().filter(|s| s.chat == update.chat_id) {
@@ -139,13 +144,17 @@ impl Link {
                             let speak = watch.speak.take().expect("just matched");
                             let shared = shared.clone();
                             let out = self.out.clone();
-                            std::thread::spawn(move || say_reply(&shared, &speak.chat, speak.wav, &out));
+                            std::thread::spawn(move || {
+                                say_reply(&shared, &speak.chat, speak.wav, &out)
+                            });
                         }
                         _ => {}
                     }
                 }
             }
-            AgentEvent::Activity { .. } | AgentEvent::ToolStart { .. } | AgentEvent::MessageDone { .. } => {
+            AgentEvent::Activity { .. }
+            | AgentEvent::ToolStart { .. }
+            | AgentEvent::MessageDone { .. } => {
                 watch.dirty_lists = true;
             }
             _ => {}
@@ -163,12 +172,15 @@ impl Link {
     /// Tells the phone what went stale, at most every so often.
     pub fn flush(&self, now: Instant) {
         let mut watch = self.watch();
-        let chats_due = !watch.dirty_chats.is_empty() && now.duration_since(watch.last_chat_flush) >= CHAT_EVERY;
-        let lists_due = watch.dirty_lists && now.duration_since(watch.last_list_flush) >= LIST_EVERY;
+        let chats_due = !watch.dirty_chats.is_empty()
+            && now.duration_since(watch.last_chat_flush) >= CHAT_EVERY;
+        let lists_due =
+            watch.dirty_lists && now.duration_since(watch.last_list_flush) >= LIST_EVERY;
         if !chats_due && !lists_due {
             return;
         }
-        let chats: Vec<String> = if chats_due { watch.dirty_chats.drain().collect() } else { Vec::new() };
+        let chats: Vec<String> =
+            if chats_due { watch.dirty_chats.drain().collect() } else { Vec::new() };
         if chats_due {
             watch.last_chat_flush = now;
         }
@@ -266,7 +278,8 @@ impl Session {
 
     /// Handles one message from the phone.
     pub fn handle(&mut self, msg: &Value) {
-        *self.link.last_active.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Instant::now();
+        *self.link.last_active.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Instant::now();
         let now = Instant::now();
         let t = str_field(msg, "t");
         let is_input = matches!(t, "move" | "click" | "down" | "up" | "scroll" | "text" | "key");
@@ -397,7 +410,10 @@ impl Session {
         match input::run(&mut self.input, msg, self.shared.input.as_ref(), enabled, paused) {
             Some(Ok(n)) if n > 0 => {
                 // The PC's indicator: at most twice a second.
-                if self.last_activity_event.is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500)) {
+                if self
+                    .last_activity_event
+                    .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(500))
+                {
                     self.last_activity_event = Some(now);
                     self.shared.emit(PhoneEvent::Input { device: self.link.device_name.clone() });
                 }
@@ -439,13 +455,19 @@ impl Session {
                     VoiceOut::Heard { text, interim } => {
                         link.send(json!({"t":"heard","text":text,"interim":interim}))
                     }
-                    VoiceOut::Transcribing => link.send(json!({"t":"voice","phase":"transcribing"})),
+                    VoiceOut::Transcribing => {
+                        link.send(json!({"t":"voice","phase":"transcribing"}))
+                    }
                     VoiceOut::Failed(why) => {
                         link.send(json!({"t":"voice","phase":"idle"}));
                         link.send(json!({"t":"error","msg":why}));
                     }
-                    VoiceOut::Done(Heard::Nothing) => link.send(json!({"t":"voice","phase":"nothing"})),
-                    VoiceOut::Done(Heard::Stop) => link.send(json!({"t":"voice","phase":"stopped"})),
+                    VoiceOut::Done(Heard::Nothing) => {
+                        link.send(json!({"t":"voice","phase":"nothing"}))
+                    }
+                    VoiceOut::Done(Heard::Stop) => {
+                        link.send(json!({"t":"voice","phase":"stopped"}))
+                    }
                     VoiceOut::Done(Heard::Say(text)) => {
                         link.send(json!({"t":"final","text":text,"chat":chat}));
                         match shared.host.send(&chat, &text) {

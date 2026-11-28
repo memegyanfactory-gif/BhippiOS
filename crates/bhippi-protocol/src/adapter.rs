@@ -30,6 +30,15 @@ pub struct Capabilities {
     /// the agent reads it at its next step. Without it the message waits for
     /// the turn to end.
     pub steer: bool,
+    /// The agent can take its own conversation back to before a user message
+    /// (`SessionCommand::RewindConversation`, by the id sent as
+    /// [`UserInput::id`]). Without it the core rewinds by starting a fresh
+    /// session that gets the conversation still visible as a summary.
+    pub rewind: bool,
+    /// A session can start as a copy of another one
+    /// ([`StartOptions::fork_from`]). Without it a forked chat starts fresh
+    /// with a summary.
+    pub fork: bool,
 }
 
 /// A model an agent offers, as its CLI reports it.
@@ -90,7 +99,24 @@ pub struct StartOptions {
     /// the session may be switched into it later. Claude refuses a live
     /// switch to bypass unless it was launched allowing it.
     pub allow_bypass: bool,
+    /// Standing guidance for the agent from the app (Settings › Projects ›
+    /// "Agents plan multi-step work as a task list": [`PLAN_GUIDANCE`]).
+    /// Claude gets it with `--append-system-prompt`; ACP agents get it once,
+    /// ahead of a new session's first prompt; Codex plans by itself (its
+    /// native plan tool) and ignores it.
+    pub instructions: Option<String>,
+    /// Start as a copy of this native session (a forked chat's first start;
+    /// only for agents with [`Capabilities::fork`]). `resume_id` is `None`
+    /// then; the copy gets a session id of its own.
+    pub fork_from: Option<String>,
 }
+
+/// What every agent is told when "Agents plan multi-step work as a task
+/// list" is on (the default): keep a live task list, like Claude Code does.
+pub const PLAN_GUIDANCE: &str = "For any request with more than one step, first create a task \
+    list with your task tools (TodoWrite, or TaskCreate and TaskUpdate) and keep it updated as \
+    you work: exactly one task in progress at a time, and mark each task done as soon as it is. \
+    Skip the list for a single quick step.";
 
 impl StartOptions {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
@@ -104,21 +130,31 @@ impl StartOptions {
             env: Vec::new(),
             allowed_tools: Vec::new(),
             allow_bypass: false,
+            instructions: None,
+            fork_from: None,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct UserInput {
     pub text: String,
     /// Files the user attached or mentioned with `@`. Images among them
     /// ([`crate::is_image_path`]) go as images to agents that take them.
     pub files: Vec<PathBuf>,
+    /// The recorded `UserMessage`'s id, for agents that name messages
+    /// (Claude Code's `uuid`): a later rewind names the message by it.
+    pub id: Option<String>,
 }
 
 impl UserInput {
     pub fn text(text: impl Into<String>) -> Self {
-        Self { text: text.into(), files: Vec::new() }
+        Self { text: text.into(), ..Self::default() }
+    }
+
+    /// The text and files, with no id.
+    pub fn new(text: impl Into<String>, files: Vec<PathBuf>) -> Self {
+        Self { text: text.into(), files, id: None }
     }
 }
 
@@ -162,6 +198,15 @@ pub enum SessionCommand {
     /// Stop one background task (a subagent or command) whose `TaskStarted`
     /// said it is stoppable. Adapters that cannot ignore it.
     StopTask(String),
+    /// Take the conversation back to just before the user message
+    /// `message_id` (sent earlier with that [`UserInput::id`]): it and
+    /// everything after it leave the agent's context. Only between turns.
+    /// Answered with `AgentEvent::ConversationRewound` (with `error` when it
+    /// could not). Adapters without [`Capabilities::rewind`] answer with an
+    /// error at once.
+    RewindConversation {
+        message_id: String,
+    },
     SetModel(String),
     SetMode(PermissionMode),
     /// End the session and the CLI process. Dropping the sender does the same.

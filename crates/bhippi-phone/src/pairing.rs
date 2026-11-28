@@ -183,7 +183,10 @@ pub fn clean_name(name: &str) -> String {
 pub enum RequestState {
     Pending,
     /// Allowed: the token, handed to the phone once.
-    Approved { device: Device, token: Option<String> },
+    Approved {
+        device: Device,
+        token: Option<String>,
+    },
     Denied,
     Expired,
 }
@@ -295,7 +298,8 @@ impl Pairing {
 
     fn expire(&mut self, now: Instant) {
         for request in self.requests.values_mut() {
-            if request.state == RequestState::Pending && now.duration_since(request.at) >= REQUEST_TTL
+            if request.state == RequestState::Pending
+                && now.duration_since(request.at) >= REQUEST_TTL
             {
                 request.state = RequestState::Expired;
             }
@@ -307,12 +311,8 @@ impl Pairing {
     /// Requests waiting for the PC.
     pub fn pending(&mut self, now: Instant) -> Vec<PairRequest> {
         self.expire(now);
-        let mut out: Vec<PairRequest> = self
-            .requests
-            .values()
-            .filter(|r| r.state == RequestState::Pending)
-            .cloned()
-            .collect();
+        let mut out: Vec<PairRequest> =
+            self.requests.values().filter(|r| r.state == RequestState::Pending).cloned().collect();
         out.sort_by_key(|r| r.at);
         out
     }
@@ -402,7 +402,10 @@ mod tests {
         let request = pairing.request(&code.to_lowercase(), "Pixel", phone, now).unwrap();
         assert_eq!(pairing.poll(&request.id, phone, now), Some(RequestState::Pending));
         // The code was used up.
-        assert_eq!(pairing.request(&code, "Other", ip("192.168.1.6"), now).unwrap_err(), PairError::WrongCode);
+        assert_eq!(
+            pairing.request(&code, "Other", ip("192.168.1.6"), now).unwrap_err(),
+            PairError::WrongCode
+        );
         assert_ne!(pairing.code(now), code);
         // Another address cannot collect the answer.
         assert!(pairing.answer(&request.id, true, &devices, now));
@@ -446,7 +449,10 @@ mod tests {
         let code = pairing.code(now);
         for n in 0..MAX_WRONG {
             let from = ip(&format!("192.168.0.{}", n + 10));
-            assert_eq!(pairing.request("WRONGCODE1", "x", from, now).unwrap_err(), PairError::WrongCode);
+            assert_eq!(
+                pairing.request("WRONGCODE1", "x", from, now).unwrap_err(),
+                PairError::WrongCode
+            );
         }
         assert_ne!(pairing.code(now), code, "burned after too many wrong tries");
         let phone = ip("192.168.0.50");

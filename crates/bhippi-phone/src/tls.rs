@@ -172,7 +172,11 @@ impl Identity {
                 && m.host == host
                 && m.not_after > unix(now) + RENEW_BEFORE_DAYS * DAY
         });
-        let leaf = match (fresh, std::fs::read(path("leaf.cer")), std::fs::read_to_string(path("leaf.key.pem"))) {
+        let leaf = match (
+            fresh,
+            std::fs::read(path("leaf.cer")),
+            std::fs::read_to_string(path("leaf.key.pem")),
+        ) {
             (true, Ok(der), Ok(pem)) => {
                 let key = KeyPair::from_pem(&pem).map_err(err)?;
                 Some((der, key.serialize_der(), meta.map(|m| m.ips).unwrap_or_default()))
@@ -187,8 +191,11 @@ impl Identity {
                 let mut dn = DistinguishedName::new();
                 dn.push(DnType::CommonName, format!("Bhippi OS phone server ({pc_name})"));
                 params.distinguished_name = dn;
-                params.subject_alt_names = wanted.iter().map(|ip| SanType::IpAddress(*ip)).collect();
-                params.subject_alt_names.push(SanType::DnsName(host.clone().try_into().map_err(err)?));
+                params.subject_alt_names =
+                    wanted.iter().map(|ip| SanType::IpAddress(*ip)).collect();
+                params
+                    .subject_alt_names
+                    .push(SanType::DnsName(host.clone().try_into().map_err(err)?));
                 params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
                 params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
                 params.use_authority_key_identifier_extension = true;

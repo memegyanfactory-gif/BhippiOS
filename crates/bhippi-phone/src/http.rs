@@ -93,7 +93,10 @@ pub fn read_request(reader: &mut impl BufRead) -> io::Result<Option<Request>> {
         body: Vec::new(),
     };
     if request.header("transfer-encoding").is_some() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "chunked bodies are not supported"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "chunked bodies are not supported",
+        ));
     }
     let length: usize = request.header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
     if length > MAX_BODY {
@@ -223,7 +226,10 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!((r.method.as_str(), r.path.as_str(), r.query.as_str()), ("POST", "/api/pair", "x=1"));
+        assert_eq!(
+            (r.method.as_str(), r.path.as_str(), r.query.as_str()),
+            ("POST", "/api/pair", "x=1")
+        );
         assert_eq!(r.body, b"hello");
         assert_eq!(r.bearer(), Some("abc"));
         assert_eq!(read("").unwrap(), None);

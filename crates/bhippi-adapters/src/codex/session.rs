@@ -549,6 +549,14 @@ impl Session {
             }
             // This protocol has no background tasks to stop.
             SessionCommand::StopTask(_) => {}
+            // Not wired to `thread/revert` yet: the core starts a fresh
+            // session with a summary instead.
+            SessionCommand::RewindConversation { message_id } => {
+                self.emit(AgentEvent::ConversationRewound {
+                    message_id,
+                    error: Some("Codex rewinds are not wired yet".to_owned()),
+                });
+            }
             // `turn/start` takes both as overrides that stay for later turns.
             SessionCommand::SetModel(model) => self.next_model = Some(model),
             SessionCommand::SetMode(mode) => self.next_mode = Some(mode),

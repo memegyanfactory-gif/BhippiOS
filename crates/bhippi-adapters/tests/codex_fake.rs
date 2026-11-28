@@ -14,7 +14,8 @@ use bhippi_protocol::{
     SessionHandle, StartOptions, ToolKind, UserInput,
 };
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Generous: the first test also builds the fake agent, and other builds may load the PC.
+const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn fake_agent() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -401,6 +402,7 @@ async fn attached_images_go_as_local_images() {
         let input = UserInput {
             text: "info".into(),
             files: vec![small.clone(), big.clone(), cwd().join("Cargo.toml")],
+            ..Default::default()
         };
         handle.commands.send(SessionCommand::Send(input)).await.expect("send");
         let text = done_texts(&until(&handle, is_turn_end).await).join("");
@@ -695,7 +697,11 @@ async fn start_options_reach_the_server() {
         let handle = start(&adapter, opts).await;
         handle
             .commands
-            .send(SessionCommand::Send(UserInput { text: "info".into(), files: vec![file] }))
+            .send(SessionCommand::Send(UserInput {
+                text: "info".into(),
+                files: vec![file],
+                ..Default::default()
+            }))
             .await
             .expect("send");
         let events = until(&handle, is_turn_end).await;

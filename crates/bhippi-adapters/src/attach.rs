@@ -153,6 +153,7 @@ mod tests {
         let input = UserInput {
             text: "look".into(),
             files: vec!["C:\\x\\a.rs".into(), "C:\\x\\b.PNG".into()],
+            ..Default::default()
         };
         let (images, others) = split(&input);
         assert_eq!(images, [PathBuf::from("C:\\x\\b.PNG")]);

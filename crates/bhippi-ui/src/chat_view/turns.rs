@@ -151,15 +151,15 @@ impl TurnSpan {
 }
 
 /// Whether item `ix` is work that folds into a finished turn's summary:
-/// thinking, tool calls, plans, subagents, answered approvals, errors and
-/// replies other than the final one. Handoffs and account changes stay.
+/// thinking, tool calls, subagents, answered approvals, errors and replies
+/// other than the final one. Handoffs, account changes and the task list
+/// stay (the task list folded to "Tasks · 5 of 5 done ›").
 pub fn is_activity(items: &[TranscriptItem], ix: usize, answer_ix: Option<usize>) -> bool {
     match items.get(ix) {
         Some(TranscriptItem::Assistant(_)) => Some(ix) != answer_ix,
         Some(
             TranscriptItem::Thinking(_)
             | TranscriptItem::Tool(_)
-            | TranscriptItem::Plan(_)
             | TranscriptItem::Subagents(_)
             | TranscriptItem::Error(_),
         ) => true,

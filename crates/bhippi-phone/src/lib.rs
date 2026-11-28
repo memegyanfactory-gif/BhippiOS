@@ -76,7 +76,8 @@ pub mod qr {
         #[test]
         fn urls_make_square_codes() {
             let (w, dark) =
-                super::modules("https://192.168.1.23:47820/#pair=ABCDEFGH23&fp=0011223344556677").unwrap();
+                super::modules("https://192.168.1.23:47820/#pair=ABCDEFGH23&fp=0011223344556677")
+                    .unwrap();
             assert_eq!(dark.len(), w * w);
             assert!(w >= 21);
             assert!(dark.iter().any(|d| *d) && dark.iter().any(|d| !*d));

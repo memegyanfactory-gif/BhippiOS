@@ -157,16 +157,32 @@ fn fill(store: &SharedStore, root: &std::path::Path) -> std::io::Result<()> {
 
     let mars = s.create_chat(&shop.id, "claude").map_err(err)?;
     s.rename_chat(&mars.id, "Checkout page layout").map_err(err)?;
-    s.append_events(&mars.id, &[user("u1", "Tidy the checkout page on phones."), reply("a1", "Done — the summary card now stacks under the form below 600 px.")]).map_err(err)?;
+    s.append_events(
+        &mars.id,
+        &[
+            user("u1", "Tidy the checkout page on phones."),
+            reply("a1", "Done — the summary card now stacks under the form below 600 px."),
+        ],
+    )
+    .map_err(err)?;
     let jupiter = s.create_chat(&notes.id, "claude").map_err(err)?;
-    s.append_events(&jupiter.id, &[user("u1", "Summarise this week's notes."), reply("a1", "Three themes this week: onboarding, pricing, and the iOS beta.")]).map_err(err)?;
+    s.append_events(
+        &jupiter.id,
+        &[
+            user("u1", "Summarise this week's notes."),
+            reply("a1", "Three themes this week: onboarding, pricing, and the iOS beta."),
+        ],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
 fn main() -> std::io::Result<()> {
     let root = std::env::temp_dir().join(format!("bhippi-phone-demo-{}", std::process::id()));
     std::fs::create_dir_all(&root)?;
-    let store: SharedStore = Arc::new(Mutex::new(Store::open_in_memory().map_err(|e| std::io::Error::other(e.to_string()))?));
+    let store: SharedStore = Arc::new(Mutex::new(
+        Store::open_in_memory().map_err(|e| std::io::Error::other(e.to_string()))?,
+    ));
     let adapters: Vec<Arc<dyn AgentAdapter>> =
         vec![Arc::new(Named("claude", "Claude Code")), Arc::new(Named("codex", "Codex"))];
     let (core, _updates) = Core::new(store.clone(), adapters)?;
@@ -174,8 +190,10 @@ fn main() -> std::io::Result<()> {
     // After the core starts: it marks chats from a previous run idle.
     fill(&store, &root)?;
     // An Orchestrator run with one exchange.
-    let host = Arc::new(CoreHost::new(hub.clone(), root.join("orchestrator"), "DESKTOP-BHIPPI".into()));
-    let orch = bhippi_phone::PhoneHost::orchestrator(host.as_ref()).map_err(std::io::Error::other)?;
+    let host =
+        Arc::new(CoreHost::new(hub.clone(), root.join("orchestrator"), "DESKTOP-BHIPPI".into()));
+    let orch =
+        bhippi_phone::PhoneHost::orchestrator(host.as_ref()).map_err(std::io::Error::other)?;
     store.lock().unwrap().append_events(
         &orch,
         &[
@@ -186,7 +204,13 @@ fn main() -> std::io::Result<()> {
 
     let port: u16 = std::env::args().nth(1).and_then(|p| p.parse().ok()).unwrap_or(0);
     let (server, _events, _tap) = PhoneServer::start(
-        PhoneOptions { dir: root.join("phone"), pc_name: "DESKTOP-BHIPPI".into(), port, bind: Bind::Loopback, input_enabled: true },
+        PhoneOptions {
+            dir: root.join("phone"),
+            pc_name: "DESKTOP-BHIPPI".into(),
+            port,
+            bind: Bind::Loopback,
+            input_enabled: true,
+        },
         host,
         Arc::new(NoVoice),
         Arc::new(NoInput),

@@ -91,6 +91,10 @@ pub enum Icon {
     Lock,
     /// ↵: Enter (the send button while dictating).
     Return,
+    /// A dashed ring: a task not started yet.
+    CircleDashed,
+    /// A shield with a check: quality passes (the chat's QA button).
+    ShieldCheck,
     /// Two lobes: Bhippi's memory (Settings › Memory).
     Brain,
     /// Soft wrap of long lines (Diff pane, editor).
@@ -101,12 +105,15 @@ pub enum Icon {
     FileImage,
     /// Two overlapping sheets: copy.
     Copy,
+    Rewind,
+    Fork,
+    ArrowDown,
     /// A phone (Settings › Phone, the title bar's "Phone connected").
     Smartphone,
 }
 
 impl Icon {
-    pub const ALL: [Self; 80] = [
+    pub const ALL: [Self; 85] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -181,11 +188,16 @@ impl Icon {
         Self::Keyboard,
         Self::Lock,
         Self::Return,
+        Self::CircleDashed,
+        Self::ShieldCheck,
         Self::Brain,
         Self::WrapText,
         Self::FileText,
         Self::FileImage,
         Self::Copy,
+        Self::Rewind,
+        Self::Fork,
+        Self::ArrowDown,
         Self::Smartphone,
     ];
 
@@ -266,11 +278,16 @@ impl Icon {
             Self::Keyboard => "keyboard",
             Self::Lock => "lock",
             Self::Return => "return",
+            Self::CircleDashed => "circle-dashed",
+            Self::ShieldCheck => "shield-check",
             Self::Brain => "brain",
             Self::WrapText => "wrap-text",
             Self::FileText => "file-text",
             Self::FileImage => "file-image",
             Self::Copy => "copy",
+            Self::Rewind => "rewind",
+            Self::Fork => "fork",
+            Self::ArrowDown => "arrow-down",
             Self::Smartphone => "smartphone",
         }
     }
@@ -447,12 +464,29 @@ impl Icon {
                 r#"<rect width="16" height="11" x="4" y="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>"#
             }
             Self::Return => r#"<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>"#,
+            // Eight short arcs on the r=9 ring.
+            Self::CircleDashed => {
+                r#"<path d="M10.4 3.14a9 9 0 0 1 3.2 0"/><path d="M17.1 4.6a9 9 0 0 1 2.3 2.3"/><path d="M20.86 10.4a9 9 0 0 1 0 3.2"/><path d="M19.4 17.1a9 9 0 0 1-2.3 2.3"/><path d="M13.6 20.86a9 9 0 0 1-3.2 0"/><path d="M6.9 19.4a9 9 0 0 1-2.3-2.3"/><path d="M3.14 13.6a9 9 0 0 1 0-3.2"/><path d="M4.6 6.9a9 9 0 0 1 2.3-2.3"/>"#
+            }
+            Self::ShieldCheck => {
+                r#"<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/>"#
+            }
             Self::Brain => {
                 r#"<path d="M12 5.5a3 3 0 0 0-5.4-1.8A3 3 0 0 0 4 8.2a3.2 3.2 0 0 0 .3 5.3A3.4 3.4 0 0 0 8 19a3 3 0 0 0 4-.8Z"/><path d="M12 5.5a3 3 0 0 1 5.4-1.8A3 3 0 0 1 20 8.2a3.2 3.2 0 0 1-.3 5.3A3.4 3.4 0 0 1 16 19a3 3 0 0 1-4-.8Z"/><path d="M12 5.5v12.7"/><path d="M8 10.5a2 2 0 0 1 2 2"/><path d="M16 10.5a2 2 0 0 0-2 2"/>"#
             }
             Self::WrapText => {
                 r#"<path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><path d="m16 16-2 2 2 2"/><path d="M3 18h7"/>"#
             }
+            Self::Copy => {
+                r#"<rect width="13" height="13" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>"#
+            }
+            Self::Rewind => {
+                r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>"#
+            }
+            Self::Fork => {
+                r#"<circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 7.5v1a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-1"/><path d="M12 11.5v5"/>"#
+            }
+            Self::ArrowDown => r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }
@@ -461,9 +495,6 @@ impl Icon {
             }
             Self::FileImage => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><circle cx="10" cy="12" r="1.5"/><path d="m20 17-3.1-3.1a2 2 0 0 0-2.8 0L7 21"/>"#
-            }
-            Self::Copy => {
-                r#"<rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#
             }
             Self::Smartphone => {
                 r#"<rect width="12" height="20" x="6" y="2" rx="2.5"/><path d="M11 18h2"/>"#

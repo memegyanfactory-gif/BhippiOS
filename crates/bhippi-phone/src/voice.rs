@@ -51,8 +51,12 @@ impl SystemVoice {
 impl VoiceBackend for SystemVoice {
     fn engine(&self) -> Result<Box<dyn SpeechToText>, String> {
         let key = (self.deepgram_key)();
-        bhippi_voice::stt::create(self.settings().engine, key.as_deref(), self.whisper_model.as_deref())
-            .map_err(|e| e.to_string())
+        bhippi_voice::stt::create(
+            self.settings().engine,
+            key.as_deref(),
+            self.whisper_model.as_deref(),
+        )
+        .map_err(|e| e.to_string())
     }
 
     fn phrases(&self) -> (String, String, f32) {
@@ -117,7 +121,10 @@ pub fn interpret(text: &str, wake: &WakeMatcher) -> Heard {
 #[derive(Debug, Clone, PartialEq)]
 pub enum VoiceOut {
     /// Live captions: settled words and the guess so far.
-    Heard { text: String, interim: String },
+    Heard {
+        text: String,
+        interim: String,
+    },
     Transcribing,
     Done(Heard),
     Failed(String),
@@ -143,25 +150,26 @@ pub fn run_turn(
     let mut samples: Vec<f32> = Vec::new();
     let mut settled = String::new();
     let mut interim = String::new();
-    let take = |heard: Vec<bhippi_voice::stt::Heard>, settled: &mut String, interim: &mut String| {
-        if heard.is_empty() {
-            return;
-        }
-        for h in heard {
-            if h.is_final {
-                if !h.text.trim().is_empty() {
-                    if !settled.is_empty() {
-                        settled.push(' ');
-                    }
-                    settled.push_str(h.text.trim());
-                }
-                interim.clear();
-            } else {
-                *interim = h.text;
+    let take =
+        |heard: Vec<bhippi_voice::stt::Heard>, settled: &mut String, interim: &mut String| {
+            if heard.is_empty() {
+                return;
             }
-        }
-        out(VoiceOut::Heard { text: settled.clone(), interim: interim.clone() });
-    };
+            for h in heard {
+                if h.is_final {
+                    if !h.text.trim().is_empty() {
+                        if !settled.is_empty() {
+                            settled.push(' ');
+                        }
+                        settled.push_str(h.text.trim());
+                    }
+                    interim.clear();
+                } else {
+                    *interim = h.text;
+                }
+            }
+            out(VoiceOut::Heard { text: settled.clone(), interim: interim.clone() });
+        };
     loop {
         match audio.recv_timeout(Duration::from_secs(30)) {
             Ok(Some(chunk)) => {
@@ -277,9 +285,15 @@ pub(crate) mod tests {
     #[test]
     fn wake_phrases_are_dropped_and_stop_ends() {
         let m = WakeMatcher::with_stop("Chamunda", "Chamunda stop", 0.5);
-        assert_eq!(interpret("Hey Chamunda what's running", &m), Heard::Say("what's running".into()));
+        assert_eq!(
+            interpret("Hey Chamunda what's running", &m),
+            Heard::Say("what's running".into())
+        );
         assert_eq!(interpret("Chamunda, open Atlas", &m), Heard::Say("open Atlas".into()));
-        assert_eq!(interpret("how many chats are busy", &m), Heard::Say("how many chats are busy".into()));
+        assert_eq!(
+            interpret("how many chats are busy", &m),
+            Heard::Say("how many chats are busy".into())
+        );
         assert_eq!(interpret("Chamunda stop", &m), Heard::Stop);
         assert_eq!(interpret("  ", &m), Heard::Nothing);
         assert_eq!(interpret("Hey Chamunda", &m), Heard::Nothing);
@@ -300,7 +314,10 @@ pub(crate) mod tests {
 
     #[test]
     fn replies_are_spoken_like_the_bubble() {
-        assert_eq!(spoken_reply("<say>Two chats are running.</say>Details…").as_deref(), Some("Two chats are running."));
+        assert_eq!(
+            spoken_reply("<say>Two chats are running.</say>Details…").as_deref(),
+            Some("Two chats are running.")
+        );
         assert_eq!(spoken_reply("All done.").as_deref(), Some("All done."));
         let long = format!("{} ```code```", "word ".repeat(80));
         assert!(spoken_reply(&long).unwrap().contains(spoken::DETAILS_IN_CHAT));

@@ -52,7 +52,8 @@ impl AgentAdapter for EchoAgent {
                 let status = |status| AgentEvent::Status { status };
                 let _ = events_tx.send(status(ChatStatus::Running)).await;
                 let text = format!("Echo: {}", input.text.lines().next().unwrap_or_default());
-                let _ = events_tx.send(AgentEvent::MessageDone { message_id: "m".into(), text }).await;
+                let _ =
+                    events_tx.send(AgentEvent::MessageDone { message_id: "m".into(), text }).await;
                 let _ = events_tx.send(status(ChatStatus::Idle)).await;
             }
         });
@@ -126,7 +127,8 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     assert!(home.projects[0].avatar.as_deref().is_some_and(|a| a.starts_with("data:image/")));
 
     let project = s.host.project(&s.project).unwrap();
-    let order: Vec<(usize, &str)> = project.chats.iter().map(|c| (c.depth, c.id.as_str())).collect();
+    let order: Vec<(usize, &str)> =
+        project.chats.iter().map(|c| (c.depth, c.id.as_str())).collect();
     assert_eq!(order, vec![(0, parent.as_str()), (1, child.as_str())]);
 
     s.host.send(&parent, "hello phone").unwrap();
@@ -135,14 +137,15 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     let chat = s.host.chat(&parent, 50).unwrap();
     assert_eq!(chat.project, "Shop");
     assert_eq!(chat.agent, "Echo");
-    let texts: Vec<String> = chat
-        .items
-        .iter()
-        .filter_map(|i| match i {
-            crate::views::Item::User { text, .. } | crate::views::Item::Assistant { text, .. } => Some(text.clone()),
-            _ => None,
-        })
-        .collect();
+    let texts: Vec<String> =
+        chat.items
+            .iter()
+            .filter_map(|i| match i {
+                crate::views::Item::User { text, .. }
+                | crate::views::Item::Assistant { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
     assert_eq!(texts, vec!["hello phone".to_string(), "Echo: hello phone".to_string()]);
     assert!(s.host.send(&parent, "   ").is_err());
     assert!(s.host.chat("nope", 10).is_none());
@@ -153,7 +156,9 @@ fn the_host_shows_projects_chats_and_runs_messages() {
     assert!(s.host.chat(&orch, 10).unwrap().orchestrator);
     s.host.send(&orch, "status?").unwrap();
     // The core puts the Orchestrator's context before the first message.
-    wait_until("the Orchestrator's reply", || s.host.last_reply(&orch).is_some_and(|r| r.starts_with("Echo:")));
+    wait_until("the Orchestrator's reply", || {
+        s.host.last_reply(&orch).is_some_and(|r| r.starts_with("Echo:"))
+    });
     assert!(s.host.home().orchestrator.is_some());
 }
 
@@ -176,7 +181,14 @@ fn tls_client(ca: &[u8], port: u16) -> rustls::StreamOwned<rustls::ClientConnect
 }
 
 /// One HTTPS request; the status and the JSON body.
-fn https(ca: &[u8], port: u16, method: &str, path: &str, body: Option<Value>, token: Option<&str>) -> (u16, Value) {
+fn https(
+    ca: &[u8],
+    port: u16,
+    method: &str,
+    path: &str,
+    body: Option<Value>,
+    token: Option<&str>,
+) -> (u16, Value) {
     let mut stream = tls_client(ca, port);
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let auth = token.map(|t| format!("Authorization: Bearer {t}\r\n")).unwrap_or_default();
@@ -272,7 +284,8 @@ fn a_phone_pairs_connects_chats_and_drives_the_pc() {
     assert_eq!(status, 401);
 
     // A wrong code is refused; the right one waits for the PC.
-    let (status, _) = https(&ca, port, "POST", "/api/pair", Some(json!({"code":"WRONG12345","name":"x"})), None);
+    let (status, _) =
+        https(&ca, port, "POST", "/api/pair", Some(json!({"code":"WRONG12345","name":"x"})), None);
     assert_eq!(status, 403);
     let code = server.code();
     let (status, body) =
@@ -330,7 +343,9 @@ fn a_phone_pairs_connects_chats_and_drives_the_pc() {
     });
     send(&mut ws, json!({"t":"send","chat":chat,"text":"from the phone"}));
     expect(&mut ws, "sent", |v| v["t"] == "sent");
-    expect(&mut ws, "dirty chat", |v| v["t"] == "dirty" && v["chats"].as_array().is_some_and(|c| !c.is_empty()));
+    expect(&mut ws, "dirty chat", |v| {
+        v["t"] == "dirty" && v["chats"].as_array().is_some_and(|c| !c.is_empty())
+    });
     wait_until("the echo", || s.host.last_reply(&chat).as_deref() == Some("Echo: from the phone"));
 
     // The trackpad and keyboard reach the input sink.
@@ -358,7 +373,8 @@ fn a_phone_pairs_connects_chats_and_drives_the_pc() {
     server.set_input_paused(false);
 
     // The long-poll fallback serves the same session messages.
-    let (status, sync) = https(&ca, port, "POST", "/api/sync", Some(json!({"msgs":[{"t":"home"}]})), Some(&token));
+    let (status, sync) =
+        https(&ca, port, "POST", "/api/sync", Some(json!({"msgs":[{"t":"home"}]})), Some(&token));
     assert_eq!(status, 200);
     assert!(sync["events"].as_array().unwrap().iter().any(|e| e["t"] == "home"));
 

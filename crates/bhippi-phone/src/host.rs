@@ -73,7 +73,8 @@ impl PhoneHost for CoreHost {
                 .filter(|p| s.is_hidden_project(&p.id).unwrap_or(false))
                 .map(|p| p.id.clone())
                 .collect();
-            let projects: Vec<_> = projects.into_iter().filter(|p| !hidden.contains(&p.id)).collect();
+            let projects: Vec<_> =
+                projects.into_iter().filter(|p| !hidden.contains(&p.id)).collect();
             let chats = s.list_chats().unwrap_or_default();
             let avatars = s.project_avatars().unwrap_or_default();
             (projects, chats, avatars)
@@ -81,7 +82,8 @@ impl PhoneHost for CoreHost {
         let mut summaries: Vec<ProjectSummary> = projects
             .iter()
             .map(|p| {
-                let mine: Vec<_> = chats.iter().filter(|c| c.project_id == p.id && !c.archived).collect();
+                let mine: Vec<_> =
+                    chats.iter().filter(|c| c.project_id == p.id && !c.archived).collect();
                 let saved = avatars.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a.as_str());
                 ProjectSummary {
                     id: p.id.clone(),
@@ -101,10 +103,11 @@ impl PhoneHost for CoreHost {
         summaries.sort_by_key(|p| {
             (std::cmp::Reverse(p.running + p.waiting > 0), std::cmp::Reverse(p.updated_at))
         });
-        let orchestrator = orchestrator_project.and_then(|_| self.latest_orchestrator_chat()).map(|c| {
-            let events = self.hub.with_store(|s| s.list_events(&c.id)).unwrap_or_default();
-            views::chat_row(&c, &self.hub.agent_name(&c.agent_id), 0, &events)
-        });
+        let orchestrator =
+            orchestrator_project.and_then(|_| self.latest_orchestrator_chat()).map(|c| {
+                let events = self.hub.with_store(|s| s.list_events(&c.id)).unwrap_or_default();
+                views::chat_row(&c, &self.hub.agent_name(&c.agent_id), 0, &events)
+            });
         Home {
             pc: self.pc_name.clone(),
             running: summaries.iter().map(|p| p.running).sum(),
@@ -142,7 +145,8 @@ impl PhoneHost for CoreHost {
         let chat = self.hub.chat(id).ok()?;
         let project = self.hub.project(&chat.project_id).ok()?;
         let events = self.hub.with_store(|s| s.list_events(id)).ok()?;
-        let orchestrator = self.orchestrator_project_id().as_deref() == Some(chat.project_id.as_str());
+        let orchestrator =
+            self.orchestrator_project_id().as_deref() == Some(chat.project_id.as_str());
         let project_name = if orchestrator { "Orchestrator".to_string() } else { project.name };
         Some(views::chat_view(
             &chat,
@@ -185,7 +189,8 @@ impl PhoneHost for CoreHost {
         if let Some(chat) = self.latest_orchestrator_chat() {
             return Ok(chat.id);
         }
-        let project = self.hub.orchestrator_project(&self.orchestrator_dir).map_err(|e| e.to_string())?;
+        let project =
+            self.hub.orchestrator_project(&self.orchestrator_dir).map_err(|e| e.to_string())?;
         let (settings, off, default) = self.hub.with_store(|s| {
             let default = s.get_setting("default_agent").ok().flatten();
             (OrchestratorSettings::load(s), bhippi_core::providers::off(s), default)

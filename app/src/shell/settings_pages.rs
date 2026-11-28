@@ -291,6 +291,9 @@ impl Shell {
                             |this, m, _| this.save_setting(prefs::WORKSPACE_MODE_KEY, m.as_str()),
                         ),
                     ),
+                    self.render_plan_setting(cx),
+                    self.render_qa_passes_setting(cx),
+                    self.render_auto_qa_setting(cx),
                     setting_row(
                         "Chats running at once",
                         "Messages beyond this wait as Queued and start in order.",
@@ -329,6 +332,64 @@ impl Shell {
             ))
             .child(self.render_subchat_settings(cx))
             .into_any_element()
+    }
+
+    /// Settings › Projects › Chats › "Agents plan multi-step work as a task list".
+    fn render_plan_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = prefs::get(&self.store, prefs::PLAN_TASKS_KEY).as_deref() != Some("off");
+        setting_row(
+            "Agents plan multi-step work as a task list",
+            "Like Claude Code: for anything with more than one step the agent first writes a \
+             task list and keeps it up to date, shown live above the composer. Applies to chats \
+             started or restarted after the change.",
+            toggle("plan-tasks", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.save_setting(prefs::PLAN_TASKS_KEY, if on { "off" } else { "on" });
+                cx.notify();
+            })),
+        )
+    }
+
+    /// Settings › Projects › Chats › QA passes (1–3).
+    fn render_qa_passes_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let passes = bhippi_ui::theme::ui_prefs(cx).qa_passes;
+        let save = |n: u8| {
+            move |this: &mut Shell,
+                  _: &gpui::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<Shell>| {
+                this.save_setting(prefs::QA_PASSES_KEY, &n.to_string());
+                prefs::apply_ui(&this.store, cx);
+                cx.notify();
+            }
+        };
+        setting_row(
+            "QA passes",
+            "How many quality passes the chat's QA button runs on your last request. Each pass \
+             reviews the work, fixes what it finds and re-runs the checks; they stop early when \
+             a pass finds nothing.",
+            stepper(
+                "qa-passes",
+                passes.to_string(),
+                28.,
+                cx.listener(save(passes.saturating_sub(1).max(1))),
+                cx.listener(save((passes + 1).min(bhippi_ui::theme::UiPrefs::QA_PASSES_MAX))),
+            ),
+        )
+    }
+
+    /// Settings › Projects › Chats › "Run QA passes automatically after big tasks".
+    fn render_auto_qa_setting(&self, cx: &mut Context<Self>) -> AnyElement {
+        let on = bhippi_ui::theme::ui_prefs(cx).auto_qa;
+        setting_row(
+            "Run QA passes automatically after big tasks",
+            "After a turn that edited files and took more than two minutes, the QA passes run \
+             by themselves.",
+            toggle("auto-qa", on).on_click(cx.listener(move |this, _, _, cx| {
+                this.save_setting(prefs::AUTO_QA_KEY, if on { "off" } else { "on" });
+                prefs::apply_ui(&this.store, cx);
+                cx.notify();
+            })),
+        )
     }
 
     /// Settings › Projects › Sub-chats (on/off, how many, how deep).

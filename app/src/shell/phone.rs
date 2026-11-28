@@ -44,7 +44,10 @@ pub struct PhoneState {
 
 /// This PC's name as Windows knows it.
 fn pc_name() -> String {
-    std::env::var("COMPUTERNAME").ok().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "This PC".into())
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| "This PC".into())
 }
 
 fn ago(ms: i64) -> String {
@@ -62,7 +65,11 @@ fn ago(ms: i64) -> String {
 
 /// "ABCDEFGH23" → "ABCD-EFGH-23", easier to type.
 fn grouped(code: &str) -> String {
-    code.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).into_owned()).collect::<Vec<_>>().join("-")
+    code.as_bytes()
+        .chunks(4)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 impl Shell {
@@ -74,7 +81,10 @@ impl Shell {
     }
 
     fn phone_port(&self) -> u16 {
-        self.setting(PORT_KEY).and_then(|p| p.parse().ok()).filter(|p| *p >= 1024).unwrap_or(DEFAULT_PORT)
+        self.setting(PORT_KEY)
+            .and_then(|p| p.parse().ok())
+            .filter(|p| *p >= 1024)
+            .unwrap_or(DEFAULT_PORT)
     }
 
     fn launch_phone(&mut self, bind: Bind, cx: &mut Context<Self>) {
@@ -123,7 +133,12 @@ impl Shell {
                 if !loopback {
                     crate::diagnostics::log(&format!(
                         "phone mode on at {}",
-                        server.addresses().iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+                        server
+                            .addresses()
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
                     ));
                 }
                 self.phone.server = Some(server);
@@ -185,7 +200,8 @@ impl Shell {
             }
             PhoneEvent::Devices => self.refresh_phone_qr(),
             PhoneEvent::Connections => {
-                let before: Vec<String> = self.phone.connections.iter().map(|c| c.device_id.clone()).collect();
+                let before: Vec<String> =
+                    self.phone.connections.iter().map(|c| c.device_id.clone()).collect();
                 self.phone.connections = server.connections();
                 for c in &self.phone.connections {
                     if !before.contains(&c.device_id) && !self.phone.demo {
@@ -197,7 +213,9 @@ impl Shell {
                 self.phone.last_input = Some((Instant::now(), device));
                 // Back to "connected" once the phone stops.
                 cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(CONTROL_SHOWN + Duration::from_millis(100)).await;
+                    cx.background_executor()
+                        .timer(CONTROL_SHOWN + Duration::from_millis(100))
+                        .await;
                     let _ = this.update(cx, |_, cx| cx.notify());
                 })
                 .detach();
@@ -277,9 +295,20 @@ impl Shell {
             .bg(theme.bg_hover)
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(div().size(px(7.)).rounded_full().bg(if paused { theme.text_muted } else { green }))
+            .child(div().size(px(7.)).rounded_full().bg(if paused {
+                theme.text_muted
+            } else {
+                green
+            }))
             .child(icon(Icon::Smartphone).size(px(13.)).text_color(theme.text_muted))
-            .child(div().text_size(px(12.)).text_color(theme.text).max_w(px(220.)).truncate().child(label))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text)
+                    .max_w(px(220.))
+                    .truncate()
+                    .child(label),
+            )
             .on_click(cx.listener(|this, _, _, cx| this.open_settings(Section::Phone, cx)));
         if controlling {
             pill = pill.child(
@@ -383,14 +412,16 @@ impl Shell {
                     .flex()
                     .justify_end()
                     .gap(px(SPACE_SM))
-                    .child(button("phone-deny", "Deny").on_click(cx.listener(move |this, _, _, cx| {
-                        this.answer_phone(&deny_id, false, cx)
-                    })))
+                    .child(button("phone-deny", "Deny").on_click(
+                        cx.listener(move |this, _, _, cx| this.answer_phone(&deny_id, false, cx)),
+                    ))
                     .child(
                         button("phone-allow", "Allow")
                             .bg(theme.text)
                             .text_color(theme.bg)
-                            .on_click(cx.listener(move |this, _, _, cx| this.answer_phone(&allow_id, true, cx))),
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer_phone(&allow_id, true, cx)
+                            })),
                     ),
             );
         Some(
@@ -430,7 +461,8 @@ impl Shell {
                                 continue;
                             }
                             let (x, y) = ((ix % width) as f32 + 3., (ix / width) as f32 + 3.);
-                            let origin = point(bounds.origin.x + px(x * m), bounds.origin.y + px(y * m));
+                            let origin =
+                                point(bounds.origin.x + px(x * m), bounds.origin.y + px(y * m));
                             // A hair larger, so no seams show between modules.
                             window.paint_quad(gpui::fill(
                                 Bounds::new(origin, size(px(m + 0.4), px(m + 0.4))),
@@ -480,8 +512,15 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(label.to_string()))
-                    .child(div().text_size(px(TEXT_UI)).font_weight(FontWeight::MEDIUM).child(value))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(label.to_string()),
+                    )
+                    .child(
+                        div().text_size(px(TEXT_UI)).font_weight(FontWeight::MEDIUM).child(value),
+                    )
             };
             let details = div()
                 .flex()
@@ -491,17 +530,15 @@ impl Shell {
                 .child(fact("Address", url))
                 .child(fact("Pairing code", code))
                 .child(fact("Certificate", fingerprint))
-                .child(
-                    div().flex().gap(px(SPACE_SM)).child(
-                        button("phone-new-code", "New code").on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(server) = &this.phone.server {
-                                server.new_code();
-                            }
-                            this.refresh_phone_qr();
-                            cx.notify();
-                        })),
-                    ),
-                );
+                .child(div().flex().gap(px(SPACE_SM)).child(
+                    button("phone-new-code", "New code").on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(server) = &this.phone.server {
+                            server.new_code();
+                        }
+                        this.refresh_phone_qr();
+                        cx.notify();
+                    })),
+                ));
             let steps = div()
                 .flex()
                 .flex_col()
@@ -517,12 +554,9 @@ impl Shell {
                 [setting_block(
                     "Scan with your phone",
                     "The phone must be on the same Wi-Fi as this PC.",
-                    div()
-                        .flex()
-                        .gap(px(20.))
-                        .items_start()
-                        .child(self.render_qr())
-                        .child(div().flex().flex_col().gap(px(SPACE_LG)).child(details).child(steps)),
+                    div().flex().gap(px(20.)).items_start().child(self.render_qr()).child(
+                        div().flex().flex_col().gap(px(SPACE_LG)).child(details).child(steps),
+                    ),
                 )],
             ));
         }
@@ -550,8 +584,12 @@ impl Shell {
                         "phone-port",
                         port.to_string(),
                         54.,
-                        cx.listener(move |this, _, _, cx| this.change_phone_port(port.saturating_sub(1), cx)),
-                        cx.listener(move |this, _, _, cx| this.change_phone_port(port.saturating_add(1), cx)),
+                        cx.listener(move |this, _, _, cx| {
+                            this.change_phone_port(port.saturating_sub(1), cx)
+                        }),
+                        cx.listener(move |this, _, _, cx| {
+                            this.change_phone_port(port.saturating_add(1), cx)
+                        }),
                     ),
                 ),
             ],
@@ -583,7 +621,12 @@ impl Shell {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().text_size(px(TEXT_UI)).font_weight(FontWeight::MEDIUM).child(device.name.clone()))
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_UI))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(device.name.clone()),
+                            )
                             .child(
                                 div()
                                     .flex()
@@ -591,13 +634,17 @@ impl Shell {
                                     .gap(px(6.))
                                     .text_size(px(TEXT_META))
                                     .text_color(theme.text_muted)
-                                    .when(connected, |d| d.child(div().size(px(6.)).rounded_full().bg(glass::accent())))
+                                    .when(connected, |d| {
+                                        d.child(
+                                            div().size(px(6.)).rounded_full().bg(glass::accent()),
+                                        )
+                                    })
                                     .child(status),
                             ),
                     )
                     .child(
-                        danger_button(SharedString::from(format!("phone-remove-{id}")), "Remove").on_click(
-                            cx.listener(move |this, _, _, cx| {
+                        danger_button(SharedString::from(format!("phone-remove-{id}")), "Remove")
+                            .on_click(cx.listener(move |this, _, _, cx| {
                                 match &this.phone.server {
                                     Some(server) => server.remove_device(&id),
                                     None => {
@@ -605,8 +652,7 @@ impl Shell {
                                     }
                                 }
                                 cx.notify();
-                            }),
-                        ),
+                            })),
                     ),
             );
         }

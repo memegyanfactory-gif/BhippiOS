@@ -112,7 +112,9 @@ pub enum Refused {
 impl Refused {
     pub fn message(&self) -> String {
         match self {
-            Self::Disabled => "Controlling the PC from the phone is off in Settings › Phone.".into(),
+            Self::Disabled => {
+                "Controlling the PC from the phone is off in Settings › Phone.".into()
+            }
             Self::Paused => "Control was paused on the PC. Allow it there to go on.".into(),
             Self::Locked => "The PC is locked or showing a secure prompt.".into(),
             Self::Invalid(why) | Self::Failed(why) => why.clone(),
@@ -134,11 +136,13 @@ impl InputState {
         let num = |k: &str| msg.get(k).and_then(Value::as_f64).unwrap_or(0.);
         let button = || {
             let name = msg.get("b").and_then(Value::as_str).unwrap_or("left");
-            Button::parse(name).ok_or_else(|| Refused::Invalid(format!("Unknown button \"{name}\".")))
+            Button::parse(name)
+                .ok_or_else(|| Refused::Invalid(format!("Unknown button \"{name}\".")))
         };
         let out = match t {
             "move" => {
-                let clamp = |v: f64| (v.round() as i64).clamp(-(MAX_MOVE as i64), MAX_MOVE as i64) as i32;
+                let clamp =
+                    |v: f64| (v.round() as i64).clamp(-(MAX_MOVE as i64), MAX_MOVE as i64) as i32;
                 let (dx, dy) = (clamp(num("dx")), clamp(num("dy")));
                 Ok(if dx == 0 && dy == 0 { vec![] } else { vec![Action::Move(dx, dy)] })
             }
@@ -169,7 +173,11 @@ impl InputState {
                 let (wx, wy) = (self.wheel_rest.0.trunc(), self.wheel_rest.1.trunc());
                 self.wheel_rest.0 -= wx;
                 self.wheel_rest.1 -= wy;
-                Ok(if wx == 0. && wy == 0. { vec![] } else { vec![Action::Wheel(wx as i32, wy as i32)] })
+                Ok(if wx == 0. && wy == 0. {
+                    vec![]
+                } else {
+                    vec![Action::Wheel(wx as i32, wy as i32)]
+                })
             }
             "text" => {
                 let text = msg.get("s").and_then(Value::as_str).unwrap_or_default();
@@ -339,11 +347,23 @@ pub(crate) mod tests {
     #[test]
     fn bad_input_is_refused() {
         let (mut s, sink) = (InputState::default(), Recorder::default());
-        assert!(matches!(go(&mut s, &sink, json!({"t":"key","k":"ctrl+alt+delete"})), Err(Refused::Invalid(_))));
-        assert!(matches!(go(&mut s, &sink, json!({"t":"key","k":"win+l"})), Err(Refused::Invalid(_))));
-        assert!(matches!(go(&mut s, &sink, json!({"t":"click","b":"fourth"})), Err(Refused::Invalid(_))));
+        assert!(matches!(
+            go(&mut s, &sink, json!({"t":"key","k":"ctrl+alt+delete"})),
+            Err(Refused::Invalid(_))
+        ));
+        assert!(matches!(
+            go(&mut s, &sink, json!({"t":"key","k":"win+l"})),
+            Err(Refused::Invalid(_))
+        ));
+        assert!(matches!(
+            go(&mut s, &sink, json!({"t":"click","b":"fourth"})),
+            Err(Refused::Invalid(_))
+        ));
         let long = "a".repeat(MAX_TEXT + 1);
-        assert!(matches!(go(&mut s, &sink, json!({"t":"text","s":long})), Err(Refused::Invalid(_))));
+        assert!(matches!(
+            go(&mut s, &sink, json!({"t":"text","s":long})),
+            Err(Refused::Invalid(_))
+        ));
         assert!(sink.actions.lock().unwrap().is_empty());
     }
 }

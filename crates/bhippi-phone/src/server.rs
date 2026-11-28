@@ -98,7 +98,11 @@ impl Shared {
         let mut out: Vec<Connection> = lock(&self.links)
             .iter()
             .filter(|l| !l.closed.load(Ordering::SeqCst))
-            .map(|l| Connection { device_id: l.device_id.clone(), name: l.device_name.clone(), address: l.address })
+            .map(|l| Connection {
+                device_id: l.device_id.clone(),
+                name: l.device_name.clone(),
+                address: l.address,
+            })
             .collect();
         out.sort_by(|a, b| a.device_id.cmp(&b.device_id));
         out.dedup_by(|a, b| a.device_id == b.device_id);
@@ -115,7 +119,12 @@ impl Shared {
         self.emit(PhoneEvent::Connections);
     }
 
-    fn new_link(&self, device: &crate::pairing::Device, address: IpAddr, sync_id: String) -> (Arc<Link>, Receiver<Value>) {
+    fn new_link(
+        &self,
+        device: &crate::pairing::Device,
+        address: IpAddr,
+        sync_id: String,
+    ) -> (Arc<Link>, Receiver<Value>) {
         let (tx, rx) = mpsc::channel();
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         (Arc::new(Link::new(id, device, address, tx, sync_id)), rx)
@@ -149,12 +158,18 @@ impl PhoneServer {
             ));
         }
         let listeners = bind_all(&ips, options.port)?;
-        let addresses: Vec<SocketAddr> = listeners.iter().filter_map(|l| l.local_addr().ok()).collect();
+        let addresses: Vec<SocketAddr> =
+            listeners.iter().filter_map(|l| l.local_addr().ok()).collect();
         let mut cert_ips: Vec<IpAddr> = ips.iter().map(|ip| IpAddr::V4(*ip)).collect();
         if !cert_ips.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)) {
             cert_ips.push(IpAddr::V4(Ipv4Addr::LOCALHOST));
         }
-        let identity = Identity::load_or_create(&options.dir, &options.pc_name, &cert_ips, std::time::SystemTime::now())?;
+        let identity = Identity::load_or_create(
+            &options.dir,
+            &options.pc_name,
+            &cert_ips,
+            std::time::SystemTime::now(),
+        )?;
         let tls = identity.server_config()?;
         let (events_tx, events_rx) = async_channel::bounded(256);
         let shared = Arc::new(Shared {
@@ -232,7 +247,12 @@ impl PhoneServer {
     }
 
     pub fn answer(&self, request_id: &str, allow: bool) {
-        let answered = lock(&self.shared.pairing).answer(request_id, allow, &self.shared.devices, Instant::now());
+        let answered = lock(&self.shared.pairing).answer(
+            request_id,
+            allow,
+            &self.shared.devices,
+            Instant::now(),
+        );
         if answered {
             self.shared.emit(PhoneEvent::Pairing);
             if allow {
@@ -313,7 +333,8 @@ fn close_device(shared: &Shared, device_id: &str, reason: &str) {
 fn bind_all(ips: &[Ipv4Addr], port: u16) -> io::Result<Vec<TcpListener>> {
     let first = ips[0];
     let mut last_err = None;
-    let candidates: Vec<u16> = if port == 0 { vec![0] } else { (port..port.saturating_add(10)).collect() };
+    let candidates: Vec<u16> =
+        if port == 0 { vec![0] } else { (port..port.saturating_add(10)).collect() };
     for candidate in candidates {
         match TcpListener::bind((first, candidate)) {
             Ok(listener) => {
@@ -372,12 +393,20 @@ fn serve(stream: TcpStream, peer: SocketAddr, shared: Arc<Shared>) {
             Ok(None) | Err(_) => return,
         };
         if !http::host_allowed(request.header("host")) {
-            let _ = http::write_response(reader.get_mut(), &Response::error(403, "Use the address shown on the PC."), true);
+            let _ = http::write_response(
+                reader.get_mut(),
+                &Response::error(403, "Use the address shown on the PC."),
+                true,
+            );
             return;
         }
         if request.path == "/ws" && request.wants_websocket() {
             let Some(accept) = http::websocket_accept(&request) else {
-                let _ = http::write_response(reader.get_mut(), &Response::error(400, "Bad WebSocket request."), true);
+                let _ = http::write_response(
+                    reader.get_mut(),
+                    &Response::error(400, "Bad WebSocket request."),
+                    true,
+                );
                 return;
             };
             if !reader.buffer().is_empty() {
@@ -439,16 +468,21 @@ pub(crate) fn route(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Re
     if method == "GET"
         && let Some(asset) = assets::get(path)
     {
-        return Response::new(200, asset.content_type, asset.body).with("Cache-Control", asset.cache);
+        return Response::new(200, asset.content_type, asset.body)
+            .with("Cache-Control", asset.cache);
     }
     match (method, path) {
         ("GET", "/api/ping") => Response::json(200, &json!({"ok":true,"pc":shared.pc_name})),
-        ("GET", "/bhippi-ca.cer") => Response::new(200, "application/x-x509-ca-cert", shared.identity.ca_der.clone())
-            .with("Content-Disposition", "attachment; filename=\"bhippi-ca.cer\""),
-        ("GET", "/bhippi.mobileconfig") => {
-            Response::new(200, "application/x-apple-aspen-config", mobileconfig(&shared.identity.ca_der, &shared.pc_name))
-                .with("Content-Disposition", "attachment; filename=\"bhippi.mobileconfig\"")
+        ("GET", "/bhippi-ca.cer") => {
+            Response::new(200, "application/x-x509-ca-cert", shared.identity.ca_der.clone())
+                .with("Content-Disposition", "attachment; filename=\"bhippi-ca.cer\"")
         }
+        ("GET", "/bhippi.mobileconfig") => Response::new(
+            200,
+            "application/x-apple-aspen-config",
+            mobileconfig(&shared.identity.ca_der, &shared.pc_name),
+        )
+        .with("Content-Disposition", "attachment; filename=\"bhippi.mobileconfig\""),
         ("POST", "/api/pair") => {
             let body = json_body(request);
             let code = body.get("code").and_then(Value::as_str).unwrap_or_default();
@@ -460,7 +494,8 @@ pub(crate) fn route(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Re
                     Response::json(200, &json!({"request":pending.id,"pc":shared.pc_name}))
                 }
                 Err(err) => {
-                    let status = if err == crate::pairing::PairError::TooManyTries { 429 } else { 403 };
+                    let status =
+                        if err == crate::pairing::PairError::TooManyTries { 429 } else { 403 };
                     Response::error(status, err.message())
                 }
             }
@@ -474,10 +509,15 @@ pub(crate) fn route(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Re
                     if token.is_some() {
                         shared.emit(PhoneEvent::Pairing);
                     }
-                    Response::json(200, &json!({"state":"approved","token":token,"device":device.name,"pc":shared.pc_name}))
+                    Response::json(
+                        200,
+                        &json!({"state":"approved","token":token,"device":device.name,"pc":shared.pc_name}),
+                    )
                 }
                 Some(RequestState::Denied) => Response::json(200, &json!({"state":"denied"})),
-                Some(RequestState::Expired) | None => Response::json(200, &json!({"state":"expired"})),
+                Some(RequestState::Expired) | None => {
+                    Response::json(200, &json!({"state":"expired"}))
+                }
             }
         }
         ("POST", "/api/sync") => sync(request, peer, shared),
@@ -494,7 +534,10 @@ fn sync(request: &Request, peer: IpAddr, shared: &Arc<Shared>) -> Response {
     };
     let body = json_body(request);
     let sid = body.get("sid").and_then(Value::as_str).unwrap_or_default().to_string();
-    let existing = lock(&shared.syncs).get(&sid).cloned().filter(|s| lock(&s.session).link.device_id == device.id);
+    let existing = lock(&shared.syncs)
+        .get(&sid)
+        .cloned()
+        .filter(|s| lock(&s.session).link.device_id == device.id);
     let (sid, sync) = match existing {
         Some(sync) => (sid, sync),
         None => {
@@ -540,7 +583,8 @@ fn ws_quiet(err: &tungstenite::Error) -> bool {
 
 /// A phone's WebSocket: `hello` with its token first, then messages both ways.
 fn websocket(stream: Tls, peer: IpAddr, shared: &Arc<Shared>) {
-    let config = WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
+    let config =
+        WebSocketConfig::default().max_message_size(Some(1 << 20)).max_frame_size(Some(1 << 20));
     let mut ws = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
     let _ = ws.get_ref().sock.set_read_timeout(Some(Duration::from_secs(10)));
     // The token comes in the first message, never in the URL.
@@ -553,7 +597,9 @@ fn websocket(stream: Tls, peer: IpAddr, shared: &Arc<Shared>) {
         _ => None,
     };
     let Some(device) = device else {
-        let _ = ws.send(Message::text(json!({"t":"bye","reason":"This phone is not paired.","forget":true}).to_string()));
+        let _ = ws.send(Message::text(
+            json!({"t":"bye","reason":"This phone is not paired.","forget":true}).to_string(),
+        ));
         let _ = ws.close(None);
         let _ = ws.flush();
         return;
@@ -667,7 +713,8 @@ fn hub_loop(taps: Receiver<Tap>, shared: Arc<Shared>) {
                 }
             }
             // Requests that expired on their own.
-            let pending: Vec<String> = lock(&shared.pairing).pending(now).into_iter().map(|r| r.id).collect();
+            let pending: Vec<String> =
+                lock(&shared.pairing).pending(now).into_iter().map(|r| r.id).collect();
             if pending != pending_seen {
                 pending_seen = pending;
                 shared.emit(PhoneEvent::Pairing);

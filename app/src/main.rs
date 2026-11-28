@@ -211,6 +211,8 @@ fn main() -> Result<()> {
     let (adapters, default_agent) = adapters();
     let (core, updates) =
         Core::new(store.clone(), adapters).context("could not start the session runtime")?;
+    // Code checkpoints before each turn (Restore code), kept with the app's data.
+    core.set_checkpoints_root(Some(launch.data_dir.join("checkpoints")));
 
     let (smoke_run, smoke_dir) = (launch.smoke, launch.data_dir.clone());
     Application::new().with_assets(shell::art::AppAssets).run(move |cx: &mut App| {

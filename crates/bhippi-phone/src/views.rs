@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use base64::Engine as _;
-use bhippi_protocol::{AgentEvent, ApprovalDecision, Chat, ChatStatus, PlanDecision, PlanItemStatus, ToolKind};
+use bhippi_protocol::{
+    AgentEvent, ApprovalDecision, Chat, ChatStatus, PlanDecision, PlanItemStatus, ToolKind,
+};
 use bhippi_ui::activity;
 use bhippi_ui::steps::{one_line, step_label};
 use bhippi_ui::transcript::{
@@ -131,16 +133,49 @@ pub struct PlanEntry {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(tag = "k", rename_all = "snake_case")]
 pub enum Item {
-    User { id: String, text: String, files: Vec<String> },
-    Assistant { id: String, text: String, done: bool },
+    User {
+        id: String,
+        text: String,
+        files: Vec<String>,
+    },
+    Assistant {
+        id: String,
+        text: String,
+        done: bool,
+    },
     /// A run of steps: the desktop's summary line and each step's label.
-    Steps { summary: String, running: bool, failed: usize, steps: Vec<Step> },
-    Approval { id: String, title: String, detail: Option<String>, kind: &'static str, state: String },
-    Question { id: String, questions: Vec<QuestionView>, state: String },
-    PlanReview { id: String, plan: String, state: String },
-    Plan { entries: Vec<PlanEntry> },
-    Error { text: String },
-    Note { text: String },
+    Steps {
+        summary: String,
+        running: bool,
+        failed: usize,
+        steps: Vec<Step>,
+    },
+    Approval {
+        id: String,
+        title: String,
+        detail: Option<String>,
+        kind: &'static str,
+        state: String,
+    },
+    Question {
+        id: String,
+        questions: Vec<QuestionView>,
+        state: String,
+    },
+    PlanReview {
+        id: String,
+        plan: String,
+        state: String,
+    },
+    Plan {
+        entries: Vec<PlanEntry>,
+    },
+    Error {
+        text: String,
+    },
+    Note {
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -234,11 +269,7 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
             TranscriptItem::User(m) => out.push(Item::User {
                 id: m.message_id.clone(),
                 text: clip(&m.text, MAX_TEXT),
-                files: m
-                    .files
-                    .iter()
-                    .map(|f| bhippi_ui::activity::file_name(f))
-                    .collect(),
+                files: m.files.iter().map(|f| bhippi_ui::activity::file_name(f)).collect(),
             }),
             TranscriptItem::Assistant(m) => out.push(Item::Assistant {
                 id: m.message_id.clone(),
@@ -268,7 +299,10 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
                         options: q
                             .options
                             .iter()
-                            .map(|o| OptionView { label: o.label.clone(), description: o.description.clone() })
+                            .map(|o| OptionView {
+                                label: o.label.clone(),
+                                description: o.description.clone(),
+                            })
                             .collect(),
                         multi: q.multi_select,
                         other: q.allow_other,
@@ -309,10 +343,14 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
                     })
                     .collect(),
             }),
-            TranscriptItem::Error(e) => out.push(Item::Error { text: clip(&e.message, MAX_OUTPUT) }),
+            TranscriptItem::Error(e) => {
+                out.push(Item::Error { text: clip(&e.message, MAX_OUTPUT) })
+            }
             TranscriptItem::Handoff(h) => out.push(Item::Note {
                 text: match h.direction {
-                    bhippi_protocol::HandoffDirection::To => format!("Handed off to {}", h.chat_name),
+                    bhippi_protocol::HandoffDirection::To => {
+                        format!("Handed off to {}", h.chat_name)
+                    }
                     bhippi_protocol::HandoffDirection::From => {
                         format!("Continued from {}", h.chat_name)
                     }
@@ -338,7 +376,11 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
                     text: format!(
                         "{n} subagent{}{}",
                         if n == 1 { "" } else { "s" },
-                        if names.is_empty() { String::new() } else { format!(": {}", names.join(" · ")) }
+                        if names.is_empty() {
+                            String::new()
+                        } else {
+                            format!(": {}", names.join(" · "))
+                        }
                     ),
                 });
             }
@@ -409,7 +451,11 @@ pub fn row_line(chat: &Chat, events: &[AgentEvent]) -> Option<String> {
         {
             return Some(one_line(&bhippi_ui::steps::running_text(tool), 100));
         }
-        return Some(if chat.status == ChatStatus::Queued { "Queued".into() } else { "Working…".into() });
+        return Some(if chat.status == ChatStatus::Queued {
+            "Queued".into()
+        } else {
+            "Working…".into()
+        });
     }
     if chat.status == ChatStatus::Waiting {
         return Some("Waiting for you".into());
@@ -454,7 +500,8 @@ pub fn tree_order(chats: &[Chat]) -> Vec<(usize, &Chat)> {
                 if ids.contains(parent)
                     && matches!(
                         chat.origin,
-                        bhippi_protocol::ChatOrigin::SubChat | bhippi_protocol::ChatOrigin::SubChatUser
+                        bhippi_protocol::ChatOrigin::SubChat
+                            | bhippi_protocol::ChatOrigin::SubChatUser
                     ) =>
             {
                 children.entry(parent).or_default().push(chat)
@@ -492,8 +539,12 @@ pub fn avatar_url(saved: Option<&str>, project_path: &str) -> Option<String> {
     use bhippi_ui::avatars::{Avatar, builtin_svg, pixel_svg};
     let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
     match Avatar::resolve(saved, project_path) {
-        Avatar::Pixel(n) => pixel_svg(n).map(|svg| format!("data:image/svg+xml;base64,{}", b64(svg))),
-        Avatar::Builtin(n) => builtin_svg(n).map(|svg| format!("data:image/svg+xml;base64,{}", b64(svg))),
+        Avatar::Pixel(n) => {
+            pixel_svg(n).map(|svg| format!("data:image/svg+xml;base64,{}", b64(svg)))
+        }
+        Avatar::Builtin(n) => {
+            builtin_svg(n).map(|svg| format!("data:image/svg+xml;base64,{}", b64(svg)))
+        }
         Avatar::File(path) => {
             let bytes = std::fs::read(path).ok().filter(|b| b.len() < 256 * 1024)?;
             Some(format!("data:image/png;base64,{}", b64(&bytes)))
@@ -546,7 +597,11 @@ mod tests {
     #[test]
     fn steps_use_the_desktop_labels_and_summary() {
         let events = vec![
-            AgentEvent::UserMessage { message_id: "u".into(), text: "fix it".into(), files: vec![] },
+            AgentEvent::UserMessage {
+                message_id: "u".into(),
+                text: "fix it".into(),
+                files: vec![],
+            },
             AgentEvent::ToolStart {
                 tool_call_id: "t1".into(),
                 kind: ToolKind::Read,
@@ -560,7 +615,10 @@ mod tests {
                 title: "cargo test".into(),
                 input: None,
             },
-            AgentEvent::MessageDone { message_id: "m".into(), text: "<say>Done.</say>All fixed.".into() },
+            AgentEvent::MessageDone {
+                message_id: "m".into(),
+                text: "<say>Done.</say>All fixed.".into(),
+            },
             AgentEvent::Status { status: ChatStatus::Running },
         ];
         let mut c = chat("a", None, ChatOrigin::User, 1);
@@ -575,9 +633,15 @@ mod tests {
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[0].state, "ok");
         assert_eq!(steps[1].state, "running");
-        assert!(summary.to_lowercase().contains("main.rs") || summary.contains("Read"), "{summary}");
+        assert!(
+            summary.to_lowercase().contains("main.rs") || summary.contains("Read"),
+            "{summary}"
+        );
         let Item::Assistant { text, .. } = &view.items[2] else { panic!() };
-        assert!(text.contains("> Done.") && text.contains("All fixed."), "the spoken line is a caption: {text}");
+        assert!(
+            text.contains("> Done.") && text.contains("All fixed."),
+            "the spoken line is a caption: {text}"
+        );
         // The row line while running.
         assert!(row_line(&c, &events).is_some());
     }
@@ -585,7 +649,11 @@ mod tests {
     #[test]
     fn long_chats_send_their_newest_items() {
         let events: Vec<AgentEvent> = (0..10)
-            .map(|n| AgentEvent::UserMessage { message_id: format!("u{n}"), text: format!("m{n}"), files: vec![] })
+            .map(|n| AgentEvent::UserMessage {
+                message_id: format!("u{n}"),
+                text: format!("m{n}"),
+                files: vec![],
+            })
             .collect();
         let view = chat_view(&chat("a", None, ChatOrigin::User, 1), "P", "E", &events, 3, false);
         assert!(view.more);

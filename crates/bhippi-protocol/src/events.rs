@@ -464,6 +464,27 @@ pub enum AgentEvent {
         #[serde(default)]
         fatal: bool,
     },
+    /// The conversation was taken back to just before the user message
+    /// `message_id`: that message and everything after it (up to this
+    /// marker) are gone from the agent's context and from the transcript
+    /// (see [`crate::visible_events`]); the store keeps them. Recorded by the
+    /// core. An adapter emits it as its answer to
+    /// `SessionCommand::RewindConversation`, with `error` when the agent
+    /// could not (the core then falls back to a fresh session).
+    ConversationRewound {
+        message_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
+    /// The user stopped the running turn. Recorded by the core.
+    TurnInterrupted,
+    /// The agent compacted the conversation (Claude Code's
+    /// `compact_boundary`): earlier messages now live on as a summary.
+    Compacted {
+        /// "manual" or "auto", when the agent says.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<String>,
+    },
 }
 
 /// One question an agent asks.
@@ -591,6 +612,9 @@ impl AgentEvent {
             Self::TaskEvent { .. } => "task-event",
             Self::TaskEnded { .. } => "task-ended",
             Self::Error { .. } => "error",
+            Self::ConversationRewound { .. } => "conversation-rewound",
+            Self::TurnInterrupted => "turn-interrupted",
+            Self::Compacted { .. } => "compacted",
         }
     }
 }
@@ -724,6 +748,10 @@ mod tests {
                 files: vec!["C:\\a.png".into()],
             },
             AgentEvent::Error { message: "x".into(), fatal: false },
+            AgentEvent::ConversationRewound { message_id: "u".into(), error: None },
+            AgentEvent::ConversationRewound { message_id: "u".into(), error: Some("no".into()) },
+            AgentEvent::TurnInterrupted,
+            AgentEvent::Compacted { trigger: Some("auto".into()) },
         ];
         for event in events {
             let json = serde_json::to_value(&event).unwrap();
