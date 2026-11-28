@@ -31,12 +31,18 @@
 //! |              | (messages sent meanwhile stay queued: the answer lists them under |
 //! |              | `still_queued` and they run right after, as the real CLI does)    |
 //! | `usage`      | text, then a result with usage, cost and `modelUsage`             |
+//! | `history`    | replies `history=<the conversation's prompts, joined by |>`      |
 //! | `info`       | replies with cwd, env, flags, MCP config, the prompt text and its |
 //! |              | image blocks (`images=<media type>:<bytes>,...`)                  |
 //! | otherwise    | streamed thinking and a markdown reply                            |
 //!
 //! With `--replay-user-messages`, a user message carrying a `uuid` is echoed
 //! back when its turn starts (and when a turn takes it in mid-way).
+//!
+//! `rewind_conversation {target_message_uuid}` drops that prompt and every
+//! later one from the conversation (as verified on 2.1.332), answering
+//! `{rewound, targetMessageUuid, prefillText}` or `reason: target_not_found`.
+//! `--resume <id> --fork-session --session-id <new>` runs as session `<new>`.
 //!
 //! A `fake-limit` file in `CLAUDE_CONFIG_DIR` makes every turn hit the
 //! 5-hour limit (resetting an hour later), whatever the prompt; `auth status`
@@ -143,9 +149,10 @@ pub(crate) fn run(args: &[String]) {
         return;
     }
     let flags = parse_flags(args);
-    let session = flags
-        .resume
-        .clone()
+    // A fork runs under its own new id; a resume under the resumed one.
+    let fork = args.iter().any(|a| a == "--fork-session");
+    let session = (if fork { flags.session_id.clone() } else { None })
+        .or_else(|| flags.resume.clone())
         .or_else(|| flags.session_id.clone())
         .unwrap_or_else(|| "fake-claude-session".into());
     let mut agent = Claude {
@@ -155,6 +162,7 @@ pub(crate) fn run(args: &[String]) {
         flags,
         turns: 0,
         args: args.join(" "),
+        history: Vec::new(),
     };
     agent.run();
 }
@@ -180,6 +188,8 @@ struct Claude {
     flags: Flags,
     turns: u32,
     args: String,
+    /// The conversation's prompts (uuid, text), for rewinds.
+    history: Vec<(String, String)>,
 }
 
 impl Claude {
@@ -232,6 +242,23 @@ impl Claude {
                 self.send(&json!({ "type": "system", "subtype": "status", "status": null, "permissionMode": mode, "session_id": self.session }));
             }
             "interrupt" => self.answer_interrupt(id),
+            "rewind_conversation" => {
+                let target = request["target_message_uuid"].as_str().unwrap_or_default();
+                match self.history.iter().position(|(uuid, _)| uuid == target) {
+                    Some(at) => {
+                        let prefill = self.history[at].1.clone();
+                        self.history.truncate(at);
+                        self.success(
+                            id,
+                            json!({ "rewound": true, "targetMessageUuid": target, "prefillText": prefill, "precedingAssistantUuid": null }),
+                        );
+                    }
+                    None => self.success(
+                        id,
+                        json!({ "rewound": false, "prefillText": null, "error": "target not found", "reason": "target_not_found" }),
+                    ),
+                }
+            }
             other => self.send(&json!({
                 "type": "control_response",
                 "response": { "subtype": "error", "request_id": id, "error": format!("unsupported: {other}") }
@@ -267,6 +294,8 @@ impl Claude {
                     .collect()
             })
             .unwrap_or_default();
+        let uuid = message["uuid"].as_str().unwrap_or_default().to_owned();
+        self.history.push((uuid, text.clone()));
         if self.args.contains("--replay-user-messages") && message["uuid"].is_string() {
             let mut echo = message.clone();
             echo["isReplay"] = Value::Bool(true);
@@ -397,6 +426,11 @@ impl Claude {
                 "usage": { "input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 5 },
                 "modelUsage": { "fake-claude": { "inputTokens": 100, "outputTokens": 50, "costUSD": 0.25, "contextWindow": 200000 } }
             })));
+        } else if text.contains("history") {
+            let prompts: Vec<&str> = self.history.iter().map(|(_, t)| t.as_str()).collect();
+            let reply = format!("history={}", prompts.join("|"));
+            self.stream_text(&format!("msg-{turn}"), 0, &[&reply]);
+            self.result_ok(None);
         } else if text.contains("info") {
             let reply = format!(
                 "cwd={}\nenv={}\nconfig_dir={}\nmodel={}\neffort={}\nmode={}\nresume={}\nsession={}\nmcp={}\nargs={}\nimages={}\nprompt={}",

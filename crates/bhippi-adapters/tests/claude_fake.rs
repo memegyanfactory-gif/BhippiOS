@@ -411,8 +411,11 @@ async fn attached_images_reach_the_cli_as_image_blocks() {
         let small = png_file("claude-small", 8, 6);
         let big = png_file("claude-big", 2400, 100);
         let handle = start(&adapter, StartOptions::new(cwd())).await;
-        let input =
-            UserInput { text: "info".into(), files: vec![small, big, cwd().join("Cargo.toml")] };
+        let input = UserInput {
+            text: "info".into(),
+            files: vec![small, big, cwd().join("Cargo.toml")],
+            ..Default::default()
+        };
         handle.commands.send(SessionCommand::Send(input)).await.expect("send");
         let text = done_texts(&until(&handle, is_turn_end).await).join("");
         let images = text.lines().find_map(|l| l.strip_prefix("images=")).unwrap_or_default();
@@ -827,7 +830,11 @@ async fn start_options_reach_the_cli() {
         let handle = start(&adapter, opts).await;
         handle
             .commands
-            .send(SessionCommand::Send(UserInput { text: "info".into(), files: vec![file] }))
+            .send(SessionCommand::Send(UserInput {
+                text: "info".into(),
+                files: vec![file],
+                ..Default::default()
+            }))
             .await
             .expect("send");
         let events = until(&handle, is_turn_end).await;
@@ -1059,6 +1066,68 @@ async fn reasoning_effort_is_passed_as_the_effort_flag() {
         let text = done_texts(&turn(&handle, "info").await).join("\n");
         assert!(text.lines().any(|l| l == "effort="), "no flag without an effort: {text}");
         assert!(!text.contains("--effort"), "{text}");
+    })
+    .await;
+}
+
+/// A turn whose message carries its recorded id (Claude's `uuid`).
+async fn turn_with_id(handle: &SessionHandle, text: &str, id: &str) -> Vec<AgentEvent> {
+    let input = UserInput { id: Some(id.to_owned()), ..UserInput::text(text) };
+    handle.commands.send(SessionCommand::Send(input)).await.expect("send");
+    until(handle, is_turn_end).await
+}
+
+async fn rewind(handle: &SessionHandle, id: &str) -> Option<String> {
+    let command = SessionCommand::RewindConversation { message_id: id.to_owned() };
+    handle.commands.send(command).await.expect("send");
+    let events = until(handle, |e| matches!(e, AgentEvent::ConversationRewound { .. })).await;
+    match events.last() {
+        Some(AgentEvent::ConversationRewound { message_id, error }) => {
+            assert_eq!(message_id, id);
+            error.clone()
+        }
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn the_conversation_rewinds_to_before_a_message_by_its_id() {
+    timed(async {
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        turn_with_id(&handle, "first words", "u-1").await;
+        turn_with_id(&handle, "second words", "u-2").await;
+        assert_eq!(rewind(&handle, "u-2").await, None);
+        let text = done_texts(&turn_with_id(&handle, "history please", "u-3").await).join("");
+        assert_eq!(text, "history=first words|history please");
+        // An id Claude never saw is refused, and the core falls back.
+        assert!(rewind(&handle, "nope").await.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_rewind_is_refused_while_a_turn_runs() {
+    timed(async {
+        let handle = start(&adapter(), StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("slow"))).await.expect("send");
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        assert!(rewind(&handle, "u-1").await.is_some());
+        handle.commands.send(SessionCommand::Interrupt).await.expect("send");
+        until(&handle, is_turn_end).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_forked_session_copies_the_original_under_a_new_id() {
+    timed(async {
+        let opts =
+            StartOptions { fork_from: Some("original-1".into()), ..StartOptions::new(cwd()) };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("");
+        assert!(text.contains("--resume original-1 --fork-session --session-id"), "{text}");
+        let session = text.lines().find_map(|l| l.strip_prefix("session=")).unwrap_or_default();
+        assert!(!session.is_empty() && session != "original-1", "{text}");
     })
     .await;
 }

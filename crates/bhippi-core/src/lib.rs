@@ -47,6 +47,9 @@ pub use ask::ask_agent;
 pub const BYPASS_ALLOWED_SETTING: &str = "permissions.bypass_allowed";
 pub mod app_nav;
 pub mod brief;
+pub mod checkpoints;
+mod rewind;
+pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
 pub mod orchestrator;
 pub mod prices;
@@ -142,6 +145,14 @@ enum ChatCommand {
     Interrupt,
     /// Stop one background task of the running session.
     StopTask(String),
+    /// Take the chat back to before a message (see [`Core::rewind`]).
+    Rewind {
+        message_id: String,
+        scope: RewindScope,
+        resend: Option<(String, Vec<PathBuf>)>,
+        target: ChatTarget,
+        reply: Sender<Result<RewindOutcome, String>>,
+    },
     Close,
 }
 
@@ -200,6 +211,8 @@ struct Inner {
     status_seq: (Mutex<u64>, Condvar),
     /// Parent chats with sub-chat results to hand to their agent.
     deliveries: (Sender<String>, Receiver<String>),
+    /// Code checkpoints before each turn (see [`checkpoints`]); `None`: off.
+    checkpoints: Mutex<Option<checkpoints::Checkpoints>>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -257,6 +270,7 @@ impl Core {
             app_view: Mutex::new(app_nav::AppView::default()),
             status_seq: (Mutex::new(0), Condvar::new()),
             deliveries: async_channel::unbounded(),
+            checkpoints: Mutex::new(None),
         });
         runtime.spawn(announce_resets(inner.clone()));
         runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
@@ -1223,6 +1237,23 @@ impl Inner {
         self.record(chat_id, AgentEvent::Status { status });
     }
 
+    fn checkpoints(&self) -> Option<checkpoints::Checkpoints> {
+        lock(&self.checkpoints).clone()
+    }
+
+    /// A forked chat's first start, when its agent can copy a session and
+    /// the chat has none of its own yet.
+    fn pending_fork(&self, chat_id: &str, agent_id: &str) -> Option<(String, Option<String>)> {
+        let caps = self.adapters.get(agent_id)?.capabilities();
+        if !(caps.fork && caps.rewind) {
+            return None;
+        }
+        if lock(&self.store).native_session_id(chat_id).ok().flatten().is_some() {
+            return None;
+        }
+        self.fork_source(chat_id)
+    }
+
     fn fail(&self, chat_id: &str, message: String) {
         self.record(chat_id, AgentEvent::Error { message, fatal: true });
         self.status(chat_id, ChatStatus::Error);
@@ -1241,6 +1272,10 @@ impl Inner {
         })?;
         let resume_id = lock(&self.store).native_session_id(&target.chat_id).unwrap_or(None);
         let mut opts = StartOptions::new(target.cwd.clone());
+        if resume_id.is_none() {
+            opts.fork_from =
+                self.pending_fork(&target.chat_id, &target.agent_id).map(|(from, _)| from);
+        }
         opts.resume_id = resume_id;
         opts.model = target.settings.model.clone();
         opts.reasoning_effort = target.settings.effort.clone();
@@ -1507,6 +1542,8 @@ struct Pending {
     /// The stored sequence number of its `UserMessage`, which bounds the
     /// history a continuation carries.
     seq: Option<i64>,
+    /// Its recorded `UserMessage`'s id (checkpoints and rewinds name it).
+    message_id: Option<String>,
 }
 
 /// The message of the turn in flight (or waiting for an account).
@@ -1514,6 +1551,7 @@ struct Turn {
     text: String,
     files: Vec<PathBuf>,
     seq: Option<i64>,
+    message_id: Option<String>,
     /// Accounts that failed this turn, never tried again for it.
     tried: Vec<String>,
 }
@@ -1563,16 +1601,33 @@ impl ChatActor {
     }
 
     async fn on_send(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget) {
+        let message_id = uuid::Uuid::new_v4().to_string();
         let seq = self.inner.record(
             self.chat_id(),
             AgentEvent::UserMessage {
-                message_id: uuid::Uuid::new_v4().to_string(),
+                message_id: message_id.clone(),
                 text: text.clone(),
                 files: files.iter().map(|f| f.to_string_lossy().into_owned()).collect(),
             },
         );
-        self.pending.push_back(Pending { text, files, target, seq });
+        self.pending.push_back(Pending { text, files, target, seq, message_id: Some(message_id) });
         self.pump().await;
+    }
+
+    /// Snapshots the working folder as the checkpoint of the message about
+    /// to start a turn (when checkpoints are on). A failure only means that
+    /// message has no code restore.
+    async fn checkpoint(&self, message_id: &str) {
+        let Some(checkpoints) = self.inner.checkpoints() else { return };
+        let (cwd, chat, message) =
+            (self.target.cwd.clone(), self.chat_id().to_string(), message_id.to_string());
+        let task = tokio::task::spawn_blocking(move || checkpoints.snapshot(&cwd, &chat, &message));
+        match tokio::time::timeout(std::time::Duration::from_secs(20), task).await {
+            Ok(Ok(Ok(_))) => {}
+            Ok(Ok(Err(err))) => eprintln!("no code checkpoint for this message: {err}"),
+            Ok(Err(err)) => eprintln!("no code checkpoint for this message: {err}"),
+            Err(_) => eprintln!("no code checkpoint for this message: it took too long"),
+        }
     }
 
     /// A message for the running turn: handed to the live session at once
@@ -1600,7 +1655,8 @@ impl ChatActor {
         );
         let sent = match &self.session {
             Some(handle) => {
-                let input = UserInput { text: text.clone(), files: files.clone() };
+                let input =
+                    UserInput { text: text.clone(), files: files.clone(), ..Default::default() };
                 let command = SessionCommand::Steer { input, message_id, now };
                 handle.commands.send(command).await.is_ok()
             }
@@ -1608,7 +1664,7 @@ impl ChatActor {
         };
         if !sent {
             // The session went away: the message runs as the next turn.
-            self.pending.push_back(Pending { text, files, target, seq: None });
+            self.pending.push_back(Pending { text, files, target, seq: None, message_id: None });
             self.pump().await;
         }
     }
@@ -1652,8 +1708,16 @@ impl ChatActor {
             return;
         };
         self.switch_to(&next.target).await;
-        self.turn =
-            Some(Turn { text: next.text, files: next.files, seq: next.seq, tried: Vec::new() });
+        if let Some(message_id) = &next.message_id {
+            self.checkpoint(message_id).await;
+        }
+        self.turn = Some(Turn {
+            text: next.text,
+            files: next.files,
+            seq: next.seq,
+            message_id: next.message_id,
+            tried: Vec::new(),
+        });
         self.run_turn(None).await;
     }
 
@@ -1706,7 +1770,16 @@ impl ChatActor {
                     continuation = store.native_session_id(self.chat_id()).ok().flatten().is_some();
                     let _ = store.set_native_session_id(self.chat_id(), None);
                 }
+                // A forked chat's first start copies the original session
+                // (it already has the history: no summary): (copied
+                // session, message to rewind the copy to).
+                let fork = if continuation {
+                    None
+                } else {
+                    self.inner.pending_fork(self.chat_id(), &self.target.agent_id)
+                };
                 fresh = !continuation
+                    && fork.is_none()
                     && lock(&self.inner.store)
                         .native_session_id(self.chat_id())
                         .ok()
@@ -1756,6 +1829,19 @@ impl ChatActor {
                         return self.turn_failed(message);
                     }
                 }
+                if let Some((_, rewind_to)) = fork {
+                    self.inner.forget_fork_source(self.chat_id());
+                    // The copy holds the original's later turns too: take
+                    // it back to the fork point. If that fails, start
+                    // fresh with a summary instead.
+                    if let Some(next) = rewind_to
+                        && self.native_rewind(&next).await.is_err()
+                    {
+                        self.end_session().await;
+                        let _ = lock(&self.inner.store).set_native_session_id(self.chat_id(), None);
+                        continue;
+                    }
+                }
             }
 
             if let Some(account) = &account
@@ -1770,7 +1856,8 @@ impl ChatActor {
                     Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
                     None => lock(&self.inner.store).list_events(self.chat_id()),
                 };
-                history.unwrap_or_default()
+                // What a rewind took back is not part of it any more.
+                bhippi_protocol::visible_events(history.unwrap_or_default())
             };
             let text = if continuation {
                 continuation_message(&history(), &turn.text)
@@ -1782,7 +1869,8 @@ impl ChatActor {
             };
             let sent = match &self.session {
                 Some(handle) => {
-                    let input = UserInput { text, files: turn.files.clone() };
+                    let input =
+                        UserInput { text, files: turn.files.clone(), id: turn.message_id.clone() };
                     handle.commands.send(SessionCommand::Send(input)).await.is_ok()
                 }
                 None => false,
@@ -1818,6 +1906,7 @@ impl ChatActor {
                 files: turn.files,
                 target,
                 seq: turn.seq,
+                message_id: turn.message_id,
             });
         }
         self.in_turn = false;
@@ -1899,6 +1988,7 @@ impl ChatActor {
         } else if self.in_turn
             && let Some(handle) = &self.session
         {
+            self.inner.record(self.chat_id(), AgentEvent::TurnInterrupted);
             let _ = handle.commands.send(SessionCommand::Interrupt).await;
         }
     }
@@ -2091,6 +2181,9 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                     }
                 }
                 Ok(ChatCommand::Interrupt) => actor.on_interrupt().await,
+                Ok(ChatCommand::Rewind { message_id, scope, resend, target, reply }) => {
+                    actor.on_rewind(message_id, scope, resend, target, reply).await;
+                }
                 Ok(ChatCommand::StopTask(task_id)) => {
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::StopTask(task_id)).await;
