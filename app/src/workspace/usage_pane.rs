@@ -245,7 +245,7 @@ impl Workspace {
     pub(super) fn render_usage(
         &mut self,
         theme: &Theme,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !self.usage.loaded {
@@ -280,8 +280,7 @@ impl Workspace {
             .id("usage-body")
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
             .px(px(SPACE_2XL))
             .pb(px(SPACE_2XL))
@@ -298,7 +297,7 @@ impl Workspace {
                     ));
                 }),
             ));
-            return body.into_any_element();
+            return super::panels::pane_scroll("usage", body, theme, window, cx);
         }
         body = body
             .child(self.stat_cards(&shown, theme))
@@ -306,7 +305,7 @@ impl Workspace {
             .child(self.plan_limits(&shown, theme, cx))
             .child(self.activity(&shown, &colors, theme, cx))
             .child(self.accounts_table(&shown, &colors, theme));
-        body.into_any_element()
+        super::panels::pane_scroll("usage", body, theme, window, cx)
     }
 
     /// Overview and one tab per provider.

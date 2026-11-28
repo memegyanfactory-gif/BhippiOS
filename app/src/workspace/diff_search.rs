@@ -13,10 +13,7 @@ use super::Workspace;
 use super::diff_model::{
     Match, find_matches, fold_hiding, split_offset, split_rows, unified_offset,
 };
-use super::diff_pane::{FILE_HEADER_H, FOLD_H, ROW_H, expand_tabs};
-
-/// Approximate width of one character of the 12 px monospace text.
-const CHAR_W: f32 = 7.2;
+use super::diff_pane::{FILE_HEADER_H, FOLD_H, expand_tabs};
 
 /// The open search box and what it found.
 pub struct DiffSearch {
@@ -137,15 +134,15 @@ impl Workspace {
                 self.changes.unfolded.insert((path.clone(), start));
             }
         }
-        cx.on_next_frame(window, |this, _, cx| {
-            this.scroll_to_hit();
+        cx.on_next_frame(window, |this, window, cx| {
+            this.scroll_to_hit(window, cx);
             cx.notify();
         });
     }
 
     /// Puts the current hit about a third of the way down the pane, and
-    /// scrolls its file sideways when the hit is off to the right.
-    fn scroll_to_hit(&self) {
+    /// scrolls the lines sideways when the hit is out of view.
+    fn scroll_to_hit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, hit)) =
             self.changes.search.as_ref().and_then(|s| s.hits.get(s.current).cloned())
         else {
@@ -154,12 +151,14 @@ impl Workspace {
         let Some(file_ix) = self.changes.files().iter().position(|f| f.path == path) else {
             return;
         };
+        let geo = self.diff_geometry(window, cx);
         let Some(Ok(diff)) = self.changes.diffs.get(&path) else { return };
         let rows = self.diff_rows(&path, diff);
+        let line_h = |ix: usize| geo.line_h(&diff.lines[ix].text);
         let offset = if self.changes.split {
-            split_offset(&split_rows(&diff.lines, &rows), hit.line, ROW_H, FOLD_H)
+            split_offset(&split_rows(&diff.lines, &rows), hit.line, line_h, FOLD_H)
         } else {
-            unified_offset(&rows, hit.line, ROW_H, FOLD_H)
+            unified_offset(&rows, hit.line, line_h, FOLD_H)
         };
         let (Some(offset), Some(item)) = (offset, self.diff_scroll.bounds_for_item(file_ix)) else {
             return;
@@ -172,21 +171,19 @@ impl Workspace {
         let x = self.diff_scroll.offset().x;
         self.diff_scroll.set_offset(point(x, px(-y)));
 
-        // Sideways: where the hit starts, past the line numbers.
-        let line = &diff.lines[hit.line];
-        let shown = expand_tabs(&line.text);
-        let col = shown[..hit.range.start.min(shown.len())].chars().count() as f32;
-        let gutter = if self.changes.split { 3. + 42. + 8. } else { 3. + 42. + 42. + 8. };
-        let hit_x = gutter + col * CHAR_W;
-        let (unified_or_left, right) = self.changes.hscroll_for(&path);
-        let handle = match (self.changes.split, line.kind) {
-            (true, super::diff_model::LineKind::Added) => right,
-            _ => unified_or_left,
-        };
-        let width = f32::from(handle.bounds().size.width);
-        let current = handle.offset();
-        let new_x = if hit_x + 40. > width { -(hit_x - width / 2.).max(0.) } else { 0. };
-        handle.set_offset(point(px(new_x), current.y));
+        if geo.wrap {
+            return;
+        }
+
+        // Sideways: bring the hit into view (all lines scroll together).
+        let shown = expand_tabs(&diff.lines[hit.line].text);
+        let start = shown[..hit.range.start.min(shown.len())].chars().count();
+        let end = shown[..hit.range.end.min(shown.len())].chars().count();
+        let (left, right) = (geo.column_x(start), geo.column_x(end));
+        let view = geo.text_w;
+        if left < geo.hx + 8. || right > geo.hx + view - 8. {
+            self.changes.hx = (left - view / 3.).clamp(0., geo.max_hx);
+        }
     }
 
     /// The bar above the diffs while searching.

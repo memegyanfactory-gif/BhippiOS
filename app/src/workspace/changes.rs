@@ -37,8 +37,11 @@ pub struct ChangesState {
     pub split: bool,
     /// The Diff pane's search, while open.
     pub search: Option<super::diff_search::DiffSearch>,
-    /// Each file's sideways scroll: unified (or the left half), right half.
-    hscroll: std::cell::RefCell<HashMap<String, (gpui::ScrollHandle, gpui::ScrollHandle)>>,
+    /// Long lines wrap instead of scrolling sideways (remembered).
+    pub wrap: bool,
+    /// How far the lines are scrolled sideways, in pixels (both halves of
+    /// the side-by-side view together; line numbers stay put).
+    pub hx: f32,
     /// Bumped per refresh, so a slow, older answer is ignored.
     generation: u64,
 }
@@ -52,13 +55,15 @@ impl ChangesState {
             .fold((0, 0), |(a, r), d| (a + d.added, r + d.removed))
     }
 
-    /// The sideways scroll handles of a file's lines.
-    pub fn hscroll_for(&self, path: &str) -> (gpui::ScrollHandle, gpui::ScrollHandle) {
-        self.hscroll
-            .borrow_mut()
-            .entry(path.to_string())
-            .or_insert_with(|| (gpui::ScrollHandle::new(), gpui::ScrollHandle::new()))
-            .clone()
+    /// An empty state viewed side by side or not, wrapped or not.
+    pub fn viewed(split: bool, wrap: bool) -> Self {
+        Self { split, wrap, ..Default::default() }
+    }
+
+    /// A fresh state that keeps only how the pane is viewed (list shown,
+    /// unified or split, wrap), for another folder or none.
+    pub fn view_only(&self) -> Self {
+        Self { hide_list: self.hide_list, split: self.split, wrap: self.wrap, ..Default::default() }
     }
 
     pub fn files(&self) -> &[FileChange] {
@@ -93,20 +98,13 @@ impl Workspace {
             self.refresh_browser(cx);
         }
         let Some(dir) = self.focused_dir() else {
-            self.changes = ChangesState::default();
+            self.changes = self.changes.view_only();
             return;
         };
         if self.changes.dir.as_ref() != Some(&dir) {
-            let hide_list = self.changes.hide_list;
-            let split = self.changes.split;
             let search = self.changes.search.take();
-            self.changes = ChangesState {
-                dir: Some(dir.clone()),
-                hide_list,
-                split,
-                search,
-                ..Default::default()
-            };
+            self.changes =
+                ChangesState { dir: Some(dir.clone()), search, ..self.changes.view_only() };
         }
         if !bhippi_git::is_repo(&dir) {
             self.changes.list = Some(Err(

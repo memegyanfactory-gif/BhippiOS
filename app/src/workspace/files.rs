@@ -466,13 +466,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                         };
                         list = list.child(self.render_tree_row(ix, row, change, active, theme, cx));
                     }
-                    div()
-                        .id("file-tree")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(list)
-                        .into_any_element()
+                    let tree = div().id("file-tree").size_full().overflow_y_scroll().child(list);
+                    super::panels::pane_scroll("file-tree", tree, theme, window, cx)
                 }
             }
         };
@@ -531,6 +526,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .cursor_pointer()
             .when(selected, |s| s.bg(theme.bg_active))
             .when(!selected, |s| s.hover(move |s| s.bg(hover)))
+            // Long or deeply nested names are cut; the path shows on hover.
+            .tooltip(bhippi_ui::kit::tooltip(row.path.clone()))
             .on_click(cx.listener(move |this, _, window, cx| {
                 if is_dir {
                     if !this.browser.open_dirs.remove(&path) {

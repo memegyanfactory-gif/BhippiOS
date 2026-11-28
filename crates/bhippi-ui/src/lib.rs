@@ -14,6 +14,7 @@
 //! - [`status`]: status dots (the breathing working dot) shared by every view.
 //! - [`graph`]: the commit-graph lines between chats and their sub-chats.
 //! - [`avatars`]: the 50 built-in project avatars and user pictures.
+//! - [`scrollbar`]: thin overlay scrollbars for scroll containers.
 //! - [`kit`]: the shared components (cards, rows, toggles, segmented
 //!   controls, chips, buttons, popovers, tooltips, dots, connector lines).
 
@@ -32,6 +33,7 @@ pub mod kit;
 pub mod limits;
 pub mod logos;
 pub mod markdown;
+pub mod scrollbar;
 pub mod status;
 pub mod steps;
 pub mod syntax;

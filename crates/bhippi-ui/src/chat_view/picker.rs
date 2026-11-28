@@ -411,7 +411,7 @@ impl ChatView {
     fn render_picker(
         &self,
         theme: &Theme,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let tab = self.picker.tab();
@@ -457,19 +457,34 @@ impl ChatView {
             .child(header_text);
 
         let list_body = if !rows.is_empty() {
-            div()
+            let list = div()
                 .id("picker-list")
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_w_0()
+                .size_full()
                 .px_1p5()
                 .pb_1p5()
                 .overflow_y_scroll()
                 .track_scroll(&self.picker_scroll)
                 .children(
                     rows.iter().enumerate().map(|(ix, row)| self.model_row(ix, row, theme, cx)),
-                )
+                );
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(list)
+                .children(crate::scrollbar::for_handle(
+                    "picker-bar",
+                    crate::scrollbar::Axis::Vertical,
+                    &self.picker_scroll,
+                    theme,
+                    window,
+                    cx,
+                ))
                 .into_any_element()
         } else if searching || provider.as_ref().is_none_or(|p| p.status.is_ready()) {
             empty_state("No models found", theme).into_any_element()

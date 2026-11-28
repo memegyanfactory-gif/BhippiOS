@@ -91,10 +91,12 @@ pub enum Icon {
     Lock,
     /// ↵: Enter (the send button while dictating).
     Return,
+    /// Soft wrap of long lines (Diff pane, editor).
+    WrapText,
 }
 
 impl Icon {
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 75] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -169,6 +171,7 @@ impl Icon {
         Self::Keyboard,
         Self::Lock,
         Self::Return,
+        Self::WrapText,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -248,6 +251,7 @@ impl Icon {
             Self::Keyboard => "keyboard",
             Self::Lock => "lock",
             Self::Return => "return",
+            Self::WrapText => "wrap-text",
         }
     }
 
@@ -423,6 +427,9 @@ impl Icon {
                 r#"<rect width="16" height="11" x="4" y="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>"#
             }
             Self::Return => r#"<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>"#,
+            Self::WrapText => {
+                r#"<path d="M3 6h18"/><path d="M3 12h15a3 3 0 1 1 0 6h-4"/><path d="m16 16-2 2 2 2"/><path d="M3 18h7"/>"#
+            }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

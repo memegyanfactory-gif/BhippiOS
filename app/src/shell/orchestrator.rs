@@ -20,6 +20,7 @@ use bhippi_core::orchestrator::OrchestratorSettings;
 use bhippi_core::{NewChat, Placement};
 use bhippi_protocol::{ChatOrigin, ChatStatus, PermissionMode};
 use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::Theme;
 use bhippi_ui::{ChatView, ChatViewEvent, ComposerChoice};
 use gpui::{
@@ -911,10 +912,12 @@ impl Shell {
             )
             .child(
                 div()
+                    .id("orch-meta")
                     .min_w_0()
-                    .truncate()
+                    .ellipsis()
                     .text_size(px(12.))
                     .text_color(theme.text_faint)
+                    .tooltip(bhippi_ui::kit::tooltip(meta.join(" · ")))
                     .child(meta.join(" · ")),
             )
             // The projects the run works in, each with its strongest dot.

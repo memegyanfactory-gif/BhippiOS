@@ -454,6 +454,9 @@ impl Workspace {
         let agents = core.agents();
         // Settings › Providers: program paths the user chose are tried first.
         crate::prefs::apply_agent_programs(&store, agents.iter().map(|a| a.id.as_str()));
+        let diff_on = |key| crate::prefs::get(&store, key).as_deref() == Some("on");
+        let (diff_split, diff_wrap) =
+            (diff_on(crate::prefs::DIFF_SPLIT_KEY), diff_on(crate::prefs::DIFF_WRAP_KEY));
         let detection = core.detect_agents();
         cx.spawn(async move |this, cx| {
             if let Ok(agents) = detection.recv().await {
@@ -484,7 +487,7 @@ impl Workspace {
             next_pane_uid: 0,
             activity: HashMap::new(),
             panels: panels::Panels::default(),
-            changes: changes::ChangesState::default(),
+            changes: changes::ChangesState::viewed(diff_split, diff_wrap),
             browser: files::BrowserState::default(),
             session_closed: HashSet::new(),
             right_folds: right_cards::Folds::default(),
@@ -778,6 +781,13 @@ impl Workspace {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_ref().map(|message| message.as_ref())
+    }
+
+    /// Closes the error toast.
+    pub fn dismiss_error(&mut self, cx: &mut Context<Self>) {
+        if self.error.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// The chat ids on screen, left to right, and which one is focused.
@@ -2044,6 +2054,7 @@ impl Render for Workspace {
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
         self.ensure_connector_tick(cx);
+        self.update_right_squeeze();
 
         // The one inset working surface: the chats and tool panels tiled,
         // inside a hairline with a rounded top-left corner, flush with the
@@ -2088,7 +2099,7 @@ impl Render for Workspace {
             .child(self.render_sidebar(&theme, window, cx))
             .child(surface)
             .children(self.render_error(&theme, cx))
-            .children(self.render_handoff(&theme, cx))
+            .children(self.render_handoff(&theme, window, cx))
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))

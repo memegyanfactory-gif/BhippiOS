@@ -375,6 +375,7 @@ impl Workspace {
     pub(super) fn render_handoff(
         &self,
         theme: &Theme,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let dialog = self.handoff.as_ref()?;
@@ -695,27 +696,16 @@ impl Workspace {
                     }),
             );
 
-        let card = dialog::card("handoff-dialog", 620., theme)
-            .max_h(relative_h())
+        // The title and the buttons stay put; what is between scrolls when
+        // the window is short.
+        let fields = div()
+            .id("handoff-fields")
+            .flex()
+            .flex_col()
+            .gap_3()
+            .flex_shrink()
+            .min_h_0()
             .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(icon(Icon::Switch).text_color(theme.accent))
-                    .child(dialog::title(format!("Hand off {}", dialog.from_name)).flex_1())
-                    .child(
-                        div()
-                            .id("handoff-close")
-                            .p_1()
-                            .rounded(px(RADIUS_SM))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.bg_hover))
-                            .child(icon(Icon::Close).text_color(theme.text_muted))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
-                    ),
-            )
             .child(dialog::body(intro, theme))
             .child(div().flex().gap_2().child(label("Project")).child(listed(
                 "handoff-projects",
@@ -747,10 +737,40 @@ impl Workspace {
             })
             .child(div().flex().gap_2().child(label("Note")).child(field(&dialog.note, 34.)))
             .child(div().flex().gap_2().child(label("Brief")).child(field(&dialog.brief, 120.)))
-            .child(writer)
+            .child(writer);
+        let fields = bhippi_ui::scrollbar::vertical(
+            "handoff-fields",
+            div().flex().flex_col().flex_shrink().min_h_0(),
+            fields,
+            theme,
+            window,
+            cx,
+        );
+        let card = dialog::card("handoff-dialog", 620., theme)
+            .max_h(relative_h())
             .child(
                 div()
                     .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(Icon::Switch).text_color(theme.accent))
+                    .child(dialog::title(format!("Hand off {}", dialog.from_name)).flex_1())
+                    .child(
+                        div()
+                            .id("handoff-close")
+                            .p_1()
+                            .rounded(px(RADIUS_SM))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(theme.bg_hover))
+                            .child(icon(Icon::Close).text_color(theme.text_muted))
+                            .on_click(cx.listener(|this, _, _, cx| this.close_handoff(cx))),
+                    ),
+            )
+            .child(fields)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
                     .items_center()
                     .gap_2()
                     .pl(px(72.))
