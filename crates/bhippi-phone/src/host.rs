@@ -28,6 +28,9 @@ pub trait PhoneHost: Send + Sync {
     fn last_reply(&self, chat: &str) -> Option<String>;
 }
 
+/// Told the Orchestrator run's chat id after the phone made it.
+type OnOrchestrator = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// The host on the core.
 pub struct CoreHost {
     hub: ChatHub,
@@ -35,7 +38,7 @@ pub struct CoreHost {
     pc_name: String,
     /// Called after the phone made the Orchestrator's run, so the app's
     /// bubble shows the same run.
-    on_orchestrator: Option<Arc<dyn Fn(&str) + Send + Sync>>,
+    on_orchestrator: Option<OnOrchestrator>,
 }
 
 impl CoreHost {
