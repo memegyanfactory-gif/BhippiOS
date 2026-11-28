@@ -402,3 +402,21 @@ Esc closes.
 | 7 | Fake agent: `rewind_conversation`, `--fork-session`; tests | fake-agent, adapter and core tests |
 | 8 | Smoke modes for the hover row, rewind menu, editing, assistant actions; screenshots | app/smoke.rs |
 | 9 | USER-GUIDE | docs |
+
+## 10. Status (2026-11-28, end of this phase)
+
+Built: items 1–19 and 21 of the inventory (hover row with live relative time and exact
+tooltip, Fork, Rewind menu + confirm with file preview, inline Edit, Copy with
+"Copied", reply Copy/Retry/time, banner Retry now regenerates, Esc Esc, Up to edit,
+Interrupted and Conversation compacted notices, scroll-to-bottom with "New messages",
+Show more, Alt+Up/Down, Ctrl+F find bar), Bhippi's code checkpoints with Undo, Claude's
+native `rewind_conversation` and `--fork-session`, the summary fallback for other agents.
+Smoke modes: `message-actions`, `rewind-menu`, `rewind-confirm`, `edit-message`,
+`reply-actions`.
+
+Not done: selectable transcript text (17), transcript view modes (24), Summarize from
+here / up to here (25), Codex `thread/revert` / `thread/fork` (needs a message → turn id
+map and a signed-in Codex to try; Codex uses the fallback), find-bar highlighting inside
+the text (the matching message is outlined instead). Not tried against the real CLI
+through Bhippi's UI yet (the controls were verified by the probes in §6.1 and against the
+fake agent).

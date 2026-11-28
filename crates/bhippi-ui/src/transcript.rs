@@ -648,7 +648,13 @@ impl Transcript {
             AgentEvent::UserMessage { message_id, text, files } => {
                 self.user_message(message_id, text, files)
             }
-            AgentEvent::SessionReady { .. } | AgentEvent::FileChanged { .. } => None,
+            // Rewinds are applied before folding (`visible_events`); the
+            // notices show under their turn (`message_actions`).
+            AgentEvent::SessionReady { .. }
+            | AgentEvent::FileChanged { .. }
+            | AgentEvent::ConversationRewound { .. }
+            | AgentEvent::TurnInterrupted
+            | AgentEvent::Compacted { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
             AgentEvent::ThinkingDelta { message_id, text } => self.thinking_delta(message_id, text),

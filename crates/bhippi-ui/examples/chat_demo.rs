@@ -697,6 +697,11 @@ fn subscribe(
                 eprintln!("plan {approval_id}: {decision:?}");
             }
             ChatViewEvent::Request(request) => eprintln!("request: {request:?}"),
+            ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::Fork { .. }
+            | ChatViewEvent::UndoRestore { .. } => eprintln!("message action: {event:?}"),
             ChatViewEvent::Close
             | ChatViewEvent::Activated
             | ChatViewEvent::Mic

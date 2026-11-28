@@ -91,10 +91,14 @@ pub enum Icon {
     Lock,
     /// ↵: Enter (the send button while dictating).
     Return,
+    Copy,
+    Rewind,
+    Fork,
+    ArrowDown,
 }
 
 impl Icon {
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 78] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -169,6 +173,10 @@ impl Icon {
         Self::Keyboard,
         Self::Lock,
         Self::Return,
+        Self::Copy,
+        Self::Rewind,
+        Self::Fork,
+        Self::ArrowDown,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -248,6 +256,10 @@ impl Icon {
             Self::Keyboard => "keyboard",
             Self::Lock => "lock",
             Self::Return => "return",
+            Self::Copy => "copy",
+            Self::Rewind => "rewind",
+            Self::Fork => "fork",
+            Self::ArrowDown => "arrow-down",
         }
     }
 
@@ -423,6 +435,16 @@ impl Icon {
                 r#"<rect width="16" height="11" x="4" y="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>"#
             }
             Self::Return => r#"<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>"#,
+            Self::Copy => {
+                r#"<rect width="13" height="13" x="8" y="8" rx="2"/><path d="M4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2"/>"#
+            }
+            Self::Rewind => {
+                r#"<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>"#
+            }
+            Self::Fork => {
+                r#"<circle cx="6" cy="5" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="12" cy="19" r="2.5"/><path d="M6 7.5v1a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3v-1"/><path d="M12 11.5v5"/>"#
+            }
+            Self::ArrowDown => r#"<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>"#,
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

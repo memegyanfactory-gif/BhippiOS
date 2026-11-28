@@ -125,6 +125,12 @@
 //!   and output), `chat-tasks` (a running turn with its task list card),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
 //!   its three choices; nobody waits on it).
+//!   Message actions (2026-11-28): `message-actions` (the newest message's
+//!   row: "2 minutes ago", Fork, Rewind, Edit, Copy), `rewind-menu` (its
+//!   Rewind menu open), `rewind-confirm` (the "Restore both" confirm with
+//!   made-up files), `edit-message` (the message in its edit box),
+//!   `reply-actions` (the reply's Copy, Retry and time under an
+//!   "Interrupted" turn). In memory only; nothing is rewound.
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -288,8 +294,14 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" => {
+                    | "chat-tasks" | "plan-card" | "message-actions" | "rewind-menu"
+                    | "rewind-confirm" | "edit-message" | "reply-actions" => {
                         let demo = match show.as_str() {
+                            "message-actions" => bhippi_ui::ChatDemo::MessageActions,
+                            "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
+                            "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
+                            "edit-message" => bhippi_ui::ChatDemo::EditMessage,
+                            "reply-actions" => bhippi_ui::ChatDemo::ReplyActions,
                             "home" => bhippi_ui::ChatDemo::Home,
                             "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
@@ -315,6 +327,11 @@ pub fn run(
                                 | "chat-steps"
                                 | "chat-tasks"
                                 | "plan-card"
+                                | "message-actions"
+                                | "rewind-menu"
+                                | "rewind-confirm"
+                                | "edit-message"
+                                | "reply-actions"
                                 | "home-draft"
                         ) && let Some(id) = workspace.open_chats().1
                         {

@@ -7,6 +7,7 @@ mod chrome;
 mod demo;
 mod dictation;
 mod limits_popover;
+pub mod message_actions;
 mod picker;
 pub mod plan_review;
 pub mod question;
@@ -35,6 +36,7 @@ use gpui::{
 
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
 pub use self::dictation::LISTENING;
+pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
 pub use self::picker::provider_mark;
 use self::queue::{ComposerAction, SendQueue};
 use self::status_line::StatusLine;
@@ -69,7 +71,20 @@ pub const STEER_PLACEHOLDER: &str = "Message the agent while it works · Alt+Ent
 pub const QUEUE_ONLY_PLACEHOLDER: &str =
     "This agent reads messages after its turn: Enter queues · Tab to steer";
 
-actions!(bhippi_chat_view, [Stop, Steer, QueueMessage, SendNowMessage, ToggleDictation]);
+actions!(
+    bhippi_chat_view,
+    [
+        Stop,
+        Steer,
+        QueueMessage,
+        SendNowMessage,
+        ToggleDictation,
+        FindInChat,
+        PreviousTurn,
+        NextTurn,
+        EditLastMessage
+    ]
+);
 
 /// Registers the chat view's key bindings (Escape stops a running agent; the
 /// model picker's keys). Call after `text_input::init`.
@@ -90,6 +105,9 @@ pub fn bind_keys(cx: &mut App, stop: &str, dictate: &str) {
     cx.bind_keys([
         KeyBinding::new(stop, Stop, Some(KEY_CONTEXT)),
         KeyBinding::new(dictate, ToggleDictation, Some(COMPOSER_CONTEXT)),
+        KeyBinding::new("ctrl-f", FindInChat, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-up", PreviousTurn, Some(KEY_CONTEXT)),
+        KeyBinding::new("alt-down", NextTurn, Some(KEY_CONTEXT)),
     ]);
     picker::init(cx);
 }
@@ -103,6 +121,8 @@ pub fn bind_late_keys(cx: &mut App) {
         KeyBinding::new("tab", Steer, Some(&context)),
         KeyBinding::new("alt-enter", QueueMessage, Some(&context)),
         KeyBinding::new("ctrl-enter", SendNowMessage, Some(&context)),
+        // Up in an empty composer edits the last message (else moves the caret).
+        KeyBinding::new("up", EditLastMessage, Some(&context)),
     ]);
 }
 
@@ -158,6 +178,16 @@ pub enum ChatDemo {
     Tasks,
     /// Claude finished planning and asks to go ahead: the plan card.
     PlanCard,
+    /// Two finished turns; the newest message's action row shown (as on hover).
+    MessageActions,
+    /// The same with its Rewind menu open.
+    RewindMenu,
+    /// The rewind confirm for "Restore both", with the files that change.
+    RewindConfirm,
+    /// The newest message being edited in place.
+    EditMessage,
+    /// A finished reply's actions and an "Interrupted" notice.
+    ReplyActions,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -237,6 +267,32 @@ pub enum ChatViewEvent {
     },
     /// Something for the host: a new chat, a panel, the Orchestrator, a reconnect.
     Request(ChatRequest),
+    /// Take the chat back to before this message (after the user confirmed).
+    /// The host answers with [`ChatView::rewind_done`].
+    Rewind {
+        message_id: String,
+        choice: RewindChoice,
+    },
+    /// Which files a code restore to this message would change; the host
+    /// answers with [`ChatView::set_code_preview`].
+    PreviewCode {
+        message_id: String,
+    },
+    /// Rewind the conversation to before this message and send this text
+    /// instead (Edit; Retry sends the same text again).
+    Resend {
+        message_id: String,
+        text: String,
+        files: Vec<PathBuf>,
+    },
+    /// A new chat with the conversation up to this message's turn.
+    Fork {
+        message_id: String,
+    },
+    /// Take a code restore back.
+    UndoRestore {
+        undo_ref: String,
+    },
 }
 
 /// One row of the transcript list: a whole item, one markdown block of a
@@ -256,6 +312,8 @@ enum Extra {
     Divider(i64),
     /// "Worked for 46s ⌄".
     Summary,
+    /// Under a finished turn's reply: its actions and notices.
+    Footer,
 }
 
 /// What a row is, for the space above it ([`ChatView::row_top`]).
@@ -428,6 +486,8 @@ pub struct ChatView {
     plan_ui: Option<plan_review::PlanUi>,
     /// Focus the composer at the next draw (a card was just answered).
     focus_input_next: bool,
+    /// Message actions: hover rows, rewind, edit, find (see [`message_actions`]).
+    actions: message_actions::MessageActions,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -539,6 +599,7 @@ impl ChatView {
             question_ui: None,
             plan_ui: None,
             focus_input_next: false,
+            actions: message_actions::MessageActions::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -662,9 +723,13 @@ impl ChatView {
     /// Replaces the transcript with events and the time each was stored
     /// (Unix ms), so turns show how long they took and time dividers.
     pub fn load_timed(&mut self, events: Vec<(AgentEvent, Option<i64>)>, cx: &mut Context<Self>) {
+        // What a rewind took back is not shown.
+        let events = bhippi_protocol::visible_by(events, |(event, _)| event);
         self.clock = TurnClock::default();
+        self.reset_actions();
         for (event, at) in &events {
             self.clock.apply(event, *at);
+            self.observe_actions(event, *at, cx);
         }
         self.transcript = Transcript::from_events(events.iter().map(|(event, _)| event));
         self.queue.clear();
@@ -793,6 +858,7 @@ impl ChatView {
             self.sync_question(cx);
             self.sync_plan_review(cx);
         }
+        self.observe_actions(event, at_ms, cx);
         self.sync_live(cx);
         cx.notify();
     }
@@ -944,6 +1010,14 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::plan_turn(now));
             }
+            ChatDemo::MessageActions
+            | ChatDemo::RewindMenu
+            | ChatDemo::RewindConfirm
+            | ChatDemo::EditMessage
+            | ChatDemo::ReplyActions => {
+                events.extend(earlier);
+                events.extend(demo::actions_turn(now, demo == ChatDemo::ReplyActions));
+            }
             ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
@@ -982,6 +1056,17 @@ impl ChatView {
             }
         }
         self.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
+        let actions = match demo {
+            ChatDemo::MessageActions => Some(ActionsDemo::Hover),
+            ChatDemo::RewindMenu => Some(ActionsDemo::RewindMenu),
+            ChatDemo::RewindConfirm => Some(ActionsDemo::Confirm),
+            ChatDemo::EditMessage => Some(ActionsDemo::Edit),
+            ChatDemo::ReplyActions => Some(ActionsDemo::Assistant),
+            _ => None,
+        };
+        if let Some(actions) = actions {
+            self.demo_actions(actions, window, cx);
+        }
         if matches!(
             demo,
             ChatDemo::Working
@@ -1343,9 +1428,42 @@ impl ChatView {
             self.title_menu_open = false;
             self.attach_menu_open = false;
             cx.notify();
+        } else if self.actions_escape(window, cx) {
+            // A rewind menu, confirm, edit box or find bar closed (or Esc Esc
+            // opened the rewind menu).
         } else if self.busy() {
             cx.emit(ChatViewEvent::Interrupt);
         } else {
+            cx.propagate();
+        }
+    }
+
+    fn find_in_chat(&mut self, _: &FindInChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_home() {
+            cx.propagate();
+            return;
+        }
+        self.open_find(window, cx);
+    }
+
+    fn previous_turn(&mut self, _: &PreviousTurn, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_turn(-1, cx);
+    }
+
+    fn next_turn(&mut self, _: &NextTurn, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_turn(1, cx);
+    }
+
+    /// Up in an empty composer: edit the last message (as in Claude);
+    /// otherwise the caret moves as usual.
+    fn edit_last_message(
+        &mut self,
+        _: &EditLastMessage,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let empty = self.input.read(cx).text().is_empty() && self.attachments.is_empty();
+        if !(empty && !self.compact && self.edit_last(window, cx)) {
             cx.propagate();
         }
     }
@@ -1356,12 +1474,25 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Sends the failed turn's prompt again.
+    /// Sends the failed turn's prompt again: the failed turn is taken back
+    /// first (as Retry under a reply does), so the agent answers it afresh.
     fn retry(&mut self, text: String, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
-        cx.emit(ChatViewEvent::Send(text));
+        let last =
+            self.spans.last().and_then(|span| match self.transcript.items().get(span.user_ix) {
+                Some(TranscriptItem::User(m)) if m.text == text => Some(m.clone()),
+                _ => None,
+            });
+        match last {
+            Some(message) => cx.emit(ChatViewEvent::Resend {
+                message_id: message.message_id,
+                text,
+                files: message.files.iter().map(PathBuf::from).collect(),
+            }),
+            None => cx.emit(ChatViewEvent::Send(text)),
+        }
         self.following = true;
         cx.notify();
     }
@@ -1609,6 +1740,10 @@ impl ChatView {
             {
                 self.rows.push(Row { item, block: None, extra: Extra::Summary });
             }
+            // Copy, Retry, time and notices under a finished turn's reply.
+            if !self.read_only && self.footer_after(item).is_some() {
+                self.rows.push(Row { item, block: None, extra: Extra::Footer });
+            }
         }
     }
 
@@ -1855,6 +1990,7 @@ impl Render for ChatView {
             self.list_state
                 .scroll_to(ListOffset { item_ix: self.rows.len(), offset_in_item: px(0.) });
         }
+        self.sync_unseen();
         let list_view = match &self.list_view {
             Some(view) => view.clone(),
             None => {
@@ -1898,6 +2034,8 @@ impl Render for ChatView {
                         ))
                     })
                     .children(scrollbar)
+                    .children(self.render_jump_button(&theme, cx))
+                    .children(self.render_find_bar(&theme, cx))
                     .into_any_element()
             };
         let (bottom_left, bottom_right) = self.bottom_corners;
@@ -1909,6 +2047,10 @@ impl Render for ChatView {
             .on_action(cx.listener(Self::stop))
             .on_action(cx.listener(Self::queue_message))
             .on_action(cx.listener(Self::send_now_message))
+            .on_action(cx.listener(Self::find_in_chat))
+            .on_action(cx.listener(Self::previous_turn))
+            .on_action(cx.listener(Self::next_turn))
+            .on_action(cx.listener(Self::edit_last_message))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -1953,8 +2095,10 @@ impl Render for ChatView {
             })
             .when(!self.read_only, |view| {
                 view.children(self.render_provider_notice(&theme, cx))
+                    .when(!home, |view| view.children(self.render_actions_notice(&theme, cx)))
                     .when(!home, |view| view.child(self.render_composer(&theme, window, cx)))
             })
+            .children(self.render_rewind_confirm(&theme, cx))
     }
 }
 
@@ -2072,6 +2216,14 @@ impl ChatView {
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
                 return self.column_row(row.into_any_element(), top, last_row);
             }
+            Extra::Footer => {
+                let Some(footer) =
+                    self.span_at(ix).and_then(|s| self.render_turn_footer(s, &theme, cx))
+                else {
+                    return div().into_any_element();
+                };
+                return self.column_row(footer, top, last_row);
+            }
         }
         let content = match item {
             // One block of a live message.
@@ -2125,38 +2277,10 @@ impl ChatView {
                         } else {
                             self.agent_name.to_string()
                         };
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(6.))
-                            .w_full()
-                            .when(waiting, |d| d.opacity(0.55))
-                            .when(!message.text.is_empty(), |d| {
-                                d.child(user_bubble(
-                                    &message.text,
-                                    &theme,
-                                    ui_prefs(cx).chat_text_size,
-                                ))
-                            })
-                            .children(attach::sent_files(&message.files, &theme))
-                            .when(waiting, |d| {
-                                d.child(
-                                    div()
-                                        .flex()
-                                        .justify_end()
-                                        .gap(px(6.))
-                                        .items_center()
-                                        .text_size(px(TEXT_META))
-                                        .text_color(theme.text_faint)
-                                        .child(
-                                            icon(Icon::Loader)
-                                                .size(px(12.))
-                                                .text_color(theme.text_faint),
-                                        )
-                                        .child(format!("Waiting for {agent} to read this")),
-                                )
-                            })
-                            .into_any_element()
+                        let message = message.clone();
+                        // The bubble with its hover row (time, Fork, Rewind,
+                        // Edit, Copy): see `message_actions`.
+                        self.render_user_message(ix, &message, waiting, &agent, &theme, cx)
                     }
                 }
             }
@@ -2238,6 +2362,18 @@ impl ChatView {
             }
             TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
         };
+        // The find bar's current match is marked.
+        let content = if self.find_current() == Some(ix) && block.unwrap_or(0) == 0 {
+            div()
+                .rounded(px(RADIUS))
+                .border_1()
+                .border_color(theme.focus_ring)
+                .p(px(4.))
+                .child(content)
+                .into_any_element()
+        } else {
+            content
+        };
         let row = self.column_row(content, top, last_row);
         self.appear(ix, block.unwrap_or(0), row, cx)
     }
@@ -2254,10 +2390,14 @@ impl ChatView {
         if matches!(prev, Some(Row { extra: Extra::Divider(_), .. })) {
             return 12.;
         }
+        if row.extra == Extra::Footer {
+            return 2.;
+        }
         let items = self.transcript.items();
         let kind = |row: &Row| match row.extra {
             Extra::Divider(_) => RowKind::Divider,
             Extra::Summary => RowKind::Step,
+            Extra::Footer => RowKind::Card,
             Extra::None => match items.get(row.item) {
                 Some(TranscriptItem::User(_)) => RowKind::User,
                 Some(TranscriptItem::Assistant(_)) => RowKind::Prose,
@@ -2555,20 +2695,6 @@ pub fn provider_notice(provider: &ProviderOption) -> Option<(String, &'static st
 pub fn missing_agent_notice(name: &str) -> String {
     format!(
         "{name} isn't available in this version of Bhippi. Pick another provider to continue this chat."
-    )
-}
-
-fn user_bubble(text: &str, theme: &Theme, size: f32) -> impl IntoElement {
-    div().flex().justify_end().w_full().child(
-        div()
-            .max_w(relative(0.7))
-            .px_4()
-            .py(px(10.))
-            .rounded(px(18.))
-            .bg(theme.user_bubble)
-            .text_size(px(size))
-            .line_height(relative(1.55))
-            .child(text.to_string()),
     )
 }
 

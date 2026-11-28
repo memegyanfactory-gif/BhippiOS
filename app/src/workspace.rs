@@ -12,6 +12,7 @@ mod file_tree;
 mod files;
 mod handoff;
 mod history;
+mod message_actions;
 mod overview;
 pub(crate) mod panel_layout;
 mod panels;
@@ -844,9 +845,11 @@ impl Workspace {
         // With their times: turns show how long they took, and time dividers.
         let events = self.with_store(|store| store.list_events_timed(chat_id)).unwrap_or_default();
         let loaded_seq = self.with_store(|store| store.last_event_seq(chat_id)).unwrap_or(0);
+        let checkpoints = self.core.checkpoints().is_some();
         let view = cx.new(|cx| {
             let mut view = ChatView::new(window, cx);
             view.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
+            view.set_code_checkpoints(checkpoints, cx);
             view
         });
         let id = chat_id.to_string();
@@ -1424,7 +1427,19 @@ impl Workspace {
             waiting.push((text, files));
             return true;
         }
-        let Some((chat, project)) = self.chat_and_project(chat_id) else { return false };
+        let Some(target) = self.chat_target(chat_id) else { return false };
+        if let Some(now) = steer {
+            self.core.steer_message_with_files(target, text, files, now);
+        } else {
+            self.core.send_message_with_files(target, text, files);
+        }
+        true
+    }
+
+    /// What the core needs to run the chat: its agent, settings and folder.
+    /// `None` (with the error shown) when its worktree cannot be found.
+    fn chat_target(&mut self, chat_id: &str) -> Option<ChatTarget> {
+        let (chat, project) = self.chat_and_project(chat_id)?;
         let agent_id = chat.agent_id.clone();
         let settings = ChatSettings {
             model: chat.model.clone(),
@@ -1442,17 +1457,11 @@ impl Workspace {
             Ok(cwd) => cwd,
             Err(err) => {
                 self.error = Some(format!("Cannot find this chat's worktree: {err}").into());
-                return false;
+                return None;
             }
         };
         self.cwds.insert(chat_id.to_string(), cwd.clone());
-        let target = ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings };
-        if let Some(now) = steer {
-            self.core.steer_message_with_files(target, text, files, now);
-        } else {
-            self.core.send_message_with_files(target, text, files);
-        }
-        true
+        Some(ChatTarget { chat_id: chat_id.to_string(), agent_id, cwd, settings })
     }
 
     fn on_chat_view_event(
@@ -1558,6 +1567,14 @@ impl Workspace {
                     self.reload(window, cx);
                 }
             }
+            // Rewind, edit, retry, fork and their previews: `message_actions`.
+            ChatViewEvent::Rewind { .. }
+            | ChatViewEvent::PreviewCode { .. }
+            | ChatViewEvent::Resend { .. }
+            | ChatViewEvent::Fork { .. }
+            | ChatViewEvent::UndoRestore { .. } => {
+                self.on_message_action(chat_id, event, window, cx);
+            }
             ChatViewEvent::Request(request) => match request {
                 ChatRequest::NewChat => self.new_chat_here(window, cx),
                 // Ends the session; the next message starts the agent again.
@@ -1634,6 +1651,11 @@ impl Workspace {
         if let Some(line) = activity_line(&update.event) {
             self.activity.entry(update.chat_id.clone()).or_default().last_line = Some(line);
             changed = true;
+        }
+        // A rewind hides part of the log: the chat is loaded again.
+        if matches!(update.event, AgentEvent::ConversationRewound { .. }) {
+            self.reload_chat_view(&update.chat_id, cx);
+            return true;
         }
         if let Some(pane) = self.panes.iter().find(|p| p.chat_id == update.chat_id)
             // Skip what the view already loaded from the store.
