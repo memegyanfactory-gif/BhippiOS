@@ -2530,3 +2530,68 @@ fn a_chat_pinned_to_an_account_runs_its_next_turn_there() {
     assert!(h.core.set_chat_account("no-chat", None).is_err());
     assert_eq!(h.chat_account(0).as_deref(), Some("B"));
 }
+
+#[test]
+fn a_finished_turn_is_remembered_as_activity() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("world");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let activity = lock(&h.store).memories_of_kind(bhippi_store::MemoryKind::Activity).unwrap();
+    assert_eq!(activity.len(), 1, "{activity:?}");
+    let text = &activity[0].text;
+    assert!(text.contains(" in demo-app (Scripted) finished: Hello, world"), "{text}");
+    // The same chat again soon after: its entry is updated, not repeated.
+    h.send("again");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let activity = lock(&h.store).memories_of_kind(bhippi_store::MemoryKind::Activity).unwrap();
+    assert_eq!(activity.len(), 1);
+    assert!(activity[0].text.ends_with("Hello, again"), "{}", activity[0].text);
+}
+
+#[test]
+fn the_orchestrator_gets_the_brains_context_when_it_changes() {
+    use bhippi_store::{MemoryKind, MemorySource};
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.hidden_project(r"D:\data\orchestrator", "Orchestrator").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    store.add_memory(MemoryKind::Person, "Goes by Sam", MemorySource::User, None).unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let (core, updates) = Core::new(store.clone(), vec![Arc::new(adapter)]).unwrap();
+    let h = Harness {
+        core,
+        updates,
+        store,
+        target: ChatTarget {
+            chat_id: chat.id,
+            agent_id: "scripted".into(),
+            cwd: project.path.into(),
+            settings: ChatSettings::default(),
+        },
+        starts: Arc::default(),
+    };
+    // The run's own messages, not the learner's questions (asked in their own session).
+    let sent = || -> Vec<String> {
+        lock(&received).iter().filter(|t| !t.starts_with("You keep the memory")).cloned().collect()
+    };
+    h.send("hi");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("again");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let first = sent();
+    assert!(first[0].starts_with("<bhippi-context>"), "{}", first[0]);
+    assert!(first[0].contains("- Goes by Sam") && first[0].ends_with("</bhippi-context>\n\nhi"));
+    assert_eq!(first[1], "again", "unchanged: not sent again");
+    // A new memory: the next turn gets the context again.
+    lock(&h.store)
+        .add_memory(MemoryKind::Preference, "Likes short answers", MemorySource::User, None)
+        .unwrap();
+    h.send("third");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let third = sent();
+    assert!(third[2].contains("Likes short answers") && third[2].ends_with("third"));
+    // The Orchestrator's own turns are not activity.
+    let activity = lock(&h.store).memories_of_kind(MemoryKind::Activity).unwrap();
+    assert!(activity.is_empty(), "{activity:?}");
+}

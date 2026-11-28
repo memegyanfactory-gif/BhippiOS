@@ -650,6 +650,45 @@ impl ChatHub {
         Ok(project)
     }
 
+    /// One quick question to the chat's own agent, model and account (see
+    /// [`crate::ask_agent`]), e.g. the spoken gist of an Orchestrator reply.
+    /// Answers on the returned channel; offline (`BHIPPI_OFFLINE`) it fails
+    /// at once without asking anything.
+    pub fn ask_chat_agent(
+        &self,
+        chat_id: &str,
+        prompt: &str,
+    ) -> async_channel::Receiver<Result<String, String>> {
+        let (tx, rx) = async_channel::bounded(1);
+        if std::env::var_os("BHIPPI_OFFLINE").is_some() {
+            let _ = tx.try_send(Err("offline".into()));
+            return rx;
+        }
+        let asked = self.chat(chat_id).map_err(|e| e.to_string()).and_then(|chat| {
+            let adapter = self
+                .inner
+                .adapters
+                .get(&chat.agent_id)
+                .cloned()
+                .ok_or_else(|| format!("no agent named \"{}\" is set up", chat.agent_id))?;
+            let env = crate::chat_env(&lock(&self.inner.store), &*self.inner.secrets, chat_id);
+            Ok((adapter, chat.model, env))
+        });
+        let (adapter, model, env) = match asked {
+            Ok(asked) => asked,
+            Err(err) => {
+                let _ = tx.try_send(Err(err));
+                return rx;
+            }
+        };
+        let prompt = prompt.to_string();
+        self.runtime.spawn(async move {
+            let answer = crate::ask_agent(&adapter, &prompt, model.as_deref(), &env).await;
+            let _ = tx.send(answer).await;
+        });
+        rx
+    }
+
     /// The Orchestrator's workspace: `dir` as a hidden project (made on first use).
     pub fn orchestrator_project(&self, dir: &Path) -> Result<Project, HubError> {
         std::fs::create_dir_all(dir)

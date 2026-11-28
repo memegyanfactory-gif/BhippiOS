@@ -90,6 +90,8 @@ pub(crate) struct OrchestratorState {
     pub talk: Talk,
     /// The newest reply already read aloud (or there before the run loaded).
     pub spoken: Option<String>,
+    /// The reply whose spoken gist is being made (see `make_gist`).
+    pub gist_pending: Option<String>,
     /// A short notice under the pill (voice not available, an error).
     pub notice: Option<SharedString>,
     _view_events: Option<Subscription>,
@@ -123,6 +125,7 @@ impl Default for OrchestratorState {
             levels: VecDeque::new(),
             talk: Talk::default(),
             spoken: None,
+            gist_pending: None,
             notice: None,
             _view_events: None,
             _bubble_moves: None,
@@ -631,6 +634,8 @@ impl Shell {
             let mut view = ChatView::new(window, cx);
             view.load(events, cx);
             view.set_header_visible(false, cx);
+            // Replies start with their spoken line: a caption over the answer.
+            view.set_spoken_captions(true, cx);
             // The panel is rounded; its bottom corners follow.
             view.set_bottom_corners(px(15.), px(15.), cx);
             view

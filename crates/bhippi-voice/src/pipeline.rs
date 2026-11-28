@@ -29,7 +29,7 @@ use crate::conversation::{
 use crate::dictation::{Dictation, DictationAction};
 use crate::stt::{Heard, SpeechToText, StreamOptions};
 use crate::vad::{Vad, VadConfig, VadEvent, db_from_rms, level_from_rms, rms};
-use crate::wake::{WAKE_WORD, WakeEvent, WakeMatcher};
+use crate::wake::{STOP_PHRASE, WAKE_WORD, WakeEvent, WakeMatcher};
 use crate::{FRAME, SAMPLE_RATE, VoiceUpdate};
 
 /// Composer dictation with no speech for this long stops.
@@ -166,6 +166,8 @@ pub struct Pipeline {
     config: PipelineConfig,
     vad: Vad,
     matcher: WakeMatcher,
+    /// The wake word and stop phrase the matcher was made from.
+    phrases: (String, String),
     dictation: Dictation,
     conversation: Option<Conversation>,
     compose: Option<Compose>,
@@ -177,7 +179,8 @@ impl Pipeline {
         Self {
             config,
             vad,
-            matcher: WakeMatcher::new(WAKE_WORD, config.wake_sensitivity),
+            matcher: WakeMatcher::with_stop(WAKE_WORD, STOP_PHRASE, config.wake_sensitivity),
+            phrases: (WAKE_WORD.into(), STOP_PHRASE.into()),
             dictation: Dictation::default(),
             conversation: None,
             compose: None,
@@ -191,10 +194,21 @@ impl Pipeline {
     pub fn set_config(&mut self, config: PipelineConfig) {
         self.config = config;
         self.vad.set_hangover_ms(config.silence_ms);
-        self.matcher = WakeMatcher::new(WAKE_WORD, config.wake_sensitivity);
+        let (wake, stop) = &self.phrases;
+        self.matcher = WakeMatcher::with_stop(wake, stop, config.wake_sensitivity);
         if let Some(conv) = &mut self.conversation {
             conv.nudger.enabled = config.chime_in;
         }
+    }
+
+    /// The user's wake word and stop phrase (Settings › Voice).
+    pub fn set_phrases(&mut self, wake: &str, stop: &str) {
+        self.phrases = (wake.to_string(), stop.to_string());
+        self.matcher = WakeMatcher::with_stop(wake, stop, self.config.wake_sensitivity);
+    }
+
+    pub fn matcher(&self) -> &WakeMatcher {
+        &self.matcher
     }
 
     /// The mic must be open.
@@ -455,6 +469,16 @@ impl Pipeline {
             }
         }
         let words = format!("{} {}", turn.committed, turn.interim);
+        // The stop phrase ends the conversation as soon as it is heard
+        // (also right after talking over a reply).
+        if self.matcher.is_stop(&words) {
+            if turn.streaming {
+                stt.stream_cancel();
+            }
+            self.conversation = None;
+            out.extend([Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+            return out;
+        }
         turn.end.set_text(&words);
         match turn.end.frame(speech) {
             Some(Endpoint::EndOfTurn | Endpoint::TooLong) => {
@@ -465,9 +489,10 @@ impl Pipeline {
                     stt.stream_cancel();
                 }
                 self.conversation = None;
+                let goodbye = conversation::idle_goodbye(self.matcher.wake_word());
                 out.extend([
-                    Output::Say(conversation::IDLE_GOODBYE.into()),
-                    Output::Bubble(VoiceUpdate::Ended(conversation::IDLE_GOODBYE.into())),
+                    Output::Say(goodbye.clone()),
+                    Output::Bubble(VoiceUpdate::Ended(goodbye)),
                     Output::Bubble(VoiceUpdate::Stopped),
                 ]);
             }
@@ -485,7 +510,6 @@ impl Pipeline {
     /// The turn is over: its words are sent (or it was the wake word's end,
     /// a "stop", or nothing at all, which keeps listening).
     fn finish_turn(&mut self, stt: &mut dyn SpeechToText, now: bool) -> Vec<Output> {
-        let wake = self.config.wake;
         let Some(conv) = &mut self.conversation else { return Vec::new() };
         let Phase::Listening(turn) = &mut conv.phase else { return Vec::new() };
         let mut out = Vec::new();
@@ -508,7 +532,7 @@ impl Pipeline {
             }
         }
         let raw = std::mem::take(&mut turn.committed);
-        if wake && self.matcher.detect(&raw) == Some(WakeEvent::End) {
+        if self.matcher.is_stop(&raw) {
             self.conversation = None;
             out.extend([Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
             return out;
@@ -695,7 +719,7 @@ impl Pipeline {
 
         let mut phrases = Vec::new();
         if self.config.wake {
-            phrases.extend(WakeMatcher::phrases());
+            phrases.extend(self.matcher.phrases());
         }
         if self.config.dictation_voice {
             phrases.push("start typing".to_string());
@@ -956,6 +980,31 @@ mod tests {
     }
 
     #[test]
+    fn chamunda_stop_ends_the_conversation_as_soon_as_it_is_heard() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&["Chamunda stop"]);
+        p.start_conversation(None, &mut stt);
+        let out = bubble(speak(&mut p, &mut stt, 300, 700, 2600));
+        assert_eq!(out, vec![Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+        assert!(!p.is_listening(), "ends even with the wake word off");
+    }
+
+    #[test]
+    fn a_custom_wake_word_and_stop_phrase_drive_the_loop() {
+        let mut p = Pipeline::new(wake_config());
+        p.set_phrases("Hey Bhippi", "Goodbye Bhippi");
+        let mut stt = Scripted::new(&["Chamunda"]);
+        assert!(without_levels(say(&mut p, &mut stt, 600)).is_empty(), "the old word sleeps");
+        let mut stt = Scripted::new(&["Hey Bippy"]);
+        let out = without_levels(say(&mut p, &mut stt, 600));
+        assert_eq!(out[0], Output::Wake(WakeEvent::Open));
+        assert!(stt.calls[0].contains(&"Hey Bhippi".to_string()), "{:?}", stt.calls);
+        let mut stt = Scripted::new(&["Good bye, Bhippi."]);
+        let out = bubble(speak(&mut p, &mut stt, 300, 700, 2600));
+        assert_eq!(out, vec![Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+    }
+
+    #[test]
     fn the_loop_listens_again_after_the_reply() {
         let mut p = Pipeline::new(PipelineConfig::default());
         let mut stt = Scripted::new(&["What's on my plate today?", "Thanks."]);
@@ -983,8 +1032,8 @@ mod tests {
         assert_eq!(
             out,
             vec![
-                Output::Say(conversation::IDLE_GOODBYE.into()),
-                Output::Bubble(VoiceUpdate::Ended(conversation::IDLE_GOODBYE.into())),
+                Output::Say(conversation::idle_goodbye(WAKE_WORD)),
+                Output::Bubble(VoiceUpdate::Ended(conversation::idle_goodbye(WAKE_WORD))),
                 Output::Bubble(VoiceUpdate::Stopped),
             ]
         );

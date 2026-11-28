@@ -154,7 +154,7 @@ impl std::fmt::Display for Refusal {
             ),
             Self::Stopped => write!(
                 f,
-                "The user stopped computer use for this run (Esc ×3 or \"Chamunda end\"). Do not \
+                "The user stopped computer use for this run (Esc ×3 or the stop phrase). Do not \
                  try again in this run; tell the user what is left and let them continue."
             ),
             Self::NoWindow => write!(f, "There is no window there to act on."),

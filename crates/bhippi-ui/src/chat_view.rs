@@ -315,6 +315,9 @@ pub struct ChatView {
     /// The header row (title, project, branch). Hosts whose title bar
     /// already names the chat hide it.
     show_header: bool,
+    /// Replies may start with a spoken line (`<say>…</say>`, the
+    /// Orchestrator): it shows as a quote above the answer, never the tags.
+    spoken_captions: bool,
     /// A small host (the Orchestrator bubble): a one-line empty state, a
     /// composer without the attach button and the model and mode row.
     compact: bool,
@@ -484,6 +487,7 @@ impl ChatView {
             closable: false,
             highlighted: false,
             show_header: true,
+            spoken_captions: false,
             compact: false,
             bottom_corners: (px(0.), px(0.)),
             top_corners: (px(0.), px(0.)),
@@ -586,6 +590,16 @@ impl ChatView {
     pub fn set_header_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.show_header != visible {
             self.show_header = visible;
+            cx.notify();
+        }
+    }
+
+    /// Replies' spoken lines (`<say>…</say>`) show as a caption quote above
+    /// the answer (the Orchestrator's chat).
+    pub fn set_spoken_captions(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.spoken_captions != on {
+            self.spoken_captions = on;
+            self.markdown.clear();
             cx.notify();
         }
     }
@@ -1555,8 +1569,9 @@ impl ChatView {
         if !self.split.contains(&message.message_id) {
             return None;
         }
+        let text = shown_text(&message.text, self.spoken_captions);
         let parsed = self.markdown.entry(message.message_id.clone()).or_default();
-        Some(parsed.update(&message.text, message.done).unwrap_or(parsed.block_count()))
+        Some(parsed.update(&text, message.done).unwrap_or(parsed.block_count()))
     }
 
     /// How many list rows item `ix` takes: one per markdown block for a live
@@ -2168,10 +2183,11 @@ impl ChatView {
                 if !self.markdown.contains_key(&message.message_id) {
                     self.markdown.insert(message.message_id.clone(), StreamingMarkdown::default());
                 }
+                let text = shown_text(&message.text, self.spoken_captions);
                 let Some(parsed) = self.markdown.get_mut(&message.message_id) else {
                     return div().into_any_element();
                 };
-                parsed.update(&message.text, message.done);
+                parsed.update(&text, message.done);
                 let style = MarkdownStyle {
                     theme,
                     font: font(FONT_UI),
@@ -3174,6 +3190,16 @@ pub fn elapsed_label(seconds: u64) -> String {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
         _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// A reply as the chat shows it: with spoken captions on, its `<say>` line
+/// becomes a quote above the answer (see `bhippi_protocol::spoken`).
+fn shown_text(text: &str, spoken_captions: bool) -> std::borrow::Cow<'_, str> {
+    if spoken_captions {
+        bhippi_protocol::spoken::display_text(text)
+    } else {
+        std::borrow::Cow::Borrowed(text)
     }
 }
 

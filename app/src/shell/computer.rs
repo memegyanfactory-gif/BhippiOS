@@ -98,7 +98,7 @@ impl Shell {
         }
     }
 
-    /// Stops computer use now ("Chamunda end", the Stop button) and revokes it for the run.
+    /// Stops computer use now (the stop phrase, the Stop button) and revokes it for the run.
     pub fn stop_computer(&mut self, reason: &str, cx: &mut Context<Self>) {
         if self.computer.demo {
             self.computer.demo = false;
@@ -328,7 +328,7 @@ impl Shell {
         }
 
         let rules = [
-            "Press Esc three times quickly, say \"Chamunda end\", or press Stop on the pill to stop it at once; it may not use the PC again in that run.",
+            "Press Esc three times quickly, say the stop phrase (Settings › Voice; \"Chamunda stop\" by default), or press Stop on the pill to stop it at once; it may not use the PC again in that run.",
             "A green glow runs round the screen and a pill with Stop shows over every app while it is in control, with a ripple where it clicks (all left out of its screenshots).",
             "Clicks, scrolls and keys only reach apps on the list above, checked against the window under the pointer or in front before every action.",
             "It never types into password fields, and never types card numbers. Purchases, sending messages, deleting and system settings must be asked of you first.",

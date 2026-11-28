@@ -34,6 +34,7 @@ pub enum Section {
     McpServers,
     ComputerUse,
     Orchestrator,
+    Memory,
     Voice,
     Pet,
     Browser,
@@ -60,6 +61,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
             Section::McpServers,
             Section::ComputerUse,
             Section::Orchestrator,
+            Section::Memory,
             Section::Voice,
             Section::Pet,
             Section::Browser,
@@ -83,7 +85,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
 
 impl Section {
     /// Every page, in the order the page list shows them.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::General,
         Self::Projects,
         Self::ArchivedChats,
@@ -91,6 +93,7 @@ impl Section {
         Self::McpServers,
         Self::ComputerUse,
         Self::Orchestrator,
+        Self::Memory,
         Self::Voice,
         Self::Pet,
         Self::Browser,
@@ -115,6 +118,7 @@ impl Section {
             Self::McpServers => "MCP servers",
             Self::ComputerUse => "Computer use",
             Self::Orchestrator => "Orchestrator",
+            Self::Memory => "Memory",
             Self::Voice => "Voice",
             Self::Pet => "Pet",
             Self::Browser => "Browser",
@@ -140,6 +144,7 @@ impl Section {
             Self::McpServers => Icon::Plug,
             Self::ComputerUse => Icon::Monitor,
             Self::Orchestrator => Icon::Layout,
+            Self::Memory => Icon::Brain,
             Self::Voice => Icon::Mic,
             Self::Pet => Icon::Palette,
             Self::Browser => Icon::Globe,
@@ -166,6 +171,7 @@ impl Section {
             Self::McpServers => "Extra tools every agent gets, next to Bhippi's own.",
             Self::ComputerUse => "Let the Orchestrator see and operate this PC.",
             Self::Orchestrator => "The lead agent above every project.",
+            Self::Memory => "What Bhippi remembers about you, kept on this PC.",
             Self::Voice => "Talk to the Orchestrator, a wake word and dictation.",
             Self::Pet => "A pixel-art companion that walks on Bhippi's panels.",
             Self::Browser => "The built-in browser and what agents may do in it.",
@@ -203,7 +209,14 @@ impl Section {
             Self::McpServers => "mcp servers add remove command url tools",
             Self::ComputerUse => "computer use allow list apps control screenshot",
             Self::Orchestrator => "orchestrator agent model chats per run budget double-tap ctrl",
-            Self::Voice => "voice mic microphone speaker speech dictation wake word whisper model",
+            Self::Memory => {
+                "memory memories brain remember learn forget name preferences history activity \
+                 personal facts"
+            }
+            Self::Voice => {
+                "voice mic microphone speaker speech dictation wake word whisper model personality \
+                 calm friendly playful tone stop phrase chamunda record custom words"
+            }
             Self::Pet => {
                 "pet pets companion animal character dog cat dragon pixel roam screen size \n                 personality import sprite"
             }
@@ -306,6 +319,12 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::Orchestrator, "Budget per run", "orchestrator.budget_cents"),
         keyed(S::Orchestrator, "Double-tap Ctrl", "orchestrator.double_ctrl"),
         keyed(S::Orchestrator, "Where", "orchestrator.double_ctrl_scope"),
+        keyed(S::Memory, "Remember things about me", "memory.enabled"),
+        row(S::Memory, "Memories"),
+        row(S::Memory, "Add memory"),
+        row(S::Memory, "Forget everything"),
+        keyed(S::Voice, "Personality", "voice.personality"),
+        keyed(S::Voice, "Your notes for its personality", "voice.personality_notes"),
         keyed(S::Voice, "Microphone", "voice.mic"),
         keyed(S::Voice, "Speaker", "voice.speaker"),
         keyed(S::Voice, "Voice input", "voice.input"),
@@ -317,7 +336,9 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::Voice, "Dictation pause", "voice.silence_ms"),
         keyed(S::Voice, "Speech recognition", "voice.engine*"),
         row(S::Voice, "Local Whisper voice model"),
-        keyed(S::Voice, "Wake word", "voice.wake"),
+        keyed(S::Voice, "Listen for the wake word", "voice.wake"),
+        keyed(S::Voice, "Wake word", "voice.wake_word"),
+        keyed(S::Voice, "Stop phrase", "voice.stop_phrase"),
         keyed(S::Voice, "Sensitivity", "voice.wake_sensitivity"),
         keyed(S::Voice, "Dictation", "voice.dictation"),
         keyed(S::Voice, "Shortcut Ctrl+Shift+Space", "voice.dictation_shortcut"),
@@ -494,6 +515,8 @@ pub struct SettingsState {
     pub recording: Option<&'static str>,
     /// What happened to the last shortcut change (or why it was refused).
     pub shortcut_notice: Option<String>,
+    /// Settings › Memory and Voice › Personality: what is being edited.
+    pub memory: super::settings_memory::MemoryUi,
     /// Settings › Rules: the allow rule being typed, by project.
     pub rule_input: Option<(String, Entity<TextInput>)>,
     pub rule_error: Option<(String, String)>,
@@ -536,6 +559,7 @@ impl Default for SettingsState {
             notice: None,
             recording: None,
             shortcut_notice: None,
+            memory: super::settings_memory::MemoryUi::default(),
             rule_input: None,
             rule_error: None,
             github: super::settings_extra::GitHubUi::default(),
@@ -571,6 +595,7 @@ impl Shell {
         self.settings.notice = None;
         self.settings.scope_open = false;
         self.settings.provider = None;
+        self.reset_memory_ui();
         if section == Section::About {
             self.saw_update_settings();
         }
@@ -592,6 +617,7 @@ impl Shell {
         self.settings.github.client_input = None;
         self.voice.key_input = None;
         self.close_update_inputs();
+        self.reset_memory_ui();
         cx.notify();
     }
 
@@ -624,7 +650,7 @@ impl Shell {
             self.close_update_inputs();
         } else if s.provider.is_some() {
             s.provider = None;
-        } else {
+        } else if !self.memory_escape() {
             return false;
         }
         cx.notify();
@@ -735,6 +761,7 @@ impl Shell {
             Section::McpServers => self.render_mcp_settings(cx),
             Section::ComputerUse => self.render_computer_settings(cx),
             Section::Orchestrator => self.render_orchestrator_settings(cx),
+            Section::Memory => self.render_memory_settings(window, cx),
             Section::Voice => self.render_voice_settings(window, cx),
             Section::Pet => self.render_pet_settings(cx),
             Section::Browser => self.render_browser_settings(cx),
@@ -1916,6 +1943,11 @@ mod tests {
         "voice.chime_in",
         "voice.mic",
         "voice.speaker",
+        "voice.wake_word",
+        "voice.stop_phrase",
+        bhippi_core::brain::ENABLED_KEY,
+        bhippi_core::brain::PERSONALITY_KEY,
+        bhippi_core::brain::PERSONALITY_NOTES_KEY,
         crate::pets::SHOW_KEY,
         crate::pets::PET_KEY,
         crate::pets::ROAM_KEY,
@@ -1949,8 +1981,10 @@ mod tests {
         include_str!("accounts.rs"),
         include_str!("updates.rs"),
         include_str!("voice_ui.rs"),
+        include_str!("voice_phrases.rs"),
         include_str!("computer.rs"),
         include_str!("settings_pet.rs"),
+        include_str!("settings_memory.rs"),
         include_str!("../notify.rs"),
     ];
 

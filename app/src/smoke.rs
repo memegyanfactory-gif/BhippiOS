@@ -26,6 +26,12 @@
 //!   (the orb thinking after a turn was sent), `voice-speaking` (the orb
 //!   speaking a made-up reply sentence). No mic is opened, nothing is
 //!   spoken and Deepgram is not called.
+//!   Brain (2026-11-28): `settings-memory` (Settings › Memory with made-up
+//!   memories of each kind, in the run's throwaway data folder),
+//!   `settings-voice-personality` (Settings › Voice scrolled to its
+//!   Personality card), `voice-gist` (the bubble after a made-up spoken
+//!   exchange: the card saying the reply's short spoken line, the full
+//!   reply in the panel with that line as its caption; nothing is spoken).
 //!   `settings-computer`: Settings › Computer use (left off);
 //!   `computer-banner` or `computer-overlay`: the in-control look in the
 //!   app window as it would be (the green glow with travelling comets, the
@@ -696,6 +702,19 @@ pub fn run(
                 "focus-settings" => shell.open_settings(Section::General, cx),
                 "settings-agents" => shell.open_settings(Section::Providers, cx),
                 "settings-orchestrator" => shell.open_settings(Section::Orchestrator, cx),
+                "settings-memory" => {
+                    shell.demo_memories(cx);
+                    shell.open_settings(Section::Memory, cx);
+                }
+                "settings-voice-personality" => {
+                    shell.open_settings(Section::Voice, cx);
+                    shell.scroll_settings_down(980.);
+                }
+                // A made-up spoken exchange; no mic, no speech, no model.
+                "voice-gist" => {
+                    shell.open_orchestrator(cx);
+                    shell.demo_spoken_reply(cx);
+                }
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
                 "settings-voice-wake" => {
                     shell.open_settings(Section::Voice, cx);
