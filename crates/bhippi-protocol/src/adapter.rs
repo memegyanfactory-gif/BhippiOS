@@ -90,7 +90,20 @@ pub struct StartOptions {
     /// the session may be switched into it later. Claude refuses a live
     /// switch to bypass unless it was launched allowing it.
     pub allow_bypass: bool,
+    /// Standing guidance for the agent from the app (Settings › Projects ›
+    /// "Agents plan multi-step work as a task list": [`PLAN_GUIDANCE`]).
+    /// Claude gets it with `--append-system-prompt`; ACP agents get it once,
+    /// ahead of a new session's first prompt; Codex plans by itself (its
+    /// native plan tool) and ignores it.
+    pub instructions: Option<String>,
 }
+
+/// What every agent is told when "Agents plan multi-step work as a task
+/// list" is on (the default): keep a live task list, like Claude Code does.
+pub const PLAN_GUIDANCE: &str = "For any request with more than one step, first create a task \
+    list with your task tools (TodoWrite, or TaskCreate and TaskUpdate) and keep it updated as \
+    you work: exactly one task in progress at a time, and mark each task done as soon as it is. \
+    Skip the list for a single quick step.";
 
 impl StartOptions {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
@@ -104,6 +117,7 @@ impl StartOptions {
             env: Vec::new(),
             allowed_tools: Vec::new(),
             allow_bypass: false,
+            instructions: None,
         }
     }
 }

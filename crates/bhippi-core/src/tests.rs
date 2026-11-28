@@ -557,6 +557,18 @@ fn a_project_allow_rule_answers_the_approval_and_reaches_the_cli() {
 }
 
 #[test]
+fn sessions_are_told_to_plan_unless_the_setting_is_off() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("go");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&h.starts)[0].instructions.as_deref(), Some(bhippi_protocol::PLAN_GUIDANCE));
+    lock(&h.store).set_setting(crate::PLAN_TASKS_SETTING, "off").unwrap();
+    assert!(!crate::plan_tasks_on(&lock(&h.store)));
+    lock(&h.store).set_setting(crate::PLAN_TASKS_SETTING, "on").unwrap();
+    assert!(crate::plan_tasks_on(&lock(&h.store)));
+}
+
+#[test]
 fn a_rule_for_something_else_still_asks() {
     let h = harness(ScriptedAdapter::new(Script::AskFirst));
     let project_id = lock(&h.store).list_projects().unwrap()[0].id.clone();

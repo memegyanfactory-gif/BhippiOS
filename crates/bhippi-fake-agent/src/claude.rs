@@ -11,6 +11,10 @@
 //!
 //! | word         | behaviour                                                         |
 //! |--------------|-------------------------------------------------------------------|
+//! | `[QA pass N` | (at the start) a QA pass: "Fixed: …" on pass 1 unless the text   |
+//! |              | says `clean`, else "No issues found"                              |
+//! | `subagent`   | TodoWrite (one task in progress), an `Agent` subagent call, then  |
+//! |              | TodoWrite with every task done                                    |
 //! | `crash`      | streams one text delta, writes to stderr, exits with code 3       |
 //! | `auth`       | the captured "Not logged in" turn (`authentication_failed`)       |
 //! | `limit`      | a rejected `rate_limit_event` and a `rate_limit` API error        |
@@ -280,7 +284,21 @@ impl Claude {
             "uuid": format!("init-{turn}")
         }));
 
-        if text.contains("crash") {
+        if let Some(pass) = qa_pass(&text) {
+            // A QA pass (Bhippi's QA button): the first pass of a request
+            // finds something unless the request says "clean"; later ones
+            // find nothing.
+            let verdict = if pass > 1 || text.contains("clean") {
+                "No issues found"
+            } else {
+                "Fixed: the empty state now shows its hint"
+            };
+            let reply = format!("Reviewed the work (pass {pass}).\n\n{verdict}");
+            self.stream_text(&format!("msg-{turn}"), 0, &[&reply]);
+            self.result_ok(None);
+        } else if text.contains("subagent") {
+            self.subagent_plan_turn(turn);
+        } else if text.contains("crash") {
             self.stream_text(&format!("msg-{turn}"), 0, &["About to crash"]);
             eprintln!("fake-claude: simulated crash in turn {turn}");
             let _ = std::io::stderr().flush();
@@ -418,6 +436,31 @@ impl Claude {
         } else {
             self.default_reply(turn);
         }
+    }
+
+    /// A task list kept up to date while a subagent does the middle task:
+    /// TodoWrite (one in progress), an `Agent` call, TodoWrite (all done).
+    fn subagent_plan_turn(&mut self, turn: u32) {
+        let todos = |second: &str, third: &str| {
+            json!({ "todos": [
+                { "content": "Read the code", "status": "completed", "activeForm": "Reading the code" },
+                { "content": "Survey the callers", "status": second, "activeForm": "Surveying the callers" },
+                { "content": "Write the fix", "status": third, "activeForm": "Writing the fix" }
+            ]})
+        };
+        self.tool_use(turn, "t-todo-1", "TodoWrite", todos("in_progress", "pending"));
+        self.tool_result("t-todo-1", "Todos have been modified successfully.", false, None);
+        self.tool_use(
+            turn,
+            "t-agent",
+            "Agent",
+            json!({ "description": "Find the callers", "prompt": "x", "subagent_type": "Explore" }),
+        );
+        self.tool_result("t-agent", "Three callers.", false, None);
+        self.tool_use(turn, "t-todo-2", "TodoWrite", todos("completed", "completed"));
+        self.tool_result("t-todo-2", "Todos have been modified successfully.", false, None);
+        self.stream_text(&format!("msg-{turn}-end"), 0, &["All three tasks are done."]);
+        self.result_ok(None);
     }
 
     fn default_reply(&mut self, turn: u32) {
@@ -838,6 +881,12 @@ impl Claude {
             std::process::exit(0); // The client went away.
         }
     }
+}
+
+/// The pass number of a QA message ("[QA pass 2 of 3] …"), if it is one.
+pub(crate) fn qa_pass(text: &str) -> Option<u32> {
+    let rest = text.trim_start().strip_prefix("[QA pass ")?;
+    rest.split_whitespace().next()?.parse().ok()
 }
 
 fn cwd() -> String {

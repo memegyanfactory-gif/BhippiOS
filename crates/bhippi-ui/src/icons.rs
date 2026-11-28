@@ -91,10 +91,14 @@ pub enum Icon {
     Lock,
     /// ↵: Enter (the send button while dictating).
     Return,
+    /// A dashed ring: a task not started yet.
+    CircleDashed,
+    /// A shield with a check: quality passes (the chat's QA button).
+    ShieldCheck,
 }
 
 impl Icon {
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 76] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -169,6 +173,8 @@ impl Icon {
         Self::Keyboard,
         Self::Lock,
         Self::Return,
+        Self::CircleDashed,
+        Self::ShieldCheck,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -248,6 +254,8 @@ impl Icon {
             Self::Keyboard => "keyboard",
             Self::Lock => "lock",
             Self::Return => "return",
+            Self::CircleDashed => "circle-dashed",
+            Self::ShieldCheck => "shield-check",
         }
     }
 
@@ -423,6 +431,13 @@ impl Icon {
                 r#"<rect width="16" height="11" x="4" y="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>"#
             }
             Self::Return => r#"<path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>"#,
+            // Eight short arcs on the r=9 ring.
+            Self::CircleDashed => {
+                r#"<path d="M10.4 3.14a9 9 0 0 1 3.2 0"/><path d="M17.1 4.6a9 9 0 0 1 2.3 2.3"/><path d="M20.86 10.4a9 9 0 0 1 0 3.2"/><path d="M19.4 17.1a9 9 0 0 1-2.3 2.3"/><path d="M13.6 20.86a9 9 0 0 1-3.2 0"/><path d="M6.9 19.4a9 9 0 0 1-2.3-2.3"/><path d="M3.14 13.6a9 9 0 0 1 0-3.2"/><path d="M4.6 6.9a9 9 0 0 1 2.3-2.3"/>"#
+            }
+            Self::ShieldCheck => {
+                r#"<path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6Z"/><path d="m9 12 2 2 4-4"/>"#
+            }
             Self::FileCode => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="m10 13-2 2 2 2"/><path d="m14 17 2-2-2-2"/>"#
             }

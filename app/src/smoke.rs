@@ -125,6 +125,11 @@
 //!   and output), `chat-tasks` (a running turn with its task list card),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
 //!   its three choices; nobody waits on it).
+//!   Plans and QA (2026-11-28): `chat-plan-live` (a running turn with its
+//!   live task list pinned above the composer, one task in progress with
+//!   "1 subagent working"), `chat-qa` (the QA button's second pass running:
+//!   pass chips in the transcript, "QA pass 2 of 2 · …" on the live line,
+//!   Stop QA in the composer).
 //!   Nexa restyle step 7, Settings rebuilt (2026-11-27, added, not run):
 //!   `settings-providers` (the Providers list), `settings-provider-detail`
 //!   (Claude's detail view), `settings-secrets`, `settings-projects`,
@@ -288,7 +293,7 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" => {
+                    | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" => {
                         let demo = match show.as_str() {
                             "home" => bhippi_ui::ChatDemo::Home,
                             "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
@@ -300,6 +305,8 @@ pub fn run(
                             "chat-steps" => bhippi_ui::ChatDemo::Steps,
                             "chat-tasks" => bhippi_ui::ChatDemo::Tasks,
                             "plan-card" => bhippi_ui::ChatDemo::PlanCard,
+                            "chat-plan-live" => bhippi_ui::ChatDemo::PlanLive,
+                            "chat-qa" => bhippi_ui::ChatDemo::Qa,
                             "composer-attachments" => bhippi_ui::ChatDemo::Attachments,
                             _ => bhippi_ui::ChatDemo::Queue,
                         };
@@ -315,6 +322,8 @@ pub fn run(
                                 | "chat-steps"
                                 | "chat-tasks"
                                 | "plan-card"
+                                | "chat-plan-live"
+                                | "chat-qa"
                                 | "home-draft"
                         ) && let Some(id) = workspace.open_chats().1
                         {

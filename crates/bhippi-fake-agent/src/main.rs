@@ -5,6 +5,8 @@
 //!
 //! | word         | behaviour                                                          |
 //! |--------------|--------------------------------------------------------------------|
+//! | `[QA pass N` | (at the start) a QA pass: "Fixed: …" on pass 1 unless the text    |
+//! |              | says `clean`, else "No issues found"                               |
 //! | `crash`      | streams one chunk, writes to stderr, exits with code 3 mid-turn    |
 //! | `auth`       | answers the prompt with ACP error -32000 (authentication required) |
 //! | `garbage`    | writes malformed and unknown lines, then the default reply         |
@@ -330,9 +332,16 @@ impl Agent {
         let turn = self.turns;
         let session = params["sessionId"].as_str().unwrap_or_default().to_owned();
         let blocks = params["prompt"].as_array().cloned().unwrap_or_default();
+        // The client's standing guidance block (Bhippi's "plan as a task
+        // list") is instructions, not the request: it picks no scenario.
+        let is_guidance = |b: &Value| {
+            b["type"] == "text"
+                && b["text"].as_str().is_some_and(|t| t.starts_with("<bhippi-instructions>"))
+        };
+        let instructions = blocks.iter().filter(|b| is_guidance(b)).count();
         let text: String = blocks
             .iter()
-            .filter(|b| b["type"] == "text")
+            .filter(|b| b["type"] == "text" && !is_guidance(b))
             .filter_map(|b| b["text"].as_str())
             .collect::<Vec<_>>()
             .join(" ");
@@ -350,7 +359,16 @@ impl Agent {
             })
             .collect();
 
-        if text.contains("crash") {
+        if let Some(pass) = claude::qa_pass(&text) {
+            // A QA pass: as in `claude.rs`.
+            let verdict = if pass > 1 || text.contains("clean") {
+                "No issues found"
+            } else {
+                "Fixed: the empty state now shows its hint"
+            };
+            self.chunk(&session, &format!("Reviewed the work (pass {pass}).\n\n{verdict}"));
+            self.end_turn(id, "end_turn");
+        } else if text.contains("crash") {
             self.chunk(&session, "About to crash");
             eprintln!("fake-agent: simulated crash in turn {turn}");
             let _ = std::io::stderr().flush();
@@ -423,7 +441,8 @@ model={}
 effort={}
 auth={}
 files={}
-images={}",
+images={}
+instructions={instructions}",
                 self.cwd,
                 process_cwd,
                 env,

@@ -318,6 +318,50 @@ async fn task_tools_become_a_plan() {
     .await;
 }
 
+#[tokio::test]
+async fn a_subagent_starts_while_a_task_is_in_progress() {
+    let adapter = adapter();
+    timed(async {
+        let opts = StartOptions {
+            instructions: Some(bhippi_protocol::PLAN_GUIDANCE.into()),
+            ..StartOptions::new(cwd())
+        };
+        let handle = start(&adapter, opts).await;
+        let events = turn(&handle, "use a subagent").await;
+        let first_plan = position(&events, |e| matches!(e, AgentEvent::PlanUpdate { .. }));
+        let agent = position(&events, |e| matches!(e, AgentEvent::TaskStarted { .. }));
+        assert!(first_plan < agent, "{events:?}");
+        let AgentEvent::PlanUpdate { items } = &events[first_plan] else { unreachable!() };
+        assert_eq!(items[1].status, PlanItemStatus::InProgress);
+        assert_eq!(items[1].active_form.as_deref(), Some("Surveying the callers"));
+        let last = events
+            .iter()
+            .rev()
+            .find_map(|e| match e {
+                AgentEvent::PlanUpdate { items } => Some(items.clone()),
+                _ => None,
+            })
+            .expect("a last plan");
+        assert!(last.iter().all(|i| i.status == PlanItemStatus::Completed));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn qa_passes_end_with_a_verdict() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let first = done_texts(&turn(&handle, "[QA pass 1 of 2] Check: build it").await);
+        assert!(first.join("\n").ends_with("Fixed: the empty state now shows its hint"));
+        let second = done_texts(&turn(&handle, "[QA pass 2 of 2] Check: build it").await);
+        assert!(second.join("\n").ends_with("No issues found"));
+        let clean = done_texts(&turn(&handle, "[QA pass 1 of 3] Check: clean").await);
+        assert!(clean.join("\n").ends_with("No issues found"));
+    })
+    .await;
+}
+
 /// Runs the permission scenario up to the approval request; returns its id.
 async fn ask_permission(handle: &SessionHandle) -> String {
     handle

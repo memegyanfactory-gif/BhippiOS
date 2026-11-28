@@ -116,6 +116,35 @@ Assistant prose…
   Claude: *Yes, auto mode* / *Yes, approve edits manually* / *Keep planning* (answers the
   permission request and sets the chat's mode).
 
+### 3.3a Auto plans and QA passes (done 2026-11-28)
+
+- **Agents plan by themselves.** With Settings › Projects › "Agents plan multi-step work
+  as a task list" on (default), sessions start with `bhippi_protocol::PLAN_GUIDANCE`
+  ("for any request with more than one step, first create a task list with your task
+  tools (TodoWrite or TaskCreate/TaskUpdate) and keep it updated: one task in progress at
+  a time, mark each done as soon as it is"): Claude gets it as `--append-system-prompt`
+  (every launch, resumes too); ACP agents get it once as a `<bhippi-instructions>` text
+  block ahead of a new session's first prompt (ACP has no system prompt field); Codex is
+  left alone (its `update_plan` tool is native and already maps to `PlanUpdate`). The core
+  reads the setting (`chats.plan_tasks`) in `start_session` → `StartOptions::instructions`.
+- **Task card** (`chat_view/plan_card.rs`): dashed ring = pending, spinner + `activeForm` =
+  in progress (text colour), check = done (muted). Subagents (`TaskStarted` kind Agent) are
+  tied to the task in progress when they start (`Transcript::subagents_working_on`), shown
+  as "N subagents working" under that row while they run. While the turn runs, the newest
+  list is pinned between the transcript and the live line (click folds it to the current
+  task; at most six rows around the current one) and left out of the transcript; when the
+  turn ends it is a transcript row folded to "Tasks · 5 of 5 done ›" (the task list no
+  longer folds away into "Worked for …").
+- **QA button** (`chat_view/qa.rs`, composer right side): N passes (Settings: 1–3, default
+  2), each a normal user message starting `[QA pass i of N]` (drawn as a chip) that quotes
+  the last request and asks for review → fix → re-run checks → a last line "No issues
+  found" / "Fixed: …". Next pass on turn end; stops early on "No issues found", an error or
+  interrupt, a message of the user's own, or Stop QA. Optional auto-run after a turn that
+  edited files and took ≥ 2 min (`chats.auto_qa`, off). The fake agent answers QA prompts
+  (pass 1 "Fixed: …" unless the text says `clean`, later passes "No issues found") and has a
+  `subagent` scenario (TodoWrite, an Agent call, TodoWrite all done).
+- Smoke modes: `chat-plan-live`, `chat-qa`.
+
 ### 3.4 Motion and polish
 
 - New blocks fade/slide in (120–180 ms); spinner animates; streaming text never jumps the
@@ -138,6 +167,7 @@ Assistant prose…
 | 7 | Compact background-task rows | app tasks_pane | UI helper |
 | 8 | Bypass switch | adapters/claude | done (6e698c4) |
 | 9 | Codex: map its steer/interrupt to the same pending/Send now UI | adapters/codex | after 3 |
+| 10 | Agents plan by themselves; live pinned task card with subagent lines; QA button | protocol, core, adapters, chat_view/plan_card + qa | done (§3.3a) |
 
 ## 5. Done when
 

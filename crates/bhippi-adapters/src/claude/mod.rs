@@ -152,6 +152,11 @@ impl ClaudeAdapter {
         if let Some(config) = map::mcp_config(&opts.mcp_servers) {
             args.extend(["--mcp-config".to_owned(), config]);
         }
+        // The app's standing guidance (plan multi-step work as a task list).
+        // Per process, so a resumed session gets it again.
+        if let Some(text) = opts.instructions.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+            args.extend(["--append-system-prompt".to_owned(), text.to_owned()]);
+        }
         args
     }
 
@@ -514,6 +519,23 @@ mod tests {
         // Allowing it does not turn it on: the mode stays what was chosen.
         let at = args.iter().position(|a| a == "--permission-mode").expect("mode");
         assert_ne!(args[at + 1], "bypassPermissions");
+    }
+
+    #[test]
+    fn the_plan_guidance_is_appended_to_the_system_prompt() {
+        let flag = "--append-system-prompt";
+        let plain = ClaudeAdapter::new().arguments(&StartOptions::new("."), "s");
+        assert!(!plain.iter().any(|a| a == flag));
+        let opts = StartOptions {
+            instructions: Some(bhippi_protocol::PLAN_GUIDANCE.into()),
+            ..StartOptions::new(".")
+        };
+        let args = ClaudeAdapter::new().arguments(&opts, "s");
+        let at = args.iter().position(|a| a == flag).expect("flag");
+        assert_eq!(args[at + 1], bhippi_protocol::PLAN_GUIDANCE);
+        assert!(args[at + 1].contains("TodoWrite") && args[at + 1].contains("TaskCreate"));
+        let blank = StartOptions { instructions: Some("  ".into()), ..StartOptions::new(".") };
+        assert!(!ClaudeAdapter::new().arguments(&blank, "s").iter().any(|a| a == flag));
     }
 
     #[test]

@@ -769,7 +769,7 @@ impl ChatView {
         // model's name; +, mic and send always stay.
         let (mode_chars, model_chars) = self.chip_chars();
         let fit = ComposerFit::new(
-            self.composer_w.get() - self.dictation_wave_width(),
+            self.composer_w.get() - self.dictation_wave_width() - self.qa_button_width(),
             mode_chars,
             model_chars,
         );
@@ -893,6 +893,7 @@ impl ChatView {
                     .children(connection)
                     .child(div().flex_1().min_w_0())
                     .children(self.render_dictation_wave(theme))
+                    .children(self.render_qa_button(theme, cx))
                     .children(self.render_model_chip(fit.model_label, theme, cx))
                     .when(fit.ring, |row| row.children(self.render_context_ring(theme, cx)))
                     .child(mic)

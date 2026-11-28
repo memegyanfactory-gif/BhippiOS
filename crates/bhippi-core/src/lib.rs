@@ -45,6 +45,15 @@ pub use ask::ask_agent;
 /// The setting that records the user's opt-in to Bypass permissions; the
 /// app writes it ("on"), the core reads it when it starts a session.
 pub const BYPASS_ALLOWED_SETTING: &str = "permissions.bypass_allowed";
+/// Settings › Projects › "Agents plan multi-step work as a task list": on
+/// unless set to "off". When on, sessions start with
+/// [`bhippi_protocol::PLAN_GUIDANCE`] as their standing instructions.
+pub const PLAN_TASKS_SETTING: &str = "chats.plan_tasks";
+
+/// Whether agents are told to keep a task list (on by default).
+pub fn plan_tasks_on(store: &bhippi_store::Store) -> bool {
+    store.get_setting(PLAN_TASKS_SETTING).ok().flatten().is_none_or(|v| v != "off")
+}
 pub mod app_nav;
 pub mod brief;
 mod hub;
@@ -1254,6 +1263,9 @@ impl Inner {
             .ok()
             .flatten()
             .is_some_and(|v| v == "on");
+        // Settings › Projects › "Agents plan multi-step work as a task list".
+        opts.instructions =
+            plan_tasks_on(&lock(&self.store)).then(|| bhippi_protocol::PLAN_GUIDANCE.to_owned());
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);

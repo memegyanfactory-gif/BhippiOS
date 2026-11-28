@@ -21,6 +21,13 @@ pub const ACCENT_KEY: &str = "ui.accent";
 pub const LAUNCH_ANIMATION_KEY: &str = "ui.launch_animation";
 pub const WORKSPACE_MODE_KEY: &str = "chats.workspace_mode";
 pub const AUTO_ARCHIVE_KEY: &str = "chats.auto_archive_days";
+/// Settings › Projects › "Agents plan multi-step work as a task list":
+/// "on" (the default) or "off"; read by the core when a session starts.
+pub const PLAN_TASKS_KEY: &str = bhippi_core::PLAN_TASKS_SETTING;
+/// Settings › Projects › QA passes: 1–3 (default 2).
+pub const QA_PASSES_KEY: &str = "chats.qa_passes";
+/// Settings › Projects › "Run QA passes automatically after big tasks": "on" or "off" (default).
+pub const AUTO_QA_KEY: &str = "chats.auto_qa";
 pub const BYPASS_ALLOWED_KEY: &str = bhippi_core::BYPASS_ALLOWED_SETTING;
 pub const TERMINAL_SHELL_KEY: &str = "terminal.shell";
 pub const TERMINAL_FONT_KEY: &str = "terminal.font_size";
@@ -191,7 +198,16 @@ pub fn ui_prefs_from(store: &SharedStore) -> UiPrefs {
         chat_text_size: size,
         ctrl_enter_sends: get(store, SEND_KEY_KEY).as_deref() == Some("ctrl-enter"),
         accent: Accent::parse(get(store, ACCENT_KEY).as_deref()),
+        qa_passes: qa_passes(get(store, QA_PASSES_KEY).as_deref()),
+        auto_qa: get(store, AUTO_QA_KEY).as_deref() == Some("on"),
     }
+}
+
+/// The stored QA pass count, kept within 1–3 (default 2).
+pub fn qa_passes(value: Option<&str>) -> u8 {
+    value
+        .and_then(|v| v.trim().parse::<u8>().ok())
+        .map_or(UiPrefs::QA_PASSES, |n| n.clamp(1, UiPrefs::QA_PASSES_MAX))
 }
 
 /// Applies the theme and UI preferences to every window.
@@ -540,6 +556,16 @@ mod tests {
     use bhippi_protocol::{ChatOrigin, PermissionMode, WorkspaceMode};
 
     use super::*;
+
+    #[test]
+    fn qa_passes_stay_between_one_and_three() {
+        assert_eq!(qa_passes(None), 2);
+        assert_eq!(qa_passes(Some("1")), 1);
+        assert_eq!(qa_passes(Some("3")), 3);
+        assert_eq!(qa_passes(Some("9")), 3);
+        assert_eq!(qa_passes(Some("0")), 1);
+        assert_eq!(qa_passes(Some("x")), 2);
+    }
 
     fn chat(id: &str, updated_at: i64, status: ChatStatus, pinned: bool) -> Chat {
         Chat {

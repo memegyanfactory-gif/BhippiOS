@@ -775,6 +775,26 @@ async fn reasoning_effort_sets_the_thought_level_option() {
     .await;
 }
 
+#[tokio::test]
+async fn standing_instructions_go_once_with_a_new_sessions_first_prompt() {
+    timed(async {
+        let opts = StartOptions {
+            instructions: Some(bhippi_protocol::PLAN_GUIDANCE.into()),
+            ..StartOptions::new(cwd())
+        };
+        let handle = start(&adapter(), opts).await;
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "instructions=1"), "{text}");
+        let text = done_texts(&turn(&handle, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "instructions=0"), "only once: {text}");
+
+        let plain = start(&adapter(), StartOptions::new(cwd())).await;
+        let text = done_texts(&turn(&plain, "info").await).join("\n");
+        assert!(text.lines().any(|l| l == "instructions=0"), "{text}");
+    })
+    .await;
+}
+
 // -- older model fields, authenticate, sign-in errors, probe cache -----------
 
 fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

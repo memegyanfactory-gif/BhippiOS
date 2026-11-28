@@ -28,6 +28,12 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
+/// The app's standing guidance as the first block of a new session's first
+/// prompt, marked so the agent reads it as instructions, not the request.
+pub(crate) fn guidance_block(text: &str) -> String {
+    format!("<bhippi-instructions>\n{}\n</bhippi-instructions>", text.trim())
+}
+
 // ---------------------------------------------------------------------------
 // Transport
 // ---------------------------------------------------------------------------
@@ -440,6 +446,9 @@ pub(crate) struct Session {
     open_tools: Vec<String>,
     /// The agent takes `image` prompt blocks.
     images: bool,
+    /// The app's standing guidance, sent once ahead of a new session's
+    /// first prompt (ACP has no system prompt field).
+    instructions: Option<String>,
 }
 
 impl Session {
@@ -467,6 +476,7 @@ impl Session {
             tools: HashMap::new(),
             open_tools: Vec::new(),
             images: setup.images,
+            instructions: None,
         };
         for warning in setup.warnings {
             session.warn(warning);
@@ -492,6 +502,10 @@ impl Session {
         }
         if opts.mode != PermissionMode::Ask {
             self.set_mode(opts.mode);
+        }
+        // A resumed session already had it with its first prompt.
+        if opts.resume_id.is_none() {
+            self.instructions = opts.instructions.clone().filter(|text| !text.trim().is_empty());
         }
     }
 
@@ -772,6 +786,9 @@ impl Session {
 
     fn start_turn(&mut self, input: UserInput) {
         let mut prompt = Vec::new();
+        if let Some(text) = self.instructions.take() {
+            prompt.push(json!({ "type": "text", "text": guidance_block(&text) }));
+        }
         if !input.text.is_empty() || input.files.is_empty() {
             prompt.push(json!({ "type": "text", "text": input.text }));
         }
