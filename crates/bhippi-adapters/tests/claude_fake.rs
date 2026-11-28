@@ -14,7 +14,8 @@ use bhippi_protocol::{
     QuestionAnswer, SessionCommand, SessionHandle, StartOptions, ToolKind, UserInput,
 };
 
-const TEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Generous: the first test also builds the fake agent, and other builds may load the PC.
+const TEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 fn fake_agent() -> &'static Path {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
