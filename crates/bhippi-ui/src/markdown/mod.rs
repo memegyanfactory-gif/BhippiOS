@@ -183,6 +183,12 @@ impl StreamingMarkdown {
     pub fn stable_len(&self) -> usize {
         self.stable_end
     }
+
+    /// How many leading blocks are parsed for good: later text no longer
+    /// changes them (all of them once the message is done).
+    pub fn stable_count(&self) -> usize {
+        self.stable.len()
+    }
 }
 
 /// The last offset at or after `from` (a line start outside any code fence)

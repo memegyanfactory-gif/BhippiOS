@@ -32,6 +32,7 @@ pub mod kit;
 pub mod limits;
 pub mod logos;
 pub mod markdown;
+pub mod render_stats;
 pub mod status;
 pub mod steps;
 pub mod syntax;

@@ -158,6 +158,11 @@ pub enum ChatDemo {
     Tasks,
     /// Claude finished planning and asks to go ahead: the plan card.
     PlanCard,
+    /// A long reply with tables streaming in about 30 pieces a second
+    /// (the "sidebar flickers while the AI writes" check).
+    StreamingTable,
+    /// A finished reply with a wide table (long inline-code names).
+    WideTable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,6 +297,7 @@ impl TranscriptList {
 
 impl Render for TranscriptList {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::render_stats::count("transcript_list");
         let chat = self.chat.clone();
         list(self.state.clone(), move |ix, window, cx| {
             chat.update(cx, |this, cx| this.render_item(ix, window, cx))
@@ -345,6 +351,11 @@ pub struct ChatView {
     split: HashSet<String>,
     /// Scrollbar drag in progress: where on the thumb it was grabbed (0–1).
     scrollbar_drag: Option<f32>,
+    /// The scrollbar as last painted, measured after the list's layout of
+    /// that frame (presses and drags use it).
+    scrollbar: Rc<Cell<Option<ScrollbarMetrics>>>,
+    /// The pointer is over the transcript (the scrollbar shows stronger).
+    transcript_hovered: bool,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
     user_scrolled: Rc<Cell<bool>>,
@@ -362,6 +373,8 @@ pub struct ChatView {
     born_epoch: u64,
     /// Redraws once a second while subagents run, for their elapsed times.
     ticker: Option<Task<()>>,
+    /// The `chat-streaming-table` smoke demo streaming its reply.
+    demo_stream: Option<Task<()>>,
     /// When each turn started and ended, and whether it failed.
     clock: TurnClock,
     /// The transcript cut into turns (refreshed with the rows).
@@ -496,6 +509,8 @@ impl ChatView {
             item_rows: Vec::new(),
             split: HashSet::new(),
             scrollbar_drag: None,
+            scrollbar: Rc::new(Cell::new(None)),
+            transcript_hovered: false,
             following: true,
             user_scrolled,
             expanded: HashSet::new(),
@@ -504,6 +519,7 @@ impl ChatView {
             born: HashMap::new(),
             born_epoch: 0,
             ticker: None,
+            demo_stream: None,
             clock: TurnClock::default(),
             spans: Vec::new(),
             dividers: Vec::new(),
@@ -724,6 +740,7 @@ impl ChatView {
             first = Some(first.map_or((ix, 0), |f| f.min((ix, 0))));
         }
         if let AgentEvent::MessageDelta { message_id, .. } = event {
+            crate::render_stats::count("delta");
             self.split.insert(message_id.clone());
         }
         let len_before = self.transcript.len();
@@ -944,6 +961,28 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::plan_turn(now));
             }
+            ChatDemo::StreamingTable => {
+                events.extend(earlier);
+                events.extend([
+                    (user("d-u2", "Which model sources can the loader read?"), now - 3_000),
+                    (status(ChatStatus::Running), now - 3_000),
+                ]);
+            }
+            ChatDemo::WideTable => {
+                events.extend(earlier);
+                events.extend([
+                    (user("d-u2", "Which model files does the studio use?"), now - 60_000),
+                    (status(ChatStatus::Running), now - 60_000),
+                    (
+                        AgentEvent::MessageDone {
+                            message_id: "d-a2".into(),
+                            text: demo::WIDE_TABLE_REPLY.into(),
+                        },
+                        now - 20_000,
+                    ),
+                    (status(ChatStatus::Done), now - 20_000),
+                ]);
+            }
             ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
                 events.extend(earlier);
                 events.extend([
@@ -1062,6 +1101,36 @@ impl ChatView {
             self.open_limits(window, cx);
             cx.notify();
             return;
+        }
+        if demo == ChatDemo::StreamingTable {
+            self.live = true;
+            self.demo_stream = Some(cx.spawn(async move |this, cx| {
+                // 6 characters every 33 ms: about 30 deltas a second, as a
+                // fast agent streams (the reply takes about 12 s).
+                let text = demo::STREAMED_TABLE_REPLY;
+                let mut at = 0;
+                while at < text.len() {
+                    cx.background_executor().timer(Duration::from_millis(33)).await;
+                    let mut end = (at + 6).min(text.len());
+                    while !text.is_char_boundary(end) {
+                        end += 1;
+                    }
+                    let delta = AgentEvent::MessageDelta {
+                        message_id: "d-a2".into(),
+                        text: text[at..end].to_string(),
+                    };
+                    at = end;
+                    if this.update(cx, |this, cx| this.push(&delta, cx)).is_err() {
+                        return;
+                    }
+                }
+                let done = AgentEvent::MessageDone { message_id: "d-a2".into(), text: text.into() };
+                this.update(cx, |this, cx| {
+                    this.push(&done, cx);
+                    this.push(&AgentEvent::Status { status: ChatStatus::Done }, cx);
+                })
+                .ok();
+            }));
         }
         if demo == ChatDemo::Queue {
             for text in ["Also update the user guide.", "Then commit it."] {
@@ -1657,7 +1726,7 @@ impl ChatView {
     }
 }
 
-/// Where the scrollbar's thumb sits, from the list's last layout. Positions
+/// Where the scrollbar's thumb sits, from the list's layout. Positions
 /// count rows (with the share of the top row scrolled past), because a long
 /// chat's off-screen rows are never measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1673,65 +1742,101 @@ struct ScrollbarMetrics {
 
 const MIN_THUMB: f32 = 28.;
 
+/// Measures the scrollbar from the list's current layout. Only valid once
+/// the list laid out this frame: right after a streamed delta the rows it
+/// changed are not measured yet (the thumb used to shrink, jump to the top
+/// of the live message or vanish for that frame), so it is called while
+/// painting, after the list.
+fn measure_scrollbar(state: &ListState) -> Option<ScrollbarMetrics> {
+    let count = state.item_count();
+    let viewport = state.viewport_bounds();
+    let track = f32::from(viewport.size.height);
+    if count == 0 || track <= MIN_THUMB {
+        return None;
+    }
+    let (view_top, view_bottom) = (viewport.top(), viewport.bottom());
+    let top = state.logical_scroll_top();
+    let mut visible = 0.;
+    let mut first_frac = 0.;
+    for ix in top.item_ix..count.min(top.item_ix + 400) {
+        let Some(bounds) = state.bounds_for_item(ix) else { break };
+        if bounds.top() >= view_bottom {
+            break;
+        }
+        let height = f32::from(bounds.size.height);
+        if height <= 0. {
+            continue;
+        }
+        let shown = f32::from(bounds.bottom().min(view_bottom) - bounds.top().max(view_top));
+        visible += (shown / height).clamp(0., 1.);
+        if ix == top.item_ix {
+            first_frac = (f32::from(top.offset_in_item) / height).clamp(0., 1.);
+        }
+    }
+    let scrollable = count as f32 - visible;
+    if visible <= 0. || scrollable <= 0.01 {
+        return None;
+    }
+    let thumb = (track * visible / count as f32).clamp(MIN_THUMB, track);
+    let at = ((top.item_ix as f32 + first_frac) / scrollable).clamp(0., 1.);
+    Some(ScrollbarMetrics {
+        track_top: f32::from(view_top),
+        track,
+        thumb_top: (track - thumb) * at,
+        thumb,
+        scrollable,
+    })
+}
+
 // The transcript's scrollbar.
 impl ChatView {
+    /// The scrollbar as last painted.
     fn scrollbar_metrics(&self) -> Option<ScrollbarMetrics> {
-        let count = self.rows.len();
-        let viewport = self.list_state.viewport_bounds();
-        let track = f32::from(viewport.size.height);
-        if count == 0 || track <= MIN_THUMB {
-            return None;
-        }
-        let (view_top, view_bottom) = (viewport.top(), viewport.bottom());
-        let top = self.list_state.logical_scroll_top();
-        let mut visible = 0.;
-        let mut first_frac = 0.;
-        for ix in top.item_ix..count.min(top.item_ix + 400) {
-            let Some(bounds) = self.list_state.bounds_for_item(ix) else { break };
-            if bounds.top() >= view_bottom {
-                break;
-            }
-            let height = f32::from(bounds.size.height);
-            if height <= 0. {
-                continue;
-            }
-            let shown = f32::from(bounds.bottom().min(view_bottom) - bounds.top().max(view_top));
-            visible += (shown / height).clamp(0., 1.);
-            if ix == top.item_ix {
-                first_frac = (f32::from(top.offset_in_item) / height).clamp(0., 1.);
-            }
-        }
-        let scrollable = count as f32 - visible;
-        if visible <= 0. || scrollable <= 0.01 {
-            return None;
-        }
-        let thumb = (track * visible / count as f32).clamp(MIN_THUMB, track);
-        let at = ((top.item_ix as f32 + first_frac) / scrollable).clamp(0., 1.);
-        Some(ScrollbarMetrics {
-            track_top: f32::from(view_top),
-            track,
-            thumb_top: (track - thumb) * at,
-            thumb,
-            scrollable,
-        })
+        self.scrollbar.get()
     }
 
     fn render_scrollbar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let metrics = self.scrollbar_metrics()?;
         let dragging = self.scrollbar_drag.is_some();
         let color: Hsla = theme.text_faint.into();
+        let color = color.opacity(match (dragging, self.transcript_hovered) {
+            (true, _) => 0.75,
+            (false, true) => 0.5,
+            (false, false) => 0.3,
+        });
         let entity = cx.entity().downgrade();
-        let thumb = div()
-            .absolute()
-            .top(px(metrics.thumb_top))
-            .right(px(2.))
-            .w(px(6.))
-            .h(px(metrics.thumb))
-            .rounded_full()
-            .bg(color.opacity(if dragging { 0.75 } else { 0.3 }))
-            .group_hover("transcript", move |s| {
-                s.bg(color.opacity(if dragging { 0.75 } else { 0.5 }))
-            });
+        let (state, painted) = (self.list_state.clone(), self.scrollbar.clone());
+        // Following a reply as it streams, the content only grows: the thumb
+        // only shrinks (a tall block coming into view must not swell it).
+        let streaming = self.following && self.busy();
+        // Measured and drawn while painting: the list (an earlier sibling)
+        // has laid out this frame's rows by then.
+        let thumb = gpui::canvas(
+            move |_, _, _| {
+                let mut metrics = measure_scrollbar(&state);
+                if streaming
+                    && let (Some(new), Some(old)) = (metrics.as_mut(), painted.get())
+                    && (new.track - old.track).abs() < 0.5
+                    && new.thumb > old.thumb
+                {
+                    new.thumb = old.thumb;
+                    new.thumb_top = new.track - new.thumb;
+                }
+                painted.set(metrics);
+                metrics
+            },
+            move |bounds, metrics, window, _| {
+                let Some(m) = metrics else { return };
+                let thumb = gpui::Bounds::new(
+                    gpui::point(bounds.right() - px(8.), px(m.track_top + m.thumb_top)),
+                    gpui::size(px(6.), px(m.thumb)),
+                );
+                window.paint_quad(gpui::fill(thumb, color).corner_radii(px(3.)));
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
         Some(
             div()
                 .id("transcript-scrollbar")
@@ -1743,8 +1848,10 @@ impl ChatView {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.scrollbar_press(f32::from(event.position.y), cx);
+                        if this.scrollbar_metrics().is_some() {
+                            cx.stop_propagation();
+                            this.scrollbar_press(f32::from(event.position.y), cx);
+                        }
                     }),
                 )
                 .child(thumb)
@@ -1841,6 +1948,7 @@ const TOP_FADE: f32 = 24.;
 
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::render_stats::count("chat_view");
         let theme = active_theme(window, cx);
         if self.user_scrolled.take() {
             self.following = self.is_at_bottom();
@@ -1849,7 +1957,6 @@ impl Render for ChatView {
         if std::mem::take(&mut self.focus_input_next) {
             self.focus_input(window, cx);
         }
-        // From the last layout, before following moves the scroll position.
         let scrollbar = self.render_scrollbar(&theme, cx);
         if self.following {
             self.list_state
@@ -1874,7 +1981,12 @@ impl Render for ChatView {
             } else {
                 div()
                     .id("transcript")
-                    .group("transcript")
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if this.transcript_hovered != *hovered {
+                            this.transcript_hovered = *hovered;
+                            cx.notify();
+                        }
+                    }))
                     .relative()
                     .flex()
                     .flex_col()
@@ -2040,6 +2152,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        crate::render_stats::count("row");
         let theme = active_theme(window, cx);
         let last_row = row_ix + 1 == self.rows.len();
         let Some(Row { item: ix, block, extra }) = self.rows.get(row_ix).copied() else {
@@ -2087,8 +2200,15 @@ impl ChatView {
                     font_size: px(ui_prefs(cx).chat_text_size),
                     code_font_size: px(ui_prefs(cx).chat_text_size - 2.),
                     line_height: 1.55,
+                    text_system: cx.text_system().clone(),
+                    // Only the unfinished tail still changes.
+                    streaming: !message.done
+                        && self
+                            .markdown
+                            .get(&message.message_id)
+                            .is_none_or(|m| block >= m.stable_count()),
                 };
-                let id = format!("md-{}", message.message_id);
+                let id = format!("md-{}-{}", cx.entity_id(), message.message_id);
                 match self.markdown.get(&message.message_id).and_then(|m| m.block(block)) {
                     Some(parsed) => {
                         render_markdown_block(&id, block, parsed, &style).into_any_element()
@@ -2113,8 +2233,14 @@ impl ChatView {
                             font_size: px(ui_prefs(cx).chat_text_size - 1.),
                             code_font_size: px(ui_prefs(cx).chat_text_size - 3.),
                             line_height: 1.5,
+                            text_system: cx.text_system().clone(),
+                            streaming: false,
                         };
-                        let body = render_markdown(&format!("md-{key}"), parsed.blocks(), &style);
+                        let body = render_markdown(
+                            &format!("md-{}-{key}", cx.entity_id()),
+                            parsed.blocks(),
+                            &style,
+                        );
                         brief_card(from, body, &theme).into_any_element()
                     }
                     None => {
@@ -2164,7 +2290,7 @@ impl ChatView {
                 if message.text.trim().is_empty() {
                     return div().into_any_element();
                 }
-                let id = format!("md-{}", message.message_id);
+                let id = format!("md-{}-{}", cx.entity_id(), message.message_id);
                 if !self.markdown.contains_key(&message.message_id) {
                     self.markdown.insert(message.message_id.clone(), StreamingMarkdown::default());
                 }
@@ -2179,6 +2305,8 @@ impl ChatView {
                     font_size: px(ui_prefs(cx).chat_text_size),
                     code_font_size: px(ui_prefs(cx).chat_text_size - 2.),
                     line_height: 1.55,
+                    text_system: cx.text_system().clone(),
+                    streaming: !message.done,
                 };
                 render_markdown(&id, parsed.blocks(), &style).into_any_element()
             }

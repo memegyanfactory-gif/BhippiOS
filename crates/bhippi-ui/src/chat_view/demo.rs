@@ -350,3 +350,50 @@ pub fn plan_turn(now: i64) -> Timed {
         (status(ChatStatus::Waiting), t0 + 31 * s),
     ]
 }
+
+/// A long reply with paragraphs and two tables (links, inline code), streamed
+/// in small pieces by the `chat-streaming-table` smoke demo.
+pub const STREAMED_TABLE_REPLY: &str = "I went through every model source the studio pulls \
+from and checked which ones the loader can read today. Short version: the **docs** and \
+the wiki cover most of it, and two sources still need the built-in loader.\n\n\
+| Source | Where it lives | Notes |\n\
+|---|---|---|\n\
+| [docs](https://example.com/docs) | `docs/models.md` | The list the loader reads at start-up |\n\
+| [wiki](https://example.com/wiki) | revenue | Kept by the studio team, updated weekly |\n\
+| [Krea collection](https://example.com/krea) | `models/krea/` | Two checkpoints and a LoRA |\n\
+| Civitai | `models/civitai/` | Downloaded by hand; names are not stable |\n\
+| Built-in loader; legacy path | `loaders/builtin.rs` | Only for the old `.ckpt` files |\n\n\
+The loader walks these in order and stops at the first match, so a stale entry in the \
+docs hides a newer file further down. I'd move the Civitai folder behind the Krea one and \
+drop the legacy path once the last `.ckpt` file is converted.\n\n\
+Here is what each step of the conversion costs on this machine:\n\n\
+| Step | Time | Disk |\n\
+|---|---:|---:|\n\
+| Read the checkpoint | 12 s | 6.4 GB |\n\
+| Convert to safetensors | 48 s | 6.4 GB |\n\
+| Verify hashes | 9 s | 0 GB |\n\
+| Remove the old file | 1 s | -6.4 GB |\n\n\
+After that the loader needs no special case for old files. The tests in \
+`loaders/tests.rs` already cover the safetensors path, so nothing else has to change. \
+If you want, I can also add a check to the start-up log that names any source the loader \
+skipped, so a stale docs entry shows up right away instead of silently winning.\n\n\
+One more thing: the Krea collection's LoRA is tagged for the 1.5 base, but the studio \
+runs the XL base now. It still loads, but the output drifts. I'd retrain it or drop it \
+from the default set.";
+
+/// The "Used by the anime studio" table from a finished reply: long inline
+/// code names in a narrow middle column, and a warning row with bold text.
+pub const WIDE_TABLE_REPLY: &str = "There are no checkpoint, ControlNet or classic upscaler \
+files apart from those listed below.\n\n\
+**Used by the anime studio:**\n\n\
+| Kind | File | Size |\n\
+|---|---|---|\n\
+| Video model | `minimax_h3_ref2va_pruned_int8_convrot` | 20.97 GB |\n\
+| LoRA | `minimax_h3_ref2v_turbo_4step_comfyui_bf16` | 1.90 GB |\n\
+| Text encoder | `qwen3vl_32b_minimax_h3_nvfp4` | 15.60 GB |\n\
+| VAE | `minimax_h3_video_vae_fp16` / `minimax_h3_audio_vae_fp32` | 0.61 / 0.13 GB |\n\
+| Image model | \u{26a0}\u{fe0f} `krea2_turbo_int8_convrot` **is only a partial download \
+(0.45 of 11.2 GB); the studio cannot load it until the rest is fetched** | 0.45 GB |\n\
+| Text encoder | `qwen3vl_4b_fp8_scaled` (for Krea 2) | 5.24 GB |\n\
+| VAE | `qwen_image_vae` (for Krea 2 and AuraFlow) | 0.25 GB |\n\n\
+**Used by thumbnails only:** the small `taesd` decoder.";

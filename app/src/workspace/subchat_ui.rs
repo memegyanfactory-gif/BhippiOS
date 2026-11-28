@@ -279,6 +279,15 @@ impl Workspace {
     }
 
     /// The smoke run: every dot state on the existing chats (in memory only).
+    /// The smoke run: shows one chat as working in the sidebar (its dot,
+    /// the row's moving dash and the connector's flowing dots), in memory.
+    pub fn demo_chat_running(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.id == chat_id) {
+            chat.status = bhippi_protocol::ChatStatus::Running;
+        }
+        cx.notify();
+    }
+
     pub fn demo_status_dots(&mut self, cx: &mut Context<Self>) {
         use bhippi_protocol::ChatStatus;
         let states = [

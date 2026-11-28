@@ -396,6 +396,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        bhippi_ui::render_stats::count("sidebar");
         let (nav, panel) = self.sidebar_openness(Instant::now());
         self.connector.tile.set(None);
         self.connector.header.set(None);

@@ -146,6 +146,12 @@
 //!   Delete per row), `archived-chats-confirm` (the first row's "Delete
 //!   forever?" open; nothing is deleted), `handoff-search` (the Hand off
 //!   dialog on Sun with "mer" typed in its chat search).
+//!   Transcript rendering (2026-11-28): `chat-streaming-table` (the focused
+//!   chat alone, a long reply with two tables streaming in at about 30
+//!   deltas a second for about 12 s; with `BHIPPI_RENDER_STATS=1` the
+//!   views drawn per second are printed), `chat-wide-table` (a finished
+//!   reply with a table of long inline-code file names, chat alone) and
+//!   `chat-wide-table-split` (the same in a narrow split pane).
 //!   `splash`: the launch splash over the app window (cloaked meanwhile),
 //!   with the start-up steps a cold launch reports, then its finale onto
 //!   the app (about 5 s in all).
@@ -288,8 +294,13 @@ pub fn run(
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
-                    | "chat-tasks" | "plan-card" => {
+                    | "chat-tasks" | "plan-card" | "chat-streaming-table" | "chat-wide-table"
+                    | "chat-wide-table-split" => {
                         let demo = match show.as_str() {
+                            "chat-streaming-table" => bhippi_ui::ChatDemo::StreamingTable,
+                            "chat-wide-table" | "chat-wide-table-split" => {
+                                bhippi_ui::ChatDemo::WideTable
+                            }
                             "home" => bhippi_ui::ChatDemo::Home,
                             "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
                             "chat-working" => bhippi_ui::ChatDemo::Working,
@@ -316,14 +327,45 @@ pub fn run(
                                 | "chat-tasks"
                                 | "plan-card"
                                 | "home-draft"
+                                | "chat-streaming-table"
+                                | "chat-wide-table"
                         ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        // Two chats side by side: the table in a narrow pane.
+                        if show == "chat-wide-table-split" {
+                            let (open, focused) = workspace.open_chats();
+                            if let Some(id) = focused.clone() {
+                                workspace.show_alone_with_tab(&id, "", window, cx);
+                            }
+                            if let Some(other) = open.into_iter().find(|id| Some(id) != focused.as_ref())
+                            {
+                                workspace.open_chat(&other, crate::workspace::OpenMode::Split, window, cx);
+                            }
                         }
                         if let Some(view) =
                             workspace.open_chats().1.and_then(|id| workspace.chat_view(&id).cloned())
                         {
                             view.update(cx, |v, cx| v.demo(demo, window, cx));
+                        }
+                        // The narrow pane shows the table, not the end of the reply.
+                        if show == "chat-wide-table-split"
+                            && let Some(view) = workspace
+                                .open_chats()
+                                .1
+                                .and_then(|id| workspace.chat_view(&id).cloned())
+                        {
+                            view.update(cx, |v, cx| {
+                                v.scroll_to_top(cx);
+                                v.scroll_by(gpui::px(420.), cx);
+                            });
+                        }
+                        // While the reply streams the chat is working, as for a real agent.
+                        if show == "chat-streaming-table"
+                            && let Some(id) = workspace.open_chats().1
+                        {
+                            workspace.demo_chat_running(&id, cx);
                         }
                     }
                     "machine-menu" => workspace.demo_bottom_menu(false, cx),
