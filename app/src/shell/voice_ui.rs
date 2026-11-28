@@ -79,6 +79,8 @@ pub struct VoiceState {
     pub download: Option<Download>,
     /// The chat composer being dictated into.
     pub compose: Option<gpui::WeakEntity<bhippi_ui::ChatView>>,
+    /// Settings › Voice › Wake word and Stop phrase, being typed or recorded.
+    pub phrases: super::voice_phrases::PhraseUi,
 }
 
 /// The audio devices Settings › Voice offers.
@@ -224,8 +226,9 @@ impl Shell {
                 self.orchestrator.listening = true;
             }
             VoiceEvent::Wake(WakeEvent::End) => {
-                // "Chamunda end" also takes the PC back from the Orchestrator.
-                self.stop_computer("\"Chamunda end\"", cx);
+                // The stop phrase also takes the PC back from the Orchestrator.
+                let said = format!("\"{}\"", self.voice.settings.stop_phrase);
+                self.stop_computer(&said, cx);
                 if let Some(service) = &self.voice.service {
                     service.stop_speaking();
                 }
@@ -384,11 +387,23 @@ impl Shell {
         if busy {
             return;
         }
-        self.orchestrator.spoken = Some(id);
-        if self.voice.settings.speak_replies
-            && let Some(service) = &self.voice.service
-        {
-            service.speak(&text);
+        self.orchestrator.spoken = Some(id.clone());
+        if !self.voice.settings.speak_replies || self.voice.service.is_none() {
+            return;
+        }
+        // Only the gist is read: the spoken line, a short reply, or a gist made first.
+        match bhippi_protocol::spoken::spoken_plan(&text, true) {
+            bhippi_protocol::spoken::SpokenPlan::Say(line) => {
+                if let Some(service) = &self.voice.service
+                    && !line.is_empty()
+                {
+                    service.speak(&line);
+                }
+            }
+            bhippi_protocol::spoken::SpokenPlan::Gist => {
+                self.make_gist(id, text, super::voice_talk::GistTo::Speak, cx);
+            }
+            bhippi_protocol::spoken::SpokenPlan::Wait => {}
         }
     }
 
@@ -417,7 +432,7 @@ impl Shell {
         } else if self.orchestrator.listening {
             "Listening".to_string()
         } else if self.voice.settings.wake {
-            "Mic on · \u{201c}Chamunda\u{201d}".to_string()
+            format!("Mic on · \u{201c}{}\u{201d}", self.voice.settings.wake_word)
         } else {
             "Mic on".to_string()
         };
@@ -475,7 +490,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let _ = window;
         let s = self.voice.settings.clone();
         if self.voice.mic_name.is_none() && self.voice.service.is_some() {
             // Reads the device list only; nothing is opened.
@@ -528,6 +542,8 @@ impl Shell {
             format!("Always uses {}.", resolved.engine.label())
         };
         let model_control = self.render_model_control(cx);
+        let [wake_row, stop_row] = self.render_phrase_rows(window, cx);
+        let mut phrase_rows = [Some(wake_row), Some(stop_row)];
 
         let silence = s.silence_ms;
         let sensitivity = s.wake_sensitivity;
@@ -669,9 +685,10 @@ impl Shell {
                     ),
                     setting_row(
                         "Speak replies",
-                        "Reads the Orchestrator's replies aloud, sentence by sentence as they \
-                         are written. Talking over it (or pressing the orb) stops it and Bhippi \
-                         listens; its own voice coming back from the speakers is ignored.",
+                        "Reads the gist of each Orchestrator reply aloud: its short spoken line \
+                         (one or two sentences); the full reply stays in the chat. Talking over \
+                         it (or pressing the orb) stops it and Bhippi listens; its own voice \
+                         coming back from the speakers is ignored.",
                         toggle("voice-speak", s.speak_replies)
                             .on_click(cx.listener(save(|s| s.speak_replies = !s.speak_replies))),
                     ),
@@ -710,8 +727,11 @@ impl Shell {
                     ),
                     setting_row(
                         "Stop listening after",
-                        "A conversation ends when nobody speaks for this long (Bhippi says \
-                         so). Say \u{201c}Chamunda\u{201d} or press the mic to start again.",
+                        format!(
+                            "A conversation ends when nobody speaks for this long (Bhippi says \
+                             so). Say \u{201c}{}\u{201d} or press the mic to start again.",
+                            s.wake_word
+                        ),
                         stepper(
                             "no-speech",
                             format!("{} s", s.no_speech_s),
@@ -750,6 +770,7 @@ impl Shell {
                     ),
                 ],
             ))
+            .child(self.render_personality_section(cx))
             .child(section(
                 "Speech recognition",
                 [
@@ -792,13 +813,19 @@ impl Shell {
                 "Wake word",
                 [
                     setting_row(
-                        "\u{201c}Chamunda\u{201d}",
-                        "Say \u{201c}Chamunda\u{201d} to open the Orchestrator and listen, \
-                         \u{201c}Chamunda end\u{201d} to stop. Keeps the mic open; what you say is \
-                         dropped unless it is the wake word.",
+                        "Listen for the wake word",
+                        format!(
+                            "Say \u{201c}{}\u{201d} to open the Orchestrator and start a \
+                             conversation; \u{201c}{}\u{201d} ends it (also mid-reply, and \
+                             \u{201c}{} end\u{201d} still works). Keeps the mic open; what you say \
+                             is dropped unless it is the wake word.",
+                            s.wake_word, s.stop_phrase, s.wake_word
+                        ),
                         toggle("voice-wake", s.wake)
                             .on_click(cx.listener(save(|s| s.wake = !s.wake))),
                     ),
+                    phrase_rows[0].take().unwrap_or_else(|| div().into_any_element()),
+                    phrase_rows[1].take().unwrap_or_else(|| div().into_any_element()),
                     setting_row(
                         "Sensitivity",
                         "Looser wakes on rougher matches (more false wakes); stricter misses more.",

@@ -8,6 +8,7 @@ mod events;
 mod limits;
 mod planets;
 mod records;
+pub mod spoken;
 
 pub use adapter::*;
 pub use events::*;

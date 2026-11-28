@@ -46,12 +46,14 @@ pub use ask::ask_agent;
 /// app writes it ("on"), the core reads it when it starts a session.
 pub const BYPASS_ALLOWED_SETTING: &str = "permissions.bypass_allowed";
 pub mod app_nav;
+pub mod brain;
 pub mod brief;
 mod hub;
 pub mod orchestrator;
 pub mod prices;
 pub mod projects;
 pub mod providers;
+pub mod redact;
 mod scheduler;
 pub mod subchats;
 mod worktree;
@@ -893,6 +895,54 @@ fn handoff_reports(
         .collect()
 }
 
+/// The environment of the chat's own account (its config folder or key),
+/// as its turns use; empty for an agent without accounts.
+pub(crate) fn chat_env(
+    store: &Store,
+    secrets: &dyn SecretStore,
+    chat_id: &str,
+) -> Vec<(String, String)> {
+    store
+        .chat_account_id(chat_id)
+        .ok()
+        .flatten()
+        .and_then(|id| store.account(&id).ok().flatten())
+        .and_then(|a| accounts::account_env_with(&a, secrets).ok())
+        .unwrap_or_default()
+}
+
+/// The brain's context for an Orchestrator turn, when its live session
+/// does not have this version yet (a new session, or the memories, the
+/// personality or the memory switch changed); `None` for other chats.
+fn brain_prefix(
+    inner: &Inner,
+    chat_id: &str,
+    sent: &mut Option<u64>,
+    message: &str,
+) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let store = lock(&inner.store);
+    let chat = store.chat(chat_id).ok().flatten()?;
+    if !store.is_hidden_project(&chat.project_id).unwrap_or(false) {
+        return None;
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    brain::enabled(&store).hash(&mut hasher);
+    let (style, notes) = brain::personality(&store);
+    (style.as_str(), notes).hash(&mut hasher);
+    for memory in store.list_memories().unwrap_or_default() {
+        if !memory.kind.is_history() {
+            (memory.id, memory.updated_at).hash(&mut hasher);
+        }
+    }
+    let version = hasher.finish();
+    if *sent == Some(version) {
+        return None;
+    }
+    *sent = Some(version);
+    Some(brain::context_block(&store, message, inner.clock.now_millis()))
+}
+
 /// The latest non-empty finished reply in the chat.
 fn latest_reply(store: &Store, chat_id: &str) -> Option<String> {
     store.events_of_type(chat_id, "message-done").ok().and_then(|events| {
@@ -1031,9 +1081,19 @@ impl Inner {
         let mut reports = Vec::new();
         // Chats whose agent should now get its sub-chats' results.
         let mut deliver = Vec::new();
+        // A turn just ended: (ok) for the brain.
+        let mut turn_ended = None;
         {
             let mut store = lock(&self.store);
             if let AgentEvent::Status { status } = &event {
+                let was = store.chat(chat_id).ok().flatten().map(|c| c.status);
+                let working = matches!(
+                    was,
+                    Some(ChatStatus::Running | ChatStatus::Queued | ChatStatus::Waiting)
+                );
+                if working && hub::is_settled(*status) {
+                    turn_ended = Some(*status != ChatStatus::Error);
+                }
                 let (cards, parents) = subchat_turn_end(&store, chat_id, *status);
                 reports.extend(cards);
                 deliver = parents;
@@ -1086,6 +1146,12 @@ impl Inner {
         if matches!(event, AgentEvent::Status { status: ChatStatus::Idle | ChatStatus::Done }) {
             self.name_branch_when_understood(chat_id);
         }
+        if let Some(ok) = turn_ended {
+            let handed_from = reports.iter().find_map(|(source, report)| {
+                matches!(report, AgentEvent::HandoffReport { .. }).then(|| source.clone())
+            });
+            self.brain_turn_end(chat_id, ok, handed_from.as_deref());
+        }
         let _ = self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq });
         // "Venus finished: …" in each source chat.
         for (source, report) in reports {
@@ -1132,13 +1198,7 @@ impl Inner {
                 return;
             };
             // The chat's own account (its config folder or key), as its turns use.
-            let env = store
-                .chat_account_id(chat_id)
-                .ok()
-                .flatten()
-                .and_then(|id| store.account(&id).ok().flatten())
-                .and_then(|a| accounts::account_env_with(&a, &*self.secrets).ok())
-                .unwrap_or_default();
+            let env = chat_env(&store, &*self.secrets, chat_id);
             let request = store
                 .events_of_type(chat_id, "user-message")
                 .ok()
@@ -1191,6 +1251,113 @@ impl Inner {
                 }
             }
             lock(&NAMING).retain(|id| id != &chat_id);
+        });
+    }
+
+    /// A turn ended (`ok`: not in an error). The Orchestrator learns from
+    /// the exchange; any other chat's turn is recorded as activity ("Mercury
+    /// in Atlas finished: ..."). Nothing happens while memory is off.
+    fn brain_turn_end(&self, chat_id: &str, ok: bool, handed_from: Option<&str>) {
+        let mut store = lock(&self.store);
+        if !brain::enabled(&store) {
+            return;
+        }
+        let Ok(Some(chat)) = store.chat(chat_id) else { return };
+        if store.is_hidden_project(&chat.project_id).unwrap_or(false) {
+            drop(store);
+            if ok {
+                self.learn_from_turn(chat_id);
+            }
+            return;
+        }
+        let name_of = |id: &str| store.chat(id).ok().flatten().map(|c| c.planet_name);
+        let project = store.project(&chat.project_id).ok().flatten().map(|p| p.name);
+        let subject =
+            format!("{} in {}", chat.planet_name, project.as_deref().unwrap_or("a project"));
+        let agent = self
+            .adapters
+            .get(&chat.agent_id)
+            .map_or(chat.agent_id.clone(), |a| a.display_name().to_string());
+        let mut how = vec![agent];
+        if chat.origin.is_subchat()
+            && let Some(parent) = chat.parent_chat_id.as_deref().and_then(name_of)
+        {
+            how.push(format!("sub-chat of {parent}"));
+        }
+        if let Some(from) = handed_from.and_then(name_of) {
+            how.push(format!("handed off from {from}"));
+        }
+        let summary = latest_reply(&store, chat_id)
+            .map(|r| brain::activity_summary(&r))
+            .filter(|s| !s.is_empty());
+        let how = how.join(", ");
+        let text = match (ok, summary) {
+            (true, Some(summary)) => format!("{subject} ({how}) finished: {summary}"),
+            (true, None) => format!("{subject} ({how}) finished a turn"),
+            (false, _) => format!("{subject} ({how}) stopped with an error"),
+        };
+        let now = self.clock.now_millis();
+        if let Err(err) =
+            brain::record_activity(&mut store, &subject, &text, Some(&chat.project_id), now)
+        {
+            eprintln!("could not record activity: {err}");
+        }
+    }
+
+    /// After an Orchestrator exchange: its own agent (model and account)
+    /// says what to remember, as checked operations (see [`brain`]). One at
+    /// a time; offline (`BHIPPI_OFFLINE`, smoke runs) nothing is asked.
+    fn learn_from_turn(&self, chat_id: &str) {
+        static LEARNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if std::env::var_os("BHIPPI_OFFLINE").is_some() {
+            return;
+        }
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        let (prompt, ids, agent_id, model, env) = {
+            let store = lock(&self.store);
+            let Ok(Some(chat)) = store.chat(chat_id) else { return };
+            let user = store
+                .events_of_type(chat_id, "user-message")
+                .ok()
+                .and_then(|events| {
+                    events.into_iter().rev().find_map(|e| match e {
+                        AgentEvent::UserMessage { text, .. } if !text.trim().is_empty() => {
+                            Some(text)
+                        }
+                        _ => None,
+                    })
+                })
+                .unwrap_or_default();
+            // Sub-chat results handed to the Orchestrator are not the user talking.
+            if user.trim().is_empty() || user.starts_with("[Bhippi]") {
+                return;
+            }
+            let reply = latest_reply(&store, chat_id).unwrap_or_default();
+            let memories = store.list_memories().unwrap_or_default();
+            let (prompt, ids) =
+                brain::learning_prompt(&user, &brain::reply_for_learning(&reply), &memories);
+            let env = chat_env(&store, &*self.secrets, chat_id);
+            (prompt, ids, chat.agent_id, chat.model, env)
+        };
+        let Some(adapter) = self.adapters.get(&agent_id).cloned() else { return };
+        if LEARNING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let store = self.store.clone();
+        runtime.spawn(async move {
+            match ask::ask_agent(&adapter, &prompt, model.as_deref(), &env).await {
+                Ok(answer) => match brain::parse_ops(&answer, &ids) {
+                    Ok(ops) if !ops.is_empty() => {
+                        if let Err(err) = brain::apply_ops(&mut lock(&store), &ops) {
+                            eprintln!("could not update the memory: {err}");
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(why) => eprintln!("{agent_id}'s memory answer was refused: {why}"),
+                },
+                Err(why) => eprintln!("{agent_id} could not update the memory: {why}"),
+            }
+            LEARNING.store(false, std::sync::atomic::Ordering::SeqCst);
         });
     }
 
@@ -1551,6 +1718,9 @@ struct ChatActor {
     /// Approvals answered by an allow rule whose `Waiting` status (sent by
     /// the adapter right after the request) is not passed on.
     auto_allowed: usize,
+    /// The Orchestrator's live session has the brain's context of this
+    /// version (see [`brain_prefix`]); `None`: not yet.
+    brain_sent: Option<u64>,
 }
 
 impl ChatActor {
@@ -1780,6 +1950,16 @@ impl ChatActor {
             } else {
                 turn.text.clone()
             };
+            // The Orchestrator: who it is, how to speak, what it remembers.
+            let text = match brain_prefix(
+                &self.inner,
+                &self.target.chat_id,
+                &mut self.brain_sent,
+                &turn.text,
+            ) {
+                Some(context) => format!("{context}\n\n{text}"),
+                None => text,
+            };
             let sent = match &self.session {
                 Some(handle) => {
                     let input = UserInput { text, files: turn.files.clone() };
@@ -1791,6 +1971,7 @@ impl ChatActor {
                 self.in_turn = true;
             } else {
                 self.session = None;
+                self.brain_sent = None;
                 self.turn_failed("The agent stopped before it could take the message.".into());
             }
             return;
@@ -1838,6 +2019,7 @@ impl ChatActor {
             let _ = handle.commands.send(SessionCommand::Dispose).await;
         }
         self.session_target = None;
+        self.brain_sent = None;
     }
 
     /// Brings the live session in line with the target a message was sent
@@ -2038,6 +2220,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         waiting_until: None,
         resuming: false,
         auto_allowed: 0,
+        brain_sent: None,
     };
 
     loop {

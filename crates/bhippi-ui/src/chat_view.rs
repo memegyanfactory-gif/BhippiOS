@@ -6,6 +6,8 @@ mod attach;
 mod chrome;
 mod demo;
 mod dictation;
+mod file_cards;
+pub use file_cards::file_icon;
 mod limits_popover;
 mod picker;
 pub mod plan_review;
@@ -233,6 +235,9 @@ pub enum ChatViewEvent {
     OpenTask {
         task_id: String,
     },
+    /// A file card (or an edit step) was clicked: show the file in the
+    /// side view (its changes, for an edit).
+    OpenFile(crate::file_cards::FileCard),
     /// The user renamed the chat from its title menu.
     Rename(String),
     /// Dictation into this composer was stopped here (Enter, Esc, the mic):
@@ -261,6 +266,8 @@ enum Extra {
     Divider(i64),
     /// "Worked for 46s ⌄".
     Summary,
+    /// The files a finished turn created or changed, after its last item.
+    Files,
 }
 
 /// What a row is, for the space above it ([`ChatView::row_top`]).
@@ -321,6 +328,9 @@ pub struct ChatView {
     /// The header row (title, project, branch). Hosts whose title bar
     /// already names the chat hide it.
     show_header: bool,
+    /// Replies may start with a spoken line (`<say>…</say>`, the
+    /// Orchestrator): it shows as a quote above the answer, never the tags.
+    spoken_captions: bool,
     /// A small host (the Orchestrator bubble): a one-line empty state, a
     /// composer without the attach button and the model and mode row.
     compact: bool,
@@ -441,6 +451,12 @@ pub struct ChatView {
     plan_ui: Option<plan_review::PlanUi>,
     /// Focus the composer at the next draw (a card was just answered).
     focus_input_next: bool,
+    /// The chat's working folder (its worktree, when it has one): file
+    /// cards name folders relative to it.
+    folder: Option<PathBuf>,
+    /// The files each finished turn touched, by the turn's message id
+    /// (filled with the rows).
+    turn_files: HashMap<String, Vec<crate::file_cards::FileCard>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -497,6 +513,7 @@ impl ChatView {
             closable: false,
             highlighted: false,
             show_header: true,
+            spoken_captions: false,
             compact: false,
             bottom_corners: (px(0.), px(0.)),
             top_corners: (px(0.), px(0.)),
@@ -555,6 +572,8 @@ impl ChatView {
             question_ui: None,
             plan_ui: None,
             focus_input_next: false,
+            folder: None,
+            turn_files: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -602,6 +621,16 @@ impl ChatView {
     pub fn set_header_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.show_header != visible {
             self.show_header = visible;
+            cx.notify();
+        }
+    }
+
+    /// Replies' spoken lines (`<say>…</say>`) show as a caption quote above
+    /// the answer (the Orchestrator's chat).
+    pub fn set_spoken_captions(&mut self, on: bool, cx: &mut Context<Self>) {
+        if self.spoken_captions != on {
+            self.spoken_captions = on;
+            self.markdown.clear();
             cx.notify();
         }
     }
@@ -663,6 +692,25 @@ impl ChatView {
         }
     }
 
+    /// The chat's working folder (its worktree, when it has one), so file
+    /// cards name folders relative to it.
+    pub fn set_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.folder != folder {
+            self.folder = folder;
+            cx.notify();
+        }
+    }
+
+    /// The files the finished turns created or changed, oldest turn first.
+    pub fn changed_files(&self) -> Vec<crate::file_cards::FileCard> {
+        self.spans
+            .iter()
+            .filter_map(|span| self.turn_files.get(&span.message_id))
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
     pub fn set_branch(&mut self, branch: Option<SharedString>, cx: &mut Context<Self>) {
         if self.branch != branch {
             self.branch = branch;
@@ -697,6 +745,7 @@ impl ChatView {
             .collect();
         self.rows.clear();
         self.item_rows.clear();
+        self.turn_files.clear();
         self.rebuild_rows(0);
         self.list_state.reset(self.rows.len());
         self.born.clear();
@@ -852,6 +901,19 @@ impl ChatView {
 
     /// Fills the view with a made-up state for the smoke run's screenshots
     /// (in memory only: nothing is sent or stored).
+    /// The smoke run's file-card turn (created `todo.md`, edited two files)
+    /// on files in `dir`. In memory only: nothing is sent or stored.
+    pub fn demo_files(&mut self, dir: &str, cx: &mut Context<Self>) {
+        let events = demo::files_turn(bhippi_protocol::now_ms(), dir);
+        self.load_timed(events.into_iter().map(|(e, at)| (e, Some(at))).collect(), cx);
+    }
+
+    /// The files [`Self::demo_files`] works on: path in the folder, the text
+    /// before the turn (`None`: created by it) and after it.
+    pub fn demo_file_texts() -> &'static [(&'static str, Option<&'static str>, &'static str)] {
+        demo::FILES
+    }
+
     pub fn demo(&mut self, demo: ChatDemo, window: &mut Window, cx: &mut Context<Self>) {
         use bhippi_protocol::{ToolKind as K, now_ms};
         let now = now_ms();
@@ -1624,8 +1686,9 @@ impl ChatView {
         if !self.split.contains(&message.message_id) {
             return None;
         }
+        let text = shown_text(&message.text, self.spoken_captions);
         let parsed = self.markdown.entry(message.message_id.clone()).or_default();
-        Some(parsed.update(&message.text, message.done).unwrap_or(parsed.block_count()))
+        Some(parsed.update(&text, message.done).unwrap_or(parsed.block_count()))
     }
 
     /// How many list rows item `ix` takes: one per markdown block for a live
@@ -1663,6 +1726,7 @@ impl ChatView {
                 } else if self.is_folded(span)
                     && turns::is_activity(self.transcript.items(), item, span.answer_ix)
                 {
+                    self.push_turn_files(span_ix, item);
                     continue;
                 }
             }
@@ -1678,6 +1742,26 @@ impl ChatView {
             {
                 self.rows.push(Row { item, block: None, extra: Extra::Summary });
             }
+            if let Some(span_ix) = span {
+                self.push_turn_files(span_ix, item);
+            }
+        }
+    }
+
+    /// After a finished turn's last item: the row of the files it touched,
+    /// when it touched any.
+    fn push_turn_files(&mut self, span_ix: usize, item: usize) {
+        let span = &self.spans[span_ix];
+        if !span.finished || span.end != item + 1 {
+            return;
+        }
+        let cards = crate::file_cards::turn_files(&self.transcript, span.user_ix..span.end);
+        let id = span.message_id.clone();
+        if cards.is_empty() {
+            self.turn_files.remove(&id);
+        } else {
+            self.turn_files.insert(id, cards);
+            self.rows.push(Row { item, block: None, extra: Extra::Files });
         }
     }
 
@@ -2185,6 +2269,16 @@ impl ChatView {
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
                 return self.column_row(row.into_any_element(), top, last_row);
             }
+            Extra::Files => {
+                let Some(span) = self.span_at(ix).map(|s| self.spans[s].message_id.clone()) else {
+                    return div().into_any_element();
+                };
+                let Some(cards) = self.turn_files.get(&span).cloned() else {
+                    return div().into_any_element();
+                };
+                let content = self.file_cards(&format!("turn-{span}"), &cards, &theme, cx);
+                return self.column_row(content, top, last_row);
+            }
         }
         let content = match item {
             // One block of a live message.
@@ -2294,10 +2388,11 @@ impl ChatView {
                 if !self.markdown.contains_key(&message.message_id) {
                     self.markdown.insert(message.message_id.clone(), StreamingMarkdown::default());
                 }
+                let text = shown_text(&message.text, self.spoken_captions);
                 let Some(parsed) = self.markdown.get_mut(&message.message_id) else {
                     return div().into_any_element();
                 };
-                parsed.update(&message.text, message.done);
+                parsed.update(&text, message.done);
                 let style = MarkdownStyle {
                     theme,
                     font: font(FONT_UI),
@@ -2324,7 +2419,17 @@ impl ChatView {
                 }
             }
             TranscriptItem::Approval(approval) => {
-                approval_card(approval, &theme, cx).into_any_element()
+                // A file edit shows the file's card, never its text.
+                let file = crate::file_cards::proposed_file(
+                    approval.kind,
+                    &approval.title,
+                    approval.detail.as_deref(),
+                )
+                .map(|card| {
+                    let id = format!("approval-{}", approval.approval_id);
+                    self.file_cards(&id, std::slice::from_ref(&card), &theme, cx)
+                });
+                approval_card(approval, file, &theme, cx).into_any_element()
             }
             TranscriptItem::Question(card) => {
                 let card = card.clone();
@@ -2386,6 +2491,7 @@ impl ChatView {
         let kind = |row: &Row| match row.extra {
             Extra::Divider(_) => RowKind::Divider,
             Extra::Summary => RowKind::Step,
+            Extra::Files => RowKind::Card,
             Extra::None => match items.get(row.item) {
                 Some(TranscriptItem::User(_)) => RowKind::User,
                 Some(TranscriptItem::Assistant(_)) => RowKind::Prose,
@@ -2706,6 +2812,7 @@ fn chevron(open: bool, color: gpui::Rgba) -> gpui::Svg {
 
 fn approval_card(
     approval: &Approval,
+    file: Option<AnyElement>,
     theme: &Theme,
     cx: &mut Context<ChatView>,
 ) -> impl IntoElement {
@@ -2736,7 +2843,9 @@ fn approval_card(
                 .child(kind_badge(approval.kind, theme)),
         )
         .child(div().font_weight(FontWeight::MEDIUM).child(approval.title.clone()));
-    if let Some(detail) = approval.detail.as_ref().filter(|detail| !detail.is_empty()) {
+    if let Some(file) = file {
+        card = card.child(file);
+    } else if let Some(detail) = approval.detail.as_ref().filter(|detail| !detail.is_empty()) {
         let (detail, elided) = tail_lines(detail, 24);
         card = card.child(mono_block(detail, &mono, theme)).when(elided > 0, |card| {
             card.child(
@@ -3302,6 +3411,16 @@ pub fn elapsed_label(seconds: u64) -> String {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
         _ => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
+    }
+}
+
+/// A reply as the chat shows it: with spoken captions on, its `<say>` line
+/// becomes a quote above the answer (see `bhippi_protocol::spoken`).
+fn shown_text(text: &str, spoken_captions: bool) -> std::borrow::Cow<'_, str> {
+    if spoken_captions {
+        bhippi_protocol::spoken::display_text(text)
+    } else {
+        std::borrow::Cow::Borrowed(text)
     }
 }
 

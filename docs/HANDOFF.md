@@ -69,6 +69,12 @@ live activity line from Claude's own `task_summary`, messages sent mid-turn, tas
 second accounts sign in through a private browser window with the resolved CLI path; Bypass can be
 switched on in a running chat; compact background tasks; errors are logged.
 
+Brain (2026-11-28, branch work after 0.1.8): the Orchestrator has a memory (`bhippi-store`
+`memories` table, rules in `crates/bhippi-core/src/brain.rs`, Settings › Memory), learns after
+each exchange through its own agent (`ask_agent`), records chat activity, and gets a personality
+(Settings › Voice › Personality). Spoken replies are a short `<say>` gist
+(`crates/bhippi-protocol/src/spoken.rs`); the bubble shows it as a caption over the full answer.
+
 Smoke data folders are now unique per run (no more PID reuse); `%TEMP%hippi-smoke-*` were
 cleaned on 2026-11-28.
 

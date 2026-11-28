@@ -13,6 +13,9 @@ use bhippi_protocol::{
 pub use bhippi_protocol::{ChatOrigin, Handoff, HandoffStatus};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
+mod memory;
+pub use memory::{Memory, MemoryKind, MemorySource};
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("database error: {0}")]
@@ -145,6 +148,19 @@ const MIGRATIONS: &[&str] = &[
     ALTER TABLE accounts ADD COLUMN org_id TEXT;
     ALTER TABLE accounts ADD COLUMN org_name TEXT;
     ALTER TABLE accounts ADD COLUMN plan TEXT;
+",
+    // 8: the brain: what Bhippi remembers about the user (see `memory`).
+    "
+    CREATE TABLE memories (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL,
+        source TEXT NOT NULL,
+        project_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX memories_by_kind ON memories (kind, updated_at);
 ",
 ];
 
@@ -301,6 +317,15 @@ impl Store {
                 project_from_row,
             )
             .optional()?)
+    }
+
+    /// Whether the project is a hidden one (the Orchestrator's workspace).
+    pub fn is_hidden_project(&self, id: &str) -> Result<bool> {
+        let hidden: Option<i64> = self
+            .conn
+            .query_row("SELECT hidden FROM projects WHERE id = ?1", [id], |r| r.get(0))
+            .optional()?;
+        Ok(hidden.is_some_and(|h| h != 0))
     }
 
     /// The hidden project at `path` (made on first use): a folder chats can
