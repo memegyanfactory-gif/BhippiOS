@@ -945,16 +945,37 @@ impl Workspace {
                             line_height: 1.6,
                             text_system: cx.text_system().clone(),
                             streaming: false,
+                            on_local_link: None,
                         };
+                        // A visible, draggable bar beside the rendered page.
+                        let bar = bhippi_ui::scrollbar::for_handle(
+                            "file-view-preview-vbar",
+                            bhippi_ui::scrollbar::Axis::Vertical,
+                            &view.scroll,
+                            theme,
+                            window,
+                            cx,
+                        );
                         div()
-                            .id("file-view-preview")
+                            .relative()
                             .flex_1()
                             .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&view.scroll)
-                            .px(px(24.))
-                            .py(px(20.))
-                            .child(markdown::render_markdown("file-view-md", blocks.iter(), &style))
+                            .min_h_0()
+                            .child(
+                                div()
+                                    .id("file-view-preview")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&view.scroll)
+                                    .px(px(24.))
+                                    .py(px(20.))
+                                    .child(markdown::render_markdown(
+                                        "file-view-md",
+                                        blocks.iter(),
+                                        &style,
+                                    )),
+                            )
+                            .children(bar)
                             .into_any_element()
                     } else {
                         let _ = window;
