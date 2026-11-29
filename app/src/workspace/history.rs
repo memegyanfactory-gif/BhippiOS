@@ -1,5 +1,5 @@
 //! The top bar's back and forward (the chats opened before and after the
-//! one on screen) and its chat presets (one, two or four chats as panels).
+//! one on screen) and its two layout modes (one chat, or several tiled).
 
 use gpui::{Context, Window};
 
@@ -67,33 +67,32 @@ impl NavHistory {
     }
 }
 
-/// The layouts the top bar's layout menu offers.
+/// The layouts the top bar's layout menu offers: one chat, or several
+/// tiled side by side ("Multi-chat").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPreset {
-    /// The focused chat alone (with the side column).
+    /// The focused chat alone (with its tools).
     Single,
-    /// Two chats side by side.
-    SideBySide,
-    /// Up to four chats in a 2 × 2 grid.
-    Grid,
+    /// The open chats tiled automatically, up to four (drag to arrange).
+    Multi,
 }
 
 impl LayoutPreset {
-    pub const ALL: [Self; 3] = [Self::Single, Self::SideBySide, Self::Grid];
+    pub const ALL: [Self; 2] = [Self::Single, Self::Multi];
 
     pub const fn label(self) -> &'static str {
         match self {
             Self::Single => "One chat",
-            Self::SideBySide => "Two chats",
-            Self::Grid => "Four chats",
+            Self::Multi => "Multi-chat",
         }
     }
 
     pub const fn detail(self) -> &'static str {
         match self {
             Self::Single => "The focused chat, with its tools",
-            Self::SideBySide => "Two chats next to each other",
-            Self::Grid => "Up to four chats",
+            Self::Multi => {
+                "The open and working chats tiled, up to four (drag a header to arrange)"
+            }
         }
     }
 
@@ -101,52 +100,52 @@ impl LayoutPreset {
         use bhippi_ui::icons::Icon;
         match self {
             Self::Single => Icon::Square,
-            Self::SideBySide => Icon::Columns,
-            Self::Grid => Icon::Grid,
+            Self::Multi => Icon::Grid,
         }
     }
 
-    /// How many chats it shows.
+    /// The most chats it shows.
     pub const fn panes(self) -> usize {
         match self {
             Self::Single => 1,
-            Self::SideBySide => 2,
-            Self::Grid => MAX_PANES,
+            Self::Multi => MAX_PANES,
         }
     }
 
     /// The preset that matches `panes` chats on screen.
     pub fn of(panes: usize) -> Self {
-        match panes {
-            0 | 1 => Self::Single,
-            2 => Self::SideBySide,
-            _ => Self::Grid,
-        }
+        if panes <= 1 { Self::Single } else { Self::Multi }
     }
 }
 
 /// The chats a preset shows: the focused one first, then the others
-/// already on screen, then the most recent other chats (`recent`, newest
-/// first), up to the preset's count.
+/// already on screen; Multi-chat adds the `working` chats, then the most
+/// `recent` ones (newest first) until at least two show, up to four.
 pub fn layout_chats(
     preset: LayoutPreset,
     focused: Option<&str>,
     on_screen: &[String],
+    working: &[String],
     recent: &[String],
 ) -> Vec<String> {
+    let multi = preset == LayoutPreset::Multi;
+    let cap = preset.panes();
     let mut chosen: Vec<String> = Vec::new();
-    let candidates = focused
-        .into_iter()
-        .map(str::to_string)
-        .chain(on_screen.iter().cloned())
-        .chain(recent.iter().cloned());
-    for id in candidates {
-        if chosen.len() >= preset.panes() {
-            break;
+    let take = |id: &str, chosen: &mut Vec<String>, cap: usize| {
+        if chosen.len() < cap && !chosen.iter().any(|c| c == id) {
+            chosen.push(id.to_string());
         }
-        if !chosen.contains(&id) {
-            chosen.push(id);
-        }
+    };
+    for id in focused.into_iter() {
+        take(id, &mut chosen, cap);
+    }
+    let working: &[String] = if multi { working } else { &[] };
+    for id in on_screen.iter().chain(working) {
+        take(id, &mut chosen, cap);
+    }
+    let floor = if multi { 2 } else { 1 };
+    for id in recent {
+        take(id, &mut chosen, floor.min(cap));
     }
     chosen
 }
@@ -203,19 +202,32 @@ impl Workspace {
     }
 
     /// Shows the chats `preset` asks for: closes the extra panes, or opens
-    /// the most recent other chats beside the focused one.
+    /// the working (then most recent) chats beside the focused one, tiled
+    /// automatically.
     pub fn apply_layout(
         &mut self,
         preset: LayoutPreset,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.set_layout_mode(preset == LayoutPreset::Multi);
+        self.clear_dock();
         let focused = self.focused_chat_id();
         let on_screen: Vec<String> = self.panes.iter().map(|p| p.chat_id.clone()).collect();
         let mut recent: Vec<&bhippi_protocol::Chat> = self.chats.iter().collect();
         recent.sort_by_key(|c| std::cmp::Reverse(c.updated_at));
+        let working: Vec<String> = recent
+            .iter()
+            .filter(|c| {
+                matches!(
+                    self.chat_dot(c),
+                    bhippi_ui::status::Dot::Working | bhippi_ui::status::Dot::Waiting
+                )
+            })
+            .map(|c| c.id.clone())
+            .collect();
         let recent: Vec<String> = recent.into_iter().map(|c| c.id.clone()).collect();
-        let wanted = layout_chats(preset, focused.as_deref(), &on_screen, &recent);
+        let wanted = layout_chats(preset, focused.as_deref(), &on_screen, &working, &recent);
 
         // Close the panes that are not wanted (the last pane always stays).
         while let Some(ix) = self.panes.iter().position(|p| !wanted.contains(&p.chat_id)) {
@@ -300,19 +312,22 @@ mod tests {
     fn presets_keep_the_focused_chat_and_fill_with_recent_ones() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         let recent = s(&["r1", "f", "r2", "r3", "r4"]);
-        assert_eq!(layout_chats(LayoutPreset::Single, Some("f"), &s(&["x", "f"]), &recent), ["f"]);
-        assert_eq!(
-            layout_chats(LayoutPreset::SideBySide, Some("f"), &s(&["f"]), &recent),
-            ["f", "r1"]
-        );
-        // Chats already on screen stay before recent ones.
-        assert_eq!(
-            layout_chats(LayoutPreset::Grid, Some("f"), &s(&["x", "f"]), &recent),
-            ["f", "x", "r1", "r2"]
-        );
-        // Fewer chats than the preset wants: all of them.
-        assert_eq!(layout_chats(LayoutPreset::Grid, None, &[], &s(&["a"])), ["a"]);
-        assert_eq!(LayoutPreset::of(3), LayoutPreset::Grid);
+        let none: Vec<String> = Vec::new();
+        let single =
+            layout_chats(LayoutPreset::Single, Some("f"), &s(&["x", "f"]), &s(&["w"]), &recent);
+        assert_eq!(single, ["f"]);
+        // Multi-chat: on screen, then working, then recent only to reach two.
+        let working = s(&["w1", "w2", "w3"]);
+        let multi =
+            layout_chats(LayoutPreset::Multi, Some("f"), &s(&["x", "f"]), &working, &recent);
+        assert_eq!(multi, ["f", "x", "w1", "w2"]);
+        let multi = layout_chats(LayoutPreset::Multi, Some("f"), &s(&["f"]), &none, &recent);
+        assert_eq!(multi, ["f", "r1"]);
+        let multi = layout_chats(LayoutPreset::Multi, Some("f"), &s(&["f"]), &s(&["w"]), &recent);
+        assert_eq!(multi, ["f", "w"]);
+        // Fewer chats than wanted: all of them.
+        assert_eq!(layout_chats(LayoutPreset::Multi, None, &[], &none, &s(&["a"])), ["a"]);
+        assert_eq!(LayoutPreset::of(3), LayoutPreset::Multi);
         assert_eq!(LayoutPreset::of(1), LayoutPreset::Single);
     }
 }

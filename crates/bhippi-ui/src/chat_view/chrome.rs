@@ -254,7 +254,16 @@ impl ChatView {
                 })
         });
 
+        let ghost_theme = *theme;
         div()
+            .id("chat-pane-header")
+            .when_some(self.header_drag.clone(), move |header, drag| {
+                // Drag the header to dock the pane elsewhere (the host decides).
+                header.on_drag(drag, move |drag, _, _, cx| {
+                    let ghost = crate::dock_drag::DragGhost::new(drag.label.clone(), &ghost_theme);
+                    cx.new(|_| ghost)
+                })
+            })
             .relative()
             .flex()
             .flex_none()
