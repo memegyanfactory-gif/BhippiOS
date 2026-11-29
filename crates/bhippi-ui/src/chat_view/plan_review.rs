@@ -427,6 +427,7 @@ impl ChatView {
             line_height: 1.5,
             text_system: cx.text_system().clone(),
             streaming: false,
+            on_local_link: None,
         };
         div()
             .px(px(14.))

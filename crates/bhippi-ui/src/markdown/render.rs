@@ -14,6 +14,9 @@ use gpui::{
 use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
 use crate::theme::{RADIUS, RADIUS_SM, TEXT_META, Theme};
 
+/// Opens a local file link inside Bhippi (see [`MarkdownStyle::on_local_link`]).
+pub type LocalLinkFn = std::rc::Rc<dyn Fn(String, &mut App)>;
+
 /// Fonts, sizes and colors for rendered markdown.
 #[derive(Clone)]
 pub struct MarkdownStyle {
@@ -28,6 +31,10 @@ pub struct MarkdownStyle {
     pub text_system: Arc<TextSystem>,
     /// The text is still streaming in (tables keep their columns steady).
     pub streaming: bool,
+    /// Opens a link to a local file (`notes.md`, `/C:/x/plan.md`,
+    /// `file:///…`) inside Bhippi; `None`: such links open with Windows.
+    /// Web links always open in the browser.
+    pub on_local_link: Option<LocalLinkFn>,
 }
 
 impl std::fmt::Debug for MarkdownStyle {
@@ -478,10 +485,17 @@ impl Ctx<'_> {
         }
         let ranges = text.links.iter().map(|link| link.range.clone()).collect();
         let urls: Vec<String> = text.links.iter().map(|link| link.url.clone()).collect();
+        let local = self.style.on_local_link.clone();
         InteractiveText::new(SharedString::from(format!("{id}-text")), styled)
             .on_click(ranges, move |ix, _, cx: &mut App| {
-                if let Some(url) = urls.get(ix).filter(|url| is_openable(url)) {
+                let Some(url) = urls.get(ix) else { return };
+                if is_openable(url) {
                     cx.open_url(url);
+                } else if is_local_link(url) {
+                    match &local {
+                        Some(open) => open(url.clone(), cx),
+                        None => cx.open_url(url),
+                    }
                 }
             })
             .into_any_element()
@@ -746,6 +760,31 @@ fn is_openable(url: &str) -> bool {
     ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme))
 }
 
+/// A link to a file on this PC: `file:` URLs and plain paths (`notes.md`,
+/// `src/main.rs:14`, `/C:/x`, `C:\x`); not web links, `#anchors` or other
+/// schemes (`vscode:`, `ftp:`).
+pub fn is_local_link(url: &str) -> bool {
+    let url = url.trim();
+    if url.is_empty() || url.starts_with('#') || is_openable(url) {
+        return false;
+    }
+    if url.to_ascii_lowercase().starts_with("file:") {
+        return true;
+    }
+    // "C:\x" / "C:/x" have a colon too: a scheme is letters then ':' then not a slash or drive.
+    let b = url.as_bytes();
+    let drive = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    // A scheme (`vscode:`, `ftp:`): letters, then ':' not followed by a digit (`a.rs:14`).
+    let scheme = url.find(':').is_some_and(|at| {
+        !drive
+            && url[..at]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '-' || c == '.')
+            && !url[at + 1..].chars().next().is_some_and(|c| c.is_ascii_digit())
+    });
+    !scheme
+}
+
 fn task_box(checked: bool, theme: &Theme) -> impl IntoElement {
     div()
         .mt(px(4.))
@@ -799,5 +838,32 @@ mod tests {
         let fitted = fit_columns(&cols(), 200.);
         assert_eq!(fitted, vec![60., 300., 80.]);
         assert!(fitted.iter().sum::<f32>() > 200.);
+    }
+}
+
+#[cfg(test)]
+mod local_link_tests {
+    use super::is_local_link;
+
+    #[test]
+    fn local_files_are_told_from_web_links() {
+        for local in [
+            "youtube_improvement_plan.md",
+            "docs/plan.md",
+            "src/main.rs:14",
+            "/C:/Users/aayus/.gemini/plan.md",
+            "C:/Users/aayus/plan.md",
+            "C:\\Users\\aayus\\plan.md",
+            "file:///C:/Users/aayus/plan.md",
+            "FILE:///C:/x.md",
+            "../notes.md",
+        ] {
+            assert!(is_local_link(local), "{local}");
+        }
+        for other in
+            ["https://x.dev", "http://x", "mailto:a@b.c", "#top", "vscode:open", "ftp://x", ""]
+        {
+            assert!(!is_local_link(other), "{other}");
+        }
     }
 }
