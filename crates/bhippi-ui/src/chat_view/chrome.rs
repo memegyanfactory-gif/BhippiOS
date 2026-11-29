@@ -1170,22 +1170,22 @@ mod tests {
 
     #[test]
     fn the_composer_row_collapses_in_order() {
-        // "Auto" (4) and "Small" (5): full from about 311 px.
+        // "Auto" (4) and "Small" (5): full from about 341 px.
         let fit = |w| ComposerFit::new(w, 4, 5);
         let full = ComposerFit { ring: true, mode_label: true, model_label: true };
         assert_eq!(fit(0.), full, "not measured yet");
         assert_eq!(fit(600.), full);
-        assert_eq!(fit(311.), full);
+        assert_eq!(fit(341.), full);
         // The ring goes first.
-        assert_eq!(fit(300.), ComposerFit { ring: false, ..full });
+        assert_eq!(fit(330.), ComposerFit { ring: false, ..full });
         // Then the mode's word.
-        assert_eq!(fit(260.), ComposerFit { ring: false, mode_label: false, model_label: true });
+        assert_eq!(fit(290.), ComposerFit { ring: false, mode_label: false, model_label: true });
         // Then the model's name.
         let icons = ComposerFit { ring: false, mode_label: false, model_label: false };
-        assert_eq!(fit(240.), icons);
+        assert_eq!(fit(270.), icons);
         assert_eq!(fit(120.), icons);
         // A longer model name gives way sooner.
-        assert!(!ComposerFit::new(311., 4, 15).ring);
+        assert!(!ComposerFit::new(341., 4, 15).ring);
     }
 
     #[test]

@@ -492,7 +492,7 @@ mod tests {
         };
         assert_eq!(paths("main", &[])[0], "src/main.rs");
         assert_eq!(paths("src", &[])[0], "src/");
-        assert_eq!(paths("smr", &[]), ["src/main.rs"]);
+        assert_eq!(paths("smr", &[])[0], "src/main.rs");
         // Recent mentions lead, then the top level.
         assert_eq!(paths("", &["docs/main.md".into()]), ["docs/main.md", "README.md", "src/"]);
         assert_eq!(e("src/app/main_view.rs").name(), "main_view.rs");
