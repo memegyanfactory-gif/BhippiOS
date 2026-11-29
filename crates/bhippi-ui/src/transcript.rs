@@ -693,6 +693,8 @@ impl Transcript {
             // notices show under their turn (`message_actions`).
             AgentEvent::ConversationRewound { .. }
             | AgentEvent::TurnInterrupted
+            | AgentEvent::ConversationCleared
+            | AgentEvent::CommandsAvailable { .. }
             | AgentEvent::Compacted { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),

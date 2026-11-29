@@ -170,6 +170,12 @@ pub trait ChatOps: Send + Sync {
     fn collect(&self, chat_id: &str);
     /// The spending of the tree `chat_id` belongs to against its budget.
     fn tree_budget(&self, chat_id: &str) -> Budget;
+    /// Runs a conversation command on a chat (`clear`, `compact`,
+    /// `rewind`, `export`; `args`: compact's focus); says what it did.
+    fn command(&self, chat: &str, command: &str, args: Option<&str>) -> Result<String, String> {
+        let _ = (chat, command, args);
+        Err("Chat commands are not available here.".into())
+    }
     /// Agents switched off for chats (Settings › Providers › Use in chats).
     fn agents_off(&self) -> Vec<String> {
         Vec::new()
@@ -243,7 +249,7 @@ const SUBCHAT_TOOLS: [&str; 6] = [
     "subchat_wait",
 ];
 
-const ORCHESTRATION: [&str; 10] = [
+const ORCHESTRATION: [&str; 11] = [
     "project_list",
     "project_create",
     "project_open",
@@ -254,6 +260,7 @@ const ORCHESTRATION: [&str; 10] = [
     "chat_result",
     "app_state",
     "app_navigate",
+    "chat_command",
 ];
 
 /// "idle", "running", … and what it means for the caller.
@@ -590,6 +597,16 @@ impl ChatTools {
                 json!({ "chat": chat_arg(), "text": { "type": "string" } }),
                 &["chat", "text"],
             ),
+            tool(
+                "chat_command",
+                "Clear, compact, rewind or export a chat's conversation (\"self\": yours).",
+                json!({
+                    "chat": chat_arg(),
+                    "command": { "type": "string", "enum": ["clear", "compact", "rewind", "export"] },
+                    "args": { "type": "string" },
+                }),
+                &["chat", "command"],
+            ),
             tool("chat_status", "A chat's status.", json!({ "chat": chat_arg() }), &["chat"]),
             tool(
                 "chat_result",
@@ -757,6 +774,20 @@ impl ChatTools {
                     .ops
                     .send(&required(args, "chat", name)?, &required(args, "text", name)?)?;
                 Ok(format!("Sent to {}.\n{}", chat.name, chat.line()))
+            }
+            "chat_command" => {
+                let chat = required(args, "chat", name)?;
+                // Its own conversation: "clear the orchestrator chat".
+                let chat = if ["self", "me", "orchestrator", "this"]
+                    .contains(&chat.trim().to_ascii_lowercase().as_str())
+                {
+                    me.to_string()
+                } else {
+                    chat
+                };
+                let command = required(args, "command", name)?;
+                let command = command.trim().trim_start_matches('/').to_ascii_lowercase();
+                self.ops.command(&chat, &command, text_arg(args, "args").as_deref())
             }
             "chat_status" => Ok(self.ops.chat(&required(args, "chat", name)?)?.line()),
             "chat_result" => {
@@ -1051,6 +1082,41 @@ impl ChatOps for CoreChatOps {
 
     fn chat(&self, chat: &str) -> Result<ChatInfo, String> {
         Ok(self.info(&self.find_chat(chat)?))
+    }
+
+    fn command(&self, chat: &str, command: &str, args: Option<&str>) -> Result<String, String> {
+        use bhippi_protocol::ChatAction;
+        let chat = self.find_chat(chat)?;
+        let name = chat.planet_name.clone();
+        let busy = !matches!(chat.status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error);
+        let after = if busy { " once its current turn ends" } else { "" };
+        let act = |action| self.hub.chat_action(&chat.id, action).map_err(|e| e.to_string());
+        match command {
+            "clear" | "reset" | "new" => {
+                act(ChatAction::Clear)?;
+                Ok(format!(
+                    "{name}'s conversation is cleared{after}: its agent starts fresh with the \
+                     next message; the history stays visible."
+                ))
+            }
+            "compact" => {
+                let instructions = args.map(str::to_owned).filter(|a| !a.trim().is_empty());
+                act(ChatAction::Compact { instructions })?;
+                Ok(format!("{name}'s conversation is being compacted{after}."))
+            }
+            "rewind" | "undo" => {
+                let text = self.hub.rewind_last(&chat.id).map_err(|e| e.to_string())?;
+                let text: String = text.chars().take(80).collect();
+                Ok(format!("Rewound {name} to before its last message (\"{text}\")."))
+            }
+            "export" => {
+                let path = self.hub.export_chat(&chat.id).map_err(|e| e.to_string())?;
+                Ok(format!("Saved {name}'s conversation to {}.", path.display()))
+            }
+            other => {
+                Err(format!("Unknown command \"{other}\". Use clear, compact, rewind or export."))
+            }
+        }
     }
 
     fn result(&self, chat: &str) -> Result<(ChatInfo, Option<String>), String> {
@@ -1389,9 +1455,9 @@ mod tests {
             names(&listed)[..4],
             ["handoff_create", "subchat_wait", "subchat_list", "project_list"]
         );
-        assert_eq!(listed.len(), 13);
+        assert_eq!(listed.len(), 14);
         assert!(!names(&listed).contains(&"subchat_spawn"));
-        for name in ["project_continue", "app_state", "app_navigate"] {
+        for name in ["project_continue", "app_state", "app_navigate", "chat_command"] {
             assert!(names(&listed).contains(&name), "{name}");
         }
 
@@ -1509,6 +1575,44 @@ mod tests {
         }
         let (_, status) = call(&s.tools, &s.lead, "chat_status", json!({ "chat": "Mercury" }));
         assert!(status.starts_with("Mercury — project Shop, Echo, idle"), "{status}");
+
+        // Conversation commands: clear Mercury, then the Orchestrator's own chat.
+        let (error, text) = call(
+            &s.tools,
+            &s.lead,
+            "chat_command",
+            json!({ "chat": "Mercury", "command": "/clear" }),
+        );
+        assert!(!error && text.starts_with("Mercury's conversation is cleared:"), "{text}");
+        let cleared = |chat_id: &str| {
+            s.store
+                .lock()
+                .unwrap()
+                .list_events(chat_id)
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ConversationCleared))
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cleared(&mercury.id) {
+            assert!(Instant::now() < deadline, "Mercury was not cleared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (error, text) =
+            call(&s.tools, &s.lead, "chat_command", json!({ "chat": "self", "command": "clear" }));
+        assert!(!error, "{text}");
+        let lead_id = s.lead.chat_id.clone().unwrap();
+        while !cleared(&lead_id) {
+            assert!(Instant::now() < deadline, "the Orchestrator's chat was not cleared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (error, text) = call(
+            &s.tools,
+            &s.lead,
+            "chat_command",
+            json!({ "chat": "Mercury", "command": "dance" }),
+        );
+        assert!(error && text.contains("Unknown command"), "{text}");
 
         let (error, text) = call(&s.tools, &s.lead, "chat_status", json!({ "chat": "Pluto" }));
         assert!(error && text.contains("no chat"), "{text}");

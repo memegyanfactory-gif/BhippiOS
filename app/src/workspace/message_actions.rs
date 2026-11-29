@@ -10,6 +10,108 @@ use gpui::{Context, Window};
 use super::{OpenMode, Workspace};
 
 impl Workspace {
+    /// Bhippi's own slash commands that need the core or a dialog:
+    /// `/clear`, `/compact`, `/export`, `/add-dir`, `/resume`.
+    pub(super) fn run_chat_command(
+        &mut self,
+        chat_id: &str,
+        command: bhippi_protocol::BhippiCommand,
+        args: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use bhippi_protocol::{BhippiCommand, ChatAction};
+        let args = args.trim().to_string();
+        match command {
+            BhippiCommand::Clear => {
+                if let Some(target) = self.chat_target(chat_id) {
+                    self.core.chat_action(target, ChatAction::Clear);
+                }
+            }
+            BhippiCommand::Compact => {
+                if let Some(target) = self.chat_target(chat_id) {
+                    let instructions = Some(args).filter(|a| !a.is_empty());
+                    self.core.chat_action(target, ChatAction::Compact { instructions });
+                }
+            }
+            BhippiCommand::AddDir if !args.is_empty() => {
+                let path = std::path::PathBuf::from(args.trim_matches('"'));
+                let path = match self.chat_folder(chat_id) {
+                    Some(folder) if path.is_relative() => folder.join(path),
+                    _ => path,
+                };
+                self.add_chat_dir(chat_id, path);
+            }
+            BhippiCommand::AddDir => {
+                let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some("Add folder".into()),
+                });
+                let chat_id = chat_id.to_string();
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Ok(Some(paths))) = picked.await
+                        && let Some(path) = paths.into_iter().next()
+                    {
+                        this.update(cx, |this, cx| {
+                            this.add_chat_dir(&chat_id, path);
+                            cx.notify();
+                        })
+                        .ok();
+                    }
+                })
+                .detach();
+            }
+            BhippiCommand::Export => {
+                let path = if args.is_empty() {
+                    None
+                } else {
+                    let path = std::path::PathBuf::from(args.trim_matches('"'));
+                    let path =
+                        if path.extension().is_none() { path.with_extension("md") } else { path };
+                    Some(match self.chat_folder(chat_id) {
+                        Some(folder) if path.is_relative() => folder.join(path),
+                        _ => path,
+                    })
+                };
+                match self.core.export_chat(chat_id, path) {
+                    // Shown in the side view at once (the Markdown preview).
+                    Ok(path) => {
+                        let card = bhippi_ui::file_cards::FileCard {
+                            path: path.to_string_lossy().into_owned(),
+                            action: bhippi_ui::file_cards::FileAction::Created,
+                            counts: None,
+                            lines: Vec::new(),
+                            proposed: false,
+                        };
+                        self.open_chat_file(chat_id, card, cx);
+                    }
+                    Err(err) => {
+                        self.error = Some(format!("Could not export the chat: {err}").into())
+                    }
+                }
+            }
+            BhippiCommand::Resume => {
+                cx.emit(super::WorkspaceEvent::ChatRequest(bhippi_ui::ChatRequest::FindChat));
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    /// `/add-dir`: the chat's agent may work in `path` too.
+    fn add_chat_dir(&mut self, chat_id: &str, path: std::path::PathBuf) {
+        if !path.is_dir() {
+            self.error = Some(format!("/add-dir: {} is not a folder.", path.display()).into());
+            return;
+        }
+        if let Some(target) = self.chat_target(chat_id) {
+            let path = path.to_string_lossy().into_owned();
+            self.core.chat_action(target, bhippi_protocol::ChatAction::AddDir { path });
+        }
+    }
+
     pub(super) fn on_message_action(
         &mut self,
         chat_id: &str,

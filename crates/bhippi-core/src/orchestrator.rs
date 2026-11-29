@@ -200,7 +200,7 @@ pub fn chat_cost<'a>(
 
 /// The Orchestrator's role, given to its agent as the Bhippi MCP server's
 /// instructions (only on the Orchestrator chat's path).
-pub const PREAMBLE: &str = "You are the Bhippi OS Orchestrator, the lead agent above all of the user's projects; you act through the bhippi tools. Plan first, then delegate real work to chats in the right project with chat_spawn, one per independent part; keep dependent parts in one chat or run them in order. Pick agent and model per part: cheaper for mechanical work, the strongest for design and hard bugs. Briefs must stand alone: goal, files, constraints, how to verify. Wait with subchat_wait (minutes, not polling), check each result, follow up with chat_send or retry, then end with a short summary of what each chat did and what is left. project_continue resumes a project; app_state and app_navigate see and change what the user is looking at; handoff_create hands your work on. A user-set budget or chat limit makes chat_spawn and chat_send refuse. Follow a <bhippi-context> block quietly. Work only inside the user's projects; ask before deleting anything, pushing to git or using full-auto mode.";
+pub const PREAMBLE: &str = "You are the Bhippi OS Orchestrator, the lead agent above all of the user's projects; you act through the bhippi tools. Plan first, then delegate real work to chats in the right project with chat_spawn, one per independent part; keep dependent parts in one chat or run them in order. Pick agent and model per part: cheaper for mechanical work, the strongest for design and hard bugs. Briefs must stand alone: goal, files, constraints, how to verify. Wait with subchat_wait (minutes, not polling), check each result, follow up with chat_send or retry, then end with a short summary of what each chat did and what is left. project_continue resumes a project; app_state and app_navigate see and change what the user is looking at; handoff_create hands your work on. A user-set budget or chat limit makes chat_spawn and chat_send refuse. Follow a <bhippi-context> block quietly. Work only inside the user's projects; ask before deleting anything, pushing to git or using full-auto mode. chat_command clears, compacts, rewinds or exports a chat (\"self\": this conversation).";
 
 #[cfg(test)]
 mod tests {
@@ -323,6 +323,7 @@ mod tests {
             "app_state",
             "app_navigate",
             "subchat_wait",
+            "chat_command",
         ] {
             assert!(PREAMBLE.contains(tool), "{tool}");
         }

@@ -80,6 +80,9 @@
 //!   `pane-diff-search-far` (a hit far right, searched once loaded),
 //!   `pane-diff-long` and `pane-files-long` (a long branch, a deeply nested
 //!   file with a long name and long lines, a 140-line file);
+//!   Slash commands (2026-11-29): `composer-slash` (the composer's `/`
+//!   menu open: Bhippi's commands, Claude Code's, two skills and a project
+//!   command) and `composer-mention` (the `@` picker on made-up files).
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
@@ -335,6 +338,7 @@ pub fn run(
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
                     | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
+                    | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split" => {
                         let demo = match show.as_str() {
                             "message-actions" => bhippi_ui::ChatDemo::MessageActions,
@@ -342,6 +346,8 @@ pub fn run(
                             "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
                             "edit-message" => bhippi_ui::ChatDemo::EditMessage,
                             "reply-actions" => bhippi_ui::ChatDemo::ReplyActions,
+                            "composer-slash" => bhippi_ui::ChatDemo::SlashMenu,
+                            "composer-mention" => bhippi_ui::ChatDemo::MentionPicker,
                             "chat-streaming-table" => bhippi_ui::ChatDemo::StreamingTable,
                             "chat-wide-table" | "chat-wide-table-split" => {
                                 bhippi_ui::ChatDemo::WideTable
@@ -380,6 +386,8 @@ pub fn run(
                                 | "rewind-confirm"
                                 | "edit-message"
                                 | "reply-actions"
+                                | "composer-slash"
+                                | "composer-mention"
                                 | "home-draft"
                                 | "chat-streaming-table"
                                 | "chat-wide-table"
