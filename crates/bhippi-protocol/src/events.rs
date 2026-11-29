@@ -423,6 +423,16 @@ pub enum AgentEvent {
         /// False when its turn ended in an error.
         ok: bool,
     },
+    /// Written by the core: another chat working in the same folder edited
+    /// `path` (shown relative to this chat's folder), which this chat also
+    /// edited in its current turn: "Venus is also editing src/app.rs".
+    /// Shown to the user only; the agent never sees it.
+    PeerEditing {
+        /// The other chat's id and planet name.
+        chat_id: String,
+        chat_name: String,
+        path: String,
+    },
     /// A subagent or background command started. Sent again for the same
     /// `task_id` when more is known (its model, or that it can be stopped);
     /// later values replace earlier ones.
@@ -608,6 +618,7 @@ impl AgentEvent {
             Self::Handoff { .. } => "handoff",
             Self::HandoffReport { .. } => "handoff-report",
             Self::SubChatReport { .. } => "sub-chat-report",
+            Self::PeerEditing { .. } => "peer-editing",
             Self::TaskStarted { .. } => "task-started",
             Self::TaskEvent { .. } => "task-event",
             Self::TaskEnded { .. } => "task-ended",

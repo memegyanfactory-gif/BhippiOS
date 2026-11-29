@@ -2678,6 +2678,26 @@ impl ChatView {
                     .into_any_element()
             }
             TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
+            TranscriptItem::PeerEditing(peer) => {
+                let chat_id = peer.chat_id.clone();
+                div()
+                    .id(("peer-editing", ix))
+                    .cursor_pointer()
+                    .child(notice(
+                        Icon::Info,
+                        format!(
+                            "{} is also editing {}. Open it to compare, or tell this chat to \
+                             leave the file alone.",
+                            peer.chat_name, peer.path
+                        ),
+                        theme.warn,
+                        theme.warn_soft,
+                    ))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatViewEvent::OpenChat { chat_id: chat_id.clone() });
+                    }))
+                    .into_any_element()
+            }
         };
         // The find bar's current match is marked.
         let content = if self.find_current() == Some(ix) && block.unwrap_or(0) == 0 {

@@ -228,10 +228,13 @@ impl Workspace {
         };
         let (new_id, avatar_id, remove_id) =
             (project.id.clone(), project.id.clone(), project.id.clone());
+        // "Work in feature/x (D:\Projects\X-feature)": the user's own worktrees.
+        let worktrees = self.user_worktree_menu_rows(&project.id, theme, cx);
+        let width = if worktrees.is_empty() { 190. } else { 340. };
         deferred(
             anchored().anchor(Corner::TopRight).offset(point(px(24.), px(26.))).child(
                 kit::popover("project-menu", theme)
-                    .w(px(190.))
+                    .w(px(width))
                     .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                         this.project_menu = None;
                         cx.notify();
@@ -244,6 +247,7 @@ impl Workspace {
                             cx.notify();
                         }),
                     ))
+                    .children(worktrees)
                     .child(
                         item(format!("pm-avatar-{}", project.id), Icon::Grid, "Change icon…")
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -273,6 +277,9 @@ impl Workspace {
         } else {
             Some(project_id.to_string())
         };
+        if self.project_menu.is_some() {
+            self.refresh_user_worktrees(project_id, cx);
+        }
         cx.notify();
     }
 

@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use bhippi_git::GitError;
+pub use bhippi_git::WorktreeState;
 use bhippi_protocol::{Chat, Project};
 use bhippi_store::{StoreError, WorkspaceMode};
 
@@ -23,6 +24,18 @@ pub enum WorktreeError {
     NotAWorktree,
     #[error("the worktree at {} has uncommitted changes", .0.display())]
     UncommittedChanges(PathBuf),
+    /// The folder is there but no longer a valid git worktree, so git cannot
+    /// tell what in it is uncommitted: removing it needs "Discard".
+    #[error(
+        "{} is no longer a valid git worktree ({reason}); Bhippi can't tell what in it is \
+         uncommitted, so tick \"Discard\" to delete it",
+        path.display()
+    )]
+    BrokenWorktree { path: PathBuf, reason: String },
+    #[error("{} is not a worktree of this project", .0.display())]
+    UnknownWorktree(PathBuf),
+    #[error("{} was created by Bhippi for a chat; start a chat there instead", .0.display())]
+    BhippiWorktree(PathBuf),
 }
 
 /// Setting: the prefix of branches made for chats (Settings › Git).
@@ -425,49 +438,412 @@ pub fn prepare_worktree(
     Ok(ChatWorktree { path, branch, cwd })
 }
 
+/// What the "Remove worktree?" dialog needs to know before it asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorktreeCheck {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    pub state: WorktreeState,
+    /// Uncommitted or untracked changes. Always true for a broken worktree:
+    /// git cannot tell, so its whole folder counts as uncommitted.
+    pub dirty: bool,
+    /// The user's own worktree (attached with "Work in …"): never deleted.
+    pub external: bool,
+    /// Where the branch is checked out, other than this worktree.
+    pub branch_elsewhere: Option<PathBuf>,
+    /// Other chats (planet names) recorded in the same worktree.
+    pub shared_with: Vec<String>,
+}
+
+/// Looks at the chat's worktree: is it healthy, broken or gone, does it hold
+/// uncommitted work, and is its branch checked out somewhere else.
+pub fn check_chat_worktree(
+    store: &SharedStore,
+    chat_id: &str,
+    project: &Project,
+) -> Result<WorktreeCheck, WorktreeError> {
+    let workspace = lock(store).chat_workspace(chat_id)?;
+    let (WorkspaceMode::Worktree, Some(path)) = (workspace.mode, workspace.worktree_path) else {
+        return Err(WorktreeError::NotAWorktree);
+    };
+    let shared_with =
+        lock(store).chats_in_worktree(&path, chat_id)?.into_iter().map(|c| c.planet_name).collect();
+    let repo = bhippi_git::repo_root(Path::new(&project.path))?;
+    let state = bhippi_git::worktree_state(&repo, &path)?;
+    let dirty = match &state {
+        WorktreeState::Healthy { .. } => bhippi_git::has_uncommitted_changes(&path)?,
+        WorktreeState::Broken { .. } => true,
+        WorktreeState::FolderMissing => false,
+    };
+    let branch_elsewhere = match &workspace.branch {
+        Some(branch) => bhippi_git::branch_checked_out_elsewhere(&repo, branch, &path)?,
+        None => None,
+    };
+    Ok(WorktreeCheck {
+        path,
+        branch: workspace.branch,
+        state,
+        dirty,
+        external: workspace.external,
+        branch_elsewhere,
+        shared_with,
+    })
+}
+
+/// What removing a worktree did besides the obvious, for the user.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RemoveOutcome {
+    /// Things to tell the user ("Branch x is checked out in …, so it was kept").
+    pub notes: Vec<String>,
+    /// Only the chat left the worktree; its folder was not touched (the
+    /// user's own worktree, or another chat still works there).
+    pub folder_kept: bool,
+}
+
 /// Removes the chat's worktree folder and puts the chat back in the shared
 /// project folder. Refuses when the worktree holds uncommitted or untracked
-/// changes, unless `force`. The branch is always kept: it may hold commits that
-/// were never merged. A worktree folder already deleted by hand is just forgotten.
+/// changes, unless `force`. A folder that is no longer a valid worktree (its
+/// `.git` file gone, or git no longer listing it) counts as uncommitted, so it
+/// also needs `force`; it is then cleared without git (prune, drop the stale
+/// registration, delete the folder). A worktree whose folder is already gone
+/// is just forgotten. The branch is always kept. The user's own worktrees,
+/// and worktrees another chat still works in, are never deleted: the chat
+/// only leaves them.
 pub fn remove_chat_worktree(
     store: &SharedStore,
     chat_id: &str,
     project: &Project,
     force: bool,
-) -> Result<(), WorktreeError> {
+) -> Result<RemoveOutcome, WorktreeError> {
     let workspace = lock(store).chat_workspace(chat_id)?;
     let (WorkspaceMode::Worktree, Some(path)) = (workspace.mode, workspace.worktree_path) else {
         return Err(WorktreeError::NotAWorktree);
     };
-    let repo = bhippi_git::repo_root(Path::new(&project.path))?;
-    if path.exists() {
-        if !force && bhippi_git::has_uncommitted_changes(&path)? {
-            return Err(WorktreeError::UncommittedChanges(path));
-        }
-        bhippi_git::remove_worktree(&repo, &path, force)?;
-    } else {
-        bhippi_git::prune_worktrees(&repo)?;
+    if workspace.external {
+        lock(store).clear_chat_worktree(chat_id)?;
+        return Ok(RemoveOutcome {
+            notes: vec![format!(
+                "{} is your own worktree, so it was left as it is.",
+                path.display()
+            )],
+            folder_kept: true,
+        });
     }
+    let others = lock(store).chats_in_worktree(&path, chat_id)?;
+    if let Some(other) = others.first() {
+        lock(store).clear_chat_worktree(chat_id)?;
+        return Ok(RemoveOutcome {
+            notes: vec![format!(
+                "{} still works in this worktree, so it was kept.",
+                other.planet_name
+            )],
+            folder_kept: true,
+        });
+    }
+    let repo = bhippi_git::repo_root(Path::new(&project.path))?;
+    match bhippi_git::worktree_state(&repo, &path)? {
+        WorktreeState::FolderMissing => {}
+        WorktreeState::Broken { reason } => {
+            if !force {
+                return Err(WorktreeError::BrokenWorktree { path, reason });
+            }
+        }
+        WorktreeState::Healthy { .. } => {
+            if !force && bhippi_git::has_uncommitted_changes(&path)? {
+                return Err(WorktreeError::UncommittedChanges(path));
+            }
+        }
+    }
+    bhippi_git::force_remove_worktree(&repo, &path)?;
     lock(store).clear_chat_worktree(chat_id)?;
-    Ok(())
+    Ok(RemoveOutcome::default())
 }
 
 /// [`remove_chat_worktree`], then, when `delete_branch`, also deletes the
-/// chat's branch (its commits are lost unless another branch has them).
+/// chat's branch (its commits are lost unless another branch has them). A
+/// branch checked out in another worktree is kept, and the outcome says so.
 pub fn remove_chat_worktree_and_branch(
     store: &SharedStore,
     chat_id: &str,
     project: &Project,
     force: bool,
     delete_branch: bool,
-) -> Result<(), WorktreeError> {
-    let branch = lock(store).chat_workspace(chat_id)?.branch;
-    remove_chat_worktree(store, chat_id, project, force)?;
-    if delete_branch && let Some(branch) = branch {
-        let repo = bhippi_git::repo_root(Path::new(&project.path))?;
-        bhippi_git::delete_branch(&repo, &branch)?;
+) -> Result<RemoveOutcome, WorktreeError> {
+    let workspace = lock(store).chat_workspace(chat_id)?;
+    let mut outcome = remove_chat_worktree(store, chat_id, project, force)?;
+    let (true, false, Some(branch)) = (delete_branch, outcome.folder_kept, workspace.branch) else {
+        return Ok(outcome);
+    };
+    let repo = bhippi_git::repo_root(Path::new(&project.path))?;
+    if !bhippi_git::branch_exists(&repo, &branch)? {
+        return Ok(outcome);
     }
+    let here = workspace.worktree_path.unwrap_or_default();
+    if let Some(elsewhere) = bhippi_git::branch_checked_out_elsewhere(&repo, &branch, &here)? {
+        outcome.notes.push(format!(
+            "Branch {branch} is checked out in {}, so it was kept.",
+            elsewhere.display()
+        ));
+        return Ok(outcome);
+    }
+    if let Err(err) = bhippi_git::delete_branch(&repo, &branch) {
+        let text = err.to_string();
+        outcome.notes.push(if text.contains("checked out") || text.contains("used by worktree") {
+            format!("Branch {branch} is checked out in another worktree, so it was kept.")
+        } else {
+            format!("The worktree is gone, but branch {branch} could not be deleted: {text}")
+        });
+    }
+    Ok(outcome)
+}
+
+/// The chat's recorded worktree folder, when it no longer exists (deleted or
+/// moved outside Bhippi).
+pub fn missing_worktree(store: &SharedStore, chat_id: &str) -> Option<PathBuf> {
+    let workspace = lock(store).chat_workspace(chat_id).ok()?;
+    match (workspace.mode, workspace.worktree_path) {
+        (WorkspaceMode::Worktree, Some(path)) if !path.exists() => Some(path),
+        _ => None,
+    }
+}
+
+/// Recreates a chat's worktree whose folder was deleted or moved: the stale
+/// registration is cleared and the chat's branch is checked out again at the
+/// same place (a new branch from `HEAD` when the branch is gone too).
+pub fn recreate_chat_worktree(
+    store: &SharedStore,
+    chat_id: &str,
+    project: &Project,
+) -> Result<ChatWorktree, WorktreeError> {
+    let workspace = lock(store).chat_workspace(chat_id)?;
+    let (WorkspaceMode::Worktree, Some(path), Some(branch)) =
+        (workspace.mode, workspace.worktree_path, workspace.branch)
+    else {
+        return Err(WorktreeError::NotAWorktree);
+    };
+    let project_path = Path::new(&project.path);
+    let repo = bhippi_git::repo_root(project_path)?;
+    let cwd = path.join(bhippi_git::path_in_repo(project_path)?);
+    if let WorktreeState::Healthy { .. } = bhippi_git::worktree_state(&repo, &path)? {
+        return Ok(ChatWorktree { path, branch, cwd });
+    }
+    if path.exists() {
+        return Err(GitError::PathExists(path).into());
+    }
+    // Forget the old registration (even a locked one) so the branch is free.
+    bhippi_git::force_remove_worktree(&repo, &path)?;
+    if bhippi_git::branch_exists(&repo, &branch)? {
+        if let Some(elsewhere) = bhippi_git::branch_checked_out_elsewhere(&repo, &branch, &path)? {
+            return Err(GitError::Failed {
+                args: "worktree add".into(),
+                code: None,
+                stderr: format!("branch {branch} is checked out in {}", elsewhere.display()),
+            }
+            .into());
+        }
+        bhippi_git::add_worktree_for_branch(&repo, &path, &branch)?;
+    } else {
+        bhippi_git::create_worktree(&repo, &path, &branch, None)?;
+    }
+    Ok(ChatWorktree { path, branch, cwd })
+}
+
+/// Puts a chat whose worktree folder is gone back in the project folder,
+/// clearing the stale registration. Nothing on disk is deleted.
+pub fn use_project_folder(
+    store: &SharedStore,
+    chat_id: &str,
+    project: &Project,
+) -> Result<(), WorktreeError> {
+    let workspace = lock(store).chat_workspace(chat_id)?;
+    if let (WorkspaceMode::Worktree, Some(path)) = (workspace.mode, &workspace.worktree_path)
+        && !path.exists()
+        && !workspace.external
+        && let Ok(repo) = bhippi_git::repo_root(Path::new(&project.path))
+    {
+        let _ = bhippi_git::force_remove_worktree(&repo, path);
+    }
+    lock(store).clear_chat_worktree(chat_id)?;
     Ok(())
+}
+
+/// A worktree of the project's repository that Bhippi did not create: the
+/// user's own (e.g. `D:\Projects\X-feature` on `feature/x`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherWorktree {
+    pub path: PathBuf,
+    pub branch: Option<String>,
+    /// Where a chat working there runs (the project's folder inside it).
+    pub cwd: PathBuf,
+    /// Chats (id, planet name) already working there.
+    pub used_by: Vec<(String, String)>,
+    pub locked: bool,
+}
+
+impl OtherWorktree {
+    /// "feature/x (D:\Projects\X-feature)".
+    pub fn label(&self) -> String {
+        format!("{} ({})", self.branch.as_deref().unwrap_or("detached HEAD"), self.path.display())
+    }
+}
+
+/// The repository's other worktrees: every linked worktree except the ones
+/// Bhippi made for chats (under `worktrees_root`, or recorded on a chat), and
+/// except stale or bare ones.
+pub fn other_worktrees(
+    store: &SharedStore,
+    project: &Project,
+    worktrees_root: Option<&Path>,
+) -> Result<Vec<OtherWorktree>, WorktreeError> {
+    let project_path = Path::new(&project.path);
+    let repo = bhippi_git::repo_root(project_path)?;
+    let inside = bhippi_git::path_in_repo(project_path)?;
+    let recorded = lock(store).recorded_worktrees()?;
+    let root = worktrees_root.and_then(|r| r.canonicalize().ok());
+    let mut out = Vec::new();
+    for entry in bhippi_git::list_worktrees(&repo)? {
+        if entry.main || entry.bare || entry.prunable || !entry.path.exists() {
+            continue;
+        }
+        if bhippi_git::same_path(&entry.path, &repo) {
+            continue;
+        }
+        let under_root = root
+            .as_ref()
+            .is_some_and(|root| entry.path.canonicalize().is_ok_and(|p| p.starts_with(root)));
+        let ours = recorded
+            .iter()
+            .any(|(path, external)| !external && bhippi_git::same_path(path, &entry.path));
+        if under_root || ours {
+            continue;
+        }
+        let used_by = lock(store)
+            .chats_in_worktree(&entry.path, "")?
+            .into_iter()
+            .filter(|c| !c.archived)
+            .map(|c| (c.id, c.planet_name))
+            .collect();
+        out.push(OtherWorktree {
+            cwd: entry.path.join(&inside),
+            path: entry.path,
+            branch: entry.branch,
+            used_by,
+            locked: entry.locked.is_some(),
+        });
+    }
+    Ok(out)
+}
+
+/// Branch names too common to mean "that worktree" when a message names them.
+const COMMON_BRANCHES: &[&str] = &["main", "master", "develop", "dev", "trunk", "head"];
+
+/// Whether `needle` appears in `hay` as a whole word (not inside a longer
+/// name). Both lowercase.
+fn has_token(hay: &str, needle: &str) -> bool {
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.');
+    let mut from = 0;
+    while let Some(at) = hay[from..].find(needle) {
+        let start = from + at;
+        let end = start + needle.len();
+        let before = hay[..start].chars().next_back().is_none_or(|c| !part(c));
+        // A trailing full stop or comma ends a sentence, not the name.
+        let after = hay[end..].chars().next();
+        let after_ok = match after {
+            None => true,
+            Some('.' | ',') => hay[end + 1..].chars().next().is_none_or(|c| !part(c)),
+            Some(c) => !part(c),
+        };
+        if before && after_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+/// The worktree a message clearly targets: it names the worktree's branch
+/// (`feature/x`), its full folder path, or its folder name (`X-feature`).
+pub fn match_worktree_request<'a>(
+    text: &str,
+    worktrees: &'a [OtherWorktree],
+) -> Option<&'a OtherWorktree> {
+    let hay = text.to_lowercase().replace('\\', "/");
+    worktrees.iter().find(|w| {
+        let by_branch = w.branch.as_deref().is_some_and(|b| {
+            let b = b.to_lowercase();
+            b.len() >= 3 && !COMMON_BRANCHES.contains(&b.as_str()) && has_token(&hay, &b)
+        });
+        let full = w.path.to_string_lossy().to_lowercase().replace('\\', "/");
+        let by_path = hay.contains(full.trim_end_matches('/'));
+        let by_folder = w
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .is_some_and(|n| n.len() >= 4 && has_token(&hay, &n));
+        by_branch || by_path || by_folder
+    })
+}
+
+/// What attaching a chat to the user's worktree did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachOutcome {
+    pub worktree: ChatWorktree,
+    /// Other chats (planet names) that already work there.
+    pub shared_with: Vec<String>,
+}
+
+/// Puts the chat in one of the user's own worktrees ([`other_worktrees`])
+/// instead of a worktree of its own. A chat still on its untouched
+/// placeholder worktree gives that one up (deleted, it held nothing); a chat
+/// whose own worktree holds work is refused. The user's worktree is recorded
+/// as theirs, so Bhippi never deletes it.
+pub fn attach_worktree(
+    store: &SharedStore,
+    chat_id: &str,
+    project: &Project,
+    path: &Path,
+    worktrees_root: Option<&Path>,
+) -> Result<AttachOutcome, WorktreeError> {
+    let others = other_worktrees(store, project, worktrees_root)?;
+    let Some(target) = others.iter().find(|w| bhippi_git::same_path(&w.path, path)) else {
+        let repo = bhippi_git::repo_root(Path::new(&project.path))?;
+        let known = bhippi_git::list_worktrees(&repo)?
+            .iter()
+            .any(|w| !w.main && bhippi_git::same_path(&w.path, path));
+        return Err(if known {
+            WorktreeError::BhippiWorktree(path.to_path_buf())
+        } else {
+            WorktreeError::UnknownWorktree(path.to_path_buf())
+        });
+    };
+    let workspace = lock(store).chat_workspace(chat_id)?;
+    if let (WorkspaceMode::Worktree, Some(own), false) =
+        (workspace.mode, &workspace.worktree_path, workspace.external)
+    {
+        let untouched = has_placeholder_branch(store, chat_id)
+            && lock(store).chats_in_worktree(own, chat_id)?.is_empty()
+            && (!own.exists() || !bhippi_git::has_uncommitted_changes(own).unwrap_or(true));
+        if !untouched {
+            return Err(WorktreeError::AlreadyWorktree);
+        }
+        let repo = bhippi_git::repo_root(Path::new(&project.path))?;
+        bhippi_git::force_remove_worktree(&repo, own)?;
+        if let Some(branch) = &workspace.branch {
+            // Only when no commit would be lost.
+            let _ = bhippi_git::delete_merged_branch(&repo, branch);
+        }
+    }
+    let branch = target.branch.clone().unwrap_or_else(|| "HEAD".into());
+    lock(store).set_chat_external_worktree(chat_id, &target.path, &branch)?;
+    Ok(AttachOutcome {
+        worktree: ChatWorktree { path: target.path.clone(), branch, cwd: target.cwd.clone() },
+        shared_with: target
+            .used_by
+            .iter()
+            .filter(|(id, _)| id != chat_id)
+            .map(|(_, name)| name.clone())
+            .collect(),
+    })
 }
 
 /// Where the chat's agent should run: the project folder for shared chats, or
@@ -800,5 +1176,207 @@ mod tests {
         assert_eq!(task_branch_name("?? !!"), None);
         let prompt = branch_name_prompt("Fix the hook", "It reads file_path now");
         assert!(prompt.contains("Fix the hook") && prompt.contains("file_path"));
+    }
+
+    /// A store with one git project and a chat in its own worktree.
+    fn chat_in_worktree(tmp: &TempDir) -> (SharedStore, Project, Chat, ChatWorktree, PathBuf) {
+        let repo = repo(tmp, true);
+        let mut store = Store::open_in_memory().unwrap();
+        let project = store.add_project(repo.to_str().unwrap()).unwrap();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let store = shared(store);
+        let wt = prepare_worktree(&store, &chat, &project, &tmp.0.join("wts")).unwrap();
+        (store, project, chat, wt, repo)
+    }
+
+    fn registered(repo: &Path, path: &Path) -> bool {
+        bhippi_git::list_worktrees(repo)
+            .unwrap()
+            .iter()
+            .any(|w| bhippi_git::same_path(&w.path, path))
+    }
+
+    #[test]
+    fn a_worktree_without_its_git_file_needs_discard_and_is_then_removed() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        std::fs::write(wt.path.join("draft.txt"), "wip").unwrap();
+        std::fs::remove_file(wt.path.join(".git")).unwrap();
+
+        let check = check_chat_worktree(&store, &chat.id, &project).unwrap();
+        assert!(matches!(check.state, WorktreeState::Broken { .. }));
+        assert!(check.dirty, "a broken worktree counts as uncommitted");
+
+        // Without "Discard" nothing is deleted, and the reason is given.
+        let err = remove_chat_worktree(&store, &chat.id, &project, false).unwrap_err();
+        assert!(matches!(err, WorktreeError::BrokenWorktree { .. }));
+        assert!(err.to_string().contains("Discard"), "{err}");
+        assert!(wt.path.join("draft.txt").exists());
+
+        // With it: registration and folder gone, branch kept.
+        remove_chat_worktree_and_branch(&store, &chat.id, &project, true, false).unwrap();
+        assert!(!wt.path.exists());
+        assert!(!registered(&repo, &wt.path));
+        assert!(bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
+        assert_eq!(lock(&store).chat_workspace(&chat.id).unwrap().mode, WorkspaceMode::Shared);
+    }
+
+    #[test]
+    fn a_stale_registration_whose_folder_was_deleted_is_cleared() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        bhippi_git::remove_dir_robust(&wt.path).unwrap();
+        assert_eq!(missing_worktree(&store, &chat.id).as_deref(), Some(wt.path.as_path()));
+        let check = check_chat_worktree(&store, &chat.id, &project).unwrap();
+        assert_eq!(check.state, WorktreeState::FolderMissing);
+        assert!(!check.dirty);
+        remove_chat_worktree_and_branch(&store, &chat.id, &project, false, true).unwrap();
+        assert!(!registered(&repo, &wt.path));
+        assert!(!bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
+    }
+
+    #[test]
+    fn a_branch_checked_out_elsewhere_is_kept_and_the_user_told() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        // The user checks the chat's branch out elsewhere (the chat's own
+        // worktree is detached first, as git allows one checkout per branch).
+        git(&wt.path, &["checkout", "--quiet", "--detach"]);
+        let mine = tmp.0.join("mine");
+        git(&repo, &["worktree", "add", "--quiet", mine.to_str().unwrap(), &wt.branch]);
+        let check = check_chat_worktree(&store, &chat.id, &project).unwrap();
+        assert!(bhippi_git::same_path(check.branch_elsewhere.as_deref().unwrap(), &mine));
+
+        let outcome =
+            remove_chat_worktree_and_branch(&store, &chat.id, &project, false, true).unwrap();
+        assert!(!wt.path.exists());
+        assert!(bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
+        assert_eq!(outcome.notes.len(), 1);
+        assert!(outcome.notes[0].contains("checked out in"), "{:?}", outcome.notes);
+        assert!(mine.join("web").exists(), "the other worktree is untouched");
+    }
+
+    #[test]
+    fn a_locked_worktree_is_removed() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        git(&repo, &["worktree", "lock", "--reason", "busy", wt.path.to_str().unwrap()]);
+        let check = check_chat_worktree(&store, &chat.id, &project).unwrap();
+        assert_eq!(check.state, WorktreeState::Healthy { locked: Some("busy".into()) });
+        remove_chat_worktree(&store, &chat.id, &project, false).unwrap();
+        assert!(!wt.path.exists() && !registered(&repo, &wt.path));
+    }
+
+    #[test]
+    fn long_paths_and_read_only_files_in_the_folder_are_removed() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        let mut deep = wt.path.clone();
+        while deep.as_os_str().len() < 300 {
+            deep = deep.join("node_modules-like-folder");
+        }
+        std::fs::create_dir_all(&deep).unwrap();
+        let file = deep.join("ro.txt");
+        std::fs::write(&file, "x").unwrap();
+        let mut perms = std::fs::metadata(&file).unwrap().permissions();
+        perms.set_readonly(true);
+        std::fs::set_permissions(&file, perms).unwrap();
+        remove_chat_worktree(&store, &chat.id, &project, true).unwrap();
+        assert!(!wt.path.exists() && !registered(&repo, &wt.path));
+    }
+
+    #[test]
+    fn a_worktree_another_chat_shares_or_the_users_own_is_never_deleted() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, _repo) = chat_in_worktree(&tmp);
+        let other = lock(&store).create_chat(&project.id, "claude").unwrap();
+        lock(&store).share_workspace(&other.id, &chat.id).unwrap();
+        let outcome = remove_chat_worktree(&store, &chat.id, &project, true).unwrap();
+        assert!(outcome.folder_kept && wt.path.exists());
+        assert!(outcome.notes[0].contains(&other.planet_name));
+    }
+
+    #[test]
+    fn the_users_own_worktrees_are_found_matched_and_attached() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        let mine = tmp.0.join("X-feature");
+        git(&repo, &["worktree", "add", "--quiet", "-b", "feature/x", mine.to_str().unwrap()]);
+        let root = tmp.0.join("wts");
+
+        // Bhippi's own worktree is not listed; the user's is.
+        let others = other_worktrees(&store, &project, Some(&root)).unwrap();
+        assert_eq!(others.len(), 1, "{others:?}");
+        assert!(bhippi_git::same_path(&others[0].path, &mine));
+        assert_eq!(others[0].branch.as_deref(), Some("feature/x"));
+        assert!(others[0].label().starts_with("feature/x ("));
+
+        // A message that names the branch or the folder targets it.
+        assert!(match_worktree_request("Finish the work on feature/x please", &others).is_some());
+        assert!(match_worktree_request("look in x-feature.", &others).is_some());
+        assert!(match_worktree_request(&format!("open {}", mine.display()), &others).is_some());
+        assert!(match_worktree_request("make feature/xy work", &others).is_none());
+        assert!(match_worktree_request("fix the login page", &others).is_none());
+
+        // The chat's untouched placeholder worktree is given up for it.
+        let outcome = attach_worktree(&store, &chat.id, &project, &mine, Some(&root)).unwrap();
+        assert!(outcome.shared_with.is_empty());
+        assert!(!wt.path.exists(), "the empty placeholder worktree was removed");
+        assert!(!bhippi_git::branch_exists(&repo, &wt.branch).unwrap());
+        let ws = lock(&store).chat_workspace(&chat.id).unwrap();
+        assert!(ws.external);
+        assert_eq!(ws.branch.as_deref(), Some("feature/x"));
+        assert_eq!(chat_cwd(&store, &chat.id, &project).unwrap(), outcome.worktree.cwd);
+
+        // A second chat joining hears who is already there.
+        let second = lock(&store).create_chat(&project.id, "claude").unwrap();
+        let joined = attach_worktree(&store, &second.id, &project, &mine, Some(&root)).unwrap();
+        assert_eq!(joined.shared_with, vec![chat.planet_name.clone()]);
+
+        // Removing either only leaves the user's worktree; it is never deleted.
+        let outcome = remove_chat_worktree_and_branch(&store, &chat.id, &project, true, true);
+        assert!(outcome.unwrap().folder_kept);
+        let outcome = remove_chat_worktree_and_branch(&store, &second.id, &project, true, true);
+        assert!(outcome.unwrap().folder_kept);
+        assert!(mine.join("web").exists());
+        assert!(bhippi_git::branch_exists(&repo, "feature/x").unwrap());
+
+        // Bhippi's own worktrees and unknown folders cannot be attached.
+        let third = lock(&store).create_chat(&project.id, "claude").unwrap();
+        let theirs = prepare_worktree(&store, &third, &project, &root).unwrap();
+        let fourth = lock(&store).create_chat(&project.id, "claude").unwrap();
+        assert!(matches!(
+            attach_worktree(&store, &fourth.id, &project, &theirs.path, Some(&root)),
+            Err(WorktreeError::BhippiWorktree(_))
+        ));
+        assert!(matches!(
+            attach_worktree(&store, &fourth.id, &project, &tmp.0.join("nope"), Some(&root)),
+            Err(WorktreeError::UnknownWorktree(_))
+        ));
+        // A chat whose own worktree holds work is not moved.
+        std::fs::write(theirs.path.join("wip.txt"), "x").unwrap();
+        assert!(matches!(
+            attach_worktree(&store, &third.id, &project, &mine, Some(&root)),
+            Err(WorktreeError::AlreadyWorktree)
+        ));
+    }
+
+    #[test]
+    fn a_deleted_worktree_folder_is_recreated_or_given_up() {
+        let tmp = TempDir::new();
+        let (store, project, chat, wt, repo) = chat_in_worktree(&tmp);
+        git(&wt.path, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+        bhippi_git::remove_dir_robust(&wt.path).unwrap();
+        let again = recreate_chat_worktree(&store, &chat.id, &project).unwrap();
+        assert_eq!(again.path, wt.path);
+        assert!(wt.path.join("web").join("index.html").exists());
+        assert_eq!(bhippi_git::current_branch(&wt.path).unwrap(), Some(wt.branch.clone()));
+        assert_eq!(missing_worktree(&store, &chat.id), None);
+
+        bhippi_git::remove_dir_robust(&wt.path).unwrap();
+        use_project_folder(&store, &chat.id, &project).unwrap();
+        assert_eq!(lock(&store).chat_workspace(&chat.id).unwrap().mode, WorkspaceMode::Shared);
+        assert!(!registered(&repo, &wt.path));
+        assert!(bhippi_git::branch_exists(&repo, &wt.branch).unwrap(), "the branch is kept");
     }
 }

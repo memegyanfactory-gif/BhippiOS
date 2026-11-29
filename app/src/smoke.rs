@@ -80,6 +80,13 @@
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
+//!   Worktrees (2026-11-29): `remove-worktree-stale` (the same question for
+//!   a folder that is no longer a valid worktree, Discard ticked, its branch
+//!   checked out elsewhere; nothing is removed), `missing-worktree` (Recreate
+//!   / Use project folder for a folder deleted outside Bhippi; nothing is
+//!   changed), `env-worktrees` (the Environment card listing the user's own
+//!   worktree `feature/x`, made in the run's throwaway repository),
+//!   `peer-notice` ("Sun is also editing src/app.rs" in Mercury's transcript).
 //!   Phase 6 second half: `budget-reached` (the bubble after the run's
 //!   chats spent its budget, made small for the run), `handoff-existing`
 //!   (the dialog handing Sun to the existing chat Mercury), `handoff-report`
@@ -506,6 +513,30 @@ pub fn run(
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "session", window, cx);
                             workspace.demo_remove_worktree(id, true, cx);
+                        }
+                    }
+                    "remove-worktree-stale" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                            workspace.demo_remove_broken_worktree(id, cx);
+                        }
+                    }
+                    "missing-worktree" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_missing_worktree(id, cx);
+                        }
+                    }
+                    "env-worktrees" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_user_worktree(id, data_dir.join("X-feature"), cx);
+                        }
+                    }
+                    "peer-notice" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_peer_editing(id, "Sun", cx);
                         }
                     }
                     pane if pane.starts_with("pane-") => {

@@ -100,6 +100,23 @@ pub fn is_settled(status: ChatStatus) -> bool {
     matches!(status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error)
 }
 
+/// Another chat of the same project, as [`ChatHub::peers`] describes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerInfo {
+    pub name: String,
+    pub agent: String,
+    pub status: ChatStatus,
+    pub branch: Option<String>,
+    /// Its worktree folder; `None` in the project folder.
+    pub worktree: Option<PathBuf>,
+    /// It works in the same folder as the asking chat.
+    pub same_folder: bool,
+    /// Files changed in its current turn (its last one when idle).
+    pub files: Vec<String>,
+    /// What it is doing right now, one line (only while it works).
+    pub activity: Option<String>,
+}
+
 /// What [`ChatHub::create_chat`] needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewChat {
@@ -336,6 +353,45 @@ impl ChatHub {
         if *current != *view {
             *current = view.clone();
         }
+    }
+
+    /// The other chats of `chat_id`'s project (not archived), the working
+    /// ones first, at most `limit`: where each works, what it changed this
+    /// turn and what it is doing now, and how many more there are. For the
+    /// `peers` tool.
+    pub fn peers(&self, chat_id: &str, limit: usize) -> Result<(Vec<PeerInfo>, usize), HubError> {
+        let me = self.chat(chat_id)?;
+        let (mine, mut chats) = {
+            let store = lock(&self.inner.store);
+            (store.chat_workspace(chat_id)?, store.list_chats()?)
+        };
+        chats.retain(|c| c.project_id == me.project_id && c.id != me.id && !c.archived);
+        chats.sort_by_key(|c| (is_settled(c.status), std::cmp::Reverse(c.updated_at)));
+        let total = chats.len();
+        chats.truncate(limit);
+        let live = lock(&self.inner.live);
+        let mut out = Vec::new();
+        for chat in chats {
+            let workspace = lock(&self.inner.store).chat_workspace(&chat.id)?;
+            let same_folder = match (&mine.worktree_path, &workspace.worktree_path) {
+                (None, None) => true,
+                (Some(a), Some(b)) => bhippi_git::same_path(a, b),
+                _ => false,
+            };
+            let view = live.view(&chat.id).unwrap_or_default();
+            out.push(PeerInfo {
+                name: chat.planet_name.clone(),
+                agent: self.agent_name(&chat.agent_id),
+                status: chat.status,
+                branch: workspace.branch.clone(),
+                worktree: workspace.worktree_path.clone(),
+                same_folder,
+                files: view.files,
+                activity: view.activity,
+            });
+        }
+        let more = total - out.len();
+        Ok((out, more))
     }
 
     /// Chats that are running, queued or waiting for the user, newest first.

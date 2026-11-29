@@ -30,6 +30,7 @@ mod terminal_pane;
 pub mod tree;
 mod usage_data;
 mod usage_pane;
+mod user_worktrees;
 mod worktree_ui;
 
 use std::collections::{HashMap, HashSet};
@@ -374,6 +375,10 @@ pub struct Workspace {
     hover_fx: bhippi_ui::hover::HoverFade,
     /// The "Remove worktree?" question, while open.
     remove_worktree: Option<worktree_ui::RemoveWorktree>,
+    /// The user's own worktrees per project ("Work in feature/x").
+    user_worktrees: user_worktrees::UserWorktrees,
+    /// Chat worktree folders deleted or moved outside Bhippi, and the question.
+    missing: user_worktrees::MissingState,
     /// Archived chats that still own a worktree.
     archived_worktrees: Vec<Chat>,
     /// Projects whose "Archived with worktrees" list is open.
@@ -533,6 +538,8 @@ impl Workspace {
             confirm_bypass: None,
             hover_fx: bhippi_ui::hover::HoverFade::default(),
             remove_worktree: None,
+            user_worktrees: Default::default(),
+            missing: Default::default(),
             archived_worktrees: Vec::new(),
             archived_open: HashSet::new(),
             unseen: HashSet::new(),
@@ -956,6 +963,15 @@ impl Workspace {
             self.refresh_pane_headers(cx);
         }
         self.refresh_changes(cx);
+        // The user's own worktrees of this project, and whether the chat's
+        // worktree folder is still there (asked once when it is not).
+        let chat_id = self.panes[ix].chat_id.clone();
+        if let Some(project_id) =
+            self.chats.iter().find(|c| c.id == chat_id).map(|c| c.project_id.clone())
+        {
+            self.refresh_user_worktrees(&project_id, cx);
+        }
+        self.check_missing_worktree(&chat_id, cx);
         let view = self.panes[ix].view.clone();
         view.update(cx, |view, cx| view.focus_input(window, cx));
         cx.notify();
@@ -1253,6 +1269,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Chat> {
+        self.create_chat_placed(project_id, mode, true, window, cx)
+    }
+
+    /// [`Self::create_chat`]; `isolate: false` skips the chat's own worktree
+    /// (it is about to work in one of the user's).
+    fn create_chat_placed(
+        &mut self,
+        project_id: &str,
+        mode: OpenMode,
+        isolate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Chat> {
         // A default agent switched off for chats (Settings › Providers) is
         // passed over for the first agent that is on.
         let agent = {
@@ -1288,7 +1317,9 @@ impl Workspace {
         });
         self.reload(window, cx);
         if let Some(chat) = &chat {
-            self.isolate_if_shared(chat, cx);
+            if isolate {
+                self.isolate_if_shared(chat, cx);
+            }
             self.open_chat(&chat.id, mode, window, cx);
         }
         chat
@@ -1341,6 +1372,11 @@ impl Workspace {
                         .into(),
                 );
             }
+        }
+        // The first message named one of the user's worktrees meanwhile.
+        if self.attach_pending_after_prepare(chat_id, cx) {
+            cx.notify();
+            return;
         }
         for (text, files) in self.preparing.remove(chat_id).unwrap_or_default() {
             self.send_message_with_files(chat_id, text, files);
@@ -1525,10 +1561,14 @@ impl Workspace {
                 self.open_subchat(chat_id, &brief, window, cx);
             }
             ChatViewEvent::Send(text) => {
-                self.send_message(chat_id, text.clone());
+                if !self.hold_or_route(chat_id, text, &[], cx) {
+                    self.send_message(chat_id, text.clone());
+                }
             }
             ChatViewEvent::SendFiles { text, files } => {
-                self.send_message_with_files(chat_id, text.clone(), files.clone());
+                if !self.hold_or_route(chat_id, text, files, cx) {
+                    self.send_message_with_files(chat_id, text.clone(), files.clone());
+                }
             }
             ChatViewEvent::SendNow { text, files, now } => {
                 self.steer_message(chat_id, text.clone(), files.clone(), *now);
@@ -2222,6 +2262,7 @@ impl Render for Workspace {
             .children(self.render_handoff(&theme, window, cx))
             .children(self.render_bypass_confirm(&theme, cx))
             .children(self.render_remove_worktree(&theme, cx))
+            .children(self.render_missing_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))
     }
 }

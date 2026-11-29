@@ -38,6 +38,17 @@ pub enum TranscriptItem {
     /// The subagents a turn started ("2 subagents working"), by task id;
     /// their state is in [`Transcript::task`].
     Subagents(SubagentGroup),
+    /// "Venus is also editing src/app.rs": another chat in the same folder
+    /// edited a file this chat edited in its current turn.
+    PeerEditing(PeerEditing),
+}
+
+/// Another chat in the same folder edits the same file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerEditing {
+    pub chat_id: String,
+    pub chat_name: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -930,6 +941,14 @@ impl Transcript {
                     subchat: true,
                 }),
             )),
+            AgentEvent::PeerEditing { chat_id, chat_name, path } => Some(self.push(
+                None,
+                TranscriptItem::PeerEditing(PeerEditing {
+                    chat_id: chat_id.clone(),
+                    chat_name: chat_name.clone(),
+                    path: path.clone(),
+                }),
+            )),
             AgentEvent::TaskStarted { .. }
             | AgentEvent::TaskEvent { .. }
             | AgentEvent::TaskEnded { .. } => self.task_event(event),
@@ -1214,7 +1233,8 @@ impl Transcript {
                 | TranscriptItem::AccountNotice(_)
                 | TranscriptItem::AccountChange(_)
                 | TranscriptItem::Handoff(_)
-                | TranscriptItem::HandoffReport(_) => continue,
+                | TranscriptItem::HandoffReport(_)
+                | TranscriptItem::PeerEditing(_) => continue,
             };
             self.index.insert(key, ix);
         }
