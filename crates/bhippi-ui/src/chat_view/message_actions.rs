@@ -522,6 +522,7 @@ impl ChatView {
             .child(body)
             .children(super::attach::sent_files(&message.files, theme))
             .when(waiting, |d| {
+                let hover = theme.bg_hover;
                 d.child(
                     div()
                         .flex()
@@ -531,7 +532,30 @@ impl ChatView {
                         .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(icon(Icon::Loader).size(px(12.)).text_color(theme.text_faint))
-                        .child(format!("Waiting for {agent} to read this")),
+                        .child(format!("Waiting for {agent} to read this"))
+                        // Like Claude's "send now": break into the running step;
+                        // the agent reads this right away, then carries on.
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("send-now-{ix}")))
+                                .px(px(8.))
+                                .py(px(2.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_color(theme.text)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover))
+                                .tooltip(crate::kit::tooltip(
+                                    "Stop the current step: the agent reads this now",
+                                ))
+                                .child("Send now")
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    cx.stop_propagation();
+                                    cx.emit(ChatViewEvent::Interrupt);
+                                    cx.notify();
+                                })),
+                        ),
                 )
             })
             .children(row)
