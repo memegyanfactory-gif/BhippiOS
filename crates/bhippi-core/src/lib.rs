@@ -1891,8 +1891,9 @@ impl ChatActor {
         );
         let sent = match &self.session {
             Some(handle) => {
-                let input =
-                    UserInput { text: text.clone(), files: files.clone(), ..Default::default() };
+                // Lines attached from the editor go into the prompt itself.
+                let (text, files) = bhippi_protocol::editor_context::inline_context(&text, &files);
+                let input = UserInput { text, files, ..Default::default() };
                 let command = SessionCommand::Steer { input, message_id, now };
                 handle.commands.send(command).await.is_ok()
             }
@@ -2115,8 +2116,10 @@ impl ChatActor {
             };
             let sent = match &self.session {
                 Some(handle) => {
-                    let input =
-                        UserInput { text, files: turn.files.clone(), id: turn.message_id.clone() };
+                    // Lines attached from the editor go into the prompt itself.
+                    let (text, files) =
+                        bhippi_protocol::editor_context::inline_context(&text, &turn.files);
+                    let input = UserInput { text, files, id: turn.message_id.clone() };
                     handle.commands.send(SessionCommand::Send(input)).await.is_ok()
                 }
                 None => false,

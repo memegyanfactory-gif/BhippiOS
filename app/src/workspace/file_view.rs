@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use bhippi_editor::textfile::{self, Encoding, LineEnding};
-use bhippi_editor::{CodeEditor, EditorEvent, Lang};
+use bhippi_editor::{CodeEditor, EditorEvent, Lang, MoreMenu, Snippet};
 use bhippi_ui::file_cards::{FileAction, FileCard, FileKind, display_path, path_key, resolve_path};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Ellipsis as _, Segment};
@@ -189,6 +189,8 @@ pub struct FileViews {
     saved_width: Option<f32>,
     /// Close was pressed with unsaved changes: Save / Discard is asked.
     confirm_close: bool,
+    /// The header's ⋯ button (auto save, word wrap).
+    more: Option<Entity<MoreMenu>>,
 }
 
 impl FileViews {
@@ -347,6 +349,17 @@ impl Workspace {
                 if this.file_views.views[ix].generation != generation {
                     return;
                 }
+                // Typing started while it was read: keep the edits (a later
+                // change on disk asks nothing; the edits win until saved).
+                if this.file_views.views[ix].is_dirty(cx) {
+                    if let Some((diff, from_git)) = diff {
+                        let view = &mut this.file_views.views[ix];
+                        view.diff = Some(diff);
+                        view.diff_from_git = from_git;
+                    }
+                    cx.notify();
+                    return;
+                }
                 let content = match read {
                     Err(None) => Content::Missing,
                     Err(Some(message)) => Content::Unshown(message),
@@ -375,11 +388,26 @@ impl Workspace {
         let path = abs.to_string_lossy().to_string();
         let lang = Lang::from_path(&path);
         let editor = cx.new(|cx| CodeEditor::new(&decoded.text, lang, cx));
-        let subscription = cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
-            if *event == EditorEvent::Edited {
-                cx.notify();
-            }
-        });
+        let file = abs.to_path_buf();
+        let subscription =
+            cx.subscribe(&editor, move |this, editor, event: &EditorEvent, cx| match event {
+                EditorEvent::Edited => cx.notify(),
+                EditorEvent::AttachContext(snippet) => {
+                    this.attach_editor_lines(&file, snippet, None, cx)
+                }
+                EditorEvent::Comment { snippet, comment } => {
+                    this.attach_editor_lines(&file, snippet, Some(comment.clone()), cx)
+                }
+                EditorEvent::AutoSave => {
+                    let ix = this.file_views.views.iter().position(
+                        |v| matches!(&v.content, Content::Text { editor: e, .. } if *e == editor),
+                    );
+                    if let Some(ix) = ix {
+                        this.save_file_view_at(ix, cx);
+                    }
+                }
+                EditorEvent::SelectionChanged => {}
+            });
         let blocks = if FileKind::of(&path) == FileKind::Markdown {
             markdown::parse(&decoded.text)
         } else {
@@ -422,7 +450,11 @@ impl Workspace {
     }
 
     fn save_active_file(&mut self, cx: &mut Context<Self>) -> bool {
-        let ix = self.file_views.active;
+        self.save_file_view_at(self.file_views.active, cx)
+    }
+
+    /// Writes view `ix`'s editor text back the way the file was.
+    fn save_file_view_at(&mut self, ix: usize, cx: &mut Context<Self>) -> bool {
         let Some(view) = self.file_views.views.get(ix) else { return false };
         let Content::Text { editor, line_ending, encoding, .. } = &view.content else {
             return false;
@@ -478,6 +510,57 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    /// Lines from a code view (its right-click menu's "Attach as context" or
+    /// "Add comment") go to the focused chat's composer as a chip, and with
+    /// the next message to the agent: the file, the lines and their text.
+    pub(super) fn attach_editor_lines(
+        &mut self,
+        file: &Path,
+        snippet: &Snippet,
+        comment: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let context = bhippi_protocol::editor_context::EditorContext {
+            file: file.to_path_buf(),
+            first_line: snippet.first_line,
+            last_line: snippet.last_line,
+            text: snippet.text.clone(),
+            comment,
+        };
+        let Some(view) = self.focused_view() else {
+            self.error = Some("Open a chat first: the lines go into its message box.".into());
+            cx.notify();
+            return;
+        };
+        match context.write() {
+            Ok(path) => view.update(cx, |v, cx| v.add_attachments([path], cx)),
+            Err(err) => self.error = Some(format!("Could not attach the lines: {err}").into()),
+        }
+        cx.notify();
+    }
+
+    /// The side view's code editor, when it shows one (for the smoke run).
+    pub fn file_view_editor(&self) -> Option<Entity<CodeEditor>> {
+        match &self.file_views.active()?.content {
+            Content::Text { editor, .. } => Some(editor.clone()),
+            _ => None,
+        }
+    }
+
+    /// Shows the side view's file in Source (the editor), for the smoke run.
+    pub fn file_view_source(&mut self, cx: &mut Context<Self>) {
+        self.set_file_mode(Mode::Source, cx);
+    }
+
+    /// Closes the side view, throwing away unsaved edits (the smoke run).
+    pub fn demo_close_file_views(&mut self, cx: &mut Context<Self>) {
+        self.file_views.views.clear();
+        self.file_views.active = 0;
+        self.file_views.confirm_close = false;
+        self.refresh_pane_headers(cx);
+        cx.notify();
     }
 
     /// Close: the side view goes (after Save / Discard for unsaved edits).
@@ -612,6 +695,11 @@ impl Workspace {
     ) -> Option<AnyElement> {
         self.file_views.active()?;
         self.ensure_file_view_width();
+        // The ⋯ menu acts on the shown file's editor.
+        let editor = self.file_view_editor();
+        let more =
+            self.file_views.more.get_or_insert_with(|| cx.new(|_| MoreMenu::new("file-view-more")));
+        more.update(cx, |m, _| m.set_editor(editor.as_ref()));
         let view = self.file_views.active()?;
         let max = (f32::from(window.viewport_size().width) * MAX_SHARE).max(MIN_WIDTH);
         let width = self.file_views.width.unwrap_or(DEFAULT_WIDTH).clamp(MIN_WIDTH, max);
@@ -771,6 +859,7 @@ impl Workspace {
                         }
                     }),
             )
+            .children(self.file_views.more.clone())
             .child(
                 kit::icon_button_sm("file-view-close", Icon::Close, theme)
                     .tooltip(kit::tooltip("Close"))

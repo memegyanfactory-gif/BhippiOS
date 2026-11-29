@@ -433,6 +433,10 @@ pub fn apply(cx: &mut App, overrides: &Overrides) {
     crate::workspace::bind_keys(cx, &keys);
     crate::shell::keys::bind_keys(cx, &keys(HIDE), &keys(QUIT));
     crate::shell::orchestrator::bind_keys(cx);
+    // The code editor's keys (Backspace, Delete, arrows, Tab, Ctrl+Z, …).
+    // Bound last: on a tie the later binding wins, so the editor's Tab
+    // indents rather than moving focus and Ctrl+H replaces, not hides.
+    bhippi_editor::keys::init(cx);
     cx.set_global(ActiveShortcuts(overrides.clone()));
 }
 

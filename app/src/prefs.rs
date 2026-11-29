@@ -62,6 +62,40 @@ pub fn set(store: &SharedStore, key: &str, value: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// The code editor's ⋯ menu: auto save ("on" / "off", off by default) and
+/// whether its one-time hint was dismissed.
+pub const EDITOR_AUTO_SAVE_KEY: &str = "editor.auto_save";
+pub const EDITOR_AUTO_SAVE_HINT_KEY: &str = "editor.auto_save_hint_seen";
+
+/// Loads the editor's settings into its global and saves them whenever
+/// they change.
+pub fn init_editor(store: &SharedStore, cx: &mut gpui::App) {
+    use bhippi_editor::EditorSettings;
+    let on = |key: &str| get(store, key).is_some_and(|v| v == "on");
+    let loaded = EditorSettings {
+        auto_save: on(EDITOR_AUTO_SAVE_KEY),
+        auto_save_hint_seen: on(EDITOR_AUTO_SAVE_HINT_KEY),
+    };
+    loaded.set(cx);
+    let store = store.clone();
+    let mut last = loaded;
+    cx.observe_global::<EditorSettings>(move |cx| {
+        let now = EditorSettings::get(cx);
+        if now == last {
+            return;
+        }
+        let word = |b: bool| if b { "on" } else { "off" };
+        if now.auto_save != last.auto_save {
+            set(&store, EDITOR_AUTO_SAVE_KEY, word(now.auto_save)).ok();
+        }
+        if now.auto_save_hint_seen != last.auto_save_hint_seen {
+            set(&store, EDITOR_AUTO_SAVE_HINT_KEY, word(now.auto_save_hint_seen)).ok();
+        }
+        last = now;
+    })
+    .detach();
+}
+
 /// Settings › Projects › Focus one project: the sidebar's project panel
 /// shows only the active project's chats; the other projects stay as their
 /// rows in the nav column (or tiles in the rail). Off: the panel lists every

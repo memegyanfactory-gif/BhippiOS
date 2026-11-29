@@ -8,6 +8,11 @@ use gpui::{App, KeyBinding, actions};
 pub const EDITOR_CONTEXT: &str = "CodeEditor";
 /// Key context of the whole Editor panel (tree, tabs, find bar, code).
 pub const PANEL_CONTEXT: &str = "EditorPanel";
+/// Key context of a box floating over the code (a comment, Go to line):
+/// its keys go to its text field, not to the code under it.
+pub const POPUP_CONTEXT: &str = "CodeEditorPopup";
+/// Where the code's own keys apply: the code view, not a box over it.
+const CODE: &str = "CodeEditor && !CodeEditorPopup";
 
 actions!(
     code_editor,
@@ -95,10 +100,19 @@ actions!(
     ]
 );
 
+/// Binds the editor's keys. `shortcuts::apply` in the app clears every
+/// binding and binds them all again, so it must call this too (it once did
+/// not, and Backspace, Delete, the arrows, Tab and Ctrl+Z did nothing in
+/// the editor while typed text still arrived through the IME path).
 pub fn init(cx: &mut App) {
-    let e = Some(EDITOR_CONTEXT);
+    cx.bind_keys(bindings());
+}
+
+/// Every key of the code view and the Editor panel.
+pub fn bindings() -> Vec<KeyBinding> {
+    let e = Some(CODE);
     let p = Some(PANEL_CONTEXT);
-    cx.bind_keys([
+    vec![
         KeyBinding::new("left", MoveLeft, e),
         KeyBinding::new("right", MoveRight, e),
         KeyBinding::new("up", MoveUp, e),
@@ -156,7 +170,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-z", Undo, e),
         KeyBinding::new("ctrl-y", Redo, e),
         KeyBinding::new("ctrl-shift-z", Redo, e),
-        KeyBinding::new("escape", Escape, e),
+        // Esc also closes a box over the code.
+        KeyBinding::new("escape", Escape, Some(EDITOR_CONTEXT)),
+        KeyBinding::new("ctrl-g", GoToLine, e),
         KeyBinding::new("ctrl-=", ZoomIn, e),
         KeyBinding::new("ctrl-+", ZoomIn, e),
         KeyBinding::new("ctrl--", ZoomOut, e),
@@ -175,6 +191,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", PrevTab, p),
         KeyBinding::new("ctrl-f", Find, p),
         KeyBinding::new("ctrl-h", Replace, p),
+        // A key bound with no context matches as deep as the focus goes, so
+        // Ctrl+H (Hide Bhippi) needs the code's own, deepest context to lose
+        // to Replace while the code has focus (with the editor bound last).
+        KeyBinding::new("ctrl-h", Replace, Some(EDITOR_CONTEXT)),
         KeyBinding::new("f3", FindNext, p),
         KeyBinding::new("shift-f3", FindPrev, p),
         KeyBinding::new("escape", CloseOverlay, p),
@@ -189,5 +209,110 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-b", ToggleTree, p),
         KeyBinding::new("ctrl-shift-m", ToggleProblems, p),
         KeyBinding::new("f2", RenameFile, p),
-    ]);
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Action, KeyContext, Keymap, Keystroke};
+
+    actions!(app_keys, [Elsewhere]);
+
+    /// The app's bindings that compete for the same keys, bound before the
+    /// editor's as `shortcuts::apply` does: Tab moves focus everywhere but
+    /// the terminal, Esc stops a chat, workspace keys, the composer's input.
+    fn app_keymap() -> Keymap {
+        let mut bindings = vec![
+            KeyBinding::new("tab", Elsewhere, Some("!BhippiTerminal")),
+            KeyBinding::new("shift-tab", Elsewhere, Some("!BhippiTerminal")),
+            KeyBinding::new("escape", Elsewhere, Some("ChatView")),
+            KeyBinding::new("ctrl-b", Elsewhere, Some("Workspace")),
+            KeyBinding::new("ctrl-w", Elsewhere, Some("Workspace")),
+            KeyBinding::new("ctrl-h", Elsewhere, None),
+        ];
+        for keys in ["backspace", "delete", "ctrl-backspace", "home", "ctrl-a", "ctrl-x"] {
+            bindings.push(KeyBinding::new(keys, Elsewhere, Some("BhippiTextInput")));
+        }
+        bindings.extend(super::bindings());
+        Keymap::new(bindings)
+    }
+
+    fn stack(contexts: &[&str]) -> Vec<KeyContext> {
+        contexts.iter().map(|c| KeyContext::parse(c).unwrap()).collect()
+    }
+
+    /// The action the first matching binding runs for `keys` in `contexts`.
+    fn action_for(keymap: &Keymap, keys: &str, contexts: &[KeyContext]) -> Option<Box<dyn Action>> {
+        let keystroke = Keystroke::parse(keys).unwrap();
+        let (bindings, _) = keymap.bindings_for_input(&[keystroke], contexts);
+        bindings.first().map(|b| b.action().boxed_clone())
+    }
+
+    fn runs(keymap: &Keymap, keys: &str, contexts: &[KeyContext], action: &dyn Action) -> bool {
+        action_for(keymap, keys, contexts).is_some_and(|got| got.partial_eq(action))
+    }
+
+    #[test]
+    fn editing_keys_reach_the_code_in_both_hosts() {
+        let keymap = app_keymap();
+        let hosts = [
+            // The Files pane's editor, and the chat's file side view.
+            stack(&["Workspace", "EditorPanel", "CodeEditor"]),
+            stack(&["Workspace", "FileView", "CodeEditor"]),
+        ];
+        let expected: Vec<(&str, Box<dyn Action>)> = vec![
+            ("backspace", Box::new(Backspace)),
+            ("shift-backspace", Box::new(Backspace)),
+            ("delete", Box::new(Delete)),
+            ("ctrl-backspace", Box::new(DeleteWordLeft)),
+            ("ctrl-delete", Box::new(DeleteWordRight)),
+            ("shift-delete", Box::new(Cut)),
+            ("ctrl-x", Box::new(Cut)),
+            ("ctrl-c", Box::new(Copy)),
+            ("ctrl-v", Box::new(Paste)),
+            ("ctrl-a", Box::new(SelectAll)),
+            ("ctrl-z", Box::new(Undo)),
+            ("ctrl-y", Box::new(Redo)),
+            ("tab", Box::new(Indent)),
+            ("shift-tab", Box::new(Outdent)),
+            ("home", Box::new(Home)),
+            ("end", Box::new(End)),
+            ("shift-left", Box::new(SelectLeft)),
+            ("shift-down", Box::new(SelectDown)),
+            ("ctrl-g", Box::new(GoToLine)),
+            ("escape", Box::new(Escape)),
+        ];
+        for contexts in &hosts {
+            for (keys, action) in &expected {
+                assert!(
+                    runs(&keymap, keys, contexts, action.as_ref()),
+                    "{keys} in {contexts:?} ran {:?}, expected {}",
+                    action_for(&keymap, keys, contexts).map(|a| a.name()),
+                    action.name()
+                );
+            }
+        }
+        // The panel's keys win over the workspace's while the editor has focus.
+        let files = &hosts[0];
+        assert!(runs(&keymap, "ctrl-b", files, &ToggleTree));
+        assert!(runs(&keymap, "ctrl-w", files, &CloseTab));
+        assert!(runs(&keymap, "ctrl-h", files, &Replace));
+    }
+
+    #[test]
+    fn a_box_over_the_code_keeps_its_keys() {
+        let keymap = app_keymap();
+        let popup =
+            stack(&["Workspace", "EditorPanel", "CodeEditor", POPUP_CONTEXT, "BhippiTextInput"]);
+        // Its text field edits; the code's Undo or Indent never run under it.
+        for keys in ["backspace", "ctrl-a", "home", "tab"] {
+            assert!(runs(&keymap, keys, &popup, &Elsewhere), "{keys}");
+        }
+        for keys in ["ctrl-z", "ctrl-d", "alt-up"] {
+            assert!(action_for(&keymap, keys, &popup).is_none(), "{keys}");
+        }
+        // Esc closes it.
+        assert!(runs(&keymap, "escape", &popup, &Escape));
+    }
 }

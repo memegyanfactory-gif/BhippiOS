@@ -219,13 +219,13 @@ fn main() -> Result<()> {
         bhippi_ui::init(cx);
         workspace::init(cx);
         bhippi_terminal::init(cx);
-        bhippi_editor::keys::init(cx);
         shell::keys::init(cx);
         shell::orchestrator::init(cx);
         // Settings › Keyboard: the user's own keys replace the defaults.
         let overrides =
             if launch.smoke { shortcuts::Overrides::new() } else { shortcuts::load(&store) };
         shortcuts::apply(cx, &overrides);
+        prefs::init_editor(&store, cx);
         // Status dots breathe and branches draw in unless Windows' animation
         // effects are off; checked again now and then, as the user may change it.
         bhippi_ui::status::set_motion(shell::bubble::animations_on(), cx);

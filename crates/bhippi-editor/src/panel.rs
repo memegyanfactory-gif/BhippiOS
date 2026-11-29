@@ -19,9 +19,11 @@ use gpui::{
     ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
+use crate::buffer::Snippet;
 use crate::find::{self, FindOptions, SearchResults};
 use crate::keys::*;
 use crate::lang::Lang;
+use crate::more_menu::MoreMenu;
 use crate::problems::{Problem, Severity};
 use crate::tasks::{self, Task, TaskKind};
 use crate::textfile::{self, Encoding, LineEnding};
@@ -50,6 +52,10 @@ pub enum PanelEvent {
     FilesChanged,
     /// Ctrl+B: show or hide the folder tree beside the editor.
     ToggleTree,
+    /// "Attach as context" on lines of `path` (absolute).
+    AttachContext { path: PathBuf, snippet: Snippet },
+    /// "Add comment" on lines of `path` (absolute).
+    Comment { path: PathBuf, snippet: Snippet, comment: String },
 }
 
 /// When a file was last written and how big it was, to notice changes.
@@ -142,6 +148,8 @@ pub struct EditorPanel {
     closing: Option<u64>,
     /// Focus the active editor at the next frame.
     focus_editor: bool,
+    /// The ⋯ button (auto save, word wrap).
+    more: Entity<MoreMenu>,
 }
 
 impl EventEmitter<PanelEvent> for EditorPanel {}
@@ -215,6 +223,22 @@ impl EditorPanel {
             notice: None,
             closing: None,
             focus_editor: false,
+            more: cx.new(|_| MoreMenu::new("editor-more")),
+        }
+    }
+
+    /// The ⋯ menu (for the smoke screens).
+    pub fn more_menu(&self) -> Entity<MoreMenu> {
+        self.more.clone()
+    }
+
+    /// Closes the shown tab, throwing away its unsaved edits (the smoke run).
+    pub fn discard_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.active_editor() {
+            editor.update(cx, |e, cx| e.mark_saved(cx));
+        }
+        if self.active < self.tabs.len() {
+            self.remove_tab(self.active, cx);
         }
     }
 
@@ -354,9 +378,40 @@ impl EditorPanel {
         cx: &mut Context<Self>,
     ) -> (Entity<CodeEditor>, Subscription) {
         let editor = cx.new(|cx| CodeEditor::new(text, lang, cx));
-        let subscription = cx.subscribe(&editor, |this, _, event: &EditorEvent, cx| {
-            if *event == EditorEvent::Edited && this.find.is_some() {
-                this.update_matches(false, cx);
+        let subscription = cx.subscribe(&editor, |this, editor, event: &EditorEvent, cx| {
+            let tab = this
+                .tabs
+                .iter()
+                .position(|t| matches!(&t.state, TabState::Open(e) if *e == editor));
+            match event {
+                EditorEvent::Edited if this.find.is_some() => this.update_matches(false, cx),
+                EditorEvent::AttachContext(snippet) => {
+                    if let Some(ix) = tab {
+                        let path = this.tabs[ix].abs.clone();
+                        cx.emit(PanelEvent::AttachContext { path, snippet: snippet.clone() });
+                    }
+                }
+                EditorEvent::Comment { snippet, comment } => {
+                    if let Some(ix) = tab {
+                        let path = this.tabs[ix].abs.clone();
+                        cx.emit(PanelEvent::Comment {
+                            path,
+                            snippet: snippet.clone(),
+                            comment: comment.clone(),
+                        });
+                    }
+                }
+                // A new file asks where to go first and a conflict waits for
+                // its answer: auto save leaves those alone.
+                EditorEvent::AutoSave => {
+                    if let Some(ix) = tab
+                        && !this.tabs[ix].untitled
+                        && !this.tabs[ix].conflict
+                    {
+                        this.write(ix, None, cx);
+                    }
+                }
+                _ => {}
             }
             cx.notify();
         });
@@ -1360,6 +1415,7 @@ impl EditorPanel {
                     }))
                     .on_click(cx.listener(|this, _, _, cx| this.run_kind(TaskKind::Run, cx))),
             )
+            .child(self.more.clone())
             .into_any_element()
     }
 
@@ -2156,6 +2212,8 @@ impl EditorPanel {
 impl Render for EditorPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = active_theme(window, cx);
+        let active = self.active_editor();
+        self.more.update(cx, |m, _| m.set_editor(active.as_ref()));
         if self.focus_editor
             && matches!(self.overlay, Overlay::None)
             && let Some(editor) = self.active_editor()
