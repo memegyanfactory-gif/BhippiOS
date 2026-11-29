@@ -430,9 +430,7 @@ pub fn prepare(
             out.files.push((prelude.clone(), blender_prelude(render)));
             out.args.push("-b".into());
             out.args.extend(file);
-            out.args.extend(
-                ["-noaudio", "--python-exit-code", "1", "-P"].map(String::from).into_iter(),
-            );
+            out.args.extend(["-noaudio", "--python-exit-code", "1", "-P"].map(String::from));
             out.args.push(prelude.to_string_lossy().into_owned());
             if let Some(script) = script {
                 out.args.push("-P".into());
@@ -917,7 +915,8 @@ mod tests {
         // The run folder itself is not reported as output.
         assert!(outcome.new_files.is_empty(), "{:?}", outcome.new_files);
         let spec = RunSpec {
-            args: s(&["/c", "ping -n 30 127.0.0.1 >nul"]),
+            exe: "ping.exe".into(),
+            args: s(&["-n", "30", "127.0.0.1"]),
             run_dir: dir.join("two"),
             timeout: Duration::from_millis(600),
             watch: vec![],

@@ -68,6 +68,7 @@ pub mod providers;
 pub mod redact;
 mod scheduler;
 pub mod subchats;
+pub mod vision;
 mod worktree;
 
 pub use hub::{
@@ -212,6 +213,8 @@ struct Inner {
     accounts_changed: tokio::sync::Notify,
     /// The MCP servers each chat's agent is given (the app's own server).
     mcp: Mutex<Option<McpProvider>>,
+    /// More standing guidance per chat (e.g. "you have Bhippi's computer-use tools").
+    guidance: Mutex<Option<GuidanceProvider>>,
     /// What chats and projects the hub changed, for the UI.
     notices: (Sender<HubNotice>, Receiver<HubNotice>),
     /// Where per-chat worktrees go, for chats the hub creates.
@@ -228,6 +231,8 @@ struct Inner {
 
 /// Gives the MCP servers for a chat's session, by chat id.
 pub type McpProvider = Arc<dyn Fn(&str) -> Vec<McpServerRef> + Send + Sync>;
+/// Extra standing guidance for a chat's new session (asked per chat at start).
+pub type GuidanceProvider = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 pub struct Core {
     runtime: tokio::runtime::Runtime,
@@ -276,6 +281,7 @@ impl Core {
             account_updates: async_channel::bounded(256),
             accounts_changed: tokio::sync::Notify::new(),
             mcp: Mutex::new(None),
+            guidance: Mutex::new(None),
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),
             app_view: Mutex::new(app_nav::AppView::default()),
@@ -339,6 +345,12 @@ impl Core {
     /// starts, so turning it off takes effect with the next session).
     pub fn set_mcp_provider(&self, provider: Option<McpProvider>) {
         *lock(&self.inner.mcp) = provider;
+    }
+
+    /// Sets the extra standing guidance new sessions get (asked per chat
+    /// when a session starts), after the plan guidance.
+    pub fn set_guidance_provider(&self, provider: Option<GuidanceProvider>) {
+        *lock(&self.inner.guidance) = provider;
     }
 
     /// How many turns may run at once.
@@ -1468,6 +1480,14 @@ impl Inner {
         // Settings › Projects › "Agents plan multi-step work as a task list".
         opts.instructions =
             plan_tasks_on(&lock(&self.store)).then(|| bhippi_protocol::PLAN_GUIDANCE.to_owned());
+        // The app's own extras (computer use, other apps), when attached.
+        let guidance = lock(&self.guidance).clone();
+        if let Some(extra) = guidance.and_then(|provider| provider(&target.chat_id)) {
+            opts.instructions = Some(match opts.instructions.take() {
+                Some(plan) => format!("{plan}\n\n{extra}"),
+                None => extra,
+            });
+        }
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);

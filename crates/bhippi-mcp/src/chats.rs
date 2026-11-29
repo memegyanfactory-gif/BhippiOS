@@ -797,6 +797,24 @@ pub struct AllTools {
     pub apps: Option<crate::AppTools>,
 }
 
+impl AllTools {
+    /// Standing guidance for a chat's new session about the tools attached
+    /// to it (computer use, other apps); `None` when neither is.
+    pub fn standing_guidance(&self, chat_id: &str) -> Option<String> {
+        let parts: Vec<&str> = [
+            self.computer
+                .as_ref()
+                .filter(|c| c.attached(chat_id))
+                .map(|_| crate::computer::GUIDANCE),
+            self.apps.as_ref().filter(|a| a.attached()).map(|_| crate::apps::GUIDANCE),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+}
+
 impl ToolSet for AllTools {
     fn list(&self, caller: &Caller) -> Vec<Value> {
         let mut tools = self.chats.list(caller);

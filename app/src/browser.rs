@@ -124,6 +124,7 @@ fn start_mcp(
     let chats_store = store.clone();
     let apps_store = store.clone();
     let hub = core.hub();
+    let vision_hub = core.hub();
     let computer_approvals = approvals.clone();
     // Other apps: listed, started, and run headless (asking first unless
     // the chat is in Bypass).
@@ -147,9 +148,20 @@ fn start_mcp(
                 Arc::new(move || crate::shell::computer::chats_allowed(&chats_store)),
                 Some(computer_approvals),
             )
+            // Only models that can see the screen get computer use, on
+            // every agent, provider and account alike.
+            .with_vision(Arc::new(move |chat: &str| {
+                vision_hub
+                    .chat(chat)
+                    .is_ok_and(|c| bhippi_core::vision::has_vision(&c.agent_id, c.model.as_deref()))
+            }))
         }),
         apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
     });
+    // New sessions are told which of these tools they have, so an agent
+    // never sends the user to another app for computer use.
+    let guided = tools.clone();
+    core.set_guidance_provider(Some(Arc::new(move |chat: &str| guided.standing_guidance(chat))));
     let server = match McpServer::start(tools, names) {
         Ok(server) => Arc::new(server),
         Err(err) => {

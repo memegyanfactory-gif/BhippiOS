@@ -720,6 +720,13 @@ impl Shell {
                             move |this, _, _, cx| this.flip_setting(CHATS_KEY, !chats, cx),
                         )),
                     ),
+                    note_row(format!(
+                        "Every agent, provider and account gets the tools when its model has \
+                         vision (Claude, Codex, Gemini, Grok 4 …). Text-only models such as \
+                         Kimi K2 or DeepSeek get none: \u{201c}{}\u{201d}. Agents are told they \
+                         have Bhippi's tools, so none sends you to another app.",
+                        bhippi_core::vision::NO_VISION
+                    )),
                 ],
             ))
             .child(section(

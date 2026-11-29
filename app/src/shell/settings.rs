@@ -213,7 +213,9 @@ impl Section {
                  connections terminal"
             }
             Self::McpServers => "mcp servers add remove command url tools",
-            Self::ComputerUse => "computer use allow list apps control screenshot",
+            Self::ComputerUse => {
+                "computer use allow list apps control screenshot blender headless launch any app downloads stop mouse esc"
+            }
             Self::Orchestrator => "orchestrator agent model chats per run budget double-tap ctrl",
             Self::Memory => {
                 "memory memories brain remember learn forget name preferences history activity \
@@ -325,7 +327,16 @@ pub const ROWS: &[RowInfo] = {
         row(S::McpServers, "Add a server"),
         keyed(S::ComputerUse, "Let the Orchestrator use this PC", "computer.enabled"),
         keyed(S::ComputerUse, "Apps it may act on", "computer.allow"),
-        row(S::ComputerUse, "Guard rails"),
+        keyed(S::ComputerUse, "Chats can use computer use", "computer.chats"),
+        keyed(S::ComputerUse, "Let agents launch apps", "apps.launch"),
+        keyed(S::ComputerUse, "Any app", "computer.any_app"),
+        keyed(
+            S::ComputerUse,
+            "Refuse administrator windows, passwords and card numbers",
+            "computer.refuse_sensitive",
+        ),
+        keyed(S::ComputerUse, "Allow downloads and running programs", "computer.downloads_run"),
+        row(S::ComputerUse, "How you stop it"),
         keyed(S::Orchestrator, "Agent", "orchestrator.agent"),
         keyed(S::Orchestrator, "Model", "orchestrator.model"),
         keyed(S::Orchestrator, "Chats per run", "orchestrator.max_children"),

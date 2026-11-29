@@ -92,6 +92,12 @@ Downloads and running programs may wait for the user's approval. The user can st
 moment (moving the mouse, Esc twice, Stop, or the stop phrase); once stopped, computer use stays \
 off for this chat until they allow it again: do not retry.";
 
+/// The chat's standing guidance while the tools are attached, so the agent
+/// never sends the user to another app for computer use.
+pub const GUIDANCE: &str = "You have Bhippi's computer-use tools (computer_screenshot, \
+computer_click, computer_type, computer_key, …): use them when the user asks you to see or \
+operate this PC. Never say computer use is unavailable or point the user to another app.";
+
 const NAMES: [&str; 6] = [
     "computer_screenshot",
     "computer_click",
@@ -108,6 +114,8 @@ pub struct ComputerTools {
     /// "Chats can use computer use" (read per call).
     chats_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
     approvals: Option<Arc<Approvals>>,
+    /// Whether the chat's model can see images (screenshots); read per call.
+    sees: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 fn tool(name: &str, what: &str, properties: Value, required: &[&str]) -> Value {
@@ -138,13 +146,25 @@ impl ComputerTools {
         chats_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
         approvals: Option<Arc<Approvals>>,
     ) -> Self {
-        Self { ops, is_orchestrator, chats_allowed, approvals }
+        Self { ops, is_orchestrator, chats_allowed, approvals, sees: Arc::new(|_| true) }
     }
 
-    /// Whether this chat gets computer use (the Orchestrator always; other
-    /// chats when the user allows it).
+    /// Only chats whose model can see images get the tools.
+    pub fn with_vision(mut self, sees: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
+        self.sees = sees;
+        self
+    }
+
+    /// Whether this chat may have computer use (the Orchestrator always;
+    /// other chats when the user allows it), vision aside.
     fn allowed(&self, chat: &str) -> bool {
         !chat.is_empty() && ((self.is_orchestrator)(chat) || (self.chats_allowed)())
+    }
+
+    /// Whether the tools are attached to this chat right now: computer use
+    /// on, the chat allowed, and its model able to see the screen.
+    pub fn attached(&self, chat: &str) -> bool {
+        self.allowed(chat) && self.ops.enabled() && (self.sees)(chat)
     }
 
     fn definitions() -> Vec<Value> {
@@ -285,7 +305,7 @@ impl ComputerTools {
 impl ToolSet for ComputerTools {
     fn list(&self, caller: &Caller) -> Vec<Value> {
         let chat = caller.chat_id.as_deref().unwrap_or_default();
-        if self.allowed(chat) && self.ops.enabled() { Self::definitions() } else { Vec::new() }
+        if self.attached(chat) { Self::definitions() } else { Vec::new() }
     }
 
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
@@ -304,13 +324,19 @@ impl ToolSet for ComputerTools {
                 "Computer use is off. The user can turn it on in Settings › Computer use.",
             ));
         }
+        if !(self.sees)(run) {
+            return Some(ToolOutput::error(format!(
+                "{}, so Bhippi does not give it computer use. The user can switch this chat to \
+                 a model with vision.",
+                bhippi_core::vision::NO_VISION
+            )));
+        }
         Some(self.run_approved(caller, run, name, args))
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
         let chat = caller.chat_id.as_deref()?;
-        (self.allowed(chat) && self.ops.enabled())
-            .then(|| format!("computer_*: control the user's PC. {RULES}"))
+        self.attached(chat).then(|| format!("{GUIDANCE} {RULES}"))
     }
 }
 
@@ -454,6 +480,26 @@ mod tests {
         assert!(
             tools.call(&Caller::anonymous(), "computer_screenshot", &json!({})).unwrap().is_error
         );
+    }
+
+    #[test]
+    fn models_without_vision_get_no_tools() {
+        let fake = Arc::new(Fake::default());
+        fake.on.store(true, Ordering::SeqCst);
+        // "blind" runs a text-only model; every other chat can see.
+        let tools = tools_with(fake.clone(), Arc::new(AtomicBool::new(true)), None)
+            .with_vision(Arc::new(|chat: &str| chat != "blind"));
+        assert_eq!(tools.list(&caller("lead")).len(), 6);
+        assert!(tools.attached("worker"));
+        let guidance = tools.instructions(&caller("worker")).unwrap();
+        assert!(guidance.contains("You have Bhippi's computer-use tools"), "{guidance}");
+        assert!(guidance.contains("Never say computer use is unavailable"));
+        assert!(tools.list(&caller("blind")).is_empty());
+        assert!(tools.instructions(&caller("blind")).is_none());
+        let refused = tools.call(&caller("blind"), "computer_screenshot", &json!({})).unwrap();
+        assert!(refused.is_error);
+        assert!(refused.content[0]["text"].as_str().unwrap().contains("can't see the screen"));
+        assert!(fake.calls.lock().unwrap().is_empty());
     }
 
     #[test]

@@ -147,9 +147,19 @@ fn background_blender(args: &[String]) -> bool {
     })
 }
 
+/// The chat's standing guidance while the app tools are on.
+pub const GUIDANCE: &str = "You can find, start and run this PC's other apps with Bhippi's \
+apps_list, app_launch and app_run_headless (headless runs may ask the user; Blender renders on \
+the CPU only).";
+
 impl AppTools {
     pub fn new(ops: Arc<dyn AppsOps>, approvals: Option<Arc<Approvals>>) -> Self {
         Self { ops, approvals }
+    }
+
+    /// The tools are offered now ("Let agents launch apps").
+    pub fn attached(&self) -> bool {
+        self.ops.enabled()
     }
 
     fn definitions() -> Vec<Value> {
