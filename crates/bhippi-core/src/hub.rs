@@ -253,22 +253,31 @@ impl ChatHub {
         self.chat(&chat.id)
     }
 
-    /// Sends a message to a chat's agent in the chat's own folder, with its
-    /// saved settings, starting the agent when needed.
-    pub fn send(&self, chat_id: &str, text: &str) -> Result<(), HubError> {
-        let chat = self.chat(chat_id)?;
+    /// Where and how the chat runs: its folder and saved settings.
+    fn target_of(&self, chat: &Chat) -> Result<ChatTarget, HubError> {
         if chat.archived {
             return Err(HubError::Invalid(format!("{} is archived", chat.planet_name)));
         }
         let project = self.project(&chat.project_id)?;
-        let cwd = chat_cwd(&self.inner.store, chat_id, &project)
+        let cwd = chat_cwd(&self.inner.store, &chat.id, &project)
             .map_err(|e| HubError::Invalid(e.to_string()))?;
-        let target = ChatTarget {
+        Ok(ChatTarget {
             chat_id: chat.id.clone(),
             agent_id: chat.agent_id.clone(),
             cwd,
-            settings: ChatSettings { model: chat.model, effort: chat.effort, mode: chat.mode },
-        };
+            settings: ChatSettings {
+                model: chat.model.clone(),
+                effort: chat.effort.clone(),
+                mode: chat.mode,
+            },
+        })
+    }
+
+    /// Sends a message to a chat's agent in the chat's own folder, with its
+    /// saved settings, starting the agent when needed.
+    pub fn send(&self, chat_id: &str, text: &str) -> Result<(), HubError> {
+        let chat = self.chat(chat_id)?;
+        let target = self.target_of(&chat)?;
         // The chat's actor marks it running a moment later; until then it
         // still reads as idle, and a `wait_for` straight after this send would
         // take the old idle for "finished". Mark it queued now (the actor
@@ -283,6 +292,67 @@ impl ChatHub {
             ChatCommand::Send(text.to_string(), Vec::new(), target),
         );
         Ok(())
+    }
+
+    /// `/clear`, `/compact` or `/add-dir` on a chat (see
+    /// [`crate::Core::chat_action`]); waits for a running turn to end.
+    pub fn chat_action(
+        &self,
+        chat_id: &str,
+        action: bhippi_protocol::ChatAction,
+    ) -> Result<(), HubError> {
+        let target = self.target_of(&self.chat(chat_id)?)?;
+        crate::dispatch(
+            &self.inner,
+            &self.runtime,
+            target.clone(),
+            ChatCommand::Action(action, target),
+        );
+        Ok(())
+    }
+
+    /// Takes the chat's conversation back to before its last message (the
+    /// last exchange is undone; files stay as they are). Refused while a
+    /// turn runs.
+    pub fn rewind_last(&self, chat_id: &str) -> Result<String, HubError> {
+        let chat = self.chat(chat_id)?;
+        if !is_settled(chat.status) {
+            return Err(HubError::Invalid(format!(
+                "{} is working; stop it or wait before rewinding",
+                chat.planet_name
+            )));
+        }
+        let events = bhippi_protocol::visible_events(lock(&self.inner.store).list_events(chat_id)?);
+        let last = events.iter().rev().find_map(|e| match e {
+            AgentEvent::UserMessage { message_id, text, .. } => {
+                Some((message_id.clone(), text.clone()))
+            }
+            _ => None,
+        });
+        let Some((message_id, text)) = last else {
+            return Err(HubError::Invalid(format!("{} has no messages", chat.planet_name)));
+        };
+        let target = self.target_of(&chat)?;
+        let (reply, _rx) = async_channel::bounded(1);
+        crate::dispatch(
+            &self.inner,
+            &self.runtime,
+            target.clone(),
+            ChatCommand::Rewind {
+                message_id,
+                scope: crate::RewindScope::Conversation,
+                resend: None,
+                target,
+                reply,
+            },
+        );
+        Ok(text)
+    }
+
+    /// Writes the chat's conversation as Markdown (see
+    /// [`crate::Core::export_chat`]).
+    pub fn export_chat(&self, chat_id: &str) -> Result<PathBuf, HubError> {
+        crate::commands::export_chat(&self.inner.store, chat_id, None).map_err(HubError::Invalid)
     }
 
     /// Stops the chat's current turn (see [`crate::Core::interrupt`]).

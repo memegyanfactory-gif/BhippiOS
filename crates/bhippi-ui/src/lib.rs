@@ -37,6 +37,7 @@ pub mod logos;
 pub mod markdown;
 pub mod render_stats;
 pub mod scrollbar;
+pub mod slash;
 pub mod status;
 pub mod steps;
 pub mod syntax;

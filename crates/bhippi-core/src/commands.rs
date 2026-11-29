@@ -1,0 +1,338 @@
+//! What slash commands do to a chat: `/clear`, `/compact` and `/add-dir`
+//! ([`ChatAction`]), `/export`, and the agent's own command list.
+//!
+//! - **Clear** ends the agent's session and forgets its native id; a
+//!   `ConversationCleared` marker is recorded. The next message starts a
+//!   fresh session that hears nothing of what came before the marker
+//!   ([`bhippi_protocol::since_last_clear`]); the transcript keeps it all.
+//! - **Compact** is sent to the agent as `/compact …` when the agent has
+//!   that command (Claude Code) and a session to compact. Otherwise the chat
+//!   forgets its native session and records `Compacted`: the next message
+//!   starts a fresh session with a summary of the conversation (the same
+//!   path a provider switch takes).
+//! - **Add dir** keeps the folder with the chat (passed as `--add-dir` to
+//!   Claude, which restarts its session to take it) and names it in the
+//!   next message for every agent.
+//!
+//! An action asked for while a turn runs waits for the turn to end (the
+//! Orchestrator may clear its own conversation from inside its turn).
+
+use std::path::{Path, PathBuf};
+
+use bhippi_protocol::{AgentCommand, AgentEvent, ChatAction, agent_commands_key, visible_events};
+
+use crate::{ChatActor, ChatCommand, ChatTarget, Core, lock};
+
+/// Settings key of a chat's added folders (one per line).
+const DIRS_KEY: &str = "chat-dirs:";
+
+impl Core {
+    /// The agent's commands and skills as its last session reported them;
+    /// before any session did, Claude Code's known stream-json commands.
+    pub fn agent_commands(&self, agent_id: &str) -> Vec<AgentCommand> {
+        self.inner.agent_commands(agent_id)
+    }
+
+    /// Runs `/clear`, `/compact` or `/add-dir` on the chat (after its
+    /// running turn, if one runs).
+    pub fn chat_action(&self, target: ChatTarget, action: ChatAction) {
+        self.command(target.clone(), ChatCommand::Action(action, target));
+    }
+
+    /// The folders added to the chat with `/add-dir`.
+    pub fn chat_dirs(&self, chat_id: &str) -> Vec<PathBuf> {
+        self.inner.chat_dirs(chat_id)
+    }
+
+    /// Writes the chat's conversation as Markdown to `path` (default: the
+    /// "Bhippi exports" folder in Documents) and returns where.
+    pub fn export_chat(&self, chat_id: &str, path: Option<PathBuf>) -> Result<PathBuf, String> {
+        export_chat(&self.inner.store, chat_id, path)
+    }
+}
+
+/// See [`Core::export_chat`].
+pub(crate) fn export_chat(
+    store: &std::sync::Mutex<bhippi_store::Store>,
+    chat_id: &str,
+    path: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    let (title, events) = {
+        let store = lock(store);
+        let chat = store.chat(chat_id).map_err(|e| e.to_string())?.ok_or("the chat is gone")?;
+        let events = store.list_events(chat_id).map_err(|e| e.to_string())?;
+        (chat.display_name().to_string(), visible_events(events))
+    };
+    let path = path.unwrap_or_else(|| default_export_path(&title));
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    }
+    std::fs::write(&path, transcript_markdown(&title, &events))
+        .map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// `Documents\Bhippi exports\<chat> <date time>.md`.
+pub fn default_export_path(title: &str) -> PathBuf {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map_or_else(std::env::temp_dir, PathBuf::from);
+    home.join("Documents").join("Bhippi exports").join(export_file_name(title))
+}
+
+/// A file name for an export of `title`: safe characters and the time.
+pub fn export_file_name(title: &str) -> String {
+    let safe: String = title
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '-' })
+        .collect();
+    let safe = safe.trim();
+    let safe = if safe.is_empty() { "chat" } else { safe };
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H%M");
+    format!("{safe} {stamp}.md")
+}
+
+/// The conversation as Markdown: each message under a heading, tools as
+/// one line each, markers (cleared, compacted, interrupted) in italics.
+pub fn transcript_markdown(title: &str, events: &[AgentEvent]) -> String {
+    let mut out = format!("# {title}\n");
+    let mut tools: Vec<String> = Vec::new();
+    let flush = |out: &mut String, tools: &mut Vec<String>| {
+        if !tools.is_empty() {
+            out.push('\n');
+            for tool in tools.drain(..) {
+                out.push_str(&format!("- {tool}\n"));
+            }
+        }
+    };
+    for event in events {
+        match event {
+            AgentEvent::UserMessage { text, files, .. } => {
+                flush(&mut out, &mut tools);
+                out.push_str(&format!("\n## You\n\n{}\n", text.trim()));
+                for file in files {
+                    out.push_str(&format!("\n- Attached: `{file}`"));
+                }
+                if !files.is_empty() {
+                    out.push('\n');
+                }
+            }
+            AgentEvent::MessageDone { text, .. } if !text.trim().is_empty() => {
+                flush(&mut out, &mut tools);
+                out.push_str(&format!("\n## Agent\n\n{}\n", text.trim()));
+            }
+            AgentEvent::ToolStart { title, .. } => tools.push(title.clone()),
+            AgentEvent::ConversationCleared => {
+                flush(&mut out, &mut tools);
+                out.push_str("\n---\n\n*Conversation cleared: the agent started fresh here.*\n");
+            }
+            AgentEvent::Compacted { .. } => {
+                flush(&mut out, &mut tools);
+                out.push_str("\n*Conversation compacted.*\n");
+            }
+            AgentEvent::TurnInterrupted => {
+                flush(&mut out, &mut tools);
+                out.push_str("\n*Interrupted.*\n");
+            }
+            AgentEvent::Error { message, .. } => {
+                flush(&mut out, &mut tools);
+                out.push_str(&format!("\n> Error: {}\n", message.trim()));
+            }
+            _ => {}
+        }
+    }
+    flush(&mut out, &mut tools);
+    out
+}
+
+impl crate::Inner {
+    pub(crate) fn agent_commands(&self, agent_id: &str) -> Vec<AgentCommand> {
+        let saved = lock(&self.store)
+            .get_setting(&agent_commands_key(agent_id))
+            .ok()
+            .flatten()
+            .and_then(|json| serde_json::from_str::<Vec<AgentCommand>>(&json).ok());
+        match saved {
+            Some(commands) => commands,
+            None if agent_id == "claude" => bhippi_protocol::claude_fallback_commands(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Keeps the agent's latest command list and passes it to the UI (not
+    /// into the chat's log).
+    pub(crate) fn keep_commands(&self, chat_id: &str, agent_id: &str, commands: Vec<AgentCommand>) {
+        if let Ok(json) = serde_json::to_string(&commands)
+            && let Err(err) = lock(&self.store).set_setting(&agent_commands_key(agent_id), &json)
+        {
+            eprintln!("could not save {agent_id}'s commands: {err}");
+        }
+        let event = AgentEvent::CommandsAvailable { commands };
+        let _ = self.updates.try_send(crate::CoreUpdate {
+            chat_id: chat_id.to_string(),
+            event,
+            seq: None,
+        });
+    }
+
+    pub(crate) fn chat_dirs(&self, chat_id: &str) -> Vec<PathBuf> {
+        lock(&self.store)
+            .get_setting(&format!("{DIRS_KEY}{chat_id}"))
+            .ok()
+            .flatten()
+            .map(|v| v.lines().filter(|l| !l.trim().is_empty()).map(PathBuf::from).collect())
+            .unwrap_or_default()
+    }
+
+    /// Adds `dir` to the chat's folders; false when it was already there.
+    fn add_chat_dir(&self, chat_id: &str, dir: &Path) -> bool {
+        let mut dirs = self.chat_dirs(chat_id);
+        if dirs.iter().any(|d| d == dir) {
+            return false;
+        }
+        dirs.push(dir.to_path_buf());
+        let value: Vec<String> = dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
+        let _ = lock(&self.store).set_setting(&format!("{DIRS_KEY}{chat_id}"), &value.join("\n"));
+        true
+    }
+}
+
+impl ChatActor {
+    fn busy(&self) -> bool {
+        self.in_turn || self.ticket.is_some() || self.waiting_until.is_some()
+    }
+
+    pub(crate) async fn on_action(&mut self, action: ChatAction, target: ChatTarget) {
+        if self.busy() {
+            self.deferred.push(action);
+            return;
+        }
+        self.switch_to(&target).await;
+        self.apply_action(action).await;
+    }
+
+    /// Runs the actions that waited for the turn to end.
+    pub(crate) async fn run_deferred(&mut self) {
+        for action in std::mem::take(&mut self.deferred) {
+            self.apply_action(action).await;
+        }
+    }
+
+    async fn apply_action(&mut self, action: ChatAction) {
+        match action {
+            ChatAction::Clear => {
+                self.forget_session().await;
+                self.dir_note = self.inner.chat_dirs(self.chat_id());
+                self.inner.record(self.chat_id(), AgentEvent::ConversationCleared);
+            }
+            ChatAction::Compact { instructions } => {
+                let has_native = lock(&self.inner.store)
+                    .native_session_id(self.chat_id())
+                    .ok()
+                    .flatten()
+                    .is_some();
+                let agent_compacts = self
+                    .inner
+                    .agent_commands(&self.target.agent_id)
+                    .iter()
+                    .any(|c| c.answers_to("compact"));
+                if has_native && agent_compacts {
+                    let text = match instructions.as_deref().map(str::trim) {
+                        Some(more) if !more.is_empty() => format!("/compact {more}"),
+                        _ => "/compact".to_string(),
+                    };
+                    let target = self.target.clone();
+                    self.on_send(text, Vec::new(), target).await;
+                } else {
+                    // A summary hand-over: the next session starts fresh
+                    // with a summary of what is visible.
+                    self.forget_session().await;
+                    self.dir_note = self.inner.chat_dirs(self.chat_id());
+                    self.inner.record(
+                        self.chat_id(),
+                        AgentEvent::Compacted { trigger: Some("summary".into()) },
+                    );
+                }
+            }
+            ChatAction::AddDir { path } => {
+                let dir = PathBuf::from(path.trim());
+                if !dir.is_dir() {
+                    self.inner.record(
+                        self.chat_id(),
+                        AgentEvent::Error {
+                            message: format!("/add-dir: {} is not a folder.", dir.display()),
+                            fatal: false,
+                        },
+                    );
+                    return;
+                }
+                if self.inner.add_chat_dir(self.chat_id(), &dir) {
+                    self.dir_note.push(dir);
+                    // Claude takes the folder at launch (`--add-dir`): the
+                    // next message resumes the session with it.
+                    self.end_session().await;
+                }
+            }
+        }
+    }
+
+    async fn forget_session(&mut self) {
+        self.end_session().await;
+        let _ = lock(&self.inner.store).set_native_session_id(self.chat_id(), None);
+    }
+}
+
+/// The next message's note about folders added with `/add-dir` (taken, so
+/// it is said once).
+pub(crate) fn dir_note(dirs: &mut Vec<PathBuf>) -> Option<String> {
+    if dirs.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> =
+        std::mem::take(dirs).iter().map(|d| format!("- {}", d.display())).collect();
+    Some(format!(
+        "[Bhippi] The user added these folders to this chat; you may read and edit files there \
+         too:\n{}",
+        lines.join("\n")
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_transcript_exports_as_markdown() {
+        let events = vec![
+            AgentEvent::UserMessage {
+                message_id: "u1".into(),
+                text: "Fix the parser".into(),
+                files: vec!["src/parse.rs".into()],
+            },
+            AgentEvent::ToolStart {
+                tool_call_id: "t".into(),
+                kind: bhippi_protocol::ToolKind::Edit,
+                title: "Edit parse.rs".into(),
+                input: None,
+            },
+            AgentEvent::MessageDone { message_id: "a1".into(), text: "Fixed it.".into() },
+            AgentEvent::ConversationCleared,
+        ];
+        let md = transcript_markdown("Mercury", &events);
+        assert!(md.starts_with("# Mercury\n"));
+        assert!(md.contains("## You\n\nFix the parser"));
+        assert!(md.contains("Attached: `src/parse.rs`"));
+        assert!(md.contains("- Edit parse.rs"));
+        assert!(md.find("- Edit parse.rs").unwrap() < md.find("## Agent").unwrap());
+        assert!(md.contains("Conversation cleared"));
+    }
+
+    #[test]
+    fn export_names_are_safe() {
+        let name = export_file_name("Fix: a/b?");
+        assert!(name.starts_with("Fix- a-b-"));
+        assert!(name.ends_with(".md"));
+        assert!(export_file_name("::").starts_with("--"));
+        assert!(export_file_name("").starts_with("chat "));
+    }
+}
