@@ -683,6 +683,9 @@ fn subscribe(
                 );
             }
             ChatViewEvent::ChooseMode(mode) => eprintln!("choose mode: {mode:?}"),
+            ChatViewEvent::ToggleFavoriteModel { agent_id, model_id } => {
+                eprintln!("favourite: {agent_id} {model_id}");
+            }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 eprintln!("open provider setup: {agent_id}");
             }

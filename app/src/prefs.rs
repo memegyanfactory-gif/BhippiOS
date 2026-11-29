@@ -110,6 +110,31 @@ pub fn take_tray_hint(store: &SharedStore) -> bool {
 pub const PROVIDERS_OFF_KEY: &str = bhippi_core::providers::PROVIDERS_OFF_KEY;
 
 /// Agents switched off for chats (their toggle on Settings › Providers).
+/// The user's favourite models (`agent::model`), starred in the model picker.
+pub const FAVORITE_MODELS_KEY: &str = "models.favorites";
+
+/// The favourite models, as `bhippi_ui::favorite_key` strings.
+pub fn favorite_models(store: &SharedStore) -> Vec<String> {
+    get(store, FAVORITE_MODELS_KEY)
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .unwrap_or_default()
+}
+
+/// Stars or unstars a model; returns the new list.
+pub fn toggle_favorite_model(store: &SharedStore, agent_id: &str, model_id: &str) -> Vec<String> {
+    let key = bhippi_ui::favorite_key(agent_id, model_id);
+    let mut favorites = favorite_models(store);
+    if let Some(at) = favorites.iter().position(|k| *k == key) {
+        favorites.remove(at);
+    } else {
+        favorites.push(key);
+    }
+    if let Ok(json) = serde_json::to_string(&favorites) {
+        let _ = set(store, FAVORITE_MODELS_KEY, &json);
+    }
+    favorites
+}
+
 pub fn providers_off(store: &SharedStore) -> Vec<String> {
     parse_providers_off(get(store, PROVIDERS_OFF_KEY).as_deref().unwrap_or(""))
 }

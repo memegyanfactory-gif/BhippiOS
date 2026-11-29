@@ -122,6 +122,11 @@ pub fn effort_label(effort: &str) -> String {
     }
 }
 
+/// How a favourite model is remembered: `<agent id>::<model id>`.
+pub fn favorite_key(agent_id: &str, model_id: &str) -> String {
+    format!("{agent_id}::{model_id}")
+}
+
 /// Which column keyboard navigation moves in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PickerFocus {
@@ -184,6 +189,8 @@ pub struct PickerState {
     choice: Option<ComposerChoice>,
     /// The chat has messages: switching provider hands it over with a summary.
     started: bool,
+    /// Favourite models (`agent::model`, see [`favorite_key`]): starred, listed first.
+    favorites: std::collections::HashSet<String>,
     /// The provider tab shown in the list.
     tab: usize,
     query: String,
@@ -232,6 +239,33 @@ impl PickerState {
 
     pub fn effort_highlight(&self) -> usize {
         self.effort_highlight
+    }
+
+    /// The user's favourite models (keys from [`favorite_key`]).
+    pub fn set_favorites(&mut self, keys: impl IntoIterator<Item = String>) {
+        self.favorites = keys.into_iter().collect();
+        self.clamp_highlight();
+    }
+
+    /// Whether the row's model is a favourite (starred).
+    pub fn is_favorite(&self, row: &PickerRow) -> bool {
+        let (Some(provider), Some(model)) = (self.providers.get(row.provider), self.model(row))
+        else {
+            return false;
+        };
+        self.favorites.contains(&favorite_key(&provider.id, &model.id))
+    }
+
+    /// Stars or unstars the row's model here at once (the host saves it);
+    /// returns the agent and model, or `None` for rows that are not a model.
+    pub fn toggle_favorite(&mut self, row: &PickerRow) -> Option<(SharedString, String)> {
+        let agent = self.providers.get(row.provider)?.id.clone();
+        let model = self.model(row)?.id.clone();
+        let key = favorite_key(&agent, &model);
+        if !self.favorites.remove(&key) {
+            self.favorites.insert(key);
+        }
+        Some((agent, model))
     }
 
     pub fn set_providers(&mut self, providers: Vec<ProviderOption>) {
@@ -336,6 +370,7 @@ impl PickerState {
                     }
                 }
             }
+            self.favorites_first(&mut rows);
             if let Some(provider) = self.providers.get(self.tab)
                 && provider.status.is_ready()
                 && provider.models.is_empty()
@@ -358,8 +393,14 @@ impl PickerState {
                 kind: RowKind::Model(ix),
                 enabled,
             }));
+            self.favorites_first(&mut rows);
         }
         rows
+    }
+
+    /// Starred models first, each group keeping the CLI's own order.
+    fn favorites_first(&self, rows: &mut [PickerRow]) {
+        rows.sort_by_key(|row| !self.is_favorite(row));
     }
 
     pub fn model(&self, row: &PickerRow) -> Option<&ModelInfo> {
@@ -949,6 +990,32 @@ mod tests {
         // Search lists Claude's models once, not once per account.
         state.set_query("opus");
         assert_eq!(state.rows().len(), 1);
+    }
+
+    #[test]
+    fn starred_models_come_first_and_stay_starred() {
+        let mut state = state("claude", None, None);
+        let before: Vec<String> =
+            state.rows().iter().filter_map(|r| state.model(r)).map(|m| m.id.clone()).collect();
+        let last = state.rows().len() - 1;
+        let row = state.rows()[last].clone();
+        let (agent, model) = state.toggle_favorite(&row).expect("a model row");
+        assert_eq!(agent.as_ref(), "claude");
+        // The starred model moved to the top; the rest keep their order.
+        let rows = state.rows();
+        assert!(state.is_favorite(&rows[0]));
+        assert_eq!(state.model(&rows[0]).map(|m| m.id.clone()), Some(model.clone()));
+        let after: Vec<String> =
+            rows.iter().filter_map(|r| state.model(r)).map(|m| m.id.clone()).collect();
+        let mut expected = vec![model.clone()];
+        expected.extend(before.iter().filter(|id| **id != model).cloned());
+        assert_eq!(after, expected);
+        // Saved keys come back as favourites; toggling again unstars.
+        state.set_favorites([favorite_key("claude", &model)]);
+        assert!(state.is_favorite(&state.rows()[0]));
+        let first = state.rows()[0].clone();
+        state.toggle_favorite(&first);
+        assert!(!state.rows().iter().any(|r| state.is_favorite(r)));
     }
 
     #[test]

@@ -54,6 +54,7 @@ impl Workspace {
         let selected = self.panel_project_id();
         let mut list = div()
             .id("project-nav")
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -62,6 +63,11 @@ impl Workspace {
             .track_scroll(&self.nav_scroll)
             .px(px(SPACE_MD))
             .pb(px(SPACE_LG));
+        // Rows shown, in order, and which of them have chats working: two or
+        // more working projects are linked by a line drawn behind their tiles.
+        let mut shown = 0usize;
+        let mut working_rows: Vec<usize> = Vec::new();
+        let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for project in &self.projects {
             let matches = query.as_deref().map(|q| {
                 self.chats
@@ -75,15 +81,24 @@ impl Workspace {
             }
             let is_selected =
                 selected.as_deref() == Some(project.id.as_str()) && self.sidebar_mode.panel_shown();
-            list = list.child(self.render_project_row(
-                project,
-                is_selected,
-                probes && is_selected,
-                matches,
-                theme,
-                cx,
-            ));
+            if self.project_working(&project.id) > 0 {
+                working_rows.push(shown);
+            }
+            shown += 1;
+            rows.push(
+                self.render_project_row(
+                    project,
+                    is_selected,
+                    probes && is_selected,
+                    matches,
+                    theme,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
+        let motion = status::motion(cx);
+        list = list.children(working_link(&working_rows, motion, theme)).children(rows);
         let list_area = div()
             .relative()
             .flex_1()
@@ -117,6 +132,8 @@ impl Workspace {
         let key = SharedString::from(format!("nav-project-{}", project.id));
         let avatar = self.project_avatar(&project.id);
         let (count, dot) = self.project_attention(&project.id);
+        let working = self.project_working(&project.id);
+        let motion = status::motion(cx);
         let (select_id, menu_id, more_id) =
             (project.id.clone(), project.id.clone(), project.id.clone());
         let group = key.clone();
@@ -153,10 +170,19 @@ impl Workspace {
             )
             .child(
                 div()
+                    .id(SharedString::from(format!("nav-tile-{}", project.id)))
                     .relative()
                     .flex_none()
+                    .children(working_ring(working, motion, theme))
                     .child(bhippi_ui::avatars::avatar(&avatar, PROJECT_TILE))
-                    .children(attention_badge(count, dot, theme)),
+                    .children(attention_badge(count, dot, theme))
+                    .when(working > 0, |tile| {
+                        tile.tooltip(kit::tooltip(if working == 1 {
+                            "1 chat working".to_string()
+                        } else {
+                            format!("{working} chats working")
+                        }))
+                    }),
             )
             .child(
                 div()
@@ -1036,6 +1062,75 @@ const GUIDE_X: f32 = SPACE_XS - 1. - (SPACE_LG - SPACE_2XS);
 /// The selected chat's mark on the guide line, and a working chat's dash.
 const GUIDE_MARK_H: f32 = 18.;
 const GUIDE_DASH_H: f32 = 10.;
+
+/// A soft green ring around a project's tile while any of its chats work,
+/// breathing on the shared ~30 fps ticker (still with motion off).
+fn working_ring(working: usize, motion: bool, theme: &Theme) -> Option<gpui::AnyElement> {
+    (working > 0).then(|| {
+        let breath = if motion {
+            let phase = status::loop_phase(Duration::from_millis(1600));
+            0.45 + 0.55 * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos())
+        } else {
+            1.
+        };
+        let pad = 3.;
+        div()
+            .absolute()
+            .top(px(-pad))
+            .left(px(-pad))
+            .size(px(PROJECT_TILE + pad * 2.))
+            .rounded(px(RADIUS + pad))
+            .border_2()
+            .border_color(theme.accent_green)
+            .opacity(breath)
+            .when(motion, |ring| ring.child(status::redraw_on_tick()))
+            .into_any_element()
+    })
+}
+
+/// Two or more working projects in the list: a thin green line linking their
+/// tiles (behind the rows), with a bright pulse running along it, so it reads
+/// as projects working together. `rows`: indices of the working rows among
+/// the rows shown, in order.
+fn working_link(rows: &[usize], motion: bool, theme: &Theme) -> Option<gpui::AnyElement> {
+    let (&first, &last) = (rows.first()?, rows.last()?);
+    if rows.len() < 2 {
+        return None;
+    }
+    let pitch = SIDEBAR_ROW_H + SIDEBAR_ROW_GAP;
+    let center = |row: usize| row as f32 * pitch + SIDEBAR_ROW_H / 2.;
+    // The tile's centre: the list's side padding, the row's padding and border.
+    let x = SPACE_MD + SPACE_XS + 1. + PROJECT_TILE / 2. - 1.;
+    let (top, bottom) = (center(first), center(last));
+    let green = theme.accent_green;
+    let mut link = div()
+        .absolute()
+        .left(px(x))
+        .top(px(top))
+        .w(px(2.))
+        .h(px(bottom - top))
+        .child(div().absolute().inset_0().rounded(px(1.)).bg(green).opacity(0.35));
+    if motion {
+        let span = bottom - top;
+        let dash = 14f32.min(span);
+        let phase = status::loop_phase(Duration::from_millis(1800));
+        let fade = (phase * std::f32::consts::PI).sin();
+        link = link
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(phase * (span - dash)))
+                    .w(px(2.))
+                    .h(px(dash))
+                    .rounded(px(1.))
+                    .bg(green)
+                    .opacity(0.4 + 0.6 * fade),
+            )
+            .child(status::redraw_on_tick());
+    }
+    Some(link.into_any_element())
+}
 
 /// The accent on the guide line beside a chat: a dash running down it
 /// while the chat works, a short bar for the selected one.
