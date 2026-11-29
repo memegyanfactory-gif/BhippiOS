@@ -10,6 +10,10 @@
 //! and spoken the next turn opens. While Bhippi speaks, the mic only
 //! listens for the user talking over it (the speaker's live level tells
 //! its echo apart); nothing goes to the recogniser.
+//!
+//! Sound cues (listening, done, ended) play through the same speaker queue
+//! as replies; mic frames captured while one plays are pushed as muted
+//! (see [`crate::sounds::CueGate`]), so a chime is never heard as speech.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc};
@@ -21,6 +25,7 @@ use crate::conversation::{EchoPath, Envelope, SentenceChunker, asks_question, is
 use crate::hotkey::Hotkey;
 use crate::pipeline::{BARGE_FADE_MS, Output, Pipeline, PipelineConfig, Playback};
 use crate::settings::{Engine, VoiceSettings};
+use crate::sounds::{Cue, CueGate};
 use crate::stt::{self, SpeechToText};
 use crate::tts::{Speaker, SpeakerEvent, Voice, speakable};
 use crate::wake::WakeEvent;
@@ -135,8 +140,10 @@ enum Msg {
     },
     Speaker(SpeakerEvent),
     Preview(String),
+    PreviewCue(Cue),
     StopSpeaking,
-    Audio(Vec<f32>),
+    /// A mic frame and when it was captured.
+    Audio(Vec<f32>, Instant),
     MicProblem(MicProblem, String),
     Shutdown,
 }
@@ -217,6 +224,12 @@ impl VoiceService {
         let _ = self.tx.send(Msg::Preview(voice.to_string()));
     }
 
+    /// Plays a sound cue once at the chosen volume (Settings › Voice ›
+    /// Preview), even with sound effects off.
+    pub fn preview_cue(&self, cue: Cue) {
+        let _ = self.tx.send(Msg::PreviewCue(cue));
+    }
+
     /// Reads a reply aloud (markdown stripped, long replies shortened).
     pub fn speak(&self, text: &str) {
         let _ = self.tx.send(Msg::Speak(text.to_string()));
@@ -256,6 +269,8 @@ struct Worker {
     reply: Option<ReplyState>,
     /// Frames heard (the speaker's level goes to the bubble every other one).
     frames: u64,
+    /// While a sound cue plays, the mic is not listened to.
+    cue_gate: CueGate,
     hotkey: Option<Hotkey>,
     tx: mpsc::Sender<Msg>,
     events: async_channel::Sender<VoiceEvent>,
@@ -286,6 +301,7 @@ impl Worker {
             envelope: Envelope::new(ECHO_SPAN_MS),
             reply: None,
             frames: 0,
+            cue_gate: CueGate::default(),
             hotkey: None,
             tx,
             events,
@@ -375,15 +391,19 @@ impl Worker {
                     }
                     Vec::new()
                 }
+                Msg::PreviewCue(cue) => {
+                    self.play_cue(cue, true);
+                    Vec::new()
+                }
                 Msg::StopSpeaking => {
                     if let Some(speaker) = &self.speaker {
                         speaker.stop(0);
                     }
                     Vec::new()
                 }
-                Msg::Audio(frame) => {
+                Msg::Audio(frame, captured) => {
                     self.gate.done();
-                    self.audio(&frame)
+                    self.audio(&frame, captured)
                 }
                 Msg::MicProblem(MicProblem::Glitch, _) => Vec::new(),
                 Msg::MicProblem(MicProblem::Reopen, _) => {
@@ -428,8 +448,28 @@ impl Worker {
         self.speaker().say(text, device, voice);
     }
 
-    /// One mic frame, with what is playing (for the echo guard).
-    fn audio(&mut self, frame: &[f32]) -> Vec<Output> {
+    /// Plays a sound cue (only with sound effects on, unless `preview`) and
+    /// stops listening to the mic until it has played.
+    fn play_cue(&mut self, cue: Cue, preview: bool) {
+        let settings = &self.config.settings;
+        if !preview && !settings.sound_effects {
+            return;
+        }
+        let (device, wav) = (settings.speaker.clone(), cue.wav(settings.sound_volume));
+        // Something still playing (a reply fading out) goes first.
+        let before = if self.speaker.as_ref().is_some_and(Speaker::is_busy) {
+            BARGE_FADE_MS + 100
+        } else {
+            0
+        };
+        self.speaker().cue(wav, device);
+        self.cue_gate.hold(Instant::now(), before + cue.quiet_ms());
+    }
+
+    /// One mic frame captured at `captured`, with what is playing (for the
+    /// echo guard).
+    fn audio(&mut self, frame: &[f32], captured: Instant) -> Vec<Output> {
+        let muted = self.cue_gate.mutes(captured);
         let speaking = self.speaker.as_ref().filter(|s| s.is_busy());
         let level = self.envelope.push(speaking.and_then(Speaker::level_db));
         let path = match speaking.and_then(Speaker::output_name) {
@@ -446,7 +486,7 @@ impl Worker {
             self.emit(VoiceEvent::Bubble(VoiceUpdate::SpeakerLevel(level)));
         }
         match (self.mic.is_some(), self.engine.as_deref_mut()) {
-            (true, Some(engine)) => self.pipeline.push_with(frame, playback, engine),
+            (true, Some(engine)) => self.pipeline.push_frame(frame, playback, muted, engine),
             _ => Vec::new(),
         }
     }
@@ -688,6 +728,7 @@ impl Worker {
                 }
             }
             Output::Error(message) => self.emit(VoiceEvent::Notice(message)),
+            Output::Cue(cue) => self.play_cue(cue, false),
         }
     }
 
@@ -704,7 +745,7 @@ impl Worker {
                 move |frame| {
                     // Never blocks the audio thread: a frame the voice
                     // thread has no room for is dropped.
-                    if gate.try_enter() && frames.send(Msg::Audio(frame)).is_err() {
+                    if gate.try_enter() && frames.send(Msg::Audio(frame, Instant::now())).is_err() {
                         gate.done();
                     }
                 },

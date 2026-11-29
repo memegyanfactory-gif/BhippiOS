@@ -1131,7 +1131,10 @@ impl Shell {
             return None;
         }
         let o = &self.orchestrator;
-        if o.fx.is_animating(now) || o.panel_fx.is_animating(now) || o.listening || o.talk.active()
+        if o.fx.is_animating(now)
+            || o.panel_fx.is_animating(now)
+            || o.listening
+            || o.talk.card_visible()
         {
             window.request_animation_frame();
         }
@@ -1171,7 +1174,7 @@ impl Shell {
         // conversation.
         let empty =
             self.orchestrator.view.as_ref().is_none_or(|v| v.read(cx).transcript().is_empty());
-        let talking = self.orchestrator.talk.active();
+        let talking = self.orchestrator.talk.card_visible();
         let full_height = if empty { PANEL_EMPTY_HEIGHT } else { PANEL_MAX_HEIGHT };
         // The voice card sits between the panel and the pill: the panel
         // gives up its room so both fit the bubble's window.

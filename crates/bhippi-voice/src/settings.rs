@@ -27,6 +27,8 @@ const AURA_VOICE: &str = "voice.aura_voice";
 const TURN_PAUSE_MS: &str = "voice.turn_pause_ms";
 const NO_SPEECH_S: &str = "voice.no_speech_s";
 const CHIME_IN: &str = "voice.chime_in";
+const SOUND_EFFECTS: &str = "voice.sound_effects";
+const SOUND_VOLUME: &str = "voice.sound_volume";
 pub const WAKE_WORD_KEY: &str = "voice.wake_word";
 pub const STOP_PHRASE_KEY: &str = "voice.stop_phrase";
 
@@ -197,6 +199,11 @@ pub struct VoiceSettings {
     pub wake_word: String,
     /// The phrase that ends a conversation ("Chamunda stop").
     pub stop_phrase: String,
+    /// Sound cues when the mic starts and stops listening and when a
+    /// conversation ends (see [`crate::sounds`]).
+    pub sound_effects: bool,
+    /// Their volume, 0–1.
+    pub sound_volume: f32,
 }
 
 impl Default for VoiceSettings {
@@ -220,6 +227,8 @@ impl Default for VoiceSettings {
             chime_in: true,
             wake_word: crate::wake::WAKE_WORD.into(),
             stop_phrase: crate::wake::STOP_PHRASE.into(),
+            sound_effects: true,
+            sound_volume: crate::sounds::DEFAULT_VOLUME,
         }
     }
 }
@@ -266,6 +275,12 @@ impl VoiceSettings {
             chime_in: get(CHIME_IN).is_none_or(|v| v != "off"),
             wake_word: defaults.wake_word.clone(),
             stop_phrase: defaults.stop_phrase.clone(),
+            // On unless turned off.
+            sound_effects: get(SOUND_EFFECTS).is_none_or(|v| v != "off"),
+            sound_volume: get(SOUND_VOLUME)
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite())
+                .map_or(defaults.sound_volume, |v| v.clamp(0., 1.)),
         };
         // The user's own words, when they still pass the checks.
         let wake = get(WAKE_WORD_KEY).filter(|w| !w.trim().is_empty());
@@ -300,6 +315,8 @@ impl VoiceSettings {
         store.set_setting(TURN_PAUSE_MS, &self.turn_pause_ms.to_string())?;
         store.set_setting(NO_SPEECH_S, &self.no_speech_s.to_string())?;
         store.set_setting(CHIME_IN, flag(self.chime_in))?;
+        store.set_setting(SOUND_EFFECTS, flag(self.sound_effects))?;
+        store.set_setting(SOUND_VOLUME, &format!("{:.2}", self.sound_volume))?;
         store.set_setting(WAKE_WORD_KEY, &self.wake_word)?;
         store.set_setting(STOP_PHRASE_KEY, &self.stop_phrase)
     }
@@ -335,6 +352,9 @@ mod tests {
         let endpoint = settings.endpoint();
         assert_eq!((endpoint.gap_ms, endpoint.idle_cap_ms), (1_600, 12_000));
         assert!(settings.chime_in);
+        // Sound cues are on, at 60%.
+        assert!(settings.sound_effects);
+        assert_eq!(settings.sound_volume, 0.6);
     }
 
     #[test]
@@ -359,6 +379,8 @@ mod tests {
             chime_in: false,
             wake_word: "Hey Bhippi".into(),
             stop_phrase: "Goodbye Bhippi".into(),
+            sound_effects: false,
+            sound_volume: 0.3,
         };
         chosen.save(&store).unwrap();
         assert_eq!(VoiceSettings::load(&store), chosen);
@@ -411,7 +433,11 @@ mod tests {
         store.set_setting(REPLY_VOICE, "robot").unwrap();
         store.set_setting(TURN_PAUSE_MS, "90000").unwrap();
         store.set_setting(NO_SPEECH_S, "1").unwrap();
+        store.set_setting(SOUND_VOLUME, "4").unwrap();
+        store.set_setting(SOUND_EFFECTS, "maybe").unwrap();
         let s = VoiceSettings::load(&store);
+        assert_eq!(s.sound_volume, 1.);
+        assert!(s.sound_effects, "on unless turned off");
         assert_eq!(s.wake_sensitivity, 1.);
         assert_eq!(s.silence_ms, MIN_SILENCE_MS);
         assert_eq!(s.engine, Engine::Automatic);
