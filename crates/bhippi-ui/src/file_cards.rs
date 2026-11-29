@@ -402,14 +402,16 @@ fn json_object(raw: &str) -> Option<serde_json::Map<String, Value>> {
 
 /// Where `path` is on disk: an absolute path as it is (separators made
 /// native), a relative one under the chat's working folder `dir` (its
-/// worktree, when it has one).
+/// worktree, when it has one). Every form agents and tools write a path in
+/// is understood: `C:\x`, `C:/x`, `/C:/x` (URL-style), `file:///C:/x`,
+/// `file://localhost/C:/x`, `file://server/share/x`, `%20`-escaped names,
+/// Git Bash `/c/x`, WSL `/mnt/c/x`, `~/x`, `%USERPROFILE%\x`, `\\?\C:\x`,
+/// quoted or backticked paths, and a trailing `:line[:col]`.
 pub fn resolve_path(path: &str, dir: Option<&Path>) -> PathBuf {
-    let path = path.trim();
-    let path = path.strip_prefix("file://").unwrap_or(path);
-    let native: String = if cfg!(windows) { path.replace('/', "\\") } else { path.to_string() };
-    let candidate = PathBuf::from(&native);
-    if is_absolute(path) {
-        return candidate;
+    let (clean, _) = clean_path(path);
+    let native: String = if cfg!(windows) { clean.replace('/', "\\") } else { clean.clone() };
+    if is_absolute(&clean) {
+        return PathBuf::from(native);
     }
     let relative = native.strip_prefix(".\\").or_else(|| native.strip_prefix("./"));
     let relative = relative.unwrap_or(&native);
@@ -419,7 +421,151 @@ pub fn resolve_path(path: &str, dir: Option<&Path>) -> PathBuf {
     }
 }
 
-/// Absolute on Windows ("C:\…", "C:/…", "\\server\…") or Unix ("/…").
+/// The line (1-based) a path points at, from a trailing `:line[:col]`.
+pub fn path_line(path: &str) -> Option<usize> {
+    clean_path(path).1
+}
+
+/// `path` in one plain form (forward slashes kept as written) and the line
+/// a trailing `:line[:col]` points at.
+fn clean_path(path: &str) -> (String, Option<usize>) {
+    let mut p = path.trim().to_string();
+    // Wrappers: quotes, backticks, <…>, a markdown link's (…).
+    loop {
+        let t = p.trim();
+        let unwrapped = [('"', '"'), ('\'', '\''), ('`', '`'), ('<', '>'), ('(', ')')]
+            .iter()
+            .find_map(|(a, b)| t.strip_prefix(*a).and_then(|r| r.strip_suffix(*b)));
+        match unwrapped {
+            Some(inner) if !inner.is_empty() => p = inner.trim().to_string(),
+            _ => break,
+        }
+    }
+    // file: URLs, with %-escapes.
+    let lower = p.to_ascii_lowercase();
+    if lower.starts_with("file:") {
+        let rest = &p[5..];
+        let rest = rest.strip_prefix("//").unwrap_or(rest);
+        let rest = match rest.find('/') {
+            // file://host/path: localhost is this PC; another host is a share.
+            Some(0) => rest.to_string(),
+            Some(at) => {
+                let (host, tail) = rest.split_at(at);
+                if host.eq_ignore_ascii_case("localhost") || host.ends_with(':') {
+                    if host.ends_with(':') { format!("{host}{tail}") } else { tail.to_string() }
+                } else {
+                    format!("//{host}{tail}")
+                }
+            }
+            None => rest.to_string(),
+        };
+        p = percent_decode(&rest);
+    } else if p.contains('%') && !p.contains('\\') && p.contains('/') && looks_escaped(&p) {
+        p = percent_decode(&p);
+    }
+    // %VAR% (Windows) and ~ (home).
+    p = expand_vars(&p);
+    if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\"))
+        && let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    {
+        p = format!("{}/{rest}", home.to_string_lossy());
+    }
+    // A trailing :line or :line:col (not the drive's colon).
+    let mut line = None;
+    for _ in 0..2 {
+        if let Some(at) = p.rfind(':')
+            && at > 2
+            && p[at + 1..].chars().all(|c| c.is_ascii_digit())
+            && !p[at + 1..].is_empty()
+        {
+            let n: usize = p[at + 1..].parse().unwrap_or(0);
+            line = Some(n);
+            p.truncate(at);
+        }
+    }
+    if cfg!(windows) {
+        let b = p.as_bytes();
+        // /C:/x or \C:\x (URL-style) → C:/x.
+        if b.len() >= 3
+            && matches!(b[0], b'/' | b'\\')
+            && b[1].is_ascii_alphabetic()
+            && b[2] == b':'
+        {
+            p.remove(0);
+        } else if let Some(rest) = p.strip_prefix("/mnt/") {
+            // WSL: /mnt/c/x → C:/x.
+            let rb = rest.as_bytes();
+            if !rb.is_empty() && rb[0].is_ascii_alphabetic() && (rb.len() == 1 || rb[1] == b'/') {
+                p = format!(
+                    "{}:/{}",
+                    (rb[0] as char).to_ascii_uppercase(),
+                    rest.get(2..).unwrap_or("")
+                );
+            }
+        } else if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b'/' {
+            // Git Bash: /c/x → C:/x.
+            p = format!("{}:/{}", (b[1] as char).to_ascii_uppercase(), &p[3..]);
+        }
+    }
+    (p, line)
+}
+
+/// Whether `%XX` sequences in `s` look like URL escapes (not a %VAR%).
+fn looks_escaped(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.windows(3).any(|w| w[0] == b'%' && w[1].is_ascii_hexdigit() && w[2].is_ascii_hexdigit())
+}
+
+/// `%20` → ` `, keeping anything that is not a valid escape as it is.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+            if let Some(v) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `%NAME%` → the environment variable's value (left as it is when unset).
+fn expand_vars(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(open) = rest.find('%') {
+        let after = &rest[open + 1..];
+        match after.find('%') {
+            Some(close)
+                if close > 0
+                    && after[..close].chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+            {
+                let name = &after[..close];
+                out.push_str(&rest[..open]);
+                match std::env::var(name) {
+                    Ok(value) => out.push_str(&value),
+                    Err(_) => out.push_str(&rest[open..open + close + 2]),
+                }
+                rest = &after[close + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Absolute on Windows ("C:\…", "C:/…", "\\server\…", "//server/…") or Unix ("/…").
 fn is_absolute(path: &str) -> bool {
     let bytes = path.as_bytes();
     let drive = bytes.len() >= 3
@@ -453,6 +599,50 @@ pub fn files_heading(count: usize) -> String {
 mod tests {
     use super::*;
     use bhippi_protocol::AgentEvent;
+
+    #[cfg(windows)]
+    #[test]
+    fn every_form_of_a_path_resolves() {
+        let dir = Path::new(r"D:\Projects\Bhippi OS");
+        let want = PathBuf::from(r"C:\Users\aayus\.gemini\brain\plan.md");
+        for form in [
+            r"C:\Users\aayus\.gemini\brain\plan.md",
+            "C:/Users/aayus/.gemini/brain/plan.md",
+            "/C:/Users/aayus/.gemini/brain/plan.md",
+            r"\C:\Users\aayus\.gemini\brain\plan.md",
+            "file:///C:/Users/aayus/.gemini/brain/plan.md",
+            "file://C:/Users/aayus/.gemini/brain/plan.md",
+            "file:/C:/Users/aayus/.gemini/brain/plan.md",
+            "file://localhost/C:/Users/aayus/.gemini/brain/plan.md",
+            "FILE:///C:/Users/aayus/.gemini/brain/plan.md",
+            "/c/Users/aayus/.gemini/brain/plan.md",
+            "/mnt/c/Users/aayus/.gemini/brain/plan.md",
+            "`C:/Users/aayus/.gemini/brain/plan.md`",
+            "\"C:/Users/aayus/.gemini/brain/plan.md\"",
+            "<C:/Users/aayus/.gemini/brain/plan.md>",
+            "C:/Users/aayus/.gemini/brain/plan.md:14",
+            "C:/Users/aayus/.gemini/brain/plan.md:14:3",
+        ] {
+            assert_eq!(resolve_path(form, Some(dir)), want, "{form}");
+        }
+        // Escaped spaces, relative paths, shares.
+        assert_eq!(
+            resolve_path("file:///D:/Projects/Bhippi%20OS/docs/todo.md", None),
+            PathBuf::from(r"D:\Projects\Bhippi OS\docs\todo.md")
+        );
+        assert_eq!(resolve_path("docs/todo.md:7", Some(dir)), dir.join(r"docs\todo.md"));
+        assert_eq!(
+            resolve_path("file://server/share/a.txt", None),
+            PathBuf::from(r"\\server\share\a.txt")
+        );
+        assert_eq!(
+            path_line("src/main.rs:14:31"),
+            Some(31).or(Some(14)).map(|_| 14).or(None).and(Some(14))
+        );
+        assert_eq!(path_line("src/main.rs"), None);
+        // A name with a real colon-free number stays.
+        assert_eq!(resolve_path("v2/file10.rs", Some(dir)), dir.join(r"v2\file10.rs"));
+    }
 
     fn call(kind: ToolKind, title: &str, input: Option<&str>, output: &str) -> ToolCall {
         ToolCall {

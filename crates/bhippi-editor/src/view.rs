@@ -64,6 +64,36 @@ enum Drag {
     Chars(usize),
     Words(Range<usize>),
     Lines(usize),
+    /// A scrollbar thumb held `grab` px from its start (along the bar).
+    Bar {
+        vertical: bool,
+        grab: f32,
+    },
+}
+
+/// Where a scrollbar was drawn in the last frame (window px), for clicks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bar {
+    /// Start of the track along the bar, and its length.
+    start: f32,
+    track: f32,
+    /// Across the bar: the band a click counts in.
+    across: (f32, f32),
+    thumb: f32,
+    /// The scroll offset the end of the track stands for.
+    max: f32,
+}
+
+impl Bar {
+    fn thumb_start(&self, scroll: f32) -> f32 {
+        self.start + (self.track - self.thumb) * (scroll / self.max.max(1.)).clamp(0., 1.)
+    }
+
+    /// The scroll offset that puts the thumb's start at `thumb_start`.
+    fn scroll_for(&self, thumb_start: f32) -> f32 {
+        let room = (self.track - self.thumb).max(1.);
+        ((thumb_start - self.start) / room).clamp(0., 1.) * self.max
+    }
 }
 
 /// A line problem (from the last build) marked in the gutter.
@@ -80,6 +110,8 @@ pub struct CodeEditor {
     focus: FocusHandle,
     scroll_x: f32,
     scroll_y: f32,
+    /// The scrollbars of the last frame (vertical, horizontal), for clicks.
+    bars: (Option<Bar>, Option<Bar>),
     /// Bring the primary caret into view at the next frame.
     autoscroll: bool,
     /// ...in the middle of the view (a jump from search or Problems).
@@ -123,6 +155,7 @@ impl CodeEditor {
             focus: cx.focus_handle(),
             scroll_x: 0.,
             scroll_y: 0.,
+            bars: (None, None),
             autoscroll: false,
             center: false,
             font_size: DEFAULT_FONT_SIZE,
@@ -562,6 +595,9 @@ impl CodeEditor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus);
+        if self.press_bar(event.position, cx) {
+            return;
+        }
         let at = self.offset_at(event.position);
         if self.in_gutter(event.position) {
             let line = self.buffer.char_to_line(at);
@@ -596,6 +632,39 @@ impl CodeEditor {
         self.moved(cx);
     }
 
+    /// A press on a scrollbar: on the thumb it grabs it, on the track it
+    /// jumps there (and keeps the thumb under the pointer). True when it was one.
+    fn press_bar(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let (x, y) = (f32::from(position.x), f32::from(position.y));
+        for (vertical, bar) in [(true, self.bars.0), (false, self.bars.1)] {
+            let Some(bar) = bar else { continue };
+            let (along, across) = if vertical { (y, x) } else { (x, y) };
+            let in_band = across >= bar.across.0 && across <= bar.across.1;
+            if !in_band || along < bar.start || along > bar.start + bar.track {
+                continue;
+            }
+            let scroll = if vertical { self.scroll_y } else { self.scroll_x };
+            let thumb_start = bar.thumb_start(scroll);
+            let grab = if (thumb_start..=thumb_start + bar.thumb).contains(&along) {
+                along - thumb_start
+            } else {
+                let grab = bar.thumb / 2.;
+                let to = bar.scroll_for(along - grab);
+                if vertical {
+                    self.scroll_y = to
+                } else {
+                    self.scroll_x = to
+                }
+                self.clamp_scroll();
+                grab
+            };
+            self.drag = Some(Drag::Bar { vertical, grab });
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
     fn select_lines(&mut self, a: usize, b: usize) {
         let (first, last) = (a.min(b), a.max(b));
         let start = self.buffer.line_start(first);
@@ -612,6 +681,25 @@ impl CodeEditor {
         let Some(drag) = self.drag.clone() else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.drag = None;
+            return;
+        }
+        if let Drag::Bar { vertical, grab } = drag {
+            let bar = if vertical { self.bars.0 } else { self.bars.1 };
+            if let Some(bar) = bar {
+                let along = if vertical {
+                    f32::from(event.position.y)
+                } else {
+                    f32::from(event.position.x)
+                };
+                let to = bar.scroll_for(along - grab);
+                if vertical {
+                    self.scroll_y = to
+                } else {
+                    self.scroll_x = to
+                }
+                self.clamp_scroll();
+                cx.notify();
+            }
             return;
         }
         let at = self.offset_at(event.position);
@@ -633,6 +721,8 @@ impl CodeEditor {
                 self.moved(cx);
                 return;
             }
+            // Handled above.
+            Drag::Bar { .. } => return,
         };
         sels.remove(ix);
         sels.push(new);
@@ -1004,8 +1094,16 @@ impl CodeEditor {
         let content_h = (row_count as f32 + OVERSCROLL_LINES) * line_h;
         // Too small a view gets none: a thumb would sit on whatever is next to it.
         let roomy = height >= 3. * line_h && text_w >= 6. * char_w;
+        self.bars = (None, None);
         if roomy && content_h > height + 1. {
             let thumb_h = (height * height / content_h).max(24.);
+            self.bars.0 = Some(Bar {
+                start: origin_y,
+                track: height,
+                across: (origin_x + width - 14., origin_x + width),
+                thumb: thumb_h,
+                max: content_h - height,
+            });
             let y = origin_y + (height - thumb_h) * (scroll_y / (content_h - height)).clamp(0., 1.);
             bars.push(
                 fill(
@@ -1031,6 +1129,13 @@ impl CodeEditor {
         let content_w = (self.widest.min(MAX_DRAWN_COLS) as f32 + 4.) * char_w;
         if roomy && !self.wrap && content_w > text_w + 1. {
             let thumb_w = (text_w * text_w / content_w).max(24.);
+            self.bars.1 = Some(Bar {
+                start: text_x,
+                track: text_w,
+                across: (origin_y + height - 14., origin_y + height),
+                thumb: thumb_w,
+                max: content_w - text_w,
+            });
             let x = text_x + (text_w - thumb_w) * (scroll_x / (content_w - text_w)).clamp(0., 1.);
             bars.push(
                 fill(
@@ -1521,5 +1626,22 @@ mod tests {
         let lens: Vec<(usize, bool)> =
             runs.iter().map(|r| (r.len, r.underline.is_some())).collect();
         assert_eq!(lens, vec![(8, false), (2, true), (2, true), (3, false)]);
+    }
+}
+
+#[cfg(test)]
+mod scrollbar_tests {
+    use super::Bar;
+
+    #[test]
+    fn a_thumb_maps_to_the_scroll_offset_and_back() {
+        let bar = Bar { start: 100., track: 400., across: (0., 14.), thumb: 100., max: 900. };
+        assert_eq!(bar.thumb_start(0.), 100.);
+        assert_eq!(bar.thumb_start(900.), 400.);
+        assert_eq!(bar.scroll_for(250.), 450.);
+        // Beyond the ends it stays at the ends.
+        assert_eq!(bar.scroll_for(0.), 0.);
+        assert_eq!(bar.scroll_for(10_000.), 900.);
+        assert!((bar.scroll_for(bar.thumb_start(333.)) - 333.).abs() < 1e-3);
     }
 }

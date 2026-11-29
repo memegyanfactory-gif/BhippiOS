@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-pub use render::{BLOCK_GAP, MarkdownStyle, render_markdown, render_markdown_block};
+pub use render::{BLOCK_GAP, LocalLinkFn, MarkdownStyle, render_markdown, render_markdown_block};
 
 /// A block-level element.
 #[derive(Debug, Clone, PartialEq)]
