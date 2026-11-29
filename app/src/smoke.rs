@@ -32,6 +32,9 @@
 //!   Personality card), `voice-gist` (the bubble after a made-up spoken
 //!   exchange: the card saying the reply's short spoken line, the full
 //!   reply in the panel with that line as its caption; nothing is spoken).
+//!   Sound cues (2026-11-29): `settings-voice-sounds` (Settings › Voice at
+//!   its Sound effects card; nothing plays), `voice-ended` (the card just
+//!   after a conversation ended).
 //!   `settings-phone`: Settings › Phone with its QR code (the server
 //!   on 127.0.0.1 only, so no firewall prompt) and a made-up paired phone;
 //!   `settings-computer`: Settings › Computer use (left off);
@@ -869,6 +872,11 @@ pub fn run(
                     shell.demo_spoken_reply(cx);
                 }
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
+                // Settings › Voice at its Sound effects card (nothing plays).
+                "settings-voice-sounds" => {
+                    shell.open_settings(Section::Voice, cx);
+                    shell.scroll_settings_down(1080.);
+                }
                 "settings-voice-wake" => {
                     shell.open_settings(Section::Voice, cx);
                     shell.scroll_settings_to_bottom();
@@ -889,13 +897,14 @@ pub fn run(
                 // 127.0.0.1 only (no LAN bind, no firewall prompt).
                 "settings-phone" => shell.demo_phone(cx),
                 // The conversation card; no mic, no speech, no Deepgram.
-                "voice-conversation" | "voice-thinking" | "voice-speaking" => {
+                "voice-conversation" | "voice-thinking" | "voice-speaking" | "voice-ended" => {
                     use crate::shell::voice_talk::TalkPhase;
                     shell.open_orchestrator(cx);
                     shell.demo_talk(
                         match show.as_str() {
                             "voice-thinking" => TalkPhase::Thinking,
                             "voice-speaking" => TalkPhase::Speaking,
+                            "voice-ended" => TalkPhase::Off,
                             _ => TalkPhase::Listening,
                         },
                         cx,

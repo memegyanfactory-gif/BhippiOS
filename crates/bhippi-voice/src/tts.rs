@@ -12,6 +12,10 @@
 //! is the fallback when no output stream opens. [`Speaker::stop`] takes
 //! effect in the audio callback at once, even while the next sentence is
 //! still being made.
+//!
+//! Sound cues (see [`crate::sounds`]) share the queue, so they never overlap
+//! Bhippi's voice, but a stop leaves them alone: the "ended" sound queued
+//! right after the voice is cut still plays.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -158,12 +162,26 @@ impl Shared {
     }
 }
 
-/// One sentence to read.
+/// One sentence to read, or a sound cue to play.
 struct Item {
-    text: String,
+    what: What,
     /// The output device by name (`None`: the Windows default).
     device: Option<String>,
-    voice: Voice,
+}
+
+enum What {
+    Speech {
+        text: String,
+        voice: Voice,
+    },
+    /// A ready WAV (a sound cue): not faded or dropped by a stop.
+    Cue(Vec<u8>),
+}
+
+impl Item {
+    fn is_cue(&self) -> bool {
+        matches!(self.what, What::Cue(_))
+    }
 }
 
 enum Command {
@@ -201,11 +219,19 @@ impl Speaker {
     /// Reads `text` after whatever is queued (a reply's next sentence).
     pub fn say(&self, text: &str, device: Option<String>, voice: Voice) {
         self.shared.busy.store(true, Ordering::Release);
-        let _ = self.tx.send(Command::Say(Item { text: text.to_string(), device, voice }));
+        let what = What::Speech { text: text.to_string(), voice };
+        let _ = self.tx.send(Command::Say(Item { what, device }));
     }
 
-    /// Stops reading: the sound fades out over `fade_ms` (0: at once) and
-    /// the queue is dropped.
+    /// Plays a sound cue (a WAV) after whatever is queued. A stop does not
+    /// drop or fade it.
+    pub fn cue(&self, wav: Vec<u8>, device: Option<String>) {
+        self.shared.busy.store(true, Ordering::Release);
+        let _ = self.tx.send(Command::Say(Item { what: What::Cue(wav), device }));
+    }
+
+    /// Stops reading: the voice fades out over `fade_ms` (0: at once) and
+    /// the queued sentences are dropped (sound cues stay).
     pub fn stop(&self, fade_ms: u32) {
         self.shared.fade_ms.store(fade_ms, Ordering::Release);
         self.shared.generation.fetch_add(1, Ordering::AcqRel);
@@ -234,6 +260,8 @@ impl Speaker {
 struct Current {
     generation: u64,
     kind: Playing,
+    /// A sound cue (stops leave it playing).
+    cue: bool,
 }
 
 enum Playing {
@@ -249,7 +277,7 @@ impl Current {
         match &self.kind {
             Playing::Stream { ended, .. } => ended.load(Ordering::Acquire),
             Playing::Sound { until, .. } => {
-                Instant::now() >= *until || shared.generation() != self.generation
+                Instant::now() >= *until || (!self.cue && shared.generation() != self.generation)
             }
         }
     }
@@ -292,11 +320,16 @@ fn run(rx: &mpsc::Receiver<Command>, shared: &Arc<Shared>, on_event: &dyn Fn(Spe
             match command {
                 Command::Say(item) => queue.push_back(item),
                 Command::Stop => {
-                    queue.clear();
-                    ready = None;
-                    // A sound started after the stop was asked for (it
+                    queue.retain(Item::is_cue);
+                    if ready.as_ref().is_some_and(|(item, _, _)| !item.is_cue()) {
+                        ready = None;
+                    }
+                    // A sentence started after the stop was asked for (it
                     // missed the fade): cut it now.
-                    if current.as_ref().is_some_and(|c| c.generation == shared.generation()) {
+                    if current
+                        .as_ref()
+                        .is_some_and(|c| !c.cue && c.generation == shared.generation())
+                    {
                         current = None;
                         stop_sound();
                     }
@@ -319,14 +352,22 @@ fn run(rx: &mpsc::Receiver<Command>, shared: &Arc<Shared>, on_event: &dyn Fn(Spe
                     Some((item, wav, generation))
                 }),
             };
-            // A stop that came while it was made wins.
+            // A stop that came while it was made wins (over sentences).
             if let Some((item, wav, generation)) = next
-                && generation == shared.generation()
-                && let Some(started) =
-                    start(&wav, item.device.as_deref(), shared, &mut health, on_event)
+                && (item.is_cue() || generation == shared.generation())
+                && let Some(started) = start(
+                    &wav,
+                    item.device.as_deref(),
+                    item.is_cue(),
+                    shared,
+                    &mut health,
+                    on_event,
+                )
             {
-                current = Some(Current { generation, kind: started });
-                on_event(SpeakerEvent::Started(item.text));
+                current = Some(Current { generation, kind: started, cue: item.is_cue() });
+                if let What::Speech { text, .. } = item.what {
+                    on_event(SpeakerEvent::Started(text));
+                }
             }
         } else if ready.is_none()
             && let Some(item) = queue.pop_front()
@@ -350,8 +391,12 @@ fn run(rx: &mpsc::Receiver<Command>, shared: &Arc<Shared>, on_event: &dyn Fn(Spe
 
 /// The sentence as a WAV, from Deepgram (falling back to Windows) or Windows.
 fn make(item: &Item, health: &mut Health, on_event: &dyn Fn(SpeakerEvent)) -> Option<Vec<u8>> {
-    let wav = match &item.voice {
-        Voice::Deepgram { key, voice } => match crate::deepgram::speak(key, voice, &item.text) {
+    let (text, voice) = match &item.what {
+        What::Cue(wav) => return Some(wav.clone()),
+        What::Speech { text, voice } => (text, voice),
+    };
+    let wav = match voice {
+        Voice::Deepgram { key, voice } => match crate::deepgram::speak(key, voice, text) {
             Ok(wav) => {
                 health.deepgram_down = false;
                 Ok(wav)
@@ -363,10 +408,10 @@ fn make(item: &Item, health: &mut Health, on_event: &dyn Fn(SpeakerEvent)) -> Op
                         "{err}. Using the Windows voice for now."
                     )));
                 }
-                synthesize(&item.text)
+                synthesize(text)
             }
         },
-        Voice::Windows => synthesize(&item.text),
+        Voice::Windows => synthesize(text),
     };
     match wav {
         Ok(wav) => Some(wav),
@@ -378,10 +423,12 @@ fn make(item: &Item, health: &mut Health, on_event: &dyn Fn(SpeakerEvent)) -> Op
 }
 
 /// Starts playing `wav`: on the chosen device, else the default output
-/// through cpal, else `PlaySound`.
+/// through cpal, else `PlaySound`. A `cue` is not faded by stops and does
+/// not publish its level (the mic is not listened to while it plays).
 fn start(
     wav: &[u8],
     device: Option<&str>,
+    cue: bool,
     shared: &Arc<Shared>,
     health: &mut Health,
     on_event: &dyn Fn(SpeakerEvent),
@@ -392,7 +439,7 @@ fn start(
     };
     let generation = shared.generation();
     if let Some(name) = device {
-        match open_stream(&decoded, Some(name), shared.clone(), generation) {
+        match open_stream(&decoded, Some(name), cue, shared.clone(), generation) {
             Ok((stream, ended, output)) => {
                 health.missing_speaker = None;
                 shared.set_output(Some(output));
@@ -406,7 +453,9 @@ fn start(
             Err(_) => {}
         }
     }
-    if let Ok((stream, ended, output)) = open_stream(&decoded, None, shared.clone(), generation) {
+    if let Ok((stream, ended, output)) =
+        open_stream(&decoded, None, cue, shared.clone(), generation)
+    {
         shared.set_output(Some(output));
         return Some(Playing::Stream { _stream: stream, ended });
     }
@@ -415,7 +464,9 @@ fn start(
         / f64::from(decoded.channels.max(1))
         / f64::from(decoded.rate.max(1));
     shared.set_output(default_output_name());
-    shared.set_level(FALLBACK_DB);
+    if !cue {
+        shared.set_level(FALLBACK_DB);
+    }
     let wav = wav.to_vec();
     play(&wav);
     Some(Playing::Sound {
@@ -463,6 +514,7 @@ type Opened = (cpal::Stream, Arc<AtomicBool>, String);
 fn open_stream(
     decoded: &crate::wav::Decoded,
     name: Option<&str>,
+    cue: bool,
     shared: Arc<Shared>,
     generation: u64,
 ) -> Result<Opened, VoiceError> {
@@ -492,6 +544,7 @@ fn open_stream(
         generation,
         ended.clone(),
     );
+    source.cue = cue;
     let on_error = |err: cpal::Error| eprintln!("speaker: {err}");
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_output_stream(
@@ -527,6 +580,8 @@ struct Voiced {
     /// Device frames left in the fade, and its length, once stopping.
     fade: Option<(u32, u32)>,
     ended: Arc<AtomicBool>,
+    /// A sound cue: plays to its end and publishes no level.
+    cue: bool,
 }
 
 impl Voiced {
@@ -537,11 +592,11 @@ impl Voiced {
         generation: u64,
         ended: Arc<AtomicBool>,
     ) -> Self {
-        Self { playback, rate, shared, generation, fade: None, ended }
+        Self { playback, rate, shared, generation, fade: None, ended, cue: false }
     }
 
     fn fill<T: Copy>(&mut self, out: &mut [T], convert: impl Fn(f32) -> T) {
-        if self.fade.is_none() && self.shared.generation() != self.generation {
+        if !self.cue && self.fade.is_none() && self.shared.generation() != self.generation {
             let ms = self.shared.fade_ms.load(Ordering::Acquire);
             let frames = (u64::from(ms) * u64::from(self.rate) / 1000) as u32;
             self.fade = Some((frames, frames.max(1)));
@@ -570,7 +625,7 @@ impl Voiced {
             };
             frame.iter_mut().for_each(|s| *s = convert(value));
         }
-        if !self.ended.load(Ordering::Relaxed) {
+        if !self.cue && !self.ended.load(Ordering::Relaxed) {
             let db = if count == 0 {
                 SILENT_DB
             } else {
@@ -723,6 +778,33 @@ mod tests {
         voiced.fill(&mut stereo, |s| s);
         assert_eq!(stereo, [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0., 0.]);
         assert!(ended.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_cue_plays_through_a_stop_and_publishes_no_level() {
+        let decoded = crate::wav::Decoded { samples: vec![0.5; 20], rate: 1000, channels: 1 };
+        let shared = Arc::new(Shared::new());
+        let ended = Arc::new(AtomicBool::new(false));
+        let mut cue =
+            Voiced::new(Playback::new(&decoded, 1000, 1), 1000, shared.clone(), 0, ended.clone());
+        cue.cue = true;
+        shared.fade_ms.store(4, Ordering::Release);
+        shared.generation.fetch_add(1, Ordering::AcqRel);
+        let mut out = [0f32; 10];
+        cue.fill(&mut out, |s| s);
+        assert!(out.iter().all(|s| *s == 0.5), "not faded: {out:?}");
+        assert_eq!(f32::from_bits(shared.level.load(Ordering::Relaxed)), SILENT_DB);
+        cue.fill(&mut out, |s| s);
+        cue.fill(&mut out, |s| s);
+        assert!(ended.load(Ordering::Acquire), "ends at its own end");
+        // In the queue a stop keeps cues and drops sentences.
+        let speech =
+            Item { what: What::Speech { text: "Hi.".into(), voice: Voice::Windows }, device: None };
+        let chime = Item { what: What::Cue(vec![1, 2]), device: None };
+        let mut queue: VecDeque<Item> = [speech, chime].into();
+        queue.retain(Item::is_cue);
+        assert_eq!(queue.len(), 1);
+        assert!(queue[0].is_cue());
     }
 
     #[test]

@@ -66,11 +66,27 @@ pub struct Talk {
     pub voiced: Option<String>,
     /// When the orb started moving (its animations run from here).
     pub since: Option<Instant>,
+    /// When the conversation ended (the card says so briefly, as the
+    /// "ended" sound plays).
+    pub ended: Option<Instant>,
 }
+
+/// How long the card says the conversation ended.
+pub const ENDED_SHOWN: Duration = Duration::from_millis(1_600);
 
 impl Talk {
     pub fn active(&self) -> bool {
         self.phase != TalkPhase::Off
+    }
+
+    /// The conversation ended a moment ago (the card shows it ended).
+    pub fn just_ended(&self) -> bool {
+        !self.active() && self.ended.is_some_and(|t| t.elapsed() < ENDED_SHOWN)
+    }
+
+    /// The voice card is on screen (a conversation, or one just ended).
+    pub fn card_visible(&self) -> bool {
+        self.active() || self.just_ended()
     }
 
     /// Applies one update from the voice service. True when the turn's
@@ -82,6 +98,7 @@ impl Talk {
                     self.since = Some(Instant::now());
                 }
                 self.phase = TalkPhase::Listening;
+                self.ended = None;
                 self.heard.clear();
                 self.interim.clear();
                 self.said = None;
@@ -120,7 +137,8 @@ impl Talk {
                 self.mic_level += (level.clamp(0., 1.) - self.mic_level) * 0.4;
             }
             VoiceUpdate::Stopped | VoiceUpdate::Unavailable(_) | VoiceUpdate::Ended(_) => {
-                *self = Self::default();
+                let ended = if self.active() { Some(Instant::now()) } else { self.ended };
+                *self = Self { ended, ..Self::default() };
             }
             VoiceUpdate::Transcribing | VoiceUpdate::Partial(_) | VoiceUpdate::Notice(_) => {}
         }
@@ -180,7 +198,7 @@ impl Talk {
                 "Listening \u{b7} speak whenever you're ready"
             }
             TalkPhase::Listening => "Listening \u{b7} pause when you're done",
-            TalkPhase::Thinking => "Thinking\u{2026}",
+            TalkPhase::Thinking => "Got it \u{b7} thinking\u{2026}",
             TalkPhase::Speaking => "Speaking \u{b7} talk to interrupt",
         }
     }
@@ -307,7 +325,11 @@ impl Shell {
                     Some("You have two chats waiting on you, and Mercury's build finished.".into());
                 talk.speaker_level = 0.55;
             }
-            TalkPhase::Off => {}
+            TalkPhase::Off => {
+                // The card just after a conversation ended, held for the
+                // screenshot (an instant ahead counts as just now).
+                talk.ended = Some(Instant::now() + Duration::from_secs(600));
+            }
         }
         self.orchestrator.listening = phase != TalkPhase::Off;
         self.voice.mic_live = phase != TalkPhase::Off;
@@ -360,7 +382,7 @@ impl Shell {
     ) -> Option<AnyElement> {
         let talk = &self.orchestrator.talk;
         if !talk.active() {
-            return None;
+            return talk.just_ended().then(|| self.render_ended_card());
         }
         let (words, interim, bhippi) = talk.caption();
         let caption = if words.is_empty() && interim.is_empty() {
@@ -426,6 +448,55 @@ impl Shell {
                     .on_click(cx.listener(|this, _, _, cx| this.end_talk(cx))),
             );
         Some(shape(card, 18., rgba(CARD_BG)).into_any_element())
+    }
+
+    /// The card for a moment after the conversation ended (with the
+    /// "ended" sound): a quiet orb and how to start again.
+    fn render_ended_card(&self) -> AnyElement {
+        let card = div()
+            .id("voice-card-ended")
+            .flex()
+            .items_center()
+            .gap_3()
+            .w(px(PANEL_WIDTH))
+            .h(px(VOICE_CARD_HEIGHT))
+            .px_3()
+            .rounded(px(18.))
+            .bg(rgba(CARD_BG))
+            .border_1()
+            .border_color(rgba(0xffffff1f))
+            .child(
+                div().flex_none().size(px(ORB)).flex().items_center().justify_center().child(
+                    div()
+                        .size(px(30.))
+                        .rounded_full()
+                        .bg(rgba(0xf5f5f72e))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(Icon::Mic).size(px(14.)).text_color(rgba(0xf5f5f780))),
+                ),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgba(0xf5f5f78c))
+                            .child("Conversation ended"),
+                    )
+                    .child(div().text_size(px(14.)).text_color(rgba(0xf5f5f7b3)).child(format!(
+                        "Say \u{201c}{}\u{201d} or press the mic to talk again.",
+                        self.voice.settings.wake_word
+                    ))),
+            );
+        shape(card, 18., rgba(CARD_BG)).into_any_element()
     }
 
     /// Ends the conversation (the card's ×).
@@ -531,6 +602,19 @@ mod tests {
         assert_eq!((talk.phase, talk.said.clone()), (TalkPhase::Listening, None));
         talk.apply(&VoiceUpdate::Ended("I'll be here.".into()));
         assert!(!talk.active());
+        // The card says it ended for a moment (with the "ended" sound).
+        assert!(talk.just_ended() && talk.card_visible());
+        talk.ended = Some(Instant::now() - ENDED_SHOWN);
+        assert!(!talk.card_visible());
+        // A stop with no conversation running shows nothing.
+        let mut idle = Talk::default();
+        idle.apply(&VoiceUpdate::Stopped);
+        assert!(!idle.card_visible());
+        // Listening again replaces it at once.
+        talk.ended = Some(Instant::now());
+        talk.apply(&VoiceUpdate::Listening);
+        assert!(talk.active() && talk.ended.is_none());
+        assert_eq!(talk.status(), "Listening \u{b7} speak whenever you're ready");
     }
 
     #[test]
