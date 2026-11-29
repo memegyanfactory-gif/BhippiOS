@@ -32,6 +32,8 @@ use super::{OpenMode, Workspace};
 pub struct UserWorktrees {
     by_project: HashMap<String, Vec<OtherWorktree>>,
     loading: HashSet<String>,
+    /// Asked for again while a read ran: read once more when it ends.
+    again: HashSet<String>,
     /// Chats to move into a worktree once their own is ready (the first
     /// message named it while the chat's worktree was still being made).
     attach_after_prepare: HashMap<String, PathBuf>,
@@ -65,6 +67,7 @@ impl Workspace {
     /// Reads the project's other worktrees again, off the UI thread.
     pub(super) fn refresh_user_worktrees(&mut self, project_id: &str, cx: &mut Context<Self>) {
         if !self.user_worktrees.loading.insert(project_id.to_string()) {
+            self.user_worktrees.again.insert(project_id.to_string());
             return;
         }
         let Some(project) = self.projects.iter().find(|p| p.id == project_id).cloned() else {
@@ -84,8 +87,11 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 this.user_worktrees.loading.remove(&id);
                 if this.user_worktrees.by_project.get(&id) != Some(&list) {
-                    this.user_worktrees.by_project.insert(id, list);
+                    this.user_worktrees.by_project.insert(id.clone(), list);
                     cx.notify();
+                }
+                if this.user_worktrees.again.remove(&id) {
+                    this.refresh_user_worktrees(&id, cx);
                 }
             })
             .ok();
