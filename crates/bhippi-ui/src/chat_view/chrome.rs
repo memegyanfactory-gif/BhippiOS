@@ -830,6 +830,17 @@ impl ChatView {
         };
         let popover = self.render_popover(theme, window, cx);
         let attach = (!compact).then(|| self.render_attach(theme, cx));
+        // The `/` menu or `@` picker, above the box.
+        let menu = self.render_composer_menu(theme, cx);
+        let slash_open = self.menus.kind == Some(super::composer_menu::MenuKind::Slash);
+        let slash = (!compact).then(|| {
+            crate::kit::icon_button("slash-menu", Icon::Slash, slash_open, theme)
+                .tooltip(tooltip("Commands and skills (/)"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.toggle_slash_menu(window, cx);
+                }))
+        });
 
         // The control row collapses to the box's width (measured at the
         // last paint): the ring goes first, then the mode's word, then the
@@ -867,6 +878,11 @@ impl ChatView {
             .id("composer")
             .key_context(super::COMPOSER_CONTEXT)
             .on_action(cx.listener(Self::steer))
+            .on_action(cx.listener(Self::composer_menu_up))
+            .on_action(cx.listener(Self::composer_menu_down))
+            .on_action(cx.listener(Self::composer_menu_accept))
+            .on_action(cx.listener(Self::composer_menu_complete))
+            .on_action(cx.listener(Self::composer_menu_close))
             .on_action(cx.listener(|this, _: &super::ToggleDictation, _, cx| {
                 if this.mic.is_none() {
                     this.toggle_dictation(cx);
@@ -907,7 +923,8 @@ impl ChatView {
                 .child(div().flex_1().min_w_0().py(px(5.)).px_1().child(self.input.clone()))
                 .child(mic)
                 .child(button)
-                .children(popover);
+                .children(popover)
+                .children(menu);
         }
 
         let connection = self.disconnected().then(|| {
@@ -956,6 +973,7 @@ impl ChatView {
                     .h(px(SEND_SIZE + 2.))
                     .text_size(px(TEXT_UI))
                     .children(attach)
+                    .children(slash)
                     .children(self.render_mode_chip(fit.mode_label, theme, cx))
                     .children(connection)
                     .child(div().flex_1().min_w_0())
@@ -968,6 +986,7 @@ impl ChatView {
                     .child(button),
             )
             .children(popover)
+            .children(menu)
     }
 
     /// The + button and its menu.
@@ -1064,8 +1083,8 @@ pub struct ComposerFit {
 }
 
 impl ComposerFit {
-    /// The box's padding and border, +, mic, send and the gaps between.
-    const FIXED: f32 = 2. * SPACE_SM + 2. + 3. * SEND_SIZE + 7. * ROW_GAP;
+    /// The box's padding and border, +, /, mic, send and the gaps between.
+    const FIXED: f32 = 2. * SPACE_SM + 2. + 4. * SEND_SIZE + 8. * ROW_GAP;
     /// The context ring with its margins.
     const RING: f32 = 16. + 12.;
     /// A chip with only its icon and chevron (padding, icon, gap, chevron).

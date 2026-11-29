@@ -98,6 +98,11 @@ impl Shell {
                 self.show_workspace(cx);
             }
             bhippi_ui::ChatRequest::Orchestrator => self.open_orchestrator(cx),
+            bhippi_ui::ChatRequest::FindChat => {
+                if !self.palette.open {
+                    self.toggle_palette(window, cx);
+                }
+            }
             bhippi_ui::ChatRequest::VoiceSettings => {
                 self.open_settings(super::settings::Section::Voice, cx);
             }

@@ -617,8 +617,13 @@ impl Session {
                     self.emit(event);
                 }
             }
-            // user_message_chunk (history replay), modes, commands, ... carry
-            // nothing the event stream models yet.
+            // The agent's slash commands (sent back as prompt text `/name args`).
+            "available_commands_update" => {
+                let commands = map::available_commands(update);
+                self.emit(AgentEvent::CommandsAvailable { commands });
+            }
+            // user_message_chunk (history replay), modes, ... carry nothing
+            // the event stream models yet.
             _ => {}
         }
     }
@@ -796,10 +801,14 @@ impl Session {
         if let Some(text) = self.instructions.take() {
             prompt.push(json!({ "type": "text", "text": guidance_block(&text) }));
         }
-        if !input.text.is_empty() || input.files.is_empty() {
-            prompt.push(json!({ "type": "text", "text": input.text }));
+        // Folders (`@dir/`) are named in the text; ACP links name files.
+        let (dirs, files): (Vec<_>, Vec<_>) = input.files.iter().partition(|f| f.is_dir());
+        let dirs: Vec<std::path::PathBuf> = dirs.into_iter().cloned().collect();
+        let text = crate::attach::text_with_files(&input.text, &dirs);
+        if !text.is_empty() || files.is_empty() {
+            prompt.push(json!({ "type": "text", "text": text }));
         }
-        for file in &input.files {
+        for file in files {
             // Images inline when the agent takes them (`promptCapabilities.image`);
             // otherwise, and for every other file, a `resource_link` (baseline).
             if self.images

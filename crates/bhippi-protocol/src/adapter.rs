@@ -109,6 +109,10 @@ pub struct StartOptions {
     /// only for agents with [`Capabilities::fork`]). `resume_id` is `None`
     /// then; the copy gets a session id of its own.
     pub fork_from: Option<String>,
+    /// More folders the agent may work in besides `cwd` (`/add-dir`).
+    /// Claude gets `--add-dir` for each; the core also names them in the
+    /// next message for agents without such a flag.
+    pub add_dirs: Vec<PathBuf>,
 }
 
 /// What every agent is told when "Agents plan multi-step work as a task
@@ -132,6 +136,7 @@ impl StartOptions {
             allow_bypass: false,
             instructions: None,
             fork_from: None,
+            add_dirs: Vec::new(),
         }
     }
 }
