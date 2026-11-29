@@ -15,7 +15,7 @@ use bhippi_voice::settings::{
     MIN_NO_SPEECH_S, MIN_SILENCE_MS, MIN_TURN_PAUSE_MS, ReplyVoice,
 };
 use bhippi_voice::stt::WHISPER_BUILT;
-use bhippi_voice::{Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
+use bhippi_voice::{Cue, Engine, VoiceEvent, VoiceService, VoiceSettings, WakeEvent};
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, SharedString, Window, div, prelude::*, px, rgba,
 };
@@ -754,8 +754,8 @@ impl Shell {
                     ),
                     setting_row(
                         "Dictation pause",
-                        "How long you stay quiet before dictated words are typed, or the \
-                         composer's mic stops.",
+                        "How long you stay quiet before dictated words are typed (the \
+                         composer's mic keeps listening until you stop it).",
                         stepper(
                             "silence",
                             format!("{:.1} s", silence as f32 / 1000.),
@@ -770,6 +770,7 @@ impl Shell {
                     ),
                 ],
             ))
+            .child(self.render_sound_section(cx))
             .child(self.render_personality_section(cx))
             .child(section(
                 "Speech recognition",
@@ -853,6 +854,103 @@ impl Shell {
                 ],
             ))
             .into_any_element()
+    }
+
+    /// Settings › Voice › Sound effects: the cues when the mic starts and
+    /// stops listening and when a conversation ends, their volume, and a
+    /// preview of each.
+    fn render_sound_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let s = &self.voice.settings;
+        let (on, volume) = (s.sound_effects, s.sound_volume);
+        let change = |f: fn(&mut VoiceSettings)| {
+            move |this: &mut Shell,
+                  _: &gpui::ClickEvent,
+                  _: &mut Window,
+                  cx: &mut Context<Shell>| {
+                this.change_voice_settings(f);
+                cx.notify();
+            }
+        };
+        let slider =
+            div()
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .child(button("sound-quieter", "−").on_click(cx.listener(change(|s| {
+                    s.sound_volume = (((s.sound_volume - 0.1) * 10.).round() / 10.).clamp(0., 1.)
+                }))))
+                .child(
+                    div().w(px(120.)).h(px(6.)).rounded_full().bg(glass::edge()).child(
+                        div().h_full().w(px(120. * volume)).rounded_full().bg(glass::accent()),
+                    ),
+                )
+                .child(button("sound-louder", "+").on_click(cx.listener(change(|s| {
+                    s.sound_volume = (((s.sound_volume + 0.1) * 10.).round() / 10.).clamp(0., 1.)
+                }))))
+                .child(
+                    div()
+                        .w(px(40.))
+                        .text_size(px(TEXT_META))
+                        .text_color(glass::muted())
+                        .child(format!("{}%", (volume * 100.).round() as u32)),
+                );
+        let previews = Cue::ALL.into_iter().fold(
+            div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.)),
+            |row, cue| {
+                row.child(
+                    icon_button(
+                        SharedString::from(format!("sound-preview-{}", cue.id())),
+                        Icon::ChevronRight,
+                        cue.label(),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        match &this.voice.service {
+                            Some(service) => service.preview_cue(cue),
+                            None => {
+                                this.error = Some("Voice is not running in this session.".into())
+                            }
+                        }
+                        cx.notify();
+                    })),
+                )
+            },
+        );
+        section(
+            "Sound effects",
+            [
+                setting_row(
+                    "Sound effects",
+                    "A soft rising chime when Bhippi starts listening to you (after the wake \
+                     word, the mic, and each time a conversation listens again), a falling tone \
+                     when your turn is over, and a slower one when the conversation ends. They \
+                     play on the speaker above, never over Bhippi's voice, and the mic ignores \
+                     them. The chat composer's mic uses the first two.",
+                    toggle("voice-sound-effects", on)
+                        .on_click(cx.listener(change(|s| s.sound_effects = !s.sound_effects))),
+                ),
+                setting_row(
+                    "Volume",
+                    "How loud the sounds are (60% sits a little under Bhippi's voice).",
+                    slider,
+                ),
+                setting_row("Preview", "Plays each sound once at this volume.", previews),
+            ],
+        )
+        .into_any_element()
+    }
+
+    /// Changes Settings › Voice, saves it and hands it to the voice thread.
+    fn change_voice_settings(&mut self, change: fn(&mut VoiceSettings)) {
+        let store = self.store.clone();
+        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut settings = VoiceSettings::load(&store);
+        change(&mut settings);
+        let saved = settings.save(&store);
+        drop(store);
+        if let Err(err) = saved {
+            self.error = Some(format!("Could not save: {err}").into());
+        }
+        self.apply_voice_settings();
     }
 
     /// Settings › Secrets › Deepgram API key.

@@ -1,6 +1,7 @@
 //! Chat tools: `handoff_create` and the sub-chat tools (`subchat_spawn`,
 //! `subchat_send`, `subchat_status`, `subchat_result`, `subchat_list`,
-//! `subchat_wait`) for every chat, and the Orchestrator's tools
+//! `subchat_wait`) for every chat, `peers` (the project's other chats, one
+//! line each, on demand) for every chat but the Orchestrator, and the Orchestrator's tools
 //! (`project_list`, `project_create`, `project_open`, `project_continue`,
 //! `chat_spawn`, `chat_send`, `chat_status`, `chat_result`, `app_state`,
 //! `app_navigate`) for its own chat only. Spawning and sending stop when the
@@ -18,7 +19,9 @@ use std::time::Duration;
 
 use bhippi_core::orchestrator::{Budget, OrchestratorSettings};
 use bhippi_core::subchats::{SubChatSettings, SubChatWorkspace};
-use bhippi_core::{ChatHub, HandoffRequest, HubNotice, NewChat, Placement, SubChatRequest};
+use bhippi_core::{
+    ChatHub, HandoffRequest, HubNotice, NewChat, PeerInfo, Placement, SubChatRequest,
+};
 use bhippi_protocol::{Chat, ChatOrigin, ChatStatus, PermissionMode};
 use serde_json::{Value, json};
 
@@ -167,6 +170,12 @@ pub trait ChatOps: Send + Sync {
     fn collect(&self, chat_id: &str);
     /// The spending of the tree `chat_id` belongs to against its budget.
     fn tree_budget(&self, chat_id: &str) -> Budget;
+    /// Runs a conversation command on a chat (`clear`, `compact`,
+    /// `rewind`, `export`; `args`: compact's focus); says what it did.
+    fn command(&self, chat: &str, command: &str, args: Option<&str>) -> Result<String, String> {
+        let _ = (chat, command, args);
+        Err("Chat commands are not available here.".into())
+    }
     /// Agents switched off for chats (Settings › Providers › Use in chats).
     fn agents_off(&self) -> Vec<String> {
         Vec::new()
@@ -176,6 +185,54 @@ pub trait ChatOps: Send + Sync {
     fn fallback_agent(&self) -> Option<String> {
         None
     }
+    /// The other chats of the caller's project (at most `limit`) and how
+    /// many more there are.
+    fn peers(&self, _chat_id: &str, _limit: usize) -> Result<(Vec<PeerInfo>, usize), String> {
+        Ok((Vec::new(), 0))
+    }
+}
+
+/// How many chats `peers` lists.
+pub const PEERS_LIMIT: usize = 15;
+
+/// One line per chat, as few tokens as will say it: name, agent, status,
+/// where it works, the files it changed this turn and what it does now.
+pub fn peer_lines(peers: &[PeerInfo], more: usize) -> String {
+    if peers.is_empty() {
+        return "No other chats in this project.".into();
+    }
+    let mut out = String::new();
+    for peer in peers {
+        let place = match (&peer.worktree, peer.same_folder) {
+            (_, true) => "same folder as you".to_string(),
+            (Some(path), false) => format!(
+                "worktree {} ({})",
+                peer.branch.as_deref().unwrap_or("detached"),
+                path.display()
+            ),
+            (None, false) => "project folder".to_string(),
+        };
+        let mut line =
+            format!("{} · {} · {} · {place}", peer.name, peer.agent, peer.status.as_str());
+        if !peer.files.is_empty() {
+            let verb = if peer.status == ChatStatus::Running { "editing" } else { "changed" };
+            let shown: Vec<&str> = peer.files.iter().rev().take(4).map(String::as_str).collect();
+            let extra = peer.files.len().saturating_sub(shown.len());
+            line.push_str(&format!(" · {verb} {}", shown.join(", ")));
+            if extra > 0 {
+                line.push_str(&format!(" +{extra}"));
+            }
+        }
+        if let Some(activity) = &peer.activity {
+            line.push_str(&format!(" · \"{activity}\""));
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    if more > 0 {
+        out.push_str(&format!("(+{more} more)\n"));
+    }
+    out.trim_end().to_string()
 }
 
 /// The chat tools over any [`ChatOps`].
@@ -192,7 +249,7 @@ const SUBCHAT_TOOLS: [&str; 6] = [
     "subchat_wait",
 ];
 
-const ORCHESTRATION: [&str; 10] = [
+const ORCHESTRATION: [&str; 11] = [
     "project_list",
     "project_create",
     "project_open",
@@ -203,6 +260,7 @@ const ORCHESTRATION: [&str; 10] = [
     "chat_result",
     "app_state",
     "app_navigate",
+    "chat_command",
 ];
 
 /// "idle", "running", … and what it means for the caller.
@@ -263,6 +321,15 @@ impl ChatTools {
     }
     pub fn new(ops: Arc<dyn ChatOps>) -> Self {
         Self { ops }
+    }
+
+    fn peers_tool() -> Value {
+        tool(
+            "peers",
+            "What this project's other chats are doing (status, folder, files changed). Call              before editing shared files.",
+            json!({}),
+            &[],
+        )
     }
 
     fn handoff_tool() -> Value {
@@ -530,6 +597,16 @@ impl ChatTools {
                 json!({ "chat": chat_arg(), "text": { "type": "string" } }),
                 &["chat", "text"],
             ),
+            tool(
+                "chat_command",
+                "Clear, compact, rewind or export a chat's conversation (\"self\": yours).",
+                json!({
+                    "chat": chat_arg(),
+                    "command": { "type": "string", "enum": ["clear", "compact", "rewind", "export"] },
+                    "args": { "type": "string" },
+                }),
+                &["chat", "command"],
+            ),
             tool("chat_status", "A chat's status.", json!({ "chat": chat_arg() }), &["chat"]),
             tool(
                 "chat_result",
@@ -698,6 +775,20 @@ impl ChatTools {
                     .send(&required(args, "chat", name)?, &required(args, "text", name)?)?;
                 Ok(format!("Sent to {}.\n{}", chat.name, chat.line()))
             }
+            "chat_command" => {
+                let chat = required(args, "chat", name)?;
+                // Its own conversation: "clear the orchestrator chat".
+                let chat = if ["self", "me", "orchestrator", "this"]
+                    .contains(&chat.trim().to_ascii_lowercase().as_str())
+                {
+                    me.to_string()
+                } else {
+                    chat
+                };
+                let command = required(args, "command", name)?;
+                let command = command.trim().trim_start_matches('/').to_ascii_lowercase();
+                self.ops.command(&chat, &command, text_arg(args, "args").as_deref())
+            }
             "chat_status" => Ok(self.ops.chat(&required(args, "chat", name)?)?.line()),
             "chat_result" => {
                 let (chat, reply) = self.ops.result(&required(args, "chat", name)?)?;
@@ -722,6 +813,8 @@ impl ToolSet for ChatTools {
             tools.extend(Self::orchestration_tools());
             return tools;
         }
+        // What the project's other chats are doing, on demand.
+        tools.push(Self::peers_tool());
         // Sub-chats while the user allows them; with them off, the reading
         // tools only for a chat that still has sub-chats.
         let spawn = self.ops.subchat_settings().enabled;
@@ -734,6 +827,12 @@ impl ToolSet for ChatTools {
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
         let result = match name {
             "handoff_create" => self.handoff(caller, args),
+            "peers" => match caller.chat_id.as_deref() {
+                Some(me) if !self.ops.is_orchestrator(me) => {
+                    self.ops.peers(me, PEERS_LIMIT).map(|(list, more)| peer_lines(&list, more))
+                }
+                _ => return None,
+            },
             _ if SUBCHAT_TOOLS.contains(&name) => self.subchat(caller, name, args),
             _ if ORCHESTRATION.contains(&name) => self.orchestrate(caller, name, args),
             _ => return None,
@@ -890,6 +989,10 @@ impl CoreChatOps {
 }
 
 impl ChatOps for CoreChatOps {
+    fn peers(&self, chat_id: &str, limit: usize) -> Result<(Vec<PeerInfo>, usize), String> {
+        self.hub.peers(chat_id, limit).map_err(|e| e.to_string())
+    }
+
     fn agents_off(&self) -> Vec<String> {
         self.hub.with_store(|s| bhippi_core::providers::off(s))
     }
@@ -979,6 +1082,41 @@ impl ChatOps for CoreChatOps {
 
     fn chat(&self, chat: &str) -> Result<ChatInfo, String> {
         Ok(self.info(&self.find_chat(chat)?))
+    }
+
+    fn command(&self, chat: &str, command: &str, args: Option<&str>) -> Result<String, String> {
+        use bhippi_protocol::ChatAction;
+        let chat = self.find_chat(chat)?;
+        let name = chat.planet_name.clone();
+        let busy = !matches!(chat.status, ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error);
+        let after = if busy { " once its current turn ends" } else { "" };
+        let act = |action| self.hub.chat_action(&chat.id, action).map_err(|e| e.to_string());
+        match command {
+            "clear" | "reset" | "new" => {
+                act(ChatAction::Clear)?;
+                Ok(format!(
+                    "{name}'s conversation is cleared{after}: its agent starts fresh with the \
+                     next message; the history stays visible."
+                ))
+            }
+            "compact" => {
+                let instructions = args.map(str::to_owned).filter(|a| !a.trim().is_empty());
+                act(ChatAction::Compact { instructions })?;
+                Ok(format!("{name}'s conversation is being compacted{after}."))
+            }
+            "rewind" | "undo" => {
+                let text = self.hub.rewind_last(&chat.id).map_err(|e| e.to_string())?;
+                let text: String = text.chars().take(80).collect();
+                Ok(format!("Rewound {name} to before its last message (\"{text}\")."))
+            }
+            "export" => {
+                let path = self.hub.export_chat(&chat.id).map_err(|e| e.to_string())?;
+                Ok(format!("Saved {name}'s conversation to {}.", path.display()))
+            }
+            other => {
+                Err(format!("Unknown command \"{other}\". Use clear, compact, rewind or export."))
+            }
+        }
     }
 
     fn result(&self, chat: &str) -> Result<(ChatInfo, Option<String>), String> {
@@ -1317,9 +1455,9 @@ mod tests {
             names(&listed)[..4],
             ["handoff_create", "subchat_wait", "subchat_list", "project_list"]
         );
-        assert_eq!(listed.len(), 13);
+        assert_eq!(listed.len(), 14);
         assert!(!names(&listed).contains(&"subchat_spawn"));
-        for name in ["project_continue", "app_state", "app_navigate"] {
+        for name in ["project_continue", "app_state", "app_navigate", "chat_command"] {
             assert!(names(&listed).contains(&name), "{name}");
         }
 
@@ -1330,6 +1468,7 @@ mod tests {
             names(&s.tools.list(&user)),
             [
                 "handoff_create",
+                "peers",
                 "subchat_spawn",
                 "subchat_send",
                 "subchat_wait",
@@ -1345,6 +1484,55 @@ mod tests {
             call(&s.tools, &user, "chat_spawn", json!({ "project": "Shop", "brief": "x" }));
         assert!(error && text.contains("only available to the Bhippi Orchestrator"), "{text}");
         assert!(s.tools.call(&user, "nope", &json!({})).is_none());
+        assert!(!names(&listed).contains(&"peers"), "the Orchestrator has app_state");
+    }
+
+    #[test]
+    fn peers_lists_the_other_chats_of_the_project_in_one_line_each() {
+        let s = setup();
+        let me = user_chat(&s);
+        let (error, text) = call(&s.tools, &me, "peers", json!({}));
+        assert!(!error);
+        assert_eq!(text, "No other chats in this project.");
+        let other = user_chat(&s);
+        let (_, text) = call(&s.tools, &me, "peers", json!({}));
+        assert_eq!(text.lines().count(), 1, "{text}");
+        assert!(text.starts_with(&format!("{} · Echo · idle · same folder as you", other.name)));
+        assert!(!text.contains(&me.name), "not itself: {text}");
+        assert!(s.tools.call(&s.lead, "peers", &json!({})).is_none());
+    }
+
+    #[test]
+    fn peer_lines_are_short_and_capped() {
+        let peer = |name: &str, status, worktree: Option<&str>, files: &[&str]| PeerInfo {
+            name: name.into(),
+            agent: "Claude".into(),
+            status,
+            branch: worktree.map(|_| "fix/login".to_string()),
+            worktree: worktree.map(PathBuf::from),
+            same_folder: worktree.is_none(),
+            files: files.iter().map(|f| f.to_string()).collect(),
+            activity: (status == ChatStatus::Running).then(|| "Running the tests".to_string()),
+        };
+        let text = peer_lines(
+            &[
+                peer("Venus", ChatStatus::Running, None, &["src/a.rs", "src/b.rs"]),
+                peer("Mars", ChatStatus::Idle, Some("C:/wt/mars"), &["1", "2", "3", "4", "5", "6"]),
+            ],
+            3,
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "Venus · Claude · running · same folder as you · editing src/b.rs, src/a.rs · \"Running the tests\""
+        );
+        assert!(
+            lines[1].starts_with("Mars · Claude · idle · worktree fix/login ("),
+            "{}",
+            lines[1]
+        );
+        assert!(lines[1].ends_with("changed 6, 5, 4, 3 +2"), "{}", lines[1]);
+        assert_eq!(lines[2], "(+3 more)");
     }
 
     #[test]
@@ -1387,6 +1575,44 @@ mod tests {
         }
         let (_, status) = call(&s.tools, &s.lead, "chat_status", json!({ "chat": "Mercury" }));
         assert!(status.starts_with("Mercury — project Shop, Echo, idle"), "{status}");
+
+        // Conversation commands: clear Mercury, then the Orchestrator's own chat.
+        let (error, text) = call(
+            &s.tools,
+            &s.lead,
+            "chat_command",
+            json!({ "chat": "Mercury", "command": "/clear" }),
+        );
+        assert!(!error && text.starts_with("Mercury's conversation is cleared:"), "{text}");
+        let cleared = |chat_id: &str| {
+            s.store
+                .lock()
+                .unwrap()
+                .list_events(chat_id)
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, AgentEvent::ConversationCleared))
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cleared(&mercury.id) {
+            assert!(Instant::now() < deadline, "Mercury was not cleared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (error, text) =
+            call(&s.tools, &s.lead, "chat_command", json!({ "chat": "self", "command": "clear" }));
+        assert!(!error, "{text}");
+        let lead_id = s.lead.chat_id.clone().unwrap();
+        while !cleared(&lead_id) {
+            assert!(Instant::now() < deadline, "the Orchestrator's chat was not cleared");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (error, text) = call(
+            &s.tools,
+            &s.lead,
+            "chat_command",
+            json!({ "chat": "Mercury", "command": "dance" }),
+        );
+        assert!(error && text.contains("Unknown command"), "{text}");
 
         let (error, text) = call(&s.tools, &s.lead, "chat_status", json!({ "chat": "Pluto" }));
         assert!(error && text.contains("no chat"), "{text}");
@@ -1786,9 +2012,8 @@ mod tests {
             .save(&s.store.lock().unwrap())
             .unwrap();
         let listed = s.tools.list(&me);
-        // No sub-chats to read either: only the handoff tool is listed.
-        assert_eq!(names(&listed), ["handoff_create"]);
-        assert_eq!(s.tools.instructions(&me), None);
+        // No sub-chats to read either: only the handoff and peers tools are listed.
+        assert_eq!(names(&listed), ["handoff_create", "peers"]);
         let (error, text) = call(&s.tools, &me, "subchat_spawn", json!({ "brief": "x" }));
         assert!(error && text.contains("turned sub-chats off"), "{text}");
     }

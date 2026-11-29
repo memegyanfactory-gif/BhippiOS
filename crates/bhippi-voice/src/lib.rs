@@ -17,6 +17,8 @@
 //! - [`tts`], [`typing`], [`hotkey`]: Windows speech synthesis, typing into
 //!   the focused app (SendInput) and the dictation shortcut.
 //! - [`settings`]: Settings › Voice, saved in the store's settings table.
+//! - [`sounds`]: the conversation's synthesised sound cues (listening,
+//!   done talking, ended) and the gate that keeps them out of the mic.
 //!
 //! Audio never leaves memory: segments are transcribed and dropped. Only the
 //! Deepgram engine sends audio anywhere (to Deepgram, with the user's key).
@@ -33,6 +35,7 @@ pub mod pipeline;
 pub mod resample;
 pub mod service;
 pub mod settings;
+pub mod sounds;
 pub mod stt;
 pub mod tts;
 pub mod typing;
@@ -48,6 +51,7 @@ pub use dictation::{Dictation, DictationAction};
 pub use pipeline::{Output, Pipeline, PipelineConfig, Playback};
 pub use service::{VoiceEvent, VoiceService};
 pub use settings::{Engine, VoiceSettings};
+pub use sounds::Cue;
 pub use stt::SpeechToText;
 pub use vad::{Vad, VadEvent, level_from_rms};
 pub use wake::{WAKE_WORD, WakeEvent, WakeMatcher};

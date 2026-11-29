@@ -36,15 +36,20 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 /// The prompt text with `files` listed after it as absolute paths (for the
-/// model to read itself).
+/// model to read itself); folders (referenced with `@dir/`) under a heading
+/// of their own.
 pub(crate) fn text_with_files(text: &str, files: &[PathBuf]) -> String {
     let mut text = text.to_owned();
-    if !files.is_empty() {
+    let (dirs, files): (Vec<&PathBuf>, Vec<&PathBuf>) = files.iter().partition(|f| f.is_dir());
+    for (heading, list) in [("Attached files:", files), ("Referenced folders:", dirs)] {
+        if list.is_empty() {
+            continue;
+        }
         if !text.is_empty() {
             text.push_str("\n\n");
         }
-        text.push_str("Attached files:");
-        for file in files {
+        text.push_str(heading);
+        for file in list {
             text.push_str("\n- ");
             text.push_str(&absolute(file).to_string_lossy());
         }
@@ -126,6 +131,18 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
         path
+    }
+
+    #[test]
+    fn folders_are_listed_apart_from_files() {
+        let file = temp("a.txt", b"x");
+        let dir = file.parent().unwrap().to_path_buf();
+        let text = text_with_files("look", &[file.clone(), dir.clone()]);
+        let files_at = text.find("Attached files:").unwrap();
+        let dirs_at = text.find("Referenced folders:").unwrap();
+        assert!(files_at < dirs_at);
+        assert!(text[dirs_at..].contains(&*absolute(&dir).to_string_lossy()));
+        assert_eq!(text_with_files("plain", &[]), "plain");
     }
 
     #[test]

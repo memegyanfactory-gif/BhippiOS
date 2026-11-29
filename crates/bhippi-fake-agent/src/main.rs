@@ -37,6 +37,9 @@
 //! until `authenticate {methodId: <id>}` succeeded; `FAKE_ACP_AUTH_FAILS=1`
 //! makes that `authenticate` fail with -32000 (an expired token).
 //!
+//! Right after `session/new` it sends an `available_commands_update` with two
+//! commands (`compress`, `memory` with an input hint).
+//!
 //! In every mode, `FAKE_AGENT_LOG=<file>` appends `start <args>` at launch and
 //! `prompt <mode>` for every turn (and, over ACP, `authenticate <id>`).
 //!
@@ -264,6 +267,16 @@ impl Agent {
                     });
                 }
                 self.respond(&id, result);
+                self.update(
+                    &session_id,
+                    json!({
+                        "sessionUpdate": "available_commands_update",
+                        "availableCommands": [
+                            { "name": "compress", "description": "Compress the context" },
+                            { "name": "memory", "description": "Show or add memory", "input": { "hint": "add <text>" } }
+                        ]
+                    }),
+                );
             }
             ("session/load", Some(id)) => {
                 self.remember_setup(&params);

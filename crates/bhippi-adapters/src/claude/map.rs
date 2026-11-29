@@ -466,6 +466,35 @@ pub(crate) fn models(response: &Value) -> Vec<ModelInfo> {
     out
 }
 
+/// The `commands` of the `initialize` answer or of a `system/commands_changed`
+/// message: the slash commands and skills that work in stream-json mode.
+/// Verified shape (2.1.332): `[{name, description, argumentHint, builtin?,
+/// aliases?}]`; skills and custom commands have no `builtin`. `None` when
+/// the field is missing (not when the list is empty).
+pub(crate) fn commands(message: &Value) -> Option<Vec<bhippi_protocol::AgentCommand>> {
+    let list = message.get("commands")?.as_array()?;
+    let commands = list
+        .iter()
+        .filter_map(|c| {
+            let text = |k: &str| c.get(k).and_then(Value::as_str).map(str::trim);
+            let name = text("name").filter(|n| !n.is_empty())?;
+            let command = bhippi_protocol::AgentCommand {
+                name: name.to_owned(),
+                description: text("description").unwrap_or_default().to_owned(),
+                argument_hint: text("argumentHint").filter(|h| !h.is_empty()).map(str::to_owned),
+                aliases: c
+                    .get("aliases")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                    .unwrap_or_default(),
+                skill: c.get("builtin").and_then(Value::as_bool) != Some(true),
+            };
+            bhippi_protocol::is_listed(&command).then_some(command)
+        })
+        .collect();
+    Some(commands)
+}
+
 /// `--mcp-config` JSON for our (HTTP) servers; `None` when there are none.
 pub(crate) fn mcp_config(servers: &[McpServerRef]) -> Option<String> {
     if servers.is_empty() {
@@ -1019,6 +1048,29 @@ mod tests {
         ));
         assert!(account_signed_in(&json!({ "apiKeySource": "ANTHROPIC_API_KEY" })));
         assert!(account_signed_in(&json!({ "apiProvider": "bedrock" })));
+    }
+
+    #[test]
+    fn commands_from_the_initialize_response() {
+        // Trimmed from 2.1.332's answer.
+        let response = json!({ "commands": [
+            { "name": "compact", "description": "Free up context by summarizing the conversation so far",
+              "argumentHint": "<optional custom summarization instructions>", "builtin": true },
+            { "name": "code-review", "description": "Review the current diff", "argumentHint": "[low|high]",
+              "aliases": ["review"], "builtin": true },
+            { "name": "__remote-workflow", "description": "internal", "argumentHint": "", "builtin": true },
+            { "name": "agents", "description": "(removed) Ask Claude to create subagents", "builtin": true },
+            { "name": "docx", "description": "Word documents", "argumentHint": "",
+              "aliases": ["anthropic-skills:docx"] }
+        ] });
+        let commands = commands(&response).unwrap();
+        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["compact", "code-review", "docx"]);
+        assert!(!commands[0].skill && commands[2].skill);
+        assert_eq!(commands[1].aliases, ["review"]);
+        assert_eq!(commands[2].argument_hint, None);
+        assert!(commands[1].answers_to("review"));
+        assert_eq!(super::commands(&json!({})), None);
     }
 
     #[test]

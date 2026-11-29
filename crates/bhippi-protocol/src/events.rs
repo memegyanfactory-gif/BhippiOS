@@ -423,6 +423,16 @@ pub enum AgentEvent {
         /// False when its turn ended in an error.
         ok: bool,
     },
+    /// Written by the core: another chat working in the same folder edited
+    /// `path` (shown relative to this chat's folder), which this chat also
+    /// edited in its current turn: "Venus is also editing src/app.rs".
+    /// Shown to the user only; the agent never sees it.
+    PeerEditing {
+        /// The other chat's id and planet name.
+        chat_id: String,
+        chat_name: String,
+        path: String,
+    },
     /// A subagent or background command started. Sent again for the same
     /// `task_id` when more is known (its model, or that it can be stopped);
     /// later values replace earlier ones.
@@ -478,6 +488,17 @@ pub enum AgentEvent {
     },
     /// The user stopped the running turn. Recorded by the core.
     TurnInterrupted,
+    /// The commands and skills the agent offers now (Claude Code's
+    /// `initialize` answer and `commands_changed`, ACP's
+    /// `available_commands_update`). Live only: the core keeps the latest
+    /// list per agent instead of in the chat's log.
+    CommandsAvailable {
+        commands: Vec<crate::AgentCommand>,
+    },
+    /// Written by the core (`/clear`): the agent starts a fresh session with
+    /// no memory of what came before (see [`crate::since_last_clear`]); the
+    /// transcript keeps showing it.
+    ConversationCleared,
     /// The agent compacted the conversation (Claude Code's
     /// `compact_boundary`): earlier messages now live on as a summary.
     Compacted {
@@ -608,6 +629,7 @@ impl AgentEvent {
             Self::Handoff { .. } => "handoff",
             Self::HandoffReport { .. } => "handoff-report",
             Self::SubChatReport { .. } => "sub-chat-report",
+            Self::PeerEditing { .. } => "peer-editing",
             Self::TaskStarted { .. } => "task-started",
             Self::TaskEvent { .. } => "task-event",
             Self::TaskEnded { .. } => "task-ended",
@@ -615,6 +637,8 @@ impl AgentEvent {
             Self::ConversationRewound { .. } => "conversation-rewound",
             Self::TurnInterrupted => "turn-interrupted",
             Self::Compacted { .. } => "compacted",
+            Self::CommandsAvailable { .. } => "commands-available",
+            Self::ConversationCleared => "conversation-cleared",
         }
     }
 }
@@ -634,6 +658,8 @@ mod tests {
                 input: None,
             },
             AgentEvent::Status { status: ChatStatus::Waiting },
+            AgentEvent::ConversationCleared,
+            AgentEvent::CommandsAvailable { commands: Vec::new() },
             AgentEvent::AccountExhausted {
                 reason: ExhaustedReason::UsageLimit,
                 resets_at: Some(1),

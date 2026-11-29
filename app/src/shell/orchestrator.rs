@@ -252,6 +252,8 @@ impl Shell {
             self.close_new_project(cx);
         } else if self.workspace.read(cx).is_remove_worktree_open() {
             self.workspace.update(cx, |w, cx| w.close_remove_worktree(cx));
+        } else if self.workspace.read(cx).is_missing_worktree_open() {
+            self.workspace.update(cx, |w, cx| w.close_missing_worktree(cx));
         } else if self.workspace.read(cx).is_subchat_open() {
             self.workspace.update(cx, |w, cx| w.close_subchat(cx));
         } else if self.workspace.read(cx).is_avatar_picker_open() {
@@ -682,13 +684,45 @@ impl Shell {
             account: workspace.choice_account(&chat_id, &chat.agent_id),
         };
         let favorites = crate::prefs::favorite_models(&self.store);
+        let commands = workspace.core().agent_commands(&chat.agent_id);
         view.update(cx, |view, cx| {
             let started = !view.transcript().is_empty();
+            view.set_agent_commands(commands, cx);
             view.set_providers(providers, cx);
             view.set_choice(choice, cx);
             view.set_chat_started(started, cx);
             view.set_favorite_models(favorites, cx);
         });
+    }
+
+    /// `/clear`, `/compact` and `/export` typed in the bubble: on the
+    /// Orchestrator's own chat.
+    fn run_orchestrator_command(
+        &mut self,
+        chat_id: &str,
+        command: bhippi_protocol::BhippiCommand,
+        args: &str,
+        cx: &mut Context<Self>,
+    ) {
+        use bhippi_protocol::{BhippiCommand, ChatAction};
+        let hub = self.workspace.read(cx).hub();
+        let instructions = Some(args.trim().to_string()).filter(|a| !a.is_empty());
+        let result = match command {
+            BhippiCommand::Clear => hub.chat_action(chat_id, ChatAction::Clear).map(|()| None),
+            BhippiCommand::Compact => {
+                hub.chat_action(chat_id, ChatAction::Compact { instructions }).map(|()| None)
+            }
+            BhippiCommand::Export => hub
+                .export_chat(chat_id)
+                .map(|path| Some(format!("Saved the conversation to {}", path.display()))),
+            _ => Ok(None),
+        };
+        match result {
+            Ok(Some(message)) => self.orchestrator.notice = Some(message.into()),
+            Ok(None) => {}
+            Err(err) => self.orchestrator.notice = Some(err.to_string().into()),
+        }
+        cx.notify();
     }
 
     fn on_orchestrator_event(
@@ -845,6 +879,10 @@ impl Shell {
             }
             // The bubble has no Session pane; subagents show in the app
             // window. Its compact view has no title menu, home or panels.
+            // `/clear`, `/compact`, `/export` on the Orchestrator's own chat.
+            ChatViewEvent::Command { command, args } => {
+                self.run_orchestrator_command(chat_id, *command, args, cx);
+            }
             ChatViewEvent::Close
             | ChatViewEvent::Activated
             | ChatViewEvent::Rename(_)
@@ -1138,7 +1176,10 @@ impl Shell {
             return None;
         }
         let o = &self.orchestrator;
-        if o.fx.is_animating(now) || o.panel_fx.is_animating(now) || o.listening || o.talk.active()
+        if o.fx.is_animating(now)
+            || o.panel_fx.is_animating(now)
+            || o.listening
+            || o.talk.card_visible()
         {
             window.request_animation_frame();
         }
@@ -1178,7 +1219,7 @@ impl Shell {
         // conversation.
         let empty =
             self.orchestrator.view.as_ref().is_none_or(|v| v.read(cx).transcript().is_empty());
-        let talking = self.orchestrator.talk.active();
+        let talking = self.orchestrator.talk.card_visible();
         let full_height = if empty { PANEL_EMPTY_HEIGHT } else { PANEL_MAX_HEIGHT };
         // The voice card sits between the panel and the pill: the panel
         // gives up its room so both fit the bubble's window.

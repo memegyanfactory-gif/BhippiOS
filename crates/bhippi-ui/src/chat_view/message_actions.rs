@@ -111,6 +111,8 @@ pub struct RewindReport {
 pub enum TurnNotice {
     Interrupted,
     Compacted,
+    /// `/clear`: the agent starts fresh after this turn.
+    Cleared,
 }
 
 struct Confirm {
@@ -200,6 +202,7 @@ impl MessageActions {
             }
             AgentEvent::TurnInterrupted => self.notice(TurnNotice::Interrupted),
             AgentEvent::Compacted { .. } => self.notice(TurnNotice::Compacted),
+            AgentEvent::ConversationCleared => self.notice(TurnNotice::Cleared),
             _ => {}
         }
     }
@@ -378,7 +381,7 @@ impl ChatView {
         true
     }
 
-    fn last_user_message(&self) -> Option<(usize, String)> {
+    pub(super) fn last_user_message(&self) -> Option<(usize, String)> {
         self.transcript.items().iter().enumerate().rev().find_map(|(ix, item)| match item {
             TranscriptItem::User(m) if m.brief_from.is_none() && !m.text.is_empty() => {
                 Some((ix, m.message_id.clone()))
@@ -1005,6 +1008,10 @@ impl ChatView {
                     let (glyph, text) = match notice {
                         TurnNotice::Interrupted => (Icon::Stop, "Interrupted"),
                         TurnNotice::Compacted => (Icon::FoldVertical, "Conversation compacted"),
+                        TurnNotice::Cleared => (
+                            Icon::Refresh,
+                            "Conversation cleared · the agent starts fresh from here",
+                        ),
                     };
                     div()
                         .flex()

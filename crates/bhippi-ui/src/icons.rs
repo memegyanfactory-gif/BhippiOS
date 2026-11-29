@@ -114,10 +114,14 @@ pub enum Icon {
     Star,
     /// A filled star: a favourite model.
     StarFilled,
+    /// A forward slash: the composer's command menu.
+    Slash,
+    /// An at sign: mention a file or folder.
+    AtSign,
 }
 
 impl Icon {
-    pub const ALL: [Self; 87] = [
+    pub const ALL: [Self; 89] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -205,6 +209,8 @@ impl Icon {
         Self::Smartphone,
         Self::Star,
         Self::StarFilled,
+        Self::Slash,
+        Self::AtSign,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -297,6 +303,8 @@ impl Icon {
             Self::Smartphone => "smartphone",
             Self::Star => "star",
             Self::StarFilled => "star-filled",
+            Self::Slash => "slash",
+            Self::AtSign => "at-sign",
         }
     }
 
@@ -512,6 +520,10 @@ impl Icon {
             }
             Self::StarFilled => {
                 r##"<path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9z" fill="#000"/>"##
+            }
+            Self::Slash => r#"<path d="M15.5 4 8.5 20"/>"#,
+            Self::AtSign => {
+                r#"<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>"#
             }
         }
     }

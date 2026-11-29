@@ -267,3 +267,157 @@ fn pushes_a_branch_to_a_local_remote_and_counts_its_commits() {
     assert_eq!(must(&tmp.0, &[&git_dir, "rev-list", "--count", "bhippi/mars"]), "3");
     assert!(remote::push_branch(&repo, "nowhere", "bhippi/mars", &[]).is_err());
 }
+
+// ----- Worktree health and robust removal -----
+
+#[test]
+fn parses_the_porcelain_worktree_list() {
+    let text = "worktree C:/r\nHEAD abc\nbranch refs/heads/main\n\n\
+                worktree C:/wt/x\nHEAD def\nbranch refs/heads/feature/x\nlocked on a usb drive\n\n\
+                worktree C:/wt/y\nHEAD 123\ndetached\nprunable gitdir file points to non-existent location\n";
+    let list = parse_worktree_list(text);
+    assert_eq!(list.len(), 3);
+    assert!(list[0].main && !list[1].main);
+    assert_eq!(list[0].branch.as_deref(), Some("main"));
+    assert_eq!(list[1].branch.as_deref(), Some("feature/x"));
+    assert_eq!(list[1].locked.as_deref(), Some("on a usb drive"));
+    assert_eq!(list[2].branch, None);
+    assert!(list[2].prunable);
+}
+
+fn listed(repo: &Path, path: &Path) -> bool {
+    list_worktrees(repo).unwrap().iter().any(|w| same_path(&w.path, path))
+}
+
+fn make_read_only(path: &Path) {
+    let mut perms = std::fs::metadata(path).unwrap().permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(path, perms).unwrap();
+}
+
+#[test]
+fn a_healthy_worktree_is_removed_and_its_branch_kept() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let wt = tmp.0.join("wts").join("sun");
+    create_worktree(&repo, &wt, "fix/sun", None).unwrap();
+    assert_eq!(worktree_state(&repo, &wt).unwrap(), WorktreeState::Healthy { locked: None });
+    assert!(listed(&repo, &wt));
+    force_remove_worktree(&repo, &wt).unwrap();
+    assert!(!wt.exists());
+    assert!(!listed(&repo, &wt));
+    assert!(branch_exists(&repo, "fix/sun").unwrap());
+}
+
+#[test]
+fn a_worktree_without_its_git_file_is_broken_and_still_removable() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let wt = tmp.0.join("wts").join("earth");
+    create_worktree(&repo, &wt, "feat/earth", None).unwrap();
+    std::fs::write(wt.join("draft.txt"), "wip").unwrap();
+    std::fs::remove_file(wt.join(".git")).unwrap();
+    // Exactly the user's failure: git refuses to remove it.
+    let err = remove_worktree(&repo, &wt, true).unwrap_err().to_string();
+    assert!(err.contains("validation failed") || err.contains("not a working tree"), "{err}");
+    assert!(matches!(worktree_state(&repo, &wt).unwrap(), WorktreeState::Broken { .. }));
+    force_remove_worktree(&repo, &wt).unwrap();
+    assert!(!wt.exists());
+    assert!(!listed(&repo, &wt));
+    assert!(branch_exists(&repo, "feat/earth").unwrap());
+    // The branch is free again: it can be checked out somewhere new.
+    add_worktree_for_branch(&repo, &tmp.0.join("wts").join("earth-2"), "feat/earth").unwrap();
+}
+
+#[test]
+fn a_stale_registration_whose_folder_is_gone_is_cleared() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let wt = tmp.0.join("wts").join("mars");
+    create_worktree(&repo, &wt, "feat/mars", None).unwrap();
+    remove_dir_robust(&wt).unwrap();
+    assert_eq!(worktree_state(&repo, &wt).unwrap(), WorktreeState::FolderMissing);
+    assert!(listed(&repo, &wt), "git still lists it until pruned");
+    force_remove_worktree(&repo, &wt).unwrap();
+    assert!(!listed(&repo, &wt));
+    assert!(branch_exists(&repo, "feat/mars").unwrap());
+}
+
+#[test]
+fn a_locked_worktree_is_removed_even_when_its_folder_is_gone() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let wt = tmp.0.join("wts").join("venus");
+    create_worktree(&repo, &wt, "feat/venus", None).unwrap();
+    must(&repo, &["worktree", "lock", "--reason", "testing", wt.to_str().unwrap()]);
+    assert_eq!(
+        worktree_state(&repo, &wt).unwrap(),
+        WorktreeState::Healthy { locked: Some("testing".into()) }
+    );
+    force_remove_worktree(&repo, &wt).unwrap();
+    assert!(!wt.exists() && !listed(&repo, &wt));
+
+    // Locked and deleted by hand: prune alone would keep it.
+    let wt2 = tmp.0.join("wts").join("venus-2");
+    create_worktree(&repo, &wt2, "feat/venus-2", None).unwrap();
+    must(&repo, &["worktree", "lock", wt2.to_str().unwrap()]);
+    remove_dir_robust(&wt2).unwrap();
+    prune_worktrees(&repo).unwrap();
+    assert!(listed(&repo, &wt2));
+    force_remove_worktree(&repo, &wt2).unwrap();
+    assert!(!listed(&repo, &wt2));
+}
+
+#[test]
+fn a_branch_checked_out_elsewhere_is_found() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let wt = tmp.0.join("wts").join("x");
+    create_worktree(&repo, &wt, "feature/x", None).unwrap();
+    let elsewhere = branch_checked_out_elsewhere(&repo, "feature/x", &repo).unwrap();
+    assert!(same_path(elsewhere.as_deref().unwrap(), &wt));
+    assert_eq!(branch_checked_out_elsewhere(&repo, "feature/x", &wt).unwrap(), None);
+    assert!(delete_branch(&repo, "feature/x").is_err(), "git refuses a checked-out branch");
+}
+
+#[test]
+fn long_paths_and_read_only_files_do_not_stop_removal() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    let wt = tmp.0.join("wts").join("long");
+    create_worktree(&repo, &wt, "feat/long", None).unwrap();
+    let mut deep = wt.clone();
+    while deep.as_os_str().len() < 300 {
+        deep = deep.join("a-rather-long-folder-name");
+    }
+    std::fs::create_dir_all(&deep).unwrap();
+    let file = deep.join("locked.txt");
+    std::fs::write(&file, "x").unwrap();
+    make_read_only(&file);
+    make_read_only(&wt.join("README.md"));
+
+    force_remove_worktree(&repo, &wt).unwrap();
+    assert!(!wt.exists());
+    assert!(!listed(&repo, &wt));
+
+    // Also when the worktree is broken, so the folder is deleted by us alone.
+    let wt2 = tmp.0.join("wts").join("long-2");
+    create_worktree(&repo, &wt2, "feat/long-2", None).unwrap();
+    let deep2 = wt2.join("x".repeat(120)).join("y".repeat(120)).join("z".repeat(60));
+    std::fs::create_dir_all(&deep2).unwrap();
+    let f2 = deep2.join("ro.txt");
+    std::fs::write(&f2, "x").unwrap();
+    make_read_only(&f2);
+    std::fs::remove_file(wt2.join(".git")).unwrap();
+    force_remove_worktree(&repo, &wt2).unwrap();
+    assert!(!wt2.exists() && !listed(&repo, &wt2));
+}
+
+#[test]
+fn removal_refuses_the_repository_itself() {
+    let tmp = TempDir::new();
+    let repo = repo_with_commit(&tmp);
+    assert!(force_remove_worktree(&repo, &repo).is_err());
+    assert!(force_remove_worktree(&repo, &tmp.0).is_err());
+    assert!(repo.join("README.md").exists());
+}

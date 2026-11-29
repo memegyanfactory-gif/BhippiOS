@@ -482,6 +482,29 @@ pub(crate) fn find_mode(modes: &[(String, String)], mode: PermissionMode) -> Opt
 }
 
 /// `file://` URI for a local path (Windows drive and UNC paths included).
+/// The commands of an `available_commands_update` (ACP schema:
+/// `availableCommands: [{name, description, input?: {hint}}]`).
+pub(crate) fn available_commands(update: &Value) -> Vec<bhippi_protocol::AgentCommand> {
+    let Some(list) = update.get("availableCommands").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|c| {
+            let name = c.get("name").and_then(Value::as_str)?.trim().trim_start_matches('/');
+            let mut command = bhippi_protocol::AgentCommand::new(
+                name,
+                c.get("description").and_then(Value::as_str).unwrap_or_default().trim(),
+            );
+            command.argument_hint = c
+                .pointer("/input/hint")
+                .and_then(Value::as_str)
+                .filter(|h| !h.trim().is_empty())
+                .map(|h| h.trim().to_owned());
+            bhippi_protocol::is_listed(&command).then_some(command)
+        })
+        .collect()
+}
+
 pub(crate) fn file_uri(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('\\', "/");
     let mut encoded = String::with_capacity(raw.len() + 8);
@@ -504,6 +527,23 @@ pub(crate) fn file_uri(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn available_commands_become_agent_commands() {
+        let update = serde_json::json!({
+            "sessionUpdate": "available_commands_update",
+            "availableCommands": [
+                { "name": "compress", "description": "Compress the context" },
+                { "name": "/memory", "description": "Edit memory", "input": { "hint": "add <text>" } },
+                { "name": "", "description": "nameless" }
+            ]
+        });
+        let commands = available_commands(&update);
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[1].name, "memory");
+        assert_eq!(commands[1].argument_hint.as_deref(), Some("add <text>"));
+        assert!(available_commands(&serde_json::json!({})).is_empty());
+    }
 
     #[test]
     fn mcp_servers_fall_back_to_stdio() {

@@ -4,6 +4,7 @@
 
 mod attach;
 mod chrome;
+mod composer_menu;
 mod demo;
 mod dictation;
 mod file_cards;
@@ -89,7 +90,12 @@ actions!(
         FindInChat,
         PreviousTurn,
         NextTurn,
-        EditLastMessage
+        EditLastMessage,
+        ComposerMenuUp,
+        ComposerMenuDown,
+        ComposerMenuAccept,
+        ComposerMenuComplete,
+        ComposerMenuClose
     ]
 );
 
@@ -130,6 +136,13 @@ pub fn bind_late_keys(cx: &mut App) {
         KeyBinding::new("ctrl-enter", SendNowMessage, Some(&context)),
         // Up in an empty composer edits the last message (else moves the caret).
         KeyBinding::new("up", EditLastMessage, Some(&context)),
+        // The `/` menu and `@` picker take these first while open (bound
+        // last, so they are tried first; passed on when no menu is open).
+        KeyBinding::new("up", ComposerMenuUp, Some(&context)),
+        KeyBinding::new("down", ComposerMenuDown, Some(&context)),
+        KeyBinding::new("enter", ComposerMenuAccept, Some(&context)),
+        KeyBinding::new("tab", ComposerMenuComplete, Some(&context)),
+        KeyBinding::new("escape", ComposerMenuClose, Some(&context)),
     ]);
 }
 
@@ -140,6 +153,8 @@ pub enum ChatRequest {
     NewChat,
     /// Show the appearance choices.
     Appearance,
+    /// Find and open another chat (`/resume`: the command palette).
+    FindChat,
     /// Open the Terminal panel.
     Terminal,
     /// Open the Orchestrator (the floating logo button).
@@ -205,6 +220,10 @@ pub enum ChatDemo {
     EditMessage,
     /// A finished reply's actions and an "Interrupted" notice.
     ReplyActions,
+    /// The composer's `/` menu open on a chat (smoke `composer-slash`).
+    SlashMenu,
+    /// The composer's `@` file picker open (smoke `composer-mention`).
+    MentionPicker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +343,12 @@ pub enum ChatViewEvent {
     /// Take a code restore back.
     UndoRestore {
         undo_ref: String,
+    },
+    /// One of Bhippi's own slash commands the host carries out (`/clear`,
+    /// `/compact`, `/export`, `/add-dir`, `/resume`), with what followed it.
+    Command {
+        command: bhippi_protocol::BhippiCommand,
+        args: String,
     },
 }
 
@@ -545,6 +570,8 @@ pub struct ChatView {
     turn_files: HashMap<String, Vec<crate::file_cards::FileCard>>,
     /// Message actions: hover rows, rewind, edit, find (see [`message_actions`]).
     actions: message_actions::MessageActions,
+    /// The composer's `/` menu and `@` picker.
+    menus: composer_menu::ComposerMenus,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -572,7 +599,10 @@ impl ChatView {
         let subscriptions = vec![
             cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
                 TextInputEvent::Submit(text) => this.submit(text, window, cx),
-                TextInputEvent::Changed => cx.notify(),
+                TextInputEvent::Changed => {
+                    this.sync_menus(cx);
+                    cx.notify();
+                }
                 TextInputEvent::PasteImage { format, bytes } => {
                     if !this.compact && !this.read_only {
                         this.paste_image(*format, bytes, cx);
@@ -666,6 +696,7 @@ impl ChatView {
             folder: None,
             turn_files: HashMap::new(),
             actions: message_actions::MessageActions::default(),
+            menus: composer_menu::ComposerMenus::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -1132,7 +1163,9 @@ impl ChatView {
                     (status(ChatStatus::Waiting), now - 20_000),
                 ]);
             }
-            ChatDemo::Attachments => events.extend(earlier),
+            ChatDemo::Attachments | ChatDemo::SlashMenu | ChatDemo::MentionPicker => {
+                events.extend(earlier)
+            }
             ChatDemo::Activity => {
                 events.extend(earlier);
                 events.extend(demo::running_turn(now));
@@ -1348,6 +1381,10 @@ impl ChatView {
                 .ok();
             }));
         }
+        if matches!(demo, ChatDemo::SlashMenu | ChatDemo::MentionPicker) {
+            self.focus_input(window, cx);
+            self.demo_menus(demo == ChatDemo::MentionPicker, cx);
+        }
         if demo == ChatDemo::Queue {
             for text in ["Also update the user guide.", "Then commit it."] {
                 self.queue.submit(text, Vec::new(), true);
@@ -1412,6 +1449,7 @@ impl ChatView {
             | AgentEvent::UsageLimits { .. }
             | AgentEvent::Activity { .. }
             | AgentEvent::ThinkingProgress { .. }
+            | AgentEvent::CommandsAvailable { .. }
             | AgentEvent::MessageRead { .. } => None,
             _ => {
                 let mut ended = Vec::new();
@@ -1510,9 +1548,22 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Enter (or the send button): sends when no turn runs, else queues the
-    /// message for after the turn.
-    fn submit(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+    /// Enter (or the send button): runs a Bhippi command typed as
+    /// `/name args`; else sends when no turn runs, or queues the message for
+    /// after the turn.
+    fn submit(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_dictating()
+            && self.attachments.is_empty()
+            && self.run_typed_command(text, window, cx)
+        {
+            return;
+        }
+        self.send_composed(text, window, cx);
+    }
+
+    /// Sends (or queues) `text` with the attachments and the files and
+    /// folders its `@` mentions name.
+    fn send_composed(&mut self, text: &str, _: &mut Window, cx: &mut Context<Self>) {
         // Enter while dictating: what is shown is sent, and listening stops.
         let dictated;
         let text = if self.is_dictating() {
@@ -1522,7 +1573,7 @@ impl ChatView {
         } else {
             text
         };
-        let files = self.attachments.clone();
+        let files = self.outgoing_files(text);
         match self.queue.submit_as(text, files, self.busy(), self.steers()) {
             ComposerAction::Nothing | ComposerAction::Steer(_) => return,
             ComposerAction::SendNow(text, files) => {
@@ -1547,7 +1598,7 @@ impl ChatView {
     /// above the composer); sends it when no turn runs.
     fn queue_message(&mut self, _: &QueueMessage, _: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().to_string();
-        let files = self.attachments.clone();
+        let files = self.outgoing_files(&text);
         match self.queue.submit(&text, files, self.busy()) {
             ComposerAction::Nothing => return,
             ComposerAction::Send(text, files) => emit_send(text, files, cx),
@@ -1562,7 +1613,7 @@ impl ChatView {
     /// stops waiting for its running steps); a plain send when idle.
     fn send_now_message(&mut self, _: &SendNowMessage, _: &mut Window, cx: &mut Context<Self>) {
         let text = self.input.read(cx).text().trim().to_string();
-        let files = self.attachments.clone();
+        let files = self.outgoing_files(&text);
         if text.is_empty() && files.is_empty() {
             return;
         }
@@ -1577,6 +1628,18 @@ impl ChatView {
         self.input.update(cx, |input, cx| input.clear(cx));
         self.following = true;
         cx.notify();
+    }
+
+    /// The attachments, then the files and folders `text` mentions with `@`
+    /// (so every agent gets them, and the bubble lists them).
+    fn outgoing_files(&mut self, text: &str) -> Vec<PathBuf> {
+        let mut files = self.attachments.clone();
+        for path in self.mentioned(text) {
+            if !files.contains(&path) {
+                files.push(path);
+            }
+        }
+        files
     }
 
     /// A queued message's "Send now": into the running turn at once.
@@ -1624,6 +1687,8 @@ impl ChatView {
         {
             // Esc on a question or plan card goes back to the composer.
             self.focus_input(window, cx);
+        } else if self.menus.kind.is_some() {
+            self.close_composer_menu(cx);
         } else if self.title_menu_open || self.attach_menu_open {
             self.title_menu_open = false;
             self.attach_menu_open = false;
@@ -2686,6 +2751,26 @@ impl ChatView {
                     .into_any_element()
             }
             TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
+            TranscriptItem::PeerEditing(peer) => {
+                let chat_id = peer.chat_id.clone();
+                div()
+                    .id(("peer-editing", ix))
+                    .cursor_pointer()
+                    .child(notice(
+                        Icon::Info,
+                        format!(
+                            "{} is also editing {}. Open it to compare, or tell this chat to \
+                             leave the file alone.",
+                            peer.chat_name, peer.path
+                        ),
+                        theme.warn,
+                        theme.warn_soft,
+                    ))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatViewEvent::OpenChat { chat_id: chat_id.clone() });
+                    }))
+                    .into_any_element()
+            }
         };
         // The find bar's current match is marked.
         let content = if self.find_current() == Some(ix) && block.unwrap_or(0) == 0 {

@@ -150,6 +150,11 @@ impl ClaudeAdapter {
             args.push("--allowedTools".to_owned());
             args.extend(allowed.into_iter().cloned());
         }
+        // Folders added with /add-dir (`--add-dir <directories...>`; the
+        // next option ends each list).
+        for dir in &opts.add_dirs {
+            args.extend(["--add-dir".to_owned(), dir.to_string_lossy().into_owned()]);
+        }
         // Always explicit: the CLI's own default has changed between versions.
         args.extend([
             "--permission-mode".to_owned(),
@@ -279,6 +284,10 @@ impl AgentAdapter for ClaudeAdapter {
         let (events_tx, events_rx) = async_channel::unbounded();
         let _ = events_tx
             .try_send(AgentEvent::SessionReady { native_session_id: Some(session_id.clone()) });
+        // The commands and skills it runs in this mode (its `/` menu).
+        if let Some(commands) = map::commands(&response) {
+            let _ = events_tx.try_send(AgentEvent::CommandsAvailable { commands });
+        }
         let plan = map::plan(&response);
         let session =
             Session::new(transport, NAME.to_owned(), session_id, plan, commands_rx, events_tx);
@@ -565,6 +574,18 @@ mod tests {
         assert!(args[at + 1].contains("TodoWrite") && args[at + 1].contains("TaskCreate"));
         let blank = StartOptions { instructions: Some("  ".into()), ..StartOptions::new(".") };
         assert!(!ClaudeAdapter::new().arguments(&blank, "s").iter().any(|a| a == flag));
+    }
+
+    #[test]
+    fn added_folders_go_as_add_dir() {
+        let opts = StartOptions {
+            add_dirs: vec!["D:/docs".into(), "D:/assets".into()],
+            ..StartOptions::new(".")
+        };
+        let args = ClaudeAdapter::new().arguments(&opts, "s");
+        let dirs: Vec<&str> =
+            args.windows(2).filter(|w| w[0] == "--add-dir").map(|w| w[1].as_str()).collect();
+        assert_eq!(dirs, ["D:/docs", "D:/assets"]);
     }
 
     #[test]
