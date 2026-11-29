@@ -252,6 +252,8 @@ impl Shell {
             self.close_new_project(cx);
         } else if self.workspace.read(cx).is_remove_worktree_open() {
             self.workspace.update(cx, |w, cx| w.close_remove_worktree(cx));
+        } else if self.workspace.read(cx).is_missing_worktree_open() {
+            self.workspace.update(cx, |w, cx| w.close_missing_worktree(cx));
         } else if self.workspace.read(cx).is_subchat_open() {
             self.workspace.update(cx, |w, cx| w.close_subchat(cx));
         } else if self.workspace.read(cx).is_avatar_picker_open() {

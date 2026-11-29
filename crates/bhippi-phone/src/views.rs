@@ -356,6 +356,9 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
                     }
                 },
             }),
+            TranscriptItem::PeerEditing(p) => {
+                out.push(Item::Note { text: format!("{} is also editing {}", p.chat_name, p.path) })
+            }
             TranscriptItem::HandoffReport(r) => out.push(Item::Note {
                 text: format!(
                     "{} {}: {}",

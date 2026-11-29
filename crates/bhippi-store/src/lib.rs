@@ -41,6 +41,9 @@ pub struct ChatWorkspace {
     /// The worktree's top folder; `None` for shared chats.
     pub worktree_path: Option<PathBuf>,
     pub branch: Option<String>,
+    /// The worktree is the user's own (one Bhippi did not create, attached
+    /// with "Work in …"): Bhippi never deletes it.
+    pub external: bool,
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -162,6 +165,8 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX memories_by_kind ON memories (kind, updated_at);
 ",
+    // 9: a chat working in the user's own worktree (not made by Bhippi, never deleted by it).
+    "ALTER TABLE chats ADD COLUMN worktree_external INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// Where a sub-chat's latest finished turn stands for its parent's agent.
@@ -545,11 +550,41 @@ impl Store {
     pub fn share_workspace(&self, chat_id: &str, with_chat_id: &str) -> Result<()> {
         let source = self.chat_workspace(with_chat_id)?;
         match (source.mode, source.worktree_path, source.branch) {
+            (WorkspaceMode::Worktree, Some(path), Some(branch)) if source.external => {
+                self.set_chat_external_worktree(chat_id, &path, &branch)
+            }
             (WorkspaceMode::Worktree, Some(path), Some(branch)) => {
                 self.set_chat_worktree(chat_id, &path, &branch)
             }
             _ => self.clear_chat_worktree(chat_id),
         }
+    }
+
+    /// Other chats (archived ones included) recorded in the worktree at
+    /// `path`, with their planet names.
+    pub fn chats_in_worktree(&self, path: &Path, except_chat_id: &str) -> Result<Vec<Chat>> {
+        let Some(path) = path.to_str() else { return Ok(Vec::new()) };
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {CHAT_COLUMNS} FROM chats WHERE workspace_mode = ?1
+               AND lower(worktree_path) = lower(?2) AND id != ?3 ORDER BY created_at"
+        ))?;
+        let rows = stmt.query_map(
+            params![WorkspaceMode::Worktree.as_str(), path, except_chat_id],
+            chat_from_row,
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Every worktree folder recorded on a chat, with whether it is the user's own.
+    pub fn recorded_worktrees(&self) -> Result<Vec<(PathBuf, bool)>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT worktree_path, worktree_external FROM chats
+             WHERE workspace_mode = ?1 AND worktree_path IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([WorkspaceMode::Worktree.as_str()], |r| {
+            Ok((PathBuf::from(r.get::<_, String>(0)?), r.get::<_, i64>(1)? != 0))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     // ----- Handoffs -----
@@ -808,13 +843,42 @@ impl Store {
         worktree_path: &Path,
         branch: &str,
     ) -> Result<()> {
+        self.write_chat_worktree(chat_id, worktree_path, branch, false)
+    }
+
+    /// Records that the chat works in the user's own worktree (one Bhippi
+    /// did not create and never deletes) on `branch`.
+    pub fn set_chat_external_worktree(
+        &self,
+        chat_id: &str,
+        worktree_path: &Path,
+        branch: &str,
+    ) -> Result<()> {
+        self.write_chat_worktree(chat_id, worktree_path, branch, true)
+    }
+
+    fn write_chat_worktree(
+        &self,
+        chat_id: &str,
+        worktree_path: &Path,
+        branch: &str,
+        external: bool,
+    ) -> Result<()> {
         let path = worktree_path
             .to_str()
             .ok_or_else(|| StoreError::NonUnicodePath(worktree_path.to_path_buf()))?;
         let changed = self.conn.execute(
-            "UPDATE chats SET workspace_mode = ?1, worktree_path = ?2, branch = ?3, updated_at = ?4
+            "UPDATE chats SET workspace_mode = ?1, worktree_path = ?2, branch = ?3, updated_at = ?4,
+                    worktree_external = ?6
              WHERE id = ?5",
-            params![WorkspaceMode::Worktree.as_str(), path, branch, now_millis(), chat_id],
+            params![
+                WorkspaceMode::Worktree.as_str(),
+                path,
+                branch,
+                now_millis(),
+                chat_id,
+                i64::from(external)
+            ],
         )?;
         if changed == 0 {
             return Err(StoreError::UnknownChat(chat_id.to_string()));
@@ -825,7 +889,8 @@ impl Store {
     /// Puts the chat back in the shared project folder (after its worktree was removed).
     pub fn clear_chat_worktree(&self, chat_id: &str) -> Result<()> {
         let changed = self.conn.execute(
-            "UPDATE chats SET workspace_mode = ?1, worktree_path = NULL, branch = NULL, updated_at = ?2
+            "UPDATE chats SET workspace_mode = ?1, worktree_path = NULL, branch = NULL, updated_at = ?2,
+                    worktree_external = 0
              WHERE id = ?3",
             params![WorkspaceMode::Shared.as_str(), now_millis(), chat_id],
         )?;
@@ -839,13 +904,15 @@ impl Store {
     pub fn chat_workspace(&self, chat_id: &str) -> Result<ChatWorkspace> {
         self.conn
             .query_row(
-                "SELECT workspace_mode, worktree_path, branch FROM chats WHERE id = ?1",
+                "SELECT workspace_mode, worktree_path, branch, worktree_external FROM chats
+                 WHERE id = ?1",
                 [chat_id],
                 |r| {
                     Ok(ChatWorkspace {
                         mode: WorkspaceMode::parse(&r.get::<_, String>(0)?),
                         worktree_path: r.get::<_, Option<String>>(1)?.map(PathBuf::from),
                         branch: r.get(2)?,
+                        external: r.get::<_, i64>(3)? != 0,
                     })
                 },
             )
@@ -1809,7 +1876,12 @@ mod tests {
         assert_eq!((chat.workspace, chat.branch.as_deref()), (WorkspaceMode::Shared, None));
         assert_eq!(
             store.chat_workspace(&chat.id).unwrap(),
-            ChatWorkspace { mode: WorkspaceMode::Shared, worktree_path: None, branch: None }
+            ChatWorkspace {
+                mode: WorkspaceMode::Shared,
+                worktree_path: None,
+                branch: None,
+                external: false
+            }
         );
 
         let path = PathBuf::from(r"C:\wt\demo-app-1234\sun");
@@ -1831,6 +1903,20 @@ mod tests {
             store.set_chat_worktree("nope", &path, "b"),
             Err(StoreError::UnknownChat(_))
         ));
+
+        // The user's own worktree is marked as such, and sharing keeps the mark.
+        let mine = PathBuf::from(r"D:\Projects\X-feature");
+        store.set_chat_external_worktree(&chat.id, &mine, "feature/x").unwrap();
+        assert!(store.chat_workspace(&chat.id).unwrap().external);
+        let other = store.create_chat(&project.id, "claude").unwrap();
+        store.share_workspace(&other.id, &chat.id).unwrap();
+        assert!(store.chat_workspace(&other.id).unwrap().external);
+        let together = store.chats_in_worktree(Path::new(r"d:\projects\x-feature"), &chat.id);
+        let ids: Vec<String> = together.unwrap().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![other.id.clone()]);
+        assert_eq!(store.recorded_worktrees().unwrap(), [(mine, true)]);
+        store.clear_chat_worktree(&chat.id).unwrap();
+        assert!(!store.chat_workspace(&chat.id).unwrap().external);
     }
 
     #[test]

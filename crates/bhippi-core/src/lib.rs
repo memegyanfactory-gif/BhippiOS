@@ -62,6 +62,7 @@ mod rewind;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
 pub mod orchestrator;
+pub mod peers;
 pub mod prices;
 pub mod projects;
 pub mod providers;
@@ -72,7 +73,7 @@ mod worktree;
 
 pub use hub::{
     AGENT_BRIEF_TIMEOUT, BriefDraft, ChatHub, HandoffOutcome, HandoffRequest, HubError, HubNotice,
-    NewChat, Placement, SubChatRequest, WaitOutcome, is_settled,
+    NewChat, PeerInfo, Placement, SubChatRequest, WaitOutcome, is_settled,
 };
 
 pub use accounts::{
@@ -83,10 +84,13 @@ pub use accounts::{
 pub use scheduler::DEFAULT_MAX_RUNNING;
 use scheduler::{Request, Scheduler};
 pub use worktree::{
-    BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, WorktreeError, branch_name_prompt,
-    branch_prefix, chat_cwd, clean_branch_answer, has_placeholder_branch, normalize_branch_prefix,
-    pick_name, placeholder_branch, prepare_worktree, project_worktrees_dir, remove_chat_worktree,
-    remove_chat_worktree_and_branch, rename_placeholder_branch, slug, task_branch_name,
+    AttachOutcome, BRANCH_PREFIX_KEY, ChatWorktree, DEFAULT_BRANCH_PREFIX, OtherWorktree,
+    RemoveOutcome, WorktreeCheck, WorktreeError, WorktreeState, attach_worktree,
+    branch_name_prompt, branch_prefix, chat_cwd, check_chat_worktree, clean_branch_answer,
+    has_placeholder_branch, match_worktree_request, missing_worktree, normalize_branch_prefix,
+    other_worktrees, pick_name, placeholder_branch, prepare_worktree, project_worktrees_dir,
+    recreate_chat_worktree, remove_chat_worktree, remove_chat_worktree_and_branch,
+    rename_placeholder_branch, slug, task_branch_name, use_project_folder,
 };
 
 /// The store is shared with the UI thread, which reads lists and history from it.
@@ -224,6 +228,9 @@ struct Inner {
     deliveries: (Sender<String>, Receiver<String>),
     /// Code checkpoints before each turn (see [`checkpoints`]); `None`: off.
     checkpoints: Mutex<Option<checkpoints::Checkpoints>>,
+    /// What each chat is doing now (folder, files this turn, activity), for
+    /// `peers` and the "also editing" notice.
+    live: Mutex<peers::LiveChats>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -282,6 +289,7 @@ impl Core {
             status_seq: (Mutex::new(0), Condvar::new()),
             deliveries: async_channel::unbounded(),
             checkpoints: Mutex::new(None),
+            live: Mutex::new(peers::LiveChats::default()),
         });
         runtime.spawn(announce_resets(inner.clone()));
         runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
@@ -874,6 +882,7 @@ pub(crate) fn dispatch(
     target: ChatTarget,
     command: ChatCommand,
 ) {
+    lock(&inner.live).set_cwd(&target.chat_id, &target.cwd);
     let mut chats = lock(&inner.chats);
     let sender = chats.entry(target.chat_id.clone()).or_insert_with(|| {
         let (tx, rx) = async_channel::unbounded();
@@ -1099,6 +1108,8 @@ impl Inner {
     /// UI. Returns the stored sequence number.
     fn record(&self, chat_id: &str, event: AgentEvent) -> Option<i64> {
         let mut seq = None;
+        // Another chat in the same folder edited the same file this turn.
+        let overlaps = lock(&self.live).observe(chat_id, &event);
         // Handoffs this chat has now taken up, to report back to their source,
         // and the result card for its parent when it is a sub-chat.
         let mut reports = Vec::new();
@@ -1183,12 +1194,39 @@ impl Inner {
         for parent in deliver {
             let _ = self.deliveries.0.try_send(parent);
         }
+        for overlap in overlaps {
+            self.tell_overlap(&overlap);
+        }
         if is_status {
             let (seq_lock, changed) = &self.status_seq;
             *lock(seq_lock) += 1;
             changed.notify_all();
         }
         seq
+    }
+
+    /// "Venus is also editing src/app.rs" in both chats' transcripts.
+    fn tell_overlap(&self, overlap: &peers::Overlap) {
+        let name = |id: &str| {
+            lock(&self.store).chat(id).ok().flatten().map(|c| c.planet_name).unwrap_or_default()
+        };
+        let (mine, theirs) = (name(&overlap.chat_id), name(&overlap.other_id));
+        self.record(
+            &overlap.chat_id,
+            AgentEvent::PeerEditing {
+                chat_id: overlap.other_id.clone(),
+                chat_name: theirs,
+                path: overlap.path.clone(),
+            },
+        );
+        self.record(
+            &overlap.other_id,
+            AgentEvent::PeerEditing {
+                chat_id: overlap.chat_id.clone(),
+                chat_name: mine,
+                path: overlap.other_path.clone(),
+            },
+        );
     }
 
     /// Once a chat's first turn is over (the agent has read the code and
@@ -1466,12 +1504,28 @@ impl Inner {
             .flatten()
             .is_some_and(|v| v == "on");
         // Settings › Projects › "Agents plan multi-step work as a task list".
-        opts.instructions =
-            plan_tasks_on(&lock(&self.store)).then(|| bhippi_protocol::PLAN_GUIDANCE.to_owned());
+        let mut guidance = Vec::new();
+        if plan_tasks_on(&lock(&self.store)) {
+            guidance.push(bhippi_protocol::PLAN_GUIDANCE);
+        }
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);
         }
+        // Project chats (not the Orchestrator's hidden workspace) can ask
+        // the Bhippi server who else works here; one line says when to.
+        let project_chat = {
+            let store = lock(&self.store);
+            store
+                .chat(&target.chat_id)
+                .ok()
+                .flatten()
+                .is_some_and(|c| !store.is_hidden_project(&c.project_id).unwrap_or(true))
+        };
+        if project_chat && !opts.mcp_servers.is_empty() {
+            guidance.push(peers::PEERS_GUIDANCE);
+        }
+        opts.instructions = (!guidance.is_empty()).then(|| guidance.join("\n\n"));
         let started = match adapter.start(opts.clone()).await {
             // Adapters resolve their CLI afresh on every start, so a CLI that
             // was being moved or updated a moment ago may be there now: tell

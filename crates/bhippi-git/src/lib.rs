@@ -230,6 +230,15 @@ pub fn delete_branch(repo: &Path, branch: &str) -> Result<()> {
     git(repo, ["branch", "-D", branch]).map(drop)
 }
 
+/// Deletes a local branch only when its commits are on another branch too
+/// (`git branch -d`).
+pub fn delete_merged_branch(repo: &Path, branch: &str) -> Result<()> {
+    if branch.is_empty() || branch.starts_with('-') {
+        return Err(GitError::InvalidBranch(branch.to_string()));
+    }
+    git(repo, ["branch", "-d", branch]).map(drop)
+}
+
 /// Forgets worktrees whose folders were deleted outside git.
 pub fn prune_worktrees(repo: &Path) -> Result<()> {
     git(repo, ["worktree", "prune"]).map(drop)
@@ -255,6 +264,13 @@ pub fn current_branch(path: &Path) -> Result<Option<String>> {
 }
 
 pub mod remote;
+
+mod worktrees;
+pub use worktrees::{
+    WorktreeEntry, WorktreeState, add_worktree_for_branch, branch_checked_out_elsewhere,
+    force_remove_worktree, list_worktrees, parse_worktree_list, remove_dir_robust, same_path,
+    worktree_state,
+};
 
 mod changes;
 pub use changes::{
