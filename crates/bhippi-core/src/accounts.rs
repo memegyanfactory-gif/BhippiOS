@@ -485,8 +485,8 @@ pub(crate) fn pick<'a>(
 /// Exchanges kept in a continuation message, newest last.
 const CONTINUATION_TURNS: usize = 12;
 const CONTINUATION_USER_CHARS: usize = 2_000;
-const CONTINUATION_REPLY_CHARS: usize = 4_000;
-const CONTINUATION_TOTAL_CHARS: usize = 24_000;
+const CONTINUATION_REPLY_CHARS: usize = 2_500;
+const CONTINUATION_TOTAL_CHARS: usize = 12_000;
 
 /// The message a session on a different account starts with: the recent
 /// conversation (each user message with the agent's final reply), clearly

@@ -57,6 +57,8 @@ const NAME: &str = "Claude Code";
 /// How long `initialize` may take.
 pub const CLAUDE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
+/// Claude Code's switch for deferring MCP tool schemas behind tool search.
+const TOOL_SEARCH_ENV: &str = "ENABLE_TOOL_SEARCH";
 
 /// [`AgentAdapter`] for Claude Code. Cheap to keep: nothing runs until `start`.
 #[derive(Debug, Clone)]
@@ -396,8 +398,17 @@ impl ClaudeAdapter {
         let mut cmd = program.command();
         cmd.args(args)
             // Newer models keep a task list only with this on (the task card).
-            .env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")
-            .envs(env.iter().map(|(k, v)| (k, v)))
+            .env("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
+        // MCP tool schemas stay behind tool search (only names and server
+        // instructions go with each request) unless the user chose otherwise.
+        // The CLI falls back to loading them upfront where search is not
+        // supported (older models, some gateways).
+        if std::env::var_os(TOOL_SEARCH_ENV).is_none()
+            && !env.iter().any(|(k, _)| k == TOOL_SEARCH_ENV)
+        {
+            cmd.env(TOOL_SEARCH_ENV, "true");
+        }
+        cmd.envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
