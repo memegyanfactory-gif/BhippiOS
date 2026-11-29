@@ -314,6 +314,14 @@ impl Workspace {
 
     /// How many of a project's chats want the user (waiting, failed, or
     /// finished unseen) and the most pressing of their dots.
+    /// How many of the project's chats are working right now.
+    pub(super) fn project_working(&self, project_id: &str) -> usize {
+        self.chats
+            .iter()
+            .filter(|c| c.project_id == project_id && self.chat_dot(c) == Dot::Working)
+            .count()
+    }
+
     pub(super) fn project_attention(&self, project_id: &str) -> (usize, Option<Dot>) {
         let dots: Vec<Dot> = self
             .chats

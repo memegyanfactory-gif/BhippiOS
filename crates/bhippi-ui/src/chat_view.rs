@@ -266,6 +266,12 @@ pub enum ChatViewEvent {
     },
     /// The user picked a permission mode from the composer's mode control.
     ChooseMode(PermissionMode),
+    /// The user starred or unstarred a model in the picker (the view shows
+    /// it at once; the host saves it and passes it to every view).
+    ToggleFavoriteModel {
+        agent_id: String,
+        model_id: String,
+    },
     /// Install, sign in to, or update this provider.
     OpenProviderSetup {
         agent_id: String,
@@ -684,6 +690,28 @@ impl ChatView {
 
     /// True once a chat has started. Every provider stays pickable; the
     /// picker notes that a new provider picks the chat up with a summary.
+    /// Opens a local file link of a reply in the side view (like a file card).
+    fn local_link_opener(cx: &mut Context<Self>) -> crate::markdown::LocalLinkFn {
+        let view = cx.entity().downgrade();
+        std::rc::Rc::new(move |url: String, cx: &mut App| {
+            let card = crate::file_cards::FileCard {
+                path: url,
+                action: crate::file_cards::FileAction::Created,
+                counts: None,
+                lines: Vec::new(),
+                proposed: false,
+            };
+            let _ = view.update(cx, |_, cx| cx.emit(ChatViewEvent::OpenFile(card)));
+        })
+    }
+
+    /// The user's favourite models (keys from [`crate::favorite_key`]),
+    /// starred and listed first in the picker.
+    pub fn set_favorite_models(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.picker.set_favorites(keys);
+        cx.notify();
+    }
+
     pub fn set_chat_started(&mut self, started: bool, cx: &mut Context<Self>) {
         self.picker.set_started(started);
         cx.notify();
@@ -2520,6 +2548,7 @@ impl ChatView {
                             .markdown
                             .get(&message.message_id)
                             .is_none_or(|m| block >= m.stable_count()),
+                    on_local_link: Some(Self::local_link_opener(cx)),
                 };
                 let id = format!("md-{}-{}", cx.entity_id(), message.message_id);
                 match self.markdown.get(&message.message_id).and_then(|m| m.block(block)) {
@@ -2548,6 +2577,7 @@ impl ChatView {
                             line_height: 1.5,
                             text_system: cx.text_system().clone(),
                             streaming: false,
+                            on_local_link: Some(Self::local_link_opener(cx)),
                         };
                         let body = render_markdown(
                             &format!("md-{}-{key}", cx.entity_id()),
@@ -2593,6 +2623,7 @@ impl ChatView {
                     line_height: 1.55,
                     text_system: cx.text_system().clone(),
                     streaming: !message.done,
+                    on_local_link: Some(Self::local_link_opener(cx)),
                 };
                 render_markdown(&id, parsed.blocks(), &style).into_any_element()
             }

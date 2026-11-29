@@ -699,6 +699,39 @@ impl ChatView {
         let highlighted = ix == self.picker.highlight() && row.enabled;
         let list_focused = self.picker.focus() != PickerFocus::Rail;
         let current = self.picker.is_current(row);
+        let favorite = self.picker.is_favorite(row);
+        let star_row = row.clone();
+        let hover = theme.bg_hover;
+        // Filled (amber) on favourites; an outline on the highlighted row to add one.
+        let star = (model.is_some() && (favorite || highlighted)).then(|| {
+            div()
+                .id(("model-star", ix))
+                .flex_none()
+                .p_1()
+                .rounded(px(RADIUS_SM))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .tooltip(tooltip(if favorite {
+                    "Remove from favourites"
+                } else {
+                    "Add to favourites"
+                }))
+                .child(
+                    icon(if favorite { Icon::StarFilled } else { Icon::Star })
+                        .size(px(14.))
+                        .text_color(if favorite { theme.warn } else { theme.text_faint }),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if let Some((agent_id, model_id)) = this.picker.toggle_favorite(&star_row) {
+                        cx.emit(ChatViewEvent::ToggleFavoriteModel {
+                            agent_id: agent_id.to_string(),
+                            model_id,
+                        });
+                    }
+                    cx.notify();
+                }))
+        });
 
         div()
             .id(("model-row", ix))
@@ -750,6 +783,7 @@ impl ChatView {
                         ),
                     ),
             )
+            .children(star)
             .when(has_efforts, |r| {
                 r.child(icon(Icon::ChevronRight).size(px(14.)).text_color(theme.text_faint))
             })
