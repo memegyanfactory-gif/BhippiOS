@@ -387,6 +387,12 @@ impl Translator {
                         });
                     }
                 }
+                // Skills or plugins were added or reloaded: the new list.
+                Some("commands_changed") if !from_subagent => {
+                    if let Some(commands) = map::commands(msg) {
+                        out.push(AgentEvent::CommandsAvailable { commands });
+                    }
+                }
                 Some("task_started") => self.on_task_started(msg, out),
                 Some("task_notification") => self.on_task_notification(msg, out),
                 // What Claude is doing now, in its words ("Pinging localhost

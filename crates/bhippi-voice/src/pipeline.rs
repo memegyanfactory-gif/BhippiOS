@@ -20,20 +20,26 @@
 //! - **Compose** (dictating into Bhippi's own chat composer): levels for the
 //!   composer's waveform, live words (from a streaming engine, else a
 //!   "Listening…" placeholder while a segment is spoken), each finished
-//!   stretch as final text. It stops when the user pauses for the
-//!   configured silence, stops it, or says nothing for a while.
+//!   stretch as final text. A true toggle: pauses and silence never stop
+//!   it; only the user does (the mic again, Enter, Esc).
+//!
+//! Sound cues ([`Output::Cue`]) mark the moments the user should hear: the
+//! mic starts taking their turn ([`Cue::Listening`]), the turn is over
+//! ([`Cue::Done`]), the conversation ended ([`Cue::Ended`]). Composer
+//! dictation and typing get Listening when they start and Done when they
+//! stop. Frames heard while a cue plays are pushed as `muted` (see
+//! [`Pipeline::push_frame`]): time passes, nothing is listened to.
 
+use crate::VoiceUpdate;
 use crate::conversation::{
     self, EchoGuard, EchoPath, Endpoint, EndpointConfig, Endpointer, Nudger, PreRoll,
 };
 use crate::dictation::{Dictation, DictationAction};
+use crate::sounds::Cue;
 use crate::stt::{Heard, SpeechToText, StreamOptions};
 use crate::vad::{Vad, VadConfig, VadEvent, db_from_rms, level_from_rms, rms};
 use crate::wake::{STOP_PHRASE, WAKE_WORD, WakeEvent, WakeMatcher};
-use crate::{FRAME, SAMPLE_RATE, VoiceUpdate};
 
-/// Composer dictation with no speech for this long stops.
-pub const UTTERANCE_TIMEOUT_MS: u32 = 8_000;
 /// Shown in the composer while a segment is spoken to an engine that has
 /// no live words (Whisper, Windows).
 pub const LISTENING_PLACEHOLDER: &str = "Listening\u{2026}";
@@ -112,13 +118,13 @@ pub enum Output {
     },
     /// Something failed outside an utterance (shown as a notice).
     Error(String),
+    /// Play this sound cue (when sound effects are on).
+    Cue(Cue),
 }
 
 /// Dictation into the composer.
 #[derive(Debug, Clone, Copy, Default)]
 struct Compose {
-    frames: usize,
-    heard: bool,
     /// The engine sends live words.
     streaming: bool,
 }
@@ -255,12 +261,15 @@ impl Pipeline {
     /// A streaming engine is asked for live words; one that cannot stream
     /// (or fails to start) is used segment by segment.
     pub fn start_compose(&mut self, stt: &mut dyn SpeechToText) -> Vec<Output> {
+        let mut out = Vec::new();
         if self.compose.is_none() {
             self.vad.reset();
             let streaming = stt.stream_start().unwrap_or(false);
-            self.compose = Some(Compose { streaming, ..Compose::default() });
+            self.compose = Some(Compose { streaming });
+            out.push(Output::Cue(Cue::Listening));
         }
-        vec![Output::Compose(VoiceUpdate::Listening)]
+        out.push(Output::Compose(VoiceUpdate::Listening));
+        out
     }
 
     /// Stops dictating. With `cancel`, nothing more is written; otherwise
@@ -273,11 +282,13 @@ impl Pipeline {
             }
             self.vad.reset();
             self.compose = None;
-            return vec![Output::Compose(VoiceUpdate::Stopped)];
+            return vec![Output::Cue(Cue::Done), Output::Compose(VoiceUpdate::Stopped)];
         }
         let segment = self.vad.flush();
         self.vad.reset();
-        self.finish_compose(segment.as_deref(), stt)
+        let mut out = vec![Output::Cue(Cue::Done)];
+        out.extend(self.finish_compose(segment.as_deref(), stt));
+        out
     }
 
     /// The mic closed or failed: everything in progress ends.
@@ -285,7 +296,7 @@ impl Pipeline {
         self.vad.reset();
         let mut out = Vec::new();
         if self.conversation.take().is_some() {
-            out.push(Output::Bubble(VoiceUpdate::Stopped));
+            out.extend([Output::Cue(Cue::Ended), Output::Bubble(VoiceUpdate::Stopped)]);
         }
         if self.compose.take().is_some() {
             out.push(Output::Compose(VoiceUpdate::Stopped));
@@ -309,11 +320,13 @@ impl Pipeline {
         match self.state() {
             State::Listening => return vec![Output::Bubble(VoiceUpdate::Listening)],
             State::Waiting => {
+                // The mic (or orb) pressed while Bhippi speaks: it stops,
+                // and the chime says the mic is the user's.
                 let mut out = vec![
                     Output::StopSpeaking { fade_ms: BARGE_FADE_MS },
                     Output::Bubble(VoiceUpdate::BargeIn),
                 ];
-                out.extend(self.open_turn(None, Vec::new(), stt));
+                out.extend(self.open_turn(None, Vec::new(), true, stt));
                 return out;
             }
             State::Off => {}
@@ -331,7 +344,7 @@ impl Pipeline {
             asked: false,
             spoken: String::new(),
         });
-        self.open_turn(seed.filter(|s| !s.trim().is_empty()), Vec::new(), stt)
+        self.open_turn(seed.filter(|s| !s.trim().is_empty()), Vec::new(), true, stt)
     }
 
     /// Ends the conversation (the user: Esc, ×, "Chamunda end").
@@ -342,7 +355,7 @@ impl Pipeline {
         {
             stt.stream_cancel();
         }
-        vec![Output::Bubble(VoiceUpdate::Stopped)]
+        vec![Output::Cue(Cue::Ended), Output::Bubble(VoiceUpdate::Stopped)]
     }
 
     /// The mic button while the turn is open: send what was said now. While
@@ -363,7 +376,7 @@ impl Pipeline {
         if !matches!(conv.phase, Phase::Waiting) {
             return Vec::new();
         }
-        self.open_turn(None, Vec::new(), stt)
+        self.open_turn(None, Vec::new(), true, stt)
     }
 
     /// Bhippi said `text` (its echo is dropped from the next turn).
@@ -380,10 +393,13 @@ impl Pipeline {
 
     /// Opens the user's turn: live recognition when the engine has it, the
     /// `seed` words already heard, and `replay` (audio from before) fed in.
+    /// With `chime`, the listening cue plays as the orb turns to listening
+    /// (not when the user is already talking over a reply).
     fn open_turn(
         &mut self,
         seed: Option<String>,
         replay: Vec<Vec<f32>>,
+        chime: bool,
         stt: &mut dyn SpeechToText,
     ) -> Vec<Output> {
         let endpoint = self.config.endpoint;
@@ -402,7 +418,11 @@ impl Pipeline {
         conv.vad.reset();
         conv.echo.reset();
         conv.nudger.new_turn(conv.asked);
-        let mut out = vec![Output::Bubble(VoiceUpdate::Listening)];
+        let mut out = Vec::new();
+        if chime {
+            out.push(Output::Cue(Cue::Listening));
+        }
+        out.push(Output::Bubble(VoiceUpdate::Listening));
         if !committed.is_empty() {
             out.push(Output::Bubble(VoiceUpdate::Heard {
                 text: committed.clone(),
@@ -417,21 +437,26 @@ impl Pipeline {
             wordless_ms: 0,
         }));
         for frame in replay {
-            out.extend(self.turn_frame(&frame, Playback::NONE, stt));
+            out.extend(self.turn_frame(&frame, Playback::NONE, false, stt));
         }
         out
     }
 
-    /// One frame of the user's turn.
+    /// One frame of the user's turn; a `muted` one (a cue was playing) is
+    /// only time passing.
     fn turn_frame(
         &mut self,
         frame: &[f32],
         playback: Playback,
+        muted: bool,
         stt: &mut dyn SpeechToText,
     ) -> Vec<Output> {
         let mut out = Vec::new();
         let Some(conv) = &mut self.conversation else { return out };
         let Phase::Listening(turn) = &mut conv.phase else { return out };
+        if muted {
+            return self.turn_endpoint(false, stt);
+        }
         let db = db_from_rms(rms(frame));
         let loud =
             conv.echo.is_speech(db, conv.vad.noise_floor_db(), playback.level_db, playback.path);
@@ -476,10 +501,21 @@ impl Pipeline {
                 stt.stream_cancel();
             }
             self.conversation = None;
-            out.extend([Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+            out.extend(stop_phrase_heard());
             return out;
         }
         turn.end.set_text(&words);
+        out.extend(self.turn_endpoint(speech, stt));
+        out
+    }
+
+    /// The turn's clock moves one frame (`speech`: the user's voice is in
+    /// it): the turn may end, the conversation may time out, Bhippi may
+    /// chime in.
+    fn turn_endpoint(&mut self, speech: bool, stt: &mut dyn SpeechToText) -> Vec<Output> {
+        let mut out = Vec::new();
+        let Some(conv) = &mut self.conversation else { return out };
+        let Phase::Listening(turn) = &mut conv.phase else { return out };
         match turn.end.frame(speech) {
             Some(Endpoint::EndOfTurn | Endpoint::TooLong) => {
                 out.extend(self.finish_turn(stt, false))
@@ -491,6 +527,7 @@ impl Pipeline {
                 self.conversation = None;
                 let goodbye = conversation::idle_goodbye(self.matcher.wake_word());
                 out.extend([
+                    Output::Cue(Cue::Ended),
                     Output::Say(goodbye.clone()),
                     Output::Bubble(VoiceUpdate::Ended(goodbye)),
                     Output::Bubble(VoiceUpdate::Stopped),
@@ -533,8 +570,11 @@ impl Pipeline {
         }
         let raw = std::mem::take(&mut turn.committed);
         if self.matcher.is_stop(&raw) {
+            if turn.streaming {
+                stt.stream_cancel();
+            }
             self.conversation = None;
-            out.extend([Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+            out.extend(stop_phrase_heard());
             return out;
         }
         let text = conversation::strip_wake_word(&raw, &self.matcher);
@@ -558,6 +598,7 @@ impl Pipeline {
         conv.echo.reset();
         conv.spoken.clear();
         out.extend([
+            Output::Cue(Cue::Done),
             Output::Bubble(VoiceUpdate::Final(text)),
             Output::Bubble(VoiceUpdate::Thinking),
         ]);
@@ -582,23 +623,25 @@ impl Pipeline {
             Output::StopSpeaking { fade_ms: BARGE_FADE_MS },
             Output::Bubble(VoiceUpdate::BargeIn),
         ];
-        out.extend(self.open_turn(None, replay, stt));
+        out.extend(self.open_turn(None, replay, false, stt));
         out
     }
 
-    /// Dictation on/off (the shortcut).
+    /// Dictation on/off (the shortcut): a cue says which.
     pub fn toggle_dictation(&mut self) -> Vec<Output> {
         self.vad.reset();
         match self.dictation.toggle() {
-            Some(DictationAction::Start) => vec![Output::Dictation(true)],
-            Some(DictationAction::Stop) => vec![Output::Dictation(false)],
+            Some(DictationAction::Start) => {
+                vec![Output::Cue(Cue::Listening), Output::Dictation(true)]
+            }
+            Some(DictationAction::Stop) => vec![Output::Cue(Cue::Done), Output::Dictation(false)],
             _ => Vec::new(),
         }
     }
 
     /// Feeds one frame of 16 kHz mono audio (nothing playing).
     pub fn push(&mut self, frame: &[f32], stt: &mut dyn SpeechToText) -> Vec<Output> {
-        self.push_with(frame, Playback::NONE, stt)
+        self.push_frame(frame, Playback::NONE, false, stt)
     }
 
     /// Feeds one frame of 16 kHz mono audio, heard while `playback` plays.
@@ -608,12 +651,38 @@ impl Pipeline {
         playback: Playback,
         stt: &mut dyn SpeechToText,
     ) -> Vec<Output> {
+        self.push_frame(frame, playback, false, stt)
+    }
+
+    /// Feeds one frame. A `muted` frame was captured while one of Bhippi's
+    /// cues played: it is not listened to (no recogniser, no level, no
+    /// noise floor, no barge-in), only the turn's clock moves.
+    pub fn push_frame(
+        &mut self,
+        frame: &[f32],
+        playback: Playback,
+        muted: bool,
+        stt: &mut dyn SpeechToText,
+    ) -> Vec<Output> {
+        if muted {
+            let mut out = Vec::new();
+            if self.conversation.is_some() {
+                out.push(Output::Bubble(VoiceUpdate::Level(0.)));
+                if self.state() == State::Listening {
+                    out.extend(self.turn_frame(frame, playback, true, stt));
+                }
+            }
+            if self.compose.is_some() {
+                out.push(Output::Compose(VoiceUpdate::Level(0.)));
+            }
+            return out;
+        }
         let mut out = Vec::new();
         if let Some(conv) = &mut self.conversation {
             out.push(Output::Bubble(VoiceUpdate::Level(level_from_rms(rms(frame)))));
             conv.preroll.push(frame);
             if self.state() == State::Listening {
-                out.extend(self.turn_frame(frame, playback, stt));
+                out.extend(self.turn_frame(frame, playback, false, stt));
             } else {
                 out.extend(self.waiting_frame(frame, playback, stt));
             }
@@ -638,30 +707,12 @@ impl Pipeline {
         match self.vad.push(frame) {
             Some(VadEvent::SpeechStart) => {
                 out.push(Output::SpeechStarted);
-                if let Some(c) = &mut self.compose {
-                    c.heard = true;
-                    if !c.streaming {
-                        out.push(Output::Compose(VoiceUpdate::Partial(
-                            LISTENING_PLACEHOLDER.into(),
-                        )));
-                    }
+                if self.compose.is_some_and(|c| !c.streaming) {
+                    out.push(Output::Compose(VoiceUpdate::Partial(LISTENING_PLACEHOLDER.into())));
                 }
             }
             Some(VadEvent::SpeechEnd(segment)) => out.extend(self.segment(&segment, stt)),
             Some(VadEvent::Discarded) | None => {}
-        }
-        let timeout = (UTTERANCE_TIMEOUT_MS as usize * SAMPLE_RATE as usize / 1000) / FRAME;
-        let in_speech = self.vad.in_speech();
-        if let Some(c) = &mut self.compose {
-            c.frames += 1;
-            if !c.heard && !in_speech && c.frames >= timeout {
-                if c.streaming {
-                    stt.stream_cancel();
-                }
-                self.compose = None;
-                out.push(Output::Compose(VoiceUpdate::Notice("Didn't hear anything.".into())));
-                out.push(Output::Compose(VoiceUpdate::Stopped));
-            }
         }
         out
     }
@@ -750,29 +801,23 @@ impl Pipeline {
     }
 
     /// A pause ended a stretch of speech while dictating into the composer:
-    /// its words are final and dictation stops, unless it was only noise
-    /// (no words yet), which keeps listening with a fresh timeout.
+    /// its words are final and dictation goes on (only the user stops it).
+    /// A live engine keeps sending its own words across pauses.
     fn compose_segment(&mut self, segment: &[f32], stt: &mut dyn SpeechToText) -> Vec<Output> {
         let Some(compose) = self.compose else { return Vec::new() };
         if compose.streaming {
-            return self.finish_compose(None, stt);
+            return Vec::new();
         }
         let mut out = vec![Output::Compose(VoiceUpdate::Transcribing)];
         match stt.transcribe(segment, &[]) {
+            // Clears the placeholder; listening goes on.
             Ok(text) if text.trim().is_empty() => {
-                // Clears the placeholder; listening goes on.
-                out.push(Output::Compose(VoiceUpdate::Partial(String::new())));
-                self.compose = Some(Compose { streaming: false, ..Compose::default() });
+                out.push(Output::Compose(VoiceUpdate::Partial(String::new())))
             }
-            Ok(text) => {
-                out.push(Output::Compose(VoiceUpdate::Final(text.trim().to_string())));
-                self.compose = None;
-                out.push(Output::Compose(VoiceUpdate::Stopped));
-            }
+            Ok(text) => out.push(Output::Compose(VoiceUpdate::Final(text.trim().to_string()))),
             Err(err) => {
+                out.push(Output::Compose(VoiceUpdate::Partial(String::new())));
                 out.push(Output::Compose(VoiceUpdate::Notice(err.to_string())));
-                self.compose = None;
-                out.push(Output::Compose(VoiceUpdate::Stopped));
             }
         }
         out
@@ -789,6 +834,14 @@ impl Pipeline {
             })
             .collect()
     }
+}
+
+/// The stop phrase was heard: the "ended" sound, the bubble stops, then
+/// the app ends the rest (closes the bubble, takes back computer use).
+/// `Stopped` comes before `Wake(End)` so the app knows nothing is left to
+/// stop (no second stop).
+fn stop_phrase_heard() -> [Output; 3] {
+    [Output::Cue(Cue::Ended), Output::Bubble(VoiceUpdate::Stopped), Output::Wake(WakeEvent::End)]
 }
 
 /// Live words into the turn; whether its words changed.
@@ -842,6 +895,8 @@ fn compose_words(heard: Heard) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::FRAME;
+    use crate::conversation::DEFAULT_IDLE_CAP_MS;
     use crate::stt::Scripted;
 
     fn frame(amplitude: f32) -> Vec<f32> {
@@ -873,9 +928,45 @@ mod tests {
         speak(p, stt, 500, ms, 1000)
     }
 
+    /// Without levels and sound cues (cues have their own tests).
     fn without_levels(out: Vec<Output>) -> Vec<Output> {
         out.into_iter()
-            .filter(|o| !matches!(o, Output::Bubble(VoiceUpdate::Level(_)) | Output::SpeechStarted))
+            .filter(|o| {
+                !matches!(
+                    o,
+                    Output::Bubble(VoiceUpdate::Level(_)) | Output::SpeechStarted | Output::Cue(_)
+                )
+            })
+            .collect()
+    }
+
+    /// The cues and the bubble's states, in order: what the user hears
+    /// and sees.
+    fn heard_and_seen(out: &[Output]) -> Vec<String> {
+        out.iter()
+            .filter_map(|o| match o {
+                Output::Cue(cue) => Some(format!("cue:{}", cue.id())),
+                Output::Bubble(VoiceUpdate::Listening) => Some("listening".into()),
+                Output::Bubble(VoiceUpdate::Final(_)) => Some("sent".into()),
+                Output::Bubble(VoiceUpdate::Thinking) => Some("thinking".into()),
+                Output::Bubble(VoiceUpdate::BargeIn) => Some("barge-in".into()),
+                Output::Bubble(VoiceUpdate::Ended(_)) => Some("ended".into()),
+                Output::Bubble(VoiceUpdate::Stopped) => Some("stopped".into()),
+                Output::Wake(WakeEvent::Open) => Some("wake".into()),
+                Output::Wake(WakeEvent::End) => Some("wake-end".into()),
+                Output::StopSpeaking { .. } => Some("stop-speaking".into()),
+                Output::Say(_) => Some("say".into()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn cues(out: &[Output]) -> Vec<Cue> {
+        out.iter()
+            .filter_map(|o| match o {
+                Output::Cue(cue) => Some(*cue),
+                _ => None,
+            })
             .collect()
     }
 
@@ -972,7 +1063,7 @@ mod tests {
         let mut stt = Scripted::new(&["Chamunda end"]);
         p.start_conversation(None, &mut stt);
         let out = bubble(speak(&mut p, &mut stt, 300, 700, 2600));
-        assert_eq!(out, vec![Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+        assert_eq!(out, vec![Output::Bubble(VoiceUpdate::Stopped), Output::Wake(WakeEvent::End)]);
         assert!(!p.is_listening());
         // While idle it is an End too (closes the bubble).
         let mut stt = Scripted::new(&["Chamunda end"]);
@@ -985,7 +1076,7 @@ mod tests {
         let mut stt = Scripted::new(&["Chamunda stop"]);
         p.start_conversation(None, &mut stt);
         let out = bubble(speak(&mut p, &mut stt, 300, 700, 2600));
-        assert_eq!(out, vec![Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+        assert_eq!(out, vec![Output::Bubble(VoiceUpdate::Stopped), Output::Wake(WakeEvent::End)]);
         assert!(!p.is_listening(), "ends even with the wake word off");
     }
 
@@ -1001,7 +1092,7 @@ mod tests {
         assert!(stt.calls[0].contains(&"Hey Bhippi".to_string()), "{:?}", stt.calls);
         let mut stt = Scripted::new(&["Good bye, Bhippi."]);
         let out = bubble(speak(&mut p, &mut stt, 300, 700, 2600));
-        assert_eq!(out, vec![Output::Wake(WakeEvent::End), Output::Bubble(VoiceUpdate::Stopped)]);
+        assert_eq!(out, vec![Output::Bubble(VoiceUpdate::Stopped), Output::Wake(WakeEvent::End)]);
     }
 
     #[test]
@@ -1016,7 +1107,7 @@ mod tests {
         assert!(p.is_waiting());
         // The reply was spoken: the next turn opens by itself.
         assert_eq!(
-            p.resume_listening(false, &mut stt),
+            without_levels(p.resume_listening(false, &mut stt)),
             vec![Output::Bubble(VoiceUpdate::Listening)]
         );
         let out = speak(&mut p, &mut stt, 300, 600, 1700);
@@ -1114,7 +1205,7 @@ mod tests {
         ];
         batches.resize(400, Vec::new());
         let mut stt = Scripted::live(batches, vec![Heard::last("bold.")]);
-        let out = p.start_conversation(None, &mut stt);
+        let out = without_levels(p.start_conversation(None, &mut stt));
         assert_eq!(out, vec![Output::Bubble(VoiceUpdate::Listening)]);
         assert_eq!(stt.starts, 1);
         let mut out = Vec::new();
@@ -1153,7 +1244,7 @@ mod tests {
         for _ in 0..30 {
             p.push(&frame(0.3), &mut stt);
         }
-        let out = p.send_now(&mut stt);
+        let out = without_levels(p.send_now(&mut stt));
         assert_eq!(
             out,
             vec![
@@ -1164,7 +1255,10 @@ mod tests {
         );
         // Ending it sends nothing.
         p.start_conversation(None, &mut stt);
-        assert_eq!(p.end_conversation(&mut stt), vec![Output::Bubble(VoiceUpdate::Stopped)]);
+        assert_eq!(
+            without_levels(p.end_conversation(&mut stt)),
+            vec![Output::Bubble(VoiceUpdate::Stopped)]
+        );
         assert!(!p.needs_mic());
     }
 
@@ -1230,11 +1324,11 @@ mod tests {
     #[test]
     fn the_shortcut_types_without_the_voice_command() {
         let mut p = Pipeline::new(PipelineConfig::default());
-        assert_eq!(p.toggle_dictation(), vec![Output::Dictation(true)]);
+        assert_eq!(without_levels(p.toggle_dictation()), vec![Output::Dictation(true)]);
         assert!(p.needs_mic());
         let mut stt = Scripted::new(&["hello"]);
         assert_eq!(without_levels(say(&mut p, &mut stt, 500)), vec![Output::Type("hello".into())]);
-        assert_eq!(p.toggle_dictation(), vec![Output::Dictation(false)]);
+        assert_eq!(without_levels(p.toggle_dictation()), vec![Output::Dictation(false)]);
         assert!(!p.needs_mic());
     }
 
@@ -1249,10 +1343,12 @@ mod tests {
     }
 
     #[test]
-    fn composer_dictation_shows_a_placeholder_then_stops_at_the_pause() {
+    fn composer_dictation_keeps_listening_across_pauses_until_toggled_off() {
         let mut p = Pipeline::new(PipelineConfig::default());
-        let mut stt = Scripted::new(&["And once a person speaks"]);
-        assert_eq!(compose(p.start_compose(&mut stt)), vec![VoiceUpdate::Listening]);
+        let mut stt = Scripted::new(&["And once a person speaks,", "it should show."]);
+        let out = p.start_compose(&mut stt);
+        assert_eq!(cues(&out), [Cue::Listening], "the chime says it listens");
+        assert_eq!(compose(out), vec![VoiceUpdate::Listening]);
         assert!(p.needs_mic() && p.is_composing());
         let out = say(&mut p, &mut stt, 800);
         assert!(out.iter().any(|o| matches!(o, Output::Compose(VoiceUpdate::Level(_)))));
@@ -1261,12 +1357,27 @@ mod tests {
             vec![
                 VoiceUpdate::Partial(LISTENING_PLACEHOLDER.into()),
                 VoiceUpdate::Transcribing,
-                VoiceUpdate::Final("And once a person speaks".into()),
-                VoiceUpdate::Stopped,
-            ]
+                VoiceUpdate::Final("And once a person speaks,".into()),
+            ],
+            "the pause makes the words final but does not stop"
         );
-        // Stopped means the mic may close.
+        assert!(p.is_composing() && p.needs_mic());
+        // A long silence (a minute) does not stop it either.
+        let out = speak(&mut p, &mut stt, 60_000, 0, 0);
+        assert!(!compose(out).contains(&VoiceUpdate::Stopped));
+        assert!(p.is_composing());
+        // More words after the pause are appended as their own stretch.
+        let out = compose(say(&mut p, &mut stt, 700));
+        assert_eq!(out.last(), Some(&VoiceUpdate::Final("it should show.".into())));
+        assert!(p.is_composing());
+        // Only the toggle (or Enter / Esc) stops it, with the "done" sound.
+        let out = p.stop_compose(false, &mut stt);
+        assert_eq!(cues(&out), [Cue::Done]);
+        assert_eq!(compose(out), vec![VoiceUpdate::Stopped]);
         assert!(!p.is_composing() && !p.needs_mic());
+        // Starting again while it runs changes nothing (no second chime).
+        p.start_compose(&mut stt);
+        assert!(cues(&p.start_compose(&mut stt)).is_empty());
     }
 
     #[test]
@@ -1310,22 +1421,33 @@ mod tests {
         let mut stt = Scripted::live(vec![vec![Heard::interim("hel")]], vec![Heard::last("x")]);
         p.start_compose(&mut stt);
         p.push(&frame(0.3), &mut stt);
-        assert_eq!(compose(p.stop_compose(true, &mut stt)), vec![VoiceUpdate::Stopped]);
+        let out = p.stop_compose(true, &mut stt);
+        assert_eq!(cues(&out), [Cue::Done]);
+        assert_eq!(compose(out), vec![VoiceUpdate::Stopped]);
         assert!(!stt.streaming && !p.needs_mic());
-        assert!(p.stop_compose(true, &mut stt).is_empty(), "already stopped");
+        assert!(p.stop_compose(true, &mut stt).is_empty(), "already stopped: no second sound");
 
-        // Silence: a notice, then it stops.
+        // Nothing said at all: it keeps listening (no timeout).
         let mut stt = Scripted::new(&[]);
         p.start_compose(&mut stt);
-        let mut out = Vec::new();
-        for _ in 0..(UTTERANCE_TIMEOUT_MS / 20) {
-            out.extend(p.push(&frame(0.0005), &mut stt));
-        }
-        assert_eq!(
-            compose(out),
-            vec![VoiceUpdate::Notice("Didn't hear anything.".into()), VoiceUpdate::Stopped]
-        );
-        assert!(!p.needs_mic());
+        let out = speak(&mut p, &mut stt, 20_000, 0, 0);
+        assert!(compose(out).is_empty());
+        assert!(p.is_composing() && p.needs_mic());
+        p.stop_compose(true, &mut stt);
+
+        // A live engine: speech ending (a pause) keeps the stream going.
+        let mut batches = vec![vec![Heard::last("Hello there.")]];
+        batches.resize(200, Vec::new());
+        batches.push(vec![Heard::last("And more.")]);
+        let mut stt = Scripted::live(batches, Vec::new());
+        p.start_compose(&mut stt);
+        let out = compose(speak(&mut p, &mut stt, 0, 600, 3_400));
+        assert_eq!(out, vec![VoiceUpdate::Final("Hello there.".into())]);
+        assert!(p.is_composing() && stt.streaming, "still streaming after the pause");
+        let out = compose(speak(&mut p, &mut stt, 0, 40, 0));
+        assert_eq!(out, vec![VoiceUpdate::Final("And more.".into())]);
+        assert_eq!(compose(p.stop_compose(false, &mut stt)), vec![VoiceUpdate::Stopped]);
+        assert!(!stt.streaming);
 
         // Noise without words keeps listening; the mic button mid-sentence
         // finishes the words spoken so far.
@@ -1350,5 +1472,251 @@ mod tests {
         p.start_compose(&mut stt);
         assert_eq!(p.reset(), vec![Output::Compose(VoiceUpdate::Stopped)]);
         assert!(!p.needs_mic());
+    }
+
+    #[test]
+    fn typing_dictation_is_a_toggle_with_sounds() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        assert_eq!(
+            p.toggle_dictation(),
+            vec![Output::Cue(Cue::Listening), Output::Dictation(true)]
+        );
+        let mut stt = Scripted::new(&["one", "two"]);
+        // Pauses and silence never stop typing.
+        say(&mut p, &mut stt, 500);
+        speak(&mut p, &mut stt, 30_000, 0, 0);
+        say(&mut p, &mut stt, 500);
+        assert!(p.is_typing());
+        assert_eq!(p.toggle_dictation(), vec![Output::Cue(Cue::Done), Output::Dictation(false)]);
+    }
+
+    // ── The spoken conversation, end to end, with its sounds ──
+
+    /// Bhippi speaks `ms` of its reply into open speakers while the user is
+    /// quiet (its echo comes back softly).
+    fn reply_plays(p: &mut Pipeline, stt: &mut Scripted, ms: usize) -> Vec<Output> {
+        let playing = Playback { level_db: Some(-12.), path: EchoPath::Open };
+        let mut out = Vec::new();
+        for _ in 0..ms / 20 {
+            out.extend(p.push_with(&frame(0.003), playing, stt));
+        }
+        out
+    }
+
+    /// The user talks over whatever plays for `ms`.
+    fn talk_over(p: &mut Pipeline, stt: &mut Scripted, ms: usize, play: bool) -> Vec<Output> {
+        let playing = if play {
+            Playback { level_db: Some(-12.), path: EchoPath::Open }
+        } else {
+            Playback::NONE
+        };
+        let mut out = Vec::new();
+        for _ in 0..ms / 20 {
+            out.extend(p.push_with(&frame(0.3), playing, stt));
+        }
+        out
+    }
+
+    #[test]
+    fn the_whole_loop_sounds_and_shows_each_step() {
+        let mut p = Pipeline::new(wake_config());
+        let mut stt =
+            Scripted::new(&["Chamunda", "Open the browser.", "And make it dark.", "Chamunda stop"]);
+        // Idle → the wake word: the chime as the orb turns to listening.
+        let out = say(&mut p, &mut stt, 600);
+        assert_eq!(heard_and_seen(&out), ["wake", "cue:listening", "listening"]);
+        // Speaking, then the pause: the "done" tone with the words sent.
+        let out = speak(&mut p, &mut stt, 300, 900, 1700);
+        assert_eq!(heard_and_seen(&out), ["cue:done", "sent", "thinking"]);
+        assert!(p.is_waiting());
+        // Thinking, then speaking the gist: no sounds, nothing captured.
+        let calls = stt.calls.len();
+        let out = speak(&mut p, &mut stt, 3_000, 0, 0);
+        assert!(heard_and_seen(&out).is_empty());
+        assert!(heard_and_seen(&reply_plays(&mut p, &mut stt, 2_000)).is_empty());
+        assert_eq!(stt.calls.len(), calls, "the reply never reaches the recogniser");
+        // The reply was spoken: the loop listens again, with the chime.
+        let out = p.resume_listening(false, &mut stt);
+        assert_eq!(heard_and_seen(&out), ["cue:listening", "listening"]);
+        let out = speak(&mut p, &mut stt, 300, 900, 1700);
+        assert_eq!(heard_and_seen(&out), ["cue:done", "sent", "thinking"]);
+        p.resume_listening(false, &mut stt);
+        // "Chamunda stop" while listening: the "ended" sound, once.
+        let out = speak(&mut p, &mut stt, 300, 700, 2600);
+        assert_eq!(heard_and_seen(&out), ["cue:ended", "stopped", "wake-end"]);
+        assert!(!p.is_listening());
+        // Back to waiting for the wake word: the mic stays open only for it.
+        assert!(p.needs_mic());
+        let mut off = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&["Chamunda stop"]);
+        off.start_conversation(None, &mut stt);
+        speak(&mut off, &mut stt, 300, 700, 2600);
+        assert!(!off.needs_mic(), "no lingering capture without the wake word");
+    }
+
+    #[test]
+    fn the_stop_phrase_ends_it_while_thinking() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&["Plan my week.", "Chamunda stop"]);
+        p.start_conversation(None, &mut stt);
+        speak(&mut p, &mut stt, 300, 900, 1700);
+        assert!(p.is_waiting());
+        // Talking while it thinks opens a turn at once (no chime: the user
+        // is already speaking), then the stop phrase ends everything.
+        let mut out = talk_over(&mut p, &mut stt, 700, false);
+        out.extend(speak(&mut p, &mut stt, 0, 0, 1000));
+        let seen = heard_and_seen(&out);
+        assert_eq!(seen[..3], ["stop-speaking", "barge-in", "listening"]);
+        assert_eq!(seen[3..], ["cue:ended", "stopped", "wake-end"]);
+        assert!(!p.is_listening() && !p.needs_mic());
+    }
+
+    #[test]
+    fn the_stop_phrase_ends_it_while_speaking() {
+        // A custom stop phrase, said over the reply on open speakers.
+        let mut p = Pipeline::new(PipelineConfig::default());
+        p.set_phrases("Hey Bhippi", "Goodbye Bhippi");
+        let mut stt = Scripted::new(&["Tell me a story.", "Goodbye Bhippi."]);
+        p.start_conversation(None, &mut stt);
+        speak(&mut p, &mut stt, 300, 900, 1700);
+        reply_plays(&mut p, &mut stt, 1_000);
+        let mut out = talk_over(&mut p, &mut stt, 700, true);
+        out.extend(speak(&mut p, &mut stt, 0, 0, 1000));
+        let seen = heard_and_seen(&out);
+        assert_eq!(seen[..3], ["stop-speaking", "barge-in", "listening"]);
+        assert_eq!(seen[3..], ["cue:ended", "stopped", "wake-end"]);
+        assert_eq!(cues(&out), [Cue::Ended], "one sound, no chime over the user");
+        assert!(!p.is_listening() && !p.needs_mic());
+    }
+
+    #[test]
+    fn chamunda_end_and_live_words_end_it_too() {
+        // "Chamunda end" through a live engine, heard mid-turn: the stream
+        // is cancelled with it.
+        let mut batches = vec![vec![Heard::interim("Chamunda")], vec![Heard::last("Chamunda end")]];
+        batches.resize(50, Vec::new());
+        let mut stt = Scripted::live(batches, Vec::new());
+        let mut p = Pipeline::new(PipelineConfig::default());
+        p.start_conversation(None, &mut stt);
+        let out = talk_over(&mut p, &mut stt, 60, false);
+        assert_eq!(heard_and_seen(&out), ["cue:ended", "stopped", "wake-end"]);
+        assert!(!stt.streaming, "no lingering capture");
+        assert!(!p.is_listening());
+    }
+
+    #[test]
+    fn nobody_speaking_ends_it_with_the_ended_sound_first() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&[]);
+        let out = p.start_conversation(None, &mut stt);
+        assert_eq!(cues(&out), [Cue::Listening]);
+        let out = speak(&mut p, &mut stt, 12_000, 0, 0);
+        // The sound, then the goodbye (the speaker plays them in order).
+        assert_eq!(heard_and_seen(&out), ["cue:ended", "say", "ended", "stopped"]);
+        assert!(!p.needs_mic());
+    }
+
+    #[test]
+    fn the_close_button_and_a_lost_mic_end_it_once() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&["Hi."]);
+        p.start_conversation(None, &mut stt);
+        assert_eq!(heard_and_seen(&p.end_conversation(&mut stt)), ["cue:ended", "stopped"]);
+        assert!(p.end_conversation(&mut stt).is_empty(), "a second stop does nothing");
+        p.start_conversation(None, &mut stt);
+        speak(&mut p, &mut stt, 300, 600, 1700);
+        assert!(p.is_waiting());
+        assert_eq!(heard_and_seen(&p.reset()), ["cue:ended", "stopped"]);
+        assert!(p.reset().is_empty());
+    }
+
+    #[test]
+    fn the_mic_button_chimes_but_a_spoken_interruption_does_not() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&["Hi.", "", ""]);
+        p.start_conversation(None, &mut stt);
+        speak(&mut p, &mut stt, 300, 600, 1700);
+        // The orb pressed while Bhippi speaks: it stops and the chime plays.
+        let out = p.send_now(&mut stt);
+        assert_eq!(
+            heard_and_seen(&out),
+            ["stop-speaking", "barge-in", "cue:listening", "listening"]
+        );
+        // Pressing again sends what was said (nothing: listening goes on).
+        assert!(cues(&p.send_now(&mut stt)).is_empty());
+        // Starting while already listening: no second chime.
+        assert!(cues(&p.start_conversation(None, &mut stt)).is_empty());
+    }
+
+    #[test]
+    fn frames_heard_while_a_cue_plays_are_not_listened_to() {
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::live(vec![vec![Heard::last("ding")]; 20], Vec::new());
+        p.start_conversation(None, &mut stt);
+        // The chime is loud in the mic: muted frames reach no recogniser,
+        // show no level and never count as speech.
+        let mut out = Vec::new();
+        for _ in 0..12 {
+            out.extend(p.push_frame(&frame(0.4), Playback::NONE, true, &mut stt));
+        }
+        assert_eq!(stt.pushed, 0);
+        assert!(!out.iter().any(|o| matches!(o, Output::Bubble(VoiceUpdate::Heard { .. }))));
+        assert!(
+            out.iter()
+                .filter_map(|o| match o {
+                    Output::Bubble(VoiceUpdate::Level(l)) => Some(*l),
+                    _ => None,
+                })
+                .all(|l| l == 0.)
+        );
+        assert!(p.in_turn());
+        // The idle clock still runs through them: a muted conversation
+        // still times out.
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&[]);
+        p.start_conversation(None, &mut stt);
+        let mut out = Vec::new();
+        for _ in 0..(DEFAULT_IDLE_CAP_MS / 20) {
+            out.extend(p.push_frame(&frame(0.4), Playback::NONE, true, &mut stt));
+        }
+        assert_eq!(cues(&out), [Cue::Ended]);
+        // A muted frame while thinking never interrupts the reply.
+        let mut p = Pipeline::new(PipelineConfig::default());
+        let mut stt = Scripted::new(&["Hi."]);
+        p.start_conversation(None, &mut stt);
+        speak(&mut p, &mut stt, 300, 600, 1700);
+        for _ in 0..50 {
+            assert!(
+                heard_and_seen(&p.push_frame(&frame(0.4), Playback::NONE, true, &mut stt))
+                    .is_empty()
+            );
+        }
+        assert!(p.is_waiting());
+        // The wake listener ignores them too.
+        let mut p = Pipeline::new(wake_config());
+        let mut stt = Scripted::new(&["Chamunda"]);
+        for _ in 0..60 {
+            p.push_frame(&frame(0.4), Playback::NONE, true, &mut stt);
+        }
+        for _ in 0..60 {
+            p.push(&frame(0.0005), &mut stt);
+        }
+        assert!(stt.calls.is_empty() && !p.is_listening());
+    }
+
+    #[test]
+    fn a_custom_wake_word_opens_with_the_chime() {
+        let mut p = Pipeline::new(wake_config());
+        p.set_phrases("Jarvis", "Jarvis stop");
+        let mut stt = Scripted::new(&["Jarvis, what's next?"]);
+        let out = say(&mut p, &mut stt, 1200);
+        assert_eq!(heard_and_seen(&out), ["wake", "cue:listening", "listening"]);
+        let out = speak(&mut p, &mut stt, 1700, 0, 0);
+        assert_eq!(sent(&out).as_deref(), Some("What's next?"));
+        assert_eq!(cues(&out), [Cue::Done]);
+        p.resume_listening(false, &mut stt);
+        let mut stt = Scripted::new(&["Jarvis stop"]);
+        let out = speak(&mut p, &mut stt, 300, 700, 2600);
+        assert_eq!(heard_and_seen(&out), ["cue:ended", "stopped", "wake-end"]);
     }
 }

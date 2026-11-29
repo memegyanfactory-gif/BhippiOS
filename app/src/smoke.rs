@@ -32,6 +32,9 @@
 //!   Personality card), `voice-gist` (the bubble after a made-up spoken
 //!   exchange: the card saying the reply's short spoken line, the full
 //!   reply in the panel with that line as its caption; nothing is spoken).
+//!   Sound cues (2026-11-29): `settings-voice-sounds` (Settings › Voice at
+//!   its Sound effects card; nothing plays), `voice-ended` (the card just
+//!   after a conversation ended).
 //!   `settings-phone`: Settings › Phone with its QR code (the server
 //!   on 127.0.0.1 only, so no firewall prompt) and a made-up paired phone;
 //!   `settings-computer`: Settings › Computer use (left off);
@@ -77,9 +80,19 @@
 //!   `pane-diff-search-far` (a hit far right, searched once loaded),
 //!   `pane-diff-long` and `pane-files-long` (a long branch, a deeply nested
 //!   file with a long name and long lines, a 140-line file);
+//!   Slash commands (2026-11-29): `composer-slash` (the composer's `/`
+//!   menu open: Bhippi's commands, Claude Code's, two skills and a project
+//!   command) and `composer-mention` (the `@` picker on made-up files).
 //!   `pane-dev-server`: the Terminal pane after a shell printed a localhost
 //!   URL (an `echo`, no server runs); `remove-worktree`: "Remove worktree?"
 //!   for Mercury, as if it had uncommitted changes (nothing is removed).
+//!   Worktrees (2026-11-29): `remove-worktree-stale` (the same question for
+//!   a folder that is no longer a valid worktree, Discard ticked, its branch
+//!   checked out elsewhere; nothing is removed), `missing-worktree` (Recreate
+//!   / Use project folder for a folder deleted outside Bhippi; nothing is
+//!   changed), `env-worktrees` (the Environment card listing the user's own
+//!   worktree `feature/x`, made in the run's throwaway repository),
+//!   `peer-notice` ("Sun is also editing src/app.rs" in Mercury's transcript).
 //!   Phase 6 second half: `budget-reached` (the bubble after the run's
 //!   chats spent its budget, made small for the run), `handoff-existing`
 //!   (the dialog handing Sun to the existing chat Mercury), `handoff-report`
@@ -331,6 +344,7 @@ pub fn run(
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
                     | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
+                    | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "composer-long" | "composer-long-split" | "question-long"
                     | "question-long-split" => {
@@ -340,6 +354,8 @@ pub fn run(
                             "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
                             "edit-message" => bhippi_ui::ChatDemo::EditMessage,
                             "reply-actions" => bhippi_ui::ChatDemo::ReplyActions,
+                            "composer-slash" => bhippi_ui::ChatDemo::SlashMenu,
+                            "composer-mention" => bhippi_ui::ChatDemo::MentionPicker,
                             "chat-streaming-table" => bhippi_ui::ChatDemo::StreamingTable,
                             "chat-wide-table" | "chat-wide-table-split" => {
                                 bhippi_ui::ChatDemo::WideTable
@@ -384,6 +400,8 @@ pub fn run(
                                 | "rewind-confirm"
                                 | "edit-message"
                                 | "reply-actions"
+                                | "composer-slash"
+                                | "composer-mention"
                                 | "home-draft"
                                 | "chat-streaming-table"
                                 | "chat-wide-table"
@@ -522,6 +540,30 @@ pub fn run(
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "session", window, cx);
                             workspace.demo_remove_worktree(id, true, cx);
+                        }
+                    }
+                    "remove-worktree-stale" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "session", window, cx);
+                            workspace.demo_remove_broken_worktree(id, cx);
+                        }
+                    }
+                    "missing-worktree" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_missing_worktree(id, cx);
+                        }
+                    }
+                    "env-worktrees" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_user_worktree(id, data_dir.join("X-feature"), cx);
+                        }
+                    }
+                    "peer-notice" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_peer_editing(id, "Sun", cx);
                         }
                     }
                     pane if pane.starts_with("pane-") => {
@@ -854,6 +896,11 @@ pub fn run(
                     shell.demo_spoken_reply(cx);
                 }
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
+                // Settings › Voice at its Sound effects card (nothing plays).
+                "settings-voice-sounds" => {
+                    shell.open_settings(Section::Voice, cx);
+                    shell.scroll_settings_down(1080.);
+                }
                 "settings-voice-wake" => {
                     shell.open_settings(Section::Voice, cx);
                     shell.scroll_settings_to_bottom();
@@ -874,13 +921,14 @@ pub fn run(
                 // 127.0.0.1 only (no LAN bind, no firewall prompt).
                 "settings-phone" => shell.demo_phone(cx),
                 // The conversation card; no mic, no speech, no Deepgram.
-                "voice-conversation" | "voice-thinking" | "voice-speaking" => {
+                "voice-conversation" | "voice-thinking" | "voice-speaking" | "voice-ended" => {
                     use crate::shell::voice_talk::TalkPhase;
                     shell.open_orchestrator(cx);
                     shell.demo_talk(
                         match show.as_str() {
                             "voice-thinking" => TalkPhase::Thinking,
                             "voice-speaking" => TalkPhase::Speaking,
+                            "voice-ended" => TalkPhase::Off,
                             _ => TalkPhase::Listening,
                         },
                         cx,

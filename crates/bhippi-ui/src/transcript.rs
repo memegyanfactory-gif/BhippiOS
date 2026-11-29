@@ -38,6 +38,17 @@ pub enum TranscriptItem {
     /// The subagents a turn started ("2 subagents working"), by task id;
     /// their state is in [`Transcript::task`].
     Subagents(SubagentGroup),
+    /// "Venus is also editing src/app.rs": another chat in the same folder
+    /// edited a file this chat edited in its current turn.
+    PeerEditing(PeerEditing),
+}
+
+/// Another chat in the same folder edits the same file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerEditing {
+    pub chat_id: String,
+    pub chat_name: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -698,6 +709,8 @@ impl Transcript {
             // notices show under their turn (`message_actions`).
             AgentEvent::ConversationRewound { .. }
             | AgentEvent::TurnInterrupted
+            | AgentEvent::ConversationCleared
+            | AgentEvent::CommandsAvailable { .. }
             | AgentEvent::Compacted { .. } => None,
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
@@ -944,6 +957,14 @@ impl Transcript {
                     summary: summary.clone(),
                     ok: *ok,
                     subchat: true,
+                }),
+            )),
+            AgentEvent::PeerEditing { chat_id, chat_name, path } => Some(self.push(
+                None,
+                TranscriptItem::PeerEditing(PeerEditing {
+                    chat_id: chat_id.clone(),
+                    chat_name: chat_name.clone(),
+                    path: path.clone(),
                 }),
             )),
             AgentEvent::TaskStarted { .. }
@@ -1230,7 +1251,8 @@ impl Transcript {
                 | TranscriptItem::AccountNotice(_)
                 | TranscriptItem::AccountChange(_)
                 | TranscriptItem::Handoff(_)
-                | TranscriptItem::HandoffReport(_) => continue,
+                | TranscriptItem::HandoffReport(_)
+                | TranscriptItem::PeerEditing(_) => continue,
             };
             self.index.insert(key, ix);
         }

@@ -220,7 +220,8 @@ impl Workspace {
         }
         env = env
             .child(row(Icon::Agent, model, Some(self.agent_name(&chat.agent_id)), theme))
-            .child(row(Icon::Plug, account, None, theme));
+            .child(row(Icon::Plug, account, None, theme))
+            .children(self.render_user_worktree_rows(&chat.id, &project.id, theme, cx));
 
         // Context.
         let transcript = self.chat_view(&chat_id).map(|v| v.read(cx).transcript());

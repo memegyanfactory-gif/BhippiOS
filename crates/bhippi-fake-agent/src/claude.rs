@@ -40,6 +40,13 @@
 //! |              | image blocks (`images=<media type>:<bytes>,...`)                  |
 //! | otherwise    | streamed thinking and a markdown reply                            |
 //!
+//! Slash commands: `initialize` lists [`commands`] (as 2.1.332 shapes them:
+//! `name`, `description`, `argumentHint`, `builtin`, `aliases`), each turn's
+//! `system/init` names them in `slash_commands` and the skills in `skills`.
+//! A prompt `/compact [focus]` compacts like the real CLI (a `status:
+//! compacting`, then `compact_boundary` with `trigger: manual`, then a
+//! result, no model turn); `/context` answers a synthetic usage line.
+//!
 //! With `--replay-user-messages`, a user message carrying a `uuid` is echoed
 //! back when its turn starts (and when a turn takes it in mid-way).
 //!
@@ -246,7 +253,7 @@ impl Claude {
                 self.success(
                     id,
                     json!({
-                        "commands": [], "agents": [], "output_style": "default",
+                        "commands": commands(), "agents": [], "output_style": "default",
                         "models": models,
                         "account": account, "pid": std::process::id(),
                         "claude_code_version": "2.1.331-fake",
@@ -331,10 +338,26 @@ impl Claude {
             "tools": ["Bash", "Edit", "Read", "TodoWrite", "TaskCreate", "TaskUpdate", "ExitPlanMode"],
             "mcp_servers": [], "model": self.flags.model, "permissionMode": self.flags.mode,
             "apiKeySource": "none", "claude_code_version": "2.1.331-fake",
+            "slash_commands": command_names(false), "skills": command_names(true),
             "uuid": format!("init-{turn}")
         }));
 
-        if let Some(pass) = qa_pass(&text) {
+        if text.trim_start().starts_with("/compact") {
+            // The real CLI compacts without a model turn.
+            self.send(&json!({ "type": "system", "subtype": "status", "status": "compacting", "session_id": self.session }));
+            self.send(&json!({
+                "type": "system", "subtype": "compact_boundary", "session_id": self.session,
+                "compact_metadata": { "trigger": "manual", "pre_tokens": 1234 }
+            }));
+            self.result_ok(None);
+        } else if text.trim_start().starts_with("/context") {
+            self.stream_text(
+                &format!("msg-{turn}"),
+                0,
+                &["Context: 12k of 200k tokens used (6%)."],
+            );
+            self.result_ok(None);
+        } else if let Some(pass) = qa_pass(&text) {
             // A QA pass (Bhippi's QA button): the first pass of a request
             // finds something unless the request says "clean"; later ones
             // find nothing.
@@ -942,6 +965,41 @@ impl Claude {
 pub(crate) fn qa_pass(text: &str) -> Option<u32> {
     let rest = text.trim_start().strip_prefix("[QA pass ")?;
     rest.split_whitespace().next()?.parse().ok()
+}
+
+/// The slash commands and skills `initialize` lists (a trimmed copy of
+/// 2.1.332's: built-ins carry `builtin: true`, skills do not).
+fn commands() -> Value {
+    json!([
+        { "name": "compact", "description": "Free up context by summarizing the conversation so far",
+          "argumentHint": "<optional custom summarization instructions>", "builtin": true },
+        { "name": "context", "description": "Show current context usage", "argumentHint": "", "builtin": true },
+        { "name": "clear", "description": "Start a new session with empty context", "argumentHint": "[name]",
+          "aliases": ["reset", "new"], "builtin": true },
+        { "name": "init", "description": "Initialize a new CLAUDE.md file with codebase documentation",
+          "argumentHint": "", "builtin": true },
+        { "name": "code-review", "description": "Review the current diff, or a PR number/branch/path target, for correctness bugs",
+          "argumentHint": "[low|medium|high] [--fix] [<pr#>|<branch>|<path>]", "aliases": ["review"], "builtin": true },
+        { "name": "security-review", "description": "Complete a security review of the pending changes on the current branch",
+          "argumentHint": "", "builtin": true },
+        { "name": "usage", "description": "Show session cost, plan usage, and what's contributing to your limits",
+          "argumentHint": "", "aliases": ["cost", "stats"], "builtin": true },
+        { "name": "__remote-workflow", "description": "internal", "argumentHint": "", "builtin": true },
+        { "name": "fake-skill", "description": "A skill the fake agent offers", "argumentHint": "[topic]" }
+    ])
+}
+
+/// The names `system/init` lists: every command, or (`skills`) the skills.
+fn command_names(skills: bool) -> Value {
+    let all = commands();
+    let names: Vec<Value> = all
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| !skills || c.get("builtin").is_none())
+        .filter_map(|c| c.get("name").cloned())
+        .collect();
+    Value::Array(names)
 }
 
 fn cwd() -> String {

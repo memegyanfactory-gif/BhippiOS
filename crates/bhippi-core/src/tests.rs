@@ -3016,3 +3016,121 @@ fn a_native_fork_copies_the_session_and_rewinds_the_copy() {
     );
     assert_eq!(lock(&received).last().map(String::as_str), Some("three"));
 }
+
+// ----- Slash commands: /clear, /compact, /add-dir -----
+
+fn is_cleared(event: &AgentEvent) -> bool {
+    matches!(event, AgentEvent::ConversationCleared)
+}
+
+#[test]
+fn clear_starts_a_fresh_session_that_hears_nothing_of_before() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Clear);
+    h.collect_until(is_cleared);
+    assert_eq!(lock(&h.store).native_session_id(&h.target.chat_id).unwrap(), None);
+
+    h.send("A new topic");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let starts = lock(&h.starts);
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1].resume_id, None);
+    // No summary of the cleared conversation: the message as it is.
+    assert_eq!(lock(&received).last().map(String::as_str), Some("A new topic"));
+    // The transcript keeps everything.
+    let stored = h.stored_events();
+    assert!(stored.iter().any(
+        |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, Fix the login page")
+    ));
+    assert!(stored.iter().any(is_cleared));
+}
+
+#[test]
+fn a_clear_sent_mid_turn_waits_for_the_turn_to_end() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    h.send("work");
+    holds.wait_held("work");
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Clear);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!h.stored_events().iter().any(is_cleared), "cleared while the turn ran");
+    holds.finish("work");
+    let seen = h.collect_until(is_cleared);
+    let idle = seen.iter().position(is_status(ChatStatus::Idle)).expect("the turn ended");
+    assert!(idle < seen.len() - 1, "{seen:?}");
+}
+
+#[test]
+fn compact_without_an_agent_command_hands_over_a_summary() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    let compact = bhippi_protocol::ChatAction::Compact { instructions: None };
+    h.core.chat_action(h.target.clone(), compact);
+    let seen = h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
+    assert!(
+        matches!(seen.last(), Some(AgentEvent::Compacted { trigger: Some(t) }) if t == "summary")
+    );
+    h.send("Go on");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let last = lock(&received).last().cloned().unwrap();
+    assert!(last.starts_with("[Continuing an earlier conversation]"), "{last}");
+    assert!(last.ends_with("Go on"), "{last}");
+}
+
+#[test]
+fn compact_goes_to_an_agent_that_compacts_itself() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    let commands = vec![bhippi_protocol::AgentCommand::new("compact", "Free up context")];
+    h.core.inner.keep_commands(&h.target.chat_id, "scripted", commands.clone());
+    // The UI hears of the list; the chat's log does not keep it.
+    h.collect_until(|e| matches!(e, AgentEvent::CommandsAvailable { .. }));
+    assert_eq!(h.core.agent_commands("scripted"), commands);
+
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let instructions = Some("keep the test plan".to_string());
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::Compact { instructions });
+    h.collect_until(
+        |e| matches!(e, AgentEvent::MessageDone { text, .. } if text.contains("/compact")),
+    );
+    assert_eq!(lock(&received).last().map(String::as_str), Some("/compact keep the test plan"));
+    assert!(!h.stored_events().iter().any(|e| matches!(e, AgentEvent::CommandsAvailable { .. })));
+    // Before any session reported a list, Claude Code's known commands.
+    assert!(h.core.agent_commands("claude").iter().any(|c| c.name == "compact"));
+    assert!(h.core.agent_commands("nobody").is_empty());
+}
+
+#[test]
+fn an_added_folder_reaches_the_agent_and_the_next_message_names_it() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let dir = std::env::temp_dir();
+    let path = dir.to_string_lossy().into_owned();
+    h.core.chat_action(h.target.clone(), bhippi_protocol::ChatAction::AddDir { path });
+    h.send("two");
+    h.collect_until(|e| matches!(e, AgentEvent::MessageDone { text, .. } if text.contains("two")));
+    let starts = lock(&h.starts);
+    // The session restarted (resuming) to take the folder.
+    assert_eq!(starts.len(), 2);
+    assert_eq!(starts[1].add_dirs, vec![dir.clone()]);
+    assert!(starts[1].resume_id.is_some());
+    let last = lock(&received).last().cloned().unwrap();
+    assert!(last.starts_with("[Bhippi] The user added these folders"), "{last}");
+    assert!(last.ends_with("two"), "{last}");
+    assert_eq!(h.core.chat_dirs(&h.target.chat_id), vec![dir]);
+}

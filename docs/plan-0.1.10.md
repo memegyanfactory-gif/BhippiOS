@@ -72,6 +72,22 @@ Mission Control lines in words.
 4. One Background tasks panel for all open chats, grouped by project (avatar + name) and
    chat; no heading when only one project has tasks.
 
+5. **Two layout modes only: "One chat" and "Multi-chat"** (replace the 1 / 2 / 4 chat
+   choices). Multi-chat tiles however many chats are open (auto grid, up to four visible,
+   drag to arrange per item 1).
+6. **Multi-chat side panel lists every working project**, not only the selected one: each
+   project (avatar + name) with its chats underneath (Manga VOX: Earth, Sun, Mercury;
+   Page maker: Saturn; …), scrollable when long. Within a project the active/working
+   chats come first; idle ones fold under a "N more" row the user can open. Clicking a
+   folded chat opens it as an active pane and focuses its composer.
+7. **Working indicator = soft aurora, not dashes.** Replace the dotted/dashed guide line,
+   the running dash and the link line between working projects with a soft aurora that
+   stays on the line and flows along it (reference: https://reactbits.dev/backgrounds/soft-aurora
+   — soft, blurred, slowly drifting bands of light; here in Bhippi's green with a hint of
+   teal, low contrast). Built from a few overlapping gradient blobs moving at different
+   speeds on the shared ~30 fps ticker (no per-frame redraw, no GPU-heavy blur; still when
+   Windows animations are off).
+
 ### C5. Bug hunt (after C1–C4 merge)
 Use the debug build like a user, screen by screen and flow by flow, with the fake agent:
 new chat, send, steer, stop, rewind, fork, switch provider/account, split panes, every

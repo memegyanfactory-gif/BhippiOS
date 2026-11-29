@@ -525,3 +525,132 @@ map and a signed-in Codex to try; Codex uses the fallback), find-bar highlightin
 the text (the matching message is outlined instead). Not tried against the real CLI
 through Bhippi's UI yet (the controls were verified by the probes in §6.1 and against the
 fake agent).
+
+---
+
+# Phase 3: slash commands and `@` references
+
+Written 2026-11-29 after the user's report: "In chat there are no commands, no slash
+commands like /clear … if I type @ and add a reference to a folder, it should understand."
+
+## 11. Research (with sources)
+
+### 11.1 Verified live against the installed CLI (claude-code 2.1.332, Haiku, stream-json)
+
+Probe: `claude -p --input-format stream-json --output-format stream-json --verbose`, an
+`initialize` control request, then one user message (no tokens for the local commands).
+
+- **The `initialize` answer has `commands`**: 73 entries `{name, description,
+  argumentHint, builtin?, aliases?}`, exactly the commands that work in this mode, with
+  descriptions. Built-ins carry `builtin: true`; skills and custom/plugin commands do not.
+  Examples: `compact` (`<optional custom summarization instructions>`), `context`,
+  `init`, `code-review` (aliases `review`), `security-review`, `effort`, `fast`, `mcp`,
+  `output-style`, `recap`, `goal`, `loop`, `batch`, `doctor`, `usage` (aliases `cost`,
+  `stats`), `clear` (aliases `reset`, `new`), `model`, `rename`, `advisor`, plus every
+  skill (`docx`, `pdf`, `anthropic-skills:*`). Internal ones (`__remote-workflow`,
+  `workflow-launch-exec`) and dead ones (`agents` "(removed) …", `extra-usage` "Renamed
+  to …") are in the list too and must be filtered.
+- **`system/init`** carries `slash_commands` (names only, the same set), `skills` (names)
+  and `terminal_slash_commands` (`doctor`, `color`, `focus`, `reload-plugins`).
+- **`system/commands_changed {commands: [...]}`** (same shape as `initialize`) arrives
+  when skills or plugins load mid-session: the list is live.
+- **A slash command is sent as the user message text.** `/context` answered locally with
+  a synthetic assistant message (model `<synthetic>`, no API call). `/clear` answered with
+  `{"type":"conversation_reset","new_conversation_id":…,"trigger":"clear"}` and **no
+  `result`**, so a turn waiting for one would hang: Bhippi does `/clear` itself.
+- **`@file` and `@folder/` mentions are expanded in headless mode**: "Reply with only the
+  word inside @note.txt and list the files in @sub/ — do not use any tools" got
+  `pineapple` and `a.rs` with no tool call. Claude needs nothing more than the text.
+- Gotcha for probes from Git Bash: `/context` as an argument is rewritten to
+  `C:/Program Files/Git/context` (MSYS path conversion; set `MSYS_NO_PATHCONV=1`).
+
+### 11.2 From the docs
+
+- Built-in commands: [code.claude.com/docs/en/commands](https://code.claude.com/docs/en/commands)
+  (the full table; about 150 entries incl. aliases) and
+  [interactive-mode](https://code.claude.com/docs/en/interactive-mode). Session:
+  `/clear` (`/reset`, `/new`), `/compact [instructions]`, `/resume` (`/continue`),
+  `/branch`, `/fork`, `/rewind` (`/checkpoint`, `/undo`), `/rename`, `/btw`, `/recap`,
+  `/context`, `/export`, `/copy`, `/exit`, `/goal`, `/plan`. Model: `/model`, `/effort`,
+  `/fast`, `/advisor`, `/autocompact`, `/usage` (`/cost`, `/stats`). Config: `/config`,
+  `/theme`, `/color`, `/statusline`, `/output-style`, `/memory`, `/permissions`
+  (`/allowed-tools`), `/sandbox`, `/hooks`, `/keybindings`, `/terminal-setup`, `/vim`
+  (removed in 2.1.92). Project: `/init`, `/add-dir`, `/cd`, `/diff`, `/ide`, `/import`.
+  Review: `/code-review` (`/review`), `/security-review`, `/simplify`, `/batch`,
+  `/debug`, `/doctor`, `/loop`. Agents: `/agents`, `/tasks`, `/mcp`, `/plugin`,
+  `/skills`, `/schedule`. Account: `/login`, `/logout`, `/bug` (`/feedback`), `/help`,
+  `/status`, `/release-notes`. `/pr-comments` was removed in 2.1.91.
+- Headless/SDK: [agent-sdk/slash-commands](https://code.claude.com/docs/en/agent-sdk/slash-commands):
+  commands are sent as the prompt text; discovery is `system/init.slash_commands`;
+  terminal-only commands (`/theme`, `/terminal-setup`) are not listed; `/compact` ends
+  with `system/compact_boundary {compact_metadata: {trigger, pre_tokens}}` (or "Not enough
+  messages to compact."); an unknown `/name` reaches the model as text (≥ 2.1.274); an
+  unavailable built-in answers "/theme isn't available in this environment."
+- Custom commands ([skills](https://code.claude.com/docs/en/slash-commands)):
+  `.claude/commands/<name>.md` is `/<name>`, a sub-folder adds `folder:`; front matter
+  `description` (else the first line), `argument-hint`; `$ARGUMENTS`, `$0`/`$1`…, and
+  with no placeholder the arguments follow as `ARGUMENTS: …`. Skills are `/<name>` too.
+  MCP prompts are `/mcp__server__prompt` ([mcp](https://code.claude.com/docs/en/mcp)).
+- ACP: an agent announces its commands with `session/update {sessionUpdate:
+  "available_commands_update", availableCommands: [{name, description, input?: {hint}}]}`;
+  the client runs one by sending `/name args` as prompt text
+  ([agentclientprotocol.com, "Slash Commands"](https://agentclientprotocol.com/protocol/slash-commands)).
+- Codex: its TUI commands (`/new`, `/compact`, `/review`, `/diff`, `/mention`, `/status`,
+  `/model`, `/approvals`, `/init`, `/quit`) are TUI-only; its app-server lists no slash
+  commands. Not verified: an app-server compact request (Codex is not signed in here), so
+  Codex gets Bhippi's summary compact.
+
+### 11.3 Which work how
+
+| Command | Claude Code (stream-json) | Bhippi does |
+|---|---|---|
+| `/clear` (`/reset`, `/new`) | works but sends no `result` | **itself**: ends the session, forgets its id, records `ConversationCleared`; the next message starts fresh with no summary; history stays visible |
+| `/compact [focus]` | works (`compact_boundary`) | sends `/compact …` to agents that list `compact` and have a session; otherwise a **summary hand-over** (fresh session that gets a summary) |
+| `/model`, `/mode` (`/permissions`) | `/model <m>` works | **itself**: the model picker / the mode menu |
+| `/rewind` (`/undo`), `/fork` (`/branch`) | TUI-only | **itself**: the rewind menu / Fork of the last message |
+| `/export [file]` | TUI-only | **itself**: Markdown to `Documents\Bhippi exports\` (or the file), shown in the side view |
+| `/add-dir [path]` | TUI-only | **itself**: kept with the chat, Claude restarts with `--add-dir`, every agent is told in its next message |
+| `/usage` (`/cost`, `/stats`, `/status`) | works (text) | **itself**: the Usage panel |
+| `/resume` (`/continue`) | TUI-only | **itself**: the command palette (find a chat) |
+| `/rename`, `/qa`, `/handoff`, `/subchat`, `/help` | — | **itself** (existing features) |
+| `/context`, `/init`, `/code-review`, `/security-review`, `/effort`, `/fast`, `/mcp`, `/recap`, `/goal`, `/loop`, `/batch`, `/doctor`, skills, … | work | sent as the message text |
+| `/login`, `/logout`, `/theme`, `/terminal-setup`, `/config`, `/vim`, … | TUI-only, not listed | not offered (Bhippi has Settings for these) |
+
+`@path`: Claude expands it itself; Bhippi also passes the mentioned paths as the message's
+files (absolute), so Codex reads them from the "Attached files:" list, ACP agents get a
+`resource_link` per file, folders go as "Referenced folders:" text for everyone, and the
+user bubble shows each one as a chip.
+
+## 12. What was built
+
+- **Protocol** (`bhippi-protocol/src/commands.rs`): `AgentCommand`,
+  `AgentEvent::CommandsAvailable` (live only; the core keeps the latest list per agent in
+  the setting `agent-commands:<agent>`), `AgentEvent::ConversationCleared`,
+  `BhippiCommand` (15 commands with aliases, hints, descriptions), `ChatAction` (`Clear`,
+  `Compact`, `AddDir`), `parse_slash`, `mention_paths`, `since_last_clear`, Claude's
+  fallback list until a session reports one, `StartOptions::add_dirs`.
+- **Adapters**: Claude reads `initialize.commands` and `system/commands_changed`, passes
+  `--add-dir`; ACP maps `available_commands_update`; folders are listed apart from files
+  (`attach::text_with_files`), ACP sends folders as text.
+- **Core** (`bhippi-core/src/commands.rs`): `Core::chat_action`, `agent_commands`,
+  `chat_dirs`, `export_chat` (+ `ChatHub::chat_action`, `rewind_last`, `export_chat`). An
+  action asked for mid-turn waits for the turn to end (the Orchestrator may clear itself).
+- **Composer** (`bhippi-ui/src/slash.rs`, `chat_view/composer_menu.rs`): `/` at the start
+  opens the command menu above the composer (sections Bhippi · <agent> · Skills ·
+  Project commands; filtering by name, alias, word, letters in order, description; tags
+  when filtered); `@` opens the file picker (the chat's folder, `.gitignore` respected,
+  folders end with `/`, recent mentions first, Tab opens a folder). ↑↓, Enter (run or
+  insert; a command whose argument is required fills in instead), Tab (complete), Esc,
+  mouse. A `/` button next to `+`. Typing `/clear` + Enter works the same as picking it.
+  Project commands (`.claude/commands/*.md`) are expanded by Bhippi for agents that do
+  not list them.
+- **Orchestrator**: MCP tool `chat_command {chat, command: clear|compact|rewind|export,
+  args?}`; chat `self` is its own conversation; one line in its preamble.
+- **Fake agent**: `initialize.commands`, `slash_commands`/`skills` in `system/init`,
+  `/compact` (status compacting, `compact_boundary`, result), `/context`; the ACP mode
+  sends `available_commands_update` after `session/new`.
+- Smoke modes `composer-slash`, `composer-mention`.
+
+Not done: Codex native compact (unverified API), MCP prompts as `/mcp__…` beyond what
+Claude itself lists, chips drawn inside the text box (mentions stay plain `@path` text,
+shown as chips in the sent bubble).

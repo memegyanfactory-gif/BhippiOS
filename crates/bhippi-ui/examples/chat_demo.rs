@@ -693,6 +693,9 @@ fn subscribe(
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
             ChatViewEvent::OpenFile(card) => eprintln!("open file: {}", card.path),
             ChatViewEvent::Rename(title) => eprintln!("rename: {title}"),
+            ChatViewEvent::Command { command, args } => {
+                eprintln!("command: /{} {args}", command.name());
+            }
             ChatViewEvent::SendFiles { text, files } => eprintln!("send {text:?} with {files:?}"),
             ChatViewEvent::Answer { question_id, answers } => {
                 eprintln!("answer {question_id}: {answers:?}");

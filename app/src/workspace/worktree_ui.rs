@@ -1,12 +1,20 @@
 //! "Remove worktree…" in a chat's ⋯ menu, for idle or archived chats that
 //! own a git worktree: a confirmation that says the branch is kept unless
 //! "Also delete branch" is ticked, and refuses a worktree with uncommitted
-//! changes unless the user ticks "Discard them".
+//! changes unless the user ticks "Discard them". A folder that is no longer
+//! a valid worktree (its `.git` file gone, or git no longer listing it)
+//! counts as uncommitted, since git cannot tell; a folder already gone is
+//! just forgotten; a branch checked out elsewhere is kept and the dialog says
+//! so; the user's own worktree (and one another chat works in) only loses
+//! the chat, never its folder.
 
 use bhippi_ui::kit::Ellipsis as _;
 use std::path::PathBuf;
 
-use bhippi_core::{WorktreeError, remove_chat_worktree_and_branch};
+use bhippi_core::{
+    WorktreeCheck, WorktreeError, WorktreeState, check_chat_worktree,
+    remove_chat_worktree_and_branch,
+};
 use bhippi_protocol::{Chat, ChatStatus, Project, WorkspaceMode};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{RADIUS, TEXT_META, TEXT_UI, Theme};
@@ -23,6 +31,10 @@ pub struct RemoveWorktree {
     path: Option<PathBuf>,
     /// The worktree holds uncommitted or untracked changes (`None` while checking).
     dirty: Option<bool>,
+    /// What the check found (state, locked, branch elsewhere, shared, yours).
+    check: Option<WorktreeCheck>,
+    /// Removed, with things to tell the user: the dialog stays to say them.
+    done: Option<Vec<String>>,
     delete_branch: bool,
     discard: bool,
     busy: bool,
@@ -82,30 +94,31 @@ impl Workspace {
         self.remove_worktree = Some(RemoveWorktree {
             chat_id: chat_id.to_string(),
             name: chat.display_name().to_string(),
-            project,
+            project: project.clone(),
             branch,
-            path: path.clone(),
+            path,
             dirty: None,
+            check: None,
+            done: None,
             delete_branch: false,
             discard: false,
             busy: false,
             error: None,
         });
         let id = chat_id.to_string();
-        let task = cx.background_spawn(async move {
-            match path {
-                Some(path) if path.exists() => bhippi_git::has_uncommitted_changes(&path).ok(),
-                _ => Some(false),
-            }
-        });
+        let store = self.store.clone();
+        let task =
+            cx.background_spawn(async move { check_chat_worktree(&store, &id, &project).ok() });
+        let id = chat_id.to_string();
         cx.spawn(async move |this, cx| {
-            let dirty = task.await;
+            let check = task.await;
             this.update(cx, |this, cx| {
                 if let Some(open) =
                     this.remove_worktree.as_mut().filter(|r| r.chat_id == id && r.dirty.is_none())
                 {
                     // When git cannot tell, assume there may be changes.
-                    open.dirty = Some(dirty.unwrap_or(true));
+                    open.dirty = Some(check.as_ref().is_none_or(|c| c.dirty));
+                    open.check = check;
                     cx.notify();
                 }
             })
@@ -115,9 +128,20 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Only the chat leaves the folder (the user's own worktree, or one
+    /// another chat works in): nothing to discard.
+    fn folder_stays(open: &RemoveWorktree) -> bool {
+        open.check.as_ref().is_some_and(|c| c.external || !c.shared_with.is_empty())
+    }
+
     fn confirm_remove_worktree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open) = self.remove_worktree.as_mut() else { return };
-        let dirty = open.dirty.unwrap_or(true);
+        if open.done.is_some() {
+            self.remove_worktree = None;
+            cx.notify();
+            return;
+        }
+        let dirty = open.dirty.unwrap_or(true) && !Self::folder_stays(open);
         if open.busy || (dirty && !open.discard) {
             return;
         }
@@ -135,11 +159,23 @@ impl Workspace {
                 let Some(open) = this.remove_worktree.as_mut() else { return };
                 open.busy = false;
                 match result {
-                    Ok(()) => {
+                    Ok(outcome) => {
                         let chat_id = open.chat_id.clone();
-                        this.remove_worktree = None;
+                        if outcome.notes.is_empty() {
+                            this.remove_worktree = None;
+                        } else {
+                            open.done = Some(outcome.notes);
+                        }
                         this.cwds.remove(&chat_id);
                         this.reload(window, cx);
+                    }
+                    Err(WorktreeError::BrokenWorktree { .. }) => {
+                        open.dirty = Some(true);
+                        open.error = Some(
+                            "This folder is no longer a valid worktree; tick \"Discard\" to \
+                             delete it."
+                                .into(),
+                        );
                     }
                     Err(WorktreeError::UncommittedChanges(_)) => {
                         open.dirty = Some(true);
@@ -163,6 +199,28 @@ impl Workspace {
         }
     }
 
+    /// The smoke run's view of a folder that is no longer a valid worktree
+    /// (its `.git` file gone), with "Discard" ticked and the branch checked
+    /// out elsewhere.
+    pub fn demo_remove_broken_worktree(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        self.open_remove_worktree(chat_id, cx);
+        if let Some(open) = self.remove_worktree.as_mut() {
+            let path = open.path.clone().unwrap_or_else(|| PathBuf::from(r"C:\wt\earth"));
+            open.dirty = Some(true);
+            open.discard = true;
+            open.delete_branch = true;
+            open.check = Some(WorktreeCheck {
+                path,
+                branch: open.branch.clone(),
+                state: WorktreeState::Broken { reason: "its .git file is missing".into() },
+                dirty: true,
+                external: false,
+                branch_elsewhere: Some(PathBuf::from(r"D:\Projects\X-feature")),
+                shared_with: Vec::new(),
+            });
+        }
+    }
+
     pub(super) fn render_remove_worktree(
         &self,
         theme: &Theme,
@@ -172,8 +230,14 @@ impl Workspace {
         let open = self.remove_worktree.as_ref()?;
         let branch = open.branch.clone().unwrap_or_else(|| "its branch".into());
         let folder = open.path.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
-        let dirty = open.dirty;
+        let stays = Self::folder_stays(open);
+        let dirty = open.dirty.map(|d| d && !stays);
         let blocked = open.busy || dirty.is_none() || (dirty == Some(true) && !open.discard);
+        let state = open.check.as_ref().map(|c| &c.state);
+        let broken = match state {
+            Some(WorktreeState::Broken { reason }) => Some(reason.clone()),
+            _ => None,
+        };
         let check = |id: &'static str, on: bool, label: SharedString| {
             div()
                 .id(id)
@@ -184,6 +248,83 @@ impl Workspace {
                 .text_size(px(TEXT_UI))
                 .child(dialog::checkbox(on, theme).mt(px(1.)))
                 .child(div().flex_1().min_w_0().child(label))
+        };
+        let line = |glyph: Icon, text: String| {
+            div()
+                .flex()
+                .items_start()
+                .gap_2()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_muted)
+                .child(icon(glyph).size(px(13.)).mt(px(2.)).flex_none())
+                .child(div().flex_1().min_w_0().child(text))
+                .into_any_element()
+        };
+
+        // Removed, with something to say (a branch kept, a folder left).
+        if let Some(notes) = &open.done {
+            return Some(
+                dialog::backdrop()
+                    .child(
+                        dialog::card("remove-worktree", 460., theme)
+                            .child(dialog::icon_title(
+                                Icon::CircleCheck,
+                                format!("{} left its worktree", open.name),
+                                theme,
+                            ))
+                            .children(notes.iter().map(|n| line(Icon::Info, n.clone())))
+                            .child(
+                                dialog::buttons().child(
+                                    dialog::button(
+                                        "remove-wt-done",
+                                        "Close",
+                                        ButtonKind::Primary,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.confirm_remove_worktree(window, cx)
+                                        },
+                                    )),
+                                ),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        let body = match open.check.as_ref() {
+            Some(c) if c.external => format!(
+                "{folder} is your own worktree: the chat stops using it and goes back to the \
+                 project folder. Bhippi never deletes it, nor branch {branch}."
+            ),
+            Some(c) if !c.shared_with.is_empty() => format!(
+                "{} also works in {folder}, so the folder stays; only {} goes back to the \
+                 project folder.",
+                c.shared_with.join(", "),
+                open.name
+            ),
+            Some(c) if c.state == WorktreeState::FolderMissing => format!(
+                "The folder {folder} is already gone (deleted or moved outside Bhippi). Bhippi \
+                 forgets the worktree and the chat goes back to the project folder. The branch \
+                 {branch} is kept unless you tick below."
+            ),
+            _ => format!(
+                "The folder {folder} is deleted and the chat goes back to the project folder. \
+                 The branch {branch} is kept, with its commits, unless you tick below."
+            ),
+        };
+        let warning_title = match &broken {
+            Some(reason) => format!(
+                "This folder is no longer a valid git worktree ({reason}). Git can't tell what \
+                 in it is uncommitted, so all of it counts as uncommitted."
+            ),
+            None => "This worktree has uncommitted changes.".to_string(),
+        };
+        let discard_label: SharedString = if broken.is_some() {
+            "Discard everything in the folder (it cannot be recovered)".into()
+        } else {
+            "Discard them (they cannot be recovered)".into()
         };
         let status: Option<AnyElement> = match dirty {
             None => Some(
@@ -204,61 +345,89 @@ impl Workspace {
                     .child(
                         div()
                             .flex()
-                            .items_center()
+                            .items_start()
                             .gap_2()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(icon(Icon::AlertCircle).size(px(14.)).text_color(theme.danger))
-                            .child("This worktree has uncommitted changes."),
+                            .child(
+                                icon(Icon::AlertCircle)
+                                    .size(px(14.))
+                                    .mt(px(2.))
+                                    .flex_none()
+                                    .text_color(theme.danger),
+                            )
+                            .child(div().flex_1().min_w_0().child(warning_title)),
                     )
-                    .child(
-                        check(
-                            "remove-wt-discard",
-                            open.discard,
-                            "Discard them (they cannot be recovered)".into(),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
+                    .child(check("remove-wt-discard", open.discard, discard_label).on_click(
+                        cx.listener(|this, _, _, cx| {
                             if let Some(open) = this.remove_worktree.as_mut() {
                                 open.discard = !open.discard;
                             }
                             cx.notify();
-                        })),
-                    )
+                        }),
+                    ))
                     .into_any_element(),
             ),
             Some(false) => None,
         };
+        let mut notes: Vec<AnyElement> = Vec::new();
+        if let Some(WorktreeState::Healthy { locked: Some(reason) }) = state {
+            let why = if reason.is_empty() { String::new() } else { format!(" ({reason})") };
+            notes.push(line(
+                Icon::Info,
+                format!("Git has this worktree locked{why}; removing it unlocks it."),
+            ));
+        }
+        let elsewhere = open.check.as_ref().and_then(|c| c.branch_elsewhere.clone());
+        let offer_branch = !stays;
         Some(
             dialog::backdrop()
                 .child(
                     dialog::card("remove-worktree", 460., theme)
                         .child(dialog::icon_title(
                             Icon::Trash,
-                            format!("Remove {}'s worktree?", open.name),
+                            if stays {
+                                format!("Leave {}'s worktree?", open.name)
+                            } else {
+                                format!("Remove {}'s worktree?", open.name)
+                            },
                             theme,
                         ))
-                        .child(dialog::body(
-                            format!(
-                                "The folder {folder} is deleted and the chat goes back to the \
-                                 project folder. The branch {branch} is kept, with its commits, \
-                                 unless you tick below."
-                            ),
-                            theme,
-                        ))
+                        .child(dialog::body(body, theme))
                         .children(status)
-                        .child(
-                            check(
-                                "remove-wt-branch",
-                                open.delete_branch,
-                                format!("Also delete branch {branch} (commits not merged elsewhere are lost)")
+                        .children(notes)
+                        .when(offer_branch, |card| {
+                            card.child(
+                                check(
+                                    "remove-wt-branch",
+                                    open.delete_branch,
+                                    format!(
+                                        "Also delete branch {branch} (commits not merged \
+                                         elsewhere are lost)"
+                                    )
                                     .into(),
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        if let Some(open) = this.remove_worktree.as_mut() {
+                                            open.delete_branch = !open.delete_branch;
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
                             )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(open) = this.remove_worktree.as_mut() {
-                                    open.delete_branch = !open.delete_branch;
-                                }
-                                cx.notify();
-                            })),
-                        )
+                            .children(
+                                elsewhere.filter(|_| open.delete_branch).map(|path| {
+                                    line(
+                                        Icon::Branch,
+                                        format!(
+                                            "Branch {branch} is checked out in {}, so it will be \
+                                         kept.",
+                                            path.display()
+                                        ),
+                                    )
+                                }),
+                            )
+                        })
                         .children(open.error.clone().map(|e| {
                             div().text_size(px(TEXT_META)).text_color(theme.danger).child(e)
                         }))
@@ -271,21 +440,29 @@ impl Workspace {
                                         ButtonKind::Secondary,
                                         theme,
                                     )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_remove_worktree(cx)
-                                    })),
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.close_remove_worktree(cx)
+                                        }),
+                                    ),
                                 )
                                 .child(
                                     dialog::button(
                                         "remove-wt-confirm",
-                                        if open.busy { "Removing…" } else { "Remove worktree" },
+                                        match (open.busy, stays) {
+                                            (true, _) => "Removing…",
+                                            (false, true) => "Leave worktree",
+                                            (false, false) => "Remove worktree",
+                                        },
                                         ButtonKind::Danger,
                                         theme,
                                     )
                                     .when(blocked, |b| b.opacity(0.45).cursor_default())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.confirm_remove_worktree(window, cx)
-                                    })),
+                                    .on_click(cx.listener(
+                                        |this, _, window, cx| {
+                                            this.confirm_remove_worktree(window, cx)
+                                        },
+                                    )),
                                 ),
                         ),
                 )
