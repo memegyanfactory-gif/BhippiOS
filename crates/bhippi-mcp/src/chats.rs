@@ -225,16 +225,10 @@ fn required(args: &Value, key: &str, tool: &str) -> Result<String, String> {
     text_arg(args, key).ok_or_else(|| format!("{tool} needs `{key}`."))
 }
 
-fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": { "type": "object", "properties": properties, "required": required },
-    })
-}
+use crate::rpc::tool_def as tool;
 
 fn subchat_arg() -> Value {
-    json!({ "type": "string", "description": "The sub-chat's id (from subchat_spawn) or its planet name, e.g. \"Venus\". Only chats below yours." })
+    json!({ "type": "string", "description": "Sub-chat id or name." })
 }
 
 /// A finished chat's reply for the caller, cut to a sensible length.
@@ -249,7 +243,7 @@ fn reply_block(chat: &ChatInfo, reply: Option<String>) -> String {
 }
 
 fn chat_arg() -> Value {
-    json!({ "type": "string", "description": "The chat's id (from chat_spawn) or its planet name, e.g. \"Venus\"." })
+    json!({ "type": "string", "description": "Chat id or name." })
 }
 
 impl ChatTools {
@@ -274,92 +268,79 @@ impl ChatTools {
     fn handoff_tool() -> Value {
         tool(
             "handoff_create",
-            "Hand your work to another chat, for example to switch to another agent or model. \
-             By default a new chat in the same project, same folder and branch; or an existing \
-             chat (`to_chat`), or a new chat in another project (`project`). Bhippi writes a \
-             brief from this conversation (goal, latest requests, decisions, tasks, changed \
-             files) unless you pass your own, and links both chats; you get a short report here \
-             when the other chat finishes its first turn. Use it when the user asks for a handoff.",
+            "Hand this chat's work to another chat (new by default, same folder and branch), e.g. \
+             to switch agent or model. Bhippi writes the brief unless you pass one. Use when the \
+             user asks for a handoff.",
             json!({
-                "agent": { "type": "string", "description": "Agent id for a new chat: claude, codex, gemini, opencode, … Default: your own agent." },
-                "model": { "type": "string", "description": "Model id for a new chat. Default: the agent's default." },
-                "note": { "type": "string", "description": "A note added to the brief." },
-                "brief": { "type": "string", "description": "Your own brief in markdown, instead of Bhippi's." },
-                "to_chat": { "type": "string", "description": "An existing chat (id or planet name) to continue the work instead of a new one. It must not be busy." },
-                "project": { "type": "string", "description": "Another project (name) for the new chat. Default: this chat's project." },
+                "agent": { "type": "string", "description": "Agent id (claude, codex, …). Default: yours." },
+                "model": { "type": "string" },
+                "note": { "type": "string", "description": "Added to the brief." },
+                "brief": { "type": "string", "description": "Your own markdown brief." },
+                "to_chat": { "type": "string", "description": "An idle existing chat instead (id or name)." },
+                "project": { "type": "string", "description": "Another project for the new chat." },
             }),
             &[],
         )
     }
 
-    fn subchat_tools(spawn: bool) -> Vec<Value> {
+    /// The sub-chat tools: `spawn` adds subchat_spawn and subchat_send;
+    /// `status` adds subchat_status and subchat_result (the Orchestrator has
+    /// chat_status and chat_result instead).
+    fn subchat_tools(spawn: bool, status: bool) -> Vec<Value> {
         let mut tools = Vec::new();
         if spawn {
             tools.push(tool(
                 "subchat_spawn",
-                "Start a sub-chat: another agent chat in this project that works on one \
-                 independent part of your task in parallel and reports back. Use it only for \
-                 parts that do not depend on each other and do not edit the same files; small or \
-                 sequential work is faster done yourself. The brief must stand alone (the \
-                 sub-chat cannot see this conversation): goal, relevant files and context, \
-                 constraints, and a definition of done with how to verify. Pick a cheaper model \
-                 and low effort for mechanical parts. Use workspace \"worktree\" when several \
-                 sub-chats edit code at once. Returns its chat id; then wait with subchat_wait. \
-                 If you end your turn first, its result is sent to you as a message.",
+                "Start a parallel sub-chat in this project on one independent part; it reports \
+                 back. Returns its id.",
                 json!({
-                    "brief": { "type": "string", "description": "Self-contained markdown brief: Goal, Context (files, decisions), Constraints, Definition of done (what to run to verify)." },
-                    "agent": { "type": "string", "description": "Agent id: claude, codex, gemini, opencode, … Default: your own agent." },
-                    "model": { "type": "string", "description": "Model id. Default: your model (same agent) or the agent's default." },
-                    "effort": { "type": "string", "description": "Reasoning effort, e.g. low, medium, high. Default: yours (same agent and model)." },
-                    "mode": { "type": "string", "description": "Permission mode: auto, ask, accept-edits, plan. Default: yours. Bypass only if you have it." },
-                    "workspace": { "type": "string", "enum": ["shared", "worktree"], "description": "shared (default): your folder, for research and edits to files nobody else touches. worktree: its own git worktree and branch, for parallel edits." },
+                    "brief": { "type": "string", "description": "Standalone brief: goal, context, constraints, how to verify." },
+                    "agent": { "type": "string", "description": "Default: yours." },
+                    "model": { "type": "string", "description": "Default: yours." },
+                    "effort": { "type": "string", "description": "low, medium, high… Default: yours." },
+                    "mode": { "type": "string", "description": "auto, ask, accept-edits or plan. Default: yours." },
+                    "workspace": { "type": "string", "enum": ["shared", "worktree"], "description": "worktree for parallel code edits." },
                 }),
                 &["brief"],
             ));
             tools.push(tool(
                 "subchat_send",
-                "Send a follow-up to one of your sub-chats (it keeps its context): a correction, \
-                 the next step, or a retry with more detail. Queued if it is busy.",
+                "Send a follow-up to your sub-chat (queued if busy).",
                 json!({ "chat": subchat_arg(), "text": { "type": "string" } }),
                 &["chat", "text"],
             ));
         }
-        tools.extend([
-            tool(
-                "subchat_wait",
-                "Block until your sub-chats finish their turn (all of them, or with mode \"any\" \
-                 the first), or the timeout passes, then get their status and latest replies. Use \
-                 this instead of polling subchat_status in a loop. Prefer long timeouts (minutes); \
-                 call it again if they are still working.",
-                json!({
-                    "ids": { "type": "array", "items": { "type": "string" }, "description": "Sub-chat ids or planet names. Default: every sub-chat of yours that is still working." },
-                    "timeout_s": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Seconds to wait at most (default 180, at most 600)." },
-                    "mode": { "type": "string", "enum": ["all", "any"], "description": "Wait for all of them (default) or the first to finish." },
-                }),
-                &[],
-            ),
-            tool(
+        tools.push(tool(
+            "subchat_wait",
+            "Block until chats you started finish (all, or the first with mode any) or the \
+             timeout; returns their replies.",
+            json!({
+                "ids": { "type": "array", "items": { "type": "string" }, "description": "Default: all still working." },
+                "timeout_s": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Default 180." },
+                "mode": { "type": "string", "enum": ["all", "any"] },
+            }),
+            &[],
+        ));
+        if status {
+            tools.push(tool(
                 "subchat_status",
-                "A sub-chat's status (idle, queued, running, waiting for the user, error), or all \
-                 of yours when no chat is given. Prefer subchat_wait to repeated status checks.",
+                "A sub-chat's status, or all of yours.",
                 json!({ "chat": subchat_arg() }),
                 &[],
-            ),
-            tool(
+            ));
+            tools.push(tool(
                 "subchat_result",
-                "A sub-chat's latest finished reply and whether it is still working. Reading it \
-                 here means it is not sent to you again as a message.",
+                "A sub-chat's latest reply.",
                 json!({ "chat": subchat_arg() }),
                 &["chat"],
-            ),
-            tool(
-                "subchat_list",
-                "Your sub-chats (and theirs, indented), with agent, model, status and branch, \
-                 plus the limits and the tree's spending.",
-                json!({}),
-                &[],
-            ),
-        ]);
+            ));
+        }
+        tools.push(tool(
+            "subchat_list",
+            "Chats you started, nested, with status, limits and spend.",
+            json!({}),
+            &[],
+        ));
         tools
     }
 
@@ -511,79 +492,61 @@ impl ChatTools {
     }
 
     fn orchestration_tools() -> Vec<Value> {
+        let project = || json!({ "type": "string", "description": "Project name." });
         vec![
-            tool(
-                "project_list",
-                "List the user's projects: name, folder and number of chats.",
-                json!({}),
-                &[],
-            ),
+            tool("project_list", "List the user's projects.", json!({}), &[]),
             tool(
                 "project_create",
-                "Create a new project: a folder under the user's Projects folder with `git init`, \
-                 registered in Bhippi.",
-                json!({ "name": { "type": "string", "description": "Folder name, e.g. \"invoice tracker\"." } }),
+                "Create a project: a git folder under the user's Projects folder.",
+                json!({ "name": { "type": "string", "description": "Folder name." } }),
                 &["name"],
             ),
             tool(
                 "project_open",
-                "Show a project's window to the user.",
-                json!({ "name": { "type": "string", "description": "Project name or folder path." } }),
+                "Show a project to the user.",
+                json!({ "name": { "type": "string", "description": "Name or folder path." } }),
                 &["name"],
             ),
             tool(
                 "project_continue",
-                "Pick up a project where it was left: shows the project with its most recent chat \
-                 and returns that chat's status and latest reply. Continue the work with chat_send.",
-                json!({ "project": { "type": "string", "description": "Project name (see project_list)." } }),
+                "Show a project with its latest chat; returns that chat's status and reply.",
+                json!({ "project": project() }),
                 &["project"],
             ),
             tool(
                 "chat_spawn",
-                "Start a new agent chat in a project and send it a brief as its first message. \
-                 Returns the chat id. The chat shows in the project's sidebar, marked as started by \
-                 the Orchestrator. There is a limit on chats per Orchestrator run and a cost \
-                 budget for them.",
+                "Start an agent chat in a project with a brief; returns its id.",
                 json!({
-                    "project": { "type": "string", "description": "Project name (see project_list)." },
-                    "agent": { "type": "string", "description": "Agent id: claude, codex, gemini, opencode, … Default: the user's default agent." },
-                    "model": { "type": "string", "description": "Model id. Default: the agent's default." },
-                    "brief": { "type": "string", "description": "What the chat should do: goal, context, constraints, how to verify." },
+                    "project": project(),
+                    "agent": { "type": "string", "description": "Agent id. Default: the user's." },
+                    "model": { "type": "string" },
+                    "brief": { "type": "string", "description": "Goal, context, constraints, how to verify." },
                 }),
                 &["project", "brief"],
             ),
             tool(
                 "chat_send",
-                "Send a follow-up message to a chat. It is queued if the chat is busy.",
+                "Send a message to a chat (queued if busy).",
                 json!({ "chat": chat_arg(), "text": { "type": "string" } }),
                 &["chat", "text"],
             ),
-            tool(
-                "chat_status",
-                "A chat's status: idle, queued, running, waiting (needs the user) or error.",
-                json!({ "chat": chat_arg() }),
-                &["chat"],
-            ),
+            tool("chat_status", "A chat's status.", json!({ "chat": chat_arg() }), &["chat"]),
             tool(
                 "chat_result",
-                "A chat's latest finished reply, and whether it is still working.",
+                "A chat's latest reply and whether it still works.",
                 json!({ "chat": chat_arg() }),
                 &["chat"],
             ),
             tool(
                 "app_state",
-                "What Bhippi is showing (projects window, Mission Control, settings; \
-                 the focused project and chat, the chats and side panes on screen), the chats \
-                 that are running or waiting for the user, and this run's spending.",
+                "What Bhippi shows, the running or waiting chats and this run's spend.",
                 json!({}),
                 &[],
             ),
             tool(
                 "app_navigate",
-                "Show something to the user: \"home\" (the projects window with nothing over \
-                 it), \"mission control\", \"settings\", \
-                 \"settings <page>\" (e.g. \"settings voice\"), \"project <name>\" or \"chat <name>\".",
-                json!({ "target": { "type": "string", "description": "What to show, e.g. \"project Invoice Tracker\", \"chat Venus\", \"settings orchestrator\"." } }),
+                "Show the user something.",
+                json!({ "target": { "type": "string", "description": "home, mission control, settings [page], project <name> or chat <name>." } }),
                 &["target"],
             ),
         ]
@@ -753,13 +716,17 @@ impl ToolSet for ChatTools {
     fn list(&self, caller: &Caller) -> Vec<Value> {
         let Some(chat) = caller.chat_id.as_deref() else { return Vec::new() };
         let mut tools = vec![Self::handoff_tool()];
-        let orchestrator = self.ops.is_orchestrator(chat);
-        // The Orchestrator starts chats with chat_spawn; others get sub-chats
-        // while the user allows them.
-        let spawn = !orchestrator && self.ops.subchat_settings().enabled;
-        tools.extend(Self::subchat_tools(spawn));
-        if orchestrator {
+        if self.ops.is_orchestrator(chat) {
+            // It starts chats with chat_spawn and reads them with chat_*.
+            tools.extend(Self::subchat_tools(false, false));
             tools.extend(Self::orchestration_tools());
+            return tools;
+        }
+        // Sub-chats while the user allows them; with them off, the reading
+        // tools only for a chat that still has sub-chats.
+        let spawn = self.ops.subchat_settings().enabled;
+        if spawn || !self.ops.subchats(chat).is_empty() {
+            tools.extend(Self::subchat_tools(spawn, true));
         }
         tools
     }
@@ -831,8 +798,10 @@ impl ToolSet for AllTools {
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
+        let browser = self.browser.as_ref().filter(|_| (self.browser_enabled)());
         let parts: Vec<String> = [
             self.chats.instructions(caller),
+            browser.and_then(|b| b.instructions(caller)),
             self.computer.as_ref().and_then(|c| c.instructions(caller)),
         ]
         .into_iter()
@@ -1371,17 +1340,10 @@ mod tests {
         let s = setup();
         let listed = s.tools.list(&s.lead);
         assert_eq!(
-            names(&listed)[..6],
-            [
-                "handoff_create",
-                "subchat_wait",
-                "subchat_status",
-                "subchat_result",
-                "subchat_list",
-                "project_list"
-            ]
+            names(&listed)[..4],
+            ["handoff_create", "subchat_wait", "subchat_list", "project_list"]
         );
-        assert_eq!(listed.len(), 15);
+        assert_eq!(listed.len(), 13);
         assert!(!names(&listed).contains(&"subchat_spawn"));
         for name in ["project_continue", "app_state", "app_navigate"] {
             assert!(names(&listed).contains(&name), "{name}");
@@ -1403,7 +1365,7 @@ mod tests {
             ]
         );
         assert!(s.tools.instructions(&s.lead).unwrap().contains("Orchestrator"));
-        assert!(s.tools.instructions(&user).unwrap().starts_with("## Sub-chats"));
+        assert!(s.tools.instructions(&user).unwrap().starts_with("Sub-chats"));
         assert!(s.tools.list(&Caller::anonymous()).is_empty());
         let (error, text) =
             call(&s.tools, &user, "chat_spawn", json!({ "project": "Shop", "brief": "x" }));
@@ -1850,11 +1812,26 @@ mod tests {
             .save(&s.store.lock().unwrap())
             .unwrap();
         let listed = s.tools.list(&me);
-        assert!(!names(&listed).contains(&"subchat_spawn"));
-        assert!(names(&listed).contains(&"subchat_wait"));
+        // No sub-chats to read either: only the handoff tool is listed.
+        assert_eq!(names(&listed), ["handoff_create"]);
         assert_eq!(s.tools.instructions(&me), None);
         let (error, text) = call(&s.tools, &me, "subchat_spawn", json!({ "brief": "x" }));
         assert!(error && text.contains("turned sub-chats off"), "{text}");
+    }
+
+    #[test]
+    fn a_chat_with_sub_chats_keeps_reading_them_when_they_are_off() {
+        let s = setup();
+        let me = user_chat(&s);
+        let (error, text) = call(&s.tools, &me, "subchat_spawn", json!({ "brief": "x" }));
+        assert!(!error, "{text}");
+        SubChatSettings { enabled: false, ..Default::default() }
+            .save(&s.store.lock().unwrap())
+            .unwrap();
+        let listed = s.tools.list(&me);
+        assert!(!names(&listed).contains(&"subchat_spawn"));
+        assert!(names(&listed).contains(&"subchat_wait"));
+        assert!(names(&listed).contains(&"subchat_result"));
     }
 
     #[test]
@@ -1874,5 +1851,187 @@ mod tests {
         assert!(list.starts_with("- Mercury"), "{list}");
         let (error, text) = call(&s.tools, &s.lead, "subchat_spawn", json!({ "brief": "x" }));
         assert!(error && text.contains("chat_spawn"), "{text}");
+    }
+
+    /// A browser that is never driven: listing tools needs none.
+    struct IdleBrowser;
+
+    impl crate::BrowserOps for IdleBrowser {
+        fn tabs(&self) -> Vec<bhippi_browser::TabInfo> {
+            Vec::new()
+        }
+        fn active(&self) -> Option<bhippi_browser::TabId> {
+            None
+        }
+        fn activate(&self, _: bhippi_browser::TabId) {}
+        fn open_tab(&self, _: &str, _: bhippi_browser::TabOwner) -> Result<u64, String> {
+            Err("idle".into())
+        }
+        fn navigate(&self, _: u64, _: &str) -> Result<String, String> {
+            Err("idle".into())
+        }
+        fn wait_loaded(&self, _: u64, _: u64, _: Duration) -> bool {
+            false
+        }
+        fn eval(&self, _: u64, _: &str) -> Result<String, String> {
+            Err("idle".into())
+        }
+        fn cdp(&self, _: u64, _: &str, _: &Value) -> Result<Value, String> {
+            Err("idle".into())
+        }
+        fn console(&self, _: u64) -> Vec<bhippi_browser::ConsoleEntry> {
+            Vec::new()
+        }
+        fn capture(&self, _: u64) -> Result<Value, String> {
+            Err("idle".into())
+        }
+        fn request_site(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn network(&self, _: u64) -> Vec<bhippi_browser::NetRequest> {
+            Vec::new()
+        }
+    }
+
+    /// Computer use switched on, never driven.
+    struct IdleComputer;
+
+    impl crate::ComputerOps for IdleComputer {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn screenshot(&self, _: &str) -> Result<crate::computer::Shot, String> {
+            Err("idle".into())
+        }
+        fn click(&self, _: &str, _: f64, _: f64, _: &str, _: u32) -> Result<String, Idle> {
+            Err("idle".into())
+        }
+        fn move_to(&self, _: &str, _: f64, _: f64) -> Result<String, Idle> {
+            Err("idle".into())
+        }
+        fn scroll(&self, _: &str, _: f64, _: f64, _: i32, _: i32) -> Result<String, Idle> {
+            Err("idle".into())
+        }
+        fn type_text(&self, _: &str, _: &str) -> Result<String, Idle> {
+            Err("idle".into())
+        }
+        fn key(&self, _: &str, _: &str) -> Result<String, Idle> {
+            Err("idle".into())
+        }
+        fn grant_once(&self, _: &str, _: bhippi_computer::guard::Risky) {}
+    }
+
+    type Idle = bhippi_computer::guard::ActionError;
+
+    /// App launching on (the default), nothing installed or run.
+    struct IdleApps;
+
+    impl crate::AppsOps for IdleApps {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn list(&self) -> Vec<bhippi_computer::apps::AppEntry> {
+            Vec::new()
+        }
+        fn launch(&self, _: &bhippi_computer::apps::AppEntry, _: &[String]) -> Result<u32, String> {
+            Err("idle".into())
+        }
+        fn run(
+            &self,
+            _: &bhippi_computer::apps::RunSpec,
+        ) -> Result<bhippi_computer::apps::RunOutcome, String> {
+            Err("idle".into())
+        }
+        fn runs_dir(&self) -> std::path::PathBuf {
+            std::env::temp_dir()
+        }
+        fn runs_freely(&self, _: &str) -> bool {
+            false
+        }
+    }
+
+    /// The most tokens a project chat's Bhippi tools (schemas) plus server
+    /// instructions may take, with sub-chats and the browser on (the
+    /// defaults). Raise it only on purpose: every request pays it.
+    const PROJECT_CHAT_BUDGET: usize = 1_600;
+
+    /// What each kind of chat gets from Bhippi's server, in estimated
+    /// tokens: (tool schemas, instructions). Printed for `docs/token-audit.md`
+    /// (`cargo test -p bhippi-mcp token_budget -- --nocapture`).
+    #[test]
+    fn token_budget_per_chat_kind() {
+        use crate::budget::{estimate_tokens, tool_tokens};
+        let s = setup();
+        let lead_id = s.lead.chat_id.clone().unwrap();
+        let ops = Arc::new(CoreChatOps::new(
+            s.hub.clone(),
+            s.dir.join("orchestrator"),
+            Arc::new({
+                let root = s.dir.join("projects");
+                move || root.clone()
+            }),
+        ));
+        let all = AllTools {
+            chats: ChatTools::new(ops),
+            browser: Some(crate::BrowserTools::new(Arc::new(IdleBrowser))),
+            browser_enabled: Arc::new(|| true),
+            computer: Some(crate::ComputerTools::new(
+                Arc::new(IdleComputer),
+                Arc::new(move |chat: &str| chat == lead_id),
+                Arc::new(|| false),
+                None,
+            )),
+            apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
+        };
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
+        let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();
+        let user = Caller { chat_id: Some(user_chat.id.clone()), name: user_chat.planet_name };
+        let sub = s
+            .hub
+            .create_chat(NewChat {
+                project_id: project,
+                agent_id: "echo".into(),
+                model: None,
+                effort: None,
+                mode: PermissionMode::Auto,
+                origin: ChatOrigin::SubChat,
+                parent_chat_id: Some(user_chat.id),
+                placement: Placement::Shared,
+            })
+            .unwrap();
+        let sub = Caller { chat_id: Some(sub.id), name: sub.planet_name };
+        let mut project_total = 0;
+        for (kind, caller) in
+            [("project chat", &user), ("sub-chat", &sub), ("Orchestrator", &s.lead)]
+        {
+            let tools = all.list(caller);
+            let schemas = tool_tokens(&tools);
+            let names: usize = tools
+                .iter()
+                .map(|t| estimate_tokens(t["name"].as_str().unwrap_or_default()) + 4)
+                .sum();
+            let instructions = estimate_tokens(&crate::rpc::server_instructions(&all, caller));
+            println!(
+                "{kind}: {} tools, schemas {schemas} tok, names only {names} tok, \
+                 instructions {instructions} tok",
+                tools.len()
+            );
+            if let Ok(dir) = std::env::var("BHIPPI_DUMP_TOOLS") {
+                let file = format!("{dir}/{}.json", kind.replace(' ', "-"));
+                let dump = json!({
+                    "tools": tools,
+                    "instructions": crate::rpc::server_instructions(&all, caller),
+                });
+                std::fs::write(file, dump.to_string()).unwrap();
+            }
+            if caller == &user {
+                project_total = schemas + instructions;
+            }
+        }
+        assert!(
+            project_total <= PROJECT_CHAT_BUDGET,
+            "a project chat's Bhippi tools and instructions take {project_total} tokens, over \
+             the budget of {PROJECT_CHAT_BUDGET}: shorten them or gate the new ones by settings"
+        );
     }
 }

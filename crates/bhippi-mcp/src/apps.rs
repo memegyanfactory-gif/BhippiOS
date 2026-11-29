@@ -16,7 +16,7 @@ use bhippi_computer::apps::{
 use serde_json::{Value, json};
 
 use crate::approvals::{ASK_TIMEOUT, Approvals};
-use crate::rpc::{Caller, ToolOutput, ToolSet};
+use crate::rpc::{Caller, ToolOutput, ToolSet, tool_def};
 
 /// Default and longest wait for a headless run.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -147,6 +147,11 @@ fn background_blender(args: &[String]) -> bool {
     })
 }
 
+/// The rest of `app_run_headless`'s arguments, said once in `apps_list`'s
+/// answer instead of in every request's schema.
+const HEADLESS_EXTRAS: &str = "app_run_headless also takes: file (input), script (path), out_dir (outputs \
+listed after), cwd, timeout_s (default 600, max 3600). app_launch takes file.\n";
+
 /// The chat's standing guidance while the app tools are on.
 pub const GUIDANCE: &str = "You can find, start and run this PC's other apps with Bhippi's \
 apps_list, app_launch and app_run_headless (headless runs may ask the user; Blender renders on \
@@ -163,37 +168,20 @@ impl AppTools {
     }
 
     fn definitions() -> Vec<Value> {
+        // Kept short: every request pays for these (`cwd` is accepted too).
         let list = json!({ "type": "array", "items": { "type": "string" } });
+        let s = json!({ "type": "string" });
         vec![
-            json!({
-                "name": "apps_list",
-                "description": "List installed apps (name, exe, headless recipe).",
-                "inputSchema": { "type": "object", "properties": {
-                    "query": { "type": "string", "description": "Filter by name." }
-                } },
-            }),
-            json!({
-                "name": "app_launch",
-                "description": "Start an installed app with its window (then computer_* can use it, if allowed).",
-                "inputSchema": { "type": "object", "properties": {
-                    "app": { "type": "string", "description": "Name, recipe id or exe path." },
-                    "args": list,
-                    "file": { "type": "string", "description": "File to open." },
-                }, "required": ["app"] },
-            }),
-            json!({
-                "name": "app_run_headless",
-                "description": "Run an app's CLI/headless mode and wait: exit code, output tail, output files (full logs saved). Recipes: blender (renders forced to CPU), ffmpeg, ffprobe, magick, libreoffice, inkscape, 7zip, python, node. May ask the user first.",
-                "inputSchema": { "type": "object", "properties": {
-                    "app": { "type": "string" },
-                    "args": list,
-                    "file": { "type": "string", "description": "Input (.blend, video, document)." },
-                    "script": { "type": "string", "description": "Script path (.py, .js)." },
-                    "cwd": { "type": "string" },
-                    "out_dir": { "type": "string", "description": "Where outputs land (listed after)." },
-                    "timeout_s": { "type": "integer", "description": "Default 600, max 3600." },
-                }, "required": ["app"] },
-            }),
+            tool_def("apps_list", "Installed apps.", json!({ "query": s }), &[]),
+            tool_def("app_launch", "Start an app.", json!({ "app": s, "args": list }), &["app"]),
+            tool_def(
+                "app_run_headless",
+                "Run an app headless and wait.",
+                json!({
+                    "app": s, "args": list,
+                }),
+                &["app"],
+            ),
         ]
     }
 
@@ -245,6 +233,7 @@ impl AppTools {
                 out.push_str(&format!("{id}: {}\n", recipe.how));
             }
         }
+        out.push_str(HEADLESS_EXTRAS);
         out.trim_end().to_string()
     }
 

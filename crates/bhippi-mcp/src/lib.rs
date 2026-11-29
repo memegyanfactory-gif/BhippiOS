@@ -15,6 +15,7 @@
 pub mod approvals;
 pub mod apps;
 pub mod bridge;
+pub mod budget;
 pub mod chats;
 pub mod computer;
 pub mod http;
