@@ -1,23 +1,20 @@
 //! Files attached to the next message: picked with the Windows file dialog
 //! (the + menu), pasted from the clipboard (an image, Ctrl+V) or dropped on
-//! the composer. They show as chips above the input (images with a
-//! thumbnail) and go out with the message.
+//! the composer. They show as chips above the input (images as a thumbnail
+//! only, see `image_thumbs`) and go out with the message.
 
 use std::path::{Path, PathBuf};
 
 use bhippi_protocol::is_image_path;
-use gpui::{
-    Context, Div, ExternalPaths, ImageFormat, ObjectFit, PathPromptOptions, StyledImage as _, div,
-    img, prelude::*, px,
-};
+use gpui::{Context, Div, ExternalPaths, ImageFormat, PathPromptOptions, div, prelude::*, px};
 
 use super::{COLUMN_WIDTH, ChatView};
 use crate::icons::{Icon, icon};
 use crate::kit::tooltip;
 use crate::theme::{ICON_XS, RADIUS_SM, SPACE_SM, SPACE_XS, TEXT_META, Theme};
 
-/// The side of an image chip's thumbnail.
-pub const THUMB: f32 = 40.;
+/// The side of an attached image's thumbnail in the composer.
+pub const THUMB: f32 = 56.;
 /// Most files one message carries.
 pub const MAX_ATTACHMENTS: usize = 20;
 
@@ -148,6 +145,10 @@ impl ChatView {
         }
         let chips = self.attachments.iter().enumerate().map(|(ix, path)| {
             let image = is_image_path(path);
+            // An image is its thumbnail only (name in the tooltip, × on hover).
+            if image {
+                return self.attachment_thumb(ix, path, theme, cx);
+            }
             let hover = theme.bg_hover;
             let remove = div()
                 .id(("attachment-remove", ix))
@@ -165,28 +166,16 @@ impl ChatView {
                     cx.stop_propagation();
                     this.remove_attachment(ix, cx);
                 }));
-            let lead = if image {
-                img(path.clone())
-                    .flex_none()
-                    .size(px(THUMB))
-                    .rounded(px(RADIUS_SM - 2.))
-                    .object_fit(ObjectFit::Cover)
-                    .into_any_element()
-            } else {
-                icon(Icon::File)
-                    .flex_none()
-                    .size(px(14.))
-                    .text_color(theme.text_muted)
-                    .into_any_element()
-            };
+            let lead = icon(Icon::File).flex_none().size(px(14.)).text_color(theme.text_muted);
             div()
                 .id(("attachment", ix))
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(px(SPACE_SM))
-                .when(image, |d| d.p(px(3.)).pr(px(2.)))
-                .when(!image, |d| d.h(px(28.)).pl(px(SPACE_SM)).pr(px(2.)))
+                .h(px(28.))
+                .pl(px(SPACE_SM))
+                .pr(px(2.))
                 .rounded(px(RADIUS_SM))
                 .border_1()
                 .border_color(theme.border)
@@ -197,6 +186,7 @@ impl ChatView {
                 .child(lead)
                 .child(div().max_w(px(180.)).truncate().child(file_name(path)))
                 .child(remove)
+                .into_any_element()
         });
         Some(
             div()
@@ -211,45 +201,6 @@ impl ChatView {
                 .children(chips),
         )
     }
-}
-
-/// The files of a sent message, under its bubble.
-pub(super) fn sent_files(files: &[String], theme: &Theme) -> Option<Div> {
-    if files.is_empty() {
-        return None;
-    }
-    let chips = files.iter().map(|file| {
-        let path = PathBuf::from(file);
-        let lead = if is_image_path(&path) && path.exists() {
-            img(path.clone())
-                .flex_none()
-                .size(px(THUMB))
-                .rounded(px(RADIUS_SM - 2.))
-                .object_fit(ObjectFit::Cover)
-                .into_any_element()
-        } else {
-            icon(Icon::File)
-                .flex_none()
-                .size(px(14.))
-                .text_color(theme.text_muted)
-                .into_any_element()
-        };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(SPACE_SM))
-            .p(px(3.))
-            .pr(px(SPACE_SM))
-            .rounded(px(RADIUS_SM))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(TEXT_META))
-            .text_color(theme.text_muted)
-            .child(lead)
-            .child(div().max_w(px(200.)).truncate().child(file_name(&path)))
-    });
-    Some(div().flex().flex_wrap().justify_end().gap(px(SPACE_SM)).w_full().children(chips))
 }
 
 #[cfg(test)]

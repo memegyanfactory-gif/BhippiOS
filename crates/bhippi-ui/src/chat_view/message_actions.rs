@@ -520,7 +520,7 @@ impl ChatView {
             .w_full()
             .when(waiting, |d| d.opacity(0.55))
             .child(body)
-            .children(super::attach::sent_files(&message.files, theme))
+            .children(self.sent_files(ix, &message.files, theme, cx))
             .when(waiting, |d| {
                 let hover = theme.bg_hover;
                 d.child(

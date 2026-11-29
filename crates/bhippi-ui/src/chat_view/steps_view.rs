@@ -171,7 +171,9 @@ impl ChatView {
 
         let start = group.start;
         let toggle_key = key.clone();
-        let header = activity_line(&key, text, running, open, theme)
+        // The images its steps read or made, as small thumbnails.
+        let thumbs = self.group_thumbs(&key, &done, theme, cx);
+        let header = activity_line(&key, text, running, open, thumbs, theme)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&toggle_key, start, cx)));
 
         let mut column = div().flex().flex_col().w_full().child(header);
@@ -267,6 +269,7 @@ impl ChatView {
                     .child(label_text(&label, theme, mono)),
             )
             .children(label.counts.map(|counts| line_counts(counts, theme)))
+            .children(self.step_thumbs(tool, theme, cx))
             .children(state)
             .child(hover_chevron(open, id, theme))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, group_start, cx)));
@@ -326,6 +329,7 @@ impl ChatView {
                     .child(label_text(label, theme, mono)),
             )
             .children(label.counts.map(|counts| line_counts(counts, theme)))
+            .children(self.step_thumbs(tool, theme, cx))
             .when(running, |row| {
                 row.child(
                     icon(Icon::Loader).flex_none().size(px(ICON_SM)).text_color(theme.text_faint),
@@ -505,6 +509,7 @@ pub(super) fn activity_line(
     text: AnyElement,
     running: bool,
     open: bool,
+    thumbs: Option<AnyElement>,
     theme: &Theme,
 ) -> Stateful<Div> {
     let id = SharedString::from(format!("act-{key}"));
@@ -541,7 +546,8 @@ pub(super) fn activity_line(
                     chevron(open, theme.text_faint)
                         .flex_none()
                         .group_hover(id, move |s| s.text_color(hover)),
-                ),
+                )
+                .children(thumbs),
         )
 }
 

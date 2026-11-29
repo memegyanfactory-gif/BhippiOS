@@ -845,6 +845,7 @@ dependencies = [
  "bhippi-protocol",
  "chrono",
  "gpui",
+ "image",
  "pulldown-cmark",
  "resvg",
  "serde_json",
