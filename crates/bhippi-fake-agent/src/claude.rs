@@ -50,7 +50,11 @@
 //!
 //! A `fake-limit` file in `CLAUDE_CONFIG_DIR` makes every turn hit the
 //! 5-hour limit (resetting an hour later), whatever the prompt; `auth status`
-//! and `auth logout` read and delete `fake-login.json` there.
+//! and `auth logout` read and delete `fake-login.json` there. Sessions are
+//! kept per signed-in `CLAUDE_CONFIG_DIR` (one with a `fake-login.json`) as
+//! the real CLI keeps them (a marker file in `fake-sessions`): `--resume <id>` of a session that folder never ran ends
+//! with "No conversation found with session ID: <id>" and exit code 1, before
+//! `initialize` is answered (as verified on 2.1.332).
 //!
 //! `FAKE_CLAUDE_LOGGED_OUT=1` makes `initialize` report no account (and the
 //! short generic model list the real CLI then gives); `FAKE_CLAUDE_NO_MODELS=1`
@@ -147,6 +151,15 @@ fn account_used_up() -> bool {
         .is_ok_and(|dir| !dir.is_empty() && std::path::Path::new(&dir).join("fake-limit").exists())
 }
 
+/// Where this account's sessions are remembered: only in a test account's
+/// own `CLAUDE_CONFIG_DIR` (one with a `fake-login.json`), never in a real
+/// Claude Code folder the variable may point at.
+fn sessions_dir() -> Option<std::path::PathBuf> {
+    let dir = std::env::var("CLAUDE_CONFIG_DIR").ok().filter(|dir| !dir.is_empty())?;
+    let dir = std::path::Path::new(&dir);
+    dir.join("fake-login.json").exists().then(|| dir.join("fake-sessions"))
+}
+
 pub(crate) fn run(args: &[String]) {
     if args.first().is_some_and(|a| a == "auth") {
         auth(&args[1..]);
@@ -159,6 +172,14 @@ pub(crate) fn run(args: &[String]) {
         .or_else(|| flags.resume.clone())
         .or_else(|| flags.session_id.clone())
         .unwrap_or_else(|| "fake-claude-session".into());
+    if let Some(sessions) = sessions_dir() {
+        if let Some(id) = flags.resume.as_ref().filter(|id| !sessions.join(id).exists()) {
+            eprintln!("No conversation found with session ID: {id}");
+            std::process::exit(1);
+        }
+        let _ = std::fs::create_dir_all(&sessions);
+        let _ = std::fs::write(sessions.join(&session), "");
+    }
     let mut agent = Claude {
         rx: spawn_reader(),
         backlog: VecDeque::new(),

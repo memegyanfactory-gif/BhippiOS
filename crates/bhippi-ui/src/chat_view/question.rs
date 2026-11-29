@@ -20,6 +20,9 @@ use crate::theme::{
 };
 use crate::transcript::{QuestionCard, QuestionState};
 
+/// The narrowest card that fits Submit, Skip and the keys hint on one line.
+const KEYS_HINT_MIN_W: f32 = 440.;
+
 /// One selectable row of the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
@@ -343,10 +346,14 @@ impl ChatView {
                     div()
                         .flex()
                         .flex_col()
+                        .w_full()
+                        .min_w_0()
                         .gap(px(2.))
                         .child(question_title(question, theme))
                         .child(
                             div()
+                                .w_full()
+                                .min_w_0()
                                 .text_size(px(TEXT_UI))
                                 .text_color(if answer.is_some() {
                                     theme.text
@@ -367,6 +374,10 @@ impl ChatView {
                 .into_any_element();
         }
 
+        // The keys hint sits beside the buttons only where the card has
+        // room for it on their line (unknown width: the full card).
+        let card_w = (self.transcript_w - 2. * self.side_pad()).min(super::COLUMN_WIDTH);
+        let keys_hint = self.transcript_w <= 0. || card_w >= KEYS_HINT_MIN_W;
         let Some(ui) = self.question_ui.as_mut() else { return div().into_any_element() };
         if std::mem::take(&mut ui.focus_next) {
             let focus = ui.focus.clone();
@@ -374,11 +385,13 @@ impl ChatView {
         }
         let focused = ui.focus.is_focused(window);
         let cursor_row = ui.picks.rows().get(ui.picks.cursor).copied();
-        let mut body = div().flex().flex_col().gap(px(SPACE_MD));
+        let mut body = div().flex().flex_col().w_full().min_w_0().gap(px(SPACE_MD));
         for (q, question) in ui.questions.iter().enumerate() {
             let mut section = div()
                 .flex()
                 .flex_col()
+                .w_full()
+                .min_w_0()
                 .gap(px(SPACE_XS))
                 .child(question_title(question, theme))
                 .when(question.multi_select, |s| {
@@ -434,6 +447,8 @@ impl ChatView {
                                 .gap(px(1.))
                                 .child(
                                     div()
+                                        .w_full()
+                                        .min_w_0()
                                         .text_size(px(TEXT_UI))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text)
@@ -442,6 +457,8 @@ impl ChatView {
                                 .when(!description.is_empty(), |d| {
                                     d.child(
                                         div()
+                                            .w_full()
+                                            .min_w_0()
                                             .text_size(px(TEXT_META))
                                             .line_height(relative(1.4))
                                             .text_color(theme.text_muted)
@@ -507,13 +524,15 @@ impl ChatView {
                     this.answer_question(&question_id, None, cx);
                 })),
             )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .text_size(px(TEXT_META))
-                    .text_color(theme.text_faint)
-                    .child("↑↓ move · Space pick · Enter submit"),
-            );
+            .when(keys_hint, |row| {
+                row.child(div().flex_1()).child(
+                    div()
+                        .flex_none()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child("↑↓ move · Space pick · Enter submit"),
+                )
+            });
         let focus = ui.focus.clone();
         frame
             .child(body)
@@ -529,15 +548,21 @@ impl ChatView {
     }
 }
 
+/// The question's header chip, then its text. The text is a block of the
+/// card's full width, so a long question wraps inside the card (as a flex
+/// item beside the chip it kept its one-line width and ran past the edge).
 fn question_title(question: &Question, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
-        .items_center()
-        .flex_wrap()
-        .gap(px(SPACE_SM))
+        .flex_col()
+        .items_start()
+        .w_full()
+        .min_w_0()
+        .gap(px(SPACE_XS))
         .when(!question.header.is_empty(), |d| {
             d.child(
                 div()
+                    .max_w_full()
                     .px(px(6.))
                     .rounded(px(4.))
                     .bg(theme.bg_hover)
@@ -548,6 +573,8 @@ fn question_title(question: &Question, theme: &Theme) -> impl IntoElement {
         })
         .child(
             div()
+                .w_full()
+                .min_w_0()
                 .text_size(px(TEXT_UI + 1.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text)

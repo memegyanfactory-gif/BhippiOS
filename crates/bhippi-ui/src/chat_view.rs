@@ -4,6 +4,7 @@
 
 mod attach;
 mod chrome;
+mod composer_height;
 mod demo;
 mod dictation;
 mod file_cards;
@@ -38,6 +39,7 @@ use gpui::{
 };
 
 pub use self::chrome::{ComposerFit, HOME_TITLE, float_button, is_busy, mark_image};
+pub use self::composer_height::{COMPOSER_MAX_LINES, COMPOSER_MAX_SHARE, composer_lines};
 pub use self::dictation::LISTENING;
 pub use self::message_actions::{ActionsDemo, CodeChange, CodeEffect, RewindChoice, RewindReport};
 pub use self::picker::provider_mark;
@@ -171,6 +173,12 @@ pub enum ChatDemo {
     Limits,
     /// The agent asks two questions (one pick, one multi-select).
     Question,
+    /// A question, option labels and descriptions far longer than a narrow
+    /// pane is wide (they wrap inside the card).
+    QuestionLong,
+    /// Working, with a draft of some forty lines in the composer (it
+    /// scrolls inside its capped height; the controls row stays).
+    LongDraft,
     /// The composer with an image and a file attached.
     Attachments,
     /// A turn at work: replies between finished activity lines, and the
@@ -420,6 +428,9 @@ pub struct ChatView {
     /// The composer box's width at the last paint (its controls collapse
     /// to fit).
     composer_w: Rc<Cell<f32>>,
+    /// The whole view's height at the last paint (the composer's text is
+    /// capped to a share of it).
+    pane_h: composer_height::PaneHeight,
     input: Entity<TextInput>,
     /// The transcript's list rows (see [`Row`]); the list is virtualized
     /// over these, so only rows on screen are laid out.
@@ -600,6 +611,7 @@ impl ChatView {
             float_gap: false,
             home_size: Rc::new(Cell::new((0., 0.))),
             composer_w: Rc::new(Cell::new(0.)),
+            pane_h: Rc::new(Cell::new(0.)),
             input,
             list_state,
             rows: Vec::new(),
@@ -1077,6 +1089,10 @@ impl ChatView {
         let mut events = Vec::new();
         match demo {
             ChatDemo::Home | ChatDemo::HomeDraft => {}
+            ChatDemo::QuestionLong => {
+                events.extend(earlier);
+                events.extend(demo::long_question(now));
+            }
             ChatDemo::Question => {
                 use bhippi_protocol::{Question, QuestionOption};
                 let option = |label: &str, description: &str| QuestionOption {
@@ -1173,7 +1189,7 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::actions_turn(now, demo == ChatDemo::ReplyActions));
             }
-            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits => {
+            ChatDemo::Working | ChatDemo::Queue | ChatDemo::Limits | ChatDemo::LongDraft => {
                 events.extend(earlier);
                 events.extend([
                     (user("d-u2", "Now run the tests and fix anything that fails."), now - 46_000),
@@ -1228,6 +1244,8 @@ impl ChatView {
                 | ChatDemo::Queue
                 | ChatDemo::Limits
                 | ChatDemo::Question
+                | ChatDemo::QuestionLong
+                | ChatDemo::LongDraft
                 | ChatDemo::Activity
                 | ChatDemo::Tasks
                 | ChatDemo::PlanCard
@@ -1339,6 +1357,9 @@ impl ChatView {
                 })
                 .ok();
             }));
+        }
+        if demo == ChatDemo::LongDraft {
+            self.input.update(cx, |input, cx| input.set_text(demo::long_draft(), cx));
         }
         if demo == ChatDemo::Queue {
             for text in ["Also update the user guide.", "Then commit it."] {
@@ -2234,6 +2255,7 @@ impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::render_stats::count("chat_view");
         let theme = active_theme(window, cx);
+        self.fit_composer(cx);
         self.transcript_w = f32::from(self.list_state.viewport_bounds().size.width);
         if self.user_scrolled.take() {
             self.following = self.is_at_bottom();
@@ -2334,6 +2356,7 @@ impl Render for ChatView {
             .text_color(theme.text)
             .font_family(FONT_UI)
             .text_size(px(14.))
+            .child(self.measure_pane(cx))
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
             .when(!home, |view| view.children(self.render_error_banner(&theme, cx)))
             .child(body)
@@ -3069,7 +3092,9 @@ fn approval_card(
                 )
                 .child(kind_badge(approval.kind, theme)),
         )
-        .child(div().font_weight(FontWeight::MEDIUM).child(approval.title.clone()));
+        .child(
+            div().w_full().min_w_0().font_weight(FontWeight::MEDIUM).child(approval.title.clone()),
+        );
     if let Some(file) = file {
         card = card.child(file);
     } else if let Some(detail) = approval.detail.as_ref().filter(|detail| !detail.is_empty()) {
@@ -3117,12 +3142,17 @@ fn approval_card(
             card.child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    .w_full()
+                    .min_w_0()
                     .gap_1p5()
                     .text_size(px(TEXT_META))
                     .child(div().text_color(theme.success).child("Allowed by rule"))
                     .child(
                         div()
+                            .min_w_0()
+                            .max_w_full()
                             .px_1p5()
                             .rounded(px(4.))
                             .bg(theme.bg_hover)

@@ -320,6 +320,8 @@ pub struct Transcript {
     items: Vec<TranscriptItem>,
     status: ChatStatus,
     usage: Option<Usage>,
+    /// The agent's own id of the session the latest events came from.
+    native_session: Option<String>,
     plan: Vec<PlanItem>,
     index: HashMap<Key, usize>,
     last_user_ix: Option<usize>,
@@ -668,7 +670,21 @@ impl Transcript {
             AgentEvent::UserMessage { message_id, text, files } => {
                 self.user_message(message_id, text, files)
             }
-            AgentEvent::SessionReady { .. } => None,
+            AgentEvent::SessionReady { native_session_id } => {
+                // A new session (another account or provider took the chat
+                // over, or the old one could not be resumed) starts with an
+                // empty context window of its own size: the last session's
+                // reading is not this one's. Tokens and cost stay the chat's.
+                if let Some(id) = native_session_id {
+                    let fresh = self.native_session.as_ref().is_some_and(|old| old != id);
+                    if fresh && let Some(usage) = &mut self.usage {
+                        usage.context_used = None;
+                        usage.context_limit = None;
+                    }
+                    self.native_session = Some(id.clone());
+                }
+                None
+            }
             AgentEvent::FileChanged { path, change } => {
                 // Its tool call's row draws the file card: that row changed.
                 let tool = self.last_tool_end.clone()?;
@@ -1719,6 +1735,32 @@ mod tests {
         // A later turn without a list of its own: last turn's task is not news.
         t.apply(&user("u2", "next"));
         assert_eq!(t.active_task(), None);
+    }
+
+    #[test]
+    fn a_new_session_does_not_show_the_last_ones_context() {
+        let ready = |id: &str| AgentEvent::SessionReady { native_session_id: Some(id.into()) };
+        let usage = |context_used| AgentEvent::Usage {
+            input_tokens: Some(100),
+            output_tokens: Some(20),
+            cache_tokens: None,
+            cost_usd: None,
+            context_used,
+            context_limit: context_used.map(|_| 200_000),
+        };
+        let mut t = Transcript::from_events(&[ready("a"), usage(Some(100_000))]);
+        assert_eq!(t.usage().unwrap().context_fraction(), Some(0.5));
+        // The same session again (resumed after a restart): the reading stays.
+        t.apply(&ready("a"));
+        assert_eq!(t.usage().unwrap().context_fraction(), Some(0.5));
+        // Another account's session: no reading yet, the chat's tokens kept.
+        t.apply(&ready("b"));
+        assert_eq!(t.usage().unwrap().context_fraction(), None);
+        assert_eq!(t.usage().unwrap().context_used, None);
+        assert_eq!(t.usage().unwrap().total_tokens(), Some(120));
+        // Its own first reading shows.
+        t.apply(&usage(Some(20_000)));
+        assert_eq!(t.usage().unwrap().context_fraction(), Some(0.1));
     }
 
     #[test]

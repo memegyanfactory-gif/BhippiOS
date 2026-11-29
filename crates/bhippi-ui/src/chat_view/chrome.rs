@@ -849,6 +849,7 @@ impl ChatView {
                     let old = width.replace(now);
                     if ComposerFit::new(old, mode_chars, model_chars)
                         != ComposerFit::new(now, mode_chars, model_chars)
+                        || qa_fits(old, 1.) != qa_fits(now, 1.)
                     {
                         cx.notify(entity);
                     }
@@ -1099,6 +1100,14 @@ impl ComposerFit {
         .find(|fit| need(*fit) <= width)
         .unwrap_or(Self { ring: false, mode_label: false, model_label: false })
     }
+}
+
+/// Whether a composer box `width` wide (0: not measured yet) has room for
+/// a button `button_w` wide beside what always stays in its control row
+/// (+, the two chips' icons, mic and send).
+pub(super) fn qa_fits(width: f32, button_w: f32) -> bool {
+    let fixed = ComposerFit::FIXED + ComposerFit::MODE_ICON + ComposerFit::MODEL_ICON;
+    width <= 0. || width >= fixed + button_w + ROW_GAP
 }
 
 /// How the round button at the end of the composer looks.

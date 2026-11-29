@@ -138,6 +138,12 @@
 //!   and output), `chat-tasks` (a running turn with its task list card),
 //!   `plan-card` (Claude asks to go ahead with its plan: the plan card with
 //!   its three choices; nobody waits on it).
+//!   Chat correctness (2026-11-30): `composer-long` (a draft of some forty
+//!   lines: the composer stops at its share of the pane and scrolls inside,
+//!   its controls row in view; try it with a short `BHIPPI_SMOKE_SIZE`),
+//!   `question-long` (a question card whose question, labels and
+//!   descriptions are longer than the card: they wrap); both also as
+//!   `…-split` (two chats side by side, the demo in the narrow pane).
 //!   Plans and QA (2026-11-28): `chat-plan-live` (a running turn with its
 //!   live task list pinned above the composer, one task in progress with
 //!   "1 subagent working"), `chat-qa` (the QA button's second pass running:
@@ -325,7 +331,9 @@ pub fn run(
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
                     | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
-                    | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split" => {
+                    | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
+                    | "composer-long" | "composer-long-split" | "question-long"
+                    | "question-long-split" => {
                         let demo = match show.as_str() {
                             "message-actions" => bhippi_ui::ChatDemo::MessageActions,
                             "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
@@ -335,6 +343,12 @@ pub fn run(
                             "chat-streaming-table" => bhippi_ui::ChatDemo::StreamingTable,
                             "chat-wide-table" | "chat-wide-table-split" => {
                                 bhippi_ui::ChatDemo::WideTable
+                            }
+                            "composer-long" | "composer-long-split" => {
+                                bhippi_ui::ChatDemo::LongDraft
+                            }
+                            "question-long" | "question-long-split" => {
+                                bhippi_ui::ChatDemo::QuestionLong
                             }
                             "home" => bhippi_ui::ChatDemo::Home,
                             "home-draft" => bhippi_ui::ChatDemo::HomeDraft,
@@ -373,12 +387,14 @@ pub fn run(
                                 | "home-draft"
                                 | "chat-streaming-table"
                                 | "chat-wide-table"
+                                | "composer-long"
+                                | "question-long"
                         ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);
                         }
                         // Two chats side by side: the table in a narrow pane.
-                        if show == "chat-wide-table-split" {
+                        if show.ends_with("-split") {
                             let (open, focused) = workspace.open_chats();
                             if let Some(id) = focused.clone() {
                                 workspace.show_alone_with_tab(&id, "", window, cx);
@@ -1174,6 +1190,35 @@ async fn check(
     });
     if !shown || back.ok() != Some(open.len()) {
         failures.push("Mission Control did not open and close cleanly".into());
+    }
+
+    // Picking a project (its tile or row) focuses one of its chats, the
+    // project panel follows the focused pane, and no pane is left showing
+    // a chat that is not its own.
+    let picked = ws(window, cx, |workspace, window, cx| {
+        let mut faults = workspace.pane_faults();
+        let before = workspace.open_chats().1;
+        let projects: Vec<String> = workspace.projects().iter().map(|p| p.id.clone()).collect();
+        for project in projects.iter().chain(projects.iter().rev()) {
+            workspace.pick_project(project, window, cx);
+            if workspace.focused_project_id().as_ref() != Some(project) {
+                faults.push("a picked project did not get the focused pane".into());
+            }
+            faults.extend(workspace.pane_faults());
+        }
+        // Clicking into another pane brings its project to the panel.
+        for chat in workspace.open_chats().0 {
+            workspace.open_chat(&chat, OpenMode::Replace, window, cx);
+            faults.extend(workspace.pane_faults());
+        }
+        if let Some(chat) = before {
+            workspace.open_chat(&chat, OpenMode::Replace, window, cx);
+        }
+        faults
+    });
+    match picked {
+        Ok(faults) => failures.extend(faults.into_iter().map(|f| format!("selection: {f}"))),
+        Err(_) => failures.push("window closed while picking projects".into()),
     }
 
     // The built-in browser through its MCP server, as an agent would use it

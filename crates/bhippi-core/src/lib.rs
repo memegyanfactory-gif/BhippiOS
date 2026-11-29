@@ -539,10 +539,38 @@ impl Core {
                 return Err(AccountError::Disabled(account.id));
             }
         }
+        // The chat's native session lives in the folder of the account it
+        // last ran on. Once the chat is on an account with another folder,
+        // "the chat's account" no longer says where that session is, and
+        // resuming its id there fails ("No conversation found"): forget the
+        // id now, so the next turn starts fresh with a summary.
+        let home_of = |id: Option<&str>| match id {
+            None => Some(None),
+            Some(id) => store
+                .account(id)
+                .ok()
+                .flatten()
+                .map(|a| accounts::session_home(Some(&a)).map(Path::to_path_buf)),
+        };
+        let previous = store.chat_account_id(chat_id)?;
+        if previous.as_deref() != account_id && home_of(previous.as_deref()) != home_of(account_id)
+        {
+            store.set_native_session_id(chat_id, None)?;
+        }
         store.set_chat_account(chat_id, account_id)?;
         drop(store);
         self.inner.accounts_changed(&chat.agent_id);
         Ok(())
+    }
+
+    /// The account the chat's next turn would run on: its own while usable,
+    /// else the switching strategy's pick. `None` for an agent without
+    /// accounts, or when none can run now.
+    pub fn next_account(&self, chat_id: &str, agent_id: &str) -> Option<Account> {
+        match self.inner.route(chat_id, agent_id, &[]) {
+            Route::Use(account) => Some(*account),
+            Route::Unmanaged | Route::NoneAvailable(_) => None,
+        }
     }
 
     /// The account the chat last ran on (the one its header shows).
@@ -1907,6 +1935,8 @@ impl ChatActor {
     /// session there when needed, and hands the message over. `switched`:
     /// the account the turn just ran out on, announced once the next is known.
     async fn run_turn(&mut self, mut switched: Option<Switch>) {
+        // The CLI refused to resume the chat's session once already.
+        let mut resume_refused = false;
         loop {
             let Some(turn) = &self.turn else {
                 self.release();
@@ -1989,6 +2019,24 @@ impl ChatActor {
                         self.account = account.clone();
                     }
                     Err(StartError { message, auth }) => {
+                        // The CLI does not have the session we asked it to
+                        // resume (it lives under another sign-in, or was
+                        // deleted): start fresh, once, with a summary.
+                        let resumed = || lock(&self.inner.store).native_session_id(self.chat_id());
+                        if !auth
+                            && !resume_refused
+                            && is_resume_refusal(&message)
+                            && resumed().ok().flatten().is_some()
+                        {
+                            resume_refused = true;
+                            eprintln!(
+                                "chat {}: its session could not be resumed, starting a new one",
+                                self.chat_id()
+                            );
+                            let _ =
+                                lock(&self.inner.store).set_native_session_id(self.chat_id(), None);
+                            continue;
+                        }
                         if auth {
                             // The same signal a mid-session sign-out gives.
                             let reason = ExhaustedReason::AuthExpired;
@@ -2133,7 +2181,17 @@ impl ChatActor {
         if agent_changed {
             let store = lock(&self.inner.store);
             let _ = store.set_native_session_id(&target.chat_id, None);
-            let _ = store.set_chat_account(&target.chat_id, None);
+            // The old agent's account goes; one already picked for the new
+            // agent (its tile in the model picker) stays.
+            let picked = store
+                .chat_account_id(&target.chat_id)
+                .ok()
+                .flatten()
+                .and_then(|id| store.account(&id).ok().flatten())
+                .is_some_and(|a| a.agent_id == target.agent_id);
+            if !picked {
+                let _ = store.set_chat_account(&target.chat_id, None);
+            }
         }
         let (Some(handle), Some(current)) = (&self.session, &self.session_target) else {
             return;
@@ -2304,6 +2362,15 @@ impl ChatActor {
         }
         lock(&self.inner.scheduler).forget(&self.target.chat_id);
     }
+}
+
+/// A start failed because the CLI has no session with the id it was told to
+/// resume. Claude Code: "No conversation found with session ID: <id>"
+/// (verified on 2.1.332); "no rollout found" is Codex's wording for a
+/// missing thread (not tried against a real Codex here).
+fn is_resume_refusal(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    message.contains("no conversation found") || message.contains("no rollout found")
 }
 
 async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<ChatCommand>) {
