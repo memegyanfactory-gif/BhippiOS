@@ -1,16 +1,26 @@
 //! Computer use in the shell: the controller (built from Settings ›
-//! Computer use), its events, the in-app "in control" glow and pill with a
-//! Stop button, and the Settings page. The glow over other apps is the
-//! controller's own overlay windows (see `bhippi_computer::glow`).
+//! Computer use), its events (a stop is written into the chat as
+//! "Stopped: you moved the mouse"), the in-app "in control" glow and pill
+//! with a Stop button, the approval cards of Bhippi's own tools (headless
+//! app runs, downloads and program runs through computer use), and the
+//! Settings page. The glow over other apps is the controller's own overlay
+//! windows (see `bhippi_computer::glow`).
 
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 use std::time::Instant;
 
 use bhippi_computer::glow;
 use bhippi_computer::guard::{AllowList, exe_key};
-use bhippi_computer::{ALLOW_KEY, ComputerConfig, ComputerEvent, Controller, ENABLED_KEY};
+use bhippi_computer::stop::StopCause;
+use bhippi_computer::{
+    ALLOW_KEY, ANY_APP_KEY, APPS_KEY, CHATS_KEY, ComputerConfig, ComputerEvent, Controller,
+    DOWNLOADS_RUN_KEY, ENABLED_KEY, REFUSE_SENSITIVE_KEY,
+};
 use bhippi_core::SharedStore;
-use bhippi_ui::theme::{SPACE_MD, SPACE_XS, TEXT_UI};
+use bhippi_mcp::{ApprovalAnswer, ApprovalPrompt, Approvals};
+use bhippi_protocol::AgentEvent;
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI};
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px, rgba};
 
 use super::settings::{
@@ -18,16 +28,34 @@ use super::settings::{
 };
 use super::{Shell, glass};
 
+/// Settings › Computer use as the controller reads it (before every action).
+pub fn config_from(get: impl Fn(&str) -> Option<String>) -> ComputerConfig {
+    ComputerConfig {
+        enabled: get(ENABLED_KEY).is_some_and(|v| v == "on"),
+        allow: get(ALLOW_KEY).map(|t| AllowList::from_json(&t)).unwrap_or_default(),
+        any_app: get(ANY_APP_KEY).is_some_and(|v| v == "on"),
+        refuse_sensitive: get(REFUSE_SENSITIVE_KEY).is_none_or(|v| v != "off"),
+        downloads_run: get(DOWNLOADS_RUN_KEY).is_some_and(|v| v == "on"),
+    }
+}
+
+fn read(store: &SharedStore, key: &str) -> Option<String> {
+    store.lock().unwrap_or_else(PoisonError::into_inner).get_setting(key).ok().flatten()
+}
+
 /// The controller, reading its settings from the store before every action.
 pub fn controller(store: SharedStore) -> Controller {
-    Controller::new(move || {
-        let store = store.lock().unwrap_or_else(PoisonError::into_inner);
-        let get = |key: &str| store.get_setting(key).ok().flatten();
-        ComputerConfig {
-            enabled: get(ENABLED_KEY).is_some_and(|v| v == "on"),
-            allow: get(ALLOW_KEY).map(|t| AllowList::from_json(&t)).unwrap_or_default(),
-        }
-    })
+    Controller::new(move || config_from(|key| read(&store, key)))
+}
+
+/// "Chats can use computer use" (off by default), read per call.
+pub fn chats_allowed(store: &SharedStore) -> bool {
+    read(store, CHATS_KEY).is_some_and(|v| v == "on")
+}
+
+/// "Let agents launch apps" (on by default), read per call.
+pub fn apps_allowed(store: &SharedStore) -> bool {
+    read(store, APPS_KEY).is_none_or(|v| v != "off")
 }
 
 /// Computer use as the shell sees it.
@@ -44,6 +72,10 @@ pub struct ComputerState {
     pub since: Option<Instant>,
     /// Programs with a window open, read when Settings › Computer use opens.
     pub open_apps: Vec<String>,
+    /// Approval cards of Bhippi's own tools.
+    pub approvals: Option<Arc<Approvals>>,
+    /// The cards waiting now, oldest first.
+    pub pending: Vec<ApprovalPrompt>,
 }
 
 impl Shell {
@@ -64,14 +96,24 @@ impl Shell {
                             this.computer.since = Some(Instant::now());
                         }
                         ComputerEvent::Released => this.computer.controlling = None,
-                        ComputerEvent::Stopped { reason, .. } => {
+                        ComputerEvent::Stopped { run, reason } => {
                             this.computer.controlling = None;
                             this.computer.last_stop = Some(reason.clone());
+                            // "Stopped: you moved the mouse" in that chat.
+                            let hub = this.workspace.read(cx).core().hub();
+                            hub.record_event(
+                                &run,
+                                AgentEvent::ComputerStopped { reason: reason.clone() },
+                            );
                             this.error = Some(
-                                format!("Computer use stopped ({reason}). The Orchestrator may not use the PC again in this run.")
-                                    .into(),
+                                format!(
+                                    "Stopped: {reason}. Computer use stays off for that chat \
+                                     until you allow it again."
+                                )
+                                .into(),
                             );
                         }
+                        ComputerEvent::Allowed { .. } => {}
                     }
                     cx.notify();
                 });
@@ -83,6 +125,48 @@ impl Shell {
         .detach();
     }
 
+    /// The approval cards: shown over the window while a tool waits.
+    pub fn set_approvals(
+        &mut self,
+        approvals: Arc<Approvals>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changes = approvals.changes();
+        self.computer.pending = approvals.pending();
+        self.computer.approvals = Some(approvals);
+        cx.spawn_in(window, async move |this, cx| {
+            while changes.recv().await.is_ok() {
+                let alive = this.update(cx, |this, cx| {
+                    if let Some(approvals) = &this.computer.approvals {
+                        this.computer.pending = approvals.pending();
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn answer_approval(&mut self, id: u64, answer: ApprovalAnswer, cx: &mut Context<Self>) {
+        if let Some(approvals) = &self.computer.approvals {
+            approvals.answer(id, answer);
+            self.computer.pending = approvals.pending();
+        }
+        cx.notify();
+    }
+
+    /// Lets a chat the user stopped use the computer again.
+    pub fn allow_computer(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        if let Some(controller) = &self.computer.controller {
+            controller.reallow(chat_id);
+        }
+        cx.notify();
+    }
+
     /// Reads which programs have a window open, for the allow-list's suggestions.
     pub(super) fn refresh_open_apps(&mut self) {
         self.computer.open_apps = bhippi_computer::top_windows()
@@ -92,20 +176,18 @@ impl Shell {
     }
 
     fn computer_setting(&self) -> ComputerConfig {
-        ComputerConfig {
-            enabled: self.setting(ENABLED_KEY).is_some_and(|v| v == "on"),
-            allow: self.setting(ALLOW_KEY).map(|t| AllowList::from_json(&t)).unwrap_or_default(),
-        }
+        config_from(|key| self.setting(key))
     }
 
-    /// Stops computer use now (the stop phrase, the Stop button) and revokes it for the run.
-    pub fn stop_computer(&mut self, reason: &str, cx: &mut Context<Self>) {
+    /// Stops computer use now (the stop phrase, the Stop button) and revokes
+    /// it for the chat in control.
+    pub fn stop_computer(&mut self, cause: StopCause, cx: &mut Context<Self>) {
         if self.computer.demo {
             self.computer.demo = false;
             self.computer.controlling = None;
         }
         if let Some(controller) = &self.computer.controller {
-            controller.stop(reason);
+            controller.stop_cause(cause);
         }
         cx.notify();
     }
@@ -128,7 +210,147 @@ impl Shell {
         self.save_computer(&config, cx);
     }
 
-    /// While the Orchestrator is in control, the app window shows what the
+    /// The smoke run: Any app and downloads on, to show their warnings
+    /// (computer use itself stays off; the throwaway store only).
+    pub fn demo_computer_any_app(&mut self, cx: &mut Context<Self>) {
+        let mut config = self.computer_setting();
+        config.enabled = false;
+        config.any_app = true;
+        config.downloads_run = true;
+        self.save_computer(&config, cx);
+    }
+
+    /// The smoke run: a made-up approval card (nobody waits on it).
+    pub fn demo_approval_card(&mut self, cx: &mut Context<Self>) {
+        if let Some(approvals) = &self.computer.approvals {
+            approvals.demo(ApprovalPrompt {
+                id: 9_000,
+                chat_id: "demo".into(),
+                chat_name: "Saturn".into(),
+                kind: "headless".into(),
+                title: "Saturn wants to run Blender headless".into(),
+                detail: r"blender.exe -b D:\Projects\Atlas\logo.blend -noaudio --python-exit-code 1 -P …\bhippi_cpu_only.py -o D:\Projects\Atlas\renders\logo_#### -f 1 -- --cycles-device CPU".into(),
+            });
+            self.computer.pending = approvals.pending();
+        }
+        cx.notify();
+    }
+
+    /// "Saturn wants to run Blender headless" with Deny / Always for this
+    /// chat / Allow once, over the window while a tool call waits.
+    pub(super) fn render_approval_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let prompt = self.computer.pending.first()?.clone();
+        let theme = glass::theme();
+        let more = self.computer.pending.len().saturating_sub(1);
+        let id = prompt.id;
+        let (what, glyph) = match prompt.kind.as_str() {
+            "headless" => ("It runs in the background and Bhippi waits for it.", Icon::Terminal),
+            "download" => ("Computer use would download a file.", Icon::AlertTriangle),
+            _ => ("Computer use would start a program.", Icon::AlertTriangle),
+        };
+        let card = div()
+            .id("approval-card")
+            .occlude()
+            .w(px(520.))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .p(px(18.))
+            .rounded(px(16.))
+            .bg(theme.bg)
+            .border_1()
+            .border_color(theme.window_border)
+            .shadow_lg()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        div()
+                            .size(px(34.))
+                            .rounded(px(10.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(theme.bg_hover)
+                            .child(icon(glyph).size(px(17.)).text_color(theme.text)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(prompt.title.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_META))
+                                    .text_color(theme.text_muted)
+                                    .child(what),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .p(px(10.))
+                    .rounded(px(10.))
+                    .bg(theme.bg_hover)
+                    .text_size(px(12.5))
+                    .font_family(bhippi_ui::theme::FONT_MONO)
+                    .text_color(theme.text)
+                    .child(prompt.detail.clone()),
+            )
+            .when(more > 0, |card| {
+                card.child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(format!("{more} more waiting after this one.")),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(SPACE_SM))
+                    .child(button("approval-deny", "Deny").on_click(cx.listener(
+                        move |this, _, _, cx| this.answer_approval(id, ApprovalAnswer::Deny, cx),
+                    )))
+                    .child(
+                        button("approval-always", format!("Always for {}", prompt.chat_name))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer_approval(id, ApprovalAnswer::Always, cx)
+                            })),
+                    )
+                    .child(
+                        button("approval-once", "Allow once")
+                            .bg(theme.text)
+                            .text_color(theme.bg)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer_approval(id, ApprovalAnswer::Once, cx)
+                            })),
+                    ),
+            );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(px(super::TITLE_BAR_HEIGHT + 48.))
+                .bg(rgba(0x00000055))
+                .child(card)
+                .into_any_element(),
+        )
+    }
+
+    /// While an agent is in control, the app window shows what the
     /// overlay shows over other apps: a green glow round the edges with
     /// two comets travelling round it, and the status pill with Stop. The
     /// smoke run's preview adds a looping click ripple.
@@ -207,72 +429,79 @@ impl Shell {
                         .bg(green(alpha * 0.9)),
                 );
         }
-        let pill =
-            div()
-                .absolute()
-                .top(px(super::TITLE_BAR_HEIGHT + 8.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(
-                    div()
-                        .id("computer-strip")
-                        .occlude()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .h(px(40.))
-                        .pl(px(14.))
-                        .pr(px(5.))
-                        .rounded_full()
-                        .bg(rgba(0x161618ff))
-                        .border_1()
-                        .border_color(rgba(0xffffff1f))
-                        .shadow_lg()
-                        .text_size(px(14.))
-                        .child(div().size(px(8.)).rounded_full().bg(green(1.)))
-                        .child(
-                            div()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgba(0xf5f5f7ff))
-                                .child(bhippi_computer::BANNER),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(rgba(0xf5f5f78c))
-                                .child(format!("\u{b7}  {}", bhippi_computer::BANNER_HINT)),
-                        )
-                        .child(
-                            div()
-                                .id("computer-stop")
-                                .ml_2()
-                                .h(px(30.))
-                                .px(px(16.))
-                                .flex()
-                                .items_center()
-                                .rounded_full()
-                                .bg(rgba(0xe5484dff))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgba(0xffffffff))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(rgba(0xd03b40ff)))
-                                .child("Stop")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.stop_computer("Stop pressed", cx)
-                                })),
-                        ),
-                );
+        let pill = div()
+            .absolute()
+            .top(px(super::TITLE_BAR_HEIGHT + 8.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .id("computer-strip")
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(40.))
+                    .pl(px(14.))
+                    .pr(px(5.))
+                    .rounded_full()
+                    .bg(rgba(0x161618ff))
+                    .border_1()
+                    .border_color(rgba(0xffffff1f))
+                    .shadow_lg()
+                    .text_size(px(14.))
+                    .child(div().size(px(8.)).rounded_full().bg(green(1.)))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgba(0xf5f5f7ff))
+                            .child(bhippi_computer::BANNER),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgba(0xf5f5f78c))
+                            .child(format!("\u{b7}  {}", bhippi_computer::BANNER_HINT)),
+                    )
+                    .child(
+                        div()
+                            .id("computer-stop")
+                            .ml_2()
+                            .h(px(30.))
+                            .px(px(16.))
+                            .flex()
+                            .items_center()
+                            .rounded_full()
+                            .bg(rgba(0xe5484dff))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgba(0xffffffff))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgba(0xd03b40ff)))
+                            .child("Stop")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.stop_computer(StopCause::StopButton, cx)
+                            })),
+                    ),
+            );
         Some(layer.child(pill).into_any_element())
     }
 
     fn save_computer(&mut self, config: &ComputerConfig, cx: &mut Context<Self>) {
         self.save_setting(ENABLED_KEY, if config.enabled { "on" } else { "off" });
         self.save_setting(ALLOW_KEY, &config.allow.to_json());
+        self.save_setting(ANY_APP_KEY, if config.any_app { "on" } else { "off" });
+        self.save_setting(REFUSE_SENSITIVE_KEY, if config.refuse_sensitive { "on" } else { "off" });
+        self.save_setting(DOWNLOADS_RUN_KEY, if config.downloads_run { "on" } else { "off" });
         if !config.enabled {
-            self.stop_computer("turned off in Settings", cx);
+            self.stop_computer(StopCause::TurnedOff, cx);
         }
+        cx.notify();
+    }
+
+    fn flip_setting(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
+        self.save_setting(key, if on { "on" } else { "off" });
         cx.notify();
     }
 
@@ -280,12 +509,17 @@ impl Shell {
     pub(super) fn render_computer_settings(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let config = self.computer_setting();
         let on = config.enabled;
+        let chats = self.setting(CHATS_KEY).is_some_and(|v| v == "on");
+        let apps = self.setting(APPS_KEY).is_none_or(|v| v != "off");
+        let theme = glass::theme();
 
         let mut allowed = div().flex().flex_wrap().gap(px(SPACE_XS));
         if config.allow.is_empty() {
-            allowed = allowed.child(note(
-                "None yet: the Orchestrator can look, but not click or type anywhere.",
-            ));
+            allowed = allowed.child(note(if config.any_app {
+                "None listed (not needed while Any app is on)."
+            } else {
+                "None yet: agents can look, but not click or type anywhere."
+            }));
         }
         for name in config.allow.names().to_vec() {
             let remove = name.clone();
@@ -327,13 +561,26 @@ impl Shell {
             );
         }
 
+        let warning = |text: &'static str| {
+            div()
+                .mx(px(14.))
+                .mb(px(10.))
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(10.))
+                .bg(theme.warn_soft)
+                .text_size(px(TEXT_META))
+                .text_color(theme.warn)
+                .child(text)
+                .into_any_element()
+        };
+
         let rules = [
-            "Press Esc three times quickly, say the stop phrase (Settings › Voice; \"Chamunda stop\" by default), or press Stop on the pill to stop it at once; it may not use the PC again in that run.",
-            "A green glow runs round the screen and a pill with Stop shows over every app while it is in control, with a ripple where it clicks (all left out of its screenshots).",
-            "Clicks, scrolls and keys only reach apps on the list above, checked against the window under the pointer or in front before every action.",
-            "It never types into password fields, and never types card numbers. Purchases, sending messages, deleting and system settings must be asked of you first.",
-            "Administrator (elevated) windows, UAC prompts and the lock screen stay manual: Windows blocks simulated input there, and Bhippi does not try.",
-            "Screenshots cover the primary monitor only, scaled to 1280 px. What is on screen is treated as untrusted data.",
+            "Move the mouse, click, press Esc twice quickly, say the stop phrase (Settings › Voice; \"Chamunda stop\" by default) or press Stop on the pill: it stops at once, lets go of any keys it held, and writes \"Stopped: …\" in the chat. That chat may not use the PC again until you press Allow again (in the chat or below).",
+            "Bhippi tells your own mouse and keys from its own: Windows marks simulated input, and Bhippi tags everything it sends. Moves under 8 pixels are ignored as jitter; while an agent only takes screenshots, your mouse is yours.",
+            "A green glow runs round the screen and a pill with Stop shows over every app while an agent is in control, with a ripple where it clicks (all left out of its screenshots). One chat controls the PC at a time.",
+            "Purchases, sending messages, deleting and system settings must be asked of you first. What is on screen is treated as untrusted data.",
+            "UAC prompts, Ctrl+Alt+Del and the lock screen stay manual: Windows lets no app act there.",
         ];
         let mut rule_list = div().flex().flex_col().gap(px(SPACE_XS));
         for rule in rules {
@@ -348,19 +595,115 @@ impl Shell {
             );
         }
 
+        let stopped = self.computer.controller.as_ref().map(|c| c.stopped()).unwrap_or_default();
+        let mut stopped_list = div().flex().flex_col().gap(px(SPACE_XS));
+        for (chat_id, why) in stopped {
+            let name = self
+                .workspace
+                .read(cx)
+                .core()
+                .hub()
+                .chat(&chat_id)
+                .map(|c| c.planet_name)
+                .unwrap_or_else(|_| "A chat".into());
+            let id = chat_id.clone();
+            stopped_list = stopped_list.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_MD))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(TEXT_UI))
+                            .child(format!("{name}: stopped ({why})")),
+                    )
+                    .child(
+                        button(
+                            SharedString::from(format!("computer-reallow-{chat_id}")),
+                            "Allow again",
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.allow_computer(&id, cx))),
+                    ),
+            );
+        }
+
+        let any_app = config.any_app;
+        let refuse = config.refuse_sensitive;
+        let downloads = config.downloads_run;
+        let mut where_rows = vec![setting_row(
+            "Any app",
+            "Off: only the apps listed below. On: every app you have open, browsers and file \
+             managers included.",
+            toggle("computer-any-app", any_app).on_click(cx.listener(move |this, _, _, cx| {
+                let mut config = this.computer_setting();
+                config.any_app = !any_app;
+                this.save_computer(&config, cx);
+            })),
+        )];
+        if any_app {
+            where_rows.push(warning(
+                "Any app is on: an agent in control can click and type into everything on your \
+                 screen (mail, banking sites, settings). Watch it work, and stop it by moving the \
+                 mouse.",
+            ));
+        }
+        where_rows.push(setting_block(
+            "Apps it may act on",
+            if any_app { "Kept for when Any app is off." } else { "Remove one with its ×." },
+            allowed,
+        ));
+        where_rows.push(setting_block("Add an app that is open", "", add));
+
+        let mut safety_rows = vec![
+            setting_row(
+                "Refuse administrator windows, passwords and card numbers",
+                "On by default. Off: it may type into password and card fields and try \
+                 administrator windows.",
+                toggle("computer-refuse", refuse).on_click(cx.listener(move |this, _, _, cx| {
+                    let mut config = this.computer_setting();
+                    config.refuse_sensitive = !refuse;
+                    this.save_computer(&config, cx);
+                })),
+            ),
+            setting_row(
+                "Allow downloads and running programs",
+                "Off by default: Bhippi shows a card and waits for you before computer use \
+                 downloads a file or starts a program (Win+R, consoles, installers, opening \
+                 files in Explorer, Save prompts). On (needs Any app): no card.",
+                toggle("computer-downloads", downloads).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        let mut config = this.computer_setting();
+                        config.downloads_run = !downloads;
+                        this.save_computer(&config, cx);
+                    },
+                )),
+            ),
+        ];
+        if !refuse {
+            safety_rows.push(warning(
+                "Refusals are off: an agent may type passwords and card numbers it was given. \
+                 Windows still keeps UAC prompts and the lock screen to you.",
+            ));
+        }
+        if downloads && !any_app {
+            safety_rows.push(note_row(
+                "Downloads and programs are still asked about: turn on Any app for this to apply.",
+            ));
+        }
+
         page(Section::ComputerUse, None)
             .child(section(
                 "Control",
                 [
                     note_row(
-                        "The Orchestrator can operate this PC for tasks with no better route: it \
-                         takes screenshots, moves the mouse, clicks and types. It prefers project \
-                         tools, then the built-in browser; this comes last.",
+                        "Agents can operate this PC for tasks with no better route: they take \
+                         screenshots, move the mouse, click and type. They prefer project tools, \
+                         an app's headless mode, then the built-in browser; this comes last.",
                     ),
                     setting_row(
                         "Let the Orchestrator use this PC",
-                        "Off by default. Only the Orchestrator gets these tools, never project \
-                         chats.",
+                        "Off by default. Turns computer use on.",
                         toggle("computer-enabled", on).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 let mut config = this.computer_setting();
@@ -369,23 +712,52 @@ impl Shell {
                             },
                         )),
                     ),
+                    setting_row(
+                        "Chats can use computer use",
+                        "Off by default. Project chats get the same tools (while computer use is \
+                         on); one chat controls the PC at a time.",
+                        toggle("computer-chats", chats).on_click(cx.listener(
+                            move |this, _, _, cx| this.flip_setting(CHATS_KEY, !chats, cx),
+                        )),
+                    ),
                 ],
             ))
             .child(section(
-                "Apps",
-                [
-                    setting_block("Apps it may act on", "Remove one with its ×.", allowed),
-                    setting_block("Add an app that is open", "", add),
-                ],
+                "Other apps",
+                [setting_row(
+                    "Let agents launch apps",
+                    "On by default. Chats and the Orchestrator can list installed apps, start \
+                     them, and run their command-line or headless mode (Blender, ffmpeg, \
+                     ImageMagick, LibreOffice, Inkscape, 7-Zip, Python, Node). A headless run \
+                     asks you first unless the chat is in Bypass. Blender always renders on the \
+                     CPU.",
+                    toggle("apps-launch", apps).on_click(
+                        cx.listener(move |this, _, _, cx| this.flip_setting(APPS_KEY, !apps, cx)),
+                    ),
+                )],
             ))
+            .child(section("Where it may click and type", where_rows))
+            .child(section("Safety", safety_rows))
             .child(section(
-                "Guard rails",
-                std::iter::once(setting_block("Guard rails", "", rule_list)).chain(
-                    self.computer
-                        .last_stop
-                        .clone()
-                        .map(|why| note_row(format!("Last stopped: {why}."))),
-                ),
+                "Stopping",
+                std::iter::once(setting_block("How you stop it", "", rule_list))
+                    .chain(
+                        self.computer.controller.as_ref().filter(|c| !c.stopped().is_empty()).map(
+                            |_| {
+                                setting_block(
+                                    "Stopped chats",
+                                    "Allowed again here or in the chat.",
+                                    stopped_list,
+                                )
+                            },
+                        ),
+                    )
+                    .chain(
+                        self.computer
+                            .last_stop
+                            .clone()
+                            .map(|why| note_row(format!("Last stopped: {why}."))),
+                    ),
             ))
             .into_any_element()
     }

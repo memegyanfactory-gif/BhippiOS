@@ -8,6 +8,8 @@
 //! administrator apps) nor to the secure desktop (UAC prompts, Ctrl+Alt+Del,
 //! the lock screen); Bhippi refuses those targets before sending anything.
 
+use std::sync::{Mutex, PoisonError};
+
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
@@ -22,8 +24,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VIRTUAL_KEY, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GA_ROOT, GetAncestor, GetForegroundWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN,
-    WindowFromPoint,
+    GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics, SM_CXSCREEN,
+    SM_CYSCREEN, WindowFromPoint,
 };
 
 use crate::guard::Target;
@@ -166,12 +168,90 @@ pub fn esc_down() -> bool {
     (unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) } as u16 & 0x8000) != 0
 }
 
+/// A key or mouse button Bhippi pressed and has not let go of yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Held {
+    Key(u16),
+    Mouse(Button),
+}
+
+/// What Bhippi holds down right now (normally nothing between actions; a
+/// failed or interrupted send can leave something).
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+/// Keeps [`HELD`] in step with the inputs Windows took.
+fn track(sent: &[INPUT]) {
+    let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+    for input in sent {
+        let change = if input.r#type == INPUT_KEYBOARD {
+            // SAFETY: keyboard inputs are built with the `ki` member.
+            let ki = unsafe { input.Anonymous.ki };
+            if ki.dwFlags.contains(KEYEVENTF_UNICODE) || ki.wVk.0 == 0 {
+                None
+            } else {
+                Some((Held::Key(ki.wVk.0), !ki.dwFlags.contains(KEYEVENTF_KEYUP)))
+            }
+        } else if input.r#type == INPUT_MOUSE {
+            // SAFETY: mouse inputs are built with the `mi` member.
+            let flags = unsafe { input.Anonymous.mi.dwFlags };
+            [
+                (MOUSEEVENTF_LEFTDOWN, Button::Left, true),
+                (MOUSEEVENTF_LEFTUP, Button::Left, false),
+                (MOUSEEVENTF_RIGHTDOWN, Button::Right, true),
+                (MOUSEEVENTF_RIGHTUP, Button::Right, false),
+                (MOUSEEVENTF_MIDDLEDOWN, Button::Middle, true),
+                (MOUSEEVENTF_MIDDLEUP, Button::Middle, false),
+            ]
+            .into_iter()
+            .find(|(f, _, _)| flags.contains(*f))
+            .map(|(_, b, down)| (Held::Mouse(b), down))
+        } else {
+            None
+        };
+        match change {
+            Some((what, true)) if !held.contains(&what) => held.push(what),
+            Some((what, false)) => held.retain(|h| *h != what),
+            _ => {}
+        }
+    }
+}
+
+/// Lets go of every key and button Bhippi still holds (computer use was
+/// stopped mid-action). Returns how many it let go of. Keys the user
+/// holds are left alone.
+pub fn release_held() -> usize {
+    let held: Vec<Held> = std::mem::take(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner));
+    let ups: Vec<INPUT> = held
+        .iter()
+        .map(|h| match *h {
+            Held::Key(vk) => {
+                let flags = if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+                key(vk, 0, flags | KEYEVENTF_KEYUP)
+            }
+            Held::Mouse(b) => mouse(button_flags(b).1, 0, 0, 0),
+        })
+        .collect();
+    if !ups.is_empty() {
+        // SAFETY: a slice of fully initialised inputs.
+        unsafe { SendInput(&ups, std::mem::size_of::<INPUT>() as i32) };
+    }
+    held.len()
+}
+
+/// Where the pointer is now.
+pub fn cursor_pos() -> Option<(i32, i32)> {
+    let mut point = POINT::default();
+    // SAFETY: writes into our POINT.
+    unsafe { GetCursorPos(&mut point) }.ok().map(|_| (point.x, point.y))
+}
+
 fn send(inputs: &[INPUT]) -> Result<(), String> {
     if inputs.is_empty() {
         return Ok(());
     }
     // SAFETY: a slice of fully initialised inputs.
     let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+    track(&inputs[..(sent as usize).min(inputs.len())]);
     if sent as usize == inputs.len() {
         Ok(())
     } else {
@@ -190,7 +270,8 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: i32) -> INPUT {
                 mouseData: data as u32,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                // Marks it as Bhippi's, so the stop watch never mistakes it for the user.
+                dwExtraInfo: crate::stop::INJECT_TAG,
             },
         },
     }
@@ -205,7 +286,7 @@ fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
                 wScan: scan,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: crate::stop::INJECT_TAG,
             },
         },
     }
@@ -217,7 +298,7 @@ pub fn move_to(x: i32, y: i32) -> Result<(), String> {
     send(&[mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)])
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Button {
     Left,
     Right,
@@ -266,6 +347,12 @@ pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
 
 /// Types text as Unicode key presses (Enter for line breaks).
 pub fn type_text(text: &str) -> Result<(), String> {
+    type_text_while(text, &|| true)
+}
+
+/// Like [`type_text`], checking `go_on` between short bursts: typing ends
+/// within a few characters once it says no (computer use was stopped).
+pub fn type_text_while(text: &str, go_on: &dyn Fn() -> bool) -> Result<(), String> {
     let mut inputs = Vec::with_capacity(text.len() * 2);
     for unit in text.replace("\r\n", "\n").encode_utf16() {
         if unit == u16::from(b'\n') {
@@ -276,7 +363,10 @@ pub fn type_text(text: &str) -> Result<(), String> {
             inputs.push(key(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
         }
     }
-    for chunk in inputs.chunks(64) {
+    for chunk in inputs.chunks(16) {
+        if !go_on() {
+            return Err("Stopped by the user.".into());
+        }
         send(chunk)?;
     }
     Ok(())
@@ -379,7 +469,15 @@ pub fn input_desktop_is_default() -> bool {
 
 /// Presses each combo: keys down in order, up in reverse.
 pub fn press(combos: &[crate::keys::Combo]) -> Result<(), String> {
+    press_while(combos, &|| true)
+}
+
+/// Like [`press`], checking `go_on` before each combo.
+pub fn press_while(combos: &[crate::keys::Combo], go_on: &dyn Fn() -> bool) -> Result<(), String> {
     for combo in combos {
+        if !go_on() {
+            return Err("Stopped by the user.".into());
+        }
         let flag =
             |vk: u16| if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
         let mut inputs: Vec<INPUT> = combo.keys.iter().map(|vk| key(*vk, 0, flag(*vk))).collect();

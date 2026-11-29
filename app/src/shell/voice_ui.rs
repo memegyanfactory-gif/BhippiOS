@@ -227,8 +227,8 @@ impl Shell {
             }
             VoiceEvent::Wake(WakeEvent::End) => {
                 // The stop phrase also takes the PC back from the Orchestrator.
-                let said = format!("\"{}\"", self.voice.settings.stop_phrase);
-                self.stop_computer(&said, cx);
+
+                self.stop_computer(bhippi_computer::stop::StopCause::StopPhrase, cx);
                 if let Some(service) = &self.voice.service {
                     service.stop_speaking();
                 }

@@ -376,6 +376,8 @@ fn open_main(start: MainStart, cx: &mut App) {
         let projects_root = Arc::new(move || shell::projects_root(&root_store));
         // Computer use for the Orchestrator: off until Settings › Computer use.
         let computer = shell::computer::controller(store.clone());
+        // Approval cards for headless app runs and computer use's downloads.
+        let approvals = Arc::new(bhippi_mcp::Approvals::new());
         // The browser's tabs are child windows of this window.
         splash::boot::say("Starting the MCP server");
         let (web, mcp) = browser::start(
@@ -385,6 +387,7 @@ fn open_main(start: MainStart, cx: &mut App) {
             &core,
             projects_root,
             Some(computer.clone()),
+            approvals.clone(),
         );
         let projects = store
             .lock()
@@ -401,6 +404,7 @@ fn open_main(start: MainStart, cx: &mut App) {
             shell.set_mcp(mcp);
             shell.set_quiet(smoke_run);
             shell.set_computer(computer, window, cx);
+            shell.set_approvals(approvals, window, cx);
             // The smoke run never starts voice, so it never opens the mic.
             if !smoke_run {
                 shell.start_voice(window, cx);

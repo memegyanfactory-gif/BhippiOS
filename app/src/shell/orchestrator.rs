@@ -828,6 +828,10 @@ impl Shell {
                 let id = chat_id.to_string();
                 self.workspace.update(cx, |w, _| w.core().close_chat(&id));
             }
+            ChatViewEvent::Request(bhippi_ui::ChatRequest::AllowComputer) => {
+                let id = chat_id.to_string();
+                self.allow_computer(&id, cx);
+            }
             // The bubble has no Session pane; subagents show in the app
             // window. Its compact view has no title menu, home or panels.
             ChatViewEvent::Close

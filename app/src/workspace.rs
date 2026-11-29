@@ -236,6 +236,8 @@ pub enum WorkspaceEvent {
     Dictate(Entity<ChatView>),
     /// Dictation into a composer was stopped there (Enter, Esc, the mic).
     StopDictation { cancel: bool },
+    /// Let this chat use the computer again (its "Stopped: …" notice).
+    AllowComputer(String),
 }
 
 /// One chat on screen, with its own live view.
@@ -1631,6 +1633,10 @@ impl Workspace {
                 // "See all" in the composer's usage popover: that provider's tab.
                 ChatRequest::OpenUsage { agent_id } => {
                     self.open_usage(agent_id.clone(), window, cx);
+                }
+                // "Stopped: …" › Allow again: computer use belongs to the shell.
+                ChatRequest::AllowComputer => {
+                    cx.emit(WorkspaceEvent::AllowComputer(chat_id.to_string()));
                 }
             },
         }

@@ -151,6 +151,9 @@ pub enum ChatRequest {
     OpenUsage { agent_id: Option<String> },
     /// Open Settings › Voice (the composer's dictation hint).
     VoiceSettings,
+    /// Let this chat use the computer again after the user stopped it
+    /// (the "Stopped: …" notice's Allow again).
+    AllowComputer,
 }
 
 /// Made-up states for the smoke run's screenshots (in memory only).
@@ -193,6 +196,11 @@ pub enum ChatDemo {
     PlanLive,
     /// The QA button's second pass running after a first that fixed something.
     Qa,
+    /// A finished turn that ran Blender headless and ImageMagick (made-up
+    /// output), the Blender run opened.
+    AppsHeadless,
+    /// Computer use the user stopped by moving the mouse: the notice.
+    ComputerStopped,
     /// Two finished turns; the newest message's action row shown (as on hover).
     MessageActions,
     /// The same with its Rewind menu open.
@@ -1105,6 +1113,8 @@ impl ChatView {
                 events.extend(earlier);
                 events.extend(demo::finished_turn(now));
             }
+            ChatDemo::AppsHeadless => events.extend(demo::apps_turn(now)),
+            ChatDemo::ComputerStopped => events.extend(demo::computer_stopped_turn(now)),
             ChatDemo::Tasks => {
                 events.extend(earlier);
                 events.extend(demo::tasks_turn(now));
@@ -1219,8 +1229,12 @@ impl ChatView {
             self.steer_demo = true;
             self.placeholder_busy = None;
         }
-        if demo == ChatDemo::Steps {
-            self.expanded.extend(demo::finished_open_keys());
+        if matches!(demo, ChatDemo::Steps | ChatDemo::AppsHeadless) {
+            self.expanded.extend(if demo == ChatDemo::Steps {
+                demo::finished_open_keys()
+            } else {
+                demo::apps_open_keys()
+            });
             self.rows.clear();
             self.item_rows.clear();
             self.rebuild_rows(0);
@@ -2647,6 +2661,9 @@ impl ChatView {
                     .into_any_element()
             }
             TranscriptItem::Subagents(group) => self.render_subagents(group, ix, &theme, cx),
+            TranscriptItem::ComputerStopped(reason) => {
+                computer_stopped(reason, ix, &theme, cx).into_any_element()
+            }
         };
         // The find bar's current match is marked.
         let content = if self.find_current() == Some(ix) && block.unwrap_or(0) == 0 {
@@ -3116,6 +3133,57 @@ fn approval_card(
             card.child(div().text_size(px(TEXT_META)).text_color(color).child(label))
         }
     }
+}
+
+/// "Stopped: you moved the mouse", with Allow again (this chat's computer
+/// use stays off until then).
+fn computer_stopped(
+    reason: &str,
+    ix: usize,
+    theme: &Theme,
+    cx: &mut Context<ChatView>,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .w_full()
+        .px_3()
+        .py_2()
+        .rounded(px(RADIUS))
+        .bg(theme.warn_soft)
+        .text_size(px(14.))
+        .line_height(relative(1.5))
+        .child(div().flex_none().child(icon(Icon::Stop).text_color(theme.warn)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text)
+                        .child(format!("Stopped: {reason}")),
+                )
+                .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(
+                    "Computer use let go of the mouse and keyboard and stays off for this chat \
+                     until you allow it again.",
+                )),
+        )
+        .child(
+            pill_button(
+                format!("computer-allow-{ix}"),
+                "Allow again",
+                theme.bg,
+                theme.text,
+                Some(theme.border),
+            )
+            .on_click(cx.listener(|_, _, _, cx| {
+                cx.emit(ChatViewEvent::Request(ChatRequest::AllowComputer));
+            })),
+        )
 }
 
 fn error_notice(error: &ErrorNotice, theme: &Theme) -> impl IntoElement {

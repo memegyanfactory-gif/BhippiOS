@@ -191,6 +191,14 @@ impl ChatHub {
             .ok_or_else(|| HubError::UnknownProject(project_id.into()))
     }
 
+    /// Records an event the app writes into a chat's log (shown in its
+    /// transcript), e.g. `ComputerStopped`.
+    pub fn record_event(&self, chat_id: &str, event: AgentEvent) {
+        if self.chat(chat_id).is_ok() {
+            self.inner.record(chat_id, event);
+        }
+    }
+
     /// Tells the UI to catch up.
     pub fn notify(&self, notice: HubNotice) {
         let _ = self.inner.notices.0.try_send(notice);

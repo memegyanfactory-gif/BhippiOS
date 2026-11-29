@@ -56,7 +56,8 @@ pub fn run(url: &str, token: &str) -> io::Result<()> {
 /// One `POST` on a fresh connection; the status and body.
 pub fn post(host: &str, path: &str, token: &str, body: &str) -> io::Result<(u16, String)> {
     let mut stream = TcpStream::connect(host)?;
-    stream.set_read_timeout(Some(Duration::from_secs(120)))?;
+    // Long enough for a headless app run (up to an hour) or an approval card.
+    stream.set_read_timeout(Some(Duration::from_secs(3900)))?;
     let request = format!(
         "POST {path} HTTP/1.1\r\nHost: {host}\r\nAuthorization: Bearer {token}\r\n\
          Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n\

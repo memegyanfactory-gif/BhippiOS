@@ -791,8 +791,10 @@ pub struct AllTools {
     pub browser: Option<crate::BrowserTools>,
     /// Read per request, so the setting applies at once.
     pub browser_enabled: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Computer use (the Orchestrator only, while the user has it on).
+    /// Computer use (the Orchestrator, and chats when allowed, while the user has it on).
     pub computer: Option<crate::ComputerTools>,
+    /// Other apps (list, launch, headless runs) while the user allows it.
+    pub apps: Option<crate::AppTools>,
 }
 
 impl ToolSet for AllTools {
@@ -803,6 +805,9 @@ impl ToolSet for AllTools {
         }
         if let Some(computer) = &self.computer {
             tools.extend(computer.list(caller));
+        }
+        if let Some(apps) = &self.apps {
+            tools.extend(apps.list(caller));
         }
         tools
     }
@@ -823,6 +828,9 @@ impl ToolSet for AllTools {
             return Some(output);
         }
         if let Some(output) = self.computer.as_ref().and_then(|c| c.call(caller, name, args)) {
+            return Some(output);
+        }
+        if let Some(output) = self.apps.as_ref().and_then(|a| a.call(caller, name, args)) {
             return Some(output);
         }
         let browser = self.browser.as_ref()?;

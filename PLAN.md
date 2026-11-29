@@ -152,7 +152,7 @@ Bhippi OS opens full-window into a **desktop**, not a chat. Projects open as Cla
 
 **Computer use** (Settings → Computer use, off by default)
 - When on, the Orchestrator can operate the PC itself for tasks that have no better route: it takes screenshots, moves the mouse, clicks and types, using a model that supports computer control. Preferred order stays: project tools → built-in browser → computer use last.
-- Guard rails: a visible border and banner while it is in control; pressing Esc three times or saying "Chamunda end" stops it instantly; it never types passwords, payment details or one-time codes; purchases, sending messages, deleting files and system settings always ask first; an allow-list of apps it may touch.
+- Guard rails: a visible border and banner while it is in control; moving the mouse, pressing Esc twice or saying "Chamunda stop" stops it instantly (2026-11-29; was Esc three times); it never types passwords, payment details or one-time codes; purchases, sending messages, deleting files and system settings always ask first; an allow-list of apps it may touch.
 - Windows blocks simulated input into elevated (administrator) windows and the secure desktop; those stay manual.
 
 ## 3. Tech stack

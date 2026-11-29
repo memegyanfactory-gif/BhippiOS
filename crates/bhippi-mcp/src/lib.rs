@@ -12,6 +12,8 @@
 //! - [`bridge`]: a stdio-to-HTTP bridge for agents that only start stdio
 //!   MCP servers (`bhippi --mcp-bridge <url>`, token in `BHIPPI_MCP_TOKEN`).
 
+pub mod approvals;
+pub mod apps;
 pub mod bridge;
 pub mod chats;
 pub mod computer;
@@ -20,6 +22,8 @@ pub mod rpc;
 mod scripts;
 pub mod tools;
 
+pub use approvals::{ApprovalAnswer, ApprovalPrompt, Approvals};
+pub use apps::{AppTools, AppsOps, SystemApps};
 pub use chats::{AllTools, ChatOps, ChatTools, CoreChatOps};
 pub use computer::{ComputerOps, ComputerTools};
 pub use http::McpServer;

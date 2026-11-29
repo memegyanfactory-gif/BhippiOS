@@ -38,6 +38,9 @@ pub enum TranscriptItem {
     /// The subagents a turn started ("2 subagents working"), by task id;
     /// their state is in [`Transcript::task`].
     Subagents(SubagentGroup),
+    /// "Stopped: you moved the mouse": the user took the PC back from this
+    /// chat's computer use (with Allow again).
+    ComputerStopped(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -937,6 +940,9 @@ impl Transcript {
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
             )),
+            AgentEvent::ComputerStopped { reason } => {
+                Some(self.push(None, TranscriptItem::ComputerStopped(reason.clone())))
+            }
         }
     }
 
@@ -1214,7 +1220,8 @@ impl Transcript {
                 | TranscriptItem::AccountNotice(_)
                 | TranscriptItem::AccountChange(_)
                 | TranscriptItem::Handoff(_)
-                | TranscriptItem::HandoffReport(_) => continue,
+                | TranscriptItem::HandoffReport(_)
+                | TranscriptItem::ComputerStopped(_) => continue,
             };
             self.index.insert(key, ix);
         }

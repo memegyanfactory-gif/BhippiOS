@@ -174,7 +174,7 @@ impl Section {
             Self::ArchivedChats => "Chats put away, and when that happens on its own.",
             Self::Providers => "The agent CLIs Bhippi runs, their sign-ins, accounts and models.",
             Self::McpServers => "Extra tools every agent gets, next to Bhippi's own.",
-            Self::ComputerUse => "Let the Orchestrator see and operate this PC.",
+            Self::ComputerUse => "Let agents operate this PC and use its other apps.",
             Self::Orchestrator => "The lead agent above every project.",
             Self::Memory => "What Bhippi remembers about you, kept on this PC.",
             Self::Voice => "Talk to the Orchestrator, a wake word and dictation.",
@@ -1200,7 +1200,10 @@ impl Shell {
             web.host.set_downloads_dir(crate::prefs::downloads_dir(&self.store));
             web.host.sites().set_always(Vec::new());
         }
-        self.stop_computer("settings were reset", cx);
+        self.stop_computer(
+            bhippi_computer::stop::StopCause::Other("Settings were reset".into()),
+            cx,
+        );
         let section = self.settings.section;
         self.settings.notice = Some((section, text));
         cx.notify();
@@ -1957,6 +1960,11 @@ mod tests {
         bhippi_github::LOGIN_KEY,
         bhippi_computer::ENABLED_KEY,
         bhippi_computer::ALLOW_KEY,
+        bhippi_computer::ANY_APP_KEY,
+        bhippi_computer::REFUSE_SENSITIVE_KEY,
+        bhippi_computer::DOWNLOADS_RUN_KEY,
+        bhippi_computer::CHATS_KEY,
+        bhippi_computer::APPS_KEY,
         bhippi_core::orchestrator::AGENT_KEY,
         bhippi_core::orchestrator::MODEL_KEY,
         bhippi_core::orchestrator::MAX_CHILDREN_KEY,
