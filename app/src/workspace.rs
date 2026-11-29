@@ -2079,9 +2079,31 @@ fn coalesce_deltas(batch: Vec<CoreUpdate>) -> Vec<CoreUpdate> {
 /// One line describing an event for Mission Control, if it is worth showing.
 fn activity_line(event: &AgentEvent) -> Option<String> {
     let line = match event {
+        // Claude's own words for what it is doing right now.
+        AgentEvent::Activity { text: Some(text) } => text.clone(),
+        // The turn's one-line summary (Claude), or what it needs from the user.
+        AgentEvent::TurnSummary { detail, needs_action } => match needs_action {
+            Some(need) if !need.trim().is_empty() => format!("Needs you: {need}"),
+            _ => detail.clone(),
+        },
         AgentEvent::UserMessage { text, .. } => format!("You: {text}"),
         AgentEvent::MessageDone { text, .. } => text.clone(),
-        AgentEvent::ToolStart { title, .. } => title.clone(),
+        // A step in words ("Read src/hook.rs", a command's own description),
+        // never the raw command line.
+        AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
+            let call = bhippi_ui::transcript::ToolCall {
+                tool_call_id: tool_call_id.clone(),
+                kind: *kind,
+                title: title.clone(),
+                input: input.clone(),
+                output: String::new(),
+                state: bhippi_ui::transcript::ToolState::Running,
+            };
+            if bhippi_ui::steps::is_task_list_update(&call) {
+                return None;
+            }
+            bhippi_ui::steps::step_label(&call).plain()
+        }
         AgentEvent::ApprovalRequest { title, .. } => format!("Needs approval: {title}"),
         AgentEvent::Question { questions, .. } => {
             format!("Asks: {}", questions.first().map_or("", |q| q.question.as_str()))
@@ -2091,14 +2113,46 @@ fn activity_line(event: &AgentEvent) -> Option<String> {
         _ => return None,
     };
     let first = line.lines().map(str::trim).find(|l| !l.is_empty())?;
-    Some(plain_text(first).chars().take(140).collect())
+    let plain = plain_text(first);
+    let plain = plain.trim();
+    (!plain.is_empty()).then(|| plain.chars().take(140).collect())
 }
 
-/// A markdown line as plain text: no emphasis, code ticks, heading or list markers.
+/// A markdown line as plain text: no emphasis, code ticks, heading or list
+/// markers; a link shows only its text (`[plan.md](file:///…)` → `plan.md`)
+/// and bare file URLs are left out.
 fn plain_text(line: &str) -> String {
     let line = line.trim_start_matches(['#', '>', ' ']);
     let line = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")).unwrap_or(line);
-    line.replace("**", "").replace("__", "").replace('`', "")
+    // [text](target) → text
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let link = after.find("](").and_then(|close| {
+            let target = &after[close + 2..];
+            target.find(')').map(|end| (close, close + 2 + end + 1))
+        });
+        match link {
+            Some((close, consumed)) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&after[..close]);
+                rest = &after[consumed..];
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    let words: Vec<&str> = out
+        .split_whitespace()
+        .filter(|w| {
+            !w.trim_matches(|c| c == '(' || c == ')').to_ascii_lowercase().starts_with("file:")
+        })
+        .collect();
+    words.join(" ").replace("**", "").replace("__", "").replace('`', "")
 }
 
 impl Render for Workspace {
@@ -2255,6 +2309,45 @@ mod tests {
             None
         );
         assert_eq!(activity_line(&done(&"x".repeat(500))).map(|l| l.len()), Some(140));
+    }
+
+    #[test]
+    fn mission_control_lines_say_what_a_chat_does_in_words() {
+        // A raw command becomes its step label (the command's own description).
+        let bash = AgentEvent::ToolStart {
+            tool_call_id: "t".into(),
+            kind: bhippi_protocol::ToolKind::Bash,
+            title: "cd \"/d/Projects/Page maker\" && cargo add -p pm-app pm-render".into(),
+            input: Some(
+                r#"{"command":"cd \"/d/Projects/Page maker\" && cargo add -p pm-app pm-render","description":"Add pm-render to the app"}"#
+                    .into(),
+            ),
+        };
+        let line = activity_line(&bash).unwrap();
+        assert!(line.contains("Add pm-render to the app"), "{line}");
+        assert!(!line.contains("cd \""), "{line}");
+        // Links show their text; file URLs go.
+        let done = AgentEvent::MessageDone {
+            message_id: "m".into(),
+            text: "Reviewed [youtube_improvement_plan.md](file:///C:/Users/a/plan.md) against types.rs".into(),
+        };
+        assert_eq!(
+            activity_line(&done).as_deref(),
+            Some("Reviewed youtube_improvement_plan.md against types.rs")
+        );
+        // Claude's live label and turn summary win when they come.
+        let live = AgentEvent::Activity { text: Some("Adding the render crate".into()) };
+        assert_eq!(activity_line(&live).as_deref(), Some("Adding the render crate"));
+        let summary = AgentEvent::TurnSummary {
+            detail: "pm-render added; builds".into(),
+            needs_action: None,
+        };
+        assert_eq!(activity_line(&summary).as_deref(), Some("pm-render added; builds"));
+        let needs = AgentEvent::TurnSummary {
+            detail: "done".into(),
+            needs_action: Some("approve the release build".into()),
+        };
+        assert_eq!(activity_line(&needs).as_deref(), Some("Needs you: approve the release build"));
     }
 
     #[test]
