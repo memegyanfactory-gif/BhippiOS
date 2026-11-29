@@ -110,10 +110,14 @@ pub enum Icon {
     ArrowDown,
     /// A phone (Settings › Phone, the title bar's "Phone connected").
     Smartphone,
+    /// An outlined star: make a model a favourite (the model picker).
+    Star,
+    /// A filled star: a favourite model.
+    StarFilled,
 }
 
 impl Icon {
-    pub const ALL: [Self; 85] = [
+    pub const ALL: [Self; 87] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -199,6 +203,8 @@ impl Icon {
         Self::Fork,
         Self::ArrowDown,
         Self::Smartphone,
+        Self::Star,
+        Self::StarFilled,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -289,6 +295,8 @@ impl Icon {
             Self::Fork => "fork",
             Self::ArrowDown => "arrow-down",
             Self::Smartphone => "smartphone",
+            Self::Star => "star",
+            Self::StarFilled => "star-filled",
         }
     }
 
@@ -498,6 +506,12 @@ impl Icon {
             }
             Self::Smartphone => {
                 r#"<rect width="12" height="20" x="6" y="2" rx="2.5"/><path d="M11 18h2"/>"#
+            }
+            Self::Star => {
+                r#"<path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9z"/>"#
+            }
+            Self::StarFilled => {
+                r##"<path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9z" fill="#000"/>"##
             }
         }
     }

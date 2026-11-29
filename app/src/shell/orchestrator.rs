@@ -681,11 +681,13 @@ impl Shell {
             mode: chat.mode,
             account: workspace.choice_account(&chat_id, &chat.agent_id),
         };
+        let favorites = crate::prefs::favorite_models(&self.store);
         view.update(cx, |view, cx| {
             let started = !view.transcript().is_empty();
             view.set_providers(providers, cx);
             view.set_choice(choice, cx);
             view.set_chat_started(started, cx);
+            view.set_favorite_models(favorites, cx);
         });
     }
 
@@ -756,6 +758,12 @@ impl Shell {
                     });
                 }
                 self.push_orchestrator_choice(cx);
+            }
+            ChatViewEvent::ToggleFavoriteModel { agent_id, model_id } => {
+                crate::prefs::toggle_favorite_model(&self.store, agent_id, model_id);
+                self.push_orchestrator_choice(cx);
+                // The main window's composers star it too.
+                self.workspace.update(cx, |w, cx| w.push_composer_state(cx));
             }
             ChatViewEvent::ChooseMode(mode) => {
                 if let Ok(chat) = hub.chat(chat_id) {

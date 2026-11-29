@@ -1022,11 +1022,12 @@ impl Workspace {
 
     /// Gives every pane's composer the providers it can offer and the chat's
     /// current choice. Called whenever either changes.
-    pub(super) fn push_composer_state(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn push_composer_state(&mut self, cx: &mut Context<Self>) {
         let providers = self.provider_options();
         // Agents switched off in Settings › Providers are not offered, except
         // to a chat that already uses one.
         let off = crate::prefs::providers_off(&self.store);
+        let favorites = crate::prefs::favorite_models(&self.store);
 
         for pane in &self.panes {
             let Some(chat) = self.chats.iter().find(|c| c.id == pane.chat_id) else { continue };
@@ -1049,6 +1050,7 @@ impl Workspace {
                 view.set_providers(providers, cx);
                 view.set_choice(choice, cx);
                 view.set_chat_started(started, cx);
+                view.set_favorite_models(favorites.clone(), cx);
             });
         }
         self.push_limits(cx);
@@ -1564,6 +1566,10 @@ impl Workspace {
                     cx,
                 );
                 self.pin_account(chat_id, account.as_deref());
+                self.push_composer_state(cx);
+            }
+            ChatViewEvent::ToggleFavoriteModel { agent_id, model_id } => {
+                crate::prefs::toggle_favorite_model(&self.store, agent_id, model_id);
                 self.push_composer_state(cx);
             }
             ChatViewEvent::ChooseMode(mode) => {

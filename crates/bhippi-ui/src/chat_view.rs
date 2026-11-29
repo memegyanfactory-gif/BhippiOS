@@ -258,6 +258,12 @@ pub enum ChatViewEvent {
     },
     /// The user picked a permission mode from the composer's mode control.
     ChooseMode(PermissionMode),
+    /// The user starred or unstarred a model in the picker (the view shows
+    /// it at once; the host saves it and passes it to every view).
+    ToggleFavoriteModel {
+        agent_id: String,
+        model_id: String,
+    },
     /// Install, sign in to, or update this provider.
     OpenProviderSetup {
         agent_id: String,
@@ -676,6 +682,13 @@ impl ChatView {
 
     /// True once a chat has started. Every provider stays pickable; the
     /// picker notes that a new provider picks the chat up with a summary.
+    /// The user's favourite models (keys from [`crate::favorite_key`]),
+    /// starred and listed first in the picker.
+    pub fn set_favorite_models(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        self.picker.set_favorites(keys);
+        cx.notify();
+    }
+
     pub fn set_chat_started(&mut self, started: bool, cx: &mut Context<Self>) {
         self.picker.set_started(started);
         cx.notify();
