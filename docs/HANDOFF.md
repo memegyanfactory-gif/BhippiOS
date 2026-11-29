@@ -86,6 +86,12 @@ content with sideways scroll; steady scrollbar while streaming; looping animatio
 ~30 fps ticker; Phone mode (`docs/phone-mode-plan.md`, crate `bhippi-phone`) — not yet tried
 with a real phone.
 
+Token overhead (2026-11-29, `docs/token-audit.md`): Bhippi's MCP tools and instructions per
+request cut by about half (project chat 3,065 → 1,465 est. tokens), Claude runs with
+`ENABLE_TOOL_SEARCH=true`, and `chats::tests::token_budget_per_chat_kind` fails when a project
+chat's tools pass 1,600 est. tokens. New tools: one-sentence descriptions, shared rules in the
+server instructions, gated by settings.
+
 Smoke data folders are now unique per run (no more PID reuse); `%TEMP%hippi-smoke-*` were
 cleaned on 2026-11-28.
 

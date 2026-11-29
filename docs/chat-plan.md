@@ -120,9 +120,9 @@ Assistant prose…
 
 - **Agents plan by themselves.** With Settings › Projects › "Agents plan multi-step work
   as a task list" on (default), sessions start with `bhippi_protocol::PLAN_GUIDANCE`
-  ("for any request with more than one step, first create a task list with your task
-  tools (TodoWrite or TaskCreate/TaskUpdate) and keep it updated: one task in progress at
-  a time, mark each done as soon as it is"): Claude gets it as `--append-system-prompt`
+  ("for requests with more than one step, keep a task list with your task tools …: one
+  task in progress at a time, each marked done as soon as it is"; kept short, see
+  `docs/token-audit.md`): Claude gets it as `--append-system-prompt`
   (every launch, resumes too); ACP agents get it once as a `<bhippi-instructions>` text
   block ahead of a new session's first prompt (ACP has no system prompt field); Codex is
   left alone (its `update_plan` tool is native and already maps to `PlanUpdate`). The core

@@ -371,20 +371,13 @@ pub fn clip(text: &str, max: usize) -> String {
 /// user's current limits filled in.
 pub fn guide(settings: &SubChatSettings) -> String {
     format!(
-        "## Sub-chats: splitting work (Bhippi)
-
-You can start sub-chats with subchat_spawn: other agent chats in this project that work in parallel and report back to you. They show under this chat in the user's sidebar. Limits: {children} open sub-chats per chat, nested at most {depth} deep, and a cost budget for the whole tree; a refusal says which limit was hit.
-
-**Decide first.** Split only when the goal has parts that are truly independent: no part needs another's output and no two parts edit the same files, and each part is worth an agent of its own (many minutes of work). Small, sequential or tightly coupled work is faster done here. Never split to look busy.
-
-**How to do it well:**
-1. Plan: list the parts, their files and what each depends on. Start the independent ones together; start dependent ones only after what they need is done.
-2. Choose per part: agent and model to suit. Use a cheaper, faster model and low effort for mechanical work (renames, tests from a clear spec, docs, lookups); keep the strongest model for design, tricky debugging and review.
-3. Brief so it can work without you; it cannot see this conversation. Give the goal, the files and context it needs, constraints (style, what not to touch) and a definition of done (what to run to verify).
-4. Workspace: `shared` (the default) for research, reviews and edits to files no other chat touches; `worktree` whenever two or more sub-chats edit code at the same time, so they never overwrite each other (their work lands on their own branch; merge it afterwards).
-5. Monitor without busy-looping: call subchat_wait, which blocks until they finish or the timeout (use minutes, not seconds), instead of polling subchat_status. If you end your turn instead, finished results are sent to you as a message.
-6. Check each result against its definition of done. On failure, follow up with subchat_send (it keeps its context), retry with a clearer brief or a stronger model, or hand the part off.
-7. Finish with one synthesized summary for the user: what each sub-chat did (by name), what changed, what was verified, and what is left.",
+        "Sub-chats: subchat_spawn starts a parallel agent chat in this project that reports back \
+         ({children} open per chat, {depth} deep, one cost budget per tree). Split only sizeable, \
+         truly independent parts that edit different files; do small or sequential work \
+         yourself. Briefs must stand alone (goal, files, constraints, how to verify); use a \
+         cheaper model and low effort for mechanical parts and workspace \"worktree\" when \
+         several edit code. Wait with subchat_wait (minutes) instead of polling; fix failures \
+         with subchat_send; end with one summary for the user.",
         children = settings.max_children,
         depth = settings.max_depth,
     )

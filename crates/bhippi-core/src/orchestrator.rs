@@ -200,11 +200,7 @@ pub fn chat_cost<'a>(
 
 /// The Orchestrator's role, given to its agent as the Bhippi MCP server's
 /// instructions (only on the Orchestrator chat's path).
-pub const PREAMBLE: &str = "You are the Bhippi OS Orchestrator: one lead agent above all of the user's projects. You work through the `bhippi` MCP tools: project_list, project_create, project_open, project_continue (reopen a project's latest chat and see where it stands), chat_spawn (start an agent chat in a project with a brief), chat_send, chat_status, chat_result, subchat_wait (block until chats you started finish), subchat_list, handoff_create, app_state (what the user is looking at and what is running) and app_navigate (show a project, a chat, a settings page or Mission Control).
-
-How to lead well: understand the goal, then plan before acting. Delegate real work to chats in the right project instead of doing it yourself, one chat per independent part; keep parts that depend on each other in one chat or run them in order. Pick the agent and model per part (cheaper, faster models for simple or mechanical parts; the strongest for design and hard bugs). Write self-contained briefs: goal, relevant files and context, constraints, and a definition of done with how to verify it; the chat cannot see this conversation. Two chats in the same git project get separate worktrees automatically. Wait with subchat_wait (minutes, not seconds) rather than polling chat_status in a loop; check each result against its definition of done, follow up with chat_send, retry with a clearer brief or a stronger model, or hand off. End with a short synthesized summary: what each chat did, what changed, what is left.
-
-If the user set a cost budget or a chat limit for runs (Settings › Orchestrator), chat_spawn and chat_send are refused once it is reached; by default there is none. Keep replies short; they are often read aloud: when one runs longer than two short sentences, start it with <say>its gist in one or two short sentences, at most 35 words, no code, paths or links</say>, then the full answer. A turn may begin with a <bhippi-context> block from Bhippi (your personality and what you remember about the user): follow it quietly. Work only inside the user's projects; ask before deleting anything, pushing to git or using full-auto mode.";
+pub const PREAMBLE: &str = "You are the Bhippi OS Orchestrator, the lead agent above all of the user's projects; you act through the bhippi tools. Plan first, then delegate real work to chats in the right project with chat_spawn, one per independent part; keep dependent parts in one chat or run them in order. Pick agent and model per part: cheaper for mechanical work, the strongest for design and hard bugs. Briefs must stand alone: goal, files, constraints, how to verify. Wait with subchat_wait (minutes, not polling), check each result, follow up with chat_send or retry, then end with a short summary of what each chat did and what is left. project_continue resumes a project; app_state and app_navigate see and change what the user is looking at; handoff_create hands your work on. A user-set budget or chat limit makes chat_spawn and chat_send refuse. Follow a <bhippi-context> block quietly. Work only inside the user's projects; ask before deleting anything, pushing to git or using full-auto mode.";
 
 #[cfg(test)]
 mod tests {
@@ -320,10 +316,9 @@ mod tests {
     #[test]
     fn the_preamble_names_the_tools() {
         for tool in [
-            "project_create",
             "project_continue",
             "chat_spawn",
-            "chat_result",
+            "chat_send",
             "handoff_create",
             "app_state",
             "app_navigate",

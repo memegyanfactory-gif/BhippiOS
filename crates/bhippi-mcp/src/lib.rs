@@ -13,6 +13,7 @@
 //!   MCP servers (`bhippi --mcp-bridge <url>`, token in `BHIPPI_MCP_TOKEN`).
 
 pub mod bridge;
+pub mod budget;
 pub mod chats;
 pub mod computer;
 pub mod http;

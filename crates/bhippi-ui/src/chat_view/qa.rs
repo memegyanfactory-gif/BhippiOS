@@ -22,8 +22,9 @@ use crate::transcript::TranscriptItem;
 
 /// The start of every QA message.
 pub const TAG: &str = "[QA pass ";
-/// The longest request quoted into a QA prompt, in characters.
-const REQUEST_MAX: usize = 4000;
+/// The longest request quoted into a QA prompt, in characters. The agent
+/// has the whole request in its context already; the quote only points at it.
+const REQUEST_MAX: usize = 800;
 /// A turn at least this long (that edited files) is a big task.
 pub const BIG_TASK_SECS: u64 = 120;
 /// Width the QA button takes in the composer row (with its gap).
@@ -40,13 +41,11 @@ pub fn prompt(pass: u32, total: u32, request: &str) -> String {
         request.to_string()
     };
     format!(
-        "{TAG}{pass} of {total}] Quality check of your work on my last request.\n\n\
-         My request was:\n\"\"\"\n{request}\n\"\"\"\n\n\
-         Review what you did for this request against what it asks for. Look for concrete \
-         problems: bugs, missing pieces, UI issues, failing builds, tests or checks. Fix each \
-         problem you find, then re-run the relevant checks. Stay within the request: no new \
-         features. End your reply with one line on its own: \"No issues found\" if everything \
-         holds, or \"Fixed: <short list of what you fixed>\"."
+        "{TAG}{pass} of {total}] Check your work on my last request:\n\
+         \"\"\"\n{request}\n\"\"\"\n\
+         Find concrete problems (bugs, missing pieces, UI issues, failing builds, tests or \
+         checks), fix them and re-run the checks. No new features. End with one line: \
+         \"No issues found\" or \"Fixed: <short list>\"."
     )
 }
 
