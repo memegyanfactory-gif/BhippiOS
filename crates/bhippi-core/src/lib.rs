@@ -58,6 +58,7 @@ pub mod app_nav;
 pub mod brain;
 pub mod brief;
 pub mod checkpoints;
+pub mod commands;
 mod rewind;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
@@ -168,6 +169,8 @@ enum ChatCommand {
         target: ChatTarget,
         reply: Sender<Result<RewindOutcome, String>>,
     },
+    /// `/clear`, `/compact`, `/add-dir` (see [`commands`]).
+    Action(bhippi_protocol::ChatAction, ChatTarget),
     Close,
 }
 
@@ -1139,6 +1142,7 @@ impl Inner {
                 AgentEvent::MessageDelta { .. }
                     | AgentEvent::Activity { .. }
                     | AgentEvent::ThinkingProgress { .. }
+                    | AgentEvent::CommandsAvailable { .. }
             ) {
                 match store.append_event(chat_id, &event) {
                     Ok(n) => seq = Some(n),
@@ -1508,6 +1512,7 @@ impl Inner {
         if plan_tasks_on(&lock(&self.store)) {
             guidance.push(bhippi_protocol::PLAN_GUIDANCE);
         }
+        opts.add_dirs = self.chat_dirs(&target.chat_id);
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);
@@ -1825,6 +1830,10 @@ struct ChatActor {
     /// The Orchestrator's live session has the brain's context of this
     /// version (see [`brain_prefix`]); `None`: not yet.
     brain_sent: Option<u64>,
+    /// Commands that wait for the running turn to end (`/clear` sent mid-turn).
+    deferred: Vec<bhippi_protocol::ChatAction>,
+    /// Folders added with `/add-dir` the agent has not been told about yet.
+    dir_note: Vec<PathBuf>,
 }
 
 impl ChatActor {
@@ -2093,8 +2102,11 @@ impl ChatActor {
                     Some(seq) => lock(&self.inner.store).events_before(self.chat_id(), seq),
                     None => lock(&self.inner.store).list_events(self.chat_id()),
                 };
-                // What a rewind took back is not part of it any more.
-                bhippi_protocol::visible_events(history.unwrap_or_default())
+                // What a rewind took back is not part of it any more, nor
+                // what came before a `/clear`.
+                bhippi_protocol::since_last_clear(bhippi_protocol::visible_events(
+                    history.unwrap_or_default(),
+                ))
             };
             let text = if continuation {
                 continuation_message(&history(), &turn.text)
@@ -2103,6 +2115,11 @@ impl ChatActor {
                     .unwrap_or_else(|| turn.text.clone())
             } else {
                 turn.text.clone()
+            };
+            // Folders added with /add-dir since the agent last heard.
+            let text = match commands::dir_note(&mut self.dir_note) {
+                Some(note) => format!("{note}\n\n{text}"),
+                None => text,
             };
             // The Orchestrator: who it is, how to speak, what it remembers.
             let text = match brain_prefix(
@@ -2279,6 +2296,7 @@ impl ChatActor {
                 // Before recording, so whoever sees the turn end also sees the slot free.
                 self.release();
                 self.inner.status(self.chat_id(), status);
+                self.run_deferred().await;
                 self.pump().await;
             }
             // The agent went on by itself after a turn ended (messages sent
@@ -2332,6 +2350,11 @@ impl ChatActor {
                     .record(self.chat_id(), AgentEvent::AccountExhausted { reason, resets_at });
                 self.on_exhausted(reason, resets_at).await;
             }
+            Some(AgentEvent::CommandsAvailable { commands }) => {
+                let agent_id =
+                    self.session_target.as_ref().unwrap_or(&self.target).agent_id.clone();
+                self.inner.keep_commands(self.chat_id(), &agent_id, commands);
+            }
             Some(AgentEvent::UsageLimits { plan, windows }) => {
                 let agent_id =
                     self.session_target.as_ref().unwrap_or(&self.target).agent_id.clone();
@@ -2380,6 +2403,8 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         resuming: false,
         auto_allowed: 0,
         brain_sent: None,
+        deferred: Vec::new(),
+        dir_note: Vec::new(),
     };
 
     loop {
@@ -2435,6 +2460,9 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                 Ok(ChatCommand::Interrupt) => actor.on_interrupt().await,
                 Ok(ChatCommand::Rewind { message_id, scope, resend, target, reply }) => {
                     actor.on_rewind(message_id, scope, resend, target, reply).await;
+                }
+                Ok(ChatCommand::Action(action, target)) => {
+                    actor.on_action(action, target).await;
                 }
                 Ok(ChatCommand::StopTask(task_id)) => {
                     if let Some(handle) = &actor.session {

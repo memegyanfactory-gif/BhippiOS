@@ -488,6 +488,17 @@ pub enum AgentEvent {
     },
     /// The user stopped the running turn. Recorded by the core.
     TurnInterrupted,
+    /// The commands and skills the agent offers now (Claude Code's
+    /// `initialize` answer and `commands_changed`, ACP's
+    /// `available_commands_update`). Live only: the core keeps the latest
+    /// list per agent instead of in the chat's log.
+    CommandsAvailable {
+        commands: Vec<crate::AgentCommand>,
+    },
+    /// Written by the core (`/clear`): the agent starts a fresh session with
+    /// no memory of what came before (see [`crate::since_last_clear`]); the
+    /// transcript keeps showing it.
+    ConversationCleared,
     /// The agent compacted the conversation (Claude Code's
     /// `compact_boundary`): earlier messages now live on as a summary.
     Compacted {
@@ -626,6 +637,8 @@ impl AgentEvent {
             Self::ConversationRewound { .. } => "conversation-rewound",
             Self::TurnInterrupted => "turn-interrupted",
             Self::Compacted { .. } => "compacted",
+            Self::CommandsAvailable { .. } => "commands-available",
+            Self::ConversationCleared => "conversation-cleared",
         }
     }
 }
@@ -645,6 +658,8 @@ mod tests {
                 input: None,
             },
             AgentEvent::Status { status: ChatStatus::Waiting },
+            AgentEvent::ConversationCleared,
+            AgentEvent::CommandsAvailable { commands: Vec::new() },
             AgentEvent::AccountExhausted {
                 reason: ExhaustedReason::UsageLimit,
                 resets_at: Some(1),

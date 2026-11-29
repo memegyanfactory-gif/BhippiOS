@@ -4,6 +4,7 @@
 //! output into [`AgentEvent`], and the UI is a projection of that stream.
 
 mod adapter;
+mod commands;
 pub mod editor_context;
 mod events;
 mod limits;
@@ -13,6 +14,7 @@ mod rewind;
 pub mod spoken;
 
 pub use adapter::*;
+pub use commands::*;
 pub use events::*;
 pub use limits::*;
 pub use planets::*;

@@ -57,8 +57,13 @@ async fn timed<F: Future>(future: F) -> F::Output {
 async fn start(adapter: &ClaudeAdapter, opts: StartOptions) -> SessionHandle {
     let handle = adapter.start(opts).await.expect("start the fake claude");
     match handle.events.recv().await {
-        Ok(AgentEvent::SessionReady { .. }) => handle,
+        Ok(AgentEvent::SessionReady { .. }) => {}
         other => panic!("expected SessionReady first, got {other:?}"),
+    }
+    // Then the commands of its `initialize` answer.
+    match handle.events.recv().await {
+        Ok(AgentEvent::CommandsAvailable { .. }) => handle,
+        other => panic!("expected CommandsAvailable second, got {other:?}"),
     }
 }
 
@@ -177,6 +182,14 @@ async fn happy_path_streams_thinking_and_text() {
             panic!("expected SessionReady with an id")
         };
         assert_eq!(id.len(), 36, "a generated --session-id: {id}");
+        // The slash commands of `initialize`: internal ones left out, skills marked.
+        let Ok(AgentEvent::CommandsAvailable { commands }) = handle.events.recv().await else {
+            panic!("expected CommandsAvailable")
+        };
+        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+        assert!(names.contains(&"compact") && names.contains(&"code-review"), "{names:?}");
+        assert!(!names.iter().any(|n| n.starts_with("__")), "{names:?}");
+        assert!(commands.iter().any(|c| c.name == "fake-skill" && c.skill));
 
         let events = turn(&handle, "hello").await;
         assert_eq!(events.first(), Some(&status(ChatStatus::Running)));

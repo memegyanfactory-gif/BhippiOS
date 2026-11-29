@@ -1059,8 +1059,10 @@ impl Workspace {
                 account: self.choice_account(&chat.id, &chat.agent_id),
             };
             let can_steer = self.core.can_steer(&chat.agent_id);
+            let commands = self.core.agent_commands(&chat.agent_id);
             pane.view.update(cx, |view, cx| {
                 view.set_can_steer(can_steer, cx);
+                view.set_agent_commands(commands, cx);
                 // A chat that has started stays with its agent; models can still change.
                 let started = !view.transcript().is_empty();
                 view.set_providers(providers, cx);
@@ -1650,6 +1652,10 @@ impl Workspace {
                     self.reload(window, cx);
                 }
             }
+            // `/clear`, `/compact`, `/export`, `/add-dir`, `/resume`.
+            ChatViewEvent::Command { command, args } => {
+                self.run_chat_command(chat_id, *command, args, window, cx);
+            }
             // Rewind, edit, retry, fork and their previews: `message_actions`.
             ChatViewEvent::Rewind { .. }
             | ChatViewEvent::PreviewCode { .. }
@@ -1669,6 +1675,7 @@ impl Workspace {
                     }
                 }
                 ChatRequest::Appearance
+                | ChatRequest::FindChat
                 | ChatRequest::Terminal
                 | ChatRequest::Orchestrator
                 | ChatRequest::VoiceSettings => {
@@ -1729,6 +1736,26 @@ impl Workspace {
         }
         // A new plan-limits reading: every chat on that account, and the
         // Usage panel's cards, show it. It is not part of any transcript.
+        // The agent's slash commands changed: every composer on that agent.
+        if let AgentEvent::CommandsAvailable { commands } = &update.event {
+            let agent =
+                self.chats.iter().find(|c| c.id == update.chat_id).map(|c| c.agent_id.clone());
+            let views: Vec<Entity<ChatView>> = self
+                .panes
+                .iter()
+                .filter(|p| {
+                    self.chats
+                        .iter()
+                        .any(|c| c.id == p.chat_id && Some(&c.agent_id) == agent.as_ref())
+                })
+                .map(|p| p.view.clone())
+                .collect();
+            for view in views {
+                let commands = commands.clone();
+                view.update(cx, |view, cx| view.set_agent_commands(commands, cx));
+            }
+            return false;
+        }
         if matches!(update.event, AgentEvent::UsageLimits { .. }) {
             self.push_limits(cx);
             if self.is_panel_open(PaneTab::Usage) {
