@@ -73,8 +73,22 @@ pub fn merge(list: &mut Vec<PathBuf>, new: impl IntoIterator<Item = PathBuf>) ->
     list.len() - before
 }
 
+/// A chip's text: the file name, or `file.rs:12-30` for lines attached
+/// from the code editor.
 fn file_name(path: &Path) -> String {
+    if let Some((label, _)) = bhippi_protocol::editor_context::context_label(path) {
+        return label;
+    }
     path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy()).into_owned()
+}
+
+/// A chip's icon: a file, or code / a comment from the code editor.
+fn chip_icon(path: &Path) -> Icon {
+    match bhippi_protocol::editor_context::context_label(path) {
+        Some((_, true)) => Icon::Message,
+        Some((_, false)) => Icon::Code,
+        None => Icon::File,
+    }
 }
 
 impl ChatView {
@@ -173,7 +187,7 @@ impl ChatView {
                     .object_fit(ObjectFit::Cover)
                     .into_any_element()
             } else {
-                icon(Icon::File)
+                icon(chip_icon(&path))
                     .flex_none()
                     .size(px(14.))
                     .text_color(theme.text_muted)
@@ -228,7 +242,7 @@ pub(super) fn sent_files(files: &[String], theme: &Theme) -> Option<Div> {
                 .object_fit(ObjectFit::Cover)
                 .into_any_element()
         } else {
-            icon(Icon::File)
+            icon(chip_icon(&path))
                 .flex_none()
                 .size(px(14.))
                 .text_color(theme.text_muted)

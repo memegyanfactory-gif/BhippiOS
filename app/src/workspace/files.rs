@@ -135,6 +135,12 @@ impl Workspace {
                 this.browser.tree_hidden = !this.browser.tree_hidden;
                 cx.notify();
             }
+            PanelEvent::AttachContext { path, snippet } => {
+                this.attach_editor_lines(path, snippet, None, cx)
+            }
+            PanelEvent::Comment { path, snippet, comment } => {
+                this.attach_editor_lines(path, snippet, Some(comment.clone()), cx)
+            }
         })
         .detach();
         self.browser.editor = Some(editor.clone());
@@ -155,6 +161,31 @@ impl Workspace {
             e.open(path, None, cx);
         });
         cx.notify();
+    }
+
+    /// The smoke run's key check: the Files pane shown, on `path`.
+    pub fn smoke_open_in_editor(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_panel(PaneTab::Files, window, cx);
+        self.open_file(path, window, cx);
+    }
+
+    /// The Files pane's shown code editor.
+    pub fn files_editor(&self, cx: &gpui::App) -> Option<Entity<bhippi_editor::CodeEditor>> {
+        self.browser.editor.as_ref()?.read(cx).active_editor()
+    }
+
+    /// The smoke run's key check is done: its tab closes (edits thrown
+    /// away) and the Files pane goes.
+    pub fn smoke_close_editor_tab(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.browser.editor {
+            editor.update(cx, |e, cx| e.discard_active(cx));
+        }
+        self.close_panel(PaneTab::Files, cx);
     }
 
     /// Runs an editor task (build, run) in a Terminal tab, copying its
@@ -233,7 +264,43 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                     .update(|window, cx| {
                         panel.update(cx, |p, cx| {
                             let Some(code) = p.active_editor() else { return false };
+                            if !code.read(cx).is_drawn() {
+                                return false;
+                            }
                             match mode.as_str() {
+                                // The right-click menu over a selection.
+                                "pane-editor-menu" => code.update(cx, |e, cx| {
+                                    let start = e.buffer.offset(9, 4);
+                                    let end = e.buffer.offset(11, 0);
+                                    e.select_range(start..end, cx);
+                                    e.demo_menu(e.buffer.offset(10, 12), cx);
+                                }),
+                                // A comment being written under three lines.
+                                "pane-editor-comment" => code.update(cx, |e, cx| {
+                                    let start = e.buffer.offset(9, 4);
+                                    let end = e.buffer.offset(12, 0);
+                                    e.select_range(start..end, cx);
+                                    e.demo_comment(
+                                        "Could this loop stop at the first match?",
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                                // Lines attached and a comment sent: chips in
+                                // the composer.
+                                "pane-editor-attach" => code.update(cx, |e, cx| {
+                                    let start = e.buffer.offset(9, 0);
+                                    let end = e.buffer.offset(12, 0);
+                                    e.select_range(start..end, cx);
+                                    e.attach_context(cx);
+                                    e.go_to(13, 0, cx);
+                                    e.demo_comment("Rename this", window, cx);
+                                    e.submit_comment(window, cx);
+                                }),
+                                // Auto save just turned on: its one-time bubble.
+                                "pane-editor-autosave" => {
+                                    p.more_menu().update(cx, |m, cx| m.demo_hint(cx))
+                                }
                                 "pane-editor-find" => p.set_find_query("word", window, cx),
                                 "pane-editor" => code.update(cx, |e, cx| {
                                     e.go_to(12, 4, cx);

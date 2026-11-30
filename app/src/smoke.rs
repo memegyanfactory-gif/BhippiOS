@@ -78,6 +78,11 @@
 //!   line), `pane-editor-close` (the Save / Don't save / Cancel prompt),
 //!   `pane-editor-conflict` (the "changed on disk" bar),
 //!   `pane-editor-quickopen` (Ctrl+P, second row selected). Nothing is saved.
+//!   Editor context menu (2026-11-30): `pane-editor-menu` (the right-click
+//!   menu over a selection), `pane-editor-comment` (a comment being written
+//!   under three lines), `pane-editor-attach` (lines attached and a comment
+//!   sent: chips in Mercury's composer), `pane-editor-autosave` (auto save
+//!   just turned on: its one-time bubble, in the run's own data folder).
 //!   `site-prompt`: an agent's "Mercury wants to use example.com" in the
 //!   Browser pane (nobody waits on it); `download-bar`: made-up download
 //!   bars (asking, saving, saved; nothing is downloaded); `pane-diff-split`:
@@ -1544,8 +1549,16 @@ async fn check(
         "offline": offline, "state": update_state, "requests": update_requests,
     });
 
+    // The code editor's keys reach the code in the Files pane and in a
+    // chat's side view (Backspace and Delete once did nothing there).
+    let editor_keys = editor_keys_check(window, data_dir, cx).await;
+    if let Err(err) = &editor_keys {
+        failures.push(format!("editor keys: {err}"));
+    }
+
     let ok = failures.is_empty();
     let report = serde_json::json!({
+        "editorKeys": editor_keys.is_ok(),
         "updates": updates,
         "window": frame.map(|(w, h, maximized)| serde_json::json!({ "size": [w, h], "maximized": maximized })),
         "version": env!("CARGO_PKG_VERSION"),
@@ -1567,6 +1580,134 @@ async fn check(
 
 /// Hands Sun off through the dialog to a new demo chat and checks both sides.
 /// Returns the report and the new chat's id.
+/// Presses `keys` (space separated, GPUI's syntax) in the window the way
+/// the keyboard would: through the key bindings, then the IME path for
+/// typed characters.
+async fn press(window: WindowHandle<Shell>, cx: &mut AsyncApp, keys: &str) {
+    for key in keys.split(' ') {
+        let _ = window.update(cx, |_, window, cx| {
+            if let Ok(keystroke) = gpui::Keystroke::parse(key) {
+                window.dispatch_keystroke(keystroke, cx);
+            }
+        });
+    }
+    cx.background_executor().timer(Duration::from_millis(80)).await;
+}
+
+/// Edits a file with the keyboard in a code editor and checks the text
+/// after each step: typing, Backspace, Delete, Ctrl+Backspace,
+/// Ctrl+Delete, a Shift+arrow selection deleted, Ctrl+A then Delete, Ctrl+Z.
+/// (Cut is left out: it would replace the user's clipboard.)
+async fn edit_with_keys(
+    window: WindowHandle<Shell>,
+    cx: &mut AsyncApp,
+    editor: &gpui::Entity<bhippi_editor::CodeEditor>,
+) -> Result<(), String> {
+    let _ = window.update(cx, |_, window, cx| {
+        editor.update(cx, |e, cx| {
+            e.go_to(0, 0, cx);
+            e.focus(window);
+        })
+    });
+    // A frame, so the focused editor takes keys and text.
+    cx.background_executor().timer(Duration::from_millis(250)).await;
+    let steps: [(&str, &str); 8] = [
+        ("a b c", "abclet x = 1;\n"),
+        ("backspace", "ablet x = 1;\n"),
+        ("delete", "abet x = 1;\n"),
+        ("ctrl-backspace", "et x = 1;\n"),
+        ("ctrl-delete", " x = 1;\n"),
+        ("shift-right shift-right backspace", " = 1;\n"),
+        ("ctrl-a delete", ""),
+        ("ctrl-z", " = 1;\n"),
+    ];
+    for (keys, want) in steps {
+        press(window, cx, keys).await;
+        let text = cx.update(|cx| editor.read(cx).buffer.text()).map_err(|e| e.to_string())?;
+        if text != want {
+            return Err(format!("after `{keys}` the text is {text:?}, expected {want:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// Waits (up to 5 s) for `get` to give a code editor.
+async fn wait_for_editor(
+    window: WindowHandle<Shell>,
+    cx: &mut AsyncApp,
+    get: impl Fn(
+        &mut Workspace,
+        &mut Context<Workspace>,
+    ) -> Option<gpui::Entity<bhippi_editor::CodeEditor>>,
+) -> Option<gpui::Entity<bhippi_editor::CodeEditor>> {
+    for _ in 0..50 {
+        cx.background_executor().timer(Duration::from_millis(100)).await;
+        if let Ok(Some(editor)) = ws(window, cx, |w, _, cx| get(w, cx)) {
+            return Some(editor);
+        }
+    }
+    None
+}
+
+/// The code editor's keys in both of its hosts, the Files pane and a
+/// chat's file side view (which also reloads a file the agent changes and
+/// must not throw the edits away). Only a file in the run's data folder is
+/// written; nothing is saved.
+async fn editor_keys_check(
+    window: WindowHandle<Shell>,
+    data_dir: &std::path::Path,
+    cx: &mut AsyncApp,
+) -> Result<(), String> {
+    let dir = data_dir.join("editor-keys");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join("keys.rs");
+    std::fs::write(&file, "let x = 1;\n").map_err(|e| e.to_string())?;
+    let path = file.to_string_lossy().to_string();
+    // The Files pane.
+    let opened = path.clone();
+    ws(window, cx, move |w, window, cx| w.smoke_open_in_editor(&opened, window, cx))
+        .map_err(|e| e.to_string())?;
+    let editor = wait_for_editor(window, cx, |w, cx| w.files_editor(cx))
+        .await
+        .ok_or("the Files pane did not open the file")?;
+    let files = edit_with_keys(window, cx, &editor).await.map_err(|e| format!("Files pane: {e}"));
+    let _ = ws(window, cx, |w, _, cx| w.smoke_close_editor_tab(cx));
+
+    // The side view, in Source.
+    let card = bhippi_ui::file_cards::FileCard {
+        path: path.clone(),
+        action: bhippi_ui::file_cards::FileAction::Created,
+        counts: None,
+        lines: Vec::new(),
+        proposed: false,
+    };
+    let shown = card.clone();
+    let folder = dir.clone();
+    ws(window, cx, move |w, _, cx| w.open_file_view(shown, Some(folder), cx))
+        .map_err(|e| e.to_string())?;
+    let side = wait_for_editor(window, cx, |w, cx| {
+        w.file_view_source(cx);
+        w.file_view_editor()
+    })
+    .await
+    .ok_or("the side view did not open the file")?;
+    let mut side_result =
+        edit_with_keys(window, cx, &side).await.map_err(|e| format!("side view: {e}"));
+    // The agent "changes" the file again: the view keeps the unsaved edits.
+    if side_result.is_ok() {
+        let again = card.clone();
+        let folder = dir.clone();
+        let _ = ws(window, cx, move |w, _, cx| w.open_file_view(again, Some(folder), cx));
+        cx.background_executor().timer(Duration::from_millis(500)).await;
+        let now = ws(window, cx, |w, _, cx| w.file_view_editor().map(|e| e.read(cx).buffer.text()));
+        if !matches!(now, Ok(Some(ref text)) if text == " = 1;\n") {
+            side_result = Err(format!("side view: a reload replaced the edits: {now:?}"));
+        }
+    }
+    let _ = ws(window, cx, |w, _, cx| w.demo_close_file_views(cx));
+    files.and(side_result)
+}
+
 async fn handoff_check(
     window: WindowHandle<Shell>,
     store: &SharedStore,

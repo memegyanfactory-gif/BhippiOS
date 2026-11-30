@@ -5,6 +5,7 @@
 
 mod adapter;
 mod commands;
+pub mod editor_context;
 mod events;
 mod limits;
 mod planets;

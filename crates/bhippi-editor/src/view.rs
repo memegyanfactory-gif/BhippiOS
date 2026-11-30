@@ -10,16 +10,19 @@ use std::ops::Range;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use bhippi_ui::theme::{active_theme, mono_family};
+use bhippi_ui::theme::{
+    MENU_ROW_H, RADIUS_SM, SPACE_MD, SPACE_SM, TEXT_META, Theme, active_theme, mono_family,
+};
+use bhippi_ui::{TextInput, TextInputEvent, kit};
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, Render, ScrollWheelEvent, ShapedLine, SharedString,
-    Task, TextRun, UTF16Selection, UnderlineStyle, Window, canvas, div, fill, font, point,
-    prelude::*, px, size,
+    AnyElement, App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Render, ScrollWheelEvent, ShapedLine,
+    SharedString, Subscription, Task, TextRun, UTF16Selection, UnderlineStyle, Window, anchored,
+    canvas, deferred, div, fill, font, point, prelude::*, px, size,
 };
 
-use crate::buffer::{Buffer, EditKind, Selection};
+use crate::buffer::{Buffer, EditKind, Selection, Snippet};
 use crate::colors::EditorColors;
 use crate::highlight::Syntax;
 use crate::keys::*;
@@ -27,6 +30,7 @@ use crate::lang::Lang;
 use crate::layout::{WrapMap, char_for_display_col, display_col, expand_tabs, line_width};
 use crate::movement;
 use crate::problems::Severity;
+use crate::settings::{AUTO_SAVE_DELAY, EditorSettings};
 
 pub const DEFAULT_FONT_SIZE: f32 = 13.;
 const MIN_FONT_SIZE: f32 = 8.;
@@ -38,12 +42,41 @@ const MAX_DRAWN_COLS: usize = 4000;
 /// Empty space kept past the last line, in lines, so the end can scroll up.
 const OVERSCROLL_LINES: f32 = 3.;
 
-/// What changed, for the panel (dirty dot, status bar).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What changed, for the panel (dirty dot, status bar), and what the user
+/// asked of the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditorEvent {
     Edited,
     SelectionChanged,
+    /// "Attach as context": these lines go to the focused chat's composer.
+    AttachContext(Snippet),
+    /// "Add comment": a note on these lines for the agent's next message.
+    Comment {
+        snippet: Snippet,
+        comment: String,
+    },
+    /// Auto save is on and the text has rested since the last edit: save it.
+    AutoSave,
 }
+
+/// What floats over the code: the right-click menu, a comment being
+/// written under its lines, or the Go to line box.
+enum Popup {
+    /// Where the menu was opened (window px).
+    Menu(Point<Pixels>),
+    Comment {
+        input: Entity<TextInput>,
+        snippet: Snippet,
+        _subscription: Subscription,
+    },
+    GoToLine {
+        input: Entity<TextInput>,
+        _subscription: Subscription,
+    },
+}
+
+/// What a right-click menu row does.
+type MenuAction = fn(&mut CodeEditor, &mut Window, &mut Context<CodeEditor>);
 
 /// The last copy from any editor: whether it was whole lines, so pasting
 /// it puts the lines above the caret, as VS Code does.
@@ -135,6 +168,9 @@ pub struct CodeEditor {
     caret_on: bool,
     blink: Option<Task<()>>,
     blink_key: (u64, usize),
+    popup: Option<Popup>,
+    /// Auto save's wait after the last edit (dropping it cancels it).
+    auto_save: Option<Task<()>>,
 }
 
 impl EventEmitter<EditorEvent> for CodeEditor {}
@@ -172,6 +208,8 @@ impl CodeEditor {
             caret_on: true,
             blink: None,
             blink_key: (0, 0),
+            popup: None,
+            auto_save: None,
         }
     }
 
@@ -289,8 +327,29 @@ impl CodeEditor {
         self.marked = None;
         self.autoscroll = true;
         self.caret_on = true;
+        self.schedule_auto_save(cx);
         cx.emit(EditorEvent::Edited);
         cx.notify();
+    }
+
+    /// With auto save on and unsaved changes, asks the host to save once the
+    /// text has rested for [`AUTO_SAVE_DELAY`] (each edit restarts the wait).
+    pub fn schedule_auto_save(&mut self, cx: &mut Context<Self>) {
+        if !EditorSettings::get(cx).auto_save || !self.buffer.is_dirty() {
+            self.auto_save = None;
+            return;
+        }
+        self.auto_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTO_SAVE_DELAY).await;
+            this.update(cx, |this, cx| {
+                this.auto_save = None;
+                let on = EditorSettings::get(cx).auto_save;
+                if on && this.buffer.is_dirty() && this.marked.is_none() {
+                    cx.emit(EditorEvent::AutoSave);
+                }
+            })
+            .ok();
+        }));
     }
 
     fn moved(&mut self, cx: &mut Context<Self>) {
@@ -542,8 +601,10 @@ impl CodeEditor {
             self.edited(cx);
         }
     }
-    fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.buffer.single_selection() {
+    fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.is_some() {
+            self.close_popup(window, cx);
+        } else if self.buffer.single_selection() {
             self.moved(cx);
         } else if self.buffer.has_selection() {
             let head = self.buffer.primary().head;
@@ -570,6 +631,280 @@ impl CodeEditor {
         _: &mut Context<Self>,
     ) {
         window.show_character_palette();
+    }
+
+    // ------------------------------------------------------------ menu
+
+    /// Right-click: the caret moves there (unless the press is inside a
+    /// selection, which stays for the menu to act on), then the menu opens.
+    fn on_right_click(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus);
+        let at = self.offset_at(event.position);
+        if !self.buffer.selections().iter().any(|s| !s.is_empty() && s.range().contains(&at)) {
+            self.buffer.set_caret(at);
+        }
+        self.popup = Some(Popup::Menu(event.position));
+        self.moved(cx);
+    }
+
+    /// It has been drawn once (it knows where its lines are).
+    pub fn is_drawn(&self) -> bool {
+        self.geometry.is_some()
+    }
+
+    /// The right-click menu is open.
+    pub fn menu_open(&self) -> bool {
+        matches!(self.popup, Some(Popup::Menu(_)))
+    }
+
+    /// For the smoke screens: the right-click menu at char `at`.
+    pub fn demo_menu(&mut self, at: usize, cx: &mut Context<Self>) {
+        let origin = self.range_bounds(at..at).map_or(point(px(200.), px(200.)), |b| b.origin);
+        self.popup = Some(Popup::Menu(point(origin.x + px(4.), origin.y + px(8.))));
+        cx.notify();
+    }
+
+    fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = None;
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    /// "Attach as context": the selection (or the caret's line) for the chat.
+    pub fn attach_context(&mut self, cx: &mut Context<Self>) {
+        cx.emit(EditorEvent::AttachContext(self.buffer.snippet()));
+    }
+
+    /// "Add comment": a small box under the lines to write a note in.
+    pub fn open_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let snippet = self.buffer.snippet();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Add a comment for the agent", cx);
+            input.set_max_lines(4, cx);
+            input
+        });
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event: &TextInputEvent, window, cx| {
+                if let TextInputEvent::Submit(_) = event {
+                    this.submit_comment(window, cx);
+                }
+            });
+        input.read(cx).focus(window);
+        self.popup = Some(Popup::Comment { input, snippet, _subscription: subscription });
+        cx.notify();
+    }
+
+    /// For the smoke screens: a comment being written.
+    pub fn demo_comment(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_comment(window, cx);
+        if let Some(Popup::Comment { input, .. }) = &self.popup {
+            input.update(cx, |i, cx| i.set_text(text, cx));
+        }
+    }
+
+    /// The comment box's Comment (Enter): the note goes to the host.
+    pub fn submit_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Popup::Comment { input, snippet, .. }) = &self.popup else { return };
+        let comment = input.read(cx).text().trim().to_string();
+        let snippet = snippet.clone();
+        self.close_popup(window, cx);
+        if !comment.is_empty() {
+            cx.emit(EditorEvent::Comment { snippet, comment });
+        }
+    }
+
+    /// Ctrl+G: a small box for a line number (or line:column).
+    pub fn open_go_to_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lines = self.buffer.line_count();
+        let input = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder(format!("Go to line (1-{lines}), or line:column"), cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        let subscription =
+            cx.subscribe_in(&input, window, |this, _, event: &TextInputEvent, window, cx| {
+                if let TextInputEvent::Submit(text) = event {
+                    let mut parts = text.trim().split([':', ',']);
+                    let line = parts.next().and_then(|l| l.trim().parse::<usize>().ok());
+                    let col =
+                        parts.next().and_then(|c| c.trim().parse::<usize>().ok()).unwrap_or(1);
+                    this.close_popup(window, cx);
+                    if let Some(line) = line {
+                        this.go_to(line.saturating_sub(1), col.saturating_sub(1), cx);
+                    }
+                }
+            });
+        input.read(cx).focus(window);
+        self.popup = Some(Popup::GoToLine { input, _subscription: subscription });
+        cx.notify();
+    }
+
+    fn go_to_line(&mut self, _: &GoToLine, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_go_to_line(window, cx);
+    }
+
+    /// The right-click menu, Claude's: chat items, edit history, clipboard,
+    /// select all, go to line; shortcuts shown, unavailable items greyed.
+    fn render_menu(&self, at: Point<Pixels>, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let close = cx.listener(|this, _: &MouseDownEvent, _, cx| {
+            if this.menu_open() {
+                this.popup = None;
+                cx.notify();
+            }
+        });
+        let row = |id: &'static str,
+                   label: &'static str,
+                   keys: &'static str,
+                   enabled: bool,
+                   act: MenuAction| {
+            let hover = theme.bg_hover;
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(SPACE_MD))
+                .h(px(MENU_ROW_H - 2.))
+                .px(px(SPACE_MD))
+                .rounded(px(RADIUS_SM))
+                .text_color(if enabled { theme.text } else { theme.text_faint })
+                .when(enabled, |r| {
+                    r.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.popup = None;
+                            window.focus(&this.focus);
+                            act(this, window, cx);
+                            cx.notify();
+                        },
+                    ))
+                })
+                .child(div().flex_1().min_w_0().child(label))
+                .when(!keys.is_empty(), |r| {
+                    r.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(keys),
+                    )
+                })
+        };
+        let (undo, redo) = (self.buffer.can_undo(), self.buffer.can_redo());
+        let menu = kit::popover("code-editor-menu", theme)
+            .w(px(236.))
+            .on_mouse_down_out(close)
+            .child(row("cem-attach", "Attach as context", "", true, |this, _, cx| {
+                this.attach_context(cx)
+            }))
+            .child(row("cem-comment", "Add comment", "", true, |this, window, cx| {
+                this.open_comment(window, cx)
+            }))
+            .child(kit::menu_separator(theme))
+            .child(row("cem-undo", "Undo", "Ctrl+Z", undo, |this, window, cx| {
+                this.undo(&Undo, window, cx)
+            }))
+            .child(row("cem-redo", "Redo", "Ctrl+Y", redo, |this, window, cx| {
+                this.redo(&Redo, window, cx)
+            }))
+            .child(kit::menu_separator(theme))
+            .child(row("cem-cut", "Cut", "Ctrl+X", true, |this, window, cx| {
+                this.cut(&Cut, window, cx)
+            }))
+            .child(row("cem-copy", "Copy", "Ctrl+C", true, |this, window, cx| {
+                this.copy(&Copy, window, cx)
+            }))
+            .child(row("cem-paste", "Paste", "Ctrl+V", true, |this, window, cx| {
+                this.paste(&Paste, window, cx)
+            }))
+            .child(kit::menu_separator(theme))
+            .child(row("cem-select-all", "Select all", "Ctrl+A", true, |this, window, cx| {
+                this.select_all(&SelectAll, window, cx)
+            }))
+            .child(kit::menu_separator(theme))
+            .child(row("cem-go-to-line", "Go to line", "Ctrl+G", true, |this, window, cx| {
+                this.open_go_to_line(window, cx)
+            }));
+        deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(menu))
+            .with_priority(1)
+            .into_any_element()
+    }
+
+    /// The comment box under its lines, or the Go to line box at the top.
+    fn render_box(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let g = self.geometry?;
+        let left = g.text_x - f32::from(g.bounds.origin.x);
+        let width = (f32::from(g.bounds.size.width) - left - 24.).clamp(160., 460.);
+        let field = |input: &Entity<TextInput>| {
+            div()
+                .px(px(SPACE_SM))
+                .py(px(4.))
+                .rounded(px(RADIUS_SM))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.bg)
+                .cursor(CursorStyle::IBeam)
+                .child(input.clone())
+        };
+        match self.popup.as_ref()? {
+            Popup::Menu(_) => None,
+            Popup::Comment { input, snippet, .. } => {
+                let last = snippet.last_line.saturating_sub(1).min(self.buffer.line_count() - 1);
+                let end_row = self.row_x(self.buffer.line_end(last)).0;
+                let top = (end_row + 1) as f32 * g.line_h - self.scroll_y + 2.;
+                let lines = if snippet.last_line > snippet.first_line {
+                    format!("Comment on lines {}-{}", snippet.first_line, snippet.last_line)
+                } else {
+                    format!("Comment on line {}", snippet.first_line)
+                };
+                let card = kit::popover("code-editor-comment", theme)
+                    .absolute()
+                    .top(px(top))
+                    .left(px(left))
+                    .w(px(width))
+                    .p(px(SPACE_MD))
+                    .gap(px(SPACE_SM))
+                    .cursor(CursorStyle::Arrow)
+                    .key_context(POPUP_CONTEXT)
+                    .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(lines))
+                    .child(field(input))
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(SPACE_SM))
+                            .child(
+                                kit::outline_button("cec-cancel", None, "Cancel", theme).on_click(
+                                    cx.listener(|this, _, window, cx| this.close_popup(window, cx)),
+                                ),
+                            )
+                            .child(
+                                kit::outline_button("cec-add", None, "Comment", theme).on_click(
+                                    cx.listener(|this, _, window, cx| {
+                                        this.submit_comment(window, cx)
+                                    }),
+                                ),
+                            ),
+                    );
+                Some(card.into_any_element())
+            }
+            Popup::GoToLine { input, .. } => Some(
+                kit::popover("code-editor-go-to-line", theme)
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(20.))
+                    .w(px(width.min(320.)))
+                    .cursor(CursorStyle::Arrow)
+                    .key_context(POPUP_CONTEXT)
+                    .child(field(input))
+                    .into_any_element(),
+            ),
+        }
     }
 
     // ------------------------------------------------------------ mouse
@@ -1355,9 +1690,16 @@ impl Render for CodeEditor {
         self.sync_blink(window, cx);
         let entity = cx.entity();
         let paint_entity = entity.clone();
+        let theme = active_theme(window, cx);
+        let menu = match &self.popup {
+            Some(Popup::Menu(at)) => Some(self.render_menu(*at, &theme, cx)),
+            _ => None,
+        };
+        let floating = self.render_box(&theme, cx);
         div()
             .id("code-editor")
             .key_context(EDITOR_CONTEXT)
+            .relative()
             .track_focus(&self.focus)
             .size_full()
             .min_w_0()
@@ -1419,7 +1761,9 @@ impl Render for CodeEditor {
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(Self::character_palette))
             .on_action(cx.listener(Self::toggle_wrap))
+            .on_action(cx.listener(Self::go_to_line))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_click))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
@@ -1466,6 +1810,8 @@ impl Render for CodeEditor {
                 )
                 .size_full(),
             )
+            .children(floating)
+            .children(menu)
     }
 }
 

@@ -55,6 +55,15 @@ impl Selection {
     }
 }
 
+/// Lines picked for the chat ("Attach as context", "Add comment").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snippet {
+    /// 1-based, inclusive.
+    pub first_line: usize,
+    pub last_line: usize,
+    pub text: String,
+}
+
 /// One replacement, as applied: `removed` was at `at`, `inserted` replaced it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
@@ -1254,6 +1263,26 @@ impl Buffer {
         (lines.concat(), true)
     }
 
+    /// The primary selection's lines and text, or the caret's whole line.
+    /// A selection ending at the start of a line does not count that line.
+    pub fn snippet(&self) -> Snippet {
+        let s = self.primary();
+        if s.is_empty() {
+            let line = self.char_to_line(s.head);
+            return Snippet {
+                first_line: line + 1,
+                last_line: line + 1,
+                text: self.line_text(line),
+            };
+        }
+        let first = self.char_to_line(s.start());
+        let mut last = self.char_to_line(s.end());
+        if last > first && self.line_start(last) == s.end() {
+            last -= 1;
+        }
+        Snippet { first_line: first + 1, last_line: last + 1, text: self.slice(s.range()) }
+    }
+
     /// Ctrl+X: cuts the selections, or whole lines when nothing is selected.
     pub fn cut(&mut self) -> (String, bool) {
         let (text, whole) = self.copy_text();
@@ -1702,6 +1731,86 @@ mod tests {
         let mut b = buf("  a|b");
         b.open_line(true);
         assert_eq!(show(&b), "  |\n  ab");
+    }
+
+    #[test]
+    fn backspace_and_delete_after_typing() {
+        // The user's report: typed text must delete again.
+        let mut b = buf("fn main() {}|");
+        for c in " abc".chars() {
+            b.type_char(c);
+        }
+        assert_eq!(show(&b), "fn main() {} abc|");
+        b.backspace();
+        b.backspace();
+        assert_eq!(show(&b), "fn main() {} a|");
+        b.set_caret(3);
+        b.delete_forward();
+        assert_eq!(show(&b), "fn |ain() {} a");
+        // Ctrl+Backspace / Ctrl+Delete take a word.
+        b.delete_word(true);
+        assert_eq!(show(&b), "fn |() {} a");
+        b.delete_word(false);
+        assert_eq!(show(&b), "|() {} a");
+        // At the ends nothing happens (and nothing is recorded).
+        b.backspace();
+        assert_eq!(show(&b), "|() {} a");
+        let mut end = buf("ab|");
+        end.delete_forward();
+        assert_eq!(show(&end), "ab|");
+    }
+
+    #[test]
+    fn selections_delete_with_any_key() {
+        for key in 0..4 {
+            let mut b = buf("one «two» three");
+            match key {
+                0 => b.backspace(),
+                1 => b.delete_forward(),
+                2 => b.delete_word(false),
+                _ => b.delete_word(true),
+            }
+            assert_eq!(show(&b), "one | three", "key {key}");
+        }
+        // Several selections at once, and Cut.
+        let mut b = buf("«a»b«c»d");
+        b.backspace();
+        assert_eq!(show(&b), "|b|d");
+        let mut b = buf("x «yz» w");
+        let (text, whole) = b.cut();
+        assert_eq!((text.as_str(), whole), ("yz", false));
+        assert_eq!(show(&b), "x | w");
+        b.undo();
+        assert_eq!(b.text(), "x yz w");
+    }
+
+    #[test]
+    fn deletes_group_into_one_undo_step() {
+        let mut b = buf("hello|");
+        for _ in 0..3 {
+            b.backspace();
+        }
+        assert_eq!(b.text(), "he");
+        b.undo();
+        assert_eq!(show(&b), "hello|");
+        b.redo();
+        assert_eq!(b.text(), "he");
+        // Typing after deleting is a new step.
+        b.type_char('y');
+        b.undo();
+        assert_eq!(b.text(), "he");
+        assert!(b.can_redo());
+    }
+
+    #[test]
+    fn snippets_are_the_selection_or_the_line() {
+        let b = buf("a\nb|c\nd");
+        assert_eq!(b.snippet(), Snippet { first_line: 2, last_line: 2, text: "bc".into() });
+        let b = buf("a\n«bc\nd»e");
+        assert_eq!(b.snippet(), Snippet { first_line: 2, last_line: 3, text: "bc\nd".into() });
+        // Whole lines selected (ending at the next line's start).
+        let b = buf("a\n«bc\n»d");
+        assert_eq!(b.snippet(), Snippet { first_line: 2, last_line: 2, text: "bc\n".into() });
     }
 
     #[test]
