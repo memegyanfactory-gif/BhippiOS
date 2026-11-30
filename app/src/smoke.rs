@@ -238,7 +238,7 @@ use std::time::{Duration, Instant};
 
 use bhippi_core::SharedStore;
 use bhippi_protocol::{AgentEvent, ChatStatus, WorkspaceMode};
-use gpui::{App, AsyncApp, Context, Window, WindowHandle};
+use gpui::{App, AppContext as _, AsyncApp, Context, Window, WindowHandle};
 
 use crate::shell::Shell;
 use crate::shell::settings::Section;
@@ -1665,7 +1665,9 @@ async fn check(
 /// typed characters.
 async fn press(window: WindowHandle<Shell>, cx: &mut AsyncApp, keys: &str) {
     for key in keys.split(' ') {
-        let _ = window.update(cx, |_, window, cx| {
+        // Not inside an update of the Shell: key handlers (the double-Ctrl
+        // watcher) update it themselves.
+        let _ = cx.update_window(window.into(), |_, window, cx| {
             if let Ok(keystroke) = gpui::Keystroke::parse(key) {
                 window.dispatch_keystroke(keystroke, cx);
             }

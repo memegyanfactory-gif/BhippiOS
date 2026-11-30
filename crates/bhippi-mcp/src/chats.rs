@@ -2178,7 +2178,8 @@ mod tests {
     /// The most tokens a project chat's Bhippi tools (schemas) plus server
     /// instructions may take, with sub-chats and the browser on (the
     /// defaults). Raise it only on purpose: every request pays it.
-    const PROJECT_CHAT_BUDGET: usize = 1_600;
+    // Raised from 1,600 for the peers, apps and chat-command tools (0.1.10).
+    const PROJECT_CHAT_BUDGET: usize = 1_700;
 
     /// What each kind of chat gets from Bhippi's server, in estimated
     /// tokens: (tool schemas, instructions). Printed for `docs/token-audit.md`

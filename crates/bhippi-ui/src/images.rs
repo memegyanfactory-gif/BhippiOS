@@ -157,7 +157,27 @@ pub fn image_paths_in(text: &str) -> Vec<String> {
                 }
             }
         }
-        for word in line.split(|c: char| c.is_whitespace() || SPLIT.contains(&c)) {
+        // Outside quotes: words. (A quoted path with spaces is one path,
+        // not its last word again.)
+        let mut bare = String::with_capacity(line.len());
+        let mut open: Option<char> = None;
+        for ch in line.chars() {
+            match open {
+                Some(q) if ch == q => {
+                    open = None;
+                    bare.push(' ');
+                }
+                Some(_) => {}
+                None if matches!(ch, '"' | '`') => {
+                    open = Some(ch);
+                    bare.push(' ');
+                }
+                None => bare.push(ch),
+            }
+        }
+        // An unclosed quote hid the rest of the line: scan the whole line then.
+        let scan = if open.is_some() { line } else { bare.as_str() };
+        for word in scan.split(|c: char| c.is_whitespace() || SPLIT.contains(&c)) {
             push(word);
         }
         // "Saved: shot.png" leaves "Saved:"; a URL is not a file.

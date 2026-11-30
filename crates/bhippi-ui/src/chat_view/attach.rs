@@ -180,8 +180,7 @@ impl ChatView {
                     cx.stop_propagation();
                     this.remove_attachment(ix, cx);
                 }));
-            let lead =
-                icon(chip_icon(&path)).flex_none().size(px(14.)).text_color(theme.text_muted);
+            let lead = icon(chip_icon(path)).flex_none().size(px(14.)).text_color(theme.text_muted);
             div()
                 .id(("attachment", ix))
                 .flex()
