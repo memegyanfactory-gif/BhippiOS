@@ -139,6 +139,19 @@ pub fn limits_key(agent_id: &str, account_id: Option<&str>) -> String {
     account_id.map_or_else(|| format!("{agent_id}:default"), str::to_owned)
 }
 
+/// Where a chat's limits reading may come from, the keys to look under:
+/// the account's own, and for the CLI's own sign-in (`own_sign_in`, or no
+/// account at all) also `<agent>:default`, where its readings went before
+/// the agent had accounts. Never another account's key: a chat on an account
+/// without a reading shows "no reading yet", not somebody else's numbers.
+pub fn limits_keys(agent_id: &str, account: Option<(&str, bool)>) -> Vec<String> {
+    match account {
+        None => vec![limits_key(agent_id, None)],
+        Some((id, true)) => vec![id.to_owned(), limits_key(agent_id, None)],
+        Some((id, false)) => vec![id.to_owned()],
+    }
+}
+
 /// Claude Code's label for a `rateLimitType`.
 pub fn claude_window_label(kind: &str) -> String {
     match kind {
@@ -213,6 +226,17 @@ mod tests {
 
     fn window(kind: &str, pct: f64, resets_at: Option<i64>) -> LimitWindow {
         LimitWindow { kind: kind.into(), label: kind.into(), used_pct: pct, resets_at }
+    }
+
+    #[test]
+    fn a_chats_limits_come_from_its_own_account_only() {
+        // An agent without accounts: the CLI's own sign-in.
+        assert_eq!(limits_keys("claude", None), ["claude:default"]);
+        // The own sign-in as an account: its id, and its older readings.
+        assert_eq!(limits_keys("claude", Some(("acc-own", true))), ["acc-own", "claude:default"]);
+        // A separate sign-in: its own reading or none, never the default's.
+        assert_eq!(limits_keys("claude", Some(("acc-work", false))), ["acc-work"]);
+        assert_eq!(limits_keys("codex", Some(("acc-2", false))), ["acc-2"]);
     }
 
     #[test]

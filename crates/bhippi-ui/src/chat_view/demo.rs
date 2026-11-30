@@ -879,3 +879,81 @@ pub fn files_turn(now: i64, dir: &str) -> Timed {
         (status(ChatStatus::Done), t0 + 25 * s),
     ]
 }
+
+/// A turn that stops on a question whose text, option labels and
+/// descriptions are all longer than a narrow pane is wide.
+pub fn long_question(now: i64) -> Timed {
+    use bhippi_protocol::{Question, QuestionOption};
+    let option = |label: &str, description: &str| QuestionOption {
+        label: label.into(),
+        description: description.into(),
+    };
+    vec![
+        (user("d-u2", "The Back to Anime button is broken, fix it."), now - 30_000),
+        (status(ChatStatus::Running), now - 30_000),
+        (
+            AgentEvent::Question {
+                question_id: "d-q-long".into(),
+                tool_call_id: None,
+                questions: vec![
+                    Question {
+                        id: "back".into(),
+                        header: "Back button on the anime detail page".into(),
+                        question: "On the anime page (like ONE PIECE), what goes wrong when you \
+                                   press the \"Back to Anime\" button at the top of the page, and \
+                                   does the same thing happen with the browser's own back button?"
+                            .into(),
+                        options: vec![
+                            option(
+                                "Nothing happens at all when I press it, the page just stays where it is",
+                                "The button highlights on hover and can be pressed, but the page \
+                                 neither moves nor reloads and the address bar keeps the same link",
+                            ),
+                            option(
+                                "It goes to the wrong page (the home page instead of the Anime list)",
+                                "A_very_long_unbroken_route_name_like_/anime/one-piece/episodes/1071/watch?source=continue-watching&ref=home",
+                            ),
+                            option("It works, but the list scrolls back to the top", ""),
+                        ],
+                        multi_select: false,
+                        allow_other: true,
+                    },
+                    Question {
+                        id: "where".into(),
+                        header: "Where".into(),
+                        question: "Which screens does it happen on? Pick every one you have seen \
+                                   it on so the fix covers them all in one go."
+                            .into(),
+                        options: vec![
+                            option("The desktop site in a wide window", ""),
+                            option(
+                                "The phone layout (narrow window or a real phone on the same Wi-Fi)",
+                                "",
+                            ),
+                        ],
+                        multi_select: true,
+                        allow_other: true,
+                    },
+                ],
+            },
+            now - 20_000,
+        ),
+        (status(ChatStatus::Waiting), now - 20_000),
+    ]
+}
+
+/// A draft far longer than any composer shows at once: long paragraphs
+/// (as dictated) and many short lines.
+pub fn long_draft() -> String {
+    let mut text = String::from(
+        "Tidy up the settings page: group the rows into cards with a header card on top, keep \
+         every label on one line at narrow widths, then check the Terminal and Git pages still \
+         match the others, and while you are there look at the Voice page too because its \
+         sliders run past the card when the window is small.\n\n",
+    );
+    for n in 1..=36 {
+        text.push_str(&format!("{n}. And another thing I noticed while trying the app today\n"));
+    }
+    text.push_str("That is everything, the last line of the draft.");
+    text
+}

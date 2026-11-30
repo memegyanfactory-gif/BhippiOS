@@ -21,6 +21,7 @@ mod popout;
 mod project_panel;
 pub mod pull_request;
 mod right_cards;
+mod selection;
 mod session_pane;
 mod sidebar;
 mod sidebar_collapsed;
@@ -862,6 +863,7 @@ impl Workspace {
         self.load_avatars();
         self.load_archived_worktrees();
         self.refresh_panel_branch(cx);
+        let was_focused = self.focused_chat_id();
         let chats = &self.chats;
         self.panes.retain(|pane| chats.iter().any(|c| c.id == pane.chat_id));
         self.focused = self.focused.min(self.panes.len().saturating_sub(1));
@@ -869,6 +871,10 @@ impl Workspace {
             && let Some(last) = self.chats.last().map(|c| c.id.clone())
         {
             self.open_chat(&last, OpenMode::Replace, window, cx);
+        }
+        // The focused pane's chat is gone: the panel shows what is focused now.
+        if self.focused_chat_id() != was_focused {
+            self.panel_follows_focus(cx);
         }
         self.refresh_pane_headers(cx);
     }
@@ -960,6 +966,7 @@ impl Workspace {
         self.focused = ix;
         self.panels.focus = None;
         self.note_visit();
+        self.panel_follows_focus(cx);
         self.sync_project_panels(window, cx);
         if changed {
             self.refresh_pane_headers(cx);
@@ -1080,11 +1087,31 @@ impl Workspace {
     /// the agent's own sign-in. What its ring, popover and header show.
     fn chat_limits(&mut self, chat_id: &str, agent_id: &str) -> bhippi_ui::ChatLimits {
         let supported = bhippi_protocol::reports_usage_limits(agent_id);
+        // The account the chat is on; before its first turn (or with its
+        // account gone), the one that turn would run on.
+        let account = self
+            .core
+            .chat_account(chat_id)
+            .map(|status| status.account)
+            .filter(|a| a.agent_id == agent_id)
+            .or_else(|| self.core.next_account(chat_id, agent_id));
         let snapshot = if supported {
-            let (chat_id, agent_id) = (chat_id.to_string(), agent_id.to_string());
+            let own_sign_in = account
+                .as_ref()
+                .map(|a| (a.id.as_str(), a.kind == bhippi_protocol::AccountKind::Default));
+            let keys = bhippi_protocol::limits_keys(agent_id, own_sign_in);
+            // That account's reading only (the newest of its keys): a chat
+            // moved to an account without one shows none.
             self.with_store(move |s| {
-                let account = s.chat_account_id(&chat_id)?;
-                s.usage_limits(&bhippi_protocol::limits_key(&agent_id, account.as_deref()))
+                let mut newest: Option<bhippi_protocol::LimitsSnapshot> = None;
+                for key in &keys {
+                    if let Some(found) = s.usage_limits(key)?
+                        && newest.as_ref().is_none_or(|n| found.updated_at_ms > n.updated_at_ms)
+                    {
+                        newest = Some(found);
+                    }
+                }
+                Ok(newest)
             })
             .flatten()
         } else {
@@ -1092,9 +1119,9 @@ impl Workspace {
         };
         // The composer names the account when there is more than one to be on.
         let account = (self.core.accounts(agent_id).len() > 1)
-            .then(|| self.core.chat_account(chat_id))
+            .then_some(account)
             .flatten()
-            .map(|status| status.account.shown_name().into());
+            .map(|account| account.shown_name().into());
         bhippi_ui::ChatLimits { supported, snapshot, account }
     }
 
@@ -1638,6 +1665,8 @@ impl Workspace {
                     self.sync_project_panels(window, cx);
                     self.refresh_pane_headers(cx);
                 }
+                // A click into a pane: the project panel shows its project.
+                self.panel_follows_focus(cx);
             }
             // The composer's mic dictates into it; the shell has the voice.
             ChatViewEvent::Mic => {

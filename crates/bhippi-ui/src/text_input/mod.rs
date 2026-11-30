@@ -308,8 +308,17 @@ impl TextInput {
 
     /// Lines shown before the input starts scrolling (default 8).
     pub fn set_max_lines(&mut self, max_lines: usize, cx: &mut Context<Self>) {
-        self.max_lines = max_lines.max(1);
-        cx.notify();
+        let max_lines = max_lines.max(1);
+        if self.max_lines != max_lines {
+            self.max_lines = max_lines;
+            // The cursor stays in view in the new height.
+            self.scroll_to_cursor = true;
+            cx.notify();
+        }
+    }
+
+    pub fn max_lines(&self) -> usize {
+        self.max_lines
     }
 
     pub fn focus(&self, window: &mut Window) {

@@ -280,8 +280,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A project's tile or row: shows it in the panel (bringing the panel
-    /// back if it was hidden).
+    /// Shows a project in the panel (bringing the panel back if it was
+    /// hidden) without changing the chat on screen: for its menus. A click
+    /// on its tile or row is [`Self::pick_project`].
     pub(super) fn select_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         self.show_in_panel(project_id, cx);
         if !self.sidebar_mode.panel_shown() {
@@ -703,7 +704,9 @@ impl Workspace {
                 .when(is_selected && probes, |t| {
                     t.child(anchor_probe(&self.connector, Anchor::Tile))
                 })
-                .on_click(cx.listener(move |this, _, _, cx| this.select_project(&id, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_project(&id, window, cx);
+                }))
                 .on_mouse_down(
                     gpui::MouseButton::Right,
                     cx.listener(move |this, _, _, cx| {

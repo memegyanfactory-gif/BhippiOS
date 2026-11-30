@@ -315,7 +315,10 @@ impl ChatView {
     }
 
     fn shows_qa_button(&self) -> bool {
-        !self.compact
+        // In a composer too narrow for it the button would push mic and
+        // send past the box's edge: it goes (its Stop stays while it runs).
+        let fits = self.qa.running() || super::chrome::qa_fits(self.composer_w.get(), BUTTON_W);
+        fits && !self.compact
             && !self.read_only
             && !self.is_home()
             && last_request(self.transcript.items()).is_some()

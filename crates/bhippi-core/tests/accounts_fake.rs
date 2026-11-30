@@ -189,6 +189,98 @@ fn each_account_runs_and_signs_in_with_its_own_folder() {
     assert!(work_now.needs_login && work_now.identity.is_none());
 }
 
+/// Only the separate sign-ins take turns (the CLI's own sign-in is off).
+fn profiles_only(h: &Harness) {
+    let default = h
+        .core
+        .accounts("claude")
+        .into_iter()
+        .find(|s| s.account.kind == bhippi_protocol::AccountKind::Default)
+        .unwrap();
+    h.core.set_account_enabled(&default.account.id, false).unwrap();
+}
+
+fn errors(events: &[AgentEvent]) -> Vec<&AgentEvent> {
+    events.iter().filter(|e| matches!(e, AgentEvent::Error { .. })).collect()
+}
+
+/// The reply to `info` names the folder the CLI ran in and what it resumed.
+fn ran_in(reply: &str, dir: &Path, resumed: bool) {
+    assert!(reply.contains(&format!("config_dir={}", dir.to_string_lossy())), "{reply}");
+    let resume = reply.lines().find_map(|l| l.strip_prefix("resume=")).unwrap_or_default();
+    assert_eq!(!resume.is_empty(), resumed, "{reply}");
+}
+
+/// Picking the other account's tile and sending: the first message must run
+/// there. (It failed with "No conversation found with session ID": the first
+/// account's session id was resumed in the second account's folder.)
+#[test]
+fn the_first_message_after_picking_another_account_runs_there() {
+    let h = Harness::new("pick");
+    let first = h.signed_in_profile("First", "first@example.test");
+    let second = h.signed_in_profile("Second", "second@example.test");
+    for account in [&first, &second] {
+        h.core.check_account(&account.id).recv_blocking().unwrap().unwrap();
+    }
+    profiles_only(&h);
+    let (first_dir, second_dir) =
+        (first.profile_dir.clone().unwrap(), second.profile_dir.clone().unwrap());
+
+    let on = |account: &bhippi_protocol::Account| {
+        assert_eq!(h.core.chat_account(&h.chat.chat_id).unwrap().account.id, account.id);
+    };
+    // (Plain messages first: the summary of an `info` reply would hold the
+    // fake's other keywords.)
+    h.core.send_message(h.chat.clone(), "hello".into());
+    assert!(errors(&h.until(idle)).is_empty());
+    on(&first);
+    assert!(first_dir.join("fake-sessions").is_dir());
+
+    // The other tile, then a message at once.
+    h.core.set_chat_account(&h.chat.chat_id, Some(&second.id)).unwrap();
+    h.core.send_message(h.chat.clone(), "info".into());
+    let events = h.until(idle);
+    assert!(errors(&events).is_empty(), "the first message failed: {events:#?}");
+    assert_eq!(events.last(), Some(&AgentEvent::Status { status: ChatStatus::Idle }));
+    let reply = replies(&events).join("\n");
+    ran_in(&reply, &second_dir, false);
+    assert!(reply.contains("[Continuing an earlier conversation]"), "{reply}");
+    on(&second);
+
+    // And back, again at the first try.
+    h.core.set_chat_account(&h.chat.chat_id, Some(&first.id)).unwrap();
+    h.core.send_message(h.chat.clone(), "hello".into());
+    let events = h.until(idle);
+    assert!(errors(&events).is_empty(), "{events:#?}");
+    assert_eq!(events.last(), Some(&AgentEvent::Status { status: ChatStatus::Idle }));
+    on(&first);
+}
+
+/// A session its CLI no longer has (deleted, or kept under another sign-in):
+/// the chat starts a new one by itself instead of failing the message.
+#[test]
+fn a_session_the_cli_cannot_resume_starts_fresh_without_an_error() {
+    let h = Harness::new("lost");
+    let only = h.signed_in_profile("Only", "only@example.test");
+    h.core.check_account(&only.id).recv_blocking().unwrap().unwrap();
+    profiles_only(&h);
+    let dir = only.profile_dir.clone().unwrap();
+    h.core.send_message(h.chat.clone(), "hello".into());
+    assert!(errors(&h.until(idle)).is_empty());
+
+    // The CLI's sessions are gone, and the next message needs a new process.
+    std::fs::remove_dir_all(dir.join("fake-sessions")).unwrap();
+    let mut target = h.chat.clone();
+    target.settings.effort = Some("high".into());
+    h.core.send_message(target, "info".into());
+    let events = h.until(idle);
+    assert!(errors(&events).is_empty(), "{events:#?}");
+    assert_eq!(events.last(), Some(&AgentEvent::Status { status: ChatStatus::Idle }));
+    let reply = replies(&events).join("\n");
+    ran_in(&reply, &dir, false);
+    assert!(reply.contains("[Continuing an earlier conversation]"), "{reply}");
+}
+
 #[test]
 fn a_used_up_account_hands_the_chat_to_the_next_one() {
     let h = Harness::new("switch");

@@ -2532,10 +2532,101 @@ fn waiting_for_sub_chats_returns_when_they_settle_or_time_runs_out() {
 }
 
 #[test]
+fn picking_an_account_of_the_same_folder_keeps_the_session() {
+    let h = acc_harness(1);
+    h.add_profile("A");
+    h.send(0, "one");
+    h.wait_status(0, ChatStatus::Idle);
+    let id = &h.chats[0].chat_id;
+    let native = lock(&h.store).native_session_id(id).unwrap();
+    assert!(native.is_some());
+    // Picking the account the chat is on already changes nothing.
+    let default = h.account(DEFAULT_ACCOUNT_LABEL);
+    h.core.set_chat_account(id, Some(&default.id)).unwrap();
+    assert_eq!(lock(&h.store).native_session_id(id).unwrap(), native);
+    // Another folder: its CLI cannot have this session.
+    h.core.set_chat_account(id, Some(&h.account("A").id)).unwrap();
+    assert_eq!(lock(&h.store).native_session_id(id).unwrap(), None);
+}
+
+/// The model picker moved a chat to another provider and one of its account
+/// tiles: the first message runs there, on that account, without an error.
+#[test]
+fn the_first_message_after_switching_provider_runs_on_the_picked_account() {
+    let first = ScriptedAdapter::new(Script::Reply);
+    let mut claude = ScriptedAdapter::new(Script::Reply);
+    claude.id = "claude";
+    let (starts, received) = (claude.starts.clone(), claude.received.clone());
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let mut profile = |label: &str| {
+        let new = NewAccount {
+            id: None,
+            agent_id: "claude".into(),
+            label: label.into(),
+            kind: AccountKind::Profile,
+            profile_dir: Some(PathBuf::from(profile_dir(label))),
+            needs_login: false,
+        };
+        store.add_account(new, DEFAULT_ACCOUNT_LABEL).unwrap()
+    };
+    profile("A");
+    let b = profile("B");
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let (core, updates) =
+        Core::new(store.clone(), vec![Arc::new(first), Arc::new(claude)]).unwrap();
+    let target = ChatTarget {
+        chat_id: chat.id.clone(),
+        agent_id: "scripted".into(),
+        cwd: project.path.into(),
+        settings: ChatSettings::default(),
+    };
+    let mut h = Harness { core, updates, store, target, starts: Arc::default() };
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    // As the app does for a tile of another provider: the chat's settings,
+    // then the account.
+    {
+        let store = lock(&h.store);
+        store.set_chat_settings(&chat.id, "claude", None, None, PermissionMode::Ask).unwrap();
+        store.set_native_session_id(&chat.id, None).unwrap();
+        store.set_chat_account(&chat.id, None).unwrap();
+    }
+    h.core.set_chat_account(&chat.id, Some(&b.id)).unwrap();
+    h.target.agent_id = "claude".into();
+    h.send("Now add tests");
+    let seen = h.collect_until(|e| {
+        matches!(e, AgentEvent::Status { status: ChatStatus::Idle | ChatStatus::Error })
+    });
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Error { .. })), "{seen:#?}");
+    assert_eq!(seen.last(), Some(&AgentEvent::Status { status: ChatStatus::Idle }));
+    let starts = lock(&starts);
+    assert_eq!(starts.len(), 1);
+    assert_eq!(starts[0].env, profile_env("B"), "the picked account, not the strategy's");
+    assert_eq!(starts[0].resume_id, None);
+    assert_eq!(h.core.chat_account(&chat.id).map(|s| s.account.label).as_deref(), Some("B"));
+    let message = lock(&received)[0].clone();
+    assert!(message.starts_with("[Continuing an earlier conversation]"), "{message}");
+}
+
+#[test]
+fn resume_refusals_are_told_from_other_start_errors() {
+    assert!(is_resume_refusal(
+        "Claude Code exited during startup:\nNo conversation found with session ID: 0b1c"
+    ));
+    assert!(!is_resume_refusal("Claude Code exited during startup"));
+    assert!(!is_resume_refusal("no answer to `initialize` within 30 s"));
+}
+
+#[test]
 fn a_chat_pinned_to_an_account_runs_its_next_turn_there() {
     let h = acc_harness(1);
     let a = h.add_profile("A");
     let b = h.add_profile("B");
+    let next = |h: &Acc| h.core.next_account(&h.chats[0].chat_id, "claude").map(|a| a.label);
+    assert_eq!(next(&h).as_deref(), Some(DEFAULT_ACCOUNT_LABEL), "before its first turn");
     h.send(0, "one");
     h.wait_status(0, ChatStatus::Idle);
     assert_eq!(h.chat_account(0).as_deref(), Some(DEFAULT_ACCOUNT_LABEL));
@@ -2543,10 +2634,18 @@ fn a_chat_pinned_to_an_account_runs_its_next_turn_there() {
     // The composer picks B: the live session ends and the next turn starts
     // with B's own folder.
     h.core.set_chat_account(&h.chats[0].chat_id, Some(&b.id)).unwrap();
+    assert_eq!(next(&h).as_deref(), Some("B"));
     h.send(0, "two");
     h.wait_status(0, ChatStatus::Idle);
     assert_eq!(h.start_env(1), profile_env("B"));
     assert_eq!(h.chat_account(0).as_deref(), Some("B"));
+    // B's folder does not have the default sign-in's session: nothing is
+    // resumed there (the CLI would refuse), the conversation goes as a summary.
+    assert_eq!(lock(&h.starts)[1].resume_id, None);
+    let second = lock(&h.received)[1].clone();
+    assert!(second.starts_with("[Continuing an earlier conversation]"), "{second}");
+    assert!(second.ends_with("two"), "{second}");
+    assert!(!h.events(0).iter().any(|e| matches!(e, AgentEvent::Error { .. })));
 
     // Only an enabled account of the chat's own agent can be picked.
     h.core.set_account_enabled(&a.id, false).unwrap();

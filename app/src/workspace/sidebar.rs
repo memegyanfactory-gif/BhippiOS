@@ -159,7 +159,9 @@ impl Workspace {
             .when(!selected, |r| r.border_color(gpui::transparent_black()));
         let row = focus::tab_stop(row, theme.focus_ring);
         self.hover_fade(row, key, !selected, theme, cx)
-            .on_click(cx.listener(move |this, _, _, cx| this.select_project(&select_id, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.pick_project(&select_id, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, _, _, cx| {

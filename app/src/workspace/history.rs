@@ -62,6 +62,11 @@ impl NavHistory {
         !self.back.is_empty()
     }
 
+    /// The chats opened so far, the latest first.
+    pub fn recent(&self) -> Vec<&str> {
+        self.current.iter().chain(self.back.iter().rev()).map(String::as_str).collect()
+    }
+
     pub fn can_go_forward(&self) -> bool {
         !self.forward.is_empty()
     }
