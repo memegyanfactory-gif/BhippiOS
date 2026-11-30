@@ -64,6 +64,14 @@
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
+//!   Layout (0.1.10, C4; added, not run): `layout-multi` (Multi-chat: the
+//!   open and working chats tiled, the side panel listing working projects),
+//!   `layout-docked` (a docked arrangement: one tall pane, the others stacked
+//!   beside it), `layout-dock-preview` (the translucent "Dock below" preview
+//!   over the first pane, as while dragging), `tasks-all` (the Background
+//!   tasks panel for every open chat, made-up subagents in the focused one),
+//!   `sidebar-aurora` and `layout-multi-aurora` (the soft aurora working
+//!   indicator on the nav column, the project panel and the Multi-chat list).
 //!   `subagents-commands`: the Session pane's task list with a long
 //!   background script opened (its full command, Copy and output).
 //!   `home-draft`: the home screen with a three-line draft in the composer
@@ -315,6 +323,22 @@ pub fn run(
                         workspace.demo_subagents(what.trim_start_matches('-'), window, cx);
                     }
                     "sidebar-empty" => workspace.demo_no_projects(cx),
+                    // 0.1.10 layout (C4, added, not run): Multi-chat tiled with
+                    // its side panel, a docked arrangement (one tall, the rest
+                    // stacked), the drop preview (dock below), every open chat's
+                    // Background tasks, the aurora working indicator.
+                    "layout-multi" | "layout-docked" | "layout-dock-preview" => {
+                        workspace.demo_layout(&show, window, cx);
+                    }
+                    "tasks-all" => workspace.demo_tasks_all(window, cx),
+                    "sidebar-aurora" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
+                        workspace.demo_status_dots(cx);
+                    }
+                    "layout-multi-aurora" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_status_dots(cx);
+                    }
                     // Sub-chats and the graph: a made-up tree under Sun (nothing
                     // runs in it), every dot state, the sidebar's two widths, the
                     // avatar picker.

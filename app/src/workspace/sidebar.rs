@@ -12,6 +12,9 @@ use bhippi_protocol::{Chat, ChatOrigin, ChatStatus};
 use bhippi_ui::kit::Ellipsis as _;
 use std::time::{Duration, Instant};
 
+use super::reorder::{ProjectDrag, ProjectGhost};
+use bhippi_ui::dock_drag::{ChatDrag, DragGhost};
+
 use bhippi_ui::focus;
 use bhippi_ui::graph::{self, Fold, RowGraph};
 use bhippi_ui::icons::{Icon, icon};
@@ -158,7 +161,18 @@ impl Workspace {
             })
             .when(!selected, |r| r.border_color(gpui::transparent_black()));
         let row = focus::tab_stop(row, theme.focus_ring);
+        let drag =
+            ProjectDrag { project_id: project.id.clone(), label: project.name.clone().into() };
+        let (drop_id, ghost_theme, ring) = (project.id.clone(), *theme, theme.focus_ring);
         self.hover_fade(row, key, !selected, theme, cx)
+            // Drag onto another project to reorder (saved).
+            .on_drag(drag, move |drag, _, _, cx| {
+                cx.new(|_| ProjectGhost::new(drag.label.clone(), &ghost_theme))
+            })
+            .drag_over::<ProjectDrag>(move |s, _, _, _| s.border_color(ring))
+            .on_drop(cx.listener(move |this, drag: &ProjectDrag, _, cx| {
+                this.reorder_project(&drag.project_id, &drop_id, cx);
+            }))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.pick_project(&select_id, window, cx);
             }))
@@ -794,12 +808,27 @@ impl Workspace {
             .when(active, |s| s.bg(theme.bg_active).border_color(theme.window_border))
             .when(!active, |s| s.border_color(gpui::transparent_black()));
         let card = focus::tab_stop(card, theme.focus_ring);
+        let drag = ChatDrag::new(chat.id.clone(), chat.display_name().to_string(), false);
+        let (drop_id, ghost_theme, ring) = (chat.id.clone(), *theme, theme.focus_ring);
         let card = self
             .hover_fade(card, row_id, !active, theme, cx)
-            // Click shows the chat; Ctrl+click opens it beside the others.
+            // Drag onto a pane to dock it there, or onto another chat of
+            // the project to reorder (saved).
+            .on_drag(drag, move |drag, _, _, cx| {
+                cx.new(|_| DragGhost::new(drag.label.clone(), &ghost_theme))
+            })
+            .drag_over::<ChatDrag>(move |s, _, _, _| s.border_color(ring))
+            .on_drop(cx.listener(move |this, drag: &ChatDrag, _, cx| {
+                this.reorder_chat(drag.chat_id.as_ref(), &drop_id, cx);
+            }))
+            // Click shows the chat; Ctrl+click (or Multi-chat) opens it
+            // beside the others.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                let mode =
-                    if event.modifiers().control { OpenMode::Split } else { OpenMode::Replace };
+                let mode = if event.modifiers().control || this.dock.multi {
+                    OpenMode::Split
+                } else {
+                    OpenMode::Replace
+                };
                 this.chat_menu = None;
                 this.open_chat(&id_for_select, mode, window, cx);
                 cx.notify();
@@ -833,7 +862,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .h(px(CHAT_ROW_H))
-            .children(guide_mark(&chat.id, dot == Dot::Working, active, motion, theme))
+            .children(guide_mark(dot == Dot::Working, active, motion, theme))
             .children(lines)
             .children(node)
             .child(card)
@@ -1061,39 +1090,19 @@ impl Workspace {
 
 /// Where the project panel's guide line runs, from a chat row's left edge.
 const GUIDE_X: f32 = SPACE_XS - 1. - (SPACE_LG - SPACE_2XS);
-/// The selected chat's mark on the guide line, and a working chat's dash.
+/// The selected chat's mark on the guide line.
 const GUIDE_MARK_H: f32 = 18.;
-const GUIDE_DASH_H: f32 = 10.;
 
-/// A soft green ring around a project's tile while any of its chats work,
-/// breathing on the shared ~30 fps ticker (still with motion off).
+/// A soft aurora round a project's tile while any of its chats work
+/// (`aurora.rs`; still with motion off).
 fn working_ring(working: usize, motion: bool, theme: &Theme) -> Option<gpui::AnyElement> {
-    (working > 0).then(|| {
-        let breath = if motion {
-            let phase = status::loop_phase(Duration::from_millis(1600));
-            0.45 + 0.55 * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos())
-        } else {
-            1.
-        };
-        let pad = 3.;
-        div()
-            .absolute()
-            .top(px(-pad))
-            .left(px(-pad))
-            .size(px(PROJECT_TILE + pad * 2.))
-            .rounded(px(RADIUS + pad))
-            .border_2()
-            .border_color(theme.accent_green)
-            .opacity(breath)
-            .when(motion, |ring| ring.child(status::redraw_on_tick()))
-            .into_any_element()
-    })
+    (working > 0).then(|| super::aurora::aurora_ring(PROJECT_TILE, RADIUS, motion, theme))
 }
 
-/// Two or more working projects in the list: a thin green line linking their
-/// tiles (behind the rows), with a bright pulse running along it, so it reads
-/// as projects working together. `rows`: indices of the working rows among
-/// the rows shown, in order.
+/// Two or more working projects in the list: a soft aurora flowing along
+/// a line linking their tiles (behind the rows), so it reads as projects
+/// working together. `rows`: indices of the working rows among the rows
+/// shown, in order.
 fn working_link(rows: &[usize], motion: bool, theme: &Theme) -> Option<gpui::AnyElement> {
     let (&first, &last) = (rows.first()?, rows.last()?);
     if rows.len() < 2 {
@@ -1102,69 +1111,34 @@ fn working_link(rows: &[usize], motion: bool, theme: &Theme) -> Option<gpui::Any
     let pitch = SIDEBAR_ROW_H + SIDEBAR_ROW_GAP;
     let center = |row: usize| row as f32 * pitch + SIDEBAR_ROW_H / 2.;
     // The tile's centre: the list's side padding, the row's padding and border.
-    let x = SPACE_MD + SPACE_XS + 1. + PROJECT_TILE / 2. - 1.;
+    let x = SPACE_MD + SPACE_XS + 1. + PROJECT_TILE / 2.;
     let (top, bottom) = (center(first), center(last));
-    let green = theme.accent_green;
-    let mut link = div()
-        .absolute()
-        .left(px(x))
-        .top(px(top))
-        .w(px(2.))
-        .h(px(bottom - top))
-        .child(div().absolute().inset_0().rounded(px(1.)).bg(green).opacity(0.35));
-    if motion {
-        let span = bottom - top;
-        let dash = 14f32.min(span);
-        let phase = status::loop_phase(Duration::from_millis(1800));
-        let fade = (phase * std::f32::consts::PI).sin();
-        link = link
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(phase * (span - dash)))
-                    .w(px(2.))
-                    .h(px(dash))
-                    .rounded(px(1.))
-                    .bg(green)
-                    .opacity(0.4 + 0.6 * fade),
-            )
-            .child(status::redraw_on_tick());
-    }
-    Some(link.into_any_element())
+    Some(super::aurora::aurora_v(x, top, bottom - top, 4., motion, theme))
 }
 
-/// The accent on the guide line beside a chat: a dash running down it
-/// while the chat works, a short bar for the selected one.
+/// The accent on the guide line beside a chat: a soft aurora flowing down
+/// it while the chat works, a short bar for the selected one.
 fn guide_mark(
-    chat_id: &str,
     working: bool,
     active: bool,
     motion: bool,
     theme: &Theme,
 ) -> Option<gpui::AnyElement> {
-    let green = theme.accent_green;
-    let mark = |h: f32| {
-        div().absolute().left(px(GUIDE_X - 0.5)).w(px(2.)).h(px(h)).rounded(px(1.)).bg(green)
-    };
     if working {
-        let travel = CHAT_ROW_H - GUIDE_DASH_H;
-        let dash = mark(GUIDE_DASH_H).top(px(travel / 2.));
-        return Some(if motion {
-            // Down the row, fading in and out at the ends, on the shared
-            // ~30 fps ticker (not every display frame: see status::spinner).
-            let _ = chat_id;
-            let delta = status::loop_phase(Duration::from_millis(1400));
-            let fade = (delta * std::f32::consts::PI).sin();
-            div()
-                .child(mark(GUIDE_DASH_H).top(px(delta * travel)).opacity(0.35 + 0.65 * fade))
-                .child(status::redraw_on_tick())
-                .into_any_element()
-        } else {
-            dash.into_any_element()
-        });
+        return Some(super::aurora::aurora_v(GUIDE_X + 0.5, 0., CHAT_ROW_H, 3., motion, theme));
     }
-    active.then(|| mark(GUIDE_MARK_H).top(px((CHAT_ROW_H - GUIDE_MARK_H) / 2.)).into_any_element())
+    let green = theme.accent_green;
+    active.then(|| {
+        div()
+            .absolute()
+            .left(px(GUIDE_X - 0.5))
+            .w(px(2.))
+            .h(px(GUIDE_MARK_H))
+            .rounded(px(1.))
+            .bg(green)
+            .top(px((CHAT_ROW_H - GUIDE_MARK_H) / 2.))
+            .into_any_element()
+    })
 }
 
 fn small_button(

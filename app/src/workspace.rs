@@ -3,11 +3,13 @@
 
 pub mod accounts_ui;
 pub mod agents;
+mod aurora;
 mod avatar_ui;
 mod changes;
 mod diff_model;
 mod diff_pane;
 mod diff_search;
+mod dock;
 mod file_tree;
 mod file_view;
 mod files;
@@ -15,18 +17,21 @@ mod handoff;
 mod history;
 mod image_overlay;
 mod message_actions;
+mod multi_panel;
 mod overview;
 pub(crate) mod panel_layout;
 mod panels;
 mod popout;
 mod project_panel;
 pub mod pull_request;
+mod reorder;
 mod right_cards;
 mod selection;
 mod session_pane;
 mod sidebar;
 mod sidebar_collapsed;
 mod subchat_ui;
+mod tasks_all;
 mod tasks_pane;
 mod terminal_pane;
 pub mod tree;
@@ -421,6 +426,8 @@ pub struct Workspace {
     file_views: file_view::FileViews,
     /// The full-screen image viewer, when open.
     image_overlay: image_overlay::ImageOverlay,
+    /// Docked chat panes, the drop preview and the layout mode.
+    dock: dock::DockState,
     /// Phone mode's server, fed every core update and hub notice.
     phone_taps: Vec<std::sync::mpsc::SyncSender<bhippi_phone::Tap>>,
 }
@@ -564,9 +571,11 @@ impl Workspace {
             navigating: false,
             file_views: file_view::FileViews::default(),
             image_overlay: image_overlay::ImageOverlay::default(),
+            dock: dock::DockState::default(),
             phone_taps: Vec::new(),
         };
         this.load_sidebar_prefs();
+        this.load_layout_mode();
         this.load_right_cards();
         if let Some(Some(saved)) = this.with_store(|store| store.get_setting(DEFAULT_AGENT_KEY))
             && this.agents.iter().any(|a| a.id == saved)
@@ -863,6 +872,7 @@ impl Workspace {
         if let Some(chats) = self.with_store(|store| store.list_chats()) {
             self.chats = chats;
         }
+        self.apply_saved_order();
         self.note_new_chats(std::time::Instant::now());
         self.load_avatars();
         self.load_archived_worktrees();
@@ -971,7 +981,12 @@ impl Workspace {
         self.panels.focus = None;
         self.note_visit();
         self.panel_follows_focus(cx);
-        self.sync_project_panels(window, cx);
+        // With several chats on screen a focus change never re-lays out
+        // the window (another project's saved panels load only when its
+        // chat is the one on screen).
+        if self.panes.len() <= 1 {
+            self.sync_project_panels(window, cx);
+        }
         if changed {
             self.refresh_pane_headers(cx);
         }
@@ -1040,7 +1055,9 @@ impl Workspace {
             }
             let branch = chat.branch.clone().map(SharedString::from);
             let focused = split && ix == self.focused;
+            let drag = bhippi_ui::dock_drag::ChatDrag::new(chat.id.clone(), name.clone(), true);
             pane.view.update(cx, |view, cx| {
+                view.set_header_drag(Some(drag), cx);
                 view.set_header(name, project_name, agent, cx);
                 view.set_branch(branch, cx);
                 view.set_pane_chrome(split, focused, cx);
@@ -1662,14 +1679,18 @@ impl Workspace {
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 self.open_provider_setup(agent_id, cx);
             }
+            // A click inside a chat moves the focus only: the layout, the
+            // tool panels and the sidebar's project stay as they are.
             ChatViewEvent::Activated => {
                 self.panels.focus = None;
                 if let Some(ix) = self.panes.iter().position(|p| p.chat_id == chat_id)
                     && ix != self.focused
                 {
+                    if self.panel_project.is_none() {
+                        self.panel_project = self.panel_project_id();
+                    }
                     self.focused = ix;
                     self.note_visit();
-                    self.sync_project_panels(window, cx);
                     self.refresh_pane_headers(cx);
                 }
                 // A click into a pane: the project panel shows its project.

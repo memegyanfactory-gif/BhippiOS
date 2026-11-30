@@ -178,10 +178,15 @@ impl Workspace {
     /// Where every shown panel goes, and the dividers between them.
     pub(super) fn target_layout(&self) -> (Vec<(PanelKey, Rect)>, Vec<Divider>) {
         let mut keys = self.panel_keys();
-        if !self.panels.auto_fit && self.panels.arrangement == Arrangement::FullFocus {
+        let full_focus = !self.panels.auto_fit && self.panels.arrangement == Arrangement::FullFocus;
+        if full_focus {
             keys = self.focused_panel().into_iter().collect();
         }
-        let Some(node) = pl::tree(keys.len(), self.panels.arrangement, self.panels.auto_fit) else {
+        // The chats as the user docked them (`dock.rs`), else tiled by count.
+        let docked = if full_focus { None } else { self.dock_node(&keys) };
+        let Some(node) =
+            docked.or_else(|| pl::tree(keys.len(), self.panels.arrangement, self.panels.auto_fit))
+        else {
             return (Vec::new(), Vec::new());
         };
         let (rects, dividers) = pl::layout(&node, keys.len(), &self.panels.sizes);
@@ -308,6 +313,7 @@ impl Workspace {
     pub fn set_arrangement(&mut self, arrangement: Arrangement, cx: &mut Context<Self>) {
         self.panels.arrangement = arrangement;
         self.panels.auto_fit = false;
+        self.clear_dock();
         self.panels.sizes.clear();
         self.refresh_pane_headers(cx);
         cx.notify();
@@ -598,6 +604,12 @@ impl Workspace {
                     cx.notify();
                 }
             }))
+            // A chat dragged by its header or from the sidebar: drop zones.
+            .on_drag_move(cx.listener(
+                |this, event: &DragMoveEvent<bhippi_ui::dock_drag::ChatDrag>, _, cx| {
+                    this.on_chat_drag_move(event, cx);
+                },
+            ))
             // Measures the surface (the Diff panel puts its file list beside
             // the diff when wide enough; dividers keep panels' minimums).
             .child(
@@ -626,6 +638,7 @@ impl Workspace {
                 root = root.child(divider_grip(d, theme, cx));
             }
         }
+        root = root.children(self.render_dock_overlay(theme, window, cx));
         root.into_any_element()
     }
 
@@ -819,8 +832,9 @@ impl Workspace {
     ) -> AnyElement {
         match tab {
             PaneTab::Session => self.render_session(theme, window, cx),
+            // Every open chat's tasks, by project (`tasks_all.rs`).
             PaneTab::Tasks => match self.focused_chat_id() {
-                Some(chat_id) => self.render_task_list(&chat_id, false, theme, cx),
+                Some(_) => self.render_all_tasks(theme, cx),
                 None => bhippi_ui::empty::empty_state(
                     Icon::ListTodo,
                     "No chat open",

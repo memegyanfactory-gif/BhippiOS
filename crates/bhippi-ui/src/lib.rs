@@ -24,6 +24,7 @@ pub mod chat_view;
 pub mod composer;
 pub mod dialog;
 pub mod dictation;
+pub mod dock_drag;
 pub mod empty;
 pub mod file_cards;
 pub mod focus;

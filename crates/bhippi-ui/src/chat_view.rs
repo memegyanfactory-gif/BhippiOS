@@ -446,6 +446,8 @@ pub struct ChatView {
     closable: bool,
     /// Marks the view as the focused pane with an accent line.
     highlighted: bool,
+    /// Dragging the header carries this chat (a host that docks panes sets it).
+    header_drag: Option<crate::dock_drag::ChatDrag>,
     /// The header row (title, project, branch). Hosts whose title bar
     /// already names the chat hide it.
     show_header: bool,
@@ -649,6 +651,7 @@ impl ChatView {
             branch: None,
             closable: false,
             highlighted: false,
+            header_drag: None,
             show_header: true,
             spoken_captions: false,
             compact: false,
@@ -853,6 +856,18 @@ impl ChatView {
         if (self.closable, self.highlighted) != (closable, highlighted) {
             self.closable = closable;
             self.highlighted = highlighted;
+            cx.notify();
+        }
+    }
+
+    /// Lets the header be dragged (to dock the pane elsewhere), carrying `drag`.
+    pub fn set_header_drag(
+        &mut self,
+        drag: Option<crate::dock_drag::ChatDrag>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.header_drag != drag {
+            self.header_drag = drag;
             cx.notify();
         }
     }

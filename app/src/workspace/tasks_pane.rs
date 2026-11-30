@@ -218,10 +218,10 @@ impl Workspace {
 
     fn sync_tasks_ticker(&mut self, cx: &mut Context<Self>) {
         let shown = self.is_panel_open(PaneTab::Session) || self.is_panel_open(PaneTab::Tasks);
-        let running =
-            self.focused_chat_id().and_then(|id| self.chat_view(&id).cloned()).is_some_and(|v| {
-                v.read(cx).transcript().tasks().iter().any(|t| t.state == TaskState::Running)
-            }) || matches!(self.tasks.view, SessionView::Terminal(_));
+        // Any open chat's: the Tasks panel lists them all.
+        let running = self.panes.iter().any(|p| {
+            p.view.read(cx).transcript().tasks().iter().any(|t| t.state == TaskState::Running)
+        }) || matches!(self.tasks.view, SessionView::Terminal(_));
         if shown && running {
             if self.tasks.ticker.is_none() {
                 self.tasks.ticker = Some(cx.spawn(async move |this, cx| {
@@ -438,7 +438,7 @@ impl Workspace {
 
     /// A running task: its name (opens it), elapsed time and stop button,
     /// then its steps folded under "N tasks".
-    fn render_task_card(
+    pub(super) fn render_task_card(
         &self,
         chat_id: &str,
         task: &TaskInfo,
@@ -715,7 +715,7 @@ impl Workspace {
     }
 
     /// A finished task in the list: status dot, name, time, ›.
-    fn task_row(
+    pub(super) fn task_row(
         &self,
         chat_id: &str,
         task: &TaskInfo,
@@ -758,7 +758,7 @@ impl Workspace {
     /// description, else the command's first line), elapsed time and, while
     /// it runs, a stop button. A click opens the full command (with Copy)
     /// and its output under it; another click folds it again.
-    fn render_command_task(
+    pub(super) fn render_command_task(
         &self,
         chat_id: &str,
         task: &TaskInfo,
@@ -1427,13 +1427,13 @@ fn tail(text: &str, n: usize) -> (&str, bool) {
     if starts.len() <= n { (text, false) } else { (&text[starts[starts.len() - n]..], true) }
 }
 
-fn toggle(set: &mut std::collections::HashSet<String>, key: &str) {
+pub(super) fn toggle(set: &mut std::collections::HashSet<String>, key: &str) {
     if !set.remove(key) {
         set.insert(key.to_string());
     }
 }
 
-fn section_label(label: &'static str, count: usize, theme: &Theme) -> impl IntoElement {
+pub(super) fn section_label(label: &'static str, count: usize, theme: &Theme) -> impl IntoElement {
     div()
         .flex()
         .gap_1()
@@ -1443,7 +1443,7 @@ fn section_label(label: &'static str, count: usize, theme: &Theme) -> impl IntoE
         .child(div().text_color(theme.text_faint).child(count.to_string()))
 }
 
-fn disclosure_row(
+pub(super) fn disclosure_row(
     id: impl Into<SharedString>,
     open: bool,
     theme: &Theme,
@@ -1466,11 +1466,11 @@ fn disclosure_row(
         )
 }
 
-fn small_icon(glyph: Icon, theme: &Theme) -> impl IntoElement {
+pub(super) fn small_icon(glyph: Icon, theme: &Theme) -> impl IntoElement {
     icon(glyph).size(px(15.)).text_color(theme.text_muted)
 }
 
-fn hover_box(id: impl Into<SharedString>, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+pub(super) fn hover_box(id: impl Into<SharedString>, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = theme.bg_active;
     div()
         .id(id.into())
