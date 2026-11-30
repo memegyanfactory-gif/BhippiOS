@@ -10,8 +10,7 @@ use bhippi_computer::{Button, ComputerConfig, Controller};
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "computer-probe.png".into());
-    let controller =
-        Controller::new(|| ComputerConfig { enabled: true, allow: Default::default() });
+    let controller = Controller::new(|| ComputerConfig { enabled: true, ..Default::default() });
     let shot = controller.screenshot("probe").expect("screenshot");
     std::fs::write(&out, &shot.png).expect("write png");
     println!("screenshot {}x{} ({} bytes) -> {out}", shot.width, shot.height, shot.png.len());

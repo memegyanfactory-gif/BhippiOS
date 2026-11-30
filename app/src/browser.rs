@@ -68,6 +68,7 @@ pub fn start(
     core: &Core,
     projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
     computer: Option<bhippi_computer::Controller>,
+    approvals: Arc<bhippi_mcp::Approvals>,
 ) -> (Option<WebServices>, Option<Arc<McpServer>>) {
     let host = match BrowserHost::start(data_dir.join("browser-profile"), hwnd) {
         Ok(host) => {
@@ -85,7 +86,7 @@ pub fn start(
             None
         }
     };
-    let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root, computer);
+    let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root, computer, approvals);
     let web = host.map(|host| {
         if let Some(server) = &mcp {
             host.block_internal(server.host_port());
@@ -110,6 +111,7 @@ fn start_mcp(
     core: &Core,
     projects_root: Arc<dyn Fn() -> PathBuf + Send + Sync>,
     computer: Option<bhippi_computer::Controller>,
+    approvals: Arc<bhippi_mcp::Approvals>,
 ) -> Option<Arc<McpServer>> {
     let names_store = store.clone();
     let names = Arc::new(move |chat_id: &str| {
@@ -119,6 +121,20 @@ fn start_mcp(
     let ops = Arc::new(CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), projects_root));
     let browser_store = store.clone();
     let lead = ops.clone();
+    let chats_store = store.clone();
+    let apps_store = store.clone();
+    let hub = core.hub();
+    let vision_hub = core.hub();
+    let computer_approvals = approvals.clone();
+    // Other apps: listed, started, and run headless (asking first unless
+    // the chat is in Bypass).
+    let apps = bhippi_mcp::SystemApps::new(
+        Arc::new(move || crate::shell::computer::apps_allowed(&apps_store)),
+        Arc::new(move |chat: &str| {
+            hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
+        }),
+        data_dir.join("app-runs"),
+    );
     let tools = Arc::new(AllTools {
         chats: ChatTools::new(ops),
         browser: host.map(|host| BrowserTools::new(Arc::new(host))),
@@ -126,9 +142,26 @@ fn start_mcp(
         computer: computer.map(|controller| {
             let lead: Arc<dyn Fn(&str) -> bool + Send + Sync> =
                 Arc::new(move |chat: &str| lead.is_orchestrator(chat));
-            ComputerTools::new(Arc::new(controller), lead)
+            ComputerTools::new(
+                Arc::new(controller),
+                lead,
+                Arc::new(move || crate::shell::computer::chats_allowed(&chats_store)),
+                Some(computer_approvals),
+            )
+            // Only models that can see the screen get computer use, on
+            // every agent, provider and account alike.
+            .with_vision(Arc::new(move |chat: &str| {
+                vision_hub
+                    .chat(chat)
+                    .is_ok_and(|c| bhippi_core::vision::has_vision(&c.agent_id, c.model.as_deref()))
+            }))
         }),
+        apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
     });
+    // New sessions are told which of these tools they have, so an agent
+    // never sends the user to another app for computer use.
+    let guided = tools.clone();
+    core.set_guidance_provider(Some(Arc::new(move |chat: &str| guided.standing_guidance(chat))));
     let server = match McpServer::start(tools, names) {
         Ok(server) => Arc::new(server),
         Err(err) => {

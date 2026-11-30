@@ -1,30 +1,69 @@
 //! The [`Controller`]: computer use with its guard rails. Every action
-//! checks that computer use is on and not stopped for this run; input
-//! actions also check the target window (an allow-listed app, not
-//! elevated, not a password field) before anything is sent. While an agent
-//! is in control the green glow overlay shows and Esc is watched: three presses
-//! within 1.5 s stop it and revoke control for the rest of that run.
+//! checks that computer use is on and not stopped for this chat; input
+//! actions also check the target window (an allow-listed app or any app,
+//! not elevated, not a password field, not the secure desktop) and whether
+//! the action downloads or runs something, before anything is sent.
+//!
+//! While an agent is in control the green glow overlay shows and the
+//! user's own input is watched through low-level hooks (see [`crate::stop`]):
+//! moving the mouse (once the agent has started acting), a click, the wheel,
+//! or Esc twice within a second stop it at once. So do the overlay's Stop
+//! and the voice stop phrase. A stop lets go of anything Bhippi holds down,
+//! ends the action in progress within a few keys, and refuses that chat's
+//! computer use until the user allows it again.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::control::{self, Button};
-use crate::guard::{self, AllowList, Refusal, TripleEsc};
+use crate::guard::{self, Act, ActionError, AllowList, EscStop, Policy, Refusal, Risky, Target};
 use crate::overlay::Overlay;
+use crate::stop::{JITTER_PX, RawKind, StopCause, StopDetector};
 
 /// Longest screenshot edge sent to the agent.
 pub const SHOT_EDGE: u32 = 1280;
 /// The overlay goes away after this long without an action.
 const IDLE: Duration = Duration::from_secs(45);
-/// Esc presses this soon after our own input are ours, not the user's.
+/// Esc presses this soon after our own input are ours, not the user's
+/// (only used when the hooks could not be installed).
 const QUIET: Duration = Duration::from_millis(200);
 
 /// Settings › Computer use, read before every action.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComputerConfig {
     pub enabled: bool,
     pub allow: AllowList,
+    /// Any app may be clicked and typed into, not just the allow-list.
+    pub any_app: bool,
+    /// Refuse administrator windows, password fields and card numbers (on by default).
+    pub refuse_sensitive: bool,
+    /// Downloads and running programs without asking (only with `any_app`).
+    pub downloads_run: bool,
+}
+
+impl Default for ComputerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow: AllowList::default(),
+            any_app: false,
+            refuse_sensitive: true,
+            downloads_run: false,
+        }
+    }
+}
+
+impl ComputerConfig {
+    pub fn policy(&self) -> Policy {
+        Policy { any_app: self.any_app, refuse_sensitive: self.refuse_sensitive }
+    }
+
+    /// Downloads and running programs go ahead without an approval card.
+    pub fn risky_allowed(&self) -> bool {
+        self.any_app && self.downloads_run
+    }
 }
 
 /// What the app hears about computer use.
@@ -34,8 +73,11 @@ pub enum ComputerEvent {
     Controlling { run: String },
     /// Control ended on its own (no actions for a while).
     Released,
-    /// The user stopped it; the run may not use the computer again.
+    /// The user stopped it ("you moved the mouse"); that chat may not use
+    /// the computer again until the user allows it.
     Stopped { run: String, reason: String },
+    /// The user allowed a stopped chat again.
+    Allowed { run: String },
 }
 
 /// A screenshot for the agent.
@@ -50,14 +92,24 @@ pub struct Screenshot {
 
 #[derive(Default)]
 struct State {
-    revoked: HashSet<String>,
+    /// Stopped chats and why.
+    revoked: HashMap<String, String>,
     active: Option<String>,
     last_action: Option<Instant>,
     /// The latest screenshot's size, per run.
     shot: Option<(String, (u32, u32))>,
     quiet_until: Option<Instant>,
     watching: bool,
+    /// The run in control has acted (not just looked): mouse use stops it.
+    armed: bool,
+    /// One-time approvals for a download or a program run.
+    grants: HashSet<(String, Risky)>,
+    /// When the user last used the mouse while the agent only looked.
+    user_active_at: Option<Instant>,
 }
+
+/// After the user's own mouse use, the agent waits this long before acting.
+const USER_SETTLE: Duration = Duration::from_millis(1500);
 
 struct Inner {
     config: Box<dyn Fn() -> ComputerConfig + Send + Sync>,
@@ -67,10 +119,18 @@ struct Inner {
     receiver: async_channel::Receiver<ComputerEvent>,
 }
 
-/// Computer use for the Orchestrator. Cheap to clone.
+/// Computer use for agents. Cheap to clone.
 #[derive(Clone)]
 pub struct Controller {
     inner: Arc<Inner>,
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        format!("{}…", text.chars().take(max).collect::<String>())
+    }
 }
 
 impl Controller {
@@ -105,20 +165,52 @@ impl Controller {
     }
 
     pub fn is_revoked(&self, run: &str) -> bool {
-        self.state().revoked.contains(run)
+        self.state().revoked.contains_key(run)
     }
 
-    /// Stops whatever run is in control and revokes it ("Chamunda end",
-    /// the Stop button, Esc ×3). False when nothing was in control.
+    /// Stopped chats and why, for Settings.
+    pub fn stopped(&self) -> Vec<(String, String)> {
+        let mut list: Vec<(String, String)> =
+            self.state().revoked.iter().map(|(r, w)| (r.clone(), w.clone())).collect();
+        list.sort();
+        list
+    }
+
+    /// Lets a stopped chat use the computer again. False when it was not stopped.
+    pub fn reallow(&self, run: &str) -> bool {
+        let was = self.state().revoked.remove(run).is_some();
+        if was {
+            let _ = self.inner.events.try_send(ComputerEvent::Allowed { run: run.into() });
+        }
+        was
+    }
+
+    /// One download or program run the user allowed on an approval card.
+    pub fn grant_once(&self, run: &str, risky: Risky) {
+        self.state().grants.insert((run.to_string(), risky));
+    }
+
+    /// Stops whatever run is in control and revokes it. False when nothing
+    /// was in control.
     pub fn stop(&self, reason: &str) -> bool {
+        self.stop_cause(StopCause::Other(reason.into()))
+    }
+
+    /// Stops the run in control: lets go of held keys and buttons, hides
+    /// the overlay and refuses that chat until the user allows it again.
+    pub fn stop_cause(&self, cause: StopCause) -> bool {
+        let reason = cause.reason();
         let run = {
             let mut state = self.state();
             let Some(run) = state.active.take() else { return false };
-            state.revoked.insert(run.clone());
+            state.revoked.insert(run.clone(), reason.clone());
+            state.grants.retain(|(r, _)| *r != run);
+            state.armed = false;
             run
         };
+        control::release_held();
         self.overlay(false);
-        let _ = self.inner.events.try_send(ComputerEvent::Stopped { run, reason: reason.into() });
+        let _ = self.inner.events.try_send(ComputerEvent::Stopped { run, reason });
         true
     }
 
@@ -130,7 +222,7 @@ impl Controller {
             let inner = Arc::downgrade(&self.inner);
             *overlay = Overlay::start(Arc::new(move || {
                 if let Some(inner) = inner.upgrade() {
-                    Controller { inner }.stop("Stop pressed");
+                    Controller { inner }.stop_cause(StopCause::StopButton);
                 }
             }))
             .ok();
@@ -148,20 +240,40 @@ impl Controller {
         }
     }
 
-    /// Checks that this run may act, and puts it in control.
-    fn begin(&self, run: &str) -> Result<ComputerConfig, Refusal> {
+    /// Checks that this run may act, and puts it in control. `acting`:
+    /// it is about to send input (not just look), so mouse use stops it.
+    fn begin(&self, run: &str, acting: bool) -> Result<ComputerConfig, Refusal> {
         let config = (self.inner.config)();
         if !config.enabled {
             return Err(Refusal::Disabled);
         }
+        let now = Instant::now();
         let (newly, watch) = {
             let mut state = self.state();
-            if state.revoked.contains(run) {
-                return Err(Refusal::Stopped);
+            if let Some(why) = state.revoked.get(run) {
+                return Err(Refusal::Stopped(why.clone()));
+            }
+            let busy = state.active.as_deref().is_some_and(|other| other != run)
+                && state.last_action.is_some_and(|t| now.saturating_duration_since(t) < IDLE);
+            if busy {
+                return Err(Refusal::Busy);
+            }
+            // Never start acting under the user's hand.
+            if acting
+                && !state.armed
+                && state
+                    .user_active_at
+                    .is_some_and(|t| now.saturating_duration_since(t) < USER_SETTLE)
+            {
+                return Err(Refusal::UserActive);
             }
             let newly = state.active.as_deref() != Some(run);
+            if newly {
+                state.armed = false;
+            }
+            state.armed |= acting;
             state.active = Some(run.to_string());
-            state.last_action = Some(Instant::now());
+            state.last_action = Some(now);
             let watch = !state.watching;
             state.watching = true;
             (newly, watch)
@@ -172,48 +284,126 @@ impl Controller {
         }
         if watch {
             let this = self.clone();
-            let _ = std::thread::Builder::new()
-                .name("bhippi-computer-esc".into())
+            let spawned = std::thread::Builder::new()
+                .name("bhippi-computer-watch".into())
                 .spawn(move || this.watch());
+            if spawned.is_err() {
+                // Never act unwatched.
+                self.state().watching = false;
+                self.stop_cause(StopCause::Other("the stop watch could not start".into()));
+                return Err(Refusal::Stopped("the stop watch could not start".into()));
+            }
         }
         Ok(config)
     }
 
-    /// Watches Esc while a run is in control; ends control when idle.
+    /// Watches the user's input while a run is in control; ends control
+    /// when idle.
     fn watch(&self) {
-        let mut esc = TripleEsc::default();
+        let (sink, events) = mpsc::channel();
+        let mut hooks = match crate::hooks::Hooks::start(sink) {
+            Ok(hooks) => Some(hooks),
+            Err(err) => {
+                eprintln!("computer use: {err}; watching by polling instead");
+                None
+            }
+        };
+        let hooked = hooks.is_some();
+        let mut watched: Option<String> = None;
+        let mut detector = StopDetector::new(control::cursor_pos());
+        // The polling fallback (no hooks).
+        let mut esc = EscStop::default();
         let mut was_down = control::esc_down();
+        let mut anchor = control::cursor_pos();
+        let mut user_pos = control::cursor_pos();
         loop {
-            std::thread::sleep(Duration::from_millis(20));
+            let first = events.recv_timeout(Duration::from_millis(20));
             let now = Instant::now();
-            let down = control::esc_down();
-            let (active, idle, quiet) = {
-                let state = self.state();
+            let (active, idle, quiet, armed) = {
+                let mut state = self.state();
+                if state.active.is_none() {
+                    // Unhooked before another watch may start.
+                    drop(hooks.take());
+                    state.watching = false;
+                    break;
+                }
                 (
-                    state.active.is_some(),
+                    state.active.clone(),
                     state.last_action.is_none_or(|t| now.saturating_duration_since(t) > IDLE),
                     state.quiet_until.is_some_and(|t| now < t),
+                    state.armed,
                 )
             };
-            if !active {
-                break;
-            }
             if idle {
-                self.state().active = None;
+                let mut state = self.state();
+                state.active = None;
+                state.armed = false;
+                drop(state);
                 self.overlay(false);
                 let _ = self.inner.events.try_send(ComputerEvent::Released);
-                break;
+                continue;
             }
-            if down && !was_down && !quiet && esc.press(now) {
-                self.stop("Esc pressed three times");
-                break;
+            if active != watched {
+                // Another run took over: start from where the pointer is.
+                watched = active;
+                detector = StopDetector::new(control::cursor_pos());
+                anchor = control::cursor_pos();
+                esc.reset();
             }
-            was_down = down;
+            detector.set_armed(armed);
+            let mut cause = None;
+            for event in first.ok().into_iter().chain(events.try_iter()) {
+                if let Some(c) = detector.on_event(&event) {
+                    cause = Some(c);
+                    break;
+                }
+                // The user's own mouse use while the agent only looks
+                // (jitter aside) holds off its first action for a moment.
+                if !armed && !event.is_ours() {
+                    let used = match event.kind {
+                        RawKind::Move { x, y } => {
+                            let moved = user_pos.is_none_or(|(px, py): (i32, i32)| {
+                                let (dx, dy) = (i64::from(x - px), i64::from(y - py));
+                                dx * dx + dy * dy >= i64::from(JITTER_PX * JITTER_PX)
+                            });
+                            if moved {
+                                user_pos = Some((x, y));
+                            }
+                            moved
+                        }
+                        RawKind::Button { .. } | RawKind::Wheel { .. } => true,
+                        RawKind::Key { .. } => false,
+                    };
+                    if used {
+                        self.state().user_active_at = Some(event.at);
+                    }
+                }
+            }
+            if !hooked {
+                let down = control::esc_down();
+                if down && !was_down && !quiet && esc.press(now) {
+                    cause = cause.or(Some(StopCause::EscTwice));
+                }
+                was_down = down;
+                if let Some(pos) = control::cursor_pos() {
+                    match anchor {
+                        Some(a) if armed && !quiet => {
+                            let (dx, dy) = (i64::from(pos.0 - a.0), i64::from(pos.1 - a.1));
+                            if dx * dx + dy * dy >= i64::from(JITTER_PX * JITTER_PX) {
+                                cause = cause.or(Some(StopCause::MovedMouse));
+                            }
+                        }
+                        _ => anchor = Some(pos),
+                    }
+                }
+            }
+            if let Some(cause) = cause {
+                self.stop_cause(cause);
+            }
         }
-        self.state().watching = false;
     }
 
-    /// Marks the next moments as our own input (Esc the agent sends is not a stop).
+    /// Marks the next moments as our own input (only matters without hooks).
     fn quiet(&self) {
         self.state().quiet_until = Some(Instant::now() + QUIET);
     }
@@ -222,6 +412,17 @@ impl Controller {
         let mut state = self.state();
         state.quiet_until = Some(Instant::now() + QUIET);
         state.last_action = Some(Instant::now());
+    }
+
+    /// Whether `run` is still in control (an action in progress checks this
+    /// between keys and ends early once the user stopped it).
+    fn go_on(&self, run: &str) -> impl Fn() -> bool + use<> {
+        let this = self.clone();
+        let run = run.to_string();
+        move || {
+            let state = this.state();
+            state.active.as_deref() == Some(run.as_str()) && !state.revoked.contains_key(&run)
+        }
     }
 
     /// A screenshot point to a screen point, using this run's latest screenshot.
@@ -233,14 +434,45 @@ impl Controller {
         guard::to_screen((x, y), shot, (0, 0), control::primary_size()).ok_or(Refusal::OffScreen)
     }
 
-    fn check_window(&self, window: Option<isize>, allow: &AllowList) -> Result<String, Refusal> {
+    /// The window an action lands in, checked against the policy.
+    fn target(&self, window: Option<isize>, config: &ComputerConfig) -> Result<Target, Refusal> {
+        if !control::input_desktop_is_default() {
+            return Err(Refusal::SecureDesktop);
+        }
         let target = window.map(control::target);
-        guard::check_target(target.as_ref(), allow)?;
-        Ok(target.map(|t| t.title).unwrap_or_default())
+        guard::check_target(target.as_ref(), &config.allow, config.policy())?;
+        target.ok_or(Refusal::NoWindow)
+    }
+
+    /// Downloads and program runs need the user's yes, unless allowed in Settings.
+    fn check_risky(
+        &self,
+        run: &str,
+        config: &ComputerConfig,
+        act: Act<'_>,
+        target: &Target,
+    ) -> Result<(), ActionError> {
+        let Some(risky) = guard::risky(act, target.exe.as_deref(), &target.title) else {
+            return Ok(());
+        };
+        if config.risky_allowed() || self.state().grants.remove(&(run.to_string(), risky)) {
+            return Ok(());
+        }
+        let exe = target.exe.as_deref().and_then(guard::exe_key).unwrap_or_else(|| "?".into());
+        let doing = match act {
+            Act::Click { count } if count >= 2 => "double-clicking".to_string(),
+            Act::Click { .. } => "clicking".to_string(),
+            Act::Type(text) => format!("typing \"{}\"", clip(text, 80)),
+            Act::Keys(keys) => format!("pressing {keys}"),
+        };
+        Err(ActionError::NeedsApproval {
+            risky,
+            what: format!("{doing} in \"{}\" ({exe})", clip(&target.title, 60)),
+        })
     }
 
     pub fn screenshot(&self, run: &str) -> Result<Screenshot, String> {
-        let config = self.begin(run).map_err(|r| r.to_string())?;
+        let config = self.begin(run, false).map_err(|r| r.to_string())?;
         let size = guard::shot_size(control::primary_size(), SHOT_EDGE);
         let rgba = control::capture_primary(size)?;
         let png = control::encode_png(rgba, size)?;
@@ -249,7 +481,9 @@ impl Controller {
             Some(t) => {
                 let exe =
                     t.exe.as_deref().and_then(guard::exe_key).unwrap_or_else(|| "unknown".into());
-                let allowed = if t.exe.as_deref().is_some_and(|e| config.allow.allows(e)) {
+                let allowed = if config.any_app {
+                    "any app allowed"
+                } else if t.exe.as_deref().is_some_and(|e| config.allow.allows(e)) {
                     "on the allow-list"
                 } else {
                     "not on the allow-list"
@@ -269,66 +503,97 @@ impl Controller {
         y: f64,
         button: Button,
         count: u32,
-    ) -> Result<String, String> {
-        let config = self.begin(run).map_err(|r| r.to_string())?;
-        let (sx, sy) = self.point(run, x, y).map_err(|r| r.to_string())?;
-        let title = self
-            .check_window(control::window_at(sx, sy), &config.allow)
-            .map_err(|r| r.to_string())?;
+    ) -> Result<String, ActionError> {
+        let config = self.begin(run, true)?;
+        let (sx, sy) = self.point(run, x, y)?;
+        let target = self.target(control::window_at(sx, sy), &config)?;
+        self.check_risky(run, &config, Act::Click { count }, &target)?;
+        if !(self.go_on(run))() {
+            return Err(self.stopped_refusal(run).into());
+        }
         self.quiet();
         self.ripple(sx, sy);
         let result = control::click(sx, sy, button, count);
         self.done();
-        result.map(|_| format!("Clicked ({x}, {y}) in \"{title}\"."))
+        result.map(|_| format!("Clicked ({x}, {y}) in \"{}\".", target.title)).map_err(Into::into)
     }
 
-    pub fn move_to(&self, run: &str, x: f64, y: f64) -> Result<String, String> {
-        let config = self.begin(run).map_err(|r| r.to_string())?;
-        let (sx, sy) = self.point(run, x, y).map_err(|r| r.to_string())?;
-        let title = self
-            .check_window(control::window_at(sx, sy), &config.allow)
-            .map_err(|r| r.to_string())?;
+    pub fn move_to(&self, run: &str, x: f64, y: f64) -> Result<String, ActionError> {
+        let config = self.begin(run, true)?;
+        let (sx, sy) = self.point(run, x, y)?;
+        let target = self.target(control::window_at(sx, sy), &config)?;
+        self.quiet();
         let result = control::move_to(sx, sy);
         self.done();
-        result.map(|_| format!("Moved the pointer to ({x}, {y}) over \"{title}\"."))
+        result
+            .map(|_| format!("Moved the pointer to ({x}, {y}) over \"{}\".", target.title))
+            .map_err(Into::into)
     }
 
-    pub fn scroll(&self, run: &str, x: f64, y: f64, dx: i32, dy: i32) -> Result<String, String> {
-        let config = self.begin(run).map_err(|r| r.to_string())?;
-        let (sx, sy) = self.point(run, x, y).map_err(|r| r.to_string())?;
-        let title = self
-            .check_window(control::window_at(sx, sy), &config.allow)
-            .map_err(|r| r.to_string())?;
+    pub fn scroll(
+        &self,
+        run: &str,
+        x: f64,
+        y: f64,
+        dx: i32,
+        dy: i32,
+    ) -> Result<String, ActionError> {
+        let config = self.begin(run, true)?;
+        let (sx, sy) = self.point(run, x, y)?;
+        let target = self.target(control::window_at(sx, sy), &config)?;
         self.quiet();
         let result = control::scroll(sx, sy, dx, dy);
         self.done();
-        result.map(|_| format!("Scrolled in \"{title}\"."))
+        result.map(|_| format!("Scrolled in \"{}\".", target.title)).map_err(Into::into)
     }
 
-    pub fn type_text(&self, run: &str, text: &str) -> Result<String, String> {
-        let config = self.begin(run).map_err(|r| r.to_string())?;
-        if guard::looks_like_card_number(text) {
-            return Err(Refusal::Sensitive.to_string());
+    pub fn type_text(&self, run: &str, text: &str) -> Result<String, ActionError> {
+        let config = self.begin(run, true)?;
+        if config.refuse_sensitive && guard::looks_like_card_number(text) {
+            return Err(Refusal::Sensitive.into());
         }
-        let title =
-            self.check_window(control::foreground(), &config.allow).map_err(|r| r.to_string())?;
-        if control::focused_is_password() == Some(true) {
-            return Err(Refusal::Password.to_string());
+        let target = self.target(control::foreground(), &config)?;
+        if config.refuse_sensitive && control::focused_is_password() == Some(true) {
+            return Err(Refusal::Password.into());
         }
+        self.check_risky(run, &config, Act::Type(text), &target)?;
         self.quiet();
-        let result = control::type_text(text);
+        let go_on = self.go_on(run);
+        let result = control::type_text_while(text, &|| {
+            let ok = go_on();
+            if ok {
+                self.quiet();
+            }
+            ok
+        });
         self.done();
-        result.map(|_| format!("Typed {} characters into \"{title}\".", text.chars().count()))
+        match result {
+            Ok(()) => {
+                Ok(format!("Typed {} characters into \"{}\".", text.chars().count(), target.title))
+            }
+            Err(_) if !go_on() => Err(self.stopped_refusal(run).into()),
+            Err(err) => Err(err.into()),
+        }
     }
 
-    pub fn key(&self, run: &str, keys: &str) -> Result<String, String> {
+    pub fn key(&self, run: &str, keys: &str) -> Result<String, ActionError> {
         let combos = crate::keys::parse(keys)?;
-        let config = self.begin(run).map_err(|r| r.to_string())?;
-        let title =
-            self.check_window(control::foreground(), &config.allow).map_err(|r| r.to_string())?;
+        let config = self.begin(run, true)?;
+        let target = self.target(control::foreground(), &config)?;
+        self.check_risky(run, &config, Act::Keys(keys), &target)?;
         self.quiet();
-        let result = control::press(&combos);
+        let go_on = self.go_on(run);
+        let result = control::press_while(&combos, &go_on);
         self.done();
-        result.map(|_| format!("Pressed {keys} in \"{title}\"."))
+        match result {
+            Ok(()) => Ok(format!("Pressed {keys} in \"{}\".", target.title)),
+            Err(_) if !go_on() => Err(self.stopped_refusal(run).into()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn stopped_refusal(&self, run: &str) -> Refusal {
+        let why = self.state().revoked.get(run).cloned();
+        Refusal::Stopped(why.unwrap_or_else(|| "the user took over".into()))
     }
 }

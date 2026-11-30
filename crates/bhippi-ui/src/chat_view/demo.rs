@@ -9,6 +9,144 @@ use serde_json::json;
 /// Events with the time each happened (Unix ms).
 pub type Timed = Vec<(AgentEvent, i64)>;
 
+/// A finished turn that ran Blender headless (a CPU render) and ImageMagick
+/// through Bhippi's app tools. The outputs are made up; nothing runs.
+pub fn apps_turn(now: i64) -> Timed {
+    let t0 = now - 3 * 60_000;
+    let s = 1_000;
+    let render = "Blender exited with code 0 after 41.8 s.\n\
+Command: blender.exe -b D:\\Projects\\Atlas\\logo.blend -noaudio --python-exit-code 1 -P C:\\Users\\me\\AppData\\Roaming\\BhippiOS\\app-runs\\20261129-101502-blender\\bhippi_cpu_only.py -o D:\\Projects\\Atlas\\renders\\logo_#### -f 1 -- --cycles-device CPU\n\
+Output files:\n  D:\\Projects\\Atlas\\renders\\logo_0001.png\n\
+Full output: C:\\Users\\me\\AppData\\Roaming\\BhippiOS\\app-runs\\20261129-101502-blender\\stdout.txt and stderr.txt\n\
+stdout (end):\n\
+Fra:1 Mem:212.40M (Peak 240.11M) | Time:00:38.20 | Sample 128/128\n\
+Fra:1 Mem:212.40M (Peak 240.11M) | Time:00:39.71 | Finished\n\
+Saved: 'D:\\Projects\\Atlas\\renders\\logo_0001.png'\n\
+ Time: 00:41.02 (Saving: 00:00.21)\n\
+Blender quit";
+    let webp = "ImageMagick exited with code 0 after 1.3 s.\n\
+Command: magick.exe D:\\Projects\\Atlas\\renders\\logo_0001.png -resize 50% -quality 90 D:\\Projects\\Atlas\\renders\\logo.webp\n\
+Output files:\n  D:\\Projects\\Atlas\\renders\\logo.webp";
+    vec![
+        (
+            user(
+                "p-u",
+                "Render the logo scene at 1080p and give me a half-size WebP of it for the site.",
+            ),
+            t0,
+        ),
+        (status(ChatStatus::Running), t0),
+        (
+            tool("p-l", ToolKind::Mcp, "bhippi: apps_list", json!({ "query": "blender" })),
+            t0 + 2 * s,
+        ),
+        (
+            end(
+                "p-l",
+                true,
+                "Blender | C:\\Program Files\\Blender Foundation\\Blender 4.2\\blender.exe | headless: blender\nblender: file=.blend, script=.py, args (-o, -f 1, -a; after -- for the script); CPU only",
+            ),
+            t0 + 3 * s,
+        ),
+        (
+            say("p-a1", "Blender 4.2 is installed. Rendering frame 1 headless, on the CPU:"),
+            t0 + 4 * s,
+        ),
+        (
+            tool(
+                "p-b",
+                ToolKind::Mcp,
+                "bhippi: app_run_headless",
+                json!({
+                    "app": "blender",
+                    "file": "D:\\Projects\\Atlas\\logo.blend",
+                    "args": ["-o", "D:\\Projects\\Atlas\\renders\\logo_####", "-f", "1"],
+                    "out_dir": "D:\\Projects\\Atlas\\renders"
+                }),
+            ),
+            t0 + 5 * s,
+        ),
+        (end("p-b", true, render), t0 + 47 * s),
+        (
+            tool(
+                "p-m",
+                ToolKind::Mcp,
+                "bhippi: app_run_headless",
+                json!({
+                    "app": "magick",
+                    "file": "D:\\Projects\\Atlas\\renders\\logo_0001.png",
+                    "args": ["-resize", "50%", "-quality", "90", "D:\\Projects\\Atlas\\renders\\logo.webp"]
+                }),
+            ),
+            t0 + 49 * s,
+        ),
+        (end("p-m", true, webp), t0 + 51 * s),
+        (
+            say(
+                "p-a2",
+                "Done. Blender rendered `renders/logo_0001.png` (1920×1080, 128 samples on the CPU, 42 s), and ImageMagick made the half-size `renders/logo.webp` for the site.",
+            ),
+            t0 + 53 * s,
+        ),
+        (
+            AgentEvent::TurnSummary {
+                detail: "rendered logo_0001.png on the CPU; logo.webp at half size".into(),
+                needs_action: None,
+            },
+            t0 + 53 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 53 * s),
+    ]
+}
+
+/// The keys that open the apps turn and its Blender run.
+pub fn apps_open_keys() -> Vec<String> {
+    vec!["turn:p-u".into(), "group:p-l".into(), "group:p-b".into(), "tool:p-b".into()]
+}
+
+/// A turn using the computer that the user stopped by moving the mouse:
+/// the "Stopped: you moved the mouse" notice and the refused next call.
+pub fn computer_stopped_turn(now: i64) -> Timed {
+    let t0 = now - 90_000;
+    let s = 1_000;
+    let refused = "The user stopped computer use (you moved the mouse). It stays off for this \
+                   chat until they allow it again; do not retry. Tell the user what is left.";
+    vec![
+        (user("q-u", "Open Paint and draw a green circle in the middle."), t0),
+        (status(ChatStatus::Running), t0),
+        (tool("q-l", ToolKind::Mcp, "bhippi: app_launch", json!({ "app": "mspaint" })), t0 + 2 * s),
+        (end("q-l", true, "Started Paint (pid 18244)."), t0 + 3 * s),
+        (tool("q-s", ToolKind::Mcp, "bhippi: computer_screenshot", json!({})), t0 + 5 * s),
+        (
+            end(
+                "q-s",
+                true,
+                "Screenshot 1280x720 of the primary monitor. In front: \"Untitled - Paint\" (mspaint.exe, on the allow-list).",
+            ),
+            t0 + 6 * s,
+        ),
+        (
+            tool("q-c", ToolKind::Mcp, "bhippi: computer_click", json!({ "x": 214, "y": 88 })),
+            t0 + 8 * s,
+        ),
+        (end("q-c", true, "Clicked (214, 88) in \"Untitled - Paint\"."), t0 + 9 * s),
+        (AgentEvent::ComputerStopped { reason: "you moved the mouse".into() }, t0 + 11 * s),
+        (
+            tool("q-d", ToolKind::Mcp, "bhippi: computer_move", json!({ "x": 640, "y": 360 })),
+            t0 + 12 * s,
+        ),
+        (end("q-d", false, refused), t0 + 12 * s),
+        (
+            say(
+                "q-a",
+                "You took the mouse back, so I stopped. Paint is open with the ellipse tool picked; what's left is drawing the circle and choosing green. Allow computer use again if you want me to finish.",
+            ),
+            t0 + 15 * s,
+        ),
+        (status(ChatStatus::Done), t0 + 15 * s),
+    ]
+}
+
 fn user(id: &str, text: &str) -> AgentEvent {
     AgentEvent::UserMessage { message_id: id.into(), text: text.into(), files: Vec::new() }
 }

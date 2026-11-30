@@ -41,6 +41,9 @@ pub enum TranscriptItem {
     /// "Venus is also editing src/app.rs": another chat in the same folder
     /// edited a file this chat edited in its current turn.
     PeerEditing(PeerEditing),
+    /// "Stopped: you moved the mouse": the user took the PC back from this
+    /// chat's computer use (with Allow again).
+    ComputerStopped(String),
 }
 
 /// Another chat in the same folder edits the same file.
@@ -958,6 +961,9 @@ impl Transcript {
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
             )),
+            AgentEvent::ComputerStopped { reason } => {
+                Some(self.push(None, TranscriptItem::ComputerStopped(reason.clone())))
+            }
         }
     }
 
@@ -1236,7 +1242,8 @@ impl Transcript {
                 | TranscriptItem::AccountChange(_)
                 | TranscriptItem::Handoff(_)
                 | TranscriptItem::HandoffReport(_)
-                | TranscriptItem::PeerEditing(_) => continue,
+                | TranscriptItem::PeerEditing(_)
+                | TranscriptItem::ComputerStopped(_) => continue,
             };
             self.index.insert(key, ix);
         }

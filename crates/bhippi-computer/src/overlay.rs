@@ -42,7 +42,7 @@ use crate::glow;
 /// The pill's words.
 pub const BANNER: &str = "Bhippi is using your PC";
 /// The hint after them.
-pub const BANNER_HINT: &str = "Esc \u{d7}3 to stop";
+pub const BANNER_HINT: &str = "Esc \u{d7}2 or move the mouse to stop";
 
 const SHOW: u32 = WM_APP + 1;
 const HIDE: u32 = WM_APP + 2;
@@ -52,7 +52,7 @@ const TIMER: usize = 1;
 const FRAME_MS: u32 = 33;
 
 /// The pill, in pixels at 100 % scale.
-const PILL_W: f32 = 372.;
+const PILL_W: f32 = 500.;
 const PILL_H: f32 = 40.;
 const PILL_TOP: f32 = 14.;
 const STOP_W: f32 = 62.;

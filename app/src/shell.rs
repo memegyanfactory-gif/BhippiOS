@@ -211,6 +211,7 @@ impl Shell {
                     }
                     WorkspaceEvent::Dictate(view) => this.dictate_into(view.clone(), cx),
                     WorkspaceEvent::StopDictation { cancel } => this.stop_dictating(*cancel),
+                    WorkspaceEvent::AllowComputer(chat_id) => this.allow_computer(chat_id, cx),
                 }
             }),
             Self::watch_double_ctrl(cx),
@@ -577,6 +578,7 @@ impl Render for Shell {
                 .into_any_element();
         }
         let phone_request = self.render_phone_request(cx);
+        let approval_card = self.render_approval_card(cx);
         let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);
         let computer_strip = self.render_computer_strip(window, cx);
@@ -633,6 +635,7 @@ impl Render for Shell {
             .children(self.render_error(cx))
             .children(computer_strip)
             .children(palette)
+            .children(approval_card)
             .children(phone_request)
             .when(perf, |root| root.child(crate::perf::probe()))
             .into_any_element()

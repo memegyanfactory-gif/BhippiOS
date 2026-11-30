@@ -42,6 +42,13 @@
 //!   app window as it would be (the green glow with travelling comets, the
 //!   status pill with Stop, and a looping click ripple; no screenshot is
 //!   taken, no input is sent and the native overlay is not opened).
+//!   Apps and safe stopping (2026-11-29): `settings-computer-any` (Settings
+//!   › Computer use with Any app and downloads on, their warnings, scrolled
+//!   to Safety), `chat-apps-headless` (a chat that ran Blender headless and
+//!   ImageMagick, made-up output, the Blender run opened),
+//!   `computer-stopped` (a chat with "Stopped: you moved the mouse" and
+//!   Allow again), `apps-approval` (the "Saturn wants to run Blender
+//!   headless" card; nobody waits on it). Nothing is launched or run.
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
 //!   downloaded update and the title bar badge (no network, no token read).
@@ -339,8 +346,11 @@ pub fn run(
                     | "chat-tasks" | "plan-card" | "chat-plan-live" | "chat-qa" | "message-actions" | "rewind-menu"
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
-                    | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split" => {
+                    | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
+                    | "chat-apps-headless" | "computer-stopped" => {
                         let demo = match show.as_str() {
+                            "chat-apps-headless" => bhippi_ui::ChatDemo::AppsHeadless,
+                            "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
                             "message-actions" => bhippi_ui::ChatDemo::MessageActions,
                             "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
                             "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
@@ -391,6 +401,8 @@ pub fn run(
                                 | "home-draft"
                                 | "chat-streaming-table"
                                 | "chat-wide-table"
+                                | "chat-apps-headless"
+                                | "computer-stopped"
                         ) && let Some(id) = workspace.open_chats().1
                         {
                             workspace.show_alone_with_tab(&id, "", window, cx);
@@ -901,6 +913,16 @@ pub fn run(
                     shell.open_settings(Section::ComputerUse, cx);
                 }
                 "computer-banner" | "computer-overlay" => shell.demo_computer(cx),
+                // Settings › Computer use with Any app and the downloads
+                // switch on (the warnings), scrolled to Safety; left off.
+                "settings-computer-any" => {
+                    shell.demo_allow_list(cx);
+                    shell.demo_computer_any_app(cx);
+                    shell.open_settings(Section::ComputerUse, cx);
+                    shell.scroll_settings_down(520.);
+                }
+                // "Saturn wants to run Blender headless" (nobody waits on it).
+                "apps-approval" => shell.demo_approval_card(cx),
                 // Settings › Phone with a real QR code from a server on
                 // 127.0.0.1 only (no LAN bind, no firewall prompt).
                 "settings-phone" => shell.demo_phone(cx),
@@ -1833,6 +1855,18 @@ fn orchestrator_check(
     match call(30, "computer_click", json!({ "x": 1, "y": 1 })) {
         Err(err) if err.contains("off") => {}
         other => return Err(format!("computer_click while off: {other:?}")),
+    }
+    // Other apps are on by default: listed, and an unknown app is refused
+    // before anything starts (nothing is launched or run here).
+    for needed in ["apps_list", "app_launch", "app_run_headless"] {
+        if !tools.iter().any(|t| t == needed) {
+            return Err(format!("tools/list lacks {needed}: {tools:?}"));
+        }
+    }
+    call(31, "apps_list", json!({ "query": "blender" }))?;
+    match call(32, "app_run_headless", json!({ "app": "no-such-app-bhippi" })) {
+        Err(err) if err.contains("No installed app") => {}
+        other => return Err(format!("app_run_headless with no app: {other:?}")),
     }
     let projects = call(3, "project_list", json!({}))?;
     if !projects.contains(project) {

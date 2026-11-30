@@ -499,6 +499,12 @@ pub enum AgentEvent {
     /// no memory of what came before (see [`crate::since_last_clear`]); the
     /// transcript keeps showing it.
     ConversationCleared,
+    /// Written by the app: the user took the PC back while this chat used
+    /// it ("you moved the mouse"); its computer use is off until the user
+    /// allows it again.
+    ComputerStopped {
+        reason: String,
+    },
     /// The agent compacted the conversation (Claude Code's
     /// `compact_boundary`): earlier messages now live on as a summary.
     Compacted {
@@ -636,6 +642,7 @@ impl AgentEvent {
             Self::Error { .. } => "error",
             Self::ConversationRewound { .. } => "conversation-rewound",
             Self::TurnInterrupted => "turn-interrupted",
+            Self::ComputerStopped { .. } => "computer-stopped",
             Self::Compacted { .. } => "compacted",
             Self::CommandsAvailable { .. } => "commands-available",
             Self::ConversationCleared => "conversation-cleared",
@@ -777,6 +784,7 @@ mod tests {
             AgentEvent::ConversationRewound { message_id: "u".into(), error: None },
             AgentEvent::ConversationRewound { message_id: "u".into(), error: Some("no".into()) },
             AgentEvent::TurnInterrupted,
+            AgentEvent::ComputerStopped { reason: "you moved the mouse".into() },
             AgentEvent::Compacted { trigger: Some("auto".into()) },
         ];
         for event in events {

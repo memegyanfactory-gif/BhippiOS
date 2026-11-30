@@ -857,8 +857,28 @@ pub struct AllTools {
     pub browser: Option<crate::BrowserTools>,
     /// Read per request, so the setting applies at once.
     pub browser_enabled: Arc<dyn Fn() -> bool + Send + Sync>,
-    /// Computer use (the Orchestrator only, while the user has it on).
+    /// Computer use (the Orchestrator, and chats when allowed, while the user has it on).
     pub computer: Option<crate::ComputerTools>,
+    /// Other apps (list, launch, headless runs) while the user allows it.
+    pub apps: Option<crate::AppTools>,
+}
+
+impl AllTools {
+    /// Standing guidance for a chat's new session about the tools attached
+    /// to it (computer use, other apps); `None` when neither is.
+    pub fn standing_guidance(&self, chat_id: &str) -> Option<String> {
+        let parts: Vec<&str> = [
+            self.computer
+                .as_ref()
+                .filter(|c| c.attached(chat_id))
+                .map(|_| crate::computer::GUIDANCE),
+            self.apps.as_ref().filter(|a| a.attached()).map(|_| crate::apps::GUIDANCE),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
 }
 
 impl ToolSet for AllTools {
@@ -869,6 +889,9 @@ impl ToolSet for AllTools {
         }
         if let Some(computer) = &self.computer {
             tools.extend(computer.list(caller));
+        }
+        if let Some(apps) = &self.apps {
+            tools.extend(apps.list(caller));
         }
         tools
     }
@@ -891,6 +914,9 @@ impl ToolSet for AllTools {
             return Some(output);
         }
         if let Some(output) = self.computer.as_ref().and_then(|c| c.call(caller, name, args)) {
+            return Some(output);
+        }
+        if let Some(output) = self.apps.as_ref().and_then(|a| a.call(caller, name, args)) {
             return Some(output);
         }
         let browser = self.browser.as_ref()?;
@@ -2102,20 +2128,50 @@ mod tests {
         fn screenshot(&self, _: &str) -> Result<crate::computer::Shot, String> {
             Err("idle".into())
         }
-        fn click(&self, _: &str, _: f64, _: f64, _: &str, _: u32) -> Result<String, String> {
+        fn click(&self, _: &str, _: f64, _: f64, _: &str, _: u32) -> Result<String, Idle> {
             Err("idle".into())
         }
-        fn move_to(&self, _: &str, _: f64, _: f64) -> Result<String, String> {
+        fn move_to(&self, _: &str, _: f64, _: f64) -> Result<String, Idle> {
             Err("idle".into())
         }
-        fn scroll(&self, _: &str, _: f64, _: f64, _: i32, _: i32) -> Result<String, String> {
+        fn scroll(&self, _: &str, _: f64, _: f64, _: i32, _: i32) -> Result<String, Idle> {
             Err("idle".into())
         }
-        fn type_text(&self, _: &str, _: &str) -> Result<String, String> {
+        fn type_text(&self, _: &str, _: &str) -> Result<String, Idle> {
             Err("idle".into())
         }
-        fn key(&self, _: &str, _: &str) -> Result<String, String> {
+        fn key(&self, _: &str, _: &str) -> Result<String, Idle> {
             Err("idle".into())
+        }
+        fn grant_once(&self, _: &str, _: bhippi_computer::guard::Risky) {}
+    }
+
+    type Idle = bhippi_computer::guard::ActionError;
+
+    /// App launching on (the default), nothing installed or run.
+    struct IdleApps;
+
+    impl crate::AppsOps for IdleApps {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn list(&self) -> Vec<bhippi_computer::apps::AppEntry> {
+            Vec::new()
+        }
+        fn launch(&self, _: &bhippi_computer::apps::AppEntry, _: &[String]) -> Result<u32, String> {
+            Err("idle".into())
+        }
+        fn run(
+            &self,
+            _: &bhippi_computer::apps::RunSpec,
+        ) -> Result<bhippi_computer::apps::RunOutcome, String> {
+            Err("idle".into())
+        }
+        fn runs_dir(&self) -> std::path::PathBuf {
+            std::env::temp_dir()
+        }
+        fn runs_freely(&self, _: &str) -> bool {
+            false
         }
     }
 
@@ -2147,7 +2203,10 @@ mod tests {
             computer: Some(crate::ComputerTools::new(
                 Arc::new(IdleComputer),
                 Arc::new(move |chat: &str| chat == lead_id),
+                Arc::new(|| false),
+                None,
             )),
+            apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
         };
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();

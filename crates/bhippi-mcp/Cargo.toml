@@ -14,9 +14,9 @@ uuid.workspace = true
 bhippi-core.workspace = true
 bhippi-computer.workspace = true
 base64 = "0.22"
+async-channel.workspace = true
 
 [dev-dependencies]
 bhippi-store.workspace = true
-async-channel.workspace = true
 async-trait.workspace = true
 tokio.workspace = true

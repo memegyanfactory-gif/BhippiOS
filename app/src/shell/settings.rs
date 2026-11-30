@@ -174,7 +174,7 @@ impl Section {
             Self::ArchivedChats => "Chats put away, and when that happens on its own.",
             Self::Providers => "The agent CLIs Bhippi runs, their sign-ins, accounts and models.",
             Self::McpServers => "Extra tools every agent gets, next to Bhippi's own.",
-            Self::ComputerUse => "Let the Orchestrator see and operate this PC.",
+            Self::ComputerUse => "Let agents operate this PC and use its other apps.",
             Self::Orchestrator => "The lead agent above every project.",
             Self::Memory => "What Bhippi remembers about you, kept on this PC.",
             Self::Voice => "Talk to the Orchestrator, a wake word and dictation.",
@@ -213,7 +213,9 @@ impl Section {
                  connections terminal"
             }
             Self::McpServers => "mcp servers add remove command url tools",
-            Self::ComputerUse => "computer use allow list apps control screenshot",
+            Self::ComputerUse => {
+                "computer use allow list apps control screenshot blender headless launch any app downloads stop mouse esc"
+            }
             Self::Orchestrator => "orchestrator agent model chats per run budget double-tap ctrl",
             Self::Memory => {
                 "memory memories brain remember learn forget name preferences history activity \
@@ -325,7 +327,16 @@ pub const ROWS: &[RowInfo] = {
         row(S::McpServers, "Add a server"),
         keyed(S::ComputerUse, "Let the Orchestrator use this PC", "computer.enabled"),
         keyed(S::ComputerUse, "Apps it may act on", "computer.allow"),
-        row(S::ComputerUse, "Guard rails"),
+        keyed(S::ComputerUse, "Chats can use computer use", "computer.chats"),
+        keyed(S::ComputerUse, "Let agents launch apps", "apps.launch"),
+        keyed(S::ComputerUse, "Any app", "computer.any_app"),
+        keyed(
+            S::ComputerUse,
+            "Refuse administrator windows, passwords and card numbers",
+            "computer.refuse_sensitive",
+        ),
+        keyed(S::ComputerUse, "Allow downloads and running programs", "computer.downloads_run"),
+        row(S::ComputerUse, "How you stop it"),
         keyed(S::Orchestrator, "Agent", "orchestrator.agent"),
         keyed(S::Orchestrator, "Model", "orchestrator.model"),
         keyed(S::Orchestrator, "Chats per run", "orchestrator.max_children"),
@@ -1200,7 +1211,10 @@ impl Shell {
             web.host.set_downloads_dir(crate::prefs::downloads_dir(&self.store));
             web.host.sites().set_always(Vec::new());
         }
-        self.stop_computer("settings were reset", cx);
+        self.stop_computer(
+            bhippi_computer::stop::StopCause::Other("Settings were reset".into()),
+            cx,
+        );
         let section = self.settings.section;
         self.settings.notice = Some((section, text));
         cx.notify();
@@ -1957,6 +1971,11 @@ mod tests {
         bhippi_github::LOGIN_KEY,
         bhippi_computer::ENABLED_KEY,
         bhippi_computer::ALLOW_KEY,
+        bhippi_computer::ANY_APP_KEY,
+        bhippi_computer::REFUSE_SENSITIVE_KEY,
+        bhippi_computer::DOWNLOADS_RUN_KEY,
+        bhippi_computer::CHATS_KEY,
+        bhippi_computer::APPS_KEY,
         bhippi_core::orchestrator::AGENT_KEY,
         bhippi_core::orchestrator::MODEL_KEY,
         bhippi_core::orchestrator::MAX_CHILDREN_KEY,

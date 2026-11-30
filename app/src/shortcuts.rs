@@ -175,7 +175,7 @@ pub const FIXED: &[(&str, &str, Scope, &[&str])] = &[
         &["ctrl-shift-home", "ctrl-shift-end"],
     ),
     ("Esc", "Close the bubble (the run keeps going)", Scope::Orchestrator, &[]),
-    ("Esc ×3", "Take back control from computer use", Scope::Orchestrator, &[]),
+    ("Esc ×2 or move the mouse", "Take back control from computer use", Scope::Orchestrator, &[]),
 ];
 
 pub fn rebindable(id: &str) -> Option<&'static Rebindable> {

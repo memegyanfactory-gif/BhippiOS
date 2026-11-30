@@ -390,6 +390,9 @@ pub fn items(transcript: &Transcript) -> Vec<Item> {
             TranscriptItem::AccountChange(_) | TranscriptItem::AccountNotice(_) => {
                 out.push(Item::Note { text: "The chat's account changed (limits).".into() })
             }
+            TranscriptItem::ComputerStopped(reason) => {
+                out.push(Item::Note { text: format!("Computer use stopped: {reason}.") })
+            }
             TranscriptItem::Tool(_) | TranscriptItem::Thinking(_) => {}
         }
         ix += 1;
