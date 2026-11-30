@@ -179,6 +179,11 @@
 //!   `chat-file-view` (the side view open on todo.md, rendered) and
 //!   `chat-file-view-diff` (the side view on settings.rs with its diff).
 //!   The files live in a demo folder in the run's own data folder.
+//!   Images (2026-11-30): `chat-image-thumbs` (a finished turn that read a
+//!   mock, took screenshots and made a logo: thumbnails on its activity
+//!   lines, the mock under the sent message, a pasted image and a file in
+//!   the composer), `image-viewer` (the full-screen viewer on its third
+//!   image). The pictures are drawn into the run's own data folder.
 //!   Message actions (2026-11-28): `message-actions` (the newest message's
 //!   row: "2 minutes ago", Fork, Rewind, Edit, Copy), `rewind-menu` (its
 //!   Rewind menu open), `rewind-confirm` (the "Restore both" confirm with
@@ -475,6 +480,12 @@ pub fn run(
                                 _ => None,
                             };
                             workspace.demo_file_cards(&id, open, window, cx);
+                        }
+                    }
+                    "chat-image-thumbs" | "image-viewer" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                            workspace.demo_images(&id, show == "image-viewer", window, cx);
                         }
                     }
                     "machine-menu" => workspace.demo_bottom_menu(false, cx),

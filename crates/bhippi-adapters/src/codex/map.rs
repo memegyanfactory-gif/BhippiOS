@@ -440,7 +440,7 @@ pub(crate) fn mcp_result_text(result: &Value) -> Option<String> {
                 .iter()
                 .filter_map(|b| match b.get("type").and_then(Value::as_str)? {
                     "text" => b.get("text").and_then(Value::as_str).map(str::to_owned),
-                    "image" => Some("[image]".to_owned()),
+                    "image" => Some(crate::tool_images::image_text(b)),
                     _ => None,
                 })
                 .collect::<Vec<_>>()

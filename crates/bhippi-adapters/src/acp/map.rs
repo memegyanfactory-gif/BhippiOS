@@ -40,7 +40,7 @@ pub(crate) fn block_text(block: &Value) -> Option<String> {
                 .map(str::to_owned)
                 .or_else(|| resource.get("uri").and_then(Value::as_str).map(|u| format!("[{u}]")))
         }
-        "image" => Some("[image]".to_owned()),
+        "image" => Some(crate::tool_images::image_text(block)),
         "audio" => Some("[audio]".to_owned()),
         _ => None,
     }

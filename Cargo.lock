@@ -847,6 +847,7 @@ dependencies = [
  "chrono",
  "gpui",
  "ignore",
+ "image",
  "pulldown-cmark",
  "resvg",
  "serde_json",

@@ -10,6 +10,8 @@ mod demo;
 mod dictation;
 mod file_cards;
 pub use file_cards::file_icon;
+mod image_demo;
+mod image_thumbs;
 mod limits_popover;
 pub mod message_actions;
 mod picker;
@@ -317,6 +319,12 @@ pub enum ChatViewEvent {
     /// A file card (or an edit step) was clicked: show the file in the
     /// side view (its changes, for an edit).
     OpenFile(crate::file_cards::FileCard),
+    /// A thumbnail was clicked: the full-screen viewer over the app window
+    /// on every image of the chat, at `index`.
+    OpenImage {
+        images: Vec<crate::images::ChatImage>,
+        index: usize,
+    },
     /// The user renamed the chat from its title menu.
     Rename(String),
     /// Dictation into this composer was stopped here (Enter, Esc, the mic):

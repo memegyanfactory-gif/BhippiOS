@@ -13,6 +13,7 @@ mod file_view;
 mod files;
 mod handoff;
 mod history;
+mod image_overlay;
 mod message_actions;
 mod overview;
 pub(crate) mod panel_layout;
@@ -418,6 +419,8 @@ pub struct Workspace {
     navigating: bool,
     /// The side view of files opened from chat file cards.
     file_views: file_view::FileViews,
+    /// The full-screen image viewer, when open.
+    image_overlay: image_overlay::ImageOverlay,
     /// Phone mode's server, fed every core update and hub notice.
     phone_taps: Vec<std::sync::mpsc::SyncSender<bhippi_phone::Tap>>,
 }
@@ -560,6 +563,7 @@ impl Workspace {
             history: history::NavHistory::default(),
             navigating: false,
             file_views: file_view::FileViews::default(),
+            image_overlay: image_overlay::ImageOverlay::default(),
             phone_taps: Vec::new(),
         };
         this.load_sidebar_prefs();
@@ -1618,6 +1622,9 @@ impl Workspace {
                 self.open_task(chat_id, task_id, window, cx);
             }
             ChatViewEvent::OpenFile(card) => self.open_chat_file(chat_id, card.clone(), cx),
+            ChatViewEvent::OpenImage { images, index } => {
+                self.open_images(images.clone(), *index, window, cx);
+            }
             ChatViewEvent::Approve { approval_id, decision } => {
                 self.core.approve(chat_id, approval_id.clone(), *decision);
             }
@@ -2326,6 +2333,7 @@ impl Render for Workspace {
             .children(self.render_remove_worktree(&theme, cx))
             .children(self.render_missing_worktree(&theme, cx))
             .children(self.render_subchat_dialog(&theme, cx))
+            .children(self.render_image_viewer())
     }
 }
 

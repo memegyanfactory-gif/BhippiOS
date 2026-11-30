@@ -10,6 +10,7 @@ mod claude;
 mod codex;
 pub mod locate;
 mod process;
+pub mod tool_images;
 
 pub use acp::{AcpAdapter, AcpAgentConfig, DEFAULT_STARTUP_TIMEOUT, builtin_acp_agents};
 pub use claude::{CLAUDE_STARTUP_TIMEOUT, ClaudeAdapter};
