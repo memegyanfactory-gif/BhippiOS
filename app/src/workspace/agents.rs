@@ -21,7 +21,7 @@ const SESSIONS_EXIT_GRACE: Duration = Duration::from_secs(3);
 pub fn update_blocked_message(agent: &str, working: usize) -> String {
     let chats = if working == 1 { "1 chat".to_string() } else { format!("{working} chats") };
     format!(
-        "{agent} is working in {chats}. Update it when they have finished: updating now would          break them."
+        "{agent} is working in {chats}. Update it when they have finished: updating now would break them."
     )
 }
 
@@ -404,7 +404,7 @@ mod tests {
     fn updates_wait_for_working_chats() {
         assert_eq!(
             update_blocked_message("Claude Code", 1),
-            "Claude Code is working in 1 chat. Update it when they have finished: updating now              would break them."
+            "Claude Code is working in 1 chat. Update it when they have finished: updating now would break them."
         );
         assert!(update_blocked_message("Codex", 3).contains("in 3 chats"));
     }
