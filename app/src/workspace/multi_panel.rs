@@ -16,6 +16,7 @@ use bhippi_ui::theme::{
 };
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
+use super::sidebar_collapsed::{Anchor, LinkEnd, anchor_probe, link_probe};
 use super::{OpenMode, Workspace};
 
 /// Height of a chat row in the list.
@@ -86,6 +87,23 @@ impl Workspace {
         multi_list(&projects, &chats, self.panel_project.as_deref())
     }
 
+    /// The panel shows the Multi-chat list (not one project's chats).
+    pub(super) fn multi_panel_shown(&self, cx: &gpui::App) -> bool {
+        self.multi_chat() && !self.projects.is_empty() && self.search_query(cx).is_none()
+    }
+
+    /// The projects in the list, in order, and whether each has a chat
+    /// working: one line runs from each one's tile to its group.
+    pub(super) fn multi_links(&self) -> Vec<(String, bool)> {
+        self.multi_groups()
+            .into_iter()
+            .map(|g| {
+                let live = self.project_working(&g.project_id) > 0;
+                (g.project_id, live)
+            })
+            .collect()
+    }
+
     /// Shows a chat from the list as a pane and focuses its composer.
     fn open_from_multi(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_chat(chat_id, OpenMode::Split, window, cx);
@@ -139,7 +157,16 @@ impl Workspace {
         for group in &groups {
             list = list.child(self.render_multi_project(group, theme, window, cx));
         }
-        list.into_any_element()
+        // The list's visible area: a group scrolled out of it gets no line.
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(anchor_probe(&self.connector, Anchor::Panel))
+            .child(list)
+            .into_any_element()
     }
 
     fn render_multi_project(
@@ -155,6 +182,7 @@ impl Workspace {
         let working = self.project_working(&project.id);
         let new_id = project.id.clone();
         let header = div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -162,6 +190,7 @@ impl Workspace {
             .h(px(SIDEBAR_ROW_H))
             .mt(px(SPACE_SM))
             .px(px(SPACE_XS))
+            .child(link_probe(&self.connector, LinkEnd::Head, &project.id))
             .child(bhippi_ui::avatars::avatar(
                 &self.project_avatar(&project.id),
                 ICON_SM + SPACE_SM,

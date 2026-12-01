@@ -21,7 +21,8 @@
 //! Settings, the version (with the update badge; opens Settings › Updates)
 //! and, while the panel shows, the list-view toggle and the state filter.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -130,6 +131,22 @@ pub struct ConnectorAnchors {
     pub tile: Cell<Option<Bounds<Pixels>>>,
     pub header: Cell<Option<Bounds<Pixels>>>,
     pub list: Cell<Option<Bounds<Pixels>>>,
+    /// Multi-chat: every project's tile, its group's header in the panel's
+    /// list, and that list's visible area.
+    pub tiles: RefCell<HashMap<String, Bounds<Pixels>>>,
+    pub heads: RefCell<HashMap<String, Bounds<Pixels>>>,
+    pub panel: Cell<Option<Bounds<Pixels>>>,
+}
+
+impl ConnectorAnchors {
+    fn clear(&self) {
+        self.tile.set(None);
+        self.header.set(None);
+        self.list.set(None);
+        self.panel.set(None);
+        self.tiles.borrow_mut().clear();
+        self.heads.borrow_mut().clear();
+    }
 }
 
 /// Which end a probe notes.
@@ -138,6 +155,41 @@ pub(super) enum Anchor {
     Tile,
     Header,
     List,
+    /// The Multi-chat list's visible area.
+    Panel,
+}
+
+/// Which end of a project's Multi-chat line a probe notes.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum LinkEnd {
+    /// Its tile in the nav column.
+    Tile,
+    /// Its group's header in the panel.
+    Head,
+}
+
+/// Like [`anchor_probe`], for one project's end of its Multi-chat line.
+pub(super) fn link_probe(
+    anchors: &Rc<ConnectorAnchors>,
+    end: LinkEnd,
+    project_id: &str,
+) -> impl IntoElement {
+    let anchors = anchors.clone();
+    let id = project_id.to_string();
+    canvas(
+        move |bounds, _, _| {
+            let map = match end {
+                LinkEnd::Tile => &anchors.tiles,
+                LinkEnd::Head => &anchors.heads,
+            };
+            map.borrow_mut().insert(id, bounds);
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// An invisible layer filling its parent (which must be `relative()`) that
@@ -150,6 +202,7 @@ pub(super) fn anchor_probe(anchors: &Rc<ConnectorAnchors>, which: Anchor) -> imp
                 Anchor::Tile => &anchors.tile,
                 Anchor::Header => &anchors.header,
                 Anchor::List => &anchors.list,
+                Anchor::Panel => &anchors.panel,
             };
             cell.set(Some(bounds));
         },
@@ -407,9 +460,7 @@ impl Workspace {
     ) -> impl IntoElement {
         bhippi_ui::render_stats::count("sidebar");
         let (nav, panel) = self.sidebar_openness(Instant::now());
-        self.connector.tile.set(None);
-        self.connector.header.set(None);
-        self.connector.list.set(None);
+        self.connector.clear();
         // The connector's tile end is on whichever nav layout shows most.
         let labels_lead = nav >= 0.5;
         let full =
@@ -477,8 +528,14 @@ impl Workspace {
     /// idle pulse, none while the panel is hidden or Windows' animations
     /// are off.
     pub(super) fn ensure_connector_tick(&mut self, cx: &mut Context<Self>) {
+        // Multi-chat draws a line per listed project: any of them working.
+        let live = if self.multi_panel_shown(cx) {
+            self.multi_links().iter().any(|(_, live)| *live)
+        } else {
+            self.panel_project_live()
+        };
         let want = (status::motion(cx) && self.sidebar_mode.panel_shown())
-            .then(|| if self.panel_project_live() { GLOW_TICK } else { PULSE_TICK });
+            .then(|| if live { GLOW_TICK } else { PULSE_TICK });
         if self.connector_tick.as_ref().map(|(every, _)| *every) == want {
             return;
         }
@@ -499,6 +556,9 @@ impl Workspace {
     /// in the accent green: drawn in when shown, then a slow pulse; while a
     /// chat of the project works, a glow runs along it every few seconds.
     fn render_connector(&self, panel: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if self.multi_panel_shown(cx) {
+            return self.render_multi_connectors(panel, theme, cx);
+        }
         let anchors = self.connector.clone();
         let now = Instant::now();
         let motion = status::motion(cx);
@@ -538,6 +598,80 @@ impl Workspace {
                 }
                 if let Some(head) = glow.filter(|_| progress >= 1.) {
                     kit::paint_connector_glow(&points, head, GLOW_LEN, glow_color.into(), window);
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element()
+    }
+
+    /// Multi-chat: one line per project in the panel's list, from its tile
+    /// in the nav column to its group's header, each in its own lane so they
+    /// read as branches of one graph. A working project's line carries the
+    /// moving dots and the glow; the others breathe.
+    fn render_multi_connectors(
+        &self,
+        panel: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let anchors = self.connector.clone();
+        let links = self.multi_links();
+        let now = Instant::now();
+        let motion = status::motion(cx);
+        let progress = kit::connector_progress(self.connector_since, now, motion);
+        let t = if motion { now.saturating_duration_since(epoch()).as_secs_f32() } else { 0. };
+        let base = theme.accent_green;
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let inside = |area: Option<Bounds<Pixels>>, y: f32| {
+                    area.is_none_or(|a| y >= f32::from(a.top()) && y <= f32::from(a.bottom()))
+                };
+                let (tiles, heads) = (anchors.tiles.borrow(), anchors.heads.borrow());
+                // (from, to, working), down the list.
+                let mut lines: Vec<((f32, f32), (f32, f32), bool)> = Vec::new();
+                for (id, live) in &links {
+                    let (Some(tile), Some(head)) = (tiles.get(id), heads.get(id)) else {
+                        continue;
+                    };
+                    let from = (f32::from(tile.right()), f32::from(tile.center().y));
+                    let to = (f32::from(head.left()), f32::from(head.center().y));
+                    if to.0 - from.0 < 6.
+                        || !inside(anchors.list.get(), from.1)
+                        || !inside(anchors.panel.get(), to.1)
+                    {
+                        continue;
+                    }
+                    lines.push((from, to, *live));
+                }
+                let ends: Vec<(f32, f32)> = lines.iter().map(|(f, t, _)| (f.1, t.1)).collect();
+                let lanes = kit::link_lanes(&ends);
+                let count = lanes.iter().max().map_or(0, |m| m + 1);
+                for ((from, to, live), lane) in lines.into_iter().zip(lanes) {
+                    let (alpha, glow) = connector_light(live, motion, t);
+                    let marching = live && motion;
+                    let line_alpha = if marching { 0.28 } else { alpha };
+                    let color = gpui::Rgba { a: base.a * panel * line_alpha, ..base };
+                    let glow_color = gpui::Rgba { a: base.a * panel, ..base };
+                    let mid = kit::lane_x(lane, count, from.0, to.0);
+                    let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
+                    kit::paint_connector(&points, progress, color.into(), window);
+                    if marching && progress >= 1. {
+                        kit::paint_connector_march(&points, t, glow_color.into(), window);
+                    }
+                    if let Some(head) = glow.filter(|_| progress >= 1.) {
+                        kit::paint_connector_glow(
+                            &points,
+                            head,
+                            GLOW_LEN,
+                            glow_color.into(),
+                            window,
+                        );
+                    }
                 }
             },
         )
@@ -704,6 +838,7 @@ impl Workspace {
                 .when(is_selected && probes, |t| {
                     t.child(anchor_probe(&self.connector, Anchor::Tile))
                 })
+                .when(probes, |t| t.child(link_probe(&self.connector, LinkEnd::Tile, &project.id)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.pick_project(&id, window, cx);
                 }))

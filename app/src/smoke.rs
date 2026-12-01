@@ -71,7 +71,9 @@
 //!   over the first pane, as while dragging), `tasks-all` (the Background
 //!   tasks panel for every open chat, made-up subagents in the focused one),
 //!   `sidebar-aurora` and `layout-multi-aurora` (the soft aurora working
-//!   indicator on the nav column, the project panel and the Multi-chat list).
+//!   indicator on the nav column, the project panel and the Multi-chat list),
+//!   `layout-multi-rail` (Multi-chat with the icon rail: the lines from each
+//!   listed project's tile to its group).
 //!   `subagents-commands`: the Session pane's task list with a long
 //!   background script opened (its full command, Copy and output).
 //!   `home-draft`: the home screen with a three-line draft in the composer
@@ -329,6 +331,13 @@ pub fn run(
                     // Background tasks, the aurora working indicator.
                     "layout-multi" | "layout-docked" | "layout-dock-preview" => {
                         workspace.demo_layout(&show, window, cx);
+                    }
+                    // Multi-chat with the icon rail: a line from each listed
+                    // project's tile to its group in the panel.
+                    "layout-multi-rail" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx);
+                        workspace.demo_status_dots(cx);
                     }
                     "tasks-all" => workspace.demo_tasks_all(window, cx),
                     "sidebar-aurora" => {

@@ -31,7 +31,7 @@ use gpui::{
     canvas, deferred, div, point, prelude::*, px,
 };
 
-use super::sidebar_collapsed::{Anchor, anchor_probe, attention_badge};
+use super::sidebar_collapsed::{Anchor, LinkEnd, anchor_probe, attention_badge, link_probe};
 use super::tree::{self, TreeRow};
 use super::{OpenMode, Workspace};
 
@@ -93,6 +93,7 @@ impl Workspace {
                     project,
                     is_selected,
                     probes && is_selected,
+                    probes,
                     matches,
                     theme,
                     cx,
@@ -128,6 +129,7 @@ impl Workspace {
         project: &bhippi_protocol::Project,
         selected: bool,
         probe: bool,
+        link: bool,
         matches: Option<usize>,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -223,6 +225,7 @@ impl Workspace {
                     })),
             )
             .when(probe, |r| r.child(anchor_probe(&self.connector, Anchor::Tile)))
+            .when(link, |r| r.child(link_probe(&self.connector, LinkEnd::Tile, &project.id)))
     }
 
     /// Remembers chats that just appeared; new sub-chats draw their branch in.
