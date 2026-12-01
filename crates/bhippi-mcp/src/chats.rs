@@ -1122,7 +1122,7 @@ impl ChatOps for CoreChatOps {
                 act(ChatAction::Clear)?;
                 Ok(format!(
                     "{name}'s conversation is cleared{after}: its agent starts fresh with the \
-                     next message; the history stays visible."
+                     next message; the chat shows only what comes next."
                 ))
             }
             "compact" => {

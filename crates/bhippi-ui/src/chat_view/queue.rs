@@ -2,8 +2,8 @@
 //! the way Claude's app does it:
 //!
 //! - Enter sends it into the running turn at once, for agents that read
-//!   messages mid-turn (Claude Code, Codex): the agent takes it in at its
-//!   next step and adjusts. For other agents Enter queues it.
+//!   messages mid-turn (Claude Code, Codex): the agent reads it right away
+//!   and adjusts. For other agents Enter queues it.
 //! - Alt+Enter queues it for after the turn (sent by itself when the turn
 //!   ends, one per turn). Queued messages show as chips above the composer,
 //!   with "Send now" (into the running turn) and ×.

@@ -161,7 +161,7 @@ impl BhippiCommand {
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Clear => "Start a fresh conversation; the history stays visible",
+            Self::Clear => "Clear the chat and start a fresh conversation",
             Self::Compact => "Summarize the conversation to free up context",
             Self::Model => "Switch the model",
             Self::Mode => "Change the permission mode",
@@ -195,8 +195,8 @@ impl BhippiCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "kebab-case")]
 pub enum ChatAction {
-    /// The agent starts a fresh session with no memory of the conversation;
-    /// the transcript keeps it, under a "Conversation cleared" marker.
+    /// The agent starts a fresh session with no memory of the conversation
+    /// and the chat shows only what comes after (the store keeps the rest).
     Clear,
     /// The conversation is summarized: by the agent itself when it has a
     /// `compact` command (Claude Code), otherwise the next message starts a
@@ -258,12 +258,20 @@ pub fn mention_token(path: &str) -> String {
 }
 
 /// The events since the conversation was last cleared: what a fresh session
-/// may be told about (the transcript still shows everything).
-pub fn since_last_clear(mut events: Vec<AgentEvent>) -> Vec<AgentEvent> {
-    if let Some(at) = events.iter().rposition(|e| matches!(e, AgentEvent::ConversationCleared)) {
-        events.drain(..=at);
+/// may be told about and what the chat shows (the store and `/export` keep
+/// everything).
+pub fn since_last_clear(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    since_last_clear_by(events, |event| event)
+}
+
+/// [`since_last_clear`] for items that carry an event (e.g. with its time).
+pub fn since_last_clear_by<T>(mut items: Vec<T>, event: impl Fn(&T) -> &AgentEvent) -> Vec<T> {
+    if let Some(at) =
+        items.iter().rposition(|item| matches!(event(item), AgentEvent::ConversationCleared))
+    {
+        items.drain(..=at);
     }
-    events
+    items
 }
 
 /// Claude Code's commands that work in its stream-json mode, until its first
@@ -364,6 +372,16 @@ mod tests {
         let events = vec![user("a"), AgentEvent::ConversationCleared, user("b")];
         assert_eq!(since_last_clear(events), vec![user("b")]);
         assert_eq!(since_last_clear(vec![user("a")]), vec![user("a")]);
+        // With their times, as the chat view loads them: it shows only
+        // what came after the last clear.
+        let timed = vec![
+            (user("a"), 1),
+            (AgentEvent::ConversationCleared, 2),
+            (user("b"), 3),
+            (AgentEvent::ConversationCleared, 4),
+            (user("c"), 5),
+        ];
+        assert_eq!(since_last_clear_by(timed, |(event, _)| event), vec![(user("c"), 5)]);
     }
 
     #[test]

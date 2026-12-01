@@ -142,6 +142,10 @@ pub struct TextInput {
     blink_key: (usize, usize),
     /// Shows a bullet per character (tokens and keys); copy and cut do nothing.
     masked: bool,
+    /// The host attaches pasted images: a paste that is only the path of
+    /// image files (what Windows' screenshot tool leaves on the clipboard
+    /// beside the picture) is handed over as the pictures, not typed.
+    image_paste: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -174,7 +178,13 @@ impl TextInput {
             blink: None,
             blink_key: (0, 0),
             masked: false,
+            image_paste: false,
         }
+    }
+
+    /// See the field: on for a composer that attaches pasted images.
+    pub fn set_image_paste(&mut self, on: bool) {
+        self.image_paste = on;
     }
 
     /// Hides the text behind bullets (secrets), or shows it again.
@@ -546,6 +556,36 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
+        // A screenshot: its bitmap if the clipboard has one, else its file.
+        let pasted_files = item
+            .text()
+            .filter(|_| self.image_paste)
+            .and_then(|text| crate::images::pasted_image_files(&text));
+        if let Some(files) = pasted_files {
+            let mut sent = false;
+            for entry in item.entries() {
+                if let gpui::ClipboardEntry::Image(image) = entry {
+                    cx.emit(TextInputEvent::PasteImage {
+                        format: image.format,
+                        bytes: std::sync::Arc::new(image.bytes.clone()),
+                    });
+                    sent = true;
+                }
+            }
+            if !sent {
+                for path in files {
+                    if let (Some(format), Ok(bytes)) =
+                        (crate::images::image_format(&path), std::fs::read(&path))
+                    {
+                        cx.emit(TextInputEvent::PasteImage {
+                            format,
+                            bytes: std::sync::Arc::new(bytes),
+                        });
+                    }
+                }
+            }
+            return;
+        }
         if let Some(text) = item.text().filter(|t| !t.is_empty()) {
             let text = movement::normalize_newlines(&text);
             self.replace_text_in_range(None, &text, window, cx);

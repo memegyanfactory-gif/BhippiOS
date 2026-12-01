@@ -299,9 +299,24 @@ impl Workspace {
         let drag = ChatDrag::new(chat.id.clone(), name.clone(), false);
         let ghost_theme = *theme;
         let id = chat.id.clone();
+        let delete_id = chat.id.clone();
         let hover = theme.bg_hover;
+        let group = SharedString::from(format!("multi-chat-{}", chat.id));
+        // Shown on hover: takes the chat out of the lists (it is kept in
+        // Settings › Archived chats, to restore or delete for good).
+        let delete = kit::icon_button_sm(format!("multi-delete-{}", chat.id), Icon::Trash, theme)
+            .invisible()
+            .group_hover(group.clone(), |s| s.visible())
+            .tooltip(kit::tooltip("Delete chat (kept in Settings › Archived chats)"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // The row's own click must not also open the chat.
+                cx.stop_propagation();
+                this.archive_chat(&delete_id, window, cx);
+                cx.notify();
+            }));
         let card = div()
-            .id(SharedString::from(format!("multi-chat-{}", chat.id)))
+            .id(group.clone())
+            .group(group)
             .flex()
             .flex_1()
             .min_w_0()
@@ -309,7 +324,7 @@ impl Workspace {
             .gap(px(SPACE_SM))
             .h(px(ROW_H - 2.))
             .pl(px(SPACE_MD))
-            .pr(px(SPACE_SM))
+            .pr(px(SPACE_2XS))
             .rounded(px(RADIUS))
             .border_1()
             .cursor_pointer()
@@ -335,7 +350,8 @@ impl Workspace {
             .when(on_screen && !active, |c| {
                 c.child(icon(Icon::Square).size(px(ICON_XS)).text_color(theme.text_faint))
             })
-            .when(dot != Dot::Idle, |c| c.child(kit::status_dot(dot, theme, window, cx)));
+            .when(dot != Dot::Idle, |c| c.child(kit::status_dot(dot, theme, window, cx)))
+            .child(delete);
         div()
             .relative()
             .flex()

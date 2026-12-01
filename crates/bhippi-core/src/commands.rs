@@ -4,7 +4,8 @@
 //! - **Clear** ends the agent's session and forgets its native id; a
 //!   `ConversationCleared` marker is recorded. The next message starts a
 //!   fresh session that hears nothing of what came before the marker
-//!   ([`bhippi_protocol::since_last_clear`]); the transcript keeps it all.
+//!   ([`bhippi_protocol::since_last_clear`]) and the chat shows only what
+//!   comes after it; the store and `/export` keep it all.
 //! - **Compact** is sent to the agent as `/compact …` when the agent has
 //!   that command (Claude Code) and a session to compact. Otherwise the chat
 //!   forgets its native session and records `Compacted`: the next message

@@ -317,6 +317,27 @@ impl LiveStatus {
     }
 }
 
+/// The live line while no turn runs but background tasks still do
+/// (`running`: each one's id, description and start in Unix ms, in start
+/// order): the newest one's words ("Building the app"), how many more run,
+/// the earliest start for the clock, and the task a click opens.
+pub fn tasks_live<'a>(
+    running: impl IntoIterator<Item = (&'a str, &'a str, Option<i64>)>,
+) -> Option<(LiveStatus, Option<i64>, String)> {
+    let running: Vec<_> = running.into_iter().collect();
+    let (id, description, _) = *running.last()?;
+    let words = match description.trim() {
+        "" => "Working in the background",
+        words => words,
+    };
+    let text = match running.len() - 1 {
+        0 => format!("{words} · in the background"),
+        more => format!("{words} · +{more} more in the background"),
+    };
+    let started = running.iter().filter_map(|(_, _, at)| *at).min();
+    Some((LiveStatus::new(LiveKind::Running, text), started, id.to_string()))
+}
+
 /// The live line for a chat with these items and status; `None` when no
 /// turn runs.
 pub fn live_status(items: &[TranscriptItem], status: ChatStatus) -> Option<LiveStatus> {
@@ -569,6 +590,28 @@ mod tests {
         assert_eq!(clock_label(ms, 0), "21:43");
         assert_eq!(clock_label(ms, 5 * 3600 + 1800), "03:13");
         assert_eq!(clock_label(ms, -22 * 3600), "23:43");
+    }
+
+    #[test]
+    fn background_tasks_keep_the_live_line_after_the_turn() {
+        assert_eq!(tasks_live([]), None);
+        let (live, started, open) = tasks_live([("t1", "Building the app", Some(50))]).unwrap();
+        assert_eq!(live.kind, LiveKind::Running);
+        assert_eq!(live.text, "Building the app · in the background");
+        assert_eq!((started, open.as_str()), (Some(50), "t1"));
+        // Several: the newest one's words, the earliest start.
+        let (live, started, open) = tasks_live([
+            ("t1", "Building", Some(50)),
+            ("t2", " ", None),
+            ("t3", "Tests", Some(90)),
+        ])
+        .unwrap();
+        assert_eq!(live.text, "Tests · +2 more in the background");
+        assert_eq!((started, open.as_str()), (Some(50), "t3"));
+        assert_eq!(
+            tasks_live([("t", "", None)]).unwrap().0.text,
+            "Working in the background · in the background"
+        );
     }
 
     #[test]

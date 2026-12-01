@@ -523,6 +523,9 @@ pub struct ChatView {
     queue: SendQueue,
     /// The live line while a turn runs (its own view: it animates alone).
     status_line: Entity<StatusLine>,
+    /// The live line shows background tasks (no turn runs): the task a
+    /// click on it opens.
+    live_task: Option<String>,
     /// The transcript list's cached view; made on the first draw.
     list_view: Option<Entity<TranscriptList>>,
     /// Shown as the home screen even with no chat behind it (the host
@@ -609,6 +612,7 @@ impl ChatView {
         let input = cx.new(|cx| {
             let mut input = TextInput::new(cx);
             input.set_placeholder("Reply…", cx);
+            input.set_image_paste(true);
             input
         });
         let search = cx.new(|cx| {
@@ -684,6 +688,7 @@ impl ChatView {
             dividers: Vec::new(),
             queue: SendQueue::default(),
             status_line: cx.new(|_| StatusLine::new()),
+            live_task: None,
             list_view: None,
             home: false,
             live: false,
@@ -807,14 +812,22 @@ impl ChatView {
     /// Hides the composer (a subagent's steps, which cannot be replied to).
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
         self.read_only = read_only;
+        self.sync_image_paste(cx);
         cx.notify();
     }
 
     pub fn set_compact(&mut self, compact: bool, cx: &mut Context<Self>) {
         if self.compact != compact {
             self.compact = compact;
+            self.sync_image_paste(cx);
             cx.notify();
         }
+    }
+
+    /// Pasted pictures are attached only where the composer shows them.
+    fn sync_image_paste(&mut self, cx: &mut Context<Self>) {
+        let on = !self.compact && !self.read_only;
+        self.input.update(cx, |input, _| input.set_image_paste(on));
     }
 
     /// Turns the composer's mic on (`Some(listening)`): pressing it emits
@@ -908,6 +921,8 @@ impl ChatView {
     pub fn load_timed(&mut self, events: Vec<(AgentEvent, Option<i64>)>, cx: &mut Context<Self>) {
         // What a rewind took back is not shown.
         let events = bhippi_protocol::visible_by(events, |(event, _)| event);
+        // Nor what came before the last `/clear`.
+        let events = bhippi_protocol::since_last_clear_by(events, |(event, _)| event);
         self.clock = TurnClock::default();
         self.reset_actions();
         for (event, at) in &events {
@@ -951,6 +966,11 @@ impl ChatView {
 
     /// Applies one event seen at `at_ms` (Unix ms).
     fn apply_at(&mut self, event: &AgentEvent, at_ms: Option<i64>, cx: &mut Context<Self>) {
+        // `/clear`: the chat empties (the store and `/export` keep it all).
+        if matches!(event, AgentEvent::ConversationCleared) {
+            self.load_timed(Vec::new(), cx);
+            return;
+        }
         let was_busy = self.busy();
         self.clock.apply(event, at_ms);
         match event {
@@ -1082,8 +1102,35 @@ impl ChatView {
                 .or_else(|| self.status_line.read(cx).started_ms())
                 .unwrap_or_else(bhippi_protocol::now_ms)
         });
-        let tokens = self.transcript.usage().and_then(|u| u.total_tokens());
-        let expandable = self.live_group().is_some();
+        let mut tokens = self.transcript.usage().and_then(|u| u.total_tokens());
+        let mut expandable = self.live_group().is_some();
+        // No turn runs but background tasks still do (a build, a subagent):
+        // the line says so and keeps moving, so the chat never looks idle.
+        self.live_task = None;
+        let (live, started) = match live {
+            Some(live) => (Some(live), started),
+            None if self.live => {
+                let running = self
+                    .transcript
+                    .tasks()
+                    .iter()
+                    .filter(|t| t.state == TaskState::Running)
+                    .map(|t| (t.task_id.as_str(), t.description.as_str(), t.started_at_ms));
+                match turns::tasks_live(running) {
+                    Some((live, at, task_id)) => {
+                        self.live_task = Some(task_id);
+                        tokens = None;
+                        expandable = true;
+                        let at = at
+                            .or_else(|| self.status_line.read(cx).started_ms())
+                            .unwrap_or_else(bhippi_protocol::now_ms);
+                        (Some(live), Some(at))
+                    }
+                    None => (None, None),
+                }
+            }
+            None => (None, None),
+        };
         self.status_line.update(cx, |line, cx| {
             line.set(live, started, tokens, cx);
             line.set_expandable(expandable, cx);
@@ -1626,8 +1673,10 @@ impl ChatView {
         let files = self.outgoing_files(text);
         match self.queue.submit_as(text, files, self.busy(), self.steers()) {
             ComposerAction::Nothing | ComposerAction::Steer(_) => return,
+            // One press is enough: the agent reads it at once, not after
+            // its running steps (no second "Send now").
             ComposerAction::SendNow(text, files) => {
-                cx.emit(ChatViewEvent::SendNow { text, files, now: false });
+                cx.emit(ChatViewEvent::SendNow { text, files, now: true });
             }
             ComposerAction::Send(text, files) => {
                 if self.home && self.transcript.is_empty() {
@@ -2477,13 +2526,25 @@ impl Render for ChatView {
                                 .id("live-status-row")
                                 .w_full()
                                 .max_w(px(COLUMN_WIDTH))
-                                .when(self.live_group().is_some(), |row| {
+                                .when(self.live_task.is_some(), |row| {
                                     row.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                                        if let Some((key, ix)) = this.live_group() {
-                                            this.toggle(&key, ix, cx);
+                                        if let Some(task_id) = this.live_task.clone() {
+                                            cx.emit(ChatViewEvent::OpenTask { task_id });
                                         }
                                     }))
                                 })
+                                .when(
+                                    self.live_task.is_none() && self.live_group().is_some(),
+                                    |row| {
+                                        row.cursor_pointer().on_click(cx.listener(
+                                            |this, _, _, cx| {
+                                                if let Some((key, ix)) = this.live_group() {
+                                                    this.toggle(&key, ix, cx);
+                                                }
+                                            },
+                                        ))
+                                    },
+                                )
                                 .child(self.status_line.clone()),
                         ),
                 )

@@ -281,10 +281,66 @@ pub fn fit_size(size: (f32, f32), area: (f32, f32)) -> (f32, f32) {
     (w * scale, h * scale)
 }
 
+/// The image files a pasted text names, when it is nothing else: one
+/// absolute path of an existing image file per line (quotes allowed). This
+/// is what Windows puts on the clipboard for a screenshot or a copied file.
+pub fn pasted_image_files(text: &str) -> Option<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let path = PathBuf::from(line.trim_matches('"'));
+        if !path.is_absolute() || image_format(&path).is_none() || !path.is_file() {
+            return None;
+        }
+        files.push(path);
+    }
+    (!files.is_empty()).then_some(files)
+}
+
+/// The format of an image file, by its extension.
+pub fn image_format(path: &std::path::Path) -> Option<gpui::ImageFormat> {
+    use gpui::ImageFormat as F;
+    Some(match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        "png" => F::Png,
+        "jpg" | "jpeg" => F::Jpeg,
+        "webp" => F::Webp,
+        "gif" => F::Gif,
+        "bmp" => F::Bmp,
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use bhippi_protocol::AgentEvent;
+
+    #[test]
+    fn a_pasted_screenshot_path_is_its_picture() {
+        let dir = std::env::temp_dir().join(format!("bhippi-paste-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let shot = dir.join("{3ADF2FB9} clip.png");
+        std::fs::write(&shot, b"png").unwrap();
+        let text = shot.to_string_lossy().into_owned();
+        assert_eq!(pasted_image_files(&text), Some(vec![shot.clone()]));
+        assert_eq!(
+            pasted_image_files(&format!(
+                "\"{text}\"
+"
+            )),
+            Some(vec![shot.clone()])
+        );
+        // Words round it, a file that is gone, a file that is no image or a
+        // relative name: ordinary text.
+        assert_eq!(pasted_image_files(&format!("see {text}")), None);
+        assert_eq!(pasted_image_files(&dir.join("gone.png").to_string_lossy()), None);
+        let notes = dir.join("notes.txt");
+        std::fs::write(&notes, b"x").unwrap();
+        assert_eq!(pasted_image_files(&notes.to_string_lossy()), None);
+        assert_eq!(pasted_image_files("clip.png"), None);
+        assert_eq!(pasted_image_files(""), None);
+        assert_eq!(image_format(&shot), Some(gpui::ImageFormat::Png));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn tool(kind: ToolKind, title: &str, input: Option<&str>, output: &str) -> ToolCall {
         ToolCall {
