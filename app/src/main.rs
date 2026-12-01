@@ -150,6 +150,25 @@ fn update_startup(smoke: bool) -> bhippi_updater::StartupState {
     }
 }
 
+/// Starting a program that turns out to be broken (a half-installed CLI)
+/// must fail with an error the app shows, not with a Windows message box
+/// that holds the starting thread until someone clicks OK.
+fn quiet_launch_errors() {
+    #[cfg(windows)]
+    {
+        const SEM_FAILCRITICALERRORS: u32 = 0x0001;
+        const SEM_NOOPENFILEERRORBOX: u32 = 0x8000;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetErrorMode(mode: u32) -> u32;
+        }
+        // SAFETY: sets this process's error mode; no pointers are involved.
+        unsafe {
+            SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+        }
+    }
+}
+
 fn main() -> Result<()> {
     if let Some(result) = run_mcp_bridge() {
         return result;
@@ -157,6 +176,7 @@ fn main() -> Result<()> {
     if run_update_guard().is_some() {
         return Ok(());
     }
+    quiet_launch_errors();
     // A Start-menu launch carries Explorer's PATH from sign-in time; agent
     // CLIs installed since then would look missing without this.
     env_path::refresh();

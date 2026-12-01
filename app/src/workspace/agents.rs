@@ -14,6 +14,17 @@ use super::{DEMO_AGENT, Workspace};
 /// Agents are detected again when Bhippi's window becomes active this long
 /// after the last detection.
 pub const REDETECT_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How long closed sessions get to exit before npm replaces their program.
+const SESSIONS_EXIT_GRACE: Duration = Duration::from_secs(3);
+
+/// Why an update does not start while chats on the agent are working.
+pub fn update_blocked_message(agent: &str, working: usize) -> String {
+    let chats = if working == 1 { "1 chat".to_string() } else { format!("{working} chats") };
+    format!(
+        "{agent} is working in {chats}. Update it when they have finished: updating now would          break them."
+    )
+}
+
 /// How soon to look again for a CLI that was there and is not now.
 pub const MISSING_RECHECK: Duration = Duration::from_secs(15);
 /// Looks in a row that must miss a once-installed CLI before it counts as
@@ -278,11 +289,41 @@ impl Workspace {
     /// Updates a CLI through npm in the background, then detects agents again.
     fn update_agent_cli(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         let id = agent_id.to_string();
+        // npm cannot replace a program that is running: updating under a
+        // working chat leaves the CLI half-installed (and every chat on it
+        // broken). So it waits for the turns to end, and the idle sessions
+        // are closed first (each resumes with its chat's next message).
+        let mine: Vec<&bhippi_protocol::Chat> =
+            self.chats.iter().filter(|c| c.agent_id == id).collect();
+        let working = mine
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.status,
+                    bhippi_protocol::ChatStatus::Running
+                        | bhippi_protocol::ChatStatus::Queued
+                        | bhippi_protocol::ChatStatus::Waiting
+                )
+            })
+            .count();
+        if working > 0 {
+            let name = self.agent_name(&id);
+            self.error = Some(update_blocked_message(&name, working).into());
+            cx.notify();
+            return;
+        }
+        for chat in mine {
+            self.core.close_chat(&chat.id);
+        }
         self.extras.entry(id.clone()).or_default().updating = true;
         self.push_composer_state(cx);
         let task = cx.background_spawn({
             let id = id.clone();
-            async move { update_with_npm(&id) }
+            async move {
+                // The closed sessions' programs need a moment to exit.
+                std::thread::sleep(SESSIONS_EXIT_GRACE);
+                update_with_npm(&id)
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -357,6 +398,15 @@ mod tests {
             last = keep_installed(&known, vec![agent("claude", false)], &mut misses);
         }
         assert!(last.0[0].install.is_none() && !last.1);
+    }
+
+    #[test]
+    fn updates_wait_for_working_chats() {
+        assert_eq!(
+            update_blocked_message("Claude Code", 1),
+            "Claude Code is working in 1 chat. Update it when they have finished: updating now              would break them."
+        );
+        assert!(update_blocked_message("Codex", 3).contains("in 3 chats"));
     }
 
     #[test]
