@@ -501,6 +501,13 @@ impl Core {
         self.command_existing(chat_id, ChatCommand::StopTask(task_id.to_string()));
     }
 
+    /// Whether the chat has been used since the app started and not closed:
+    /// its agent session (and what that session runs in the background) may
+    /// be alive. False for a chat only loaded from history.
+    pub fn is_open(&self, chat_id: &str) -> bool {
+        lock(&self.inner.chats).contains_key(chat_id)
+    }
+
     /// Ends the chat's agent session, e.g. when the chat is archived. A queued
     /// chat leaves the queue. Its worktree, if any, is left alone.
     pub fn close_chat(&self, chat_id: &str) {

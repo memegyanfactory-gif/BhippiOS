@@ -91,7 +91,12 @@ impl Workspace {
 
     /// The dot a chat shows.
     pub fn chat_dot(&self, chat: &bhippi_protocol::Chat) -> Dot {
-        Dot::of(chat.status, self.unseen.contains(&chat.id))
+        let dot = Dot::of(chat.status, self.unseen.contains(&chat.id));
+        // Its turn ended but its background tasks still run: working.
+        if matches!(dot, Dot::Idle | Dot::Done) && self.background_working.contains(&chat.id) {
+            return Dot::Working;
+        }
+        dot
     }
 
     /// Saves the project's avatar (`None`: back to its default).

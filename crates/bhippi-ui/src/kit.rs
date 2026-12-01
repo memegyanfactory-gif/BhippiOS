@@ -810,6 +810,114 @@ pub fn paint_connector_march(points: &[(f32, f32)], t: f32, color: Hsla, window:
     }
 }
 
+/// How fast a streak of light runs along a working connector, in pixels
+/// per second.
+pub const STREAK_SPEED: f32 = 150.;
+/// The longest a streak's tail gets, in pixels.
+pub const STREAK_LEN: f32 = 54.;
+/// Roughly one streak for every this many pixels of line.
+pub const STREAK_EVERY: f32 = 130.;
+/// Pieces a streak's tail is drawn in (each thinner and fainter than the
+/// one ahead of it).
+const STREAK_PIECES: usize = 14;
+
+/// The streaks on a line of `length` px at `t` seconds: for each, how far
+/// along the line its head and the end of its tail are (the head may be
+/// past the end and the tail before the start: the streak is entering or
+/// leaving). They run from the start to the end, evenly spread, and a
+/// short line still gets one.
+pub fn streaks(length: f32, t: f32) -> Vec<(f32, f32)> {
+    if length <= 0. {
+        return Vec::new();
+    }
+    let tail = STREAK_LEN.min(length * 0.7);
+    let count = (length / STREAK_EVERY).round().max(1.) as usize;
+    // A lap: the head runs the line, then the tail follows it out.
+    let lap = length + tail;
+    (0..count)
+        .map(|k| {
+            let head = (t * STREAK_SPEED + lap * k as f32 / count as f32).rem_euclid(lap);
+            (head, head - tail)
+        })
+        .collect()
+}
+
+/// How wide and how bright a streak is `f` of the way from the end of its
+/// tail (0) to its head (1): it tapers to nothing behind.
+pub fn streak_taper(f: f32) -> (f32, f32) {
+    let f = f.clamp(0., 1.);
+    (0.6 + 2. * f.powf(1.6), f * f)
+}
+
+/// The part of a polyline between `from` and `to` pixels along it (cut to
+/// its ends); empty when there is none.
+pub fn polyline_slice(points: &[(f32, f32)], from: f32, to: f32) -> Vec<(f32, f32)> {
+    let length = polyline_length(points);
+    let (from, to) = (from.max(0.), to.min(length));
+    if to - from <= 0.01 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    out.extend(point_along(points, from));
+    let mut walked = 0.;
+    for w in points.windows(2) {
+        walked += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        if walked > from + 0.01 && walked < to - 0.01 {
+            out.push(w[1]);
+        }
+    }
+    out.extend(point_along(points, to));
+    out
+}
+
+/// A working connector: streaks of light racing along the line from its
+/// start (the project's tile) into its end (the project's chats), each
+/// with a bright head, a soft halo and a tail that thins and fades out.
+pub fn paint_connector_streaks(points: &[(f32, f32)], t: f32, color: Hsla, window: &mut Window) {
+    let length = polyline_length(points);
+    let at = |(x, y): (f32, f32)| point(px(x), px(y));
+    let stroke = |seg: &[(f32, f32)], width: f32, color: Hsla, window: &mut Window| {
+        if seg.len() < 2 {
+            return;
+        }
+        let mut path = PathBuilder::stroke(px(width));
+        path.move_to(at(seg[0]));
+        for p in &seg[1..] {
+            path.line_to(at(*p));
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    for (head, tail) in streaks(length, t) {
+        let span = head - tail;
+        // The halo first, under the streak.
+        let halo = polyline_slice(points, head - span * 0.45, head);
+        stroke(&halo, 6., color.opacity(0.14), window);
+        for piece in 0..STREAK_PIECES {
+            let (a, b) =
+                (piece as f32 / STREAK_PIECES as f32, (piece + 1) as f32 / STREAK_PIECES as f32);
+            let (width, alpha) = streak_taper(b);
+            let seg = polyline_slice(points, tail + span * a, tail + span * b + 0.5);
+            stroke(&seg, width, color.opacity(alpha), window);
+        }
+        // The head: a small bright point, while it is on the line.
+        if (0.0..=length).contains(&head)
+            && let Some((x, y)) = point_along(points, head)
+        {
+            let white = Hsla { l: (color.l + 0.3).min(0.95), ..color };
+            let r = 1.6;
+            window.paint_quad(
+                gpui::fill(
+                    Bounds::new(point(px(x - r), px(y - r)), gpui::size(px(2. * r), px(2. * r))),
+                    white,
+                )
+                .corner_radii(px(r)),
+            );
+        }
+    }
+}
+
 /// The short accent-green bar on the left edge of a selected row or tile
 /// (`height` is the row's), inside its 1 px border.
 pub fn selection_marker(height: f32, theme: &Theme) -> Div {
@@ -1058,6 +1166,33 @@ impl<T: Styled + Sized> Ellipsis for T {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaks_run_the_line_and_taper_behind() {
+        // A short line gets one streak, a long one several, evenly spread.
+        assert_eq!(streaks(60., 0.).len(), 1);
+        let long = streaks(400., 0.);
+        assert_eq!(long.len(), 3);
+        assert!(long.windows(2).all(|w| w[1].0 > w[0].0));
+        assert!(streaks(0., 1.).is_empty());
+        // It moves forward, enters from before the start and leaves past the end.
+        let (a, b) = (streaks(200., 0.)[0], streaks(200., 0.2)[0]);
+        assert!((b.0 - a.0 - 0.2 * STREAK_SPEED).abs() < 1e-3);
+        assert!(a.1 < 0. && (a.0 - a.1 - STREAK_LEN).abs() < 1e-3);
+        let lap = 200. + STREAK_LEN;
+        let late = streaks(200., (lap - 1.) / STREAK_SPEED)[0];
+        assert!(late.0 > 200. && late.1 < 200.);
+        // Thin and faint at the tail, full at the head.
+        let (tail, head) = (streak_taper(0.), streak_taper(1.));
+        assert!(tail.0 < 1. && tail.1 == 0. && head.0 > 2. && head.1 == 1.);
+        assert!(streak_taper(0.5).1 < 0.5);
+        // A slice follows the corners and is cut to the line.
+        let line = [(0., 0.), (10., 0.), (10., 10.)];
+        assert_eq!(polyline_slice(&line, 5., 15.), vec![(5., 0.), (10., 0.), (10., 5.)]);
+        assert_eq!(polyline_slice(&line, -8., 4.), vec![(0., 0.), (4., 0.)]);
+        assert_eq!(polyline_slice(&line, 15., 99.), vec![(10., 5.), (10., 10.)]);
+        assert!(polyline_slice(&line, 30., 40.).is_empty());
+    }
 
     #[test]
     fn marching_dots_move_forward_and_fade_at_the_ends() {

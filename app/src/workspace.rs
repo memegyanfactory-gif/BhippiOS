@@ -285,6 +285,8 @@ pub struct Workspace {
     last_detect: std::time::Instant,
     /// How many looks in a row found a once-installed agent's CLI missing.
     detect_misses: HashMap<String, u8>,
+    /// Chats on screen whose background tasks still run after their turn.
+    background_working: std::collections::HashSet<String>,
     /// What [`OPEN_CHATS_KEY`] holds now (so it is written only on a change).
     open_chats_saved: Option<String>,
     /// Models and update notices per agent, filled in after detection.
@@ -505,6 +507,7 @@ impl Workspace {
             agents,
             last_detect: std::time::Instant::now(),
             detect_misses: HashMap::new(),
+            background_working: std::collections::HashSet::new(),
             open_chats_saved: None,
             extras: HashMap::new(),
             agent_menu_open: false,
@@ -2378,6 +2381,13 @@ impl Render for Workspace {
             self.ensure_file_filter(cx);
         }
         self.remember_open_chats();
+        // Each chat on screen learns whether its session may be alive, so a
+        // chat reopened while its background tasks run still says so.
+        for pane in &self.panes {
+            let open = self.core.is_open(&pane.chat_id);
+            pane.view.update(cx, |view, cx| view.set_session_open(open, cx));
+        }
+        self.note_background_work(cx);
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
         self.ensure_connector_tick(cx);

@@ -1,10 +1,10 @@
-//! The top bar: three groups of icon buttons over the window's base.
+//! The top bar: groups of icon buttons over the window's base.
 //!
 //! - left: sidebar · back · forward · appearance ▾ · layout ▾
-//! - centre (panel toggles, lit while open): Settings · Usage · Editor ·
-//!   Tasks · Browser
-//! - right: Organize · Mission Control · Terminal · Files · Git · Session
-//!   (the right card column), then the window buttons.
+//! - right, in three groups parted by hairlines: the indicators (phone,
+//!   mic, update); the panel toggles, lit while open (Settings · Usage ·
+//!   Editor · Tasks · Browser); then Organize · Mission Control · Terminal ·
+//!   Files · Git · Session (the right card column), and the window buttons.
 //!
 //! Empty parts of the bar move the window (double-click maximises); every
 //! button takes the mouse from that drag area.
@@ -191,7 +191,7 @@ impl Shell {
             .child(self.render_menu_button(BarMenu::Appearance, theme, window, cx))
             .child(self.render_menu_button(BarMenu::Layout, theme, window, cx));
 
-        let centre = group()
+        let tools = group()
             .child(
                 kit::toggle_button("bar-settings", Icon::Settings, self.settings_open, theme)
                     .occlude()
@@ -211,10 +211,11 @@ impl Shell {
             .child(panel("bar-browser", Icon::Globe, PaneTab::Browser, "Browser", cx));
 
         let has_folder = project_folder.is_some();
-        let right = group()
+        let indicators = group()
             .children(self.render_phone_indicator(theme, cx))
             .children(self.render_mic_indicator(theme, cx))
-            .children(self.render_update_badge(theme, cx))
+            .children(self.render_update_badge(theme, cx));
+        let right = group()
             .child(self.render_menu_button(BarMenu::Organize, theme, window, cx))
             .child(
                 kit::toggle_button("bar-mission", Icon::Grid, lit(PaneTab::Mission), theme)
@@ -249,19 +250,15 @@ impl Shell {
             );
 
         let maximize_glyph = if window.is_maximized() { Icon::Restore } else { Icon::Maximize };
-        // The centre group is pinned to the middle of the window, on its own
-        // layer: centring it between the side groups made it slide whenever
-        // one of them changed width (the mic or typing pill, the update
-        // badge). Only its buttons take the pointer, so the bar still drags.
-        let centre_layer = div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(centre);
+        // A hairline with even space round it, between the right-hand groups.
+        let divider = || {
+            div()
+                .flex_none()
+                .w(px(1.))
+                .h(px(ICON_BUTTON - SPACE_MD))
+                .mx(px(SPACE_MD))
+                .bg(theme.border)
+        };
         div()
             .id("title-bar")
             .relative()
@@ -275,6 +272,12 @@ impl Shell {
             .window_control_area(WindowControlArea::Drag)
             .child(left)
             .child(div().flex_1())
+            // The indicators come and go at the far left of the right side,
+            // so the buttons after them never move.
+            .child(indicators)
+            .child(div().w(px(GROUP_GAP)))
+            .child(tools)
+            .child(divider())
             .child(right)
             .child(div().w(px(SPACE_MD)))
             .child(
@@ -289,7 +292,6 @@ impl Shell {
                 window_control("win-close", Icon::Close, true, theme)
                     .window_control_area(WindowControlArea::Close),
             )
-            .child(centre_layer)
             .into_any_element()
     }
 

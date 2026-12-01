@@ -526,6 +526,10 @@ pub struct ChatView {
     /// The live line shows background tasks (no turn runs): the task a
     /// click on it opens.
     live_task: Option<String>,
+    /// The host says the chat's agent session may be alive (the chat was
+    /// used since the app started): tasks its history left running may
+    /// really be running, also in a view just loaded from the store.
+    session_open: bool,
     /// The transcript list's cached view; made on the first draw.
     list_view: Option<Entity<TranscriptList>>,
     /// Shown as the home screen even with no chat behind it (the host
@@ -689,6 +693,7 @@ impl ChatView {
             queue: SendQueue::default(),
             status_line: cx.new(|_| StatusLine::new()),
             live_task: None,
+            session_open: false,
             list_view: None,
             home: false,
             live: false,
@@ -1073,6 +1078,21 @@ impl ChatView {
         cx.notify();
     }
 
+    /// See the field: the host keeps this in step with the core.
+    pub fn set_session_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.session_open != open {
+            self.session_open = open;
+            self.sync_live(cx);
+            self.sync_ticker(cx);
+            cx.notify();
+        }
+    }
+
+    /// No turn runs but background tasks still do (the live line says so).
+    pub fn background_working(&self) -> bool {
+        self.live_task.is_some()
+    }
+
     /// Whether a turn is under way (running, queued, or waiting for the user).
     pub fn busy(&self) -> bool {
         is_busy(self.transcript.status())
@@ -1109,7 +1129,7 @@ impl ChatView {
         self.live_task = None;
         let (live, started) = match live {
             Some(live) => (Some(live), started),
-            None if self.live => {
+            None if self.live || self.session_open => {
                 let running = self
                     .transcript
                     .tasks()

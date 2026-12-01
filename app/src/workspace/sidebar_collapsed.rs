@@ -522,9 +522,24 @@ impl Workspace {
     pub(super) fn panel_project_live(&self) -> bool {
         self.panel_project_id().is_some_and(|id| {
             self.chats.iter().any(|c| {
-                c.project_id == id && matches!(c.status, ChatStatus::Running | ChatStatus::Queued)
+                c.project_id == id
+                    && (matches!(c.status, ChatStatus::Running | ChatStatus::Queued)
+                        || self.background_working.contains(&c.id))
             })
         })
+    }
+
+    /// Notes which chats on screen have background tasks running after
+    /// their turn ended (a build, subagents): they count as working, so
+    /// the project's line, ring and dots keep moving.
+    pub(super) fn note_background_work(&mut self, cx: &gpui::App) {
+        let working: std::collections::HashSet<String> = self
+            .panes
+            .iter()
+            .filter(|pane| pane.view.read(cx).background_working())
+            .map(|pane| pane.chat_id.clone())
+            .collect();
+        self.background_working = working;
     }
 
     /// Keeps the connector's light moving: ≈30 frames a second while its
@@ -572,7 +587,7 @@ impl Workspace {
         let progress = kit::connector_progress(self.connector_since, now, motion);
         let live = self.panel_project_live();
         let t = if motion { now.saturating_duration_since(epoch()).as_secs_f32() } else { 0. };
-        let (alpha, glow) = connector_light(live, motion, t);
+        let (alpha, _) = connector_light(live, motion, t);
         let base = theme.accent_green;
         // While a chat of the project works, the solid line steps back and a
         // stream of dots flows along it into the project.
@@ -601,10 +616,7 @@ impl Workspace {
                 let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
                 kit::paint_connector(&points, progress, color.into(), window);
                 if marching && progress >= 1. {
-                    kit::paint_connector_march(&points, t, glow_color.into(), window);
-                }
-                if let Some(head) = glow.filter(|_| progress >= 1.) {
-                    kit::paint_connector_glow(&points, head, GLOW_LEN, glow_color.into(), window);
+                    kit::paint_connector_streaks(&points, t, glow_color.into(), window);
                 }
             },
         )
@@ -659,7 +671,7 @@ impl Workspace {
                 let lanes = kit::link_lanes(&ends);
                 let count = lanes.iter().max().map_or(0, |m| m + 1);
                 for ((from, to, live), lane) in lines.into_iter().zip(lanes) {
-                    let (alpha, glow) = connector_light(live, motion, t);
+                    let (alpha, _) = connector_light(live, motion, t);
                     let marching = live && motion;
                     let line_alpha = if marching { 0.28 } else { alpha };
                     let color = gpui::Rgba { a: base.a * panel * line_alpha, ..base };
@@ -668,16 +680,7 @@ impl Workspace {
                     let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
                     kit::paint_connector(&points, progress, color.into(), window);
                     if marching && progress >= 1. {
-                        kit::paint_connector_march(&points, t, glow_color.into(), window);
-                    }
-                    if let Some(head) = glow.filter(|_| progress >= 1.) {
-                        kit::paint_connector_glow(
-                            &points,
-                            head,
-                            GLOW_LEN,
-                            glow_color.into(),
-                            window,
-                        );
+                        kit::paint_connector_streaks(&points, t, glow_color.into(), window);
                     }
                 }
             },
