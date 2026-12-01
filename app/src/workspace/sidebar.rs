@@ -89,16 +89,8 @@ impl Workspace {
             }
             shown += 1;
             rows.push(
-                self.render_project_row(
-                    project,
-                    is_selected,
-                    probes && is_selected,
-                    probes,
-                    matches,
-                    theme,
-                    cx,
-                )
-                .into_any_element(),
+                self.render_project_row(project, is_selected, probes, matches, theme, cx)
+                    .into_any_element(),
             );
         }
         let motion = status::motion(cx);
@@ -128,8 +120,7 @@ impl Workspace {
         &self,
         project: &bhippi_protocol::Project,
         selected: bool,
-        probe: bool,
-        link: bool,
+        probes: bool,
         matches: Option<usize>,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -224,8 +215,8 @@ impl Workspace {
                         this.toggle_project_menu(&more_id, cx);
                     })),
             )
-            .when(probe, |r| r.child(anchor_probe(&self.connector, Anchor::Tile)))
-            .when(link, |r| r.child(link_probe(&self.connector, LinkEnd::Tile, &project.id)))
+            .when(probes && selected, |r| r.child(anchor_probe(&self.connector, Anchor::Tile)))
+            .when(probes, |r| r.child(link_probe(&self.connector, LinkEnd::Tile, &project.id)))
     }
 
     /// Remembers chats that just appeared; new sub-chats draw their branch in.

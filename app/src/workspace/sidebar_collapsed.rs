@@ -159,6 +159,10 @@ pub(super) enum Anchor {
     Panel,
 }
 
+/// One Multi-chat line: where it starts and ends, and whether its project
+/// is working.
+type Link = ((f32, f32), (f32, f32), bool);
+
 /// Which end of a project's Multi-chat line a probe notes.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum LinkEnd {
@@ -534,8 +538,11 @@ impl Workspace {
         } else {
             self.panel_project_live()
         };
-        let want = (status::motion(cx) && self.sidebar_mode.panel_shown())
-            .then(|| if live { GLOW_TICK } else { PULSE_TICK });
+        let want = (status::motion(cx) && self.sidebar_mode.panel_shown()).then_some(if live {
+            GLOW_TICK
+        } else {
+            PULSE_TICK
+        });
         if self.connector_tick.as_ref().map(|(every, _)| *every) == want {
             return;
         }
@@ -633,7 +640,7 @@ impl Workspace {
                 };
                 let (tiles, heads) = (anchors.tiles.borrow(), anchors.heads.borrow());
                 // (from, to, working), down the list.
-                let mut lines: Vec<((f32, f32), (f32, f32), bool)> = Vec::new();
+                let mut lines: Vec<Link> = Vec::new();
                 for (id, live) in &links {
                     let (Some(tile), Some(head)) = (tiles.get(id), heads.get(id)) else {
                         continue;
