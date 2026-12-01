@@ -1,14 +1,17 @@
 //! A shell (or any program) running in a ConPTY, feeding an `alacritty_terminal` grid.
 //!
 //! No GPUI here: [`Terminal`] is a thread-safe handle the view (or a test) drives.
-//! A reader thread parses the program's output into the grid; a waiter thread
-//! records the exit status and closes the pseudo console so the reader ends.
+//! Nothing that talks to the pseudo console runs on the caller's thread, so
+//! a slow or stuck console can never hang the window: a start thread opens
+//! the console and starts the program (then waits for its exit and closes
+//! the console), a reader thread parses the output into the grid, and an io
+//! thread does the writes and resizes the caller queues.
 
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 use std::thread;
 
 use alacritty_terminal::Term;
@@ -216,12 +219,25 @@ impl EventListener for EventProxy {
 /// The emulator type the view reads.
 pub type TermGrid = Term<EventProxy>;
 
+/// Something for the io thread to do to the pseudo console.
+enum Op {
+    Write(Vec<u8>),
+    Resize(PtySize),
+}
+
 struct Shared {
     term: Mutex<TermGrid>,
     events: Arc<EventState>,
-    writer: Mutex<Option<Box<dyn Write + Send>>>,
-    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// Queues writes and resizes for the io thread (also before the program
+    /// has started: they are done once it has). `None` once it has exited.
+    ops: Mutex<Option<mpsc::Sender<Op>>>,
+    /// Set once the program runs.
+    killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
+    /// Kill was asked for (perhaps before the program had started).
+    kill_requested: AtomicBool,
+    process_id: Mutex<Option<u32>>,
+    /// Why the program could not start, until the view takes it.
+    start_error: Mutex<Option<anyhow::Error>>,
     exit: Mutex<Option<ExitStatus>>,
     size: Mutex<TerminalSize>,
     /// Woken (at most one pending message) when output or state changes.
@@ -236,13 +252,13 @@ impl Shared {
         let _ = self.wake.try_send(());
     }
 
+    /// Queues bytes for the program; never waits for the console.
     fn write(&self, bytes: &[u8]) -> io::Result<()> {
-        let mut writer = lock(&self.writer);
-        let writer = writer
-            .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "the program has exited"))?;
-        writer.write_all(bytes)?;
-        writer.flush()
+        let gone = || io::Error::new(io::ErrorKind::BrokenPipe, "the program has exited");
+        match lock(&self.ops).as_ref() {
+            Some(ops) => ops.send(Op::Write(bytes.to_vec())).map_err(|_| gone()),
+            None => Err(gone()),
+        }
     }
 
     fn flush_replies(&self) {
@@ -252,12 +268,17 @@ impl Shared {
         }
     }
 
-    /// Closes the pseudo console so the reader sees the end of output.
+    /// Closes the pseudo console so the reader sees the end of output: the
+    /// io thread, which owns it, ends when nothing can queue for it.
     fn close(&self) {
-        let master = lock(&self.master).take();
-        let writer = lock(&self.writer).take();
-        drop(writer);
-        drop(master);
+        lock(&self.ops).take();
+    }
+
+    fn kill(&self) {
+        self.kill_requested.store(true, Ordering::Release);
+        if let Some(killer) = lock(&self.killer).as_mut() {
+            let _ = killer.kill();
+        }
     }
 }
 
@@ -265,30 +286,33 @@ impl Shared {
 pub struct Terminal {
     shared: Arc<Shared>,
     wakeups: async_channel::Receiver<()>,
-    process_id: Option<u32>,
     scrollback: usize,
 }
 
 impl Terminal {
-    /// Starts the program and the threads that read its output and wait for its exit.
+    /// Starts the program and waits until it runs (or could not start).
+    /// Blocks while Windows makes the console and the process: a window uses
+    /// [`Self::start`] instead.
     pub fn spawn(options: TerminalOptions) -> anyhow::Result<Self> {
-        let size = options.size;
-        let pair = native_pty_system()
-            .openpty(size.pty_size())
-            .context("could not open a pseudo console")?;
-        let command = options.command();
-        let program = command.get_argv().first().cloned().unwrap_or_default();
-        let mut child = pair
-            .slave
-            .spawn_command(command)
-            .with_context(|| format!("could not start {}", program.to_string_lossy()))?;
-        // The pseudo console closes once the master and slave are both gone.
-        drop(pair.slave);
-        let process_id = child.process_id();
-        let killer = child.clone_killer();
-        let reader = pair.master.try_clone_reader().context("no pty reader")?;
-        let writer = pair.master.take_writer().context("no pty writer")?;
+        let (terminal, started) = Self::begin(options);
+        match started.recv() {
+            Ok(true) => Ok(terminal),
+            _ => Err(terminal
+                .take_start_error()
+                .unwrap_or_else(|| anyhow::anyhow!("the terminal could not start"))),
+        }
+    }
 
+    /// Starts the program without waiting for it: the terminal is usable at
+    /// once (what is typed or resized meanwhile is done when it runs). If it
+    /// cannot start, a wakeup follows and [`Self::take_start_error`] says why.
+    pub fn start(options: TerminalOptions) -> Self {
+        Self::begin(options).0
+    }
+
+    /// The terminal, and a channel that says whether the program started.
+    fn begin(options: TerminalOptions) -> (Self, mpsc::Receiver<bool>) {
+        let size = options.size;
         let events = Arc::new(EventState::default());
         let config = Config {
             scrolling_history: options.scrollback,
@@ -297,38 +321,58 @@ impl Terminal {
         };
         let term = Term::new(config, &size, EventProxy(events.clone()));
         let (wake, wakeups) = async_channel::bounded(1);
+        let (ops, queued) = mpsc::channel();
         let shared = Arc::new(Shared {
             term: Mutex::new(term),
             events,
-            writer: Mutex::new(Some(writer)),
-            master: Mutex::new(Some(pair.master)),
-            killer: Mutex::new(killer),
+            ops: Mutex::new(Some(ops)),
+            killer: Mutex::new(None),
+            kill_requested: AtomicBool::new(false),
+            process_id: Mutex::new(None),
+            start_error: Mutex::new(None),
             exit: Mutex::new(None),
             size: Mutex::new(size),
             wake,
             dev_urls: Mutex::new(crate::dev_url::DevUrlScanner::default()),
         });
-
-        let reader_shared = shared.clone();
-        thread::Builder::new()
-            .name("terminal-reader".into())
-            .spawn(move || read_output(reader, &reader_shared))
-            .context("could not start the reader thread")?;
-
-        let waiter_shared = shared.clone();
-        let waiter = thread::Builder::new().name("terminal-waiter".into()).spawn(move || {
-            let code = child.wait().ok().map(|status| status.exit_code());
-            *lock(&waiter_shared.exit) = Some(ExitStatus { code });
-            waiter_shared.close();
-            waiter_shared.wake();
-        });
-        if let Err(err) = waiter {
-            let _ = lock(&shared.killer).kill();
+        let scrollback = options.scrollback;
+        let (started_tx, started) = mpsc::channel();
+        let start_shared = shared.clone();
+        let start = thread::Builder::new().name("terminal-start".into()).spawn(move || {
+            let shared = start_shared;
+            match launch(&options, queued, &shared) {
+                Ok(mut child) => {
+                    let _ = started_tx.send(true);
+                    let code = child.wait().ok().map(|status| status.exit_code());
+                    *lock(&shared.exit) = Some(ExitStatus { code });
+                }
+                Err(err) => {
+                    *lock(&shared.start_error) = Some(err);
+                    *lock(&shared.exit) = Some(ExitStatus { code: None });
+                    let _ = started_tx.send(false);
+                }
+            }
             shared.close();
-            return Err(err).context("could not start the waiter thread");
+            shared.wake();
+        });
+        if let Err(err) = start {
+            *lock(&shared.start_error) =
+                Some(anyhow::Error::new(err).context("could not start the terminal's thread"));
+            *lock(&shared.exit) = Some(ExitStatus { code: None });
+            shared.close();
+            shared.wake();
         }
+        (Self { shared, wakeups, scrollback }, started)
+    }
 
-        Ok(Self { shared, wakeups, process_id, scrollback: options.scrollback })
+    /// The program could not start (its error has not been taken yet).
+    pub fn start_failed(&self) -> bool {
+        lock(&self.shared.start_error).is_some()
+    }
+
+    /// Why the program could not start (once).
+    pub fn take_start_error(&self) -> Option<anyhow::Error> {
+        lock(&self.shared.start_error).take()
     }
 
     /// Changes the cursor programs start with (Settings › Terminal).
@@ -387,8 +431,8 @@ impl Terminal {
             *current = size;
         }
         self.with_term(|term| term.resize(size));
-        if let Some(master) = lock(&self.shared.master).as_ref() {
-            let _ = master.resize(size.pty_size());
+        if let Some(ops) = lock(&self.shared.ops).as_ref() {
+            let _ = ops.send(Op::Resize(size.pty_size()));
         }
     }
 
@@ -441,14 +485,16 @@ impl Terminal {
         self.exit_status().is_none()
     }
 
+    /// The program's process id, once it runs.
     pub fn process_id(&self) -> Option<u32> {
-        self.process_id
+        *lock(&self.shared.process_id)
     }
 
-    /// Ends the program (and with it the pseudo console).
+    /// Ends the program (and with it the pseudo console); one still being
+    /// started is ended as soon as it runs.
     pub fn kill(&self) {
         if self.is_running() {
-            let _ = lock(&self.shared.killer).kill();
+            self.shared.kill();
         }
     }
 
@@ -503,6 +549,77 @@ pub fn screen_text<T>(term: &Term<T>) -> String {
         lines.pop();
     }
     lines.join("\n")
+}
+
+/// Opens the pseudo console, starts the program in it and the threads that
+/// serve it. Runs on the start thread: Windows can take its time here.
+fn launch(
+    options: &TerminalOptions,
+    queued: mpsc::Receiver<Op>,
+    shared: &Arc<Shared>,
+) -> anyhow::Result<Box<dyn portable_pty::Child + Send + Sync>> {
+    // The size may have been set while this thread was getting going.
+    let size = *lock(&shared.size);
+    let pair =
+        native_pty_system().openpty(size.pty_size()).context("could not open a pseudo console")?;
+    let command = options.command();
+    let program = command.get_argv().first().cloned().unwrap_or_default();
+    let child = pair
+        .slave
+        .spawn_command(command)
+        .with_context(|| format!("could not start {}", program.to_string_lossy()))?;
+    // The pseudo console closes once the master and slave are both gone.
+    drop(pair.slave);
+    *lock(&shared.process_id) = child.process_id();
+    *lock(&shared.killer) = Some(child.clone_killer());
+    if shared.kill_requested.load(Ordering::Acquire) {
+        shared.kill();
+    }
+    let reader = pair.master.try_clone_reader().context("no pty reader");
+    let writer = pair.master.take_writer().context("no pty writer");
+    let (reader, writer) = match (reader, writer) {
+        (Ok(reader), Ok(writer)) => (reader, writer),
+        (Err(err), _) | (_, Err(err)) => {
+            shared.kill();
+            return Err(err);
+        }
+    };
+    let master = pair.master;
+    let io = thread::Builder::new()
+        .name("terminal-io".into())
+        .spawn(move || serve_ops(queued, writer, master));
+    let reader_shared = shared.clone();
+    let reading = thread::Builder::new()
+        .name("terminal-reader".into())
+        .spawn(move || read_output(reader, &reader_shared));
+    if let Err(err) = io.and(reading) {
+        shared.kill();
+        return Err(err).context("could not start the terminal's threads");
+    }
+    Ok(child)
+}
+
+/// The io thread: does the queued writes and resizes in order, then (when
+/// nothing can queue any more) lets go of the pseudo console.
+fn serve_ops(
+    queued: mpsc::Receiver<Op>,
+    mut writer: Box<dyn Write + Send>,
+    master: Box<dyn MasterPty + Send>,
+) {
+    for op in queued {
+        match op {
+            Op::Write(bytes) => {
+                if writer.write_all(&bytes).and_then(|()| writer.flush()).is_err() {
+                    break;
+                }
+            }
+            Op::Resize(size) => {
+                let _ = master.resize(size);
+            }
+        }
+    }
+    drop(writer);
+    drop(master);
 }
 
 fn read_output(mut reader: Box<dyn Read + Send>, shared: &Shared) {

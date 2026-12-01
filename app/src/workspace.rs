@@ -283,6 +283,10 @@ pub struct Workspace {
     /// When agents were last detected, for detecting again when the window
     /// comes back after a while.
     last_detect: std::time::Instant,
+    /// How many looks in a row found a once-installed agent's CLI missing.
+    detect_misses: HashMap<String, u8>,
+    /// What [`OPEN_CHATS_KEY`] holds now (so it is written only on a change).
+    open_chats_saved: Option<String>,
     /// Models and update notices per agent, filled in after detection.
     extras: HashMap<String, agents::AgentExtras>,
     agent_menu_open: bool,
@@ -500,6 +504,8 @@ impl Workspace {
             agent_chosen: false,
             agents,
             last_detect: std::time::Instant::now(),
+            detect_misses: HashMap::new(),
+            open_chats_saved: None,
             extras: HashMap::new(),
             agent_menu_open: false,
             add_menu_open: false,
@@ -692,7 +698,19 @@ impl Workspace {
     fn on_agents_detected(&mut self, agents: Vec<AgentInfo>, cx: &mut Context<Self>) {
         // The launch splash's line (nothing listens once it has gone).
         crate::splash::boot::agents(&agents);
+        // A CLI found before and missing now is usually being updated (npm
+        // replaces its files for a moment): it stays as it was while a few
+        // more looks, seconds apart, confirm it is really gone.
+        let (agents, look_again) =
+            agents::keep_installed(&self.agents, agents, &mut self.detect_misses);
         self.agents = agents;
+        if look_again {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(agents::MISSING_RECHECK).await;
+                this.update(cx, |this, cx| this.redetect_agents(cx)).ok();
+            })
+            .detach();
+        }
         self.refresh_agent_extras(cx);
         // Until the user picks one, prefer a real installed agent over the demo agent.
         if !self.agent_chosen
@@ -881,10 +899,25 @@ impl Workspace {
         let chats = &self.chats;
         self.panes.retain(|pane| chats.iter().any(|c| c.id == pane.chat_id));
         self.focused = self.focused.min(self.panes.len().saturating_sub(1));
-        if self.panes.is_empty()
-            && let Some(last) = self.chats.last().map(|c| c.id.clone())
-        {
-            self.open_chat(&last, OpenMode::Replace, window, cx);
+        if self.panes.is_empty() {
+            // At launch: the chats that were on screen last time (also after
+            // a crash or a forced stop), else the last one in the list.
+            let (open, focused) = self.saved_open_chats();
+            if open.is_empty() {
+                if let Some(last) = self.chats.last().map(|c| c.id.clone()) {
+                    self.open_chat(&last, OpenMode::Replace, window, cx);
+                }
+            } else {
+                for (ix, chat_id) in open.iter().enumerate() {
+                    let mode = if ix == 0 { OpenMode::Replace } else { OpenMode::Split };
+                    self.open_chat(chat_id, mode, window, cx);
+                }
+                if let Some(ix) =
+                    focused.and_then(|id| self.panes.iter().position(|p| p.chat_id == id))
+                {
+                    self.focused = ix;
+                }
+            }
         }
         // The focused pane's chat is gone: the panel shows what is focused now.
         if self.focused_chat_id() != was_focused {
@@ -895,6 +928,29 @@ impl Workspace {
 
     fn focused_chat_id(&self) -> Option<String> {
         self.panes.get(self.focused).map(|p| p.chat_id.clone())
+    }
+
+    /// The chats that were on screen when the app last ran and still
+    /// exist, and the focused one.
+    fn saved_open_chats(&self) -> (Vec<String>, Option<String>) {
+        let saved = crate::prefs::get(&self.store, OPEN_CHATS_KEY).unwrap_or_default();
+        let (open, focused) = parse_open_chats(&saved);
+        let exists = |id: &String| self.chats.iter().any(|c| &c.id == id);
+        (open.into_iter().filter(exists).collect(), focused.filter(exists))
+    }
+
+    /// Remembers which chats are on screen (written only when it changes),
+    /// so the next launch shows them again.
+    fn remember_open_chats(&mut self) {
+        if self.panes.is_empty() {
+            return;
+        }
+        let (open, focused) = self.open_chats();
+        let value = format_open_chats(&open, focused.as_deref());
+        if self.open_chats_saved.as_deref() != Some(value.as_str()) {
+            let _ = crate::prefs::set(&self.store, OPEN_CHATS_KEY, &value);
+            self.open_chats_saved = Some(value);
+        }
     }
 
     fn chat_and_project(&self, chat_id: &str) -> Option<(&Chat, &Project)> {
@@ -2285,6 +2341,27 @@ fn plain_text(line: &str) -> String {
     words.join(" ").replace("**", "").replace("__", "").replace('`', "")
 }
 
+/// Settings key: the chats on screen, to show again at the next launch.
+pub const OPEN_CHATS_KEY: &str = "open-chats";
+
+/// "id1,id2|focused": the chats on screen, left to right, and the focused one.
+pub fn format_open_chats(open: &[String], focused: Option<&str>) -> String {
+    format!("{}|{}", open.join(","), focused.unwrap_or_default())
+}
+
+/// Reads [`format_open_chats`] back (anything unreadable is no chats).
+pub fn parse_open_chats(saved: &str) -> (Vec<String>, Option<String>) {
+    let (open, focused) = saved.split_once('|').unwrap_or((saved, ""));
+    let mut ids: Vec<String> = Vec::new();
+    for id in open.split(',').map(str::trim).filter(|id| !id.is_empty()) {
+        if !ids.iter().any(|known| known == id) {
+            ids.push(id.to_string());
+        }
+    }
+    let focused = Some(focused.trim().to_string()).filter(|id| ids.contains(id));
+    (ids, focused)
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         bhippi_ui::render_stats::count("workspace");
@@ -2300,6 +2377,7 @@ impl Render for Workspace {
         if self.is_panel_open(PaneTab::Files) {
             self.ensure_file_filter(cx);
         }
+        self.remember_open_chats();
         self.sync_session_view(cx);
         self.sync_panels(now, window, cx);
         self.ensure_connector_tick(cx);
@@ -2486,6 +2564,12 @@ mod tests {
     fn pane_names_parse() {
         assert_eq!(PaneTab::parse("diff"), Some(PaneTab::Diff));
         assert_eq!(PaneTab::parse("Terminal"), Some(PaneTab::Terminal));
+        // The chats on screen are remembered for the next launch.
+        let open = vec!["a".to_string(), "b".to_string()];
+        let saved = format_open_chats(&open, Some("b"));
+        assert_eq!(parse_open_chats(&saved), (open.clone(), Some("b".to_string())));
+        assert_eq!(parse_open_chats("a,a, b|gone"), (open, None));
+        assert_eq!(parse_open_chats(""), (Vec::new(), None));
         assert_eq!(PaneTab::parse("context"), Some(PaneTab::Session));
         assert_eq!(PaneTab::parse("nope"), None);
         // Every panel's saved name reads back.

@@ -78,6 +78,8 @@ struct Tab {
     dev_url: Option<String>,
     /// The program a raw-CLI tab runs (`None` for shells).
     program: Option<String>,
+    /// The command line it runs, for the message when it cannot start.
+    tried: String,
     _subscription: Option<Subscription>,
 }
 
@@ -213,31 +215,10 @@ impl TerminalTabs {
                 command_line(crate::terminal::DEFAULT_SHELL, &args)
             }
         };
-        let terminal = match Terminal::spawn(options) {
-            Ok(terminal) => terminal,
-            Err(err) => {
-                // A tab of its own says what failed and what was run, so the
-                // error stays where the user looks (no toast over the app).
-                let message = spawn_error(&fallback_title, program.as_deref(), &err);
-                self.last_error = Some(message.clone());
-                let id = TabId(self.next_id);
-                self.next_id += 1;
-                self.tabs.push(Tab {
-                    id,
-                    view: None,
-                    failure: Some((message, tried)),
-                    title: fixed_title.clone().unwrap_or_else(|| fallback_title.clone()),
-                    fixed_title,
-                    fallback_title,
-                    exit: Some(ExitStatus { code: None }),
-                    dev_url: None,
-                    program,
-                    _subscription: None,
-                });
-                self.activate(id, window, cx);
-                return Err(err);
-            }
-        };
+        // Started off this thread (Windows can be slow to make a console and
+        // a process): the tab is there at once, and one that cannot start
+        // turns into its error (`StartFailed`).
+        let terminal = Terminal::start(options);
         self.last_error = None;
         let size = px(self.prefs.font_size);
         let view = cx.new(|cx| {
@@ -260,6 +241,7 @@ impl TerminalTabs {
             exit: None,
             dev_url: None,
             program: program.clone(),
+            tried,
             _subscription: Some(subscription),
         });
         self.activate(id, window, cx);
@@ -281,6 +263,22 @@ impl TerminalTabs {
             TerminalViewEvent::Exited(status) => {
                 tab.exit = Some(*status);
                 cx.emit(TerminalTabsEvent::Exited { tab: id, status: *status });
+            }
+            // The tab says what failed and what was run, so the error stays
+            // where the user looks (no toast over the app).
+            TerminalViewEvent::StartFailed => {
+                let err = tab
+                    .view
+                    .as_ref()
+                    .and_then(|view| view.read(cx).terminal().take_start_error())
+                    .unwrap_or_else(|| anyhow::anyhow!("the program could not start"));
+                let message = spawn_error(&tab.fallback_title, tab.program.as_deref(), &err);
+                tab.failure = Some((message.clone(), tab.tried.clone()));
+                tab.view = None;
+                tab._subscription = None;
+                tab.exit = Some(ExitStatus { code: None });
+                self.last_error = Some(message.clone());
+                cx.emit(TerminalTabsEvent::SpawnFailed(message));
             }
             TerminalViewEvent::Bell => {}
             TerminalViewEvent::DevServer(url) => {

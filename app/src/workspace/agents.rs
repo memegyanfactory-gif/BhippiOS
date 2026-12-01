@@ -14,6 +14,42 @@ use super::{DEMO_AGENT, Workspace};
 /// Agents are detected again when Bhippi's window becomes active this long
 /// after the last detection.
 pub const REDETECT_AFTER: Duration = Duration::from_secs(5 * 60);
+/// How soon to look again for a CLI that was there and is not now.
+pub const MISSING_RECHECK: Duration = Duration::from_secs(15);
+/// Looks in a row that must miss a once-installed CLI before it counts as
+/// gone (about a minute: longer than an update replaces its files for).
+pub const MISSES_BEFORE_GONE: u8 = 4;
+
+/// The agents to show after a detection: `found`, except that an agent
+/// installed in `known` and missing from `found` keeps its install until
+/// [`MISSES_BEFORE_GONE`] looks in a row missed it (`misses` counts them).
+/// Also whether to look again soon.
+pub fn keep_installed(
+    known: &[bhippi_core::AgentInfo],
+    mut found: Vec<bhippi_core::AgentInfo>,
+    misses: &mut std::collections::HashMap<String, u8>,
+) -> (Vec<bhippi_core::AgentInfo>, bool) {
+    let mut look_again = false;
+    for agent in &mut found {
+        if agent.install.is_some() {
+            misses.remove(&agent.id);
+            continue;
+        }
+        let Some(before) = known.iter().find(|a| a.id == agent.id).and_then(|a| a.install.clone())
+        else {
+            continue;
+        };
+        let count = misses.entry(agent.id.clone()).or_insert(0);
+        *count += 1;
+        if *count < MISSES_BEFORE_GONE {
+            agent.install = Some(before);
+            look_again = true;
+        } else {
+            misses.remove(&agent.id);
+        }
+    }
+    (found, look_again)
+}
 
 /// How often installed CLIs are checked for a newer version.
 pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
@@ -288,6 +324,40 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    #[test]
+    fn a_cli_missing_for_a_moment_stays_installed() {
+        let agent = |id: &str, installed: bool| bhippi_core::AgentInfo {
+            id: id.into(),
+            display_name: id.into(),
+            install: installed.then(|| bhippi_protocol::Install {
+                path: format!(r"C:in\{id}.cmd").into(),
+                version: Some("1.0".into()),
+                logged_in: Some(true),
+            }),
+        };
+        let known = vec![agent("claude", true), agent("gemini", false)];
+        let mut misses = std::collections::HashMap::new();
+        // Claude's files are being replaced: it stays, and we look again.
+        for _ in 1..MISSES_BEFORE_GONE {
+            let (shown, again) = keep_installed(
+                &known,
+                vec![agent("claude", false), agent("gemini", false)],
+                &mut misses,
+            );
+            assert!(shown[0].install.is_some() && again);
+            assert!(shown[1].install.is_none(), "never installed: nothing to keep");
+        }
+        // Found again: the count starts over.
+        let (shown, again) = keep_installed(&known, vec![agent("claude", true)], &mut misses);
+        assert!(shown[0].install.is_some() && !again && misses.is_empty());
+        // Missing on every look: gone after the last one.
+        let mut last = (Vec::new(), true);
+        for _ in 0..MISSES_BEFORE_GONE {
+            last = keep_installed(&known, vec![agent("claude", false)], &mut misses);
+        }
+        assert!(last.0[0].install.is_none() && !last.1);
+    }
 
     #[test]
     fn sign_in_errors_are_told_apart() {

@@ -339,6 +339,14 @@ pub fn run(
                         workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx);
                         workspace.demo_status_dots(cx);
                     }
+                    // Multi-chat with the Terminal (and Background tasks) opened
+                    // beside the tiled chats: it must not hang the window.
+                    "layout-multi-terminal" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx);
+                        workspace.show_panel(crate::workspace::PaneTab::Tasks, window, cx);
+                        workspace.show_panel(crate::workspace::PaneTab::Terminal, window, cx);
+                    }
                     "tasks-all" => workspace.demo_tasks_all(window, cx),
                     "sidebar-aurora" => {
                         workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);

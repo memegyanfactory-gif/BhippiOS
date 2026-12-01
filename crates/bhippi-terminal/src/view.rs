@@ -92,6 +92,8 @@ pub enum TerminalViewEvent {
     DevServer(String),
     /// An agent CLI printed the page to sign in at.
     SignInUrl(String),
+    /// The program could not start: [`Terminal::take_start_error`] says why.
+    StartFailed,
 }
 
 /// The terminal's palette for a UI theme: ANSI colours for its brightness,
@@ -187,7 +189,7 @@ impl TerminalView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<Self> {
-        Ok(Self::new(Terminal::spawn(options)?, window, cx))
+        Ok(Self::new(Terminal::start(options), window, cx))
     }
 
     /// Shows an already started terminal.
@@ -288,6 +290,10 @@ impl TerminalView {
             && let Some(url) = self.terminal.sign_in_url()
         {
             cx.emit(TerminalViewEvent::SignInUrl(url));
+        }
+        if !self.exit_reported && self.terminal.start_failed() {
+            self.exit_reported = true;
+            cx.emit(TerminalViewEvent::StartFailed);
         }
         if !self.exit_reported
             && let Some(status) = self.terminal.exit_status()
