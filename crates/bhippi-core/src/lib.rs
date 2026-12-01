@@ -118,6 +118,11 @@ pub struct AgentInfo {
     pub install: Option<Install>,
 }
 
+/// The longest one agent's detection may take (its `--version` has a
+/// shorter limit of its own; this also bounds a start that Windows holds
+/// up, e.g. while it scans a large program right after sign-in).
+const DETECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// What the core needs to know to run a chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatTarget {
@@ -316,20 +321,21 @@ impl Core {
         let inner = self.inner.clone();
         self.runtime.spawn(async move {
             // All at once: each may run its CLI's `--version`, which can be slow.
+            // A check that hangs or fails still reports its agent (as not
+            // found this time), so one bad CLI cannot hold up or drop the rest.
             let checks: Vec<_> = inner
                 .agents()
-                .map(|(mut info, adapter)| {
-                    tokio::spawn(async move {
-                        info.install = adapter.detect().await;
-                        info
-                    })
+                .map(|(info, adapter)| {
+                    let check = tokio::spawn(async move {
+                        tokio::time::timeout(DETECT_TIMEOUT, adapter.detect()).await.ok().flatten()
+                    });
+                    (info, check)
                 })
                 .collect();
             let mut found = Vec::new();
-            for check in checks {
-                if let Ok(info) = check.await {
-                    found.push(info);
-                }
+            for (mut info, check) in checks {
+                info.install = check.await.ok().flatten();
+                found.push(info);
             }
             let _ = tx.send(found).await;
         });

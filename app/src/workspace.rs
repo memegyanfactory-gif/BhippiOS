@@ -285,6 +285,11 @@ pub struct Workspace {
     last_detect: std::time::Instant,
     /// How many looks in a row found a once-installed agent's CLI missing.
     detect_misses: HashMap<String, u8>,
+    /// A detection has finished since the app started: until then nothing
+    /// is known to be missing.
+    agents_detected: bool,
+    /// What [`agents::INSTALLS_KEY`] holds (written only on a change).
+    installs_saved: Option<String>,
     /// Chats on screen whose background tasks still run after their turn.
     background_working: std::collections::HashSet<String>,
     /// What [`OPEN_CHATS_KEY`] holds now (so it is written only on a change).
@@ -482,7 +487,13 @@ impl Workspace {
         })
         .detach();
 
-        let agents = core.agents();
+        // What was installed last time is known at once (while its program
+        // still exists); detection then confirms or corrects it.
+        let mut agents = core.agents();
+        let installs_saved = crate::prefs::get(&store, agents::INSTALLS_KEY);
+        if let Some(saved) = &installs_saved {
+            agents::restore_installs(&mut agents, saved, &|path: &Path| path.is_file());
+        }
         // Settings › Providers: program paths the user chose are tried first.
         crate::prefs::apply_agent_programs(&store, agents.iter().map(|a| a.id.as_str()));
         let diff_on = |key| crate::prefs::get(&store, key).as_deref() == Some("on");
@@ -507,6 +518,8 @@ impl Workspace {
             agents,
             last_detect: std::time::Instant::now(),
             detect_misses: HashMap::new(),
+            agents_detected: false,
+            installs_saved,
             background_working: std::collections::HashSet::new(),
             open_chats_saved: None,
             extras: HashMap::new(),
@@ -704,9 +717,22 @@ impl Workspace {
         // A CLI found before and missing now is usually being updated (npm
         // replaces its files for a moment): it stays as it was while a few
         // more looks, seconds apart, confirm it is really gone.
-        let (agents, look_again) =
-            agents::keep_installed(&self.agents, agents, &mut self.detect_misses);
+        let (agents, look_again) = agents::keep_installed(
+            &self.agents,
+            agents,
+            &mut self.detect_misses,
+            &|path: &Path| path.is_file(),
+        );
         self.agents = agents;
+        self.agents_detected = true;
+        // Remembered for the next launch, and written to the log when it
+        // changes (so a wrong "not installed" can be traced).
+        let installs = agents::installs_text(&self.agents);
+        if self.installs_saved.as_deref() != Some(installs.as_str()) {
+            let _ = crate::prefs::set(&self.store, agents::INSTALLS_KEY, &installs);
+            crate::diagnostics::log(&agents::detection_summary(&self.agents));
+            self.installs_saved = Some(installs);
+        }
         if look_again {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(agents::MISSING_RECHECK).await;
@@ -1229,6 +1255,8 @@ impl Workspace {
             .flat_map(|agent| {
                 let extras = self.extras.get(&agent.id);
                 let status = match &agent.install {
+                    // Not looked for yet: nothing says it is missing.
+                    None if !self.agents_detected => ProviderStatus::Ready,
                     None => ProviderStatus::NotInstalled {
                         install_page: bhippi_services::cli_source(&agent.id)
                             .map(|s| s.install_page)

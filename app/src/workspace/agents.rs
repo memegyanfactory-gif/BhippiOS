@@ -39,6 +39,7 @@ pub fn keep_installed(
     known: &[bhippi_core::AgentInfo],
     mut found: Vec<bhippi_core::AgentInfo>,
     misses: &mut std::collections::HashMap<String, u8>,
+    exists: &dyn Fn(&std::path::Path) -> bool,
 ) -> (Vec<bhippi_core::AgentInfo>, bool) {
     let mut look_again = false;
     for agent in &mut found {
@@ -50,6 +51,13 @@ pub fn keep_installed(
         else {
             continue;
         };
+        // Its program is still on disk: the look failed (a busy PC, a check
+        // that timed out), the CLI did not go anywhere.
+        if exists(&before.path) {
+            agent.install = Some(before);
+            misses.remove(&agent.id);
+            continue;
+        }
         let count = misses.entry(agent.id.clone()).or_insert(0);
         *count += 1;
         if *count < MISSES_BEFORE_GONE {
@@ -60,6 +68,64 @@ pub fn keep_installed(
         }
     }
     (found, look_again)
+}
+
+/// Settings key: where each agent's CLI was last found (see [`installs_text`]).
+pub const INSTALLS_KEY: &str = "agents.installs";
+
+/// The installs to remember: one `id<TAB>path<TAB>version` line per
+/// installed agent.
+pub fn installs_text(agents: &[bhippi_core::AgentInfo]) -> String {
+    agents
+        .iter()
+        .filter_map(|agent| {
+            let install = agent.install.as_ref()?;
+            let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+            Some(format!(
+                "{}\t{}\t{}",
+                clean(&agent.id),
+                clean(&install.path.to_string_lossy()),
+                clean(install.version.as_deref().unwrap_or_default()),
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Fills in, for agents not detected yet, the install remembered in `saved`
+/// (from [`installs_text`]) when its program still exists: so the app knows
+/// its agents the moment it opens, before (or without) a fresh detection.
+pub fn restore_installs(
+    agents: &mut [bhippi_core::AgentInfo],
+    saved: &str,
+    exists: &dyn Fn(&std::path::Path) -> bool,
+) {
+    for line in saved.lines() {
+        let mut parts = line.split('\t');
+        let (Some(id), Some(path)) = (parts.next(), parts.next()) else { continue };
+        let version = parts.next().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
+        let path = std::path::PathBuf::from(path);
+        if path.as_os_str().is_empty() || !exists(&path) {
+            continue;
+        }
+        if let Some(agent) = agents.iter_mut().find(|a| a.id == id && a.install.is_none()) {
+            agent.install = Some(bhippi_protocol::Install { path, version, logged_in: None });
+        }
+    }
+}
+
+/// One line for the log: what a detection found.
+pub fn detection_summary(agents: &[bhippi_core::AgentInfo]) -> String {
+    let (found, missing): (Vec<_>, Vec<_>) = agents.iter().partition(|a| a.install.is_some());
+    let found: Vec<String> = found
+        .iter()
+        .map(|a| {
+            let version = a.install.as_ref().and_then(|i| i.version.clone()).unwrap_or_default();
+            format!("{} {}", a.id, version).trim().to_string()
+        })
+        .collect();
+    let missing: Vec<&str> = missing.iter().map(|a| a.id.as_str()).collect();
+    format!("agents found: [{}]; not found: [{}]", found.join(", "), missing.join(", "))
 }
 
 /// How often installed CLIs are checked for a newer version.
@@ -380,24 +446,47 @@ mod tests {
         let known = vec![agent("claude", true), agent("gemini", false)];
         let mut misses = std::collections::HashMap::new();
         // Claude's files are being replaced: it stays, and we look again.
+        let gone = |_: &std::path::Path| false;
         for _ in 1..MISSES_BEFORE_GONE {
             let (shown, again) = keep_installed(
                 &known,
                 vec![agent("claude", false), agent("gemini", false)],
                 &mut misses,
+                &gone,
             );
             assert!(shown[0].install.is_some() && again);
             assert!(shown[1].install.is_none(), "never installed: nothing to keep");
         }
         // Found again: the count starts over.
-        let (shown, again) = keep_installed(&known, vec![agent("claude", true)], &mut misses);
+        let (shown, again) =
+            keep_installed(&known, vec![agent("claude", true)], &mut misses, &gone);
         assert!(shown[0].install.is_some() && !again && misses.is_empty());
         // Missing on every look: gone after the last one.
         let mut last = (Vec::new(), true);
         for _ in 0..MISSES_BEFORE_GONE {
-            last = keep_installed(&known, vec![agent("claude", false)], &mut misses);
+            last = keep_installed(&known, vec![agent("claude", false)], &mut misses, &gone);
         }
         assert!(last.0[0].install.is_none() && !last.1);
+        // Its program is still on disk: the look failed, the CLI is there.
+        let there = |_: &std::path::Path| true;
+        for _ in 0..MISSES_BEFORE_GONE * 2 {
+            let (shown, again) =
+                keep_installed(&known, vec![agent("claude", false)], &mut misses, &there);
+            assert!(shown[0].install.is_some() && !again && misses.is_empty());
+        }
+        // Installs are remembered across launches while the program exists.
+        let saved = installs_text(&known);
+        assert_eq!(saved.lines().count(), 1);
+        let mut fresh = vec![agent("claude", false), agent("gemini", false)];
+        restore_installs(&mut fresh, &saved, &gone);
+        assert!(fresh[0].install.is_none(), "the program is gone");
+        restore_installs(&mut fresh, &saved, &there);
+        let install = fresh[0].install.clone().expect("remembered");
+        assert_eq!(install.version.as_deref(), Some("1.0"));
+        assert_eq!(install.logged_in, None);
+        assert!(fresh[1].install.is_none());
+        restore_installs(&mut fresh, "nonsense\n\t\t", &there);
+        assert_eq!(detection_summary(&fresh), "agents found: [claude 1.0]; not found: [gemini]");
     }
 
     #[test]
