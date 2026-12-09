@@ -3,7 +3,7 @@
 # it never slows the app's build or CI.
 [workspace]
 resolver = "3"
-members = ["governor", "quickjs", "physics", "render", "booleans"]
+members = ["governor", "quickjs", "physics", "render", "booleans", "fbx", "alembic"]
 
 [workspace.package]
 edition = "2024"

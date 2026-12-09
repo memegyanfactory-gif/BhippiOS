@@ -622,8 +622,8 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 ### 17.0 Phase table (one-glance progress)
 | Phase | Name | Size | Tasks done | Status |
 |---|---|---|---|---|
-| G0 | Spikes and measurements | S | 7 / 10 | **In progress** |
-| G1 | 3D file viewer | M | 0 / 16 | Not started |
+| G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
+| G1 | 3D file viewer | M | 0 / 16 | **In progress** |
 | G2 | Engine core, Game pane, AI loop | XL | 0 / 30 | Not started |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
@@ -643,12 +643,11 @@ Goal: answer the unknowns with numbers before committing to designs. Spike code 
 - [x] **G0.5** QuickJS (`rquickjs`): per-frame script cost with 1,000 scripted entities; interrupt and memory limits work. — evidence: `spikes/quickjs`, §20.
 - [x] **G0.6** TypeScript: bundled native checker in LSP mode vs `tsrs` in-process: cold/warm check time on 50 files, size; the same three gameplay tasks written by three providers in TS (and in Luau as control): compile-clean rate. Decide (log in §21). — evidence: `spikes/tscheck/README.md`, §20. Decision: bundle the native `tsc.exe`. The provider comparison moves to GameBench (G2.26), since it needs live agent sessions.
 - [x] **G0.7** Rapier determinism: same seed and inputs → identical state hash over 10,000 steps, twice, and with the parallel feature. — evidence: `spikes/physics`, §20 (single-threaded; the parallel feature is checked again in G2.6).
-- [ ] **G0.8** FBX: `fbx-rs` vs `ufbx` on the ufbx public corpus; decide BRIDGE or switch.
-  BLOCKED (2026-12-10): needs the ufbx public test corpus downloaded (several hundred files); waiting for the owner's OK to fetch it.
-- [ ] **G0.9** Alembic: read the Ogawa container and one PolyMesh from a Blender test file in a throwaway spike.
-  BLOCKED (2026-12-10): needs sample `.abc` files (Blender test data); same download OK as G0.8.
-- [ ] **G0.10** Write the G1 acceptance test list and get the owner's OK.
-  WIP: list written in `docs/engine/g1-acceptance.md` (2026-12-10); waiting for the owner's OK.
+- [x] **G0.8** FBX: `fbx-rs` vs `ufbx` on the ufbx public corpus; decide BRIDGE or switch. — evidence: `spikes/fbx`, §20. Decision (§21): BRIDGE with `ufbx`; `fbx-rs` misses 93 files ufbx opens and is 2× slower; re-check later.
+- [x] **G0.9** Alembic: read the Ogawa container and one PolyMesh from a Blender test file in a throwaway spike. — evidence: `spikes/alembic`: 10 of 10 Blender test archives read with our own code, object trees and schemas (PolyMesh, Xform, Camera) found; sample arrays (positions) are G3.16.
+- [x] **G0.10** Write the G1 acceptance test list and get the owner's OK. — `docs/engine/g1-acceptance.md`, approved by the owner on 2026-12-10.
+
+G0 exit gate: passed 2026-12-10 (every item has a number in §20 and a decision in §21).
 
 Exit gate: every G0 item has a number in §20 and a decision logged in §21.
 
@@ -788,7 +787,7 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | U5 | QuickJS per-frame cost | G0.5 | resolved: 0.29 ms / 1,000 entities |
 | U6 | TS checker choice | G0.6 | resolved: bundled native tsc.exe |
 | U7 | Rapier determinism on this PC | G0.7 | resolved: deterministic (single-threaded) |
-| U8 | `fbx-rs` quality | G0.8 | open |
+| U8 | `fbx-rs` quality | G0.8 | resolved: not yet; use ufbx |
 | U9 | Exact 5.x `.blend` mesh storage changes | G3.18 corpus | open |
 | U10 | GPUI external-texture hook on Windows | G0.1 reading | open |
 
@@ -806,6 +805,8 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | 2026-12-10 | wgpu 31 offscreen 720p: render + readback + copy to shared memory | 1.45 ms/frame | RTX 3080, DX12 | `spikes/render` |
 | 2026-12-10 | same at 1080p | 3.37 ms/frame (budget ≤ 4 ms met) | RTX 3080 | readback 1.39 ms, copy 1.98 ms |
 | 2026-12-10 | same on WARP (software) 720p / 1080p | 1.76 / 5.98 ms/frame | CPU | trivial scene; real scenes cost more on WARP |
+| 2026-12-10 | ufbx 0.11.7 vs fbx-rs 0.1.4 on the ufbx corpus (1,557 .fbx) | ufbx loads 747, fbx-rs 657; where both load, counts agree 654/654; fbx-rs misses 93 incl. Blender ASCII; load time 2.0 s vs 4.3 s | Ryzen 9 5950X | 807 load in neither (deliberately broken/fuzz files) |
+| 2026-12-10 | Our Ogawa/Alembic core reader (spike) on Blender's 10 test archives | 10 of 10 read; object trees and schemas correct | same | `spikes/alembic` |
 | 2026-12-10 | Native TypeScript 7 `tsc.exe` (23.4 MB), 50 scripts, strict | 138 ms first, 59 ms second; typo found with "Did you mean" | Ryzen 9 5950X | `spikes/tscheck` |
 
 ## 21. Change log
@@ -813,6 +814,8 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 |---|---|---|
 | 2026-12-09 | First plan | owner |
 | 2026-12-10 | Full suite, no Blender dependency, no AI models, load limit, HDRIs, texturing at Substance level, 2D in full, planning-first, Blender exception, Mac plan | owner |
+| 2026-12-10 | G0.8 decision: FBX reading through `ufbx` (MIT, C) behind our interface; pure-Rust `fbx-rs` not yet complete enough | spike evidence |
+| 2026-12-10 | G1 acceptance list approved | owner |
 | 2026-12-10 | G0.6 decision: bundle the native TypeScript 7 checker (`tsc.exe`); 59 ms for 50 scripts | spike evidence |
 | 2026-12-10 | G0.4 decision: booleans use `manifold-rust` (pure Rust); zero failures in 1,000 cases | spike evidence |
 | 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
