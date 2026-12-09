@@ -205,13 +205,13 @@ impl PromptMemory {
         if text.ends_with('\n') || text.trim().chars().count() < MIN_TYPED {
             return None;
         }
-        let suggestion = self.from_prompts(text).or_else(|| self.from_words(text))?;
+        let suggestion = self.prompt_rest(text).or_else(|| self.word_rest(text))?;
         let suggestion = trim_suggestion(&suggestion, MAX_SUGGESTION);
         (!suggestion.trim().is_empty()).then_some(suggestion)
     }
 
     /// The rest of the best earlier prompt that starts like `text`.
-    fn from_prompts(&self, text: &str) -> Option<String> {
+    fn prompt_rest(&self, text: &str) -> Option<String> {
         let typed = text.to_lowercase();
         // Leading spaces should not stop a match.
         let typed = typed.trim_start();
@@ -226,7 +226,7 @@ impl PromptMemory {
     }
 
     /// The rest of the word being typed and the words that usually follow.
-    fn from_words(&self, text: &str) -> Option<String> {
+    fn word_rest(&self, text: &str) -> Option<String> {
         let ends_in_word = text.chars().last().is_some_and(is_word_char);
         let mut ws = words(text);
         let mut out = String::new();
@@ -305,7 +305,7 @@ impl PromptMemory {
         let table = self.next1.get(ws.last()?)?;
         let (word, count, share) = best(table)?;
         // One word of context needs more evidence than two.
-        (count >= min_count + 1 && share >= min_share + 0.1).then(|| word.to_string())
+        (count > min_count && share >= min_share + 0.1).then(|| word.to_string())
     }
 }
 

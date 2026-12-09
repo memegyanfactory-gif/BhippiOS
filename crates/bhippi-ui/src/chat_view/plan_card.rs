@@ -353,6 +353,7 @@ fn header(items: &[PlanItem], open: bool, fx: Option<Fx>, theme: &Theme) -> gpui
 }
 
 /// The whole card: header and every row (`max` rows at most).
+#[allow(clippy::too_many_arguments)]
 pub fn card(
     items: &[PlanItem],
     key: &str,
