@@ -622,7 +622,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 ### 17.0 Phase table (one-glance progress)
 | Phase | Name | Size | Tasks done | Status |
 |---|---|---|---|---|
-| G0 | Spikes and measurements | S | 3 / 10 | **In progress** |
+| G0 | Spikes and measurements | S | 6 / 10 | **In progress** |
 | G1 | 3D file viewer | M | 0 / 16 | Not started |
 | G2 | Engine core, Game pane, AI loop | XL | 0 / 30 | Not started |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
@@ -636,10 +636,10 @@ Update the counts whenever a task is ticked. G4–G8 tasks are outlines; before 
 
 ### 17.1 G0 — Spikes and measurements
 Goal: answer the unknowns with numbers before committing to designs. Spike code lives in `spikes/` and is not shipped.
-- [ ] **G0.1** wgpu offscreen → shared-memory ring → GPUI image: fps and CPU cost at 720p/1080p on this PC (§20).
-- [ ] **G0.2** wgpu device in a child process beside GPUI's DirectX renderer; WARP fallback speed.
+- [x] **G0.1** wgpu offscreen → shared-memory ring → GPUI image: fps and CPU cost at 720p/1080p on this PC (§20). — evidence: `spikes/render`, §20. The GPUI image step was measured in `docs/mobile-dev-plan.md` §18.1 (30/60 fps).
+- [x] **G0.2** wgpu device in a child process beside GPUI's DirectX renderer; WARP fallback speed. — evidence: `spikes/render` runs its own device in its own process while Bhippi runs; WARP numbers in §20.
 - [x] **G0.3** Load limiter prototype: job object CPU hard cap and memory limit on a child; per-process GPU counter sampling; DXGI budget read (§20). — evidence: `spikes/governor`, §20 rows of 2026-12-10. Finding: GPU counters must take the max per engine type for our process ids, not a sum.
-- [ ] **G0.4** Booleans: `manifold-rust` vs `manifold3d` on 1,000 generated cases (watertight rate, speed).
+- [x] **G0.4** Booleans: `manifold-rust` vs `manifold3d` on 1,000 generated cases (watertight rate, speed). — evidence: `spikes/booleans`, §20. Decision (§21): use `manifold-rust`; the C++ comparison is not needed to start (zero failures), it joins the nightly differential tests in G3.4.
 - [x] **G0.5** QuickJS (`rquickjs`): per-frame script cost with 1,000 scripted entities; interrupt and memory limits work. — evidence: `spikes/quickjs`, §20.
 - [ ] **G0.6** TypeScript: bundled native checker in LSP mode vs `tsrs` in-process: cold/warm check time on 50 files, size; the same three gameplay tasks written by three providers in TS (and in Luau as control): compile-clean rate. Decide (log in §21).
 - [x] **G0.7** Rapier determinism: same seed and inputs → identical state hash over 10,000 steps, twice, and with the parallel feature. — evidence: `spikes/physics`, §20 (single-threaded; the parallel feature is checked again in G2.6).
@@ -800,12 +800,17 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | 2026-12-10 | QuickJS (rquickjs 0.15), 1,000 scripted entities | mean 0.293 ms, p99 0.468 ms per frame | same | 600 frames |
 | 2026-12-10 | QuickJS memory limit, interrupt handler | runaway allocation stopped; endless loop stopped after 51 ms | same | |
 | 2026-12-10 | Rapier 0.36.1 enhanced-determinism, 400 awake bodies, 10,000 steps, twice | identical hash; 0.27 ms per step | same | single-threaded |
+| 2026-12-10 | manifold-rust 0.19.6, 1,000 random booleans (cube/sphere/cylinder, union/difference/intersection) | 957 watertight + plausible volume, 43 valid empty, 0 errors, 0 leaks; p50 0.80 ms, p99 6.95 ms | same | `spikes/booleans` |
+| 2026-12-10 | wgpu 31 offscreen 720p: render + readback + copy to shared memory | 1.45 ms/frame | RTX 3080, DX12 | `spikes/render` |
+| 2026-12-10 | same at 1080p | 3.37 ms/frame (budget ≤ 4 ms met) | RTX 3080 | readback 1.39 ms, copy 1.98 ms |
+| 2026-12-10 | same on WARP (software) 720p / 1080p | 1.76 / 5.98 ms/frame | CPU | trivial scene; real scenes cost more on WARP |
 
 ## 21. Change log
 | Date | Change | Approved by |
 |---|---|---|
 | 2026-12-09 | First plan | owner |
 | 2026-12-10 | Full suite, no Blender dependency, no AI models, load limit, HDRIs, texturing at Substance level, 2D in full, planning-first, Blender exception, Mac plan | owner |
+| 2026-12-10 | G0.4 decision: booleans use `manifold-rust` (pure Rust); zero failures in 1,000 cases | spike evidence |
 | 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
 

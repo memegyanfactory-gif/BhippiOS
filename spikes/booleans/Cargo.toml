@@ -1,0 +1,8 @@
+[package]
+name = "booleans-spike"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+manifold-rust = "0.19"
