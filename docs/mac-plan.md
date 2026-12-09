@@ -1,0 +1,285 @@
+# Bhippi on macOS — plan
+
+**Status: PLAN ONLY. Bhippi runs on Windows only today. Nothing in this file is built yet.**
+Written 2026-12-10. **Keep this file current:** whenever something major is built (on Windows or Mac), update §1, §10 and the change log in the same commit (rule M8).
+
+If you are an AI on a Mac and someone asked you to "make Bhippi work on Mac", "build for iOS", or "do the game engine on Mac": read §0, then §1, then the phase you are in (§3.3). Companion plans: [`docs/game-engine-plan.md`](game-engine-plan.md), [`docs/mobile-dev-plan.md`](mobile-dev-plan.md), [`docs/ui-fixes-plan.md`](ui-fixes-plan.md).
+
+Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written after it.
+
+---
+
+## 0. Rules (binding)
+
+- **M1** Do not break Windows. Every Mac change compiles and passes tests on Windows too. Platform code goes behind `#[cfg(target_os = "macos")]` / `#[cfg(windows)]` in small per-platform modules (`foo_win.rs`, `foo_mac.rs`), with one shared interface.
+- **M2** One phase at a time (§3.3). Tick a box only with evidence (test name, command output, screenshot).
+- **M3** Never invent APIs or crate versions. Check docs.rs, Apple docs, or `Cargo.lock`. Unsure → `[unverified]` + §12.
+- **M4** 100% Rust stays the rule. Outside programs allowed as on Windows (system WebView, Android emulator, Xcode tools, iOS Simulator).
+- **M5** Licences: same as the engine plan (no copyleft linked in).
+- **M6** Before committing: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, smoke run (§9).
+- **M7** Do not ask the user for their Apple ID password or certificates in chat. Signing happens in Xcode or Keychain Access by the user.
+- **M8** Keep this file true: update §1 status, §10 register and §11 change log whenever something major lands.
+
+---
+
+## 1. What works where (keep current)
+
+| Area | Windows | macOS |
+|---|---|---|
+| App window, chat, agents, panes (GPUI) | Works | Not built (GPUI 0.2.2 has a macOS back end; port needed) |
+| Terminal (`portable-pty`) | Works | Not built (crate is cross-platform; shell detection is Windows-only) |
+| Browser pane (WebView2, DevTools automation) | Works | Not built — **biggest risk** (§3.2) |
+| Mobile: Android emulator | Works | Not built (needs macOS SDK packages, arm64 images) |
+| Mobile: iPhone/iPad | Layout preview only | **Real iOS Simulator and real iPhone possible** (§6) |
+| Computer use | Works | Not built (needs Accessibility + Screen Recording) |
+| Voice | Works | Not built |
+| Orchestrator bubble, global hotkey | Works | Not built |
+| Tray icon, notifications | Works | Not built (menu-bar item, notification center) |
+| Updater, installer | Works | Not built (.app bundle, DMG) |
+| Game engine | Not built (plan) | Not built (plan) |
+
+---
+
+## 2. What the Mac needs installed
+
+Run each check; install what is missing. Bhippi's setup sheet should automate the checks later (phase P5).
+
+| Item | Why | Check | Install |
+|---|---|---|---|
+| macOS 15 or newer (Apple Silicon preferred) | Current Xcode needs a recent macOS [unverified exact minimum: check Xcode release notes] | `sw_vers` | System Settings › Software Update |
+| Xcode (full, from the App Store or developer.apple.com) | Metal shader compiler for GPUI, iOS SDK, Simulator, signing | `xcodebuild -version` | App Store; then `sudo xcode-select -s /Applications/Xcode.app` and `sudo xcodebuild -license accept` |
+| iOS Simulator runtime | Running iOS apps | `xcrun simctl list runtimes` | `xcodebuild -downloadPlatform iOS` |
+| Rust (rustup) | Building Bhippi | `rustc -V` | `curl https://sh.rustup.rs -sSf \| sh` |
+| Rust targets | Mac, iOS, simulators | `rustup target list --installed` | `rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim` |
+| Homebrew | Tools below | `brew -v` | brew.sh |
+| CMake, LLVM | whisper build (voice), some bindings | `cmake --version` | `brew install cmake llvm` |
+| Git, GitHub CLI | Repo, releases | `git --version`, `gh --version` | `brew install git gh` |
+| Node.js (only for user projects such as Expo/React Native) | Mobile project types | `node -v` | `brew install node` |
+| CocoaPods (only for React Native/Flutter iOS projects that still use it) | iOS dependencies | `pod --version` | `brew install cocoapods` |
+| Java 17, Android SDK, emulator | Android on Mac | — | Bhippi's own toolchain downloader (port in P4) |
+| Agent CLIs (Claude Code, Codex, …) | Chats | `claude --version` etc. | their own installers |
+
+---
+
+## 3. Porting Bhippi to macOS
+
+### 3.1 Per-area work (from the Windows-only code register, §10)
+
+| Area / files | Windows today | macOS replacement | Phase |
+|---|---|---|---|
+| Single instance: `app/src/instance.rs` | named mutex + named pipe | lock file (`flock`) + Unix domain socket in `~/Library/Application Support/Bhippi` | P1 |
+| Windows chrome: `app/src/shell.rs`, `app/src/splash/*` | HWND, DWM borders, iconic checks | GPUI's macOS window; native traffic lights; splash as a borderless window | P1 |
+| Keychain: `bhippi-core` `keyring` feature `windows-native` | Credential Manager | add `apple-native` feature (Keychain) | P1 |
+| Paths: many `APPDATA`/`LOCALAPPDATA`/`.exe` strings (58 files) | Windows paths | `dirs`-style helpers: `~/Library/Application Support/Bhippi`, `~/Library/Caches/Bhippi`, no `.exe` | P1 |
+| Terminal shells: `bhippi-terminal/src/shells.rs`, `tabs.rs` | PowerShell, cmd, Git Bash | zsh (default), bash, fish; login shell from `$SHELL` | P1 |
+| Finding CLIs: `bhippi-adapters/src/locate.rs`, `process.rs` | PATH, `.cmd` shims, registry | PATH from a login shell (`zsh -lc 'echo $PATH'`), `/opt/homebrew/bin`, `~/.local/bin`, `~/.npm-global/bin` | P1 |
+| Notifications: `app/src/notify.rs` | WinRT toasts | `UNUserNotificationCenter` via `objc2-user-notifications` (needs a signed bundle) | P2 |
+| Tray: `app/src/tray.rs` | notification-area icon | menu-bar item (`NSStatusItem`) | P2 |
+| Orchestrator bubble: `app/src/shell/bubble.rs` | topmost layered window | floating `NSWindow` level (GPUI window options or `objc2-app-kit`) | P2 |
+| Global double-tap hotkey: `app/src/shell/global_ctrl.rs`, `bhippi-voice/src/hotkey.rs` | low-level keyboard hook | `CGEventTap` listening for modifier flag changes (needs Input Monitoring/Accessibility) | P2 |
+| Pets overlay: `bhippi-pets/src/overlay.rs` | layered click-through window | transparent, click-through `NSWindow` at floating level | P2 |
+| Browser pane: `bhippi-browser` | `wry` + WebView2 + DevTools Protocol automation | `wry` on macOS uses WKWebView, which has **no DevTools Protocol**. Agent automation via `evaluateJavaScript` + snapshot APIs, or drive an installed Chrome over CDP as a managed window. Decide in P3 spike | P3 |
+| Computer use: `bhippi-computer` (`control.rs`, `hooks.rs`, `monitor.rs`, `overlay.rs`, `win.rs`, `apps_win.rs`) | SendInput, UI Automation, GDI capture, registry app list | `CGEvent` input, `AXUIElement` accessibility tree, ScreenCaptureKit capture, `/Applications` scan; overlay `NSWindow` | P3 |
+| Voice: `bhippi-voice` (`tts.rs`, `windows_stt.rs`, `typing.rs`) | WinRT speech, SAPI, SendInput | `AVSpeechSynthesizer`; whisper with Metal; Apple speech recognizer optional; typing via `CGEvent` | P3 |
+| Mobile: `bhippi-mobile` (`emulator/process.rs`, `toolchain.rs`, `emulator/sdk.rs`) | job objects kill the emulator; Windows SDK packages | process groups + kill on exit; macOS SDK packages; arm64-v8a system images on Apple Silicon | P4 |
+| Installer: `bhippi-installer` | per-user installer, shortcuts, registry | no installer: `.app` in a DMG | P6 |
+| Updater: `bhippi-updater` (`apply.rs`) | replace exe, registry | download, verify signature (existing key), replace the `.app` bundle, relaunch | P6 |
+| Packaging: `xtask` (`dist`, `.ico`), `scripts/publish.ps1` | Windows only | `.icns`, `Info.plist`, universal binary (`lipo`), codesign, notarize, DMG | P6 |
+| CI: `.github/workflows/ci.yml`, `release.yml` | `windows-latest` only | add a `macos-latest` job (fmt, clippy, test, smoke) | P1 |
+
+### 3.2 The biggest risks
+1. **Browser automation** — WKWebView offers no DevTools Protocol; agent browser tools must be redesigned for Mac (P3 spike decides).
+2. **Privacy permissions tied to the code signature** — unsigned or ad-hoc builds lose Accessibility/Screen Recording grants on every rebuild. Sign dev builds with a stable certificate (§4).
+3. **Global hotkey and computer use** need Input Monitoring, Accessibility and Screen Recording, each granted by the user once.
+
+### 3.3 Phases
+- **P0 — Get it compiling**
+  - [ ] P0.1 Install everything in §2; record versions in §11.
+  - [ ] P0.2 `cargo check --workspace` on macOS; list every error by crate in this file.
+  - [ ] P0.3 Stub Windows-only modules on macOS (compile-only stubs returning "not available on macOS yet").
+  - [ ] P0.4 Add `macos-latest` CI job (check + test).
+- **P1 — Core app runs** (window, chats, agents, terminal, files, editor, git)
+  - [ ] P1.1 Paths and data folders · - [ ] P1.2 Single instance · - [ ] P1.3 Keychain · - [ ] P1.4 Shells and PTY · - [ ] P1.5 Finding CLIs with login-shell PATH · - [ ] P1.6 Window chrome and splash · - [ ] P1.7 Smoke run passes on Mac
+- **P2 — Desktop integration**
+  - [ ] P2.1 Menu-bar item · - [ ] P2.2 Notifications · - [ ] P2.3 Orchestrator bubble window · - [ ] P2.4 Double-tap hotkey via CGEventTap · - [ ] P2.5 Pets overlay
+- **P3 — Browser, computer use, voice**
+  - [ ] P3.1 Browser spike: WKWebView JS + snapshot vs managed Chrome over CDP; decide · - [ ] P3.2 Browser pane on Mac · - [ ] P3.3 Computer use (CGEvent, AX tree, ScreenCaptureKit, full-screen overlay) · - [ ] P3.4 Voice
+- **P4 — Mobile pane on Mac** (§6)
+  - [ ] P4.1 Android toolchain on macOS · - [ ] P4.2 Android emulator in the pane · - [ ] P4.3 iOS Simulator engine · - [ ] P4.4 Real iPhone · - [ ] P4.5 iOS project runs (Expo, React Native, Flutter, Capacitor, native) · - [ ] P4.6 `mobile_*` tools work on iOS
+- **P5 — Setup sheet on Mac**: checks and installs from §2 with clear prompts
+  - [ ] P5.1 Checks · - [ ] P5.2 Guided installs · - [ ] P5.3 Permission walkthrough (§4)
+- **P6 — Packaging and updates**
+  - [ ] P6.1 Bundle + icons · - [ ] P6.2 Universal binary · - [ ] P6.3 Signing and notarization (§5) · - [ ] P6.4 DMG · - [ ] P6.5 Self-update of the `.app` · - [ ] P6.6 Release workflow job on macOS
+- **P7 — Game engine on Mac** (§7), follows the engine plan's phases
+  - [ ] P7.1 Engine builds and viewer works (G1 on Mac) · - [ ] P7.2 Zero-copy frames via IOSurface · - [ ] P7.3 Load limit on Mac (§8) · - [ ] P7.4 iOS export · - [ ] P7.5 macOS export · - [ ] P7.6 Android export from Mac
+
+---
+
+## 4. Permissions and dev signing
+
+macOS asks the user once per permission, in System Settings › Privacy & Security:
+
+| Permission | Needed for |
+|---|---|
+| Accessibility | computer use input, global hotkey, reading other apps' UI |
+| Input Monitoring | listening for the double-tap hotkey |
+| Screen Recording | computer use screenshots, screen capture |
+| Microphone | voice |
+| Automation (Apple Events) | controlling other apps, if used |
+| Local Network | phone over Wi-Fi, local dev servers |
+
+- Grants are tied to the app's code signature. **Unsigned or ad-hoc dev builds lose grants on every rebuild.** Fix: sign debug builds with one stable certificate (a free "Apple Development" certificate from Xcode with a free Apple ID, or a self-signed code-signing certificate from Keychain Access) and always run from the same bundle path.
+- `Info.plist` must carry usage strings (`NSMicrophoneUsageDescription`, `NSAppleEventsUsageDescription`, …) or macOS refuses the request.
+- Bhippi should show which permissions are granted and a button that opens the right Settings page (P5.3).
+
+---
+
+## 5. Packaging, signing, updates
+
+| Option | Cost | Result |
+|---|---|---|
+| Unsigned / ad-hoc signed `.app` | free | Runs on the owner's Mac. Downloaded copies are blocked by Gatekeeper; user must allow it in System Settings › Privacy & Security ("Open Anyway") or remove the quarantine attribute (`xattr -d com.apple.quarantine Bhippi.app`) |
+| Developer ID signed + notarized | Apple Developer Program (paid yearly; check current price) | Opens normally on any Mac |
+
+- Personal use: ad-hoc signing is enough; the updater must keep the bundle path stable.
+- Self-update: download the new `.app` zip from the private release, verify with the existing release signature key, replace the bundle while not running (helper relaunches), keep permissions by keeping the same signing identity.
+- Universal binary: build `aarch64-apple-darwin` and `x86_64-apple-darwin`, combine with `lipo`.
+
+---
+
+## 6. Mobile on Mac (iOS apps, the real thing)
+
+On a Mac the Mobile pane can do what Windows cannot: run the **real iOS Simulator** and install on a **real iPhone**.
+
+### 6.1 What a user needs to make an iOS app
+| Need | Free Apple ID | Paid Apple Developer Program |
+|---|---|---|
+| Build and run in the Simulator | Yes | Yes |
+| Install on their own iPhone | Yes, with a "Personal Team"; apps expire after about 7 days and must be reinstalled [verify current limits] | Yes, a year |
+| TestFlight, App Store | No | Yes |
+| Push notifications and some capabilities | Limited | Yes |
+
+Steps for a user: install Xcode → sign in with Apple ID in Xcode › Settings › Accounts → on the iPhone enable Developer Mode (Settings › Privacy & Security) and trust the Mac → Bhippi builds with automatic signing.
+
+App Store rules to know (2026): uploads must be built with **Xcode 26 or later** (since 2026-04-28) and target iOS 13 or later (since 2026-09-09); from April 2027 Xcode 27 / iOS 27 SDK and iOS 15+ minimum [check Apple's "Upcoming requirements" page before shipping]. Apps need a privacy manifest (`PrivacyInfo.xcprivacy`) and app icons.
+
+### 6.2 iOS Simulator engine (P4.3)
+- Lifecycle with `xcrun simctl`: `list`, `create`, `boot`, `shutdown`, `install`, `launch`, `terminate`, `openurl`, `io <id> screenshot`, `status_bar`, `privacy`, `push`, `location`, `ui appearance`, logs via `xcrun simctl spawn <id> log stream`.
+- **Taps and typing:** simctl has none. Options to evaluate in P4.3: AXe (HID-level CLI), idb (reports say taps are dropped under newer Xcode — verify), XCUITest/WebDriverAgent, `CGEvent` into the Simulator window. Probe in that order; record results in §12.
+- **Live frames into the pane:** ScreenCaptureKit capture of the Simulator window (needs Screen Recording), or `simctl io recordVideo` streaming; GPUI paints `CVPixelBuffer` directly on macOS (`surface()`), so frames can be zero-copy.
+- The Simulator window itself can stay hidden off-screen, like the Android emulator on Windows.
+
+### 6.3 Real iPhone (P4.4)
+- `xcrun devicectl list devices`, `device install app`, `device process launch`; logs via `devicectl`.
+- Screen in the pane: QuickTime-style capture of a USB-connected iPhone through AVFoundation screen-capture devices [unverified API details; spike].
+
+### 6.4 Project types on iOS (P4.5)
+| Project | Build on Mac |
+|---|---|
+| Native Swift/SwiftUI | `xcodebuild -scheme … -destination 'platform=iOS Simulator,name=…' build` then `simctl install/launch`; device builds with `-allowProvisioningUpdates` |
+| Expo | `npx expo run:ios` (local) or EAS cloud |
+| React Native | `npx react-native run-ios`; CocoaPods may still be needed |
+| Flutter | `flutter run -d <simulator>`; CocoaPods or Swift Package Manager |
+| Capacitor | `npx cap sync ios` then `xcodebuild` |
+
+### 6.5 Android on Mac (P4.1, P4.2)
+Same pane and gRPC control port as Windows. Use macOS SDK packages and **arm64-v8a** system images on Apple Silicon (hardware acceleration through Hypervisor.framework). Kill the emulator with its process group on exit (no job objects on macOS).
+
+---
+
+## 7. Game engine on Mac (P7)
+
+| Topic | Plan |
+|---|---|
+| Build | Same crates; wgpu uses Metal. Needs full Xcode (Metal compiler) |
+| Frames to the pane | **Zero-copy**: player renders into an IOSurface-backed texture, the host wraps it in a `CVPixelBuffer` and paints it with GPUI's `surface()` element (macOS only). Fallback: the same shared-memory ring as Windows |
+| Script VM | QuickJS (interpreter, so App Store safe on iOS) via `rquickjs` with bindings generated for Apple targets |
+| iOS export | Rust staticlib for `aarch64-apple-ios` (+ `-sim`), packaged in an XCFramework; a generated minimal Xcode project (UIKit + `CAMetalLayer` shell, touch, safe areas, audio session, GameController); built with `xcodebuild` and automatic signing; run with `simctl`/`devicectl` |
+| macOS export | `.app` bundle, universal binary, optional notarization |
+| Android export from Mac | `cargo-ndk` with the darwin NDK host; same Gradle packaging |
+| Textures | ASTC on iOS/Apple Silicon; BC support on Apple Silicon Macs [verify via wgpu features on device] |
+
+---
+
+## 8. System-load limit on Mac
+
+macOS has **no public API to hard-cap a process's CPU percentage**, and no enforced per-process memory limit for normal apps. So on Mac the limit is steered, and the UI says "target" rather than "cap".
+
+| Resource | Windows | macOS | Hard or steered on Mac |
+|---|---|---|---|
+| CPU | job object hard cap + pool sizing | worker threads at utility/background QoS (background QoS runs on efficiency cores on Apple Silicon), pool sized from P-core/E-core counts (`sysctl hw.perflevel0.physicalcpu`, `hw.perflevel1.physicalcpu`), work pacing; last resort: pause/resume a worker process (SIGSTOP/SIGCONT) when far over target | Steered |
+| RAM | job memory limit + notification | our own budget using the process footprint (`task_info` `phys_footprint`) and memory-pressure notifications (dispatch memory-pressure source: warn/critical) to evict caches and chunk work; workers restarted if over | Steered (self-enforced) |
+| Video memory | DXGI budget + wgpu thresholds | unified memory: budget from Metal's recommended working-set size and current allocation | Self-enforced |
+| GPU load | per-process GPU counters + control loop | no public per-process GPU utilisation API [unverified alternatives]; steer by frame timing (GPU time per frame from timestamp queries), frame cap, render scale | Steered |
+| Heat, battery | power notifications, MhzLimit | `NSProcessInfo` thermal state + change notification, Low Power Mode, power source (IOKit) | Steered |
+
+Measured accuracy goes to §12 and to the engine plan §20.
+
+---
+
+## 9. Test checklist on a Mac
+
+- [ ] `cargo fmt --all --check` · - [ ] `cargo clippy --workspace --all-targets -- -D warnings` · - [ ] `cargo test --workspace`
+- [ ] `cargo build -p bhippi -p bhippi-fake-agent` then `BHIPPI_OFFLINE=1 ./target/debug/bhippi --smoke` exits 0
+- [ ] Open a project, start a chat with each installed agent CLI, run a command in the terminal
+- [ ] Permissions page shows each permission state correctly
+- [ ] Mobile: Android emulator boots and shows frames; iOS Simulator boots, installs a sample app, takes taps
+- [ ] Engine (after P7): viewer opens the glTF/FBX corpus; load limit holds near target under a bake
+
+---
+
+## 10. Windows-only code register (keep current)
+
+Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windows API use). When a file gets a macOS path, mark it.
+
+| File / crate | Windows feature | macOS status |
+|---|---|---|
+| `app/src/instance.rs` | mutex, named pipe | not started |
+| `app/src/notify.rs` | WinRT toasts | not started |
+| `app/src/shell.rs`, `app/src/splash/overlay.rs`, `app/src/splash/win.rs` | HWND, DWM | not started |
+| `app/src/shell/bubble.rs` | topmost window | not started |
+| `app/src/shell/global_ctrl.rs` | keyboard hook | not started |
+| `app/src/shell/settings_pages.rs`, `app/src/terminal_launch.rs`, `app/src/browser.rs`, `app/src/private_browser.rs`, `app/src/main.rs` | Windows paths/launch | not started |
+| `app/src/tray.rs` | tray icon | not started |
+| `crates/bhippi-adapters` (`locate.rs`, `process.rs`) | CLI discovery, process | not started |
+| `crates/bhippi-browser` | WebView2 | not started |
+| `crates/bhippi-computer` | input, capture, UIA, registry | not started |
+| `crates/bhippi-core` (`keyring` windows-native, `checkpoints.rs`) | Credential Manager | not started |
+| `crates/bhippi-git/src/lib.rs` | process flags | not started |
+| `crates/bhippi-installer` | installer | replaced by DMG |
+| `crates/bhippi-mcp/src/computer.rs` | computer tools | not started |
+| `crates/bhippi-mobile` (`emulator/process.rs`, `toolchain.rs`, `emulator/sdk.rs`) | job objects, SDK packages | not started |
+| `crates/bhippi-pets` | overlay window | not started |
+| `crates/bhippi-phone/src/input.rs` | input | not started |
+| `crates/bhippi-services/src/cli_updates.rs` | paths | not started |
+| `crates/bhippi-terminal` (`shells.rs`, `tabs.rs`) | shells | not started |
+| `crates/bhippi-ui` (`file_cards.rs`, `image_viewer.rs`) | paths/open | not started |
+| `crates/bhippi-updater/src/apply.rs` | exe replace | not started |
+| `crates/bhippi-voice` (`hotkey.rs`, `tts.rs`, `stt.rs`, `typing.rs`, `windows_stt.rs`, `service.rs`) | speech, hooks | not started |
+| `xtask`, `scripts/publish.ps1`, `.github/workflows/*` | packaging, CI | not started |
+
+---
+
+## 11. Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-10 | First Mac plan |
+
+## 12. Unknowns to measure on a real Mac
+
+| # | Unknown | Phase | Result |
+|---|---|---|---|
+| MU1 | Exact `cargo check` error list on macOS | P0.2 | — |
+| MU2 | Browser automation route | P3.1 | — |
+| MU3 | Reliable Simulator tap method under current Xcode | P4.3 | — |
+| MU4 | Simulator frame rate via ScreenCaptureKit | P4.3 | — |
+| MU5 | Real-iPhone screen capture API | P4.4 | — |
+| MU6 | Load-limit accuracy with QoS + pacing | P7.3 | — |
+| MU7 | Free Apple ID limits in late 2026 | P4.4 | — |
+
+## 13. Sources
+- Apple Developer "Upcoming requirements" (SDK minimums, 2026); Xcode release notes; `simctl`/`devicectl` help output.
+- GPUI 0.2.2 source (macOS back end, `surface()` with `CVPixelBuffer`).
+- QoS on Apple Silicon: Apple WWDC energy sessions; eclecticlight.co articles on QoS and efficiency cores.
+- iOS Simulator automation community tools: AXe, idb, ios-simulator-mcp.

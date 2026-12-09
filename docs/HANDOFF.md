@@ -3,6 +3,13 @@
 Written 2026-11-27, updated 2026-11-28. Read this first, then `PLAN.md` (§11 status), `docs/nexa-restyle-plan.md`,
 `docs/pets-plan.md`, `docs/USER-GUIDE.md`.
 
+## Plans to read (added 2026-12-10)
+
+- `docs/game-engine-plan.md` — the game engine and creation suite (rules in §0, progress table in §17.0).
+- `docs/mac-plan.md` — everything for macOS and iOS; read it first on a Mac.
+- `docs/ui-fixes-plan.md` — app polish and bug fixes the owner listed.
+- `AGENTS.md` — the short rules every agent follows.
+
 ## What the project is
 
 A private, personal Windows desktop app, **100% Rust** (GPUI 0.2.2 pinned, no Electron, ever),
