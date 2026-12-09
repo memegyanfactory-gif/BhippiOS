@@ -1204,14 +1204,22 @@ impl Workspace {
     /// the agent's own sign-in. What its ring, popover and header show.
     fn chat_limits(&mut self, chat_id: &str, agent_id: &str) -> bhippi_ui::ChatLimits {
         let supported = bhippi_protocol::reports_usage_limits(agent_id);
-        // The account the chat is on; before its first turn (or with its
-        // account gone), the one that turn would run on.
-        let account = self
-            .core
-            .chat_account(chat_id)
-            .map(|status| status.account)
-            .filter(|a| a.agent_id == agent_id)
-            .or_else(|| self.core.next_account(chat_id, agent_id));
+        // The account the chat is on. While a turn runs, the one it last ran
+        // on; between turns, if that one is used up or signed out (an
+        // automatic switch is coming), the one the next turn will run on;
+        // before its first turn, likewise the next one.
+        let running = self.chats.iter().find(|c| c.id == chat_id).is_some_and(|c| {
+            matches!(
+                c.status,
+                bhippi_protocol::ChatStatus::Running | bhippi_protocol::ChatStatus::Queued
+            )
+        });
+        let stored = self.core.chat_account(chat_id).filter(|s| s.account.agent_id == agent_id);
+        let account = match stored {
+            Some(s) if running || s.state == bhippi_core::AccountState::Ready => Some(s.account),
+            Some(s) => self.core.next_account(chat_id, agent_id).or(Some(s.account)),
+            None => self.core.next_account(chat_id, agent_id),
+        };
         let snapshot = if supported {
             let own_sign_in = account
                 .as_ref()

@@ -87,6 +87,22 @@ pub struct PlanMotion {
     bar_at: Option<Instant>,
 }
 
+/// How many lists' animation state a chat keeps (the newest ones).
+const PLAN_MOTIONS_KEPT: usize = 4;
+
+/// The animation state of the list at `ix`. Each list has its own, so two
+/// live lists in one turn (a message sent mid-turn starts a new one) no
+/// longer reset each other every frame and draw their rows invisible.
+pub fn plan_motion_for(motions: &mut HashMap<usize, PlanMotion>, ix: usize) -> &mut PlanMotion {
+    if !motions.contains_key(&ix)
+        && motions.len() >= PLAN_MOTIONS_KEPT
+        && let Some(&oldest) = motions.keys().min()
+    {
+        motions.remove(&oldest);
+    }
+    motions.entry(ix).or_default()
+}
+
 fn done_fraction(items: &[PlanItem]) -> f32 {
     let done = items.iter().filter(|i| i.status == PlanItemStatus::Completed).count();
     if items.is_empty() { 0. } else { done as f32 / items.len() as f32 }
@@ -480,9 +496,10 @@ impl ChatView {
             |content: &str| if live { transcript.subagents_working_on(content) } else { 0 };
         if live {
             let now = Instant::now();
-            let mut motion = self.plan_motion.borrow_mut();
+            let mut motions = self.plan_motion.borrow_mut();
+            let motion = plan_motion_for(&mut motions, ix);
             motion.observe(ix, items, now);
-            let fx = spinning.then_some(Fx { motion: &motion, now });
+            let fx = spinning.then_some(Fx { motion: &*motion, now });
             return card(items, &ix.to_string(), spinning, true, usize::MAX, &subagents, fx, theme)
                 .into_any_element();
         }
@@ -518,9 +535,10 @@ impl ChatView {
         let transcript = &self.transcript;
         let subagents = |content: &str| transcript.subagents_working_on(content);
         let now = Instant::now();
-        let mut motion = self.plan_motion.borrow_mut();
+        let mut motions = self.plan_motion.borrow_mut();
+        let motion = plan_motion_for(&mut motions, ix);
         motion.observe(ix, items, now);
-        let fx = spinning.then_some(Fx { motion: &motion, now });
+        let fx = spinning.then_some(Fx { motion: &*motion, now });
         let body = if folded {
             folded_dock(items, spinning, fx, theme)
         } else {
@@ -562,6 +580,29 @@ mod tests {
 
     fn item(content: &str, status: PlanItemStatus) -> PlanItem {
         PlanItem { content: content.into(), status, active_form: Some(format!("Doing {content}")) }
+    }
+
+    /// Two live lists drawn in the same frames each keep their own state:
+    /// their rows finish entering (they used to reset each other forever).
+    #[test]
+    fn two_live_lists_do_not_reset_each_other() {
+        let t0 = Instant::now();
+        let mut motions = HashMap::new();
+        let a = vec![item("a", PlanItemStatus::InProgress)];
+        let b = vec![item("b", PlanItemStatus::Pending)];
+        for frame in 0..10u32 {
+            let now = t0 + std::time::Duration::from_secs(u64::from(frame));
+            plan_motion_for(&mut motions, 3).observe(3, &a, now);
+            plan_motion_for(&mut motions, 9).observe(9, &b, now);
+        }
+        let later = t0 + std::time::Duration::from_secs(10);
+        assert_eq!(plan_motion_for(&mut motions, 3).enter("a", later), 1.);
+        assert_eq!(plan_motion_for(&mut motions, 9).enter("b", later), 1.);
+        assert!(!plan_motion_for(&mut motions, 9).animating(later));
+        for ix in 20..30 {
+            plan_motion_for(&mut motions, ix);
+        }
+        assert!(motions.len() <= PLAN_MOTIONS_KEPT);
     }
 
     #[test]

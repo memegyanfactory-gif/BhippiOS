@@ -8,8 +8,13 @@ use std::time::Duration;
 
 use bhippi_protocol::{
     AgentEvent, ApprovalDecision, ChatStatus, ExhaustedReason, ModelInfo, PermissionMode,
-    SessionCommand, StartOptions, ToolKind, UserInput,
+    SessionCommand, StartOptions, TaskKind, TaskStatus, ToolKind, UserInput,
 };
+
+/// The background-task id of a shell command's tool call.
+fn command_task_id(tool_call_id: &str) -> String {
+    format!("cmd-{tool_call_id}")
+}
 use serde_json::{Value, json};
 use tokio::process::Child;
 use tokio::sync::mpsc;
@@ -444,6 +449,10 @@ pub(crate) struct Session {
     tools: HashMap<String, ToolInfo>,
     /// Tool calls started and not yet ended, in start order.
     open_tools: Vec<String>,
+    /// Running shell commands shown as background tasks (tool call id →
+    /// started, Unix ms), so every provider's commands appear in the
+    /// Background tasks list as Claude's do.
+    command_tasks: HashMap<String, i64>,
     /// The agent takes `image` prompt blocks.
     images: bool,
     /// The app's standing guidance, sent once ahead of a new session's
@@ -475,6 +484,7 @@ impl Session {
             calls: HashMap::new(),
             tools: HashMap::new(),
             open_tools: Vec::new(),
+            command_tasks: HashMap::new(),
             images: setup.images,
             instructions: None,
         };
@@ -650,6 +660,9 @@ impl Session {
                     input: map::compact_json(update.get("rawInput")),
                 });
                 self.open_tools.push(id.to_owned());
+                if info.kind == ToolKind::Bash {
+                    self.start_command_task(id, &info.title, update.get("rawInput"));
+                }
             }
             self.tools.insert(id.to_owned(), info);
         } else {
@@ -674,6 +687,10 @@ impl Session {
                 let output = rendered.or_else(|| map::compact_json(update.get("rawOutput")));
                 self.open_tools.retain(|t| t != id);
                 self.emit(AgentEvent::ToolEnd { tool_call_id: id.to_owned(), ok, output });
+                self.end_command_task(
+                    id,
+                    if ok { TaskStatus::Completed } else { TaskStatus::Failed },
+                );
                 if ok {
                     for (path, change) in content.map(map::diff_changes).unwrap_or_default() {
                         self.emit(AgentEvent::FileChanged { path, change });
@@ -685,6 +702,45 @@ impl Session {
                     self.emit(AgentEvent::ToolUpdate { tool_call_id: id.to_owned(), output });
                 }
             }
+        }
+    }
+
+    /// A shell command started: it shows in Background tasks while it runs.
+    fn start_command_task(&mut self, id: &str, title: &str, input: Option<&Value>) {
+        let command = input
+            .and_then(|i| i.get("command"))
+            .and_then(|c| match c {
+                Value::String(s) => Some(s.clone()),
+                Value::Array(parts) => {
+                    Some(parts.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(" "))
+                }
+                _ => None,
+            })
+            .filter(|c| !c.trim().is_empty())
+            .unwrap_or_else(|| title.to_owned());
+        let started = bhippi_protocol::now_ms();
+        self.command_tasks.insert(id.to_owned(), started);
+        self.emit(AgentEvent::TaskStarted {
+            task_id: command_task_id(id),
+            kind: TaskKind::Command,
+            description: command,
+            subagent_type: None,
+            model: None,
+            started_at_ms: Some(started),
+            stoppable: false,
+        });
+    }
+
+    /// A shell command ended (or the turn did): it moves to Finished.
+    fn end_command_task(&mut self, id: &str, status: TaskStatus) {
+        if let Some(started) = self.command_tasks.remove(id) {
+            let duration_ms = u64::try_from(bhippi_protocol::now_ms().saturating_sub(started)).ok();
+            self.emit(AgentEvent::TaskEnded {
+                task_id: command_task_id(id),
+                status,
+                duration_ms,
+                summary: None,
+            });
         }
     }
 
@@ -870,6 +926,7 @@ impl Session {
         }
         self.finish_messages(turn);
         for tool_call_id in std::mem::take(&mut self.open_tools) {
+            self.end_command_task(&tool_call_id, TaskStatus::Stopped);
             self.emit(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
         }
         match end {

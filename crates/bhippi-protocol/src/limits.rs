@@ -133,6 +133,28 @@ pub fn reports_usage_limits(agent_id: &str) -> bool {
     matches!(agent_id, "claude" | "codex")
 }
 
+/// A model's context window when its CLI does not report one, from the
+/// agent and model names (the providers' published sizes). Lets the usage
+/// ring show context use for every provider, not only those that report
+/// plan limits. `None` when nothing is known.
+pub fn known_context_window(agent_id: &str, model: Option<&str>) -> Option<u64> {
+    let model = model.unwrap_or_default().to_ascii_lowercase();
+    let has = |s: &str| model.contains(s);
+    let tokens = if has("gemini") || matches!(agent_id, "gemini" | "antigravity") {
+        1_048_576
+    } else if has("claude") || has("opus") || has("sonnet") || has("haiku") || agent_id == "claude"
+    {
+        200_000
+    } else if has("gpt-5") || has("codex") || agent_id == "codex" {
+        400_000
+    } else if has("grok") || has("kimi") || matches!(agent_id, "grok" | "kimi") {
+        256_000
+    } else {
+        return None;
+    };
+    Some(tokens)
+}
+
 /// The key a snapshot is kept under: the account's id, or
 /// `<agent>:default` for the CLI's own sign-in (the Usage panel's key).
 pub fn limits_key(agent_id: &str, account_id: Option<&str>) -> String {
@@ -223,6 +245,17 @@ pub fn plan_display(raw: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_context_windows_cover_every_built_in_agent() {
+        assert_eq!(known_context_window("antigravity", None), Some(1_048_576));
+        assert_eq!(known_context_window("opencode", Some("gemini-3-pro")), Some(1_048_576));
+        assert_eq!(known_context_window("claude", Some("opus")), Some(200_000));
+        assert_eq!(known_context_window("codex", None), Some(400_000));
+        assert_eq!(known_context_window("grok", None), Some(256_000));
+        assert_eq!(known_context_window("kimi", None), Some(256_000));
+        assert_eq!(known_context_window("custom", Some("mystery")), None);
+    }
 
     fn window(kind: &str, pct: f64, resets_at: Option<i64>) -> LimitWindow {
         LimitWindow { kind: kind.into(), label: kind.into(), used_pct: pct, resets_at }

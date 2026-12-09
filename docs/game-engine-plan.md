@@ -393,6 +393,22 @@ Everything converts to our cached internal form (glTF-compatible, content-hashed
 - **Checked after every step:** holes, flipped faces, self-intersections, stray vertices, UV overlap/stretch, weight errors, budgets, each linked to the command that caused it.
 - **Game-ready by construction:** scale, pivot, budgets, LODs, collision shapes, materials match the engine.
 
+### 10.1a Node-based and modular (owner, 2026-12-10)
+Owner: "it should work like nodes, understand how Blender works … add a plane, then a normal map, then a displacement map so pebbles show on the ground … connecting a node adds a layer, so nothing is destructive … modular is the way to go … like Quixel for texturing and Blender for nodes … it may not create the mesh, it can be created through nodes."
+
+So the suite is **graph-first**: every asset is a node graph, and the mesh, textures and placement are its outputs, recomputed on change.
+
+- [ ] N1 **Geometry nodes** (Blender Geometry Nodes / Houdini style): primitives, transforms, booleans, subdivide, displace (from any texture node), scatter on surface (density from masks, slope, height, curvature), instance on points, random variation (seeded), realize, merge, LOD, collision. A ground can be: Plane → Subdivide → Displace(height map) → Scatter small stones (instances) → Scatter big stones (mask: avoid paths) → output.
+- [ ] N2 **Material and texture nodes**: image, noise, voronoi, gradients, blends, masks, normal-from-height, height blend, layer stacks as nodes; output PBR channels. Displacement drives real geometry (tessellated or via geometry nodes) or parallax/normal in the game.
+- [ ] N3 **Object-aware materials (Quixel-style)**: roughness, wetness, dirt, moss and wear come from the object and scene (curvature, AO, world height, slope, contact with ground, distance to other objects), not baked into a single texture. Blending stones into ground (height blend at contact, moss on top faces, dirt in crevices) happens in nodes and updates when objects move.
+- [ ] N4 **Layers = nodes**: the Paint mode layer stack (§10.3) is a view of a node chain; adding a layer adds a node; hand-painted masks are image nodes. Nothing is destructive.
+- [ ] N5 **Assemblies**: scenes built from modular pieces (kits, scatter systems, splines for paths/roads/walls) with parameters, each a reusable graph saved in the library.
+- [ ] N6 **For the agent**: graphs are text (`*.graph.json` with schema), edited by `graph_*` commands (add node, connect, set param, expose param); `engine_docs` lists every node type with inputs/outputs; validator catches type mismatches and cycles with `did_you_mean`.
+- [ ] N7 **Bake when needed**: any graph can be baked to static meshes/textures for export and phones, keeping the graph for later edits.
+- [ ] N8 **Industry order** encoded as recipes: terrain base → large forms → medium rocks → small debris → texture/paint blending → foliage → lighting; recipes in `engine_docs`.
+
+Phasing: N2, N4 core and N6 land with G3 (texturing core); N1 scatter/instance/displace core lands in G3 as well (terrain and ground recipe is G3's exit test); N3, N5, N7, N8 complete in G7. Tasks are added to G3 (G3.31–G3.34) and G7 (G7.15–G7.17).
+
 ### 10.2 Feature tiers
 | Area | Core (G3) | Full (G5, G7) | Beyond (G8+) |
 |---|---|---|---|
@@ -609,11 +625,11 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 | G0 | Spikes and measurements | S | 0 / 10 | **Next** |
 | G1 | 3D file viewer | M | 0 / 16 | Not started |
 | G2 | Engine core, Game pane, AI loop | XL | 0 / 30 | Not started |
-| G3 | Creation suite core, formats, library, QA | XL | 0 / 30 | Not started |
+| G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
 | G5 | Characters and effects | XL | 0 / 14 | Not started |
 | G6 | Mobile and web export | L | 0 / 10 | Not started |
-| G7 | Rendering V1 and suite Full tier | XL | 0 / 14 | Not started |
+| G7 | Rendering V1 and suite Full tier | XL | 0 / 17 | Not started |
 | G8+ | Advanced | open | — | Not started |
 
 Update the counts whenever a task is ticked. G4–G8 tasks are outlines; before starting such a phase, expand its tasks to the detail of G1–G3 and get the owner's OK (rule 9).
@@ -630,6 +646,7 @@ Goal: answer the unknowns with numbers before committing to designs. Spike code 
 - [ ] **G0.8** FBX: `fbx-rs` vs `ufbx` on the ufbx public corpus; decide BRIDGE or switch.
 - [ ] **G0.9** Alembic: read the Ogawa container and one PolyMesh from a Blender test file in a throwaway spike.
 - [ ] **G0.10** Write the G1 acceptance test list and get the owner's OK.
+  WIP: list written in `docs/engine/g1-acceptance.md` (2026-12-10); waiting for the owner's OK.
 
 Exit gate: every G0 item has a number in §20 and a decision logged in §21.
 
@@ -718,6 +735,10 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] **G3.28** GameBench grows to 20 briefs; three providers.
 - [ ] **G3.29** Smoke keys `model-*`, `paint-*`, `draw-*`.
 - [ ] **G3.30** Docs: suite user guide.
+- [ ] **G3.31** Node graph core: typed sockets, evaluation with caching, `*.graph.json`, `graph_*` commands, node editor panel (§10.1a N6).
+- [ ] **G3.32** Geometry nodes core: primitives, subdivide, displace, scatter on surface, instance on points, seeded variation (N1).
+- [ ] **G3.33** Material/texture nodes core; layer stack as node chain (N2, N4).
+- [ ] **G3.34** Ground recipe test: plane → displacement → small stones → big stones → blended texturing, all non-destructive and editable.
 
 Exit gate: the agent models and textures 50 reference props with zero broken meshes on three providers; "make a landscape like this image" produces a terrain scene that QA level 3 improves and asks about each round; Alembic and .blend corpora open.
 
@@ -734,7 +755,7 @@ Exit gate: third-person template with an animated, ragdolling character and path
 Exit gate: the G2 games run on the emulator, a real Android phone and a phone browser, each from one click.
 
 ### 17.8 G7 — Rendering V1 and suite Full tier (outline)
-- [ ] G7.1 Clustered lighting, shadow atlas · - [ ] G7.2 Probes and our lightmap baker · - [ ] G7.3 Post effects, TAA, upscaling · - [ ] G7.4 Atmosphere, terrain LOD, foliage, water · - [ ] G7.5 Shader graph, OpenPBR · - [ ] G7.6 MaterialX import (ours) · - [ ] G7.7 Sculpting · - [ ] G7.8 UV editor, UDIM · - [ ] G7.9 Full brush engine, painting, filters · - [ ] G7.10 Node materials · - [ ] G7.11 NURBS · - [ ] G7.12 Remaining modifiers · - [ ] G7.13 Golden-image suite · - [ ] G7.14 Docs
+- [ ] G7.1 Clustered lighting, shadow atlas · - [ ] G7.2 Probes and our lightmap baker · - [ ] G7.3 Post effects, TAA, upscaling · - [ ] G7.4 Atmosphere, terrain LOD, foliage, water · - [ ] G7.5 Shader graph, OpenPBR · - [ ] G7.6 MaterialX import (ours) · - [ ] G7.7 Sculpting · - [ ] G7.8 UV editor, UDIM · - [ ] G7.9 Full brush engine, painting, filters · - [ ] G7.10 Node materials · - [ ] G7.11 NURBS · - [ ] G7.12 Remaining modifiers · - [ ] G7.13 Golden-image suite · - [ ] G7.14 Docs · - [ ] G7.15 Object-aware materials (N3) · - [ ] G7.16 Assemblies, kits, splines (N5) · - [ ] G7.17 Graph baking and industry recipes (N7, N8)
 
 ### 17.9 G8+ — Advanced (each gets its own plan section first)
 Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruction, node VFX, visual scripting, XR, procedural geometry graph, fluids, hair, path tracer, splats and point clouds, our own texture encoders, replacing bridges with our own code.
@@ -779,6 +800,7 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 |---|---|---|
 | 2026-12-09 | First plan | owner |
 | 2026-12-10 | Full suite, no Blender dependency, no AI models, load limit, HDRIs, texturing at Substance level, 2D in full, planning-first, Blender exception, Mac plan | owner |
+| 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
 
 ## 22. Sources

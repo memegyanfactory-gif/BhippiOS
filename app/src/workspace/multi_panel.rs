@@ -11,8 +11,8 @@ use bhippi_ui::kit;
 use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{
-    ICON_SM, ICON_XS, RADIUS, SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS,
-    TEXT_CAPS, TEXT_META, TEXT_UI, Theme, with_alpha,
+    ICON_SM, ICON_XS, PROJECT_TILE, RADIUS, SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
+    SPACE_XS, TEXT_CAPS, TEXT_META, TEXT_UI, Theme, with_alpha,
 };
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
@@ -87,9 +87,109 @@ impl Workspace {
         multi_list(&projects, &chats, self.panel_project.as_deref())
     }
 
-    /// The panel shows the Multi-chat list (not one project's chats).
+    /// The panel shows the Multi-chat list (not one project's chats). Only
+    /// beside the icon rail: with the labelled nav column the list sits
+    /// under each project's row instead ([`Self::multi_inline`]).
     pub(super) fn multi_panel_shown(&self, cx: &gpui::App) -> bool {
+        self.multi_list_wanted(cx) && !self.multi_inline(cx)
+    }
+
+    /// Multi-chat with projects and no search: the working list is wanted.
+    fn multi_list_wanted(&self, cx: &gpui::App) -> bool {
         self.multi_chat() && !self.projects.is_empty() && self.search_query(cx).is_none()
+    }
+
+    /// Multi-chat with the labelled nav column: each project's working
+    /// chats sit under its row, and no separate panel takes width.
+    pub(super) fn multi_inline(&self, cx: &gpui::App) -> bool {
+        self.multi_list_wanted(cx)
+            && self.sidebar_mode == super::sidebar_collapsed::SidebarMode::Full
+    }
+
+    /// A project's working chats, shown under its row in the nav column
+    /// (Multi-chat): busy chats first, idle ones folded under "N more". A
+    /// short green guide line runs down from the project's tile.
+    pub(super) fn render_inline_chats(
+        &self,
+        project_id: &str,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let group = self.multi_groups().into_iter().find(|g| g.project_id == project_id)?;
+        if group.active.is_empty() && group.idle.is_empty() {
+            return None;
+        }
+        // Under the row: the guide line on the tile's centre, the chat names
+        // lined up with the project's name.
+        let tile_x = SPACE_XS + 1. + PROJECT_TILE / 2.;
+        let name_x = SPACE_XS + 1. + PROJECT_TILE + SPACE_MD + SPACE_2XS;
+        let indent = name_x - SPACE_MD;
+        let line_x = tile_x - indent;
+        let motion = status::motion(cx);
+        let mut rows = div().relative().flex().flex_col().flex_none().pl(px(indent)).child(
+            div()
+                .absolute()
+                .left(px(tile_x - 0.5))
+                .top_0()
+                .bottom(px(ROW_H / 2.))
+                .w(px(1.))
+                .bg(with_alpha(theme.accent_green, 0.25)),
+        );
+        for chat_id in &group.active {
+            rows = rows.child(self.render_multi_row(chat_id, line_x, motion, theme, window, cx));
+        }
+        if !group.idle.is_empty() {
+            let open = self.dock.more_open.contains(project_id);
+            rows =
+                rows.child(self.render_more_toggle(project_id, group.idle.len(), open, theme, cx));
+            if open {
+                for chat_id in &group.idle {
+                    rows = rows
+                        .child(self.render_multi_row(chat_id, line_x, motion, theme, window, cx));
+                }
+            }
+        }
+        Some(rows.into_any_element())
+    }
+
+    /// The "› N more" / "Fewer" row under a project's busy chats.
+    fn render_more_toggle(
+        &self,
+        project_id: &str,
+        idle: usize,
+        open: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let toggle_id = project_id.to_string();
+        let hover = theme.bg_hover;
+        div()
+            .id(SharedString::from(format!("multi-more-{project_id}")))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .h(px(ROW_H))
+            .px(px(SPACE_MD))
+            .rounded(px(RADIUS))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            .text_size(px(TEXT_META))
+            .text_color(theme.text_faint)
+            .child(
+                icon(if open { Icon::ChevronDown } else { Icon::ChevronRight })
+                    .size(px(ICON_XS))
+                    .text_color(theme.text_faint),
+            )
+            .child(if open { "Fewer".to_string() } else { format!("{idle} more") })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.dock.more_open.remove(&toggle_id) {
+                    this.dock.more_open.insert(toggle_id.clone());
+                }
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// The projects in the list, in order, and whether each has a chat
@@ -233,56 +333,30 @@ impl Workspace {
                     .w(px(1.))
                     .bg(with_alpha(theme.accent_green, 0.2)),
             );
+        let line_x = LINE_X + 0.5 - (SPACE_LG - SPACE_2XS);
         for chat_id in &group.active {
-            rows = rows.child(self.render_multi_row(chat_id, motion, theme, window, cx));
+            rows = rows.child(self.render_multi_row(chat_id, line_x, motion, theme, window, cx));
         }
         let open = self.dock.more_open.contains(&project.id);
         if !group.idle.is_empty() {
-            let toggle_id = project.id.clone();
-            let hover = theme.bg_hover;
-            rows = rows.child(
-                div()
-                    .id(SharedString::from(format!("multi-more-{}", project.id)))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(SPACE_XS))
-                    .h(px(ROW_H))
-                    .px(px(SPACE_MD))
-                    .rounded(px(RADIUS))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(hover))
-                    .text_size(px(TEXT_META))
-                    .text_color(theme.text_faint)
-                    .child(
-                        icon(if open { Icon::ChevronDown } else { Icon::ChevronRight })
-                            .size(px(ICON_XS))
-                            .text_color(theme.text_faint),
-                    )
-                    .child(if open {
-                        "Fewer".to_string()
-                    } else {
-                        format!("{} more", group.idle.len())
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.dock.more_open.remove(&toggle_id) {
-                            this.dock.more_open.insert(toggle_id.clone());
-                        }
-                        cx.notify();
-                    })),
-            );
+            rows =
+                rows.child(self.render_more_toggle(&project.id, group.idle.len(), open, theme, cx));
             if open {
                 for chat_id in &group.idle {
-                    rows = rows.child(self.render_multi_row(chat_id, motion, theme, window, cx));
+                    rows = rows
+                        .child(self.render_multi_row(chat_id, line_x, motion, theme, window, cx));
                 }
             }
         }
         div().flex().flex_col().flex_none().child(header).child(rows).into_any_element()
     }
 
+    /// One chat in a Multi-chat list. `line_x`: where the guide line runs,
+    /// from the row's left edge (it carries the working light).
     fn render_multi_row(
         &self,
         chat_id: &str,
+        line_x: f32,
         motion: bool,
         theme: &Theme,
         window: &Window,
@@ -359,14 +433,7 @@ impl Workspace {
             .items_center()
             .h(px(ROW_H))
             .when(dot == Dot::Working, |row| {
-                row.child(super::aurora::aurora_v(
-                    LINE_X + 0.5 - (SPACE_LG - SPACE_2XS),
-                    0.,
-                    ROW_H,
-                    3.,
-                    motion,
-                    theme,
-                ))
+                row.child(super::aurora::aurora_v(line_x, 0., ROW_H, 3., motion, theme))
             })
             .child(card)
             .into_any_element()

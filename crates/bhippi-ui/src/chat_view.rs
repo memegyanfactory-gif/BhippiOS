@@ -592,7 +592,8 @@ pub struct ChatView {
     plan_dock_folded: bool,
     /// What the live task list animates (rows entering, checks popping,
     /// "Plan updated"); noted while it is drawn.
-    plan_motion: std::cell::RefCell<plan_card::PlanMotion>,
+    /// One per list (keyed by its place in the transcript).
+    plan_motion: std::cell::RefCell<HashMap<usize, plan_card::PlanMotion>>,
     /// The chat's working folder (its worktree, when it has one): file
     /// cards name folders relative to it.
     folder: Option<PathBuf>,

@@ -66,10 +66,8 @@ impl Workspace {
             .track_scroll(&self.nav_scroll)
             .px(px(SPACE_MD))
             .pb(px(SPACE_LG));
-        // Rows shown, in order, and which of them have chats working: two or
-        // more working projects are linked by a line drawn behind their tiles.
-        let mut shown = 0usize;
-        let mut working_rows: Vec<usize> = Vec::new();
+        // Multi-chat: each project's working chats sit under its row.
+        let inline = self.multi_inline(cx);
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
         for project in &self.projects {
             let matches = query.as_deref().map(|q| {
@@ -84,17 +82,16 @@ impl Workspace {
             }
             let is_selected =
                 selected.as_deref() == Some(project.id.as_str()) && self.sidebar_mode.panel_shown();
-            if self.project_working(&project.id) > 0 {
-                working_rows.push(shown);
-            }
-            shown += 1;
             rows.push(
                 self.render_project_row(project, is_selected, probes, matches, theme, cx)
                     .into_any_element(),
             );
+            if inline && let Some(chats) = self.render_inline_chats(&project.id, theme, _window, cx)
+            {
+                rows.push(chats);
+            }
         }
-        let motion = status::motion(cx);
-        list = list.children(working_link(&working_rows, motion, theme)).children(rows);
+        list = list.children(rows);
         let list_area = div()
             .relative()
             .flex_1()
@@ -1091,23 +1088,6 @@ const GUIDE_MARK_H: f32 = 18.;
 /// (`aurora.rs`; still with motion off).
 fn working_ring(working: usize, motion: bool, theme: &Theme) -> Option<gpui::AnyElement> {
     (working > 0).then(|| super::aurora::aurora_ring(PROJECT_TILE, RADIUS, motion, theme))
-}
-
-/// Two or more working projects in the list: a soft aurora flowing along
-/// a line linking their tiles (behind the rows), so it reads as projects
-/// working together. `rows`: indices of the working rows among the rows
-/// shown, in order.
-fn working_link(rows: &[usize], motion: bool, theme: &Theme) -> Option<gpui::AnyElement> {
-    let (&first, &last) = (rows.first()?, rows.last()?);
-    if rows.len() < 2 {
-        return None;
-    }
-    let pitch = SIDEBAR_ROW_H + SIDEBAR_ROW_GAP;
-    let center = |row: usize| row as f32 * pitch + SIDEBAR_ROW_H / 2.;
-    // The tile's centre: the list's side padding, the row's padding and border.
-    let x = SPACE_MD + SPACE_XS + 1. + PROJECT_TILE / 2.;
-    let (top, bottom) = (center(first), center(last));
-    Some(super::aurora::aurora_v(x, top, bottom - top, 4., motion, theme))
 }
 
 /// The accent on the guide line beside a chat: a soft aurora flowing down

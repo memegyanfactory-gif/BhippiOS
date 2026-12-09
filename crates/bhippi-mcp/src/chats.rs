@@ -190,6 +190,47 @@ pub trait ChatOps: Send + Sync {
     fn peers(&self, _chat_id: &str, _limit: usize) -> Result<(Vec<PeerInfo>, usize), String> {
         Ok((Vec::new(), 0))
     }
+    /// The latest plan-limit reading of every agent account Bhippi knows:
+    /// `(who, reading)`, `who` naming the agent and account.
+    fn usage_limits(&self) -> Vec<(String, bhippi_protocol::LimitsSnapshot)> {
+        Vec::new()
+    }
+}
+
+/// `usage_limits`' answer: one block per account, each window with how much
+/// is used and when it resets, and which agents report no limits.
+pub fn usage_lines(readings: &[(String, bhippi_protocol::LimitsSnapshot)], now: i64) -> String {
+    if readings.is_empty() {
+        return "No usage-limit readings yet. Claude Code and Codex report their plan limits \
+                after a message is sent; other agents (Antigravity, Gemini, OpenCode, Grok, Kimi) \
+                do not report plan limits, only token use per chat."
+            .into();
+    }
+    let mut out = String::new();
+    for (who, snapshot) in readings {
+        let plan = snapshot.plan.as_deref().map(|p| format!(" ({p})")).unwrap_or_default();
+        let age_min = (now - snapshot.updated_at_ms / 1000).max(0) / 60;
+        out.push_str(&format!("{who}{plan}, read {age_min} min ago:\n"));
+        for window in &snapshot.windows {
+            let reset = match window.resets_at {
+                Some(at) if at > now => {
+                    let mins = (at - now) / 60;
+                    format!("resets in {}h {}m", mins / 60, mins % 60)
+                }
+                Some(_) => "has reset since".into(),
+                None => "reset time not reported".into(),
+            };
+            out.push_str(&format!(
+                "- {}: {}% used, {reset}\n",
+                window.label,
+                window.shown_pct(now)
+            ));
+        }
+    }
+    out.push_str(
+        "Agents not listed (Antigravity, Gemini, OpenCode, Grok, Kimi) do not report plan limits.",
+    );
+    out
 }
 
 /// How many chats `peers` lists.
@@ -249,7 +290,8 @@ const SUBCHAT_TOOLS: [&str; 6] = [
     "subchat_wait",
 ];
 
-const ORCHESTRATION: [&str; 11] = [
+const ORCHESTRATION: [&str; 12] = [
+    "usage_limits",
     "project_list",
     "project_create",
     "project_open",
@@ -627,6 +669,12 @@ impl ChatTools {
                 &[],
             ),
             tool(
+                "usage_limits",
+                "The user's plan usage limits per agent account (5-hour, weekly…): percent used and when each resets.",
+                json!({}),
+                &[],
+            ),
+            tool(
                 "app_navigate",
                 "Show the user something.",
                 json!({ "target": { "type": "string", "description": "home, mission control, settings [page], project <name> or chat <name>." } }),
@@ -731,6 +779,10 @@ impl ChatTools {
                     if budget.is_reached() { " (budget reached)" } else { "" }
                 ));
                 Ok(out)
+            }
+            "usage_limits" => {
+                let now = bhippi_protocol::now_ms() / 1000;
+                Ok(usage_lines(&self.ops.usage_limits(), now))
             }
             "app_navigate" => {
                 let target = parse_nav_target(&required(args, "target", name)?)?;
@@ -1034,6 +1086,26 @@ impl CoreChatOps {
 }
 
 impl ChatOps for CoreChatOps {
+    fn usage_limits(&self) -> Vec<(String, bhippi_protocol::LimitsSnapshot)> {
+        let readings = self.hub.with_store(|s| s.all_usage_limits()).unwrap_or_default();
+        readings
+            .into_iter()
+            .map(|(key, snapshot)| {
+                let agent = self.hub.agent_name(&snapshot.agent_id);
+                let account = if key.ends_with(":default") {
+                    "own sign-in".to_string()
+                } else {
+                    self.hub
+                        .with_store(|s| s.account(&key))
+                        .ok()
+                        .flatten()
+                        .map_or_else(|| key.clone(), |a| a.shown_name())
+                };
+                (format!("{agent} · {account}"), snapshot)
+            })
+            .collect()
+    }
+
     fn peers(&self, chat_id: &str, limit: usize) -> Result<(Vec<PeerInfo>, usize), String> {
         self.hub.peers(chat_id, limit).map_err(|e| e.to_string())
     }
@@ -1500,9 +1572,11 @@ mod tests {
             names(&listed)[..4],
             ["handoff_create", "subchat_wait", "subchat_list", "project_list"]
         );
-        assert_eq!(listed.len(), 14);
+        assert_eq!(listed.len(), 15);
         assert!(!names(&listed).contains(&"subchat_spawn"));
-        for name in ["project_continue", "app_state", "app_navigate", "chat_command"] {
+        for name in
+            ["project_continue", "app_state", "usage_limits", "app_navigate", "chat_command"]
+        {
             assert!(names(&listed).contains(&name), "{name}");
         }
 
@@ -1805,6 +1879,26 @@ mod tests {
         let (error, text) =
             call(&s.tools, &s.lead, "chat_spawn", json!({ "project": "Shop", "brief": "three" }));
         assert!(!error, "{text}");
+    }
+
+    #[test]
+    fn usage_lines_name_each_window_and_its_reset() {
+        let now = 1_000_000;
+        let snapshot = bhippi_protocol::LimitsSnapshot {
+            agent_id: "claude".into(),
+            plan: Some("Max".into()),
+            windows: vec![bhippi_protocol::LimitWindow {
+                kind: "five_hour".into(),
+                label: "5-hour limit".into(),
+                used_pct: 71.,
+                resets_at: Some(now + 90 * 60),
+            }],
+            updated_at_ms: now * 1000,
+        };
+        let text = super::usage_lines(&[("Claude Code · Work".into(), snapshot)], now);
+        assert!(text.contains("Claude Code · Work (Max)"), "{text}");
+        assert!(text.contains("5-hour limit: 71% used, resets in 1h 30m"), "{text}");
+        assert!(super::usage_lines(&[], now).contains("No usage-limit readings yet"));
     }
 
     #[test]

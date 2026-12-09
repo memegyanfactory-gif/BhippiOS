@@ -464,6 +464,9 @@ impl Workspace {
     ) -> impl IntoElement {
         bhippi_ui::render_stats::count("sidebar");
         let (nav, panel) = self.sidebar_openness(Instant::now());
+        // Multi-chat beside the labelled nav column: the working chats sit
+        // under each project's row, so no panel takes width.
+        let panel = if self.multi_inline(cx) { 0. } else { panel };
         self.connector.clear();
         // The connector's tile end is on whichever nav layout shows most.
         let labels_lead = nav >= 0.5;

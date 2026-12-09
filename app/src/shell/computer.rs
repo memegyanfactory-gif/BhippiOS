@@ -350,15 +350,19 @@ impl Shell {
         )
     }
 
-    /// While an agent is in control, the app window shows what the
-    /// overlay shows over other apps: a green glow round the edges with
-    /// two comets travelling round it, and the status pill with Stop. The
-    /// smoke run's preview adds a looping click ripple.
+    /// The in-window copy of the overlay (a green glow round the edges with
+    /// comets, and the status pill with Stop). Only the smoke run's preview
+    /// draws it now: while an agent is in control, the full-screen overlay
+    /// (topmost, over every app including this window) is the one and only
+    /// indicator, so two never show at once.
     pub(super) fn render_computer_strip(
         &self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if !self.computer.demo {
+            return None;
+        }
         self.computer.controlling.as_ref()?;
         window.request_animation_frame();
         let t = self.computer.since.map_or(0., |s| s.elapsed().as_secs_f32());

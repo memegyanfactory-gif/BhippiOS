@@ -5,43 +5,64 @@ Checkboxes: `- [ ]` not done, `- [x]` done, with evidence after it.
 
 ## U1. Sidebar: working projects
 Owner: "the animation doesn't look nice … a light rotating around the projects … make the working projects panel sit underneath the project so it doesn't use that space … professional."
-- [ ] U1.1 Remove the light that rotates around a working project's tile. Replace it with a calm, professional signal: a small steady green status dot on the tile, with a slow, subtle breathing glow only while an agent is working.
-- [ ] U1.2 Remove the separate "Working projects" column beside the sidebar.
-- [ ] U1.3 Show a working project's running chats **underneath that project's row** in the Projects list (indented, with status dots and "› N more"), so no extra width is used.
-- [ ] U1.4 Connector lines: short, tidy git-graph lines from the project row to its chat rows, drawn once (no moving light).
-- [ ] U1.5 Motion follows the app's standard timing; respects "reduce motion".
+- [x] U1.1 Remove the light that rotates around a working project's tile. Replace it with a calm, professional signal: a small steady green status dot on the tile, with a slow, subtle breathing glow only while an agent is working.
+- [x] U1.2 Remove the separate "Working projects" column beside the sidebar.
+- [x] U1.3 Show a working project's running chats **underneath that project's row** in the Projects list (indented, with status dots and "› N more"), so no extra width is used.
+- [x] U1.4 Connector lines: short, tidy git-graph lines from the project row to its chat rows, drawn once (no moving light).
+- [x] U1.5 Motion follows the app's standard timing; respects "reduce motion".
 - [ ] U1.6 Smoke screenshot of the sidebar with two working projects.
 
 ## U2. Computer use
 Owner: "two computer uses at once, one inside the app and one outside … show it full screen, not inside the app … a glow behind the mouse … the AI can use the computer properly."
-- [ ] U2.1 Only one computer-use indicator ever shows: the full-screen overlay. Remove or suppress the in-app one while the full-screen overlay is active.
+- [x] U2.1 Only one computer-use indicator ever shows: the full-screen overlay. Remove or suppress the in-app one while the full-screen overlay is active.
 - [ ] U2.2 The overlay covers every monitor the AI acts on, is click-through, and never blocks input.
-- [ ] U2.3 A soft glow follows the cursor while the AI moves the mouse; the AI's mouse moves are smoothly animated so the user can follow them.
+- [x] U2.3 A soft glow follows the cursor while the AI moves the mouse; the AI's mouse moves are smoothly animated so the user can follow them.
 - [ ] U2.4 Computer-use reliability improvements (see code notes below).
 - [ ] U2.5 Tests for overlay state (one active indicator) and cursor-glow lifecycle.
 
 ## U3. Chat transcript
 Owner: "two task cards in a single chat … both become empty … when the upper one scrolls off, the lower one shows … scrolling should be very nice."
-- [ ] U3.1 Fix empty task cards when a chat has more than one task card.
+- [x] U3.1 Fix empty task cards when a chat has more than one task card.
 - [ ] U3.2 Check the transcript scrolls smoothly with many cards; no blank frames.
-- [ ] U3.3 Regression test: two task cards in one transcript both render rows.
+- [x] U3.3 Regression test: two task cards in one transcript both render rows.
 
 ## U4. Orchestrator
 Owner: "after some time it starts blinking … it didn't know my session limits."
-- [ ] U4.1 Find and fix the blinking.
-- [ ] U4.2 Give the Orchestrator a tool (and context) that returns current usage and limits per agent and account (5-hour, weekly, reset times).
+- [x] U4.1 Find and fix the blinking.
+- [x] U4.2 Give the Orchestrator a tool (and context) that returns current usage and limits per agent and account (5-hour, weekly, reset times).
 - [ ] U4.3 Test: the tool returns the same numbers the usage ring shows.
 
 ## U5. Usage ring
 Owner: "it shows the other Claude account's limit … whatever is running or switched automatically should show that account's limit."
-- [ ] U5.1 The ring shows the usage of the account the chat is actually using right now, including after automatic account switches.
+- [x] U5.1 The ring shows the usage of the account the chat is actually using right now, including after automatic account switches.
 - [ ] U5.2 Test: two accounts, switch, ring follows.
-- [ ] U5.3 Owner (2026-12-10): the ring is always shown, for **every** provider (Antigravity/Gemini, Codex, OpenCode, Grok, Kimi …), accurate to that provider. Where a provider exposes limits, show them like Claude's; where it exposes only token usage, show that; where nothing is available, the ring says so on hover instead of disappearing.
+- [x] U5.3 Owner (2026-12-10): the ring is always shown, for **every** provider (Antigravity/Gemini, Codex, OpenCode, Grok, Kimi …), accurate to that provider. Where a provider exposes limits, show them like Claude's; where it exposes only token usage, show that; where nothing is available, the ring says so on hover instead of disappearing.
 - [ ] U5.4 Test per provider: ring data source chosen correctly.
+
+## U7. Background tasks for every provider
+Owner (2026-12-10, screenshot of an Antigravity chat running `python -m pytest` while Background tasks showed only "Finished 4"): "for each provider it shows perfectly and works perfectly, like Claude."
+- [x] U7.1 Commands an agent is running (any provider: ACP agents such as Antigravity, Codex, OpenCode …) show in Background tasks as running, with their command line and elapsed time, and move to Finished when they end.
+- [ ] U7.2 Test: an ACP-style in-progress command tool call appears as a running task and finishes with the tool result.
+
+## U8. Every provider as good as Claude
+Owner (2026-12-10): "if there are other issues like this for any provider — Codex, Antigravity, Claude, Grok, OpenCode — make sure everything is fixed and works accurately, from planning to thinking to background tasks to creating PRs."
+- [ ] U8.1 Parity audit: a matrix of every feature × provider (plans, thinking, tools, diffs, background tasks, usage, limits, permissions, models, resume/stop, commands, images, errors, PRs) with gaps listed below.
+- [ ] U8.2 Fix every gap the provider's protocol allows; where a CLI does not offer the data, the UI says so instead of showing nothing.
+- [ ] U8.3 Tests per adapter for each fixed gap.
 
 ## U6. Ship
 - [ ] U6.1 fmt, clippy, tests, smoke pass.
 - [ ] U6.2 Commit and push.
 
 ## Code notes
-(Filled in while fixing: file paths, root causes, what changed.)
+- **U1** `app/src/workspace/aurora.rs`: the orbiting lights and flowing bands are gone; the tile ring and guide line now only breathe slowly (2.6 s). `sidebar.rs`: the flowing line linking working projects is removed; in Multi-chat with the labelled sidebar, `render_inline_chats` (`multi_panel.rs`) puts each project's busy chats under its row, and `render_sidebar` gives the panel no width (`multi_inline`). Beside the icon rail the old panel still shows (the rail has no room for names).
+- **U2** Root cause of the double indicator: `app/src/shell/computer.rs` drew an in-window copy of the overlay whenever an agent was in control, on top of the native full-screen overlay. It now draws only for the smoke preview. `crates/bhippi-computer/src/control.rs`: the pointer glides (eased, ≤320 ms) instead of teleporting; clicks get a settle and human gaps (double-clicks register reliably). `overlay.rs`: a soft green halo follows the pointer while in control. Still open for later: overlay covers the primary monitor only; screenshots are GDI; no UI Automation element targeting (listed in the engine-independent backlog below).
+- **U3** Root cause: one `PlanMotion` per chat view; two live task lists in a turn reset it every frame, so every row stayed at opacity 0. Now one per list (`plan_motion_for`, `plan_card.rs`), with a regression test.
+- **U4** Blinking: the same task-list bug inside the Orchestrator's compact view (it draws every live list in the transcript). Limits: new Orchestrator tool `usage_limits` (`crates/bhippi-mcp/src/chats.rs`) reading every stored reading with account names and reset times.
+- **U5** `app/src/workspace.rs` `chat_limits`: between turns, if the chat's stored account is used up or signed out, the ring shows the account the next turn will use (the automatic switch). `limits_popover.rs` + `bhippi-protocol::known_context_window`: providers that report tokens but no window size (Antigravity, other ACP agents) now show context use in the ring and popover; providers that report no plan limits say so in the popover.
+
+## Backlog found while fixing (not yet planned in detail)
+- [ ] Computer use on every monitor (overlay and screenshots), per-monitor DPI.
+- [ ] Faster capture (DXGI desktop duplication) and an optional screenshot after each action.
+- [ ] UI Automation element tree and click-by-name tools; drag, hold-key, region zoom tools.
+- [ ] Antigravity quota: read real plan quota if the CLI exposes it (`agy` `/usage`, `/credits`) [unverified].

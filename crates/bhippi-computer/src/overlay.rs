@@ -253,6 +253,11 @@ struct State {
     pill: Layer,
     edges: Vec<Layer>,
     ripple: Option<Layer>,
+    /// A soft green glow under the pointer while the agent is in control,
+    /// so the person watching sees where it is (drawn once, moved each frame).
+    halo: Option<Layer>,
+    /// Where the halo was last put (pointer position), to skip idle moves.
+    halo_at: Option<(i32, i32)>,
     /// The latest click: when, and where (screen pixels).
     click: Option<(Instant, i32, i32)>,
     since: Instant,
@@ -304,6 +309,11 @@ fn run(tx: &mpsc::Sender<Result<isize, String>>, on_stop: OnStop) {
     .collect();
     let rsize = ((glow::RIPPLE_MAX_PX + 8.) * 2. * scale).round() as i32;
     let ripple = Layer::new(glow_class, WS_EX_TRANSPARENT, 0, 0, rsize, rsize);
+    let hsize = (HALO_PX * scale).round() as i32;
+    let halo = Layer::new(glow_class, WS_EX_TRANSPARENT, 0, 0, hsize, hsize).map(|mut layer| {
+        draw_halo(&mut layer.dib);
+        layer
+    });
     let (pw, ph) = ((PILL_W * scale).round() as i32, (PILL_H * scale).round() as i32);
     let Some(mut pill) = Layer::new(
         w!("BhippiComputerPill"),
@@ -324,6 +334,8 @@ fn run(tx: &mpsc::Sender<Result<isize, String>>, on_stop: OnStop) {
             pill,
             edges,
             ripple,
+            halo,
+            halo_at: None,
             click: None,
             since: Instant::now(),
             screen: (sw as f32, sh as f32),
@@ -384,6 +396,10 @@ unsafe extern "system" fn pill_proc(
                     if let Some(ripple) = &s.ripple {
                         ripple.show(false);
                     }
+                    if let Some(halo) = &s.halo {
+                        halo.show(false);
+                    }
+                    s.halo_at = None;
                     s.click = None;
                     s.pill.show(false);
                 }
@@ -461,6 +477,16 @@ fn frame(s: &mut State) {
         }
         edge.present();
     }
+    // The halo follows the pointer (the agent's, while it is in control).
+    if let (Some(halo), Some((px, py))) = (&mut s.halo, crate::control::cursor_pos())
+        && s.halo_at != Some((px, py))
+    {
+        halo.x = px - halo.dib.w / 2;
+        halo.y = py - halo.dib.h / 2;
+        halo.present();
+        halo.show(true);
+        s.halo_at = Some((px, py));
+    }
     let Some(ripple) = &mut s.ripple else { return };
     let Some((at, cx, cy)) = s.click else { return };
     let rt = at.elapsed().as_secs_f32();
@@ -481,6 +507,32 @@ fn frame(s: &mut State) {
     ripple.y = cy - size / 2;
     ripple.present();
     ripple.show(true);
+}
+
+/// The pointer halo's size, in pixels at 100 % scale.
+const HALO_PX: f32 = 64.;
+
+/// The halo's alpha at distance `r` (0 centre, 1 edge): a soft green glow
+/// that fades to nothing, with a faint brighter ring so it reads on light
+/// and dark backgrounds alike.
+pub fn halo_alpha(r: f32) -> f32 {
+    if r >= 1. {
+        return 0.;
+    }
+    let glow = (1. - r).powi(2) * 0.42;
+    let ring = (1. - ((r - 0.42) / 0.07).powi(2)).max(0.) * 0.35;
+    (glow + ring).min(0.75)
+}
+
+/// Draws the halo once into its window's pixels.
+fn draw_halo(dib: &mut Dib) {
+    let size = dib.w;
+    let half = size as f32 / 2.;
+    for (i, px) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % size) as f32 + 0.5 - half, (i as i32 / size) as f32 + 0.5 - half);
+        let r = (x * x + y * y).sqrt() / half;
+        px.copy_from_slice(&glow::green_bgra(halo_alpha(r)));
+    }
 }
 
 /// The pill: a dark capsule with a green dot, the words and a Stop button.

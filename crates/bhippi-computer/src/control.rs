@@ -292,10 +292,45 @@ fn key(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS) -> INPUT {
     }
 }
 
-/// Moves the pointer to a point on the primary monitor.
-pub fn move_to(x: i32, y: i32) -> Result<(), String> {
+/// Moves the pointer straight to a point on the primary monitor.
+fn jump_to(x: i32, y: i32) -> Result<(), String> {
     let (ax, ay) = crate::guard::to_absolute((x, y), primary_size());
     send(&[mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)])
+}
+
+/// One glide step.
+const GLIDE_STEP: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// How long a glide over `distance` pixels takes: quick for short hops,
+/// never long enough to feel slow.
+pub fn glide_ms(distance: f32) -> f32 {
+    if distance < 4. { 0. } else { (110. + distance * 0.22).min(320.) }
+}
+
+/// Ease in and out (smoothstep), `t` in 0–1.
+pub fn ease_in_out(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// Glides the pointer to a point (eased, a few hundred milliseconds at
+/// most) so the person watching can follow where the agent goes.
+fn glide_to(x: i32, y: i32) -> Result<(), String> {
+    let Some((sx, sy)) = cursor_pos() else { return jump_to(x, y) };
+    let (dx, dy) = ((x - sx) as f32, (y - sy) as f32);
+    let ms = glide_ms((dx * dx + dy * dy).sqrt());
+    let steps = (ms / GLIDE_STEP.as_millis() as f32).ceil() as u32;
+    for i in 1..steps {
+        let e = ease_in_out(i as f32 / steps as f32);
+        jump_to(sx + (dx * e).round() as i32, sy + (dy * e).round() as i32)?;
+        std::thread::sleep(GLIDE_STEP);
+    }
+    jump_to(x, y)
+}
+
+/// Moves the pointer to a point on the primary monitor (gliding there).
+pub fn move_to(x: i32, y: i32) -> Result<(), String> {
+    glide_to(x, y)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -318,24 +353,30 @@ impl Button {
 
 /// Moves to a point and clicks `count` times.
 pub fn click(x: i32, y: i32, button: Button, count: u32) -> Result<(), String> {
-    let (ax, ay) = crate::guard::to_absolute((x, y), primary_size());
     let (down, up) = match button {
         Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
         Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
         Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
     };
-    let mut inputs = vec![mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)];
-    for _ in 0..count.clamp(1, 3) {
-        inputs.push(mouse(down, 0, 0, 0));
-        inputs.push(mouse(up, 0, 0, 0));
+    glide_to(x, y)?;
+    // A short settle so hover effects and tooltips catch up, then each
+    // click with a human gap (well inside the double-click time).
+    std::thread::sleep(std::time::Duration::from_millis(40));
+    for n in 0..count.clamp(1, 3) {
+        if n > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(45));
+        }
+        send(&[mouse(down, 0, 0, 0)])?;
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        send(&[mouse(up, 0, 0, 0)])?;
     }
-    send(&inputs)
+    Ok(())
 }
 
 /// Scrolls at a point: `dy` notches down (negative: up), `dx` right.
 pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
-    let (ax, ay) = crate::guard::to_absolute((x, y), primary_size());
-    let mut inputs = vec![mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, ax, ay, 0)];
+    glide_to(x, y)?;
+    let mut inputs = Vec::new();
     if dy != 0 {
         inputs.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, -dy.clamp(-50, 50) * 120));
     }
@@ -485,4 +526,20 @@ pub fn press_while(combos: &[crate::keys::Combo], go_on: &dyn Fn() -> bool) -> R
         send(&inputs)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod glide_tests {
+    use super::{ease_in_out, glide_ms};
+
+    #[test]
+    fn glides_are_short_and_eased() {
+        assert_eq!(glide_ms(2.), 0., "tiny hops jump");
+        assert!(glide_ms(100.) > 100. && glide_ms(100.) < 160.);
+        assert_eq!(glide_ms(5000.), 320., "never longer than a third of a second");
+        assert_eq!(ease_in_out(0.), 0.);
+        assert_eq!(ease_in_out(1.), 1.);
+        assert!((ease_in_out(0.5) - 0.5).abs() < 1e-6);
+        assert!(ease_in_out(0.1) < 0.1, "starts slow");
+    }
 }

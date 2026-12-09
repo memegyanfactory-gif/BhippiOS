@@ -38,12 +38,21 @@ impl ChatView {
 
     /// What the ring shows now.
     fn ring_value(&self, now: i64) -> RingValue {
-        let context = self
-            .transcript
-            .usage()
-            .and_then(|usage| usage.context_fraction())
-            .map(|fraction| fraction * 100.);
+        let context = self.context_reading().map(|(_, _, fraction)| fraction * 100.);
         RingValue::pick(self.limits.snapshot.as_ref(), context, now)
+    }
+
+    /// Context use now: tokens used, the window, and the share (0–1). When
+    /// the CLI gives tokens but no window size (several ACP agents,
+    /// Antigravity among them), the model's known size is used.
+    fn context_reading(&self) -> Option<(u64, u64, f64)> {
+        let usage = self.transcript.usage()?;
+        let used = usage.context_used.or(usage.input_tokens)?;
+        let limit = usage.context_limit.filter(|l| *l > 0).or_else(|| {
+            let choice = self.picker.choice()?;
+            bhippi_protocol::known_context_window(&choice.agent_id, choice.model.as_deref())
+        })?;
+        Some((used, limit, (used as f64 / limit as f64).clamp(0.0, 1.0)))
     }
 
     /// The small round meter left of the mic: the fullest limit window's
@@ -243,14 +252,11 @@ impl ChatView {
     /// "Context · 102k / 200k tokens · 51%", or a note before any reading.
     fn render_context_meter(&self, theme: &Theme) -> Div {
         let usage = self.transcript.usage();
-        match usage.and_then(|u| u.context_fraction().map(|f| (u, f * 100.))) {
-            Some((usage, pct)) => {
-                let detail: SharedString = match (usage.context_used, usage.context_limit) {
-                    (Some(used), Some(limit)) => {
-                        format!("{} / {} tokens", tokens_short(used), tokens_short(limit)).into()
-                    }
-                    _ => SharedString::default(),
-                };
+        match self.context_reading() {
+            Some((used, limit, fraction)) => {
+                let pct = fraction * 100.;
+                let detail: SharedString =
+                    format!("{} / {} tokens", tokens_short(used), tokens_short(limit)).into();
                 meter_row("Context", detail, pct, bhippi_protocol::percent_floor(pct), theme)
             }
             None => div()

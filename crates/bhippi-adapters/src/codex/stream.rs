@@ -118,6 +118,10 @@ pub(crate) struct Translator {
     tools: HashMap<String, ToolInfo>,
     /// Tool calls started and not yet ended, in start order.
     open_tools: Vec<String>,
+    /// Running commands shown as background tasks: item id → started (Unix
+    /// ms). Only the chat's own thread does this (`nested` is a sub-agent's).
+    command_tasks: HashMap<String, i64>,
+    nested: bool,
     /// The thread's cumulative usage as last reported (`tokenUsage.total`).
     known_total: Option<Tokens>,
     /// Usage before the current turn, and the turn's latest reading.
@@ -295,6 +299,18 @@ impl Translator {
         out.push(AgentEvent::ToolEnd { tool_call_id: id.to_owned(), ok, output });
     }
 
+    /// A command shown as a background task ended: it moves to Finished.
+    fn end_command_task(&mut self, id: &str, status: TaskStatus, out: &mut Vec<AgentEvent>) {
+        if let Some(started) = self.command_tasks.remove(id) {
+            out.push(AgentEvent::TaskEnded {
+                task_id: format!("cmd-{id}"),
+                status,
+                duration_ms: u64::try_from(bhippi_protocol::now_ms().saturating_sub(started)).ok(),
+                summary: None,
+            });
+        }
+    }
+
     fn on_item(&mut self, item: &Value, completed: bool, out: &mut Vec<AgentEvent>) {
         let Some(id) = item.get("id").and_then(Value::as_str) else { return };
         let text = |k: &str| item.get(k).and_then(Value::as_str);
@@ -339,12 +355,34 @@ impl Translator {
                 let command = text("command").unwrap_or_default();
                 let info = tool(ToolKind::Bash, map::one_line(command));
                 self.start_tool(id, info, Some(command.to_owned()).filter(|c| !c.is_empty()), out);
+                if !completed
+                    && !self.nested
+                    && status == Some("inProgress")
+                    && !self.command_tasks.contains_key(id)
+                {
+                    let started = bhippi_protocol::now_ms();
+                    self.command_tasks.insert(id.to_owned(), started);
+                    out.push(AgentEvent::TaskStarted {
+                        task_id: format!("cmd-{id}"),
+                        kind: TaskKind::Command,
+                        description: map::one_line(command),
+                        subagent_type: None,
+                        model: None,
+                        started_at_ms: Some(started),
+                        stoppable: false,
+                    });
+                }
                 if completed {
                     let exit_ok =
                         item.get("exitCode").and_then(Value::as_i64).is_none_or(|c| c == 0);
                     let ok = status == Some("completed") && exit_ok;
                     let output = text("aggregatedOutput").map(str::to_owned);
                     self.end_tool(id, ok, output, out);
+                    self.end_command_task(
+                        id,
+                        if ok { TaskStatus::Completed } else { TaskStatus::Failed },
+                        out,
+                    );
                 }
             }
             "fileChange" => {
@@ -475,7 +513,7 @@ impl Translator {
             return;
         }
         let sub = self.subagents.entry(thread.to_owned()).or_insert_with(|| {
-            let mut tr = Translator::default();
+            let mut tr = Translator { nested: true, ..Translator::default() };
             tr.set_thread(thread);
             SubAgent {
                 task_id: String::new(),
@@ -715,6 +753,10 @@ impl Translator {
         }
         for tool_call_id in std::mem::take(&mut self.open_tools) {
             out.push(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
+        }
+        let running: Vec<String> = self.command_tasks.keys().cloned().collect();
+        for id in running {
+            self.end_command_task(&id, TaskStatus::Stopped, out);
         }
         self.tools.clear();
         self.reasoning.clear();
@@ -1147,9 +1189,14 @@ mod tests {
                 .contains(&AgentEvent::MessageDone { message_id: "m".into(), text: "half".into() })
         );
         assert_eq!(
-            events.last(),
-            Some(&AgentEvent::ToolEnd { tool_call_id: "c2".into(), ok: false, output: None })
+            events[events.len() - 2],
+            AgentEvent::ToolEnd { tool_call_id: "c2".into(), ok: false, output: None }
         );
+        // The running command showed as a background task and is stopped.
+        assert!(events.iter().any(|e| matches!(e,
+            AgentEvent::TaskStarted { task_id, kind: TaskKind::Command, .. } if task_id == "cmd-c2")));
+        assert!(matches!(events.last(),
+            Some(AgentEvent::TaskEnded { task_id, status: TaskStatus::Stopped, .. }) if task_id == "cmd-c2"));
     }
 
     #[test]
