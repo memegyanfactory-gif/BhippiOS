@@ -2,6 +2,8 @@
 
 Read `docs/HANDOFF.md` first. It has the project summary, the owner's rules and the checks to run before every commit.
 
+**Finding code: read `docs/CODEMAP.md` before searching.** It lists every crate and every Rust file with its purpose and main public items, so you can go straight to the right file. It is generated: after adding, moving or renaming files run `cargo xtask codemap` and commit the result (`cargo xtask codemap --check` says whether it is stale).
+
 ## Plans: the source of truth for big work
 
 | Plan | Read it when |

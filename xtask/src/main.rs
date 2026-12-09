@@ -15,6 +15,8 @@
 //!   version, runs fmt, clippy and the tests, commits "Release vX.Y.Z" and
 //!   tags it locally; prints the push command, never pushes (see `release`).
 //! - `icon`: builds the checked-in `.ico` and in-app brand images from the 3D renders (see `icon`).
+//! - `codemap [--check]`: writes `docs/CODEMAP.md`, the map of every crate and
+//!   file for AI agents (see `codemap`); `--check` fails when it is stale.
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -23,6 +25,7 @@ use std::process::{Command, ExitCode};
 
 use bhippi_updater::verify;
 
+mod codemap;
 mod icon;
 mod release;
 
@@ -37,8 +40,9 @@ fn main() -> ExitCode {
         Some("release") => release::parse_args(&args[1..])
             .and_then(|(version, options)| release::run(&root(), &version, &options)),
         Some("icon") => icon::make(&root()).map(|path| println!("wrote {}", path.display())),
+        Some("codemap") => codemap::run(&root(), &args[1..]),
         _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
-                  release <version> [--dry-run] [--skip-checks] | icon"
+                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check]"
             .into()),
     };
     match result {
