@@ -224,11 +224,22 @@ pub fn render_with(
     empty_view(visual(copy.art), copy.title, &detail, Some(action.into_any_element()), theme)
 }
 
-/// Agents that tell Bhippi about their background work (subagents and
-/// background commands): Claude Code, Codex (its sub-agent threads) and the
-/// demo agent. ACP agents do not report it.
+/// Agents whose work shows in Background tasks: every built-in one. Claude
+/// Code (subagents, background commands), Codex (sub-agent threads, the
+/// commands it runs) and ACP agents (the commands they run). Only unknown
+/// custom agents may report nothing.
 pub fn reports_tasks(agent_id: &str) -> bool {
-    matches!(agent_id, "claude" | "codex" | crate::workspace::DEMO_AGENT)
+    matches!(
+        agent_id,
+        "claude"
+            | "codex"
+            | "antigravity"
+            | "opencode"
+            | "grok"
+            | "kimi"
+            | "gemini"
+            | crate::workspace::DEMO_AGENT
+    )
 }
 
 /// The Background tasks empty state's explanation for a chat's agent:
@@ -311,10 +322,12 @@ mod tests {
     }
 
     #[test]
-    fn acp_agents_say_they_do_not_report_tasks() {
+    fn built_in_agents_report_tasks_and_unknown_ones_say_not() {
         assert_eq!(tasks_detail("claude", "Claude Code"), None);
         assert_eq!(tasks_detail("codex", "Codex"), None);
-        let gemini = tasks_detail("gemini", "Gemini").unwrap();
-        assert!(gemini.starts_with("Not reported by Gemini."), "{gemini}");
+        assert_eq!(tasks_detail("antigravity", "Antigravity"), None);
+        assert_eq!(tasks_detail("gemini", "Gemini"), None);
+        let custom = tasks_detail("my-agent", "My agent").unwrap();
+        assert!(custom.starts_with("Not reported by My agent."), "{custom}");
     }
 }

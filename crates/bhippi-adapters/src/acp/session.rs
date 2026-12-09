@@ -227,6 +227,23 @@ pub(crate) fn is_auth_error(e: &RpcError) -> bool {
     .any(|hint| message.contains(hint))
 }
 
+/// Whether an agent's error message says a plan or rate limit was hit (ACP
+/// has no code for it; Gemini-based agents say `RESOURCE_EXHAUSTED` / 429,
+/// others "quota" or "usage limit").
+pub(crate) fn limit_reason(message: &str) -> Option<ExhaustedReason> {
+    let m = message.to_lowercase();
+    let has = |hints: &[&str]| hints.iter().any(|h| m.contains(h));
+    if has(&["rate limit", "rate-limit", "ratelimit", "too many requests", "429"]) {
+        Some(ExhaustedReason::RateLimit)
+    } else if has(&["resource_exhausted", "resource exhausted", "quota", "out of credits"]) {
+        Some(ExhaustedReason::Quota)
+    } else if has(&["usage limit", "limit reached", "limit exceeded"]) {
+        Some(ExhaustedReason::UsageLimit)
+    } else {
+        None
+    }
+}
+
 fn describe(method: &str, error: CallError, timeout: Duration) -> HandshakeError {
     match error {
         CallError::Rpc(e) => {
@@ -650,8 +667,10 @@ impl Session {
             if let Some(turn) = self.turn.as_mut() {
                 turn.break_text();
             }
-            let info =
-                ToolInfo { kind: map::tool_kind(kind), title: title.unwrap_or("Tool").to_owned() };
+            let info = ToolInfo {
+                kind: map::tool_kind_titled(kind, title),
+                title: title.unwrap_or("Tool").to_owned(),
+            };
             if !open {
                 self.emit(AgentEvent::ToolStart {
                     tool_call_id: id.to_owned(),
@@ -764,9 +783,18 @@ impl Session {
             .or_else(|| map::compact_json(tool_call.get("rawInput")));
         let options = map::permission_options(params.get("options").unwrap_or(&Value::Null));
 
+        // Plan mode on an agent without a plan mode of its own: Bhippi keeps
+        // it read-only itself by refusing edits and commands.
+        let client_plan = self.mode == PermissionMode::Plan
+            && map::find_mode(&self.modes, PermissionMode::Plan).is_none();
         let automatic = match self.mode {
             PermissionMode::FullAuto => Some(ApprovalDecision::AllowOnce),
             PermissionMode::AutoEdit if kind == ToolKind::Edit => Some(ApprovalDecision::AllowOnce),
+            PermissionMode::Plan
+                if client_plan && matches!(kind, ToolKind::Edit | ToolKind::Bash) =>
+            {
+                Some(ApprovalDecision::Deny)
+            }
             _ => None,
         };
         if let Some(decision) = automatic
@@ -951,11 +979,15 @@ impl Session {
             }
             TurnEnd::Answered(Err(e)) => {
                 self.warn(format!("{}: {e}", self.name));
-                if is_auth_error(&e) {
-                    self.emit(AgentEvent::AccountExhausted {
-                        reason: ExhaustedReason::AuthExpired,
-                        resets_at: None,
-                    });
+                let reason = if is_auth_error(&e) {
+                    Some(ExhaustedReason::AuthExpired)
+                } else {
+                    limit_reason(&e.message)
+                };
+                if let Some(reason) = reason {
+                    // Lets account switching move the chat to another
+                    // account, as it does for Claude and Codex.
+                    self.emit(AgentEvent::AccountExhausted { reason, resets_at: None });
                 }
                 self.status(ChatStatus::Error);
             }
@@ -996,6 +1028,12 @@ impl Session {
                 json!({ "sessionId": self.session_id, "modeId": mode_id }),
             );
             self.calls.insert(id, Call::Setting("change the mode"));
+        } else if mode == PermissionMode::Plan {
+            self.warn(format!(
+                "{} has no plan mode of its own; Bhippi refuses its edits and commands while \
+                 Plan mode is on.",
+                self.name
+            ));
         }
     }
 }
@@ -1004,5 +1042,21 @@ async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::{ExhaustedReason, limit_reason};
+
+    #[test]
+    fn limit_messages_are_recognised() {
+        assert_eq!(limit_reason("429 Too Many Requests"), Some(ExhaustedReason::RateLimit));
+        assert_eq!(
+            limit_reason("RESOURCE_EXHAUSTED: quota exceeded for model"),
+            Some(ExhaustedReason::Quota)
+        );
+        assert_eq!(limit_reason("Daily usage limit reached"), Some(ExhaustedReason::UsageLimit));
+        assert_eq!(limit_reason("file not found"), None);
     }
 }

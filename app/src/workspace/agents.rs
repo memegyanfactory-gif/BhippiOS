@@ -185,12 +185,17 @@ pub fn sign_in_args(agent_id: &str) -> Vec<String> {
 }
 
 /// The arguments that reopen a chat's own session in the agent's CLI, when
-/// the CLI can resume one by id (Claude Code `--resume <id>`, Codex
-/// `resume <id>`); else none, and the CLI starts fresh.
+/// the CLI can resume one by id (flags from each CLI's docs, see
+/// `docs/cli-spike.md`); else none, and the CLI starts fresh. For the ACP
+/// agents the session id Bhippi holds is the one their ACP server gave,
+/// which the docs say their CLIs resume [unverified for Grok].
 pub fn resume_args(agent_id: &str, native_session_id: Option<&str>) -> Vec<String> {
     match (agent_id, native_session_id) {
         ("claude", Some(id)) => vec!["--resume".into(), id.into()],
         ("codex", Some(id)) => vec!["resume".into(), id.into()],
+        ("antigravity", Some(id)) => vec!["--conversation".into(), id.into()],
+        ("gemini" | "grok", Some(id)) => vec!["--resume".into(), id.into()],
+        ("kimi", Some(id)) => vec!["--session".into(), id.into()],
         _ => Vec::new(),
     }
 }
@@ -528,6 +533,8 @@ mod tests {
         assert_eq!(resume_args("claude", Some("s1")), ["--resume", "s1"]);
         assert_eq!(resume_args("codex", Some("t1")), ["resume", "t1"]);
         assert!(resume_args("claude", None).is_empty());
-        assert!(resume_args("gemini", Some("x")).is_empty());
+        assert_eq!(resume_args("antigravity", Some("c1")), ["--conversation", "c1"]);
+        assert_eq!(resume_args("kimi", Some("k1")), ["--session", "k1"]);
+        assert!(resume_args("opencode", Some("x")).is_empty());
     }
 }

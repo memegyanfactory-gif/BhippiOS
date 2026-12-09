@@ -46,7 +46,11 @@ Owner (2026-12-10, screenshot of an Antigravity chat running `python -m pytest` 
 
 ## U8. Every provider as good as Claude
 Owner (2026-12-10): "if there are other issues like this for any provider — Codex, Antigravity, Claude, Grok, OpenCode — make sure everything is fixed and works accurately, from planning to thinking to background tasks to creating PRs."
-- [ ] U8.1 Parity audit: a matrix of every feature × provider (plans, thinking, tools, diffs, background tasks, usage, limits, permissions, models, resume/stop, commands, images, errors, PRs) with gaps listed below.
+Audit result (2026-12-10), what was fixed now and what remains:
+- Fixed: ACP agents' quota and rate-limit errors now trigger account switching (`limit_reason`); MCP tools from ACP agents are labelled MCP; ACP image capability reported correctly; Plan mode on an ACP agent without its own plan mode is enforced by Bhippi (edits and commands refused, with a notice); Codex compaction is marked in the transcript; Background tasks no longer says ACP agents report nothing; "open in terminal" resumes Antigravity, Gemini, Grok and Kimi sessions; commands of Codex and ACP agents show as background tasks.
+- Remaining (protocol support unverified or larger work): Codex rewind/fork (`thread/revert`, `thread/fork`); a Codex slash-command list; ACP steering (ACP allows one prompt at a time; messages are queued, shown as queued); ACP plan-limit readings (no documented method); stopping a single running command for Codex/ACP; Claude-only extras (activity line, turn summary, plan approval card, question tool).
+
+- [x] U8.1 Parity audit: a matrix of every feature × provider (plans, thinking, tools, diffs, background tasks, usage, limits, permissions, models, resume/stop, commands, images, errors, PRs) with gaps listed below.
 - [ ] U8.2 Fix every gap the provider's protocol allows; where a CLI does not offer the data, the UI says so instead of showing nothing.
 - [ ] U8.3 Tests per adapter for each fixed gap.
 

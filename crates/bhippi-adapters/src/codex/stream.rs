@@ -463,7 +463,12 @@ impl Translator {
                     _ => {}
                 }
             }
-            // userMessage echoes, plans, hooks, review markers, compaction, ...
+            // Codex summarised the conversation to free context: the
+            // transcript marks it, as it does for Claude Code's compaction.
+            "contextCompaction" if completed && !self.nested => {
+                out.push(AgentEvent::Compacted { trigger: Some("auto".into()) });
+            }
+            // userMessage echoes, plans, hooks, review markers, ...
             _ => {}
         }
     }

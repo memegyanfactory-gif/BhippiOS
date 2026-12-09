@@ -13,6 +13,17 @@ use serde_json::{Value, json};
 
 /// ACP `ToolKind` → ours.
 pub(crate) fn tool_kind(kind: Option<&str>) -> ToolKind {
+    tool_kind_titled(kind, None)
+}
+
+/// Like [`tool_kind`], also using the title: ACP has no MCP kind, so calls
+/// of MCP tools (titled `mcp__server__tool`, `server/tool (MCP)` or naming
+/// an MCP server) are recognised from it.
+pub(crate) fn tool_kind_titled(kind: Option<&str>, title: Option<&str>) -> ToolKind {
+    let title = title.unwrap_or_default().to_ascii_lowercase();
+    if title.starts_with("mcp__") || title.contains("(mcp)") || title.starts_with("mcp:") {
+        return ToolKind::Mcp;
+    }
     match kind {
         Some("read") => ToolKind::Read,
         Some("edit" | "delete" | "move") => ToolKind::Edit,

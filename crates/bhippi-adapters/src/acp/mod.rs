@@ -197,7 +197,8 @@ impl AgentAdapter for AcpAdapter {
         // What this adapter can carry; whether a given agent uses it shows up
         // at runtime (e.g. `Usage` only when the agent reports numbers).
         Capabilities {
-            images: false,
+            // Sent when the agent advertises `promptCapabilities.image`.
+            images: true,
             resume: true,
             mcp: true,
             usage: true,
