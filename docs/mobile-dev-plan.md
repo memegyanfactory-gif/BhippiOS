@@ -757,6 +757,8 @@ The index marks all three packages with Google's "android-sdk-license" (the Andr
 
 **Servers before builds.** A step that keeps running (React Native's bundler) can come before the build it serves; it runs beside the later steps and ends with the run, and only the last step can report the app as up.
 
+**Sound.** The emulator was started with `-no-audio`, so a video in the phone was silent. It now starts with sound on and plays through the PC's speakers (measured: the emulator's audio session shows a level while a ringtone plays). The microphone stays off.
+
 **Flutter in setup.** An optional item with its own Install button (1.4 GB download from Google's storage, checksum verified); "Install" for everything else leaves it out.
 
 **New Project.** The dialog offers Empty, Mobile app (Expo's own generator) and Web app (a starter written by Bhippi, nothing to install), and opens the Mobile pane.

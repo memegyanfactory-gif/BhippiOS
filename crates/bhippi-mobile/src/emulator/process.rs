@@ -30,7 +30,7 @@ pub(crate) struct Discovery {
 }
 
 impl Emulator {
-    /// Starts `avd` with no window and no sound, its control port open to
+    /// Starts `avd` with no window, its control port open to
     /// this PC only and behind a token.
     pub fn launch(sdk: &Sdk, avd: &str) -> io::Result<Self> {
         let grpc_port = free_port()?;
@@ -43,7 +43,10 @@ impl Emulator {
         let mut command = Command::new(sdk.emulator_exe());
         command
             .args(["-avd", avd])
-            .args(["-no-window", "-no-audio", "-no-boot-anim", "-no-metrics"])
+            // No window of its own, but its sound plays through this PC's
+            // speakers like any app's (the microphone stays off: the
+            // virtual device is made without one).
+            .args(["-no-window", "-no-boot-anim", "-no-metrics"])
             // Pictures are drawn on the CPU: nothing is asked of the
             // graphics card, and it works on every PC.
             .args(["-gpu", "swiftshader_indirect"])
