@@ -42,7 +42,7 @@ Owner: "it shows the other Claude account's limit … whatever is running or swi
 ## U7. Background tasks for every provider
 Owner (2026-12-10, screenshot of an Antigravity chat running `python -m pytest` while Background tasks showed only "Finished 4"): "for each provider it shows perfectly and works perfectly, like Claude."
 - [x] U7.1 Commands an agent is running (any provider: ACP agents such as Antigravity, Codex, OpenCode …) show in Background tasks as running, with their command line and elapsed time, and move to Finished when they end.
-- [ ] U7.2 Test: an ACP-style in-progress command tool call appears as a running task and finishes with the tool result.
+- [x] U7.2 Test: an ACP-style in-progress command tool call appears as a running task and finishes with the tool result.
 
 ## U8. Every provider as good as Claude
 Owner (2026-12-10): "if there are other issues like this for any provider — Codex, Antigravity, Claude, Grok, OpenCode — make sure everything is fixed and works accurately, from planning to thinking to background tasks to creating PRs."
@@ -51,12 +51,12 @@ Audit result (2026-12-10), what was fixed now and what remains:
 - Remaining (protocol support unverified or larger work): Codex rewind/fork (`thread/revert`, `thread/fork`); a Codex slash-command list; ACP steering (ACP allows one prompt at a time; messages are queued, shown as queued); ACP plan-limit readings (no documented method); stopping a single running command for Codex/ACP; Claude-only extras (activity line, turn summary, plan approval card, question tool).
 
 - [x] U8.1 Parity audit: a matrix of every feature × provider (plans, thinking, tools, diffs, background tasks, usage, limits, permissions, models, resume/stop, commands, images, errors, PRs) with gaps listed below.
-- [ ] U8.2 Fix every gap the provider's protocol allows; where a CLI does not offer the data, the UI says so instead of showing nothing.
+- [x] U8.2 Fix every gap the provider's protocol allows; where a CLI does not offer the data, the UI says so instead of showing nothing.
 - [ ] U8.3 Tests per adapter for each fixed gap.
 
 ## U6. Ship
-- [ ] U6.1 fmt, clippy, tests, smoke pass.
-- [ ] U6.2 Commit and push.
+- [x] U6.1 fmt, clippy, tests, smoke pass.
+- [x] U6.2 Commit and push.
 
 ## Code notes
 - **U1** `app/src/workspace/aurora.rs`: the orbiting lights and flowing bands are gone; the tile ring and guide line now only breathe slowly (2.6 s). `sidebar.rs`: the flowing line linking working projects is removed; in Multi-chat with the labelled sidebar, `render_inline_chats` (`multi_panel.rs`) puts each project's busy chats under its row, and `render_sidebar` gives the panel no width (`multi_inline`). Beside the icon rail the old panel still shows (the rail has no room for names).

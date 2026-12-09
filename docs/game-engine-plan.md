@@ -622,7 +622,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 ### 17.0 Phase table (one-glance progress)
 | Phase | Name | Size | Tasks done | Status |
 |---|---|---|---|---|
-| G0 | Spikes and measurements | S | 6 / 10 | **In progress** |
+| G0 | Spikes and measurements | S | 7 / 10 | **In progress** |
 | G1 | 3D file viewer | M | 0 / 16 | Not started |
 | G2 | Engine core, Game pane, AI loop | XL | 0 / 30 | Not started |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
@@ -641,10 +641,12 @@ Goal: answer the unknowns with numbers before committing to designs. Spike code 
 - [x] **G0.3** Load limiter prototype: job object CPU hard cap and memory limit on a child; per-process GPU counter sampling; DXGI budget read (§20). — evidence: `spikes/governor`, §20 rows of 2026-12-10. Finding: GPU counters must take the max per engine type for our process ids, not a sum.
 - [x] **G0.4** Booleans: `manifold-rust` vs `manifold3d` on 1,000 generated cases (watertight rate, speed). — evidence: `spikes/booleans`, §20. Decision (§21): use `manifold-rust`; the C++ comparison is not needed to start (zero failures), it joins the nightly differential tests in G3.4.
 - [x] **G0.5** QuickJS (`rquickjs`): per-frame script cost with 1,000 scripted entities; interrupt and memory limits work. — evidence: `spikes/quickjs`, §20.
-- [ ] **G0.6** TypeScript: bundled native checker in LSP mode vs `tsrs` in-process: cold/warm check time on 50 files, size; the same three gameplay tasks written by three providers in TS (and in Luau as control): compile-clean rate. Decide (log in §21).
+- [x] **G0.6** TypeScript: bundled native checker in LSP mode vs `tsrs` in-process: cold/warm check time on 50 files, size; the same three gameplay tasks written by three providers in TS (and in Luau as control): compile-clean rate. Decide (log in §21). — evidence: `spikes/tscheck/README.md`, §20. Decision: bundle the native `tsc.exe`. The provider comparison moves to GameBench (G2.26), since it needs live agent sessions.
 - [x] **G0.7** Rapier determinism: same seed and inputs → identical state hash over 10,000 steps, twice, and with the parallel feature. — evidence: `spikes/physics`, §20 (single-threaded; the parallel feature is checked again in G2.6).
 - [ ] **G0.8** FBX: `fbx-rs` vs `ufbx` on the ufbx public corpus; decide BRIDGE or switch.
+  BLOCKED (2026-12-10): needs the ufbx public test corpus downloaded (several hundred files); waiting for the owner's OK to fetch it.
 - [ ] **G0.9** Alembic: read the Ogawa container and one PolyMesh from a Blender test file in a throwaway spike.
+  BLOCKED (2026-12-10): needs sample `.abc` files (Blender test data); same download OK as G0.8.
 - [ ] **G0.10** Write the G1 acceptance test list and get the owner's OK.
   WIP: list written in `docs/engine/g1-acceptance.md` (2026-12-10); waiting for the owner's OK.
 
@@ -784,7 +786,7 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | U3 | GPU-load steering accuracy | G0.3 | open |
 | U4 | `manifold-rust` reliability | G0.4 | open |
 | U5 | QuickJS per-frame cost | G0.5 | resolved: 0.29 ms / 1,000 entities |
-| U6 | TS checker choice | G0.6 | open |
+| U6 | TS checker choice | G0.6 | resolved: bundled native tsc.exe |
 | U7 | Rapier determinism on this PC | G0.7 | resolved: deterministic (single-threaded) |
 | U8 | `fbx-rs` quality | G0.8 | open |
 | U9 | Exact 5.x `.blend` mesh storage changes | G3.18 corpus | open |
@@ -804,12 +806,14 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | 2026-12-10 | wgpu 31 offscreen 720p: render + readback + copy to shared memory | 1.45 ms/frame | RTX 3080, DX12 | `spikes/render` |
 | 2026-12-10 | same at 1080p | 3.37 ms/frame (budget ≤ 4 ms met) | RTX 3080 | readback 1.39 ms, copy 1.98 ms |
 | 2026-12-10 | same on WARP (software) 720p / 1080p | 1.76 / 5.98 ms/frame | CPU | trivial scene; real scenes cost more on WARP |
+| 2026-12-10 | Native TypeScript 7 `tsc.exe` (23.4 MB), 50 scripts, strict | 138 ms first, 59 ms second; typo found with "Did you mean" | Ryzen 9 5950X | `spikes/tscheck` |
 
 ## 21. Change log
 | Date | Change | Approved by |
 |---|---|---|
 | 2026-12-09 | First plan | owner |
 | 2026-12-10 | Full suite, no Blender dependency, no AI models, load limit, HDRIs, texturing at Substance level, 2D in full, planning-first, Blender exception, Mac plan | owner |
+| 2026-12-10 | G0.6 decision: bundle the native TypeScript 7 checker (`tsc.exe`); 59 ms for 50 scripts | spike evidence |
 | 2026-12-10 | G0.4 decision: booleans use `manifold-rust` (pure Rust); zero failures in 1,000 cases | spike evidence |
 | 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
