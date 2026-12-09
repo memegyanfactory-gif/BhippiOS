@@ -1,0 +1,13 @@
+# Engine phase G0 spikes (docs/game-engine-plan.md §17.1). Throwaway code
+# that answers questions with numbers; never shipped. Its own workspace so
+# it never slows the app's build or CI.
+[workspace]
+resolver = "3"
+members = ["governor", "quickjs", "physics"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[profile.release]
+debug = false

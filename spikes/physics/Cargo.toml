@@ -1,0 +1,8 @@
+[package]
+name = "physics-spike"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+rapier3d = { version = "0.36", features = ["enhanced-determinism"] }

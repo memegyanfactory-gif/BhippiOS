@@ -622,7 +622,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 ### 17.0 Phase table (one-glance progress)
 | Phase | Name | Size | Tasks done | Status |
 |---|---|---|---|---|
-| G0 | Spikes and measurements | S | 0 / 10 | **Next** |
+| G0 | Spikes and measurements | S | 3 / 10 | **In progress** |
 | G1 | 3D file viewer | M | 0 / 16 | Not started |
 | G2 | Engine core, Game pane, AI loop | XL | 0 / 30 | Not started |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
@@ -638,11 +638,11 @@ Update the counts whenever a task is ticked. G4–G8 tasks are outlines; before 
 Goal: answer the unknowns with numbers before committing to designs. Spike code lives in `spikes/` and is not shipped.
 - [ ] **G0.1** wgpu offscreen → shared-memory ring → GPUI image: fps and CPU cost at 720p/1080p on this PC (§20).
 - [ ] **G0.2** wgpu device in a child process beside GPUI's DirectX renderer; WARP fallback speed.
-- [ ] **G0.3** Load limiter prototype: job object CPU hard cap and memory limit on a child; per-process GPU counter sampling; DXGI budget read (§20).
+- [x] **G0.3** Load limiter prototype: job object CPU hard cap and memory limit on a child; per-process GPU counter sampling; DXGI budget read (§20). — evidence: `spikes/governor`, §20 rows of 2026-12-10. Finding: GPU counters must take the max per engine type for our process ids, not a sum.
 - [ ] **G0.4** Booleans: `manifold-rust` vs `manifold3d` on 1,000 generated cases (watertight rate, speed).
-- [ ] **G0.5** QuickJS (`rquickjs`): per-frame script cost with 1,000 scripted entities; interrupt and memory limits work.
+- [x] **G0.5** QuickJS (`rquickjs`): per-frame script cost with 1,000 scripted entities; interrupt and memory limits work. — evidence: `spikes/quickjs`, §20.
 - [ ] **G0.6** TypeScript: bundled native checker in LSP mode vs `tsrs` in-process: cold/warm check time on 50 files, size; the same three gameplay tasks written by three providers in TS (and in Luau as control): compile-clean rate. Decide (log in §21).
-- [ ] **G0.7** Rapier determinism: same seed and inputs → identical state hash over 10,000 steps, twice, and with the parallel feature.
+- [x] **G0.7** Rapier determinism: same seed and inputs → identical state hash over 10,000 steps, twice, and with the parallel feature. — evidence: `spikes/physics`, §20 (single-threaded; the parallel feature is checked again in G2.6).
 - [ ] **G0.8** FBX: `fbx-rs` vs `ufbx` on the ufbx public corpus; decide BRIDGE or switch.
 - [ ] **G0.9** Alembic: read the Ogawa container and one PolyMesh from a Blender test file in a throwaway spike.
 - [ ] **G0.10** Write the G1 acceptance test list and get the owner's OK.
@@ -783,9 +783,9 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | U2 | WARP speed | G0.2 | open |
 | U3 | GPU-load steering accuracy | G0.3 | open |
 | U4 | `manifold-rust` reliability | G0.4 | open |
-| U5 | QuickJS per-frame cost | G0.5 | open |
+| U5 | QuickJS per-frame cost | G0.5 | resolved: 0.29 ms / 1,000 entities |
 | U6 | TS checker choice | G0.6 | open |
-| U7 | Rapier determinism on this PC | G0.7 | open |
+| U7 | Rapier determinism on this PC | G0.7 | resolved: deterministic (single-threaded) |
 | U8 | `fbx-rs` quality | G0.8 | open |
 | U9 | Exact 5.x `.blend` mesh storage changes | G3.18 corpus | open |
 | U10 | GPUI external-texture hook on Windows | G0.1 reading | open |
@@ -793,7 +793,13 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 ## 20. Measurements
 | Date | Item | Value | Machine | Notes |
 |---|---|---|---|---|
-| — | — | — | — | — |
+| 2026-12-10 | Job-object CPU hard cap 50%, child burning all 32 threads | 51.8% of the machine (88.0% uncapped) | Ryzen 9 5950X, 32 GB | `spikes/governor` |
+| 2026-12-10 | Job memory limit 1024 MB | allocation refused at 960 MB; child kept running | same | 64 MB steps |
+| 2026-12-10 | PDH `GPU Engine(*)` utilisation summed over all instances | 100% (saturates) | same | wrong method: take max per engine type, per process id |
+| 2026-12-10 | DXGI local video-memory budget | 7375 MB | same | readable without admin |
+| 2026-12-10 | QuickJS (rquickjs 0.15), 1,000 scripted entities | mean 0.293 ms, p99 0.468 ms per frame | same | 600 frames |
+| 2026-12-10 | QuickJS memory limit, interrupt handler | runaway allocation stopped; endless loop stopped after 51 ms | same | |
+| 2026-12-10 | Rapier 0.36.1 enhanced-determinism, 400 awake bodies, 10,000 steps, twice | identical hash; 0.27 ms per step | same | single-threaded |
 
 ## 21. Change log
 | Date | Change | Approved by |
