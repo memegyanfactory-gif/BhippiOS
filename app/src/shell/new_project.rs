@@ -13,10 +13,13 @@ use gpui::{
 };
 
 use super::Shell;
+use crate::mobile::Starter;
 
 pub struct NewProjectDialog {
     input: Entity<TextInput>,
     error: Option<String>,
+    /// A starter app to fill the folder with, or none for an empty project.
+    starter: Option<Starter>,
 }
 
 impl Shell {
@@ -66,7 +69,7 @@ impl Shell {
         .detach();
         input.update(cx, |input, _| input.focus(window));
         self.close_settings(cx);
-        self.new_project = Some(NewProjectDialog { input, error: None });
+        self.new_project = Some(NewProjectDialog { input, error: None, starter: None });
         cx.notify();
     }
 
@@ -83,10 +86,24 @@ impl Shell {
         if name.trim().is_empty() {
             return;
         }
-        if let Err(message) = self.create_project(name, window, cx)
-            && let Some(dialog) = &mut self.new_project
-        {
-            dialog.error = Some(message);
+        let starter = self.new_project.as_ref().and_then(|dialog| dialog.starter);
+        match self.create_project(name, window, cx) {
+            Err(message) => {
+                if let Some(dialog) = &mut self.new_project {
+                    dialog.error = Some(message);
+                }
+            }
+            // A mobile app: fill the folder, and open the phone beside it.
+            Ok(path) => {
+                if let Some(starter) = starter {
+                    if let Err(why) = crate::mobile::shared(&self.store).scaffold(starter, &path) {
+                        self.error = Some(why.into());
+                    }
+                    self.workspace.update(cx, |w, cx| {
+                        w.show_panel(crate::workspace::PaneTab::Mobile, window, cx);
+                    });
+                }
+            }
         }
         cx.notify();
     }
@@ -117,6 +134,59 @@ impl Shell {
                         .child(dialog::icon_title(Icon::FolderPlus, "New project", theme))
                         .child(dialog::body(intro, theme))
                         .child(dialog::field(theme).child(input.clone()))
+                        .child({
+                            let chosen = dialog.starter;
+                            let choice =
+                                |id: &'static str,
+                                 label: &'static str,
+                                 hint: &'static str,
+                                 starter: Option<Starter>| {
+                                    bhippi_ui::kit::option_tile(id, chosen == starter, theme)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .p(px(10.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.))
+                                                .child(div().text_color(theme.text).child(label))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(TEXT_META))
+                                                        .text_color(theme.text_muted)
+                                                        .child(hint),
+                                                ),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Some(dialog) = &mut this.new_project {
+                                                dialog.starter = starter;
+                                            }
+                                            cx.notify();
+                                        }))
+                                };
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .child(choice(
+                                    "new-project-empty",
+                                    "Empty",
+                                    "Just the folder",
+                                    None,
+                                ))
+                                .child(choice(
+                                    "new-project-expo",
+                                    "Mobile app",
+                                    "Expo: Android and iPhone",
+                                    Some(Starter::Expo),
+                                ))
+                                .child(choice(
+                                    "new-project-web",
+                                    "Web app",
+                                    "Opens on the phone, nothing to install",
+                                    Some(Starter::Web),
+                                ))
+                        })
                         .children(dialog.error.clone().map(|error| {
                             div().text_size(px(TEXT_META)).text_color(theme.danger).child(error)
                         }))

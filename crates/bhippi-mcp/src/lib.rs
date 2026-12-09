@@ -19,6 +19,7 @@ pub mod budget;
 pub mod chats;
 pub mod computer;
 pub mod http;
+pub mod mobile;
 pub mod rpc;
 mod scripts;
 pub mod tools;
@@ -28,6 +29,7 @@ pub use apps::{AppTools, AppsOps, SystemApps};
 pub use chats::{AllTools, ChatOps, ChatTools, CoreChatOps};
 pub use computer::{ComputerOps, ComputerTools};
 pub use http::McpServer;
+pub use mobile::{MobileOps, MobileShot, MobileTools};
 pub use rpc::{Caller, ToolOutput, ToolSet};
 pub use tools::{BrowserOps, BrowserTools};
 

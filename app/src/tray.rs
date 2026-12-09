@@ -7,9 +7,10 @@
 //! posting messages to that window. Windows belonging to the UI thread are
 //! only touched with `ShowWindowAsync`, which never waits for it.
 //!
-//! - Minimising Bhippi hides it from the taskbar (Settings › General ›
-//!   Minimize to the notification area); the close button hides it too
-//!   (Keep running when closed). Both only while the icon is really there.
+//! - The close button hides Bhippi to the icon (Settings › General › Keep
+//!   running when closed). Minimising leaves it on the taskbar, shown as
+//!   open, unless Minimize to the notification area is turned on. Hiding
+//!   only happens while the icon is really there.
 //! - Left click or double click shows Bhippi; right click opens a menu.
 //! - A chat that needs you puts a dot on the icon and its name in the tooltip.
 //! - When Explorer restarts (`TaskbarCreated`), the icon is added again; on
@@ -206,7 +207,7 @@ static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 /// The icon is in the notification area right now.
 static ADDED: AtomicBool = AtomicBool::new(false);
 /// Settings › General, mirrored here for the icon's thread.
-static MINIMIZE: AtomicBool = AtomicBool::new(true);
+static MINIMIZE: AtomicBool = AtomicBool::new(false);
 static CLOSE: AtomicBool = AtomicBool::new(true);
 /// The app window has been on screen (a `--background` start has not yet).
 static SHOWN: AtomicBool = AtomicBool::new(true);

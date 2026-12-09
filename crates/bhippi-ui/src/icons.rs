@@ -110,6 +110,30 @@ pub enum Icon {
     ArrowDown,
     /// A phone (Settings › Phone, the title bar's "Phone connected").
     Smartphone,
+    /// A phone in front of a tablet: the Mobile pane (building phone apps).
+    Devices,
+    /// Turn the device on its side (the Mobile pane).
+    Rotate,
+    /// Run the project on the device (the Mobile pane).
+    Play,
+    /// Save a picture of the device's screen (the Mobile pane).
+    Camera,
+    /// The phone's volume-down button.
+    VolumeDown,
+    /// The phone's volume-up button.
+    VolumeUp,
+    /// Turn the device off or on.
+    Power,
+    /// Record the screen: a dot in a ring.
+    Record,
+    /// Fit to the room there is: four corners.
+    FitScreen,
+    /// A phone's recent apps: a rounded square.
+    NavRecents,
+    /// A phone's Home: a circle.
+    NavHome,
+    /// A phone's Back: a triangle pointing left.
+    NavBack,
     /// An outlined star: make a model a favourite (the model picker).
     Star,
     /// A filled star: a favourite model.
@@ -121,7 +145,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 89] = [
+    pub const ALL: [Self; 101] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -150,7 +174,6 @@ impl Icon {
         Self::Loader,
         Self::Columns,
         Self::Archive,
-        Self::Grid,
         Self::Message,
         Self::File,
         Self::ListTodo,
@@ -207,6 +230,19 @@ impl Icon {
         Self::Fork,
         Self::ArrowDown,
         Self::Smartphone,
+        Self::Devices,
+        Self::Rotate,
+        Self::Play,
+        Self::Camera,
+        Self::VolumeDown,
+        Self::VolumeUp,
+        Self::Power,
+        Self::Grid,
+        Self::Record,
+        Self::FitScreen,
+        Self::NavRecents,
+        Self::NavHome,
+        Self::NavBack,
         Self::Star,
         Self::StarFilled,
         Self::Slash,
@@ -301,6 +337,18 @@ impl Icon {
             Self::Fork => "fork",
             Self::ArrowDown => "arrow-down",
             Self::Smartphone => "smartphone",
+            Self::Devices => "devices",
+            Self::Rotate => "rotate",
+            Self::Play => "play",
+            Self::Camera => "camera",
+            Self::VolumeDown => "volume-down",
+            Self::VolumeUp => "volume-up",
+            Self::Power => "power",
+            Self::Record => "record",
+            Self::FitScreen => "fit-screen",
+            Self::NavRecents => "nav-recents",
+            Self::NavHome => "nav-home",
+            Self::NavBack => "nav-back",
             Self::Star => "star",
             Self::StarFilled => "star-filled",
             Self::Slash => "slash",
@@ -514,6 +562,32 @@ impl Icon {
             }
             Self::Smartphone => {
                 r#"<rect width="12" height="20" x="6" y="2" rx="2.5"/><path d="M11 18h2"/>"#
+            }
+            Self::Devices => {
+                r#"<path d="M8 5V4.5A1.5 1.5 0 0 1 9.5 3h10A1.5 1.5 0 0 1 21 4.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><rect width="8" height="13" x="3" y="8" rx="1.8"/><path d="M6.5 18h1"/>"#
+            }
+            Self::Play => r#"<path d="M7 4.5v15l12-7.5z"/>"#,
+            Self::NavBack => r#"<path d="M15.5 5.8 7 12l8.5 6.2z"/>"#,
+            Self::NavHome => r#"<circle cx="12" cy="12" r="6.5"/>"#,
+            Self::NavRecents => r#"<rect width="12" height="12" x="6" y="6" rx="2.6"/>"#,
+            Self::FitScreen => {
+                r#"<path d="M4 9V6.5A2.5 2.5 0 0 1 6.5 4H9"/><path d="M15 4h2.5A2.5 2.5 0 0 1 20 6.5V9"/><path d="M20 15v2.5a2.5 2.5 0 0 1-2.5 2.5H15"/><path d="M9 20H6.5A2.5 2.5 0 0 1 4 17.5V15"/>"#
+            }
+            Self::Record => {
+                r##"<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.6" fill="#000"/>"##
+            }
+            Self::Power => r#"<path d="M12 3.5v8"/><path d="M7 6.6a7.5 7.5 0 1 0 10 0"/>"#,
+            Self::VolumeUp => {
+                r#"<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18 6.5a7.8 7.8 0 0 1 0 11"/>"#
+            }
+            Self::VolumeDown => {
+                r#"<path d="M5.5 9.5v5H9l4.5 4v-13L9 9.5z"/><path d="M17 9a4.2 4.2 0 0 1 0 6"/>"#
+            }
+            Self::Camera => {
+                r#"<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2.5h6L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.2"/>"#
+            }
+            Self::Rotate => {
+                r#"<rect width="8" height="13" x="8" y="5.5" rx="2"/><path d="M4 13.5A8.5 8.5 0 0 0 9 20"/><path d="M5.6 19.6 9 20l.4-3.4"/><path d="M20 10.5A8.5 8.5 0 0 0 15 4"/><path d="M18.4 4.4 15 4l-.4 3.4"/>"#
             }
             Self::Star => {
                 r#"<path d="M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5L2.6 9.3l6.5-.9z"/>"#

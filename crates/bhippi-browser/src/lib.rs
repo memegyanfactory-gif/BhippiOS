@@ -76,6 +76,10 @@ pub struct TabInfo {
     /// The last load failed (offline, unknown host…); the tab shows Bhippi's
     /// error page and `url` keeps the address that failed.
     pub failed: Option<LoadFailure>,
+    /// Not one of the Browser pane's tabs: a page another part of the app
+    /// runs out of sight (the Mobile pane's layout preview). Left out of
+    /// [`BrowserHost::tabs`] and never the active tab.
+    pub hidden: bool,
 }
 
 impl TabInfo {
@@ -123,6 +127,8 @@ pub(crate) enum Command {
     Stop(TabId),
     /// Shows one tab at a rectangle and hides the rest; `None` hides all.
     Place(Option<(TabId, PhysRect)>),
+    /// Keeps a hidden tab painting, out of sight, at this size (or stops).
+    Park(TabId, Option<(i32, i32)>),
     Focus(TabId),
     Eval {
         id: TabId,
@@ -292,8 +298,9 @@ impl BrowserHost {
         lock(&self.shared.internal).push(host_port);
     }
 
+    /// The Browser pane's tabs (hidden ones are left out).
     pub fn tabs(&self) -> Vec<TabInfo> {
-        lock(&self.shared.table).tabs.clone()
+        lock(&self.shared.table).tabs.iter().filter(|t| !t.hidden).cloned().collect()
     }
 
     pub fn tab(&self, id: TabId) -> Option<TabInfo> {
@@ -306,7 +313,7 @@ impl BrowserHost {
 
     pub fn activate(&self, id: TabId) {
         let mut table = lock(&self.shared.table);
-        if table.tabs.iter().any(|t| t.id == id) {
+        if table.tabs.iter().any(|t| t.id == id && !t.hidden) {
             table.active = Some(id);
         }
         drop(table);
@@ -341,7 +348,21 @@ impl BrowserHost {
     /// Opens a tab on `input` (or, for the user, the homepage; else a blank
     /// page) and makes it the active one.
     pub fn open_tab(&self, input: Option<&str>, owner: TabOwner) -> Result<TabId, Blocked> {
-        self.open_tab_in(input, owner, None)
+        self.open_tab_in(input, owner, None, false)
+    }
+
+    /// Opens a page that is not one of the Browser pane's tabs: it is not
+    /// listed, never becomes the active tab, and is never placed on
+    /// screen. Its owner reads its pixels ([`BrowserHost::cdp`]) once it is
+    /// parked ([`BrowserHost::park`]).
+    pub fn open_hidden_tab(&self, input: &str) -> Result<TabId, Blocked> {
+        self.open_tab_in(Some(input), TabOwner::User, None, true)
+    }
+
+    /// Keeps a hidden tab painting out of sight at `size` (physical
+    /// pixels), so it can be captured at any moment; `None` lets it rest.
+    pub fn park(&self, id: TabId, size: Option<(i32, i32)>) {
+        self.shared.send(Command::Park(id, size));
     }
 
     /// Like [`BrowserHost::open_tab`], in its own browser profile kept in
@@ -354,7 +375,7 @@ impl BrowserHost {
         owner: TabOwner,
         profile_dir: PathBuf,
     ) -> Result<TabId, Blocked> {
-        self.open_tab_in(Some(url), owner, Some(profile_dir))
+        self.open_tab_in(Some(url), owner, Some(profile_dir), false)
     }
 
     fn open_tab_in(
@@ -362,10 +383,11 @@ impl BrowserHost {
         input: Option<&str>,
         owner: TabOwner,
         profile: Option<PathBuf>,
+        hidden: bool,
     ) -> Result<TabId, Blocked> {
         let homepage = match owner {
-            TabOwner::User => self.homepage(),
-            TabOwner::Agent { .. } => None,
+            TabOwner::User if !hidden => self.homepage(),
+            _ => None,
         };
         let url = match input.map(str::to_string).or(homepage) {
             Some(input) => self.resolve(&input)?,
@@ -386,8 +408,11 @@ impl BrowserHost {
                 notice: None,
                 error: None,
                 failed: None,
+                hidden,
             });
-            table.active = Some(id);
+            if !hidden {
+                table.active = Some(id);
+            }
         }
         self.shared.send(Command::Create { id, url, profile });
         self.shared.notify();
@@ -402,8 +427,12 @@ impl BrowserHost {
             table.console.remove(&id);
             table.network.remove(&id);
             if table.active == Some(id) {
-                table.active =
-                    table.tabs.get(ix.min(table.tabs.len().saturating_sub(1))).map(|t| t.id);
+                // The neighbour that is one of the pane's own tabs.
+                let shown: Vec<TabId> =
+                    table.tabs.iter().filter(|t| !t.hidden).map(|t| t.id).collect();
+                let before =
+                    table.tabs[..ix.min(table.tabs.len())].iter().filter(|t| !t.hidden).count();
+                table.active = shown.get(before.min(shown.len().saturating_sub(1))).copied();
             }
         }
         self.shared.send(Command::Close(id));

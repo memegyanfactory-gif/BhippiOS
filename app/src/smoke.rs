@@ -11,6 +11,9 @@
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
 //!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, `pane-browser`,
+//!   `pane-mobile` (the Mobile pane's test phone; `pane-mobile-picker`,
+//!   `-picker-search`, `-picker-custom`, `-sheet`, `-sheet-landscape`, or a
+//!   model: `pane-mobile-iphone-14-landscape`, `pane-mobile-pixel-fold-open`),
 //!   or two stacked, e.g. `pane-diff+terminal`. Browser views show a local
 //!   `data:` page, so no network is needed.
 //!   `orchestrator`: the Orchestrator bubble (its own always-on-top window)
@@ -669,9 +672,14 @@ pub fn run(
                                 | "pane-diff-long" | "pane-diff-search-far" => "diff".to_string(),
                                 "pane-files-long" => "files".to_string(),
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
+                                mobile if mobile.starts_with("pane-mobile") => "mobile".to_string(),
                                 other => other.trim_start_matches("pane-").to_string(),
                             };
                             workspace.show_alone_with_tab(&id, &tabs, window, cx);
+                            // `pane-mobile-<what>`: see `MobilePane::demo`.
+                            if let Some(what) = show.strip_prefix("pane-mobile") {
+                                workspace.demo_mobile(what.trim_start_matches('-'), window, cx);
+                            }
                             match show.as_str() {
                                 "pane-diff-split" => workspace.set_diff_split(true, window, cx),
                                 "pane-diff-search" => workspace.demo_diff_search("line", window, cx),
@@ -880,6 +888,7 @@ pub fn run(
                 "organize" => shell.demo_organize(cx),
                 "new-project" => shell.start_new_project(window, cx),
                 "settings-general" => shell.open_settings(Section::General, cx),
+                "settings-mobile" => shell.open_settings(Section::Mobile, cx),
                 "settings-chats" => shell.open_settings(Section::Projects, cx),
                 "settings-subchats" => {
                     shell.open_settings(Section::Projects, cx);

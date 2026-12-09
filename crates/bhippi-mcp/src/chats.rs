@@ -871,6 +871,8 @@ pub struct AllTools {
     pub computer: Option<crate::ComputerTools>,
     /// Other apps (list, launch, headless runs) while the user allows it.
     pub apps: Option<crate::AppTools>,
+    /// The Mobile pane's phone, once the user has opened that pane.
+    pub mobile: Option<crate::MobileTools>,
 }
 
 impl AllTools {
@@ -883,6 +885,7 @@ impl AllTools {
                 .filter(|c| c.attached(chat_id))
                 .map(|_| crate::computer::GUIDANCE),
             self.apps.as_ref().filter(|a| a.attached()).map(|_| crate::apps::GUIDANCE),
+            self.mobile.as_ref().filter(|m| m.attached()).map(|_| crate::mobile::GUIDANCE),
         ]
         .into_iter()
         .flatten()
@@ -902,6 +905,9 @@ impl ToolSet for AllTools {
         }
         if let Some(apps) = &self.apps {
             tools.extend(apps.list(caller));
+        }
+        if let Some(mobile) = &self.mobile {
+            tools.extend(mobile.list(caller));
         }
         tools
     }
@@ -927,6 +933,9 @@ impl ToolSet for AllTools {
             return Some(output);
         }
         if let Some(output) = self.apps.as_ref().and_then(|a| a.call(caller, name, args)) {
+            return Some(output);
+        }
+        if let Some(output) = self.mobile.as_ref().and_then(|m| m.call(caller, name, args)) {
             return Some(output);
         }
         let browser = self.browser.as_ref()?;
@@ -2221,6 +2230,7 @@ mod tests {
                 None,
             )),
             apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
+            mobile: None,
         };
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();

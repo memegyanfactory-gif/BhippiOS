@@ -88,6 +88,7 @@ pub(crate) fn spawn(
                 views: HashMap::new(),
                 shown: None,
                 last_size: None,
+                parked: HashMap::new(),
                 regions: HashMap::new(),
                 downloads: Rc::new(RefCell::new(HashMap::new())),
             };
@@ -143,6 +144,8 @@ struct Engine {
     shown: Option<(TabId, PhysRect)>,
     /// The size tabs were last shown at, for painting hidden tabs off screen.
     last_size: Option<(i32, i32)>,
+    /// Hidden tabs kept painting out of sight, and at what size.
+    parked: HashMap<TabId, (i32, i32)>,
     /// The clip each tab's window has: (width, height, left and right radius).
     regions: HashMap<TabId, (i32, i32, i32, i32)>,
     /// Downloads waiting for the user's answer or saving, by id.
@@ -185,6 +188,7 @@ impl Engine {
             Command::Create { id, url, profile } => self.create(id, &url, profile),
             Command::Close(id) => {
                 self.views.remove(&id);
+                self.parked.remove(&id);
                 self.regions.remove(&id);
                 self.separate.remove(&id);
                 if self.shown.is_some_and(|(t, _)| t == id) {
@@ -206,6 +210,7 @@ impl Engine {
                 }
             }
             Command::Place(placement) => self.place(placement),
+            Command::Park(id, size) => self.park(id, size),
             Command::Focus(id) => self.with(id, |v| v.focus()),
             Command::Eval { id, script, reply } => match self.views.get(&id) {
                 Some(view) => {
@@ -366,6 +371,32 @@ impl Engine {
         });
     }
 
+    /// Puts a hidden tab beyond the window's top-left corner, visible to
+    /// the engine (so it paints and animates) but not to the eye.
+    fn park(&mut self, id: TabId, size: Option<(i32, i32)>) {
+        match size {
+            Some((width, height)) => {
+                self.parked.insert(id, (width.max(1), height.max(1)));
+            }
+            None => {
+                self.parked.remove(&id);
+            }
+        }
+        let Some(view) = self.views.get(&id) else { return };
+        match self.parked.get(&id) {
+            Some(&(width, height)) => {
+                let _ = view.set_bounds(Rect {
+                    position: PhysicalPosition::new(-width - 64, -height - 64).into(),
+                    size: PhysicalSize::new(width, height).into(),
+                });
+                let _ = view.set_visible(true);
+            }
+            None => {
+                let _ = view.set_visible(false);
+            }
+        }
+    }
+
     fn place(&mut self, placement: Option<(TabId, PhysRect)>) {
         let previous = self.shown.map(|(id, _)| id);
         let next = placement.map(|(id, _)| id);
@@ -484,6 +515,7 @@ impl Engine {
             }
             TabEvent::Captured => {
                 if self.shown.map(|(t, _)| t) != Some(id)
+                    && !self.parked.contains_key(&id)
                     && let Some(view) = self.views.get(&id)
                 {
                     let _ = view.set_visible(false);

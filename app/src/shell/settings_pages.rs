@@ -848,6 +848,75 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Settings › Mobile: what of Android is installed, and the switches.
+    /// Installing happens in the Mobile pane's own setup.
+    pub(super) fn render_mobile_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        use bhippi_mobile::toolchain::size_text;
+        let mobile = crate::mobile::shared(&self.store);
+        mobile.setup_ask();
+        let view = mobile.setup_view();
+        let real = self.setting(prefs::MOBILE_ENGINE_KEY).as_deref() != Some("test");
+        let tools_on = self.setting(prefs::MOBILE_AGENT_TOOLS_KEY).as_deref() != Some("off");
+        let missing = view.missing();
+        let state = if missing.is_empty() {
+            "Everything is installed.".to_string()
+        } else {
+            let names: Vec<&str> = missing.iter().map(|item| item.label()).collect();
+            let size = view.download.map(|b| format!(" ({} to download)", size_text(b)));
+            format!("Missing: {}{}.", names.join(", "), size.unwrap_or_default())
+        };
+        let fast = match &view.fast {
+            Some(Ok(said)) => format!("Fast emulation is ready. {said}"),
+            Some(Err(why)) => format!(
+                "Fast emulation is off: {why} Turn on \"Windows Hypervisor Platform\" in Windows Features; it needs an administrator and a restart."
+            ),
+            None => "Fast emulation is checked once the emulator is installed.".to_string(),
+        };
+        page(Section::Mobile, None)
+            .children(self.page_notice(Section::Mobile))
+            .child(section(
+                "Android on this PC",
+                [
+                    note_row(format!(
+                        "{state} To install or update, open the Mobile pane (the phone button in the top bar) and press its setup button."
+                    )),
+                    note_row(fast),
+                    setting_row(
+                        "Android folder",
+                        "The one folder the Android tools, the phone's storage and Java are kept in. Nothing is installed anywhere else.",
+                        controls().child(value_text(view.home.display().to_string())),
+                    ),
+                ],
+            ))
+            .child(section(
+                "Mobile pane",
+                [
+                    setting_row(
+                        "Real Android in the Mobile pane",
+                        "On: Android models run as a real Android phone, started hidden on this PC. Off: a drawn test screen. iPhones and iPads are always a layout preview; they cannot run on Windows.",
+                        toggle("mobile-engine", real).on_click(cx.listener(move |this, _, _, cx| {
+                            let value = if real { "test" } else { "android" };
+                            this.save_setting(prefs::MOBILE_ENGINE_KEY, value);
+                            crate::mobile::shared(&this.store).lock().set_real(!real, false);
+                            cx.notify();
+                        })),
+                    ),
+                    setting_row(
+                        "Phone tools for agents",
+                        "Chats can look at the phone, tap and type on it, install and run apps and read logs. The first action in a chat asks you. Chats get the tools once the Mobile pane has been opened; a change here applies to a chat's next session.",
+                        toggle("mobile-agent-tools", tools_on).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                let value = if tools_on { "off" } else { "on" };
+                                this.save_setting(prefs::MOBILE_AGENT_TOOLS_KEY, value);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+                ],
+            ))
+            .into_any_element()
+    }
+
     pub(super) fn render_browser_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let homepage = prefs::homepage(&self.store).unwrap_or_else(|| "Blank page".into());
         let key = crate::browser::AGENT_TOOLS_KEY;

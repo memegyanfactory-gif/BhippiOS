@@ -17,6 +17,7 @@ mod handoff;
 mod history;
 mod image_overlay;
 mod message_actions;
+mod mobile_pane;
 mod multi_panel;
 mod overview;
 pub(crate) mod panel_layout;
@@ -134,10 +135,13 @@ pub enum PaneTab {
     Usage,
     /// Every chat across every project at a glance.
     Mission,
+    /// A phone or tablet beside the chat, for building mobile apps
+    /// (docs/mobile-dev-plan.md). Not Phone mode.
+    Mobile,
 }
 
 impl PaneTab {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Session,
         Self::Tasks,
         Self::Diff,
@@ -146,6 +150,7 @@ impl PaneTab {
         Self::Browser,
         Self::Usage,
         Self::Mission,
+        Self::Mobile,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -158,6 +163,7 @@ impl PaneTab {
             Self::Browser => "Browser",
             Self::Usage => "Usage",
             Self::Mission => "Mission Control",
+            Self::Mobile => "Mobile",
         }
     }
 
@@ -172,6 +178,7 @@ impl PaneTab {
             Self::Browser => "browser",
             Self::Usage => "usage",
             Self::Mission => "mission",
+            Self::Mobile => "mobile",
         }
     }
 
@@ -186,6 +193,7 @@ impl PaneTab {
             Self::Browser => Icon::Globe,
             Self::Usage => Icon::Gauge,
             Self::Mission => Icon::Grid,
+            Self::Mobile => Icon::Devices,
         }
     }
 
@@ -338,6 +346,8 @@ pub struct Workspace {
     terminal_voice_hint_dismissed: bool,
     /// The built-in browser (the Browser pane).
     web: Option<Entity<crate::browser::BrowserView>>,
+    /// The Mobile pane's view, made the first time the pane is shown.
+    mobile: Option<Entity<mobile_pane::MobilePane>>,
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
@@ -547,6 +557,7 @@ impl Workspace {
             terminals: None,
             terminal_voice_hint_dismissed: false,
             web: None,
+            mobile: None,
             confirm_remove: None,
             error: None,
             sidebar_mode: sidebar_collapsed::SidebarMode::Full,

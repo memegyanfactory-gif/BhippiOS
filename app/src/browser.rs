@@ -86,6 +86,10 @@ pub fn start(
             None
         }
     };
+    // The Mobile pane's layout preview is a page of this browser.
+    if let Some(host) = &host {
+        crate::mobile::set_browser(host.clone());
+    }
     let mcp = start_mcp(data_dir, host.clone(), store, core, projects_root, computer, approvals);
     let web = host.map(|host| {
         if let Some(server) = &mcp {
@@ -135,6 +139,22 @@ fn start_mcp(
         }),
         data_dir.join("app-runs"),
     );
+    // The Mobile pane's phone, for chats, once the user has opened that pane.
+    let mobile = {
+        let (bypass_hub, sees_hub) = (core.hub(), core.hub());
+        bhippi_mcp::MobileTools::new(
+            Arc::new(crate::mobile::shared(&store)),
+            Some(approvals.clone()),
+        )
+        .with_bypass(Arc::new(move |chat: &str| {
+            bypass_hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
+        }))
+        .with_vision(Arc::new(move |chat: &str| {
+            sees_hub
+                .chat(chat)
+                .is_ok_and(|c| bhippi_core::vision::has_vision(&c.agent_id, c.model.as_deref()))
+        }))
+    };
     let tools = Arc::new(AllTools {
         chats: ChatTools::new(ops),
         browser: host.map(|host| BrowserTools::new(Arc::new(host))),
@@ -157,6 +177,7 @@ fn start_mcp(
             }))
         }),
         apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
+        mobile: Some(mobile),
     });
     // New sessions are told which of these tools they have, so an agent
     // never sends the user to another app for computer use.

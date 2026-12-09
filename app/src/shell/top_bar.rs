@@ -208,7 +208,8 @@ impl Shell {
             .child(panel("bar-usage", Icon::Gauge, PaneTab::Usage, "Usage", cx))
             .child(panel("bar-editor", Icon::Code, PaneTab::Files, "Editor", cx))
             .child(panel("bar-tasks", Icon::ListTodo, PaneTab::Tasks, "Background tasks", cx))
-            .child(panel("bar-browser", Icon::Globe, PaneTab::Browser, "Browser", cx));
+            .child(panel("bar-browser", Icon::Globe, PaneTab::Browser, "Browser", cx))
+            .child(panel("bar-mobile", Icon::Devices, PaneTab::Mobile, "Mobile", cx));
 
         let has_folder = project_folder.is_some();
         let indicators = group()

@@ -38,6 +38,29 @@ pub const BROWSER_HOMEPAGE_KEY: &str = "browser.homepage";
 pub const BROWSER_ALLOWED_SITES_KEY: &str = "browser.allowed_sites";
 pub const BROWSER_DOWNLOADS_DIR_KEY: &str = "browser.downloads_dir";
 pub const WORKTREES_ROOT_KEY: &str = "git.worktrees_root";
+/// The Mobile pane: the model shown (a catalogue id, or "custom"), the
+/// starred models (ids joined by commas), the typed size ("800x1280@2")
+/// and the zoom ("fit" or a percentage).
+pub const MOBILE_DEVICE_KEY: &str = "mobile.device";
+pub const MOBILE_FAVORITES_KEY: &str = "mobile.favorites";
+pub const MOBILE_CUSTOM_KEY: &str = "mobile.custom";
+pub const MOBILE_ZOOM_KEY: &str = "mobile.zoom";
+/// The Mobile pane: "android" (the default: Android models run as real
+/// Android in the emulator, once it is set up) or "test" (the drawn test
+/// screen); and the folder Android is kept in, when the user chose one.
+pub const MOBILE_ENGINE_KEY: &str = "mobile.engine";
+pub const MOBILE_HOME_KEY: &str = "mobile.home";
+/// The address the Mobile pane's layout preview last showed.
+pub const MOBILE_PREVIEW_URL_KEY: &str = "mobile.preview_url";
+/// The folder the last screenshot or recording was saved in.
+pub const MOBILE_SAVE_DIR_KEY: &str = "mobile.save_dir";
+/// Set once the Mobile pane has been opened: from then on chats get the
+/// phone tools, unless `mobile.agent_tools` is "off".
+pub const MOBILE_USED_KEY: &str = "mobile.used";
+pub const MOBILE_AGENT_TOOLS_KEY: &str = "mobile.agent_tools";
+/// The id of Google's Android licence, once the user (never Bhippi or an
+/// agent) has pressed Accept on its text.
+pub const MOBILE_LICENSE_KEY: &str = "mobile.license_accepted";
 pub const MCP_SERVERS_KEY: &str = "mcp.servers";
 /// The Diff pane: side by side ("on") or unified, and wrapped long lines.
 pub const DIFF_SPLIT_KEY: &str = "diff.split";
@@ -111,17 +134,18 @@ pub fn launch_animation(store: &SharedStore) -> bool {
     get(store, LAUNCH_ANIMATION_KEY).as_deref() != Some("off")
 }
 
-/// Settings › General › Minimize to the notification area: "on" (the
-/// default) or "off".
+/// Settings › General › Minimize to the notification area: "on" or "off"
+/// (the default: a minimised Bhippi stays on the taskbar, shown as open).
 pub const TRAY_MINIMIZE_KEY: &str = "tray.minimize";
 /// Settings › General › Keep running when closed: "on" (the default) or "off".
 pub const TRAY_CLOSE_KEY: &str = "tray.close";
 /// Set once the "still running in the notification area" hint was shown.
 pub const TRAY_HINT_KEY: &str = "tray.hint_shown";
 
-/// Minimising hides Bhippi to the notification area (on unless turned off).
+/// Minimising hides Bhippi from the taskbar, to the notification area (off
+/// unless turned on).
 pub fn minimize_to_tray(store: &SharedStore) -> bool {
-    get(store, TRAY_MINIMIZE_KEY).as_deref() != Some("off")
+    get(store, TRAY_MINIMIZE_KEY).as_deref() == Some("on")
 }
 
 /// The close button hides Bhippi to the notification area (on unless
@@ -656,10 +680,12 @@ mod tests {
     }
 
     #[test]
-    fn the_notification_area_is_on_by_default_and_hints_once() {
+    fn closing_hides_by_default_minimising_does_not_and_hints_once() {
         let store = memory_store();
-        assert!(minimize_to_tray(&store));
+        assert!(!minimize_to_tray(&store));
         assert!(close_to_tray(&store));
+        set(&store, TRAY_MINIMIZE_KEY, "on").unwrap();
+        assert!(minimize_to_tray(&store));
         set(&store, TRAY_MINIMIZE_KEY, "off").unwrap();
         set(&store, TRAY_CLOSE_KEY, "off").unwrap();
         assert!(!minimize_to_tray(&store));

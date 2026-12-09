@@ -39,6 +39,7 @@ pub enum Section {
     Phone,
     Pet,
     Browser,
+    Mobile,
     Terminal,
     Git,
     Notifications,
@@ -67,6 +68,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
             Section::Phone,
             Section::Pet,
             Section::Browser,
+            Section::Mobile,
             Section::Terminal,
             Section::Git,
         ],
@@ -87,7 +89,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
 
 impl Section {
     /// Every page, in the order the page list shows them.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::General,
         Self::Projects,
         Self::ArchivedChats,
@@ -100,6 +102,7 @@ impl Section {
         Self::Phone,
         Self::Pet,
         Self::Browser,
+        Self::Mobile,
         Self::Terminal,
         Self::Git,
         Self::Notifications,
@@ -126,6 +129,7 @@ impl Section {
             Self::Phone => "Phone",
             Self::Pet => "Pet",
             Self::Browser => "Browser",
+            Self::Mobile => "Mobile",
             Self::Terminal => "Terminal",
             Self::Git => "Git",
             Self::Notifications => "Notifications",
@@ -153,6 +157,7 @@ impl Section {
             Self::Phone => Icon::Smartphone,
             Self::Pet => Icon::Palette,
             Self::Browser => Icon::Globe,
+            Self::Mobile => Icon::Devices,
             Self::Terminal => Icon::Terminal,
             Self::Git => Icon::Branch,
             Self::Notifications => Icon::Bell,
@@ -181,6 +186,7 @@ impl Section {
             Self::Phone => "Use Bhippi from your phone on the same Wi-Fi.",
             Self::Pet => "A pixel-art companion that walks on Bhippi's panels.",
             Self::Browser => "The built-in browser and what agents may do in it.",
+            Self::Mobile => "Building phone apps: the Android phone in the Mobile pane.",
             Self::Terminal => "The Terminal panel's shell, text and cursor.",
             Self::Git => "Worktrees, branch names and GitHub.",
             Self::Notifications => "Windows notifications when a chat needs you.",
@@ -234,6 +240,9 @@ impl Section {
             }
             Self::Browser => {
                 "homepage browser tools agents downloads folder allowed sites permission"
+            }
+            Self::Mobile => {
+                "mobile android emulator phone tablet app expo flutter react native java sdk                  setup install folder agents tools device"
             }
             Self::Terminal => {
                 "shell pwsh powershell cmd git bash font text size scrollback cursor block bar \
@@ -383,6 +392,10 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::Browser, "Browser tools for agents", "browser.agent_tools"),
         keyed(S::Browser, "Downloads folder", "browser.downloads_dir"),
         keyed(S::Browser, "Allowed sites", "browser.allowed_sites"),
+        row(S::Mobile, "Android on this PC"),
+        keyed(S::Mobile, "Android folder", "mobile.home"),
+        keyed(S::Mobile, "Real Android in the Mobile pane", "mobile.engine"),
+        keyed(S::Mobile, "Phone tools for agents", "mobile.agent_tools"),
         keyed(S::Terminal, "Shell", "terminal.shell"),
         keyed(S::Terminal, "Text size", "terminal.font_size"),
         keyed(S::Terminal, "Cursor", "terminal.cursor_shape"),
@@ -810,6 +823,7 @@ impl Shell {
             Section::Voice => self.render_voice_settings(window, cx),
             Section::Pet => self.render_pet_settings(cx),
             Section::Browser => self.render_browser_settings(cx),
+            Section::Mobile => self.render_mobile_settings(cx),
             Section::Terminal => self.render_terminal_settings(cx),
             Section::Git => self.render_git_settings(cx),
             Section::Notifications => self.render_notification_settings(cx),
@@ -1350,8 +1364,9 @@ impl Shell {
                 [
                     setting_row(
                         "Minimize to the notification area",
-                        "Minimizing hides Bhippi from the taskbar; its icon by the clock brings \
-                         it back.",
+                        "Off: a minimized Bhippi stays on the taskbar, shown as open. On: \
+                         minimizing hides it from the taskbar; its icon by the clock brings it \
+                         back.",
                         toggle("tray-minimize", tray_minimize).on_click(cx.listener(
                             move |this, _, _, cx| {
                                 this.save_setting(

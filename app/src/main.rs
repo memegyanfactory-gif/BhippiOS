@@ -7,6 +7,8 @@ mod empty_states;
 mod env_path;
 mod fuzzy;
 mod instance;
+mod mobile;
+mod mobile_preview;
 mod notify;
 mod perf;
 mod pets;

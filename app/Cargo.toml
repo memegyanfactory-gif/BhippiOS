@@ -30,11 +30,13 @@ bhippi-github.workspace = true
 bhippi-pets.workspace = true
 bhippi-editor.workspace = true
 bhippi-phone.workspace = true
+bhippi-mobile.workspace = true
 semver = "1"
 raw-window-handle = "0.6"
 anyhow.workspace = true
 async-channel.workspace = true
 serde_json.workspace = true
+base64 = "0.22"
 gpui.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 serde.workspace = true
