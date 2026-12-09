@@ -1,21 +1,20 @@
 //! The live line under the transcript while a turn runs, the way Claude's
-//! app shows it: a turning spinner, what the agent is doing right now (the
+//! app shows it: a branch of three commits with a light travelling along it, what the agent is doing right now (the
 //! current step's own words: "Finding newest log file", "Editing hook.rs",
 //! "Thinking deeply") with a soft shimmer sweeping across them, a chevron
 //! that opens the running steps, and the turn's elapsed time at the right.
-//! Waiting for you shows an amber dot breathing instead of the spinner.
+//! Waiting for you shows an amber dot breathing instead of the branch.
 //!
 //! It is its own small view: its ticks (≈30 a second, or once a second with
 //! Windows' animation effects off, just for the clock) redraw only it and
 //! the chat view's light chrome, never the transcript.
 
 use crate::kit::Ellipsis as _;
-use std::f32::consts::TAU;
 use std::time::{Duration, Instant};
 
 use gpui::{
     Context, FontWeight, HighlightStyle, Hsla, IntoElement, Render, Rgba, SharedString, StyledText,
-    Task, Transformation, Window, div, prelude::*, px, radians,
+    Task, Window, div, prelude::*, px,
 };
 
 use super::turns::{LiveKind, LiveStatus};
@@ -27,8 +26,6 @@ use crate::theme::{ICON_SM, TEXT_META, Theme, active_theme, mix};
 pub const LINE_H: f32 = 28.;
 /// One shimmer sweep across the words.
 const SHIMMER: f32 = 1.8;
-/// One turn of the spinner.
-const SPIN: f32 = 0.9;
 
 pub struct StatusLine {
     live: Option<LiveStatus>,
@@ -205,8 +202,46 @@ impl Render for StatusLine {
     }
 }
 
-/// The small picture at the start of the line: a turning spinner while the
-/// agent works, an amber dot breathing while it waits for you.
+/// The working mark: three commits on a branch, a light travelling along
+/// them (each node swells and brightens as it passes). Still, with motion
+/// off: the three nodes on their line.
+fn branch_mark(t: f32, motion: bool, lit: Rgba, theme: &Theme) -> gpui::Div {
+    use crate::motion;
+    const W: f32 = 24.;
+    const H: f32 = 16.;
+    const NODES: usize = 3;
+    let phase = t / motion::dur::WORKING.as_secs_f32();
+    let rest: Hsla = theme.text_faint.into();
+    let mut mark = div().relative().flex_none().w(px(W)).h(px(H)).child(
+        // The branch the nodes sit on.
+        div()
+            .absolute()
+            .left(px(3.))
+            .top(px(H / 2. - 0.5))
+            .w(px(W - 6.))
+            .h(px(1.))
+            .bg(rest.opacity(0.45)),
+    );
+    for i in 0..NODES {
+        let strength = if motion { motion::travel(phase, i, NODES) } else { 0. };
+        let size = motion::lerp(4., 7., strength);
+        let centre = 3.5 + i as f32 * ((W - 7.) / (NODES - 1) as f32);
+        mark = mark.child(
+            div()
+                .absolute()
+                .left(px(centre - size / 2.))
+                .top(px(H / 2. - size / 2.))
+                .size(px(size))
+                .rounded_full()
+                .bg(mix(theme.text_faint, lit, strength)),
+        );
+    }
+    mark
+}
+
+/// The small picture at the start of the line: the branch mark while the
+/// agent works (violet-tinted while it thinks), an amber dot breathing
+/// while it waits for you.
 fn glyph(kind: LiveKind, t: f32, motion: bool, theme: &Theme) -> impl IntoElement {
     let boxed = div().relative().flex().flex_none().items_center().justify_center().size(px(16.));
     match kind {
@@ -218,15 +253,8 @@ fn glyph(kind: LiveKind, t: f32, motion: bool, theme: &Theme) -> impl IntoElemen
         LiveKind::Queued => {
             boxed.child(icon(Icon::Loader).size(px(ICON_SM)).text_color(theme.text_faint))
         }
-        _ => {
-            let angle = if motion { (t / SPIN).fract() * TAU } else { 0. };
-            boxed.child(
-                icon(Icon::Loader)
-                    .size(px(ICON_SM))
-                    .text_color(theme.text_muted)
-                    .with_transformation(Transformation::rotate(radians(angle))),
-            )
-        }
+        LiveKind::Thinking => branch_mark(t, motion, theme.thinking, theme),
+        _ => branch_mark(t, motion, theme.accent_green, theme),
     }
 }
 

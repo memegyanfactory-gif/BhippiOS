@@ -26,6 +26,9 @@ pub(super) struct InputLayout {
     /// A masked input's real text: the lines show one bullet per character,
     /// so offsets are converted between the two.
     mask: Option<String>,
+    /// Where the text ends and a typing suggestion begins, when the lines
+    /// show one after the text.
+    completion_at: Option<usize>,
 }
 
 /// What a masked input shows for each character.
@@ -65,7 +68,21 @@ impl InputLayout {
             scroll_top: px(0.),
             is_placeholder,
             mask,
+            completion_at: None,
         }
+    }
+
+    /// Whether a window position is on the typing suggestion.
+    pub fn hits_completion(&self, position: Point<Pixels>) -> bool {
+        let Some(at) = self.completion_at else { return false };
+        if !self.bounds.contains(&position) {
+            return false;
+        }
+        let local = position - self.content_origin();
+        let start = self.position_for_index(at);
+        // On the suggestion's first row, only right of where it starts.
+        let after_start = local.y >= start.y + self.line_height || local.x >= start.x;
+        local.y >= start.y && after_start && self.display_index_for_position(local) >= at
     }
 
     fn rows(line: &WrappedLine) -> usize {
@@ -122,6 +139,8 @@ impl InputLayout {
             return 0;
         }
         let index = self.display_index_for_position(position);
+        // The suggestion is not text yet: the caret stops before it.
+        let index = self.completion_at.map_or(index, |at| index.min(at));
         match &self.mask {
             Some(content) => unmasked_index(content, index),
             None => index,
@@ -210,7 +229,11 @@ impl TextElement {
 
     /// The display text and its style runs (the placeholder when empty),
     /// and the real text when the input is masked.
-    fn display(&self, window: &Window, cx: &App) -> (String, Vec<TextRun>, bool, Option<String>) {
+    fn display(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> (String, Vec<TextRun>, bool, Option<String>, Option<usize>) {
         let input = self.input.read(cx);
         let style = window.text_style();
         let is_placeholder = input.content.is_empty();
@@ -263,11 +286,22 @@ impl TextElement {
                 _ => vec![base],
             },
         };
-        (text, runs, is_placeholder, mask)
+        // A typing suggestion: faded, after the text.
+        let mut text = text;
+        let mut runs: Vec<TextRun> = runs;
+        let mut completion_at = None;
+        if let Some(completion) = input.visible_completion() {
+            completion_at = Some(text.len());
+            let mut run = style.to_run(completion.len());
+            run.color = self.placeholder_color;
+            runs.push(run);
+            text.push_str(completion);
+        }
+        (text, runs, is_placeholder, mask, completion_at)
     }
 
     fn shape(&self, width: Option<Pixels>, window: &mut Window, cx: &App) -> InputLayout {
-        let (text, runs, is_placeholder, mask) = self.display(window, cx);
+        let (text, runs, is_placeholder, mask, completion_at) = self.display(window, cx);
         let font_size = window.text_style().font_size.to_pixels(window.rem_size());
         let line_height = window.line_height();
         let lines = window
@@ -275,7 +309,9 @@ impl TextElement {
             .shape_text(text.into(), font_size, &runs, width, None)
             .map(|lines| lines.into_iter().collect())
             .unwrap_or_default();
-        InputLayout::new(lines, line_height, is_placeholder, mask)
+        let mut layout = InputLayout::new(lines, line_height, is_placeholder, mask);
+        layout.completion_at = completion_at;
+        layout
     }
 }
 

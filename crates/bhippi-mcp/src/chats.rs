@@ -456,7 +456,13 @@ impl ChatTools {
                 if let Some(refusal) = budget.refusal(name) {
                     return Err(refusal);
                 }
-                let chat = self.ops.send(&chat.id, &required(args, "text", name)?)?;
+                // Named as the sender: the receiving chat shows who it is from.
+                let text = bhippi_protocol::relay_message(
+                    me,
+                    &caller.name,
+                    &required(args, "text", name)?,
+                );
+                let chat = self.ops.send(&chat.id, &text)?;
                 Ok(format!("Sent to {}.\n{}", chat.name, chat.line()))
             }
             "subchat_status" => match text_arg(args, "chat") {
@@ -770,9 +776,13 @@ impl ChatTools {
                 if let Some(refusal) = self.ops.budget(me).refusal(name) {
                     return Err(refusal);
                 }
-                let chat = self
-                    .ops
-                    .send(&required(args, "chat", name)?, &required(args, "text", name)?)?;
+                // Named as the sender: the receiving chat shows who it is from.
+                let text = bhippi_protocol::relay_message(
+                    me,
+                    "Orchestrator",
+                    &required(args, "text", name)?,
+                );
+                let chat = self.ops.send(&required(args, "chat", name)?, &text)?;
                 Ok(format!("Sent to {}.\n{}", chat.name, chat.line()))
             }
             "chat_command" => {
@@ -1592,10 +1602,13 @@ mod tests {
         );
         assert!(!error && text.starts_with("Sent to Mercury"), "{text}");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !call(&s.tools, &s.lead, "chat_result", json!({ "chat": "mercury" }))
-            .1
-            .ends_with("Echo: And tests")
-        {
+        // The chat is told who the message is from (the echo agent repeats
+        // the first line it gets).
+        let from_lead = |reply: String| {
+            reply.contains("Echo: [Message from another chat: Orchestrator (")
+                && reply.ends_with(")]")
+        };
+        while !from_lead(call(&s.tools, &s.lead, "chat_result", json!({ "chat": "mercury" })).1) {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(10));
         }

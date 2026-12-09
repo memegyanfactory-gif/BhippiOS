@@ -438,6 +438,8 @@ impl ChatView {
                     .providers()
                     .iter()
                     .enumerate()
+                    // Only what is installed (see `PickerState::tab_shown`).
+                    .filter(|(ix, _)| self.picker.tab_shown(*ix))
                     .map(|(ix, provider)| self.rail_tile(ix, provider, theme, cx)),
             );
 

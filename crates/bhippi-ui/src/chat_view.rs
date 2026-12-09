@@ -590,6 +590,9 @@ pub struct ChatView {
     qa: qa::Qa,
     /// The task list pinned above the composer is folded to one line.
     plan_dock_folded: bool,
+    /// What the live task list animates (rows entering, checks popping,
+    /// "Plan updated"); noted while it is drawn.
+    plan_motion: std::cell::RefCell<plan_card::PlanMotion>,
     /// The chat's working folder (its worktree, when it has one): file
     /// cards name folders relative to it.
     folder: Option<PathBuf>,
@@ -630,6 +633,7 @@ impl ChatView {
                 TextInputEvent::Submit(text) => this.submit(text, window, cx),
                 TextInputEvent::Changed => {
                     this.sync_menus(cx);
+                    this.sync_suggestion(cx);
                     cx.notify();
                 }
                 TextInputEvent::PasteImage { format, bytes } => {
@@ -726,6 +730,7 @@ impl ChatView {
             focus_input_next: false,
             qa: qa::Qa::default(),
             plan_dock_folded: false,
+            plan_motion: std::cell::RefCell::default(),
             folder: None,
             turn_files: HashMap::new(),
             actions: message_actions::MessageActions::default(),
@@ -1691,6 +1696,7 @@ impl ChatView {
             text
         };
         let files = self.outgoing_files(text);
+        let typed = text.to_string();
         match self.queue.submit_as(text, files, self.busy(), self.steers()) {
             ComposerAction::Nothing | ComposerAction::Steer(_) => return,
             // One press is enough: the agent reads it at once, not after
@@ -1707,6 +1713,8 @@ impl ChatView {
             }
             ComposerAction::Queued(_) => {}
         }
+        // How the user words things: the next drafts are finished from it.
+        crate::suggest::learn(&typed);
         self.attachments.clear();
         self.input.update(cx, |input, cx| input.clear(cx));
         self.following = true;
@@ -1778,11 +1786,29 @@ impl ChatView {
         }
     }
 
-    /// Tab: while a turn runs, stops it and sends the text at once.
+    /// Offers the rest of what the user is typing (see [`crate::suggest`]):
+    /// only with the caret at the end, and not under a `/` or `@` menu.
+    fn sync_suggestion(&mut self, cx: &mut Context<Self>) {
+        let draft = self.input.read(cx).draft();
+        let wanted = !self.read_only
+            && self.menus.kind.is_none()
+            && !self.is_dictating()
+            && draft.ghost.is_none()
+            && draft.caret == draft.text.len();
+        let completion = if wanted { crate::suggest::complete(&draft.text) } else { None };
+        self.input.update(cx, |input, cx| input.set_completion(completion, cx));
+    }
+
+    /// Tab: takes the typing suggestion if one shows; else, while a turn
+    /// runs, stops it and sends the text at once.
     fn steer(&mut self, _: &Steer, _: &mut Window, cx: &mut Context<Self>) {
+        if self.input.update(cx, |input, cx| input.accept_completion(cx)) {
+            return;
+        }
         let text = self.input.read(cx).text().to_string();
         match self.queue.steer(&text, self.busy()) {
             ComposerAction::Steer(text) => {
+                crate::suggest::learn(&text);
                 cx.emit(ChatViewEvent::Interrupt);
                 let files = self.take_attachments();
                 emit_send(text, files, cx);
@@ -2700,7 +2726,25 @@ impl ChatView {
                 let Some(cards) = self.turn_files.get(&span).cloned() else {
                     return div().into_any_element();
                 };
-                let content = self.file_cards(&format!("turn-{span}"), &cards, &theme, cx);
+                // Several files stay folded to one line: the chat stays clean.
+                if cards.len() < 2 {
+                    let content = self.file_cards(&format!("turn-{span}"), &cards, &theme, cx);
+                    return self.column_row(content, top, last_row);
+                }
+                let key = format!("files:{span}");
+                let open = self.expanded.contains(&key);
+                let (line, list) =
+                    self.turn_file_cards(&format!("turn-{span}"), &cards, open, &theme, cx);
+                let line =
+                    line.on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
+                let content = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .w_full()
+                    .child(line)
+                    .children(list)
+                    .into_any_element();
                 return self.column_row(content, top, last_row);
             }
             Extra::Footer => {
@@ -2717,6 +2761,14 @@ impl ChatView {
             && let Some(chip) = qa::chip(&message.text, &theme)
         {
             let row = self.column_row(chip, top, last_row);
+            return self.appear(ix, 0, row, cx);
+        }
+        // A message another chat sent: who it is from, then what it said.
+        if let TranscriptItem::User(message) = item
+            && let Some(relayed) = bhippi_protocol::parse_relayed(&message.text)
+        {
+            let card = self.render_relayed(&relayed, ix, &theme, cx);
+            let row = self.column_row(card, top, last_row);
             return self.appear(ix, 0, row, cx);
         }
         let content = match item {
@@ -3565,6 +3617,77 @@ fn handoff_card(link: &HandoffLink, ix: usize, theme: &Theme) -> gpui::Stateful<
 
 /// The brief a handoff started this chat with: a bordered card with a
 /// "Handoff brief" header and the brief as formatted markdown.
+impl ChatView {
+    /// A message from another chat (see [`bhippi_protocol::relay_message`]):
+    /// "Received message from Venus ›" (a click opens that chat) over a
+    /// dashed card with the words, set apart from what the user wrote.
+    fn render_relayed(
+        &self,
+        relayed: &bhippi_protocol::RelayedMessage,
+        ix: usize,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let chat_id = relayed.chat_id.clone();
+        let hover = theme.text;
+        let opens = !chat_id.is_empty();
+        let from = div()
+            .id(("relayed-from", ix))
+            .group("relayed-from")
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(TEXT_UI))
+            .text_color(theme.text_faint)
+            .child("Received message from")
+            .child(
+                div()
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(theme.text_muted)
+                    .when(opens, |d| d.group_hover("relayed-from", move |s| s.text_color(hover)))
+                    .child(relayed.chat_name.clone()),
+            )
+            .when(opens, |row| {
+                row.cursor_pointer()
+                    .child(icon(Icon::ChevronRight).size(px(12.)).text_color(theme.text_faint))
+                    .tooltip(crate::kit::tooltip("Open that chat"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatViewEvent::OpenChat { chat_id: chat_id.clone() });
+                    }))
+            });
+        let card = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .w_full()
+            .px(px(12.))
+            .py(px(10.))
+            .rounded(px(RADIUS_LG))
+            .border_1()
+            .border_dashed()
+            .border_color(theme.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_faint)
+                    .child(icon(Icon::Agent).flex_none().size(px(12.)).text_color(theme.text_faint))
+                    .child(format!("Message from another chat \u{b7} From: {}", relayed.chat_name)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(px(14.))
+                    .line_height(gpui::relative(1.5))
+                    .text_color(theme.text_muted)
+                    .child(relayed.body.clone()),
+            );
+        div().flex().flex_col().gap(px(8.)).w_full().child(from).child(card).into_any_element()
+    }
+}
+
 fn brief_card(from: &str, body: impl IntoElement, theme: &Theme) -> impl IntoElement {
     div()
         .flex()

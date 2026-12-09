@@ -227,6 +227,15 @@ fn main() -> Result<()> {
     let store =
         Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
     let store: SharedStore = Arc::new(Mutex::new(store));
+    // The composer's typing suggestions learn how the user words prompts
+    // from what was sent before (read off the UI thread; nothing leaves the PC).
+    if !launch.smoke {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            let texts = store.lock().ok().and_then(|s| s.recent_user_texts(3000).ok());
+            bhippi_ui::suggest::seed(texts.unwrap_or_default());
+        });
+    }
 
     let (adapters, default_agent) = adapters();
     let (core, updates) =

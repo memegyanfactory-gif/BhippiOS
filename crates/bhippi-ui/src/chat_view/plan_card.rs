@@ -9,6 +9,9 @@
 //! transcript leaves that card out meanwhile. A finished turn shows its list
 //! folded to "Tasks · 5 of 5 done ›", opening into the whole card.
 
+use std::collections::HashMap;
+use std::time::Instant;
+
 use bhippi_protocol::{PlanItem, PlanItemStatus};
 use gpui::{
     AnyElement, Context, FontWeight, SharedString, Stateful, div, prelude::*, px, relative,
@@ -63,24 +66,166 @@ pub fn window(items: &[PlanItem], max: usize) -> (std::ops::Range<usize>, usize,
     (start..start + max, start, len - start - max)
 }
 
+/// What the live card remembers between frames to animate its changes:
+/// rows that are new fade and slide in, a task just finished pops its check
+/// with a green flash, the bar glides to the new count, and "Plan updated"
+/// shows when the agent rewrites the list mid-work. Pure state and maths;
+/// the timings come from [`crate::motion`].
+#[derive(Debug, Default)]
+pub struct PlanMotion {
+    /// The list it watches (its place in the transcript).
+    ix: Option<usize>,
+    seen: Vec<(String, PlanItemStatus)>,
+    /// When each new row starts entering.
+    entered: HashMap<String, Instant>,
+    /// When each task was seen finished.
+    completed: HashMap<String, Instant>,
+    /// When the agent last rewrote the list (rows added, dropped or reworded).
+    replanned: Option<Instant>,
+    bar_from: f32,
+    bar_to: f32,
+    bar_at: Option<Instant>,
+}
+
+fn done_fraction(items: &[PlanItem]) -> f32 {
+    let done = items.iter().filter(|i| i.status == PlanItemStatus::Completed).count();
+    if items.is_empty() { 0. } else { done as f32 / items.len() as f32 }
+}
+
+impl PlanMotion {
+    /// Notes the list as drawn at `now`; changes since the last frame start
+    /// their animations. `ix`: which list (another one starts afresh).
+    pub fn observe(&mut self, ix: usize, items: &[PlanItem], now: Instant) {
+        let fresh = self.ix != Some(ix);
+        if fresh {
+            *self = Self { ix: Some(ix), ..Self::default() };
+        }
+        let same = self.seen.len() == items.len()
+            && self.seen.iter().zip(items).all(|(s, i)| s.0 == i.content && s.1 == i.status);
+        if same {
+            return;
+        }
+        let known = |content: &str| self.seen.iter().find(|s| s.0 == content).map(|s| s.1);
+        let mut entered = Vec::new();
+        let mut completed = Vec::new();
+        for item in items {
+            match known(&item.content) {
+                None => entered.push(item.content.clone()),
+                Some(before)
+                    if before != PlanItemStatus::Completed
+                        && item.status == PlanItemStatus::Completed =>
+                {
+                    completed.push(item.content.clone());
+                }
+                Some(_) => {}
+            }
+        }
+        let dropped = self.seen.iter().any(|s| !items.iter().any(|i| i.content == s.0));
+        // The first list is the plan itself, not a change of plan.
+        if !fresh && !self.seen.is_empty() && (dropped || !entered.is_empty()) {
+            self.replanned = Some(now);
+        }
+        for (n, content) in entered.into_iter().enumerate() {
+            self.entered.insert(content, crate::motion::stagger(now, n));
+        }
+        for content in completed {
+            self.completed.insert(content, now);
+        }
+        self.bar_from = self.bar(now);
+        self.bar_to = done_fraction(items);
+        self.bar_at = Some(now);
+        self.seen = items.iter().map(|i| (i.content.clone(), i.status)).collect();
+        self.entered.retain(|k, _| items.iter().any(|i| i.content == *k));
+        self.completed.retain(|k, _| items.iter().any(|i| i.content == *k));
+    }
+
+    /// The bar's fill now, 0–1.
+    pub fn bar(&self, now: Instant) -> f32 {
+        match self.bar_at {
+            Some(at) => {
+                crate::motion::lerp(self.bar_from, self.bar_to, crate::motion::PROGRESS.at(at, now))
+            }
+            None => self.bar_to,
+        }
+    }
+
+    /// How far a row has entered, 0–1 (1 for rows that were always there).
+    pub fn enter(&self, content: &str, now: Instant) -> f32 {
+        self.entered.get(content).map_or(1., |at| crate::motion::ENTER.at(*at, now))
+    }
+
+    /// A finished task's check: its scale (pops past 1 and settles) and how
+    /// green it still is, 1 → 0.
+    pub fn pop(&self, content: &str, now: Instant) -> (f32, f32) {
+        match self.completed.get(content) {
+            Some(at) => (
+                crate::motion::lerp(0.4, 1., crate::motion::POP.at(*at, now)),
+                crate::motion::FLASH.remaining(*at, now),
+            ),
+            None => (1., 0.),
+        }
+    }
+
+    /// How visible "Plan updated" is, 0–1.
+    pub fn notice(&self, now: Instant) -> f32 {
+        self.replanned.map_or(0., |at| crate::motion::notice(now.saturating_duration_since(at)))
+    }
+
+    /// Something is still moving: the view asks for another frame.
+    pub fn animating(&self, now: Instant) -> bool {
+        use crate::motion::{ENTER, FLASH, PROGRESS, dur};
+        self.entered.values().any(|at| ENTER.running(*at, now))
+            || self.completed.values().any(|at| FLASH.running(*at, now))
+            || self.bar_at.is_some_and(|at| PROGRESS.running(at, now))
+            || self.replanned.is_some_and(|at| now < at + dur::NOTICE)
+    }
+}
+
+/// The live card's motion state at this frame.
+#[derive(Clone, Copy)]
+pub struct Fx<'a> {
+    pub motion: &'a PlanMotion,
+    pub now: Instant,
+}
+
 /// A task's 15 px mark: dashed ring (pending), spinner (in progress,
-/// turning while `spinning`), filled check (done).
-fn mark(status: PlanItemStatus, id: SharedString, spinning: bool, theme: &Theme) -> AnyElement {
+/// turning while `spinning`), filled check (done; it pops in green when the
+/// task was just finished).
+fn mark(
+    item: &PlanItem,
+    id: SharedString,
+    spinning: bool,
+    fx: Option<Fx>,
+    theme: &Theme,
+) -> AnyElement {
+    let status = item.status;
     let size = 15.;
     match status {
         PlanItemStatus::Pending => {
             icon(Icon::CircleDashed).size(px(size)).text_color(theme.text_faint).into_any_element()
         }
         PlanItemStatus::InProgress => crate::status::spinner(id, size, theme.text, spinning),
-        PlanItemStatus::Completed => div()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(size))
-            .rounded_full()
-            .bg(theme.text_faint)
-            .child(icon(Icon::Check).size(px(10.)).text_color(theme.bg))
-            .into_any_element(),
+        PlanItemStatus::Completed => {
+            let (scale, flash) = fx.map_or((1., 0.), |fx| fx.motion.pop(&item.content, fx.now));
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(size))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(size * scale))
+                        .rounded_full()
+                        .bg(crate::theme::mix(theme.text_faint, theme.accent_green, flash))
+                        .child(icon(Icon::Check).size(px(10. * scale)).text_color(theme.bg)),
+                )
+                .into_any_element()
+        }
     }
 }
 
@@ -90,8 +235,10 @@ fn task_row(
     id: SharedString,
     spinning: bool,
     subagents: usize,
+    fx: Option<Fx>,
     theme: &Theme,
 ) -> impl IntoElement {
+    let enter = fx.map_or(1., |fx| fx.motion.enter(&item.content, fx.now));
     let text = div().flex_1().min_w_0().text_size(px(14.)).line_height(relative(1.45));
     let text = match item.status {
         PlanItemStatus::Completed => text.text_color(theme.text_faint),
@@ -102,7 +249,7 @@ fn task_row(
         .flex()
         .items_start()
         .gap(px(10.))
-        .child(div().flex_none().pt(px(3.)).child(mark(item.status, id, spinning, theme)))
+        .child(div().flex_none().pt(px(3.)).child(mark(item, id, spinning, fx, theme)))
         .child(text.child(row_label(item)));
     let below = subagents_label(subagents).map(|label| {
         div()
@@ -116,7 +263,44 @@ fn task_row(
             .child(icon(Icon::Agent).size(px(12.)).text_color(theme.text_faint))
             .child(label)
     });
-    div().flex().flex_col().gap(px(2.)).child(row).children(below)
+    // A new row fades in and slides into place from the left.
+    div()
+        .relative()
+        .left(px((enter - 1.) * 10.))
+        .opacity(enter.clamp(0., 1.))
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(row)
+        .children(below)
+}
+
+/// The thin bar under the header: how much of the list is done.
+fn progress_bar(fill: f32, theme: &Theme) -> gpui::Div {
+    let fill = fill.clamp(0., 1.);
+    div().w_full().h(px(2.)).rounded_full().bg(theme.border).overflow_hidden().child(
+        div().h_full().w(relative(fill)).rounded_full().bg(if fill >= 1. {
+            theme.accent_green
+        } else {
+            theme.text_muted
+        }),
+    )
+}
+
+/// "Plan updated": shown for a moment when the agent rewrites the list.
+fn replanned_tag(opacity: f32, theme: &Theme) -> Option<gpui::Div> {
+    (opacity > 0.01).then(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(5.))
+            .opacity(opacity)
+            .text_size(px(TEXT_META))
+            .text_color(theme.text_muted)
+            .child(div().size(px(5.)).rounded_full().bg(theme.accent_green))
+            .child("Plan updated")
+    })
 }
 
 /// A muted line for rows a window leaves out.
@@ -143,7 +327,7 @@ fn frame(theme: &Theme) -> gpui::Div {
 }
 
 /// The header: list icon · "Tasks" · "2 of 5 done" · chevron.
-fn header(items: &[PlanItem], open: bool, theme: &Theme) -> gpui::Div {
+fn header(items: &[PlanItem], open: bool, fx: Option<Fx>, theme: &Theme) -> gpui::Div {
     div()
         .flex()
         .items_center()
@@ -157,6 +341,7 @@ fn header(items: &[PlanItem], open: bool, theme: &Theme) -> gpui::Div {
                 .text_color(theme.text)
                 .child("Tasks"),
         )
+        .children(fx.and_then(|fx| replanned_tag(fx.motion.notice(fx.now), theme)))
         .child(
             div()
                 .flex_none()
@@ -175,14 +360,21 @@ pub fn card(
     open: bool,
     max: usize,
     subagents: &dyn Fn(&str) -> usize,
+    fx: Option<Fx>,
     theme: &Theme,
 ) -> gpui::Div {
     let (range, before, after) = window(items, max);
+    let fill = fx.map_or_else(|| done_fraction(items), |fx| fx.motion.bar(fx.now));
     frame(theme)
         .gap(px(SPACE_SM + 1.))
         .px(px(14.))
         .py(px(SPACE_LG))
-        .child(header(items, open, theme).pb(px(SPACE_XS)))
+        .child(header(items, open, fx, theme))
+        .child(div().pb(px(SPACE_XS)).child(progress_bar(fill, theme)))
+        // Frames for as long as something in the card moves.
+        .children(
+            fx.filter(|fx| fx.motion.animating(fx.now)).map(|_| crate::status::redraw_on_tick()),
+        )
         .children(more_line(before, true, theme))
         .children(items[range.clone()].iter().zip(range).map(|(item, row)| {
             let count =
@@ -192,6 +384,7 @@ pub fn card(
                 SharedString::from(format!("task-spin-{key}-{row}")),
                 spinning,
                 count,
+                fx,
                 theme,
             )
         }))
@@ -213,7 +406,7 @@ fn folded_line(items: &[PlanItem], theme: &Theme) -> gpui::Div {
 
 /// The pinned card folded: the current task with its spinner, the count
 /// and a chevron to open it again.
-fn folded_dock(items: &[PlanItem], spinning: bool, theme: &Theme) -> gpui::Div {
+fn folded_dock(items: &[PlanItem], spinning: bool, fx: Option<Fx>, theme: &Theme) -> gpui::Div {
     let current = items.iter().find(|i| i.status == PlanItemStatus::InProgress);
     let (lead, label) = match current {
         Some(item) => {
@@ -238,6 +431,11 @@ fn folded_dock(items: &[PlanItem], spinning: bool, theme: &Theme) -> gpui::Div {
                     .text_size(px(TEXT_UI))
                     .text_color(theme.text)
                     .child(label),
+            )
+            .children(fx.and_then(|fx| replanned_tag(fx.motion.notice(fx.now), theme)))
+            .children(
+                fx.filter(|fx| fx.motion.animating(fx.now))
+                    .map(|_| crate::status::redraw_on_tick()),
             )
             .child(
                 div()
@@ -280,12 +478,16 @@ impl ChatView {
         let subagents =
             |content: &str| if live { transcript.subagents_working_on(content) } else { 0 };
         if live {
-            return card(items, &ix.to_string(), spinning, true, usize::MAX, &subagents, theme)
+            let now = Instant::now();
+            let mut motion = self.plan_motion.borrow_mut();
+            motion.observe(ix, items, now);
+            let fx = spinning.then_some(Fx { motion: &motion, now });
+            return card(items, &ix.to_string(), spinning, true, usize::MAX, &subagents, fx, theme)
                 .into_any_element();
         }
         let open = self.expanded.contains(&key);
         let body: Stateful<gpui::Div> = if open {
-            card(items, &ix.to_string(), false, true, usize::MAX, &subagents, theme)
+            card(items, &ix.to_string(), false, true, usize::MAX, &subagents, None, theme)
                 .id(SharedString::from(format!("plan-card-{ix}")))
                 .cursor_pointer()
         } else {
@@ -314,10 +516,14 @@ impl ChatView {
         let folded = self.plan_dock_folded;
         let transcript = &self.transcript;
         let subagents = |content: &str| transcript.subagents_working_on(content);
+        let now = Instant::now();
+        let mut motion = self.plan_motion.borrow_mut();
+        motion.observe(ix, items, now);
+        let fx = spinning.then_some(Fx { motion: &motion, now });
         let body = if folded {
-            folded_dock(items, spinning, theme)
+            folded_dock(items, spinning, fx, theme)
         } else {
-            card(items, "dock", spinning, true, DOCK_ROWS, &subagents, theme)
+            card(items, "dock", spinning, true, DOCK_ROWS, &subagents, fx, theme)
         };
         Some(
             div()
@@ -395,6 +601,51 @@ mod tests {
         items[2].status = PlanItemStatus::Completed;
         items[3].status = PlanItemStatus::InProgress;
         assert_eq!(window(&items, 6), (2..8, 2, 2));
+    }
+
+    #[test]
+    fn the_live_card_animates_what_changed() {
+        use std::time::Duration;
+        let t0 = Instant::now();
+        let mut m = PlanMotion::default();
+        let mut items =
+            vec![item("a", PlanItemStatus::InProgress), item("b", PlanItemStatus::Pending)];
+        // The first list: rows enter one after another; no "Plan updated".
+        m.observe(7, &items, t0);
+        assert_eq!(m.enter("a", t0), 0.);
+        assert!(m.enter("b", t0 + crate::motion::dur::STAGGER / 2) == 0.);
+        assert_eq!(m.notice(t0 + Duration::from_millis(500)), 0.);
+        assert!(m.animating(t0));
+        let t1 = t0 + Duration::from_secs(5);
+        assert_eq!(m.enter("a", t1), 1.);
+        assert!(!m.animating(t1));
+
+        // A task is finished: its check pops, the bar glides from 0 to 1/2.
+        items[0].status = PlanItemStatus::Completed;
+        items[1].status = PlanItemStatus::InProgress;
+        m.observe(7, &items, t1);
+        let (scale, flash) = m.pop("a", t1);
+        assert!(scale < 0.5 && flash > 0.99);
+        assert_eq!(m.bar(t1), 0.);
+        let t2 = t1 + Duration::from_secs(5);
+        assert_eq!(m.pop("a", t2), (1., 0.));
+        assert!((m.bar(t2) - 0.5).abs() < 1e-3);
+        assert_eq!(m.notice(t1 + Duration::from_millis(500)), 0.);
+
+        // The agent re-plans: a new step appears and says so.
+        items.push(item("c", PlanItemStatus::Pending));
+        m.observe(7, &items, t2);
+        assert!(m.notice(t2 + Duration::from_millis(600)) > 0.9);
+        assert_eq!(m.enter("c", t2), 0.);
+        assert_eq!(m.enter("b", t2), 1.);
+        // The same list drawn again changes nothing.
+        let t3 = t2 + Duration::from_secs(10);
+        m.observe(7, &items, t3);
+        assert!(!m.animating(t3));
+
+        // Another turn's list starts afresh, without "Plan updated".
+        m.observe(9, &[item("x", PlanItemStatus::Pending)], t3);
+        assert_eq!(m.notice(t3 + Duration::from_millis(600)), 0.);
     }
 
     fn started(task_id: &str, kind: TaskKind) -> AgentEvent {

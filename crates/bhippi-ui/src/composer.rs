@@ -309,10 +309,23 @@ impl PickerState {
         }
     }
 
-    /// Whether the rail tile can be selected. Every provider can: a started
-    /// chat switching agent goes on with a summary of the conversation.
+    /// Whether the rail shows the provider's tile. A CLI that is not
+    /// installed is left out, so the list only offers what can be used;
+    /// the chat's own agent always shows (its panel says what to install),
+    /// and so does everything when nothing is installed yet.
+    pub fn tab_shown(&self, ix: usize) -> bool {
+        let Some(provider) = self.providers.get(ix) else { return false };
+        let installed =
+            |p: &ProviderOption| !matches!(p.status, ProviderStatus::NotInstalled { .. });
+        installed(provider)
+            || self.current_provider() == Some(ix)
+            || !self.providers.iter().any(installed)
+    }
+
+    /// Whether the rail tile can be selected. Every shown provider can: a
+    /// started chat switching agent goes on with a summary of the conversation.
     pub fn tab_enabled(&self, ix: usize) -> bool {
-        ix < self.providers.len()
+        self.tab_shown(ix)
     }
 
     /// Resets the picker for opening: the current provider's tab, an empty
@@ -322,9 +335,10 @@ impl PickerState {
         self.focus = Some(PickerFocus::List);
         // A chat whose agent is unavailable opens on the first provider it can use.
         let first_ready = || self.providers.iter().position(|p| p.status.is_ready());
+        let first_shown = || (0..self.providers.len()).find(|ix| self.tab_shown(*ix));
         self.tab = match self.current_provider() {
             Some(ix) if self.providers[ix].status.is_ready() => ix,
-            current => first_ready().or(current).unwrap_or(0),
+            current => first_ready().or(current).or_else(first_shown).unwrap_or(0),
         };
         self.highlight = self.rows().iter().position(|row| self.is_current(row)).unwrap_or(0);
         self.clamp_highlight();

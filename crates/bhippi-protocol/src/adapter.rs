@@ -117,9 +117,12 @@ pub struct StartOptions {
 
 /// What every agent is told when "Agents plan multi-step work as a task
 /// list" is on (the default): keep a live task list, like Claude Code does.
-pub const PLAN_GUIDANCE: &str = "For requests with more than one step, keep a task list with \
-    your task tools (TodoWrite, or TaskCreate/TaskUpdate): one task in progress at a time, each \
-    marked done as soon as it is.";
+pub const PLAN_GUIDANCE: &str = "For requests with more than one step, start by writing a task \
+    list with your task tools (TodoWrite, or TaskCreate/TaskUpdate) before doing the work: short \
+    steps in the order you will do them, one task in progress at a time, each marked done as soon \
+    as it is. The list is a live plan the user watches: whenever the plan changes (a step turns \
+    out to be unnecessary, new steps appear, or the user redirects you), rewrite the list at once \
+    so it always matches what you will actually do.";
 
 impl StartOptions {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {

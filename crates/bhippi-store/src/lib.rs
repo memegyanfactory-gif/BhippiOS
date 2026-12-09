@@ -1131,6 +1131,23 @@ impl Store {
         Ok(events)
     }
 
+    /// The newest `limit` messages the user sent, in any chat, oldest first
+    /// (the composer's typing suggestions learn the user's wording from them).
+    pub fn recent_user_texts(&self, limit: usize) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT payload FROM events WHERE type = 'user-message' ORDER BY ts DESC, seq DESC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))?;
+        let mut texts = Vec::new();
+        for payload in rows {
+            if let Ok(AgentEvent::UserMessage { text, .. }) = serde_json::from_str(&payload?) {
+                texts.push(text);
+            }
+        }
+        texts.reverse();
+        Ok(texts)
+    }
+
     /// The chat's events of one type (`AgentEvent::type_name`), in order.
     pub fn events_of_type(&self, chat_id: &str, type_name: &str) -> Result<Vec<AgentEvent>> {
         let mut stmt = self
@@ -1667,6 +1684,23 @@ mod tests {
         let names: Vec<_> =
             store.list_chats().unwrap().into_iter().map(|c| c.planet_name).collect();
         assert_eq!(names, ["Mercury", "Sun"]);
+    }
+
+    #[test]
+    fn recent_user_texts_are_the_users_own_messages_oldest_first() {
+        let (mut store, project) = store_with_project();
+        let chat = store.create_chat(&project.id, "claude").unwrap();
+        let user = |text: &str| AgentEvent::UserMessage {
+            message_id: text.into(),
+            text: text.into(),
+            files: Vec::new(),
+        };
+        store.append_event(&chat.id, &user("first")).unwrap();
+        store.append_event(&chat.id, &AgentEvent::Status { status: ChatStatus::Running }).unwrap();
+        store.append_event(&chat.id, &user("second")).unwrap();
+        store.append_event(&chat.id, &user("third")).unwrap();
+        assert_eq!(store.recent_user_texts(10).unwrap(), ["first", "second", "third"]);
+        assert_eq!(store.recent_user_texts(2).unwrap(), ["second", "third"]);
     }
 
     #[test]

@@ -38,6 +38,58 @@ impl ChatView {
         theme: &Theme,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        self.file_box(id, cards, cards.len() > 1, theme, cx)
+    }
+
+    /// A turn's files, kept out of the way: several fold to one line
+    /// ("14 files changed  +1354 ›") that a click opens; one file is its card.
+    pub(super) fn turn_file_cards(
+        &self,
+        id: &str,
+        cards: &[FileCard],
+        open: bool,
+        theme: &Theme,
+        cx: &mut gpui::Context<Self>,
+    ) -> (Stateful<Div>, Option<AnyElement>) {
+        let (added, removed) =
+            cards.iter().filter_map(|c| c.counts).fold((0, 0), |(a, r), (a2, r2)| (a + a2, r + r2));
+        let hover = theme.text;
+        let line = div()
+            .id(SharedString::from(format!("files-fold-{id}")))
+            .group("files-fold")
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .h(px(26.))
+            .cursor_pointer()
+            .text_size(px(TEXT_UI))
+            .text_color(theme.text_muted)
+            .child(icon(Icon::FileCode).flex_none().size(px(ICON_SM)).text_color(theme.text_faint))
+            .child(
+                div()
+                    .group_hover("files-fold", move |s| s.text_color(hover))
+                    .child(files_heading(cards.len())),
+            )
+            .when(added + removed > 0, |d| d.child(counts_text((added, removed), theme)))
+            .child(
+                icon(if open { Icon::ChevronDown } else { Icon::ChevronRight })
+                    .flex_none()
+                    .size(px(12.))
+                    .text_color(theme.text_faint),
+            );
+        let list = open.then(|| self.file_box(id, cards, false, theme, cx));
+        (line, list)
+    }
+
+    /// The box of file rows, under a heading when `titled`.
+    fn file_box(
+        &self,
+        id: &str,
+        cards: &[FileCard],
+        titled: bool,
+        theme: &Theme,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
         let mut column = div()
             .flex()
             .flex_col()
@@ -47,14 +99,14 @@ impl ChatView {
             .border_color(theme.border)
             .bg(theme.panel)
             .overflow_hidden();
-        if cards.len() > 1 {
+        if titled {
             column = column.child(heading(cards, theme));
         }
         for (ix, card) in cards.iter().enumerate() {
             let row = self.file_row(&format!("{id}-{ix}"), card, theme, cx);
-            column = column.child(row.when(ix > 0 || cards.len() > 1, |row| {
-                row.border_t_1().border_color(theme.border)
-            }));
+            column = column.child(
+                row.when(ix > 0 || titled, |row| row.border_t_1().border_color(theme.border)),
+            );
         }
         column.into_any_element()
     }

@@ -123,6 +123,10 @@ pub struct TextInput {
     /// Words being dictated: shown in italic and muted until they are
     /// final (see [`crate::dictation`]).
     ghost: Option<Range<usize>>,
+    /// A typing suggestion (see [`crate::suggest`]): shown faded after the
+    /// text while the caret is at its end; Tab, Right, End or a click on it
+    /// takes it. Set by the host; any edit drops it.
+    completion: Option<String>,
     disabled: bool,
     is_selecting: bool,
     max_lines: usize,
@@ -167,6 +171,7 @@ impl TextInput {
             selection_reversed: false,
             marked_range: None,
             ghost: None,
+            completion: None,
             disabled: false,
             is_selecting: false,
             max_lines: 8,
@@ -180,6 +185,64 @@ impl TextInput {
             masked: false,
             image_paste: false,
         }
+    }
+
+    /// Offers `completion` after the text (or nothing). See the field.
+    pub fn set_completion(&mut self, completion: Option<String>, cx: &mut Context<Self>) {
+        let completion = completion.filter(|c| !c.is_empty());
+        if self.completion != completion {
+            self.completion = completion;
+            cx.notify();
+        }
+    }
+
+    /// The suggestion as shown now: only with the caret at the end of a
+    /// plain, unselected text.
+    pub fn visible_completion(&self) -> Option<&str> {
+        let at_end =
+            self.selected_range.is_empty() && self.selected_range.end == self.content.len();
+        let plain = self.marked_range.is_none() && self.ghost.is_none() && !self.masked;
+        self.completion
+            .as_deref()
+            .filter(|_| at_end && plain && !self.disabled && !self.content.is_empty())
+    }
+
+    /// Takes the shown suggestion into the text; false when none is shown.
+    pub fn accept_completion(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(completion) = self.visible_completion().map(str::to_string) else {
+            return false;
+        };
+        self.completion = None;
+        self.content.push_str(&completion);
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.goal_x = None;
+        self.scroll_to_cursor = true;
+        cx.emit(TextInputEvent::Changed);
+        cx.notify();
+        true
+    }
+
+    /// Takes the suggestion's next word only (Ctrl+Right).
+    fn accept_completion_word(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(completion) = self.visible_completion().map(str::to_string) else {
+            return false;
+        };
+        let lead = completion.len() - completion.trim_start().len();
+        let word_end =
+            completion[lead..].find(char::is_whitespace).map_or(completion.len(), |i| lead + i);
+        let (word, rest) = completion.split_at(word_end);
+        self.content.push_str(word);
+        self.completion = (!rest.trim().is_empty()).then(|| rest.to_string());
+        let end = self.content.len();
+        self.selected_range = end..end;
+        self.selection_reversed = false;
+        self.goal_x = None;
+        self.scroll_to_cursor = true;
+        // Not `Changed`: the host would replace what is left of the suggestion.
+        cx.notify();
+        true
     }
 
     /// See the field: on for a composer that attaches pasted images.
@@ -253,6 +316,7 @@ impl TextInput {
         self.selection_reversed = false;
         self.marked_range = None;
         self.ghost = None;
+        self.completion = None;
         self.goal_x = None;
         self.scroll_to_cursor = true;
         cx.notify();
@@ -275,6 +339,7 @@ impl TextInput {
         self.selection_reversed = false;
         self.marked_range = None;
         self.ghost = draft.ghost.filter(|g| g.start <= g.end && g.end <= self.content.len());
+        self.completion = None;
         self.goal_x = None;
         self.scroll_to_cursor = true;
         cx.emit(TextInputEvent::Changed);
@@ -382,6 +447,9 @@ impl TextInput {
     }
 
     fn right(&mut self, _: &Right, _: &mut Window, cx: &mut Context<Self>) {
+        if self.accept_completion(cx) {
+            return;
+        }
         self.goal_x = None;
         if self.selected_range.is_empty() {
             self.move_to(movement::next_grapheme(&self.content, self.cursor_offset()), cx);
@@ -406,6 +474,9 @@ impl TextInput {
     }
 
     fn word_right(&mut self, _: &WordRight, _: &mut Window, cx: &mut Context<Self>) {
+        if self.accept_completion_word(cx) {
+            return;
+        }
         self.goal_x = None;
         self.move_to(movement::next_word(&self.content, self.cursor_offset()), cx);
     }
@@ -426,6 +497,9 @@ impl TextInput {
     }
 
     fn end(&mut self, _: &End, _: &mut Window, cx: &mut Context<Self>) {
+        if self.accept_completion(cx) {
+            return;
+        }
         self.goal_x = None;
         self.move_to(movement::line_end(&self.content, self.cursor_offset()), cx);
     }
@@ -635,6 +709,13 @@ impl TextInput {
     ) {
         window.focus(&self.focus_handle);
         self.goal_x = None;
+        // A click on the suggestion takes it.
+        if self.visible_completion().is_some()
+            && self.last_layout.as_ref().is_some_and(|l| l.hits_completion(event.position))
+            && self.accept_completion(cx)
+        {
+            return;
+        }
         let offset = self.index_for_mouse_position(event.position);
         if event.click_count >= 3 {
             let start = movement::line_start(&self.content, offset);
@@ -696,6 +777,7 @@ impl TextInput {
         let start = movement::clamp(&self.content, range.start);
         let end = movement::clamp(&self.content, range.end.max(start));
         self.ghost = crate::dictation::shift_ghost(self.ghost.take(), start..end, new_text.len());
+        self.completion = None;
         self.content.replace_range(start..end, new_text);
         start..start + new_text.len()
     }
