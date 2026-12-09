@@ -659,6 +659,7 @@ Exit gate: every G0 item has a number in §20 and a decision logged in §21.
 - [ ] **G1.5** Internal model form + content-hash cache in `.bhippi/cache` (per project) / app cache (outside projects).
 - [ ] **G1.6** Readers: glTF/GLB, OBJ+MTL, STL, PLY, 3MF, VOX.
 - [ ] **G1.7** FBX reader (per G0.8 decision): meshes, materials, skins, blend shapes, animation; axis/unit fixes.
+  WIP (2026-12-10): our own pure-Rust reader (`bhippi-formats::fbx`, binary + ASCII, FBX 3–7, big-endian, compressed arrays, damaged files) is done for geometry, transforms (pivots, pre/post rotation, rotation orders, geometric transforms, inherit types, templates, FBX 5 takes), axes and units, materials and textures. Evidence: `tests/fbx_corpus.rs` against ufbx on 1,557 files: counts agree on all 747 ufbx opens, world placement agrees on all 624 valid files, full build clean (2.9 s). Remaining: skins, blend shapes, animation playback (with G1.11).
 - [ ] **G1.8** USD reader (`openusd`): meshes, materials, skeleton, animation.
 - [ ] **G1.9** Import runs in a worker process with memory budget; large-file proxy; never blocks the UI.
 - [ ] **G1.10** `model_view.rs`: orbit/pan/zoom with damping, auto-frame, F to refit, axis gizmo, Y/Z-up toggle.
@@ -815,6 +816,7 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | 2026-12-09 | First plan | owner |
 | 2026-12-10 | Full suite, no Blender dependency, no AI models, load limit, HDRIs, texturing at Substance level, 2D in full, planning-first, Blender exception, Mac plan | owner |
 | 2026-12-10 | G0.8 decision: FBX reading through `ufbx` (MIT, C) behind our interface; pure-Rust `fbx-rs` not yet complete enough | spike evidence |
+| 2026-12-10 | **Owner override of the G0.8 decision**: FBX is read by our own pure-Rust reader (`bhippi-formats::fbx`), binary and ASCII, FBX 6 and 7. Done when it loads every corpus file ufbx loads with matching mesh, vertex and face counts. ufbx is kept only as the test reference (dev-dependency), never shipped. | owner |
 | 2026-12-10 | G1 acceptance list approved | owner |
 | 2026-12-10 | G0.6 decision: bundle the native TypeScript 7 checker (`tsc.exe`); 59 ms for 50 scripts | spike evidence |
 | 2026-12-10 | G0.4 decision: booleans use `manifold-rust` (pure Rust); zero failures in 1,000 cases | spike evidence |

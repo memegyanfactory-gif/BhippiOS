@@ -21,6 +21,8 @@ members = [
     "crates/bhippi-editor",
     "crates/bhippi-phone",
     "crates/bhippi-mobile",
+    "crates/bhippi-formats",
+    "crates/bhippi-engine",
     "xtask",
     "app",
 ]
@@ -50,6 +52,8 @@ bhippi-pets = { path = "crates/bhippi-pets" }
 bhippi-editor = { path = "crates/bhippi-editor" }
 bhippi-phone = { path = "crates/bhippi-phone" }
 bhippi-mobile = { path = "crates/bhippi-mobile" }
+bhippi-formats = { path = "crates/bhippi-formats" }
+bhippi-engine = { path = "crates/bhippi-engine" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

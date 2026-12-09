@@ -1,0 +1,240 @@
+//! The internal model every reader produces.
+
+/// A decoded image, RGBA 8-bit, sRGB for colour maps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Texture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// A metallic-roughness PBR material (glTF's model).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Material {
+    pub name: String,
+    /// Linear RGBA.
+    pub base_color: [f32; 4],
+    pub base_color_texture: Option<usize>,
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            base_color: [0.8, 0.8, 0.8, 1.0],
+            base_color_texture: None,
+            metallic: 0.0,
+            roughness: 0.6,
+            emissive: [0.0; 3],
+        }
+    }
+}
+
+/// One mesh in world space (node transforms already applied).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Mesh {
+    pub name: String,
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    /// Triangles.
+    pub indices: Vec<u32>,
+    pub material: Option<usize>,
+}
+
+/// What the viewer's details strip shows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub meshes: usize,
+    pub triangles: usize,
+    pub vertices: usize,
+    pub materials: usize,
+    pub textures: usize,
+    pub bones: usize,
+    pub clips: usize,
+    pub file_bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Model {
+    pub meshes: Vec<Mesh>,
+    pub materials: Vec<Material>,
+    pub textures: Vec<Texture>,
+    /// Joints and animations the file holds (counted now; played in a later
+    /// phase).
+    pub bones: usize,
+    pub clips: Vec<String>,
+    /// Things the reader skipped or guessed, in words.
+    pub warnings: Vec<String>,
+    pub stats: Stats,
+}
+
+impl Model {
+    /// The axis-aligned bounds of every vertex: `(min, max)`, or `None` for
+    /// an empty model.
+    pub fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        // Vertices with infinite or NaN coordinates (damaged files) are left out.
+        let mut it = self
+            .meshes
+            .iter()
+            .flat_map(|m| m.positions.iter())
+            .filter(|p| p.iter().all(|c| c.is_finite()));
+        let first = *it.next()?;
+        Some(it.fold((first, first), |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1]), lo[2].min(p[2])],
+                [hi[0].max(p[0]), hi[1].max(p[1]), hi[2].max(p[2])],
+            )
+        }))
+    }
+
+    /// Whether any material uses a texture (the viewer's matte rule).
+    pub fn is_textured(&self) -> bool {
+        self.materials.iter().any(|m| m.base_color_texture.is_some())
+    }
+
+    /// Fills missing normals, drops bad triangles and computes the stats.
+    pub(crate) fn finish(&mut self, file_bytes: u64) {
+        for mesh in &mut self.meshes {
+            let n = mesh.positions.len() as u32;
+            let before = mesh.indices.len();
+            let tris: Vec<u32> = mesh
+                .indices
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| t.iter().all(|&i| i < n))
+                .flatten()
+                .copied()
+                .collect();
+            if tris.len() != before {
+                self.warnings.push(format!("{}: skipped faces with bad vertex numbers", mesh.name));
+            }
+            mesh.indices = tris;
+            if mesh.normals.len() != mesh.positions.len() {
+                mesh.normals = smooth_normals(&mesh.positions, &mesh.indices);
+            }
+            if !mesh.uvs.is_empty() && mesh.uvs.len() != mesh.positions.len() {
+                mesh.uvs.clear();
+            }
+            if mesh.material.is_some_and(|m| m >= self.materials.len()) {
+                mesh.material = None;
+            }
+        }
+        self.meshes.retain(|m| !m.indices.is_empty());
+        for material in &mut self.materials {
+            if material.base_color_texture.is_some_and(|t| t >= self.textures.len()) {
+                material.base_color_texture = None;
+            }
+        }
+        self.stats = Stats {
+            meshes: self.meshes.len(),
+            triangles: self.meshes.iter().map(|m| m.indices.len() / 3).sum(),
+            vertices: self.meshes.iter().map(|m| m.positions.len()).sum(),
+            materials: self.materials.len(),
+            textures: self.textures.len(),
+            bones: self.bones,
+            clips: self.clips.len(),
+            file_bytes,
+        };
+    }
+}
+
+/// Area-weighted vertex normals.
+pub fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+    let mut normals = vec![[0.0f32; 3]; positions.len()];
+    for t in indices.as_chunks::<3>().0.iter() {
+        let (a, b, c) =
+            (positions[t[0] as usize], positions[t[1] as usize], positions[t[2] as usize]);
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for &i in t {
+            let m = &mut normals[i as usize];
+            m[0] += n[0];
+            m[1] += n[1];
+            m[2] += n[2];
+        }
+    }
+    for n in &mut normals {
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        *n = if len > 1e-12 { [n[0] / len, n[1] / len, n[2] / len] } else { [0.0, 1.0, 0.0] };
+    }
+    normals
+}
+
+/// sRGB 0–255 to linear 0–1.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
+/// A 4×4 column-major matrix times a point.
+pub fn transform_point(m: &[[f32; 4]; 4], p: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0],
+        m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1],
+        m[0][2] * p[0] + m[1][2] * p[1] + m[2][2] * p[2] + m[3][2],
+    ]
+}
+
+/// A 4×4 column-major matrix times a direction (normalised; no translation).
+pub fn transform_dir(m: &[[f32; 4]; 4], d: [f32; 3]) -> [f32; 3] {
+    let v = [
+        m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2],
+        m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2],
+        m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2],
+    ];
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len > 1e-12 { [v[0] / len, v[1] / len, v[2] / len] } else { [0.0, 1.0, 0.0] }
+}
+
+/// Column-major product `a × b`.
+pub fn mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
+    let mut out = [[0.0; 4]; 4];
+    for (c, col) in out.iter_mut().enumerate() {
+        for (r, cell) in col.iter_mut().enumerate() {
+            *cell = (0..4).map(|k| a[k][r] * b[c][k]).sum();
+        }
+    }
+    out
+}
+
+pub const IDENTITY: [[f32; 4]; 4] =
+    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finish_fills_normals_drops_bad_faces_and_counts() {
+        let mut model = Model {
+            meshes: vec![Mesh {
+                name: "m".into(),
+                positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                indices: vec![0, 1, 2, 0, 1, 9],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        model.finish(10);
+        assert_eq!(model.stats.triangles, 1);
+        assert_eq!(model.meshes[0].normals[0], [0.0, 0.0, 1.0]);
+        assert_eq!(model.warnings.len(), 1);
+        assert_eq!(model.bounds(), Some(([0.0, 0.0, 0.0], [1.0, 1.0, 0.0])));
+    }
+
+    #[test]
+    fn matrices_compose() {
+        let t = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [5.0, 0.0, 0.0, 1.0],
+        ];
+        assert_eq!(transform_point(&mul(&t, &IDENTITY), [1.0, 2.0, 3.0]), [6.0, 2.0, 3.0]);
+    }
+}

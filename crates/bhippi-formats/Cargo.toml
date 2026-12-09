@@ -1,0 +1,20 @@
+[package]
+name = "bhippi-formats"
+description = "3D file readers for the engine and the 3D file viewer: every format becomes one internal model (meshes, materials, textures, stats). No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gltf = { version = "1.4", default-features = false, features = ["import", "utils", "names", "KHR_materials_emissive_strength", "KHR_texture_transform"] }
+tobj = "4"
+stl_io = "0.11"
+ply-rs-bw = "4"
+# Compressed FBX arrays (zlib), pure Rust backend.
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+
+[dev-dependencies]
+# Test reference only: our FBX reader is checked against ufbx on the corpus.
+ufbx = "0.11"
