@@ -152,6 +152,18 @@ impl Workspace {
     pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.browser.dir.clone().or_else(|| self.focused_dir()) else { return };
         self.browser.dir = Some(dir.clone());
+        // 3D files open in the 3D viewer (the side view), not as text.
+        if bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D {
+            let card = bhippi_ui::file_cards::FileCard {
+                path: path.to_string(),
+                action: bhippi_ui::file_cards::FileAction::Edited,
+                counts: None,
+                lines: Vec::new(),
+                proposed: false,
+            };
+            self.open_file_view(card, Some(dir), cx);
+            return;
+        }
         for folder in ancestors(path) {
             self.browser.open_dirs.insert(folder);
         }

@@ -96,6 +96,8 @@ struct ScriptedAdapter {
     auth_calls: AuthCalls,
     /// Rewinds and forks its own sessions (like Claude Code).
     native: bool,
+    /// Takes messages mid-turn.
+    steer: bool,
 }
 
 impl ScriptedAdapter {
@@ -115,6 +117,7 @@ impl ScriptedAdapter {
             logins: Arc::default(),
             auth_calls: Arc::default(),
             native: false,
+            steer: false,
         }
     }
 }
@@ -128,7 +131,12 @@ impl AgentAdapter for ScriptedAdapter {
         "Scripted"
     }
     fn capabilities(&self) -> Capabilities {
-        Capabilities { rewind: self.native, fork: self.native, ..Capabilities::default() }
+        Capabilities {
+            rewind: self.native,
+            fork: self.native,
+            steer: self.steer,
+            ..Capabilities::default()
+        }
     }
     async fn detect(&self) -> Option<Install> {
         None
@@ -1278,6 +1286,98 @@ fn switching_agent_carries_a_summary_of_the_conversation() {
     h.send("Thanks");
     h.collect_until(is_status(ChatStatus::Idle));
     assert_eq!(lock(&other.received)[1], "Thanks");
+}
+
+/// Waits until `check` holds; panics after five seconds.
+fn wait_until(what: &str, check: impl Fn() -> bool) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !check() {
+        assert!(std::time::Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn picking_another_agent_starts_it_before_the_next_message() {
+    let (mut h, other) = two_agents();
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+
+    // The picker switched: the new agent starts now, with no message yet.
+    h.target.agent_id = "other".into();
+    h.core.retarget(h.target.clone());
+    wait_until("the new agent to start", || lock(&other.starts).len() == 1);
+    assert_eq!(lock(&other.starts)[0].resume_id, None);
+    assert!(lock(&other.received).is_empty());
+
+    // The first message goes to that session (no second start) and still
+    // carries the summary of the conversation so far.
+    h.send("Now add tests");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&other.starts).len(), 1);
+    let first = lock(&other.received)[0].clone();
+    assert!(first.starts_with("[Continuing an earlier conversation]"), "{first}");
+    assert!(first.contains("Hello, Fix the login page"), "{first}");
+    assert!(first.ends_with("Now add tests"), "{first}");
+
+    // Later ones are passed as they are.
+    h.send("Thanks");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(lock(&other.received)[1], "Thanks");
+}
+
+#[test]
+fn picking_a_model_on_an_idle_chat_changes_it_in_place() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let controls = adapter.controls.clone();
+    let mut h = harness(adapter);
+    h.send("one");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.target.settings.model = Some("model-b".into());
+    h.core.retarget(h.target.clone());
+    wait_until("the model change", || {
+        lock(&controls).iter().any(|c| matches!(c, SessionCommand::SetModel(m) if m == "model-b"))
+    });
+    // Same session: no restart.
+    assert_eq!(lock(&h.starts).len(), 1);
+}
+
+#[test]
+fn a_message_for_another_agent_is_not_steered_into_the_running_turn() {
+    let mut first = ScriptedAdapter::new(Script::Hold);
+    first.steer = true;
+    let holds = first.holds.clone();
+    let controls = first.controls.clone();
+    let mut other = ScriptedAdapter::new(Script::Reply);
+    other.id = "other";
+    let other_received = other.received.clone();
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+    let starts = first.starts.clone();
+    let (core, updates) = Core::new(store.clone(), vec![Arc::new(first), Arc::new(other)]).unwrap();
+    let target = ChatTarget {
+        chat_id: chat.id,
+        agent_id: "scripted".into(),
+        cwd: project.path.into(),
+        settings: ChatSettings::default(),
+    };
+    let mut h = Harness { core, updates, store, target, starts };
+    h.send("work");
+    holds.wait_held("work");
+
+    // Switched to "other" mid-turn, then a message: it waits for the turn.
+    h.target.agent_id = "other".into();
+    h.core.steer_message_with_files(h.target.clone(), "for other".into(), Vec::new(), true);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        !lock(&controls).iter().any(|c| matches!(c, SessionCommand::Steer { .. })),
+        "the message went into the old agent's turn"
+    );
+    holds.finish("work");
+    wait_until("the other agent to get it", || !lock(&other_received).is_empty());
+    assert!(lock(&other_received)[0].ends_with("for other"));
 }
 
 #[test]

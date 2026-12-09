@@ -15,6 +15,7 @@
 //!   version, runs fmt, clippy and the tests, commits "Release vX.Y.Z" and
 //!   tags it locally; prints the push command, never pushes (see `release`).
 //! - `icon`: builds the checked-in `.ico` and in-app brand images from the 3D renders (see `icon`).
+//! - `hdri`: bakes the 3D viewer's studio HDRIs from `assets/hdri/src/*.exr`.
 //! - `codemap [--check]`: writes `docs/CODEMAP.md`, the map of every crate and
 //!   file for AI agents (see `codemap`); `--check` fails when it is stale.
 
@@ -41,6 +42,7 @@ fn main() -> ExitCode {
             .and_then(|(version, options)| release::run(&root(), &version, &options)),
         Some("icon") => icon::make(&root()).map(|path| println!("wrote {}", path.display())),
         Some("codemap") => codemap::run(&root(), &args[1..]),
+        Some("hdri") => bake_hdri(&root()),
         _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
                   release <version> [--dry-run] [--skip-checks] | icon | codemap [--check]"
             .into()),
@@ -55,6 +57,30 @@ fn main() -> ExitCode {
 }
 
 type Result<T = ()> = std::result::Result<T, String>;
+
+/// `cargo xtask hdri`: bakes `assets/hdri/src/<name>_4k.exr` (not committed)
+/// into `assets/hdri/<name>.bhdr` (512×256 RGBE, committed) for each
+/// built-in lighting set.
+fn bake_hdri(root: &Path) -> Result {
+    use bhippi_formats::hdri;
+    for (name, _) in hdri::BUILT_IN {
+        let src = root.join("assets/hdri/src").join(format!("{name}_4k.exr"));
+        let env = hdri::Equirect::from_exr(&src)?;
+        let baked = env.resized(hdri::BAKED_W, hdri::BAKED_H);
+        let out = root.join("assets/hdri").join(format!("{name}.bhdr"));
+        fs::write(&out, hdri::encode_baked(&baked))
+            .map_err(|e| format!("{}: {e}", out.display()))?;
+        println!(
+            "wrote {} ({}×{} from {}×{})",
+            out.display(),
+            baked.width,
+            baked.height,
+            env.width,
+            env.height
+        );
+    }
+    Ok(())
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().map(Path::to_path_buf).unwrap_or_default()

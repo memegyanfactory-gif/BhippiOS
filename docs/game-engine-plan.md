@@ -665,7 +665,7 @@ Exit gate: every G0 item has a number in §20 and a decision logged in §21.
 - [ ] **G1.10** `model_view.rs`: orbit/pan/zoom with damping, auto-frame, F to refit, axis gizmo, Y/Z-up toggle.
 - [ ] **G1.11** Animation playback: clip picker, play/pause, scrub, speed.
 - [ ] **G1.12** Details strip and toggles (wireframe, normals, UV checker, skeleton, bounds).
-- [ ] **G1.13** `FileKind::Model3D`; Files pane `open_file` sends 3D files to the viewer; chat file cards too.
+- [x] **G1.13** `FileKind::Model3D`; Files pane `open_file` sends 3D files to the viewer; chat file cards too. Evidence (2026-12-10): smoke key `viewer-model` (`BHIPPI_SMOKE_MODEL`) shows `blender_293_barbarian_7400_binary.fbx` in the side view, drawn by `bhippi-engine` with its details strip ("3,285 triangles · 9,855 vertices · 52 meshes · 27 materials · 2 textures · 60 bones · 1 animation"); cube icon on chat cards; test `FileKind::of("hero.FBX") == Model3D`. Orbit, pan, zoom and double-click reset are in `app/src/workspace/model_view.rs` (G1.10 still needs damping, F key, axis gizmo, Y/Z-up toggle).
 - [ ] **G1.14** First load-limit pieces: frame cap, render on change, worker memory budget, setting page with the 80% default.
 - [ ] **G1.15** Tests: corpus opens (glTF samples, ufbx public set, usd-wg), golden images for the look rules, budgets from §16.3.
 - [ ] **G1.16** Smoke keys `viewer-gltf`, `viewer-fbx-anim`, `viewer-untextured`, `viewer-large`.

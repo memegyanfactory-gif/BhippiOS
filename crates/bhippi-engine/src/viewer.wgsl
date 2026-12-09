@@ -1,0 +1,145 @@
+// The 3D file viewer's shading: metallic-roughness PBR lit by a studio
+// HDRI. Diffuse light comes from the HDRI's spherical harmonics; specular
+// from its mip chain (blurrier for rougher surfaces) with an analytic
+// split-sum approximation. In matte mode (the viewer's default) specular is
+// off, so textures read clearly. A second pass draws a soft contact shadow.
+
+struct Frame {
+    view_proj: mat4x4<f32>,
+    camera: vec4<f32>,      // xyz position
+    sh: array<vec4<f32>, 9>,
+    params: vec4<f32>,      // x exposure, y env rotation (radians), z matte (1/0), w max env lod
+    shadow: vec4<f32>,      // xyz centre, w radius
+};
+
+struct Material {
+    base_color: vec4<f32>,
+    params: vec4<f32>,      // x metallic, y roughness, z has texture (1/0)
+};
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var env_tex: texture_2d<f32>;
+@group(0) @binding(2) var env_smp: sampler;
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var base_tex: texture_2d<f32>;
+@group(1) @binding(2) var base_smp: sampler;
+
+struct VsIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+};
+
+struct VsOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(v: VsIn) -> VsOut {
+    var o: VsOut;
+    o.clip = frame.view_proj * vec4<f32>(v.pos, 1.0);
+    o.world = v.pos;
+    o.normal = v.normal;
+    o.uv = v.uv;
+    return o;
+}
+
+fn sh_irradiance(n: vec3<f32>) -> vec3<f32> {
+    let x = n.x; let y = n.y; let z = n.z;
+    var r = frame.sh[0].xyz * 0.282095;
+    r += frame.sh[1].xyz * (0.488603 * y);
+    r += frame.sh[2].xyz * (0.488603 * z);
+    r += frame.sh[3].xyz * (0.488603 * x);
+    r += frame.sh[4].xyz * (1.092548 * x * y);
+    r += frame.sh[5].xyz * (1.092548 * y * z);
+    r += frame.sh[6].xyz * (0.315392 * (3.0 * z * z - 1.0));
+    r += frame.sh[7].xyz * (1.092548 * x * z);
+    r += frame.sh[8].xyz * (0.546274 * (x * x - y * y));
+    return max(r, vec3<f32>(0.0));
+}
+
+fn rotate_y(d: vec3<f32>, a: f32) -> vec3<f32> {
+    let c = cos(a); let s = sin(a);
+    return vec3<f32>(c * d.x - s * d.z, d.y, s * d.x + c * d.z);
+}
+
+fn env_sample(d: vec3<f32>, lod: f32) -> vec3<f32> {
+    let dir = normalize(d);
+    let phi = atan2(dir.z, dir.x);
+    let theta = acos(clamp(dir.y, -1.0, 1.0));
+    let uv = vec2<f32>(fract(phi / 6.2831853 + 1.0), theta / 3.1415927);
+    return textureSampleLevel(env_tex, env_smp, uv, lod).rgb;
+}
+
+// Karis, "Physically based shading on mobile": analytic environment BRDF.
+fn env_brdf(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
+    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
+    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
+    let r = roughness * c0 + c1;
+    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
+    let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
+fn tonemap(c: vec3<f32>) -> vec3<f32> {
+    // ACES filmic fit (Narkowicz).
+    let a = 2.51; let b = 0.03; let cc = 2.43; let d = 0.59; let e = 0.14;
+    return clamp((c * (a * c + b)) / (c * (cc * c + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@fragment
+fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    var albedo = material.base_color.rgb;
+    if (material.params.z > 0.5) {
+        albedo *= textureSample(base_tex, base_smp, i.uv).rgb;
+    }
+    var n = normalize(i.normal);
+    if (!front) { n = -n; }
+    let v = normalize(frame.camera.xyz - i.world);
+    let rot = frame.params.y;
+    let diffuse_light = sh_irradiance(rotate_y(n, -rot));
+    var color: vec3<f32>;
+    if (frame.params.z > 0.5) {
+        // Matte: the textures and shape read without any shine.
+        color = albedo * diffuse_light;
+    } else {
+        let metallic = clamp(material.params.x, 0.0, 1.0);
+        let roughness = clamp(material.params.y, 0.04, 1.0);
+        let n_dot_v = max(dot(n, v), 1e-4);
+        let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+        let r = reflect(-v, n);
+        let spec_light = env_sample(rotate_y(r, -rot), roughness * frame.params.w);
+        let spec = spec_light * env_brdf(f0, roughness, n_dot_v);
+        color = albedo * (1.0 - metallic) * diffuse_light + spec;
+    }
+    return vec4<f32>(tonemap(color * frame.params.x), 1.0);
+}
+
+// Contact shadow: a disc under the model, darkest at the centre.
+struct ShadowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) local: vec2<f32>,
+};
+
+@vertex
+fn vs_shadow(@builtin(vertex_index) idx: u32) -> ShadowOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0));
+    let c = corners[idx];
+    let p = frame.shadow.xyz + vec3<f32>(c.x, 0.0, c.y) * frame.shadow.w;
+    var o: ShadowOut;
+    o.clip = frame.view_proj * vec4<f32>(p, 1.0);
+    o.local = c;
+    return o;
+}
+
+@fragment
+fn fs_shadow(i: ShadowOut) -> @location(0) vec4<f32> {
+    let r = length(i.local);
+    let a = 0.45 * pow(1.0 - smoothstep(0.0, 1.0, r), 2.0);
+    return vec4<f32>(0.0, 0.0, 0.0, a);
+}

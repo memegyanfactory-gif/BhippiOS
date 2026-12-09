@@ -42,6 +42,8 @@ impl FileAction {
 pub enum FileKind {
     Markdown,
     Image,
+    /// A 3D model: shown in the 3D viewer.
+    Model3D,
     Code,
     Text,
 }
@@ -52,6 +54,8 @@ impl FileKind {
         match ext.as_str() {
             "md" | "markdown" | "mdx" => Self::Markdown,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => Self::Image,
+            // Keep in step with `bhippi_formats::EXTENSIONS`.
+            "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply" => Self::Model3D,
             "txt" | "log" | "csv" | "tsv" | "" => Self::Text,
             _ => Self::Code,
         }
@@ -869,5 +873,7 @@ mod tests {
         assert_eq!(FileKind::of("Makefile"), FileKind::Text);
         assert_eq!(FileKind::of(".gitignore"), FileKind::Text);
         assert_eq!(FileKind::of("main.rs"), FileKind::Code);
+        assert_eq!(FileKind::of("hero.FBX"), FileKind::Model3D);
+        assert_eq!(FileKind::of("scene.glb"), FileKind::Model3D);
     }
 }

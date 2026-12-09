@@ -177,6 +177,8 @@ enum ChatCommand {
     },
     /// `/clear`, `/compact`, `/add-dir` (see [`commands`]).
     Action(bhippi_protocol::ChatAction, ChatTarget),
+    /// The chat's agent, model, effort or mode was changed (see [`Core::retarget`]).
+    Retarget(ChatTarget),
     Close,
 }
 
@@ -914,6 +916,15 @@ impl Core {
 
     fn command(&self, target: ChatTarget, command: ChatCommand) {
         dispatch(&self.inner, self.runtime.handle(), target, command);
+    }
+
+    /// The user picked another agent, model, effort or mode for a chat. An
+    /// idle chat moves over now: the old agent's CLI is stopped and the new
+    /// one started in the background, so the next message does not wait for
+    /// a cold start (and goes on with a summary of the conversation, as
+    /// before). A chat in a turn moves over at its next message.
+    pub fn retarget(&self, target: ChatTarget) {
+        self.command(target.clone(), ChatCommand::Retarget(target));
     }
 
     fn command_existing(&self, chat_id: &str, command: ChatCommand) {
@@ -1893,6 +1904,19 @@ struct ChatActor {
     deferred: Vec<bhippi_protocol::ChatAction>,
     /// Folders added with `/add-dir` the agent has not been told about yet.
     dir_note: Vec<PathBuf>,
+    /// The live session was started ahead of its first message (after a
+    /// switch of agent): how that message must open it.
+    warm: Option<Warm>,
+}
+
+/// How the first message to a session started ahead of time opens it: as
+/// [`ChatActor::run_turn`] would have decided when starting it then.
+#[derive(Debug, Clone, Copy)]
+struct Warm {
+    /// The earlier session lived under another account: a continuation note.
+    continuation: bool,
+    /// Nothing to resume in a chat with history: a summary of it.
+    fresh: bool,
 }
 
 impl ChatActor {
@@ -1937,7 +1961,11 @@ impl ChatActor {
     /// A message for the running turn: handed to the live session at once
     /// when its agent takes messages mid-turn; otherwise sent like any other.
     async fn on_steer(&mut self, text: String, files: Vec<PathBuf>, target: ChatTarget, now: bool) {
+        // A message for another agent or folder cannot go into this agent's
+        // turn: it waits for the turn to end and then switches.
+        let same_place = target.agent_id == self.target.agent_id && target.cwd == self.target.cwd;
         let steerable = self.in_turn
+            && same_place
             && self.pending.is_empty()
             && self.session.is_some()
             && self
@@ -2069,7 +2097,16 @@ impl ChatActor {
             // A fresh session (nothing to resume) in a chat with an earlier
             // conversation: its first message carries a summary of it.
             let mut fresh = false;
+            // A session started ahead (after a switch of agent): its first
+            // message opens it the way a start here would have.
+            if self.session.is_some()
+                && let Some(warm) = self.warm.take()
+            {
+                continuation = warm.continuation;
+                fresh = warm.fresh;
+            }
             if self.session.is_none() {
+                self.warm = None;
                 self.inner.status(self.chat_id(), ChatStatus::Running);
                 if !self.inner.can_resume_on(self.chat_id(), account.as_ref()) {
                     // The native session lives under another account's profile.
@@ -2274,6 +2311,77 @@ impl ChatActor {
         }
         self.session_target = None;
         self.brain_sent = None;
+        self.warm = None;
+    }
+
+    /// Nothing runs, waits or is queued: the chat can move over right now.
+    fn is_idle(&self) -> bool {
+        !self.in_turn
+            && self.turn.is_none()
+            && self.pending.is_empty()
+            && self.ticket.is_none()
+            && self.waiting_until.is_none()
+    }
+
+    /// The picker changed the chat's agent, model, effort or mode. An idle
+    /// chat moves its live session over now and, without one (another agent,
+    /// say), starts the new one ahead of the next message. A busy chat
+    /// moves over with its next message, as before.
+    async fn on_retarget(&mut self, target: ChatTarget) {
+        if !self.is_idle() {
+            return;
+        }
+        self.switch_to(&target).await;
+        if self.session.is_none() {
+            self.warm_up().await;
+        }
+    }
+
+    /// Starts the chat's session without a turn, deciding now what
+    /// [`Self::run_turn`] would decide at the first message (a summary of an
+    /// earlier conversation, a continuation note), which that message then
+    /// uses. Any failure is left to that message to meet and report.
+    async fn warm_up(&mut self) {
+        // A forked chat's first start copies and rewinds the original:
+        // that stays with the first message.
+        if self.inner.pending_fork(self.chat_id(), &self.target.agent_id).is_some() {
+            return;
+        }
+        let account = match self.inner.route(self.chat_id(), &self.target.agent_id, &[]) {
+            Route::Unmanaged => None,
+            Route::Use(account) => Some(*account),
+            Route::NoneAvailable(_) => return,
+        };
+        let env = match &account {
+            None => Vec::new(),
+            Some(account) => match accounts::account_env_with(account, &*self.inner.secrets) {
+                Ok(env) => env,
+                Err(_) => return,
+            },
+        };
+        let mut continuation = false;
+        if !self.inner.can_resume_on(self.chat_id(), account.as_ref()) {
+            let store = lock(&self.inner.store);
+            continuation = store.native_session_id(self.chat_id()).ok().flatten().is_some();
+            let _ = store.set_native_session_id(self.chat_id(), None);
+        }
+        let fresh = !continuation
+            && lock(&self.inner.store).native_session_id(self.chat_id()).ok().flatten().is_none();
+        match self.inner.start_session(&self.target, env).await {
+            Ok(handle) => {
+                self.session = Some(handle);
+                self.session_target = Some(self.target.clone());
+                if let Some(account) = &account {
+                    self.inner.ran_on(self.chat_id(), account);
+                }
+                self.account = account;
+                self.brain_sent = None;
+                self.warm = Some(Warm { continuation, fresh });
+            }
+            Err(StartError { message, .. }) => {
+                eprintln!("chat {}: could not start the agent ahead: {message}", self.chat_id());
+            }
+        }
     }
 
     /// Brings the live session in line with the target a message was sent
@@ -2305,9 +2413,10 @@ impl ChatActor {
             || current.cwd != target.cwd
             || current.settings.effort != target.settings.effort
         {
-            let _ = handle.commands.send(SessionCommand::Dispose).await;
-            self.session = None;
-            self.session_target = None;
+            // Everything tied to that session goes with it (the
+            // Orchestrator's context is sent again to the new one).
+            self.end_session().await;
+            self.account = None;
             return;
         }
         if current.settings.model != target.settings.model
@@ -2392,7 +2501,10 @@ impl ChatActor {
             // mid-turn that it read only after an interrupt): a turn of
             // ours until it ends, so new messages go into it.
             Some(AgentEvent::Status { status: ChatStatus::Running })
-                if !self.in_turn && self.session.is_some() && self.pending.is_empty() =>
+                if !self.in_turn
+                    && self.session.is_some()
+                    && self.warm.is_none()
+                    && self.pending.is_empty() =>
             {
                 self.in_turn = true;
                 self.inner.status(self.chat_id(), ChatStatus::Running);
@@ -2458,6 +2570,9 @@ impl ChatActor {
                 // The adapter closed the stream: the CLI process is gone.
                 self.session = None;
                 self.session_target = None;
+                // A new process has not heard the Orchestrator's context.
+                self.brain_sent = None;
+                self.warm = None;
                 if self.in_turn {
                     self.turn_failed("The agent stopped unexpectedly.".into());
                 }
@@ -2503,6 +2618,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         brain_sent: None,
         deferred: Vec::new(),
         dir_note: Vec::new(),
+        warm: None,
     };
 
     loop {
@@ -2562,6 +2678,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                 Ok(ChatCommand::Action(action, target)) => {
                     actor.on_action(action, target).await;
                 }
+                Ok(ChatCommand::Retarget(target)) => actor.on_retarget(target).await,
                 Ok(ChatCommand::StopTask(task_id)) => {
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::StopTask(task_id)).await;

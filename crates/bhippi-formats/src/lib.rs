@@ -5,6 +5,7 @@
 
 pub mod fbx;
 mod gltf_reader;
+pub mod hdri;
 mod model;
 mod obj;
 mod ply;

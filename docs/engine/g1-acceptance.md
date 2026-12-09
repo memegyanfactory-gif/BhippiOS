@@ -1,4 +1,4 @@
-# G1 acceptance tests (3D file viewer) — proposed
+# G1 acceptance tests (3D file viewer)
 
 Status: **approved by the owner on 2026-12-10** (engine plan task G0.10). After approval these are not edited to make them pass (engine plan rule 7).
 

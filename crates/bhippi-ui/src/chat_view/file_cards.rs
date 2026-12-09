@@ -24,6 +24,7 @@ pub fn file_icon(kind: FileKind) -> Icon {
     match kind {
         FileKind::Markdown | FileKind::Text => Icon::FileText,
         FileKind::Image => Icon::FileImage,
+        FileKind::Model3D => Icon::Cube,
         FileKind::Code => Icon::FileCode,
     }
 }

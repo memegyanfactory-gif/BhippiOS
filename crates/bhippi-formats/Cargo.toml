@@ -14,6 +14,8 @@ ply-rs-bw = "4"
 # Compressed FBX arrays (zlib), pure Rust backend.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tga"] }
+# HDR environment maps (OpenEXR), pure Rust.
+exr = { version = "1.74", default-features = false }
 
 [dev-dependencies]
 # Test reference only: our FBX reader is checked against ufbx on the corpus.

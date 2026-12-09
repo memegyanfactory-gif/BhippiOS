@@ -86,13 +86,16 @@ impl Mode {
 pub fn modes_for(card: &FileCard) -> Vec<Mode> {
     let kind = card.kind();
     let mut modes = Vec::new();
-    let changes =
-        card.proposed || card.action == FileAction::Deleted || card.action == FileAction::Edited;
+    // A 3D model has no text diff: it is only ever shown as the model.
+    let changes = kind != FileKind::Model3D
+        && (card.proposed
+            || card.action == FileAction::Deleted
+            || card.action == FileAction::Edited);
     if changes {
         modes.push(Mode::Changes);
     }
     match kind {
-        FileKind::Image => modes.push(Mode::Preview),
+        FileKind::Image | FileKind::Model3D => modes.push(Mode::Preview),
         FileKind::Markdown => modes.extend([Mode::Preview, Mode::Source]),
         FileKind::Code | FileKind::Text => modes.push(Mode::Source),
     }
@@ -118,6 +121,8 @@ enum Content {
         _subscription: Subscription,
     },
     Image,
+    /// A 3D model in the 3D viewer.
+    Model(Entity<super::model_view::ModelView>),
 }
 
 /// One open file.
@@ -301,7 +306,9 @@ impl Workspace {
         let key = view.key();
         let abs = view.abs.clone();
         let dir = view.dir.clone();
-        let image = view.card.kind() == FileKind::Image;
+        // Pictures and 3D models are read by their own viewers.
+        let image = matches!(view.card.kind(), FileKind::Image | FileKind::Model3D);
+        let model = view.card.kind() == FileKind::Model3D;
         let lines = view.card.lines.clone();
         let want_diff = modes_for(&view.card).contains(&Mode::Changes);
         let proposed = view.card.proposed;
@@ -363,6 +370,10 @@ impl Workspace {
                 let content = match read {
                     Err(None) => Content::Missing,
                     Err(Some(message)) => Content::Unshown(message),
+                    Ok(None) if model => {
+                        let path = abs.clone();
+                        Content::Model(cx.new(|cx| super::model_view::ModelView::new(path, cx)))
+                    }
                     Ok(None) => Content::Image,
                     Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
                 };
@@ -1023,6 +1034,9 @@ impl Workspace {
                             .object_fit(ObjectFit::Contain),
                     )
                     .into_any_element(),
+                Content::Model(viewer) => {
+                    div().flex().flex_1().size_full().child(viewer.clone()).into_any_element()
+                }
                 Content::Text { editor, blocks, .. } => {
                     if view.mode == Mode::Preview && view.card.kind() == FileKind::Markdown {
                         let style = MarkdownStyle {
@@ -1248,6 +1262,7 @@ fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>
             )
         }
         Content::Image => "Image".to_string(),
+        Content::Model(_) => "3D model \u{b7} drag to turn, right-drag to move, scroll to zoom, double-click to reset".to_string(),
         Content::Missing => "Not on disk".to_string(),
         _ => String::new(),
     };

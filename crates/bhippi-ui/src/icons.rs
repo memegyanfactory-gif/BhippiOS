@@ -103,6 +103,8 @@ pub enum Icon {
     FileText,
     /// A picture file.
     FileImage,
+    /// A 3D model file (a box in perspective).
+    Cube,
     /// Two overlapping sheets: copy.
     Copy,
     Rewind,
@@ -145,7 +147,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 101] = [
+    pub const ALL: [Self; 102] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -225,6 +227,7 @@ impl Icon {
         Self::WrapText,
         Self::FileText,
         Self::FileImage,
+        Self::Cube,
         Self::Copy,
         Self::Rewind,
         Self::Fork,
@@ -332,6 +335,7 @@ impl Icon {
             Self::WrapText => "wrap-text",
             Self::FileText => "file-text",
             Self::FileImage => "file-image",
+            Self::Cube => "cube",
             Self::Copy => "copy",
             Self::Rewind => "rewind",
             Self::Fork => "fork",
@@ -556,6 +560,9 @@ impl Icon {
             }
             Self::FileText => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/>"#
+            }
+            Self::Cube => {
+                r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#
             }
             Self::FileImage => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><circle cx="10" cy="12" r="1.5"/><path d="m20 17-3.1-3.1a2 2 0 0 0-2.8 0L7 21"/>"#

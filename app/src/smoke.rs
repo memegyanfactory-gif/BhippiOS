@@ -526,6 +526,23 @@ pub fn run(
                             workspace.demo_file_cards(&id, open, window, cx);
                         }
                     }
+                    // The 3D file viewer (engine plan G1) on the file in
+                    // BHIPPI_SMOKE_MODEL, in the side view.
+                    "viewer-model" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        if let Ok(path) = std::env::var("BHIPPI_SMOKE_MODEL") {
+                            let card = bhippi_ui::file_cards::FileCard {
+                                path,
+                                action: bhippi_ui::file_cards::FileAction::Edited,
+                                counts: None,
+                                lines: Vec::new(),
+                                proposed: false,
+                            };
+                            workspace.open_file_view(card, None, cx);
+                        }
+                    }
                     "chat-image-thumbs" | "image-viewer" => {
                         if let Some(id) = workspace.open_chats().1 {
                             workspace.show_alone_with_tab(&id, "", window, cx);

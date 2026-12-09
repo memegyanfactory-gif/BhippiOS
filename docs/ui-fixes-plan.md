@@ -53,6 +53,7 @@ Audit result (2026-12-10), what was fixed now and what remains:
 - [x] U8.1 Parity audit: a matrix of every feature × provider (plans, thinking, tools, diffs, background tasks, usage, limits, permissions, models, resume/stop, commands, images, errors, PRs) with gaps listed below.
 - [x] U8.2 Fix every gap the provider's protocol allows; where a CLI does not offer the data, the UI says so instead of showing nothing.
 - [ ] U8.3 Tests per adapter for each fixed gap.
+- [x] U8.4 Switching provider in a chat works every time and is quick. Owner (2026-12-10): "when i change the ai provider it sometimes gives some issues fix that and make sure it is fast too". Found and fixed: a message sent mid-turn after a switch went into the old agent's turn (steered) instead of waiting and going to the new agent; the Orchestrator's context was not sent again to the new agent (also after a CLI exited between turns); the old CLI kept running until the next message. Now the picker tells the core at once (`Core::retarget`): an idle chat stops the old CLI and starts the new one in the background, so the first message does not wait for a cold start, and it still carries the summary of the conversation. Evidence: `picking_another_agent_starts_it_before_the_next_message`, `picking_a_model_on_an_idle_chat_changes_it_in_place`, `a_message_for_another_agent_is_not_steered_into_the_running_turn` (bhippi-core, 181 passed).
 
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.

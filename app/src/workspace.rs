@@ -18,6 +18,7 @@ mod history;
 mod image_overlay;
 mod message_actions;
 mod mobile_pane;
+mod model_view;
 mod multi_panel;
 mod overview;
 pub(crate) mod panel_layout;
@@ -1404,6 +1405,16 @@ impl Workspace {
             chat.model = model;
             chat.effort = effort;
             chat.mode = mode;
+        }
+        // The core moves the chat over now: the old agent's CLI stops and a
+        // new agent's starts in the background, so the next message is quick.
+        // Another change reaches a chat the core already runs at once too.
+        if saved.is_some()
+            && (agent_changed || self.core.is_open(chat_id))
+            && !self.is_preparing(chat_id)
+            && let Some(target) = self.chat_target(chat_id)
+        {
+            self.core.retarget(target);
         }
         self.refresh_pane_headers(cx);
     }

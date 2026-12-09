@@ -11,4 +11,6 @@ bhippi-formats.workspace = true
 wgpu = "31"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
-exr = { version = "1.74", default-features = false }
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
