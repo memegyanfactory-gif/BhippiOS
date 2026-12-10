@@ -42,6 +42,7 @@ pub enum PaletteAction {
     MissionControl,
     Orchestrator,
     OpenBrowser,
+    Tour,
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +160,7 @@ impl Shell {
             ));
         }
         items.push(action("Open browser", Icon::Globe, A::OpenBrowser, None));
+        items.push(action("Intro tour", Icon::Compass, A::Tour, None));
         for section in Section::ALL {
             let mut item = PaletteItem::new(
                 "Settings",
@@ -356,6 +358,7 @@ impl Shell {
                 self.workspace.update(cx, |w, cx| w.show_panel(PaneTab::Browser, window, cx));
                 self.show_workspace(cx);
             }
+            A::Tour => self.open_tour(None, window, cx),
         }
         cx.notify();
     }

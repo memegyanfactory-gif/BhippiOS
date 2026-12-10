@@ -14,7 +14,7 @@ use bhippi_ui::theme::{
     TEXT_META, TEXT_UI, Theme, WELCOME_BUTTON_H, WELCOME_BUTTON_W, WELCOME_MARK, mix,
 };
 use gpui::{
-    AnyElement, Context, FontWeight, SharedString, WindowControlArea, deferred, div, img,
+    AnyElement, Context, FontWeight, SharedString, Window, WindowControlArea, deferred, div, img,
     prelude::*, px,
 };
 
@@ -61,8 +61,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// Get started: remembered, then to Providers or home.
-    fn finish_welcome(&mut self, cx: &mut Context<Self>) {
+    /// Get started: remembered, then the intro tour (once), then
+    /// Providers or home.
+    fn finish_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.welcome = false;
         self.bar_menu = None;
         let saved =
@@ -72,9 +73,17 @@ impl Shell {
         }
         let ready =
             self.provider_agents(cx).iter().any(|agent| self.provider_state(agent, cx).connected());
-        match next_screen(ready) {
-            Next::Providers => self.open_settings(Section::Providers, cx),
-            Next::Home => self.show_workspace(cx),
+        let next = next_screen(ready);
+        let tour = super::tour::should_show(
+            &self.store.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if tour {
+            self.open_tour(Some(next), window, cx);
+        } else {
+            match next {
+                Next::Providers => self.open_settings(Section::Providers, cx),
+                Next::Home => self.show_workspace(cx),
+            }
         }
         cx.notify();
     }
@@ -106,7 +115,7 @@ impl Shell {
             .cursor_pointer()
             .hover(move |s| s.bg(primary_hover))
             .child("Get started")
-            .on_click(cx.listener(|this, _, _, cx| this.finish_welcome(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.finish_welcome(window, cx)));
         let get_started = bhippi_ui::focus::tab_stop(get_started, theme.focus_ring);
 
         let link = |id: &'static str, label: &'static str| {

@@ -160,10 +160,16 @@ pub enum Icon {
     Slash,
     /// An at sign: mention a file or folder.
     AtSign,
+    /// An open folder: pick a folder to add as a project.
+    FolderOpen,
+    /// A compass: the intro tour.
+    Compass,
+    /// Three small sparkles: try a sample project.
+    Sparkles,
 }
 
 impl Icon {
-    pub const ALL: [Self; 110] = [
+    pub const ALL: [Self; 113] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -274,6 +280,9 @@ impl Icon {
         Self::StarFilled,
         Self::Slash,
         Self::AtSign,
+        Self::FolderOpen,
+        Self::Compass,
+        Self::Sparkles,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -389,6 +398,9 @@ impl Icon {
             Self::StarFilled => "star-filled",
             Self::Slash => "slash",
             Self::AtSign => "at-sign",
+            Self::FolderOpen => "folder-open",
+            Self::Compass => "compass",
+            Self::Sparkles => "sparkles",
         }
     }
 
@@ -661,6 +673,15 @@ impl Icon {
             Self::Slash => r#"<path d="M15.5 4 8.5 20"/>"#,
             Self::AtSign => {
                 r#"<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>"#
+            }
+            Self::FolderOpen => {
+                r#"<path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/>"#
+            }
+            Self::Compass => {
+                r#"<circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-1.8 5.4a2 2 0 0 1-1.28 1.28l-5.4 1.8 1.8-5.4a2 2 0 0 1 1.28-1.28z"/>"#
+            }
+            Self::Sparkles => {
+                r#"<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.13 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>"#
             }
         }
     }

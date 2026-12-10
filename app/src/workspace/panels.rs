@@ -580,7 +580,7 @@ impl Workspace {
         let now = Instant::now();
         let frames = self.panels.anim.frames(now);
         if frames.is_empty() {
-            return self.render_no_panels(theme, cx);
+            return self.render_no_panels(theme, window, cx);
         }
         let animating = self.panels.anim.is_animating(now);
         let focused = self.focused_panel();
@@ -642,13 +642,19 @@ impl Workspace {
         root.into_any_element()
     }
 
-    /// Every panel closed: the shared empty state, with a new chat.
-    fn render_no_panels(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        crate::empty_states::render(
-            crate::empty_states::EmptyKind::NoPanels,
-            theme,
-            cx.listener(|this, _, window, cx| this.new_chat_here(window, cx)),
-        )
+    /// Every panel closed: the start screen when there is no project yet,
+    /// else New chat and the tools (`start.rs`).
+    fn render_no_panels(
+        &self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.projects.is_empty() {
+            self.render_start(theme, window, cx)
+        } else {
+            self.render_launcher(theme, window, cx)
+        }
     }
 
     /// One panel at its place in this frame. Its content is laid out at the

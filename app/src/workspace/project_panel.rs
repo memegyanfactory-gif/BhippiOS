@@ -36,7 +36,7 @@ impl Workspace {
     pub(super) fn render_project_panel(
         &self,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hide = kit::icon_button_sm("panel-hide", Icon::ChevronsLeft, theme)
@@ -66,7 +66,7 @@ impl Workspace {
             .panel_project_id()
             .and_then(|id| self.projects.iter().find(|p| p.id == id).cloned());
         let Some(project) = project else {
-            return panel.child(self.render_no_projects(theme, cx));
+            return panel.child(self.render_sidebar_start(theme, window, cx));
         };
         let query = self.search_query(cx);
         let chats: Vec<&Chat> = self
@@ -427,15 +427,6 @@ impl Workspace {
             out.push(guide_block(cards, theme).into_any_element());
         }
         out
-    }
-
-    /// The panel with no project yet: the shared empty state, adding one.
-    fn render_no_projects(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::empty_states::render(
-            crate::empty_states::EmptyKind::NoProjects,
-            theme,
-            cx.listener(|this, _, window, cx| this.prompt_add_project(window, cx)),
-        )
     }
 }
 

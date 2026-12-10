@@ -24,6 +24,7 @@ mod settings_memory;
 mod settings_pages;
 mod settings_pet;
 pub(crate) mod top_bar;
+mod tour;
 mod tray_ui;
 mod updates;
 pub mod voice;
@@ -177,6 +178,8 @@ pub struct Shell {
     gallery: bool,
     /// The first-run welcome screen covers the window (until Get started).
     welcome: bool,
+    /// The intro tour, while it is open.
+    tour: Option<tour::TourState>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -200,6 +203,14 @@ impl Shell {
                     WorkspaceEvent::ShowProject(_) => this.show_workspace(cx),
                     WorkspaceEvent::Navigate(target) => this.navigate(target.clone(), cx),
                     WorkspaceEvent::NewProject => this.start_new_project(window, cx),
+                    WorkspaceEvent::Start(action) => match action {
+                        crate::workspace::start::StartAction::TrySample => {
+                            this.try_sample(window, cx);
+                        }
+                        crate::workspace::start::StartAction::Tour => {
+                            this.open_tour(None, window, cx);
+                        }
+                    },
                     WorkspaceEvent::Notify { kind, title, body, on_screen, chat_id } => {
                         this.notify(*kind, title, body, *on_screen, Some(chat_id.clone()));
                     }
@@ -295,6 +306,7 @@ impl Shell {
             organize_tab: organize::OrganizeTab::Layout,
             gallery: false,
             welcome: false,
+            tour: None,
             _subscriptions: subscriptions,
         };
         if remember_window {
@@ -512,7 +524,8 @@ impl Shell {
             || self.new_project.is_some()
             // The top bar's menus open over the panels.
             || self.bar_menu.is_some()
-            || self.welcome;
+            || self.welcome
+            || self.is_tour_open();
         let allowed = !covered && workspace.is_panel_visible(PaneTab::Browser);
         // The page's bottom corners follow the surface's where the Browser
         // panel touches them.
@@ -584,6 +597,7 @@ impl Render for Shell {
         let computer_strip = self.render_computer_strip(window, cx);
         let orchestrator = self.render_docked_orchestrator(window, cx);
         let palette = self.render_palette(window, cx);
+        let tour = self.render_tour(&theme, window, cx);
 
         div()
             .relative()
@@ -637,6 +651,7 @@ impl Render for Shell {
             .children(palette)
             .children(approval_card)
             .children(phone_request)
+            .children(tour)
             .when(perf, |root| root.child(crate::perf::probe()))
             .into_any_element()
     }
