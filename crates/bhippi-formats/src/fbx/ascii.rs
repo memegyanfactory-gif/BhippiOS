@@ -119,9 +119,77 @@ fn tokenize(text: &str) -> Vec<Tok> {
     out
 }
 
+/// Arrays longer than this (bytes of text) are read on several threads.
+const PARALLEL_ARRAY: usize = 4 << 20;
+
 /// Reads an array's numbers from `at` up to its closing `}` (left for the
-/// tokenizer): integers while every number is one, else floats.
-fn array(b: &[u8], mut at: usize) -> (Value, usize) {
+/// tokenizer): integers while every number is one, else floats. A big array
+/// without comments is split at separators and its parts read in parallel;
+/// the parts join in order, as floats when any part has one (the same
+/// result as reading it in one go).
+fn array(b: &[u8], at: usize) -> (Value, usize) {
+    let end = b[at..].iter().position(|&c| c == b'}').map_or(b.len(), |p| at + p);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+    if end - at < PARALLEL_ARRAY || threads < 2 || b[at..end].contains(&b';') {
+        return array_part(b, at);
+    }
+    // Split points just after a separator, so no number is cut.
+    let mut cuts = vec![at];
+    for k in 1..threads {
+        let mut c = at + (end - at) * k / threads;
+        while c < end && !matches!(b[c], b',' | b' ' | b'\t' | b'\r' | b'\n') {
+            c += 1;
+        }
+        if c > *cuts.last().unwrap_or(&at) {
+            cuts.push(c);
+        }
+    }
+    cuts.push(end);
+    let parts: Vec<Value> = std::thread::scope(|s| {
+        let handles: Vec<_> = cuts
+            .windows(2)
+            .map(|w| {
+                let part = &b[..w[1]];
+                let start = w[0];
+                s.spawn(move || array_part(part, start).0)
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap_or(Value::Ints(Vec::new()))).collect()
+    });
+    let floats = parts.iter().any(|p| matches!(p, Value::Floats(_)));
+    // The joined list's size up front (growing it costs more than the parse).
+    let total: usize = parts
+        .iter()
+        .map(|p| match p {
+            Value::Floats(f) => f.len(),
+            Value::Ints(i) => i.len(),
+            _ => 0,
+        })
+        .sum();
+    let value = if floats {
+        let mut out = Vec::with_capacity(total);
+        for p in parts {
+            match p {
+                Value::Floats(f) => out.extend(f),
+                Value::Ints(i) => out.extend(i.into_iter().map(|v| v as f64)),
+                _ => {}
+            }
+        }
+        Value::Floats(out)
+    } else {
+        let mut out = Vec::with_capacity(total);
+        for p in parts {
+            if let Value::Ints(i) = p {
+                out.extend(i);
+            }
+        }
+        Value::Ints(out)
+    };
+    (value, end)
+}
+
+/// [`array`] on one thread, from `at` to the closing `}` or the slice's end.
+fn array_part(b: &[u8], mut at: usize) -> (Value, usize) {
     let mut ints: Vec<i64> = Vec::new();
     let mut floats: Option<Vec<f64>> = None;
     while at < b.len() {
@@ -406,6 +474,37 @@ fn node(toks: &[Tok], pos: &mut usize, depth: usize) -> Result<Node, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A big array read in parallel equals the same array read on one
+    /// thread: all integers, and integers with one float far in.
+    #[test]
+    fn parallel_arrays_equal_one_thread() {
+        let ints: Vec<String> =
+            (0..1_500_000i64).map(|i| (i * 7919 % 100_003 - 50_000).to_string()).collect();
+        let mut text = ints.join(",");
+        let len = text.len();
+        assert!(len > PARALLEL_ARRAY);
+        text.push_str("}\n");
+        let b = text.as_bytes();
+        let (whole, end) = array(b, 0);
+        assert_eq!(end, len);
+        assert_eq!(whole, array_part(b, 0).0);
+        assert!(matches!(&whole, Value::Ints(v) if v.len() == 1_500_000));
+        // One float near the end turns the whole array into floats.
+        let mut mixed = ints.clone();
+        mixed[1_400_000] = "0.25".into();
+        let text = mixed.join(",") + "}";
+        let (whole, _) = array(text.as_bytes(), 0);
+        assert_eq!(whole, array_part(text.as_bytes(), 0).0);
+        match whole {
+            Value::Floats(f) => {
+                assert_eq!(f.len(), 1_500_000);
+                assert_eq!(f[1_400_000], 0.25);
+                assert_eq!(f[3], ints[3].parse::<f64>().unwrap());
+            }
+            other => panic!("expected floats, got {other:?}"),
+        }
+    }
 
     #[test]
     fn fast_numbers_equal_the_standard_parser() {

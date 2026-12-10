@@ -838,6 +838,16 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                 };
                 // The control point behind each vertex (for blend shapes).
                 let mut points: Vec<usize> = Vec::new();
+                // Corners share their control point's vertex when nothing
+                // differs per corner (normals and UVs per control point or
+                // absent): less memory, smooth shading as modelling tools show.
+                let shared = [normals.as_ref(), uvs.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .all(|l| matches!(l.mapping, Mapping::Vertex | Mapping::All));
+                let mut vertex_of_point: Vec<u32> =
+                    if shared { vec![u32::MAX; positions.len() / 3] } else { Vec::new() };
+                let mut ids: Vec<u32> = Vec::new();
                 for &p in &by_slot[&slot] {
                     let range = polys[p].clone();
                     if range.len() < 3 {
@@ -847,9 +857,18 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                     if range.len() == 4 {
                         out.source_quads += 1;
                     }
-                    let base = mesh.positions.len() as u32;
+                    ids.clear();
                     for corner in range.clone() {
                         let v = vertex_of(index[corner]);
+                        if let Some(&id) = vertex_of_point.get(v).filter(|&&id| id != u32::MAX) {
+                            ids.push(id);
+                            continue;
+                        }
+                        let id = mesh.positions.len() as u32;
+                        if let Some(slot) = vertex_of_point.get_mut(v) {
+                            *slot = id;
+                        }
+                        ids.push(id);
                         if !blends.is_empty() {
                             points.push(v);
                         }
@@ -893,12 +912,12 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                             mesh.uvs.push([t[0] as f32, 1.0 - t[1] as f32]);
                         }
                     }
-                    let n = range.len() as u32;
-                    for k in 1..n - 1 {
+                    for k in 1..ids.len() - 1 {
+                        let (a, b, c) = (ids[0], ids[k], ids[k + 1]);
                         if flip {
-                            mesh.indices.extend_from_slice(&[base, base + k + 1, base + k]);
+                            mesh.indices.extend_from_slice(&[a, c, b]);
                         } else {
-                            mesh.indices.extend_from_slice(&[base, base + k, base + k + 1]);
+                            mesh.indices.extend_from_slice(&[a, b, c]);
                         }
                     }
                 }

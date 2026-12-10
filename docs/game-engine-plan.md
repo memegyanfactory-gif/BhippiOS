@@ -623,7 +623,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 | Phase | Name | Size | Tasks done | Status |
 |---|---|---|---|---|
 | G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
-| G1 | 3D file viewer | M | 0 / 16 | **In progress** |
+| G1 | 3D file viewer | M | 15 / 16 | **In progress**: G1.5 waits for the G2 project layout; the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
 | G2 | Engine core, Game pane, AI loop | XL | 0 / 30 | Not started |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
@@ -669,7 +669,7 @@ Exit gate: every G0 item has a number in §20 and a decision logged in §21.
 - [x] **G1.12** Details strip and toggles (wireframe, normals, UV checker, skeleton, bounds). Evidence (2026-12-10): stats card (with faces/quads), icon toolbar; `look.rs` `each_overlay_changes_the_image`.
 - [x] **G1.13** `FileKind::Model3D`; Files pane `open_file` sends 3D files to the viewer; chat file cards too. Evidence (2026-12-10): smoke key `viewer-model` (`BHIPPI_SMOKE_MODEL`) shows `blender_293_barbarian_7400_binary.fbx` in the side view, drawn by `bhippi-engine` with its details strip ("3,285 triangles · 9,855 vertices · 52 meshes · 27 materials · 2 textures · 60 bones · 1 animation"); cube icon on chat cards; test `FileKind::of("hero.FBX") == Model3D`. Orbit, pan, zoom and double-click reset are in `app/src/workspace/model_view.rs` (G1.10 still needs damping, F key, axis gizmo, Y/Z-up toggle).
 - [x] **G1.14** First load-limit pieces: frame cap, render on change, worker memory budget, setting page with the 80% default. Evidence (2026-12-10): Settings › 3D & engine (load limit 50–90 %, default 80 %, shows the budget "25.6 GB of 31.9 GB"; frame cap 30/60/120 fps, default 60) — smoke `settings-engine` screenshot; the viewer renders only while easing or playing; the worker's job object enforces the budget.
-- [ ] **G1.15** Tests: corpus opens (glTF samples, ufbx public set, usd-wg), golden images for the look rules, budgets from §16.3.
+- [x] **G1.15** Tests: corpus opens (glTF samples, ufbx public set, usd-wg), golden images for the look rules, budgets from §16.3. Evidence (2026-12-10): corpora: `gltf_corpus.rs` 276/276, `fbx_corpus.rs` 747/747 (+ placement 624/624, animation 222/222, blend shapes 26/26), `usd_corpus.rs` 272/284 with clear errors for the 12 override-only layers; golden images: `crates/bhippi-engine/tests/golden.rs`, 11 scenes (clay, textured and metal matte, true material, each overlay, transparent background) against `tests/golden/*.png` by `image-compare`'s hybrid score, threshold 0.98, all 1.00000 on this PC (another GPU's score [unverified]); references are written only with `BHIPPI_BLESS_GOLDEN=1`; `the_golden_measure_tells_scenes_apart`; budgets: `crates/bhippi-engine/tests/budgets.rs` (ignored by default, release): 50 MB FBX first frame 0.39–0.41 s, orbit 495–515 fps; 200 MB FBX early look 1.15–1.31 s (five runs each on a quiet machine). Getting there: FBX corners share their control point's vertex when no layer differs per corner (15.2 M → 3.8 M vertices on the grid), and big ASCII arrays are read on up to 8 threads.
 - [x] **G1.16** Smoke keys `viewer-gltf`, `viewer-fbx-anim`, `viewer-untextured`, `viewer-large`. Evidence: `app/src/smoke.rs` (2026-12-10); screenshots of `viewer-fbx-anim` checked.
 
 Exit gate: the G1 acceptance list passes; owner checks the look on their own models.
@@ -814,6 +814,7 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | 2026-12-10 | Viewer, 63.3 MB ASCII FBX (2.42 M triangles): read / hand-off / GPU setup / first frame | 391 / 180 / 565 / 27 ms: **1.17 s to the first frame** (A16 ≤ 1.5 s); orbit 1280×800 **503 fps** incl. read-back (A16 ≥ 55) | RTX 3080, Ryzen 9 5950X | `examples/bench_viewer`, file from `make_big_fbx 1100`; before the fixes: 2.57 s and 57 fps |
 | 2026-12-10 | Viewer, ABeautifulGame.glb 41 MB (1.50 M triangles) | 1.80 s to the first frame; orbit 219 fps | same | glTF reader |
 | 2026-12-10 | ASCII FBX parse of the 63 MB file | 1,011 → 182 ms (arrays read in one pass, exact fast number path); full read 1,218 → 388 ms | Ryzen 9 5950X | ufbx corpus still 747/624/145 |
+| 2026-12-10 | Budgets test (`tests/budgets.rs`), 52 MB / 208 MB ASCII FBX | 50 MB: first frame 0.39–0.41 s, orbit 495–515 fps; 200 MB: early look 1.15–1.31 s | RTX 3080, Ryzen 9 5950X, quiet machine | FBX full read of 208 MB 1825 → 1220 ms (shared vertices, parallel arrays); with another build using 17 cores the early look took up to 4 s |
 | 2026-12-10 | Viewer, 208 MB ASCII FBX (7.6 M triangles) | early look (475k triangles) after **1.50 s** (A17 < 2 s); full model 3.09 s; orbit 258 fps | RTX 3080, Ryzen 9 5950X | renderer started during the read; was a crash (buffer over 256 MB) |
 | 2026-12-10 | ABeautifulGame.glb read with textures decoded on 8 threads | 686 → 212 ms | same | |
 | 2026-12-10 | glTF sample set, 276 files, our reader | 5.9 s for all; 0 fail | same | was 24.3 s and 36 failures with the `gltf` crate |

@@ -327,12 +327,14 @@ fn blend_shapes_match_ufbx_on_the_corpus() {
                 let mut slots: Vec<u32> = (0..mesh.faces.len()).map(slot).collect();
                 slots.sort_unstable();
                 slots.dedup();
-                let mut want: Vec<[f32; 3]> = Vec::new();
+                // Triangles as fans of each face (the same split as ours).
+                let mut want: Vec<[[f32; 3]; 3]> = Vec::new();
                 for s in slots {
                     for (f, face) in mesh.faces.iter().enumerate() {
                         if slot(f) != s || face.num_indices < 3 {
                             continue;
                         }
+                        let mut corners: Vec<[f32; 3]> = Vec::new();
                         for i in face.index_begin..face.index_begin + face.num_indices {
                             let p = if deformed {
                                 let v = mesh.skinned_position.values
@@ -348,20 +350,35 @@ fn blend_shapes_match_ufbx_on_the_corpus() {
                                     mesh.vertex_position[i as usize],
                                 )
                             };
-                            want.push([p.x as f32, p.y as f32, p.z as f32]);
+                            corners.push([p.x as f32, p.y as f32, p.z as f32]);
+                        }
+                        for k in 1..corners.len() - 1 {
+                            want.push([corners[0], corners[k], corners[k + 1]]);
                         }
                     }
                 }
-                let mut got: Vec<[f32; 3]> = Vec::new();
+                // Ours: every triangle's three posed points.
+                let mut got: Vec<[[f32; 3]; 3]> = Vec::new();
                 for m in model.meshes.iter().filter(|m| m.name == node_name) {
                     let posed = bhippi_formats::pose::pose_mesh(m, &worlds, &weights);
-                    got.extend(posed.as_ref().map_or(&m.positions, |p| &p.0));
+                    let points = posed.as_ref().map_or(&m.positions, |p| &p.0);
+                    for t in m.indices.as_chunks::<3>().0 {
+                        got.push(t.map(|i| points[i as usize]));
+                    }
                 }
                 meshes += 1;
+                let gap = |a: [f32; 3], b: [f32; 3]| {
+                    (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0f32, f32::max)
+                };
+                // A mirrored node flips our winding: either order counts.
                 let off = if got.len() == want.len() {
                     got.iter()
                         .zip(&want)
-                        .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0f32, f32::max))
+                        .map(|(g, w)| {
+                            let same = gap(g[0], w[0]).max(gap(g[1], w[1])).max(gap(g[2], w[2]));
+                            let flipped = gap(g[0], w[0]).max(gap(g[1], w[2])).max(gap(g[2], w[1]));
+                            same.min(flipped)
+                        })
                         .fold(0.0f32, f32::max)
                         / size
                 } else {
@@ -369,7 +386,7 @@ fn blend_shapes_match_ufbx_on_the_corpus() {
                 };
                 if off > worst {
                     worst = off;
-                    worst_at = format!("{node_name} ({} vs {} corners)", got.len(), want.len());
+                    worst_at = format!("{node_name} ({} vs {} triangles)", got.len(), want.len());
                 }
             }
             if worst <= 1e-3 {
@@ -382,7 +399,7 @@ fn blend_shapes_match_ufbx_on_the_corpus() {
         }
     }
     eprintln!(
-        "blend shapes: {matched} of {moments} moments match ufbx ({files_seen} files, {meshes} meshes compared corner by corner)"
+        "blend shapes: {matched} of {moments} moments match ufbx ({files_seen} files, {meshes} meshes compared triangle by triangle)"
     );
     for d in &differ {
         eprintln!("  {d}");

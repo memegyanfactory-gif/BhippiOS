@@ -14,3 +14,5 @@ bytemuck = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Golden images: perceptual comparison (G1.15).
+image-compare = "0.5"
