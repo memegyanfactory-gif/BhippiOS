@@ -624,7 +624,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 |---|---|---|---|---|
 | G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
 | G1 | 3D file viewer | M | 15 / 16 | **In progress**: G1.5 waits for the G2 project layout; the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
-| G2 | Engine core, Game pane, AI loop | XL | 0 / 31 | Acceptance list drafted, waiting for the owner (G2.0) |
+| G2 | Engine core, Game pane, AI loop | XL | 1 / 31 | **In progress** |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
 | G5 | Characters and effects | XL | 0 / 14 | Not started |
@@ -681,7 +681,7 @@ Exit gate: every G0 item has a number in §20 and a decision logged in §21.
 Exit gate: the G1 acceptance list passes; owner checks the look on their own models.
 
 ### 17.3 G2 — Engine core, Game pane, AI loop (R1, R2, R7 part, R12, R16 part, R17 part)
-- [ ] **G2.0** Write the G2 acceptance test list and get the owner's OK (§16.2). Draft (2026-12-10): `docs/engine/g2-acceptance.md` (B1–B47), waiting for the owner's approval; G2 work starts after it.
+- [x] **G2.0** Write the G2 acceptance test list and get the owner's OK (§16.2). — `docs/engine/g2-acceptance.md` (B1–B47), approved by the owner on 2026-12-10.
 - [ ] **G2.1** World core (ours): entities, components, scene tree, change ticks, stable IDs.
 - [ ] **G2.2** Schemas for every file kind; `schemars` JSON Schema output; migration framework.
 - [ ] **G2.3** Validator: schema, references, structure, naming; error format of §6.2 with `did_you_mean`.

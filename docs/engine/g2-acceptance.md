@@ -1,6 +1,6 @@
 # G2 acceptance tests (engine core, Game pane, AI loop)
 
-Status: **DRAFT, waiting for the owner's approval** (engine plan task G2.0, §16.2). Once approved, these are not edited to make them pass (engine plan rule 7); changes go through the owner.
+Status: **approved by the owner on 2026-12-10** (engine plan task G2.0, §16.2). After approval these are not edited to make them pass (engine plan rule 7); changes go through the owner.
 
 Each line becomes an automated test unless marked *manual*. IDs are `B1…` (G1 used `A1…`).
 
