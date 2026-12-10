@@ -821,7 +821,9 @@ impl Viewer {
         self.bounds_cache.set(None);
         self.bone_worlds = pose::bone_worlds(model, None, 0.0);
         self.model = Some(model.clone());
-        self.applied_pose = Some(None);
+        // Blend shapes with a weight at rest are applied on the first draw.
+        let rest_shapes = model.morph_channels.iter().any(|c| c.weight != 0.0);
+        self.applied_pose = (!rest_shapes).then_some(None);
         self.built_lines = None;
     }
 
@@ -875,9 +877,14 @@ impl Viewer {
         let clip = pose_at.and_then(|(c, _)| model.clips.get(c));
         let time = pose_at.map_or(0.0, |(_, t)| t);
         self.bone_worlds = pose::bone_worlds(model, clip, time);
+        let weights = pose::channel_weights(model, clip, time);
         for (i, mesh) in model.meshes.iter().enumerate() {
-            let posed =
-                if clip.is_some() { pose::skin_mesh(mesh, &self.bone_worlds) } else { None };
+            // Skins move only in a clip; blend shapes also at rest.
+            let shaped =
+                mesh.morphs.iter().any(|m| weights.get(m.channel).is_some_and(|&w| w != 0.0));
+            let posed = (clip.is_some() || shaped)
+                .then(|| pose::pose_mesh(mesh, &self.bone_worlds, &weights))
+                .flatten();
             // Meshes that stay as read are not rewritten.
             if posed.is_none() && self.posed[i].is_none() {
                 continue;

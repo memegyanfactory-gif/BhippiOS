@@ -235,6 +235,162 @@ fn animation_matches_ufbx_on_the_corpus() {
     assert_eq!(clips_ok, clips, "{} clips posed differently from ufbx", clips - clips_ok);
 }
 
+/// Blend shapes: on every valid file with blend deformers, each uniquely
+/// named mesh node is posed by ours and by ufbx (blend shapes, then skin)
+/// and compared corner by corner: at a moment of each clip that ours
+/// animates, or at rest when the file has no animation.
+#[test]
+fn blend_shapes_match_ufbx_on_the_corpus() {
+    let Some(dir) = std::env::var_os("BHIPPI_FBX_CORPUS") else {
+        eprintln!("BHIPPI_FBX_CORPUS not set: skipped");
+        return;
+    };
+    let mut list = Vec::new();
+    files(Path::new(&dir), &mut list);
+    list.sort();
+    let opts = || ufbx::LoadOpts {
+        target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
+        target_unit_meters: 1.0,
+        space_conversion: ufbx::SpaceConversion::ModifyGeometry,
+        ..Default::default()
+    };
+    let (mut files_seen, mut moments, mut matched, mut meshes) = (0, 0, 0, 0);
+    let mut differ = Vec::new();
+    for path in &list {
+        if path.components().any(|c| c.as_os_str() == "fuzz") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(scene) = ufbx::load_memory(&bytes, opts()) else { continue };
+        if scene.blend_deformers.is_empty() {
+            continue;
+        }
+        let Ok(model) = bhippi_formats::read(path) else { continue };
+        if bhippi_formats::fbx::has_duplicate_objects(&bytes) {
+            continue;
+        }
+        files_seen += 1;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let size = model
+            .bounds()
+            .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0f32, f32::max))
+            .unwrap_or(1.0)
+            .max(1e-3);
+        // (our clip, its local time, ufbx's anim and time); at rest when the
+        // file has no animation.
+        let mut cases: Vec<(Option<&bhippi_formats::Clip>, f32, &ufbx::Anim, f64)> = Vec::new();
+        for clip in &model.clips {
+            let times = match (clip.weights.first(), clip.tracks.first()) {
+                (Some(w), _) => &w.times,
+                (None, Some(t)) => &t.times,
+                _ => continue,
+            };
+            let Some(stack) =
+                scene.anim_stacks.iter().find(|s| s.element.name == clip.name.as_str())
+            else {
+                continue;
+            };
+            let local = times[times.len() / 2];
+            cases.push((Some(clip), local, &stack.anim, stack.time_begin + f64::from(local)));
+        }
+        // No clip to check: the file as it stands (ufbx's default animation
+        // at 0 must leave it at rest too).
+        if cases.is_empty() {
+            cases.push((None, 0.0, &scene.anim, 0.0));
+        }
+        for (clip, local, anim, time) in cases {
+            let Ok(eval) = ufbx::evaluate_scene(
+                &scene,
+                anim,
+                time,
+                ufbx::EvaluateOpts { evaluate_skinning: true, ..Default::default() },
+            ) else {
+                continue;
+            };
+            let worlds = bhippi_formats::pose::bone_worlds(&model, clip, local);
+            let weights = bhippi_formats::pose::channel_weights(&model, clip, local);
+            moments += 1;
+            let mut worst = 0.0f32;
+            let mut worst_at = String::new();
+            for node in eval.nodes.iter() {
+                let Some(mesh) = node.mesh.as_ref() else { continue };
+                if mesh.blend_deformers.is_empty() {
+                    continue;
+                }
+                let node_name: &str = node.element.name.as_ref();
+                if eval.nodes.iter().filter(|n| n.element.name == node_name).count() != 1 {
+                    continue;
+                }
+                // ufbx's corners in our order: by material slot, then face order.
+                let deformed = !mesh.skin_deformers.is_empty() || !mesh.blend_deformers.is_empty();
+                let slot = |f: usize| mesh.face_material.get(f).copied().unwrap_or(0);
+                let mut slots: Vec<u32> = (0..mesh.faces.len()).map(slot).collect();
+                slots.sort_unstable();
+                slots.dedup();
+                let mut want: Vec<[f32; 3]> = Vec::new();
+                for s in slots {
+                    for (f, face) in mesh.faces.iter().enumerate() {
+                        if slot(f) != s || face.num_indices < 3 {
+                            continue;
+                        }
+                        for i in face.index_begin..face.index_begin + face.num_indices {
+                            let p = if deformed {
+                                let v = mesh.skinned_position.values
+                                    [mesh.skinned_position.indices[i as usize] as usize];
+                                if mesh.skinned_is_local {
+                                    ufbx::transform_position(&node.geometry_to_world, v)
+                                } else {
+                                    v
+                                }
+                            } else {
+                                ufbx::transform_position(
+                                    &node.geometry_to_world,
+                                    mesh.vertex_position[i as usize],
+                                )
+                            };
+                            want.push([p.x as f32, p.y as f32, p.z as f32]);
+                        }
+                    }
+                }
+                let mut got: Vec<[f32; 3]> = Vec::new();
+                for m in model.meshes.iter().filter(|m| m.name == node_name) {
+                    let posed = bhippi_formats::pose::pose_mesh(m, &worlds, &weights);
+                    got.extend(posed.as_ref().map_or(&m.positions, |p| &p.0));
+                }
+                meshes += 1;
+                let off = if got.len() == want.len() {
+                    got.iter()
+                        .zip(&want)
+                        .map(|(a, b)| (0..3).map(|k| (a[k] - b[k]).abs()).fold(0.0f32, f32::max))
+                        .fold(0.0f32, f32::max)
+                        / size
+                } else {
+                    f32::INFINITY
+                };
+                if off > worst {
+                    worst = off;
+                    worst_at = format!("{node_name} ({} vs {} corners)", got.len(), want.len());
+                }
+            }
+            if worst <= 1e-3 {
+                matched += 1;
+            } else if differ.len() < 30 {
+                let at = clip.map_or("rest".to_string(), |c| c.name.clone());
+                differ
+                    .push(format!("{name} [{at}] {worst_at}: off by {worst:.4} of the model size"));
+            }
+        }
+    }
+    eprintln!(
+        "blend shapes: {matched} of {moments} moments match ufbx ({files_seen} files, {meshes} meshes compared corner by corner)"
+    );
+    for d in &differ {
+        eprintln!("  {d}");
+    }
+    assert!(moments > 0, "no files with blend shapes found");
+    assert_eq!(matched, moments, "{} moments posed differently from ufbx", moments - matched);
+}
+
 #[test]
 fn matches_ufbx_on_the_corpus() {
     let Some(dir) = std::env::var_os("BHIPPI_FBX_CORPUS") else {

@@ -15,7 +15,7 @@ use std::collections::{HashMap, HashSet};
 use super::curve::{Blend, Curve, TICKS};
 use super::node::Value;
 use super::scene::{M4, Overrides, Scene, mul, props};
-use crate::model::{Bone, Clip, Track};
+use crate::model::{Bone, Clip, Track, WeightTrack};
 use crate::pose;
 
 /// Animation is sampled at this rate.
@@ -32,12 +32,22 @@ struct Channel {
     defaults: [f64; 3],
 }
 
+/// One animated blend-shape weight (percent) in one layer.
+struct WeightChannel {
+    /// The blend channel's key (see `blend::BlendChannel::key`).
+    key: String,
+    curve: Option<Curve>,
+    default: f64,
+}
+
 /// A layer's channels and how it blends.
 struct Layer {
     blend: Blend,
     /// An animated weight (percent), when the layer has one.
     weight: Option<Curve>,
     channels: Vec<Channel>,
+    /// Animated blend-shape weights.
+    weights: Vec<WeightChannel>,
 }
 
 impl Layer {
@@ -102,6 +112,19 @@ impl Rig {
         let links = cluster_links(scene);
         let mesh_models: HashSet<String> =
             scene.mesh_geometries().iter().flat_map(|g| scene.models_of(g)).collect();
+        let skinned_models: HashSet<String> = scene
+            .mesh_geometries()
+            .iter()
+            .filter(|g| {
+                scene.children_of(g).any(|(c, _, _)| {
+                    scene
+                        .objects
+                        .get(c)
+                        .is_some_and(|o| o.class == "Deformer" && o.subtype == "Skin")
+                })
+            })
+            .flat_map(|g| scene.models_of(g))
+            .collect();
         for key in &scene.order {
             let o = &scene.objects[key];
             if o.class != "Model" {
@@ -109,7 +132,11 @@ impl Rig {
             }
             let joint = o.subtype == "LimbNode" || links.contains(key);
             let moved_mesh = mesh_models.contains(key) && is_moved(key);
-            if (joint || moved_mesh || animated.contains(key)) && seen.insert(key.clone()) {
+            // A skinned mesh's own node: its unweighted vertices follow it.
+            let skinned_mesh = skinned_models.contains(key);
+            if (joint || moved_mesh || skinned_mesh || animated.contains(key))
+                && seen.insert(key.clone())
+            {
                 chosen.push((key.clone(), joint));
             }
         }
@@ -244,6 +271,20 @@ impl Rig {
                 }
             }
         }
+        // Vertices without weights follow the mesh's own node (as ufbx
+        // places them): one more joint, the node's world times the
+        // geometric transform.
+        if !bones.is_empty()
+            && per_point.iter().any(Vec::is_empty)
+            && let Some(&own) = self.bone_of.get(model)
+            && let Ok(joint) = u16::try_from(bones.len())
+        {
+            bones.push(own);
+            inverse_bind.push(to_f32(&geometric));
+            for slot in per_point.iter_mut().filter(|s| s.is_empty()) {
+                slot.push((joint, 1.0));
+            }
+        }
         if bones.is_empty() {
             return None;
         }
@@ -283,7 +324,13 @@ impl Rig {
     }
 
     /// The animation stacks as clips (FBX 6 takes: names only, no keys).
-    pub fn clips(&self, scene: &Scene, warnings: &mut Vec<String>) -> Vec<Clip> {
+    /// `morphs`: blend channel key → (model channel, rest weight in percent).
+    pub fn clips(
+        &self,
+        scene: &Scene,
+        warnings: &mut Vec<String>,
+        morphs: &HashMap<String, (usize, f64)>,
+    ) -> Vec<Clip> {
         let mut out = Vec::new();
         for stack in stacks(scene) {
             let name = scene.objects[&stack].name.clone();
@@ -294,10 +341,23 @@ impl Rig {
             let tick = |n: &str| {
                 sp.get(n).and_then(|v| v.first()).and_then(Value::as_f64).map(|t| t / TICKS)
             };
+            // A layer's transform curves and the blend-shape weight curves
+            // the meshes use.
+            fn curves<'a>(l: &'a Layer, morphs: &HashMap<String, (usize, f64)>) -> Vec<&'a Curve> {
+                l.channels
+                    .iter()
+                    .flat_map(|c| c.axes.iter().flatten())
+                    .chain(
+                        l.weights
+                            .iter()
+                            .filter(|w| morphs.contains_key(&w.key))
+                            .flat_map(|w| w.curve.iter()),
+                    )
+                    .collect()
+            }
             let (kmin, kmax) = layers
                 .iter()
-                .flat_map(|l| l.channels.iter())
-                .flat_map(|c| c.axes.iter().flatten())
+                .flat_map(|l| curves(l, morphs))
                 .flat_map(|c| [c.first_time(), c.last_time()])
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), t| (a.min(t), b.max(t)));
             // The stack's own range (local, else reference).
@@ -312,7 +372,9 @@ impl Rig {
             if (stop.is_nan() || stop <= start) && kmax.is_finite() && kmax > start {
                 stop = kmax;
             }
-            let any = layers.iter().any(|l| !l.channels.is_empty());
+            let any = layers.iter().any(|l| {
+                !l.channels.is_empty() || l.weights.iter().any(|w| morphs.contains_key(&w.key))
+            });
             if !any || !(start.is_finite() && stop.is_finite()) || !kmin.is_finite() {
                 out.push(Clip { name, ..Clip::default() });
                 continue;
@@ -327,7 +389,9 @@ impl Rig {
             let mut keys: Vec<(f64, bool)> = layers
                 .iter()
                 .flat_map(|l| {
-                    l.channels.iter().flat_map(|c| c.axes.iter().flatten()).chain(l.weight.iter())
+                    let mut all = curves(l, morphs);
+                    all.extend(l.weight.iter());
+                    all
                 })
                 .flat_map(|c| c.key_times().collect::<Vec<_>>())
                 .collect();
@@ -375,6 +439,19 @@ impl Rig {
                 .collect();
             let mut tracks: Vec<Track> =
                 affected.iter().map(|&bone| Track { bone, ..Track::default() }).collect();
+            // Every animated blend-shape weight known to the meshes.
+            let mut weight_keys: Vec<&str> = Vec::new();
+            for l in &layers {
+                for w in &l.weights {
+                    if morphs.contains_key(&w.key) && !weight_keys.contains(&w.key.as_str()) {
+                        weight_keys.push(&w.key);
+                    }
+                }
+            }
+            let mut weight_tracks: Vec<WeightTrack> = weight_keys
+                .iter()
+                .map(|k| WeightTrack { channel: morphs[*k].0, ..WeightTrack::default() })
+                .collect();
             // Static values and rotation orders the layers start from.
             let statics: HashMap<(String, &'static str), ([f64; 3], i64)> = props_animated
                 .iter()
@@ -418,6 +495,29 @@ impl Rig {
                         value.iter().map(|&x| Value::Float(x)).collect(),
                     );
                 }
+                for (track, key) in weight_tracks.iter_mut().zip(&weight_keys) {
+                    // Layered like the transforms: the first layer sets, the
+                    // ones above blend in.
+                    let mut value = morphs[*key].1;
+                    for (li, layer) in layers.iter().enumerate() {
+                        let Some(w) = layer.weights.iter().find(|w| w.key == *key) else {
+                            continue;
+                        };
+                        let v = w.curve.as_ref().map_or(w.default, |c| c.at(t));
+                        value = if li == 0 {
+                            v
+                        } else {
+                            layer.blend_at(t).combine(
+                                "DeformPercent",
+                                0,
+                                [value, 0.0, 0.0],
+                                [v, 0.0, 0.0],
+                            )[0]
+                        };
+                    }
+                    track.times.push((t - start) as f32);
+                    track.weights.push((value / 100.0) as f32);
+                }
                 for track in &mut tracks {
                     let world = to_f32(&scene.world_with(&self.keys[track.bone], 0, &over));
                     let (tr, r, s) = pose::decompose(&world);
@@ -447,7 +547,12 @@ impl Rig {
                     track.matrices.clear();
                 }
             }
-            out.push(Clip { name, duration: (stop - start).max(0.0) as f32, tracks });
+            out.push(Clip {
+                name,
+                duration: (stop - start).max(0.0) as f32,
+                tracks,
+                weights: weight_tracks,
+            });
         }
         if out.is_empty() {
             // FBX 6 keeps takes in a `Takes` section (listed, not played yet).
@@ -479,8 +584,51 @@ fn stack_layers(scene: &Scene, stack: &str) -> Vec<Layer> {
             blend: Blend::of(&scene.object_props(c)),
             weight: layer_weight(scene, c),
             channels: layer_channels(scene, c),
+            weights: layer_weights(scene, c),
         })
         .collect()
+}
+
+/// The animated blend-shape weights of one layer: curve nodes on a
+/// `BlendShapeChannel`'s `DeformPercent`, or on a geometry's property named
+/// after a `Shape` it keeps inside (FBX 7.1 and older).
+fn layer_weights(scene: &Scene, layer: &str) -> Vec<WeightChannel> {
+    let mut out = Vec::new();
+    for (node, _, _) in scene.children_of(layer) {
+        let Some(o) = scene.objects.get(node).filter(|o| o.class == "AnimationCurveNode") else {
+            continue;
+        };
+        let key = scene.parents_of(node).find_map(|(_, p, prop)| {
+            let prop = prop.as_deref()?;
+            let target = scene.objects.get(p)?;
+            if target.class == "Deformer" && target.subtype == "BlendShapeChannel" {
+                return (prop == "DeformPercent").then(|| p.clone());
+            }
+            let inline = target.node.children_named("Shape").any(|s| {
+                s.values.first().and_then(Value::as_str).map(super::scene::clean_name).as_deref()
+                    == Some(prop)
+            });
+            inline.then(|| super::blend::inline_key(p, prop))
+        });
+        let Some(key) = key else { continue };
+        let np = props(o.node);
+        let default = np
+            .iter()
+            .find(|(k, _)| k.starts_with("d|"))
+            .and_then(|(_, v)| v.first())
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        // Its curve: the one on a `d|` property.
+        let curve = scene.children_of(node).find_map(|(c, _, prop)| {
+            let curve = scene.objects.get(c).filter(|o| o.class == "AnimationCurve")?;
+            prop.as_deref()
+                .is_some_and(|p| p.starts_with("d|"))
+                .then(|| Curve::parse(curve.node))
+                .flatten()
+        });
+        out.push(WeightChannel { key, curve, default });
+    }
+    out
 }
 
 /// A layer's animated weight: the curve on its `Weight` property.

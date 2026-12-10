@@ -32,10 +32,158 @@ pub fn bone_worlds(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<M4> {
     world.iter().map(|w| model::mul(&model.root, w)).collect()
 }
 
+/// Every blend-shape channel's weight at `time` seconds of `clip`: its
+/// track's value, else its weight at rest.
+pub fn channel_weights(model: &Model, clip: Option<&Clip>, time: f32) -> Vec<f32> {
+    let mut out: Vec<f32> = model.morph_channels.iter().map(|c| c.weight).collect();
+    for track in clip.iter().flat_map(|c| c.weights.iter()) {
+        if let Some(slot) = out.get_mut(track.channel) {
+            *slot = sample_scalar(&track.times, &track.weights, time);
+        }
+    }
+    out
+}
+
+/// A mesh as posed: its blend shapes at the channel `weights` (from
+/// [`channel_weights`]), then its skin for the bone `worlds`. `None`
+/// when it stays as read (no skin, no blend shape in use).
+pub fn pose_mesh(mesh: &Mesh, worlds: &[M4], weights: &[f32]) -> Option<Posed> {
+    let in_use = mesh.morphs.iter().any(|m| weights.get(m.channel).is_some_and(|&w| w != 0.0));
+    if !in_use {
+        return skin_mesh(mesh, worlds);
+    }
+    let (base_p, base_n) = match &mesh.skin {
+        Some(s) => (&s.bind_positions, &s.bind_normals),
+        None => (&mesh.positions, &mesh.normals),
+    };
+    let mut positions = base_p.clone();
+    let mut normals = base_n.clone();
+    let mut normals_moved = false;
+    for morph in &mesh.morphs {
+        let w = weights.get(morph.channel).copied().unwrap_or(0.0);
+        if w == 0.0 {
+            continue;
+        }
+        let at: Vec<f32> = morph.shapes.iter().map(|s| s.at).collect();
+        for (shape, k) in morph.shapes.iter().zip(in_between(&at, w)) {
+            if k == 0.0 {
+                continue;
+            }
+            for (j, &v) in shape.indices.iter().enumerate() {
+                let v = v as usize;
+                if let Some(p) = positions.get_mut(v) {
+                    let d = shape.positions[j];
+                    *p = [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k];
+                }
+                if let (Some(n), Some(d)) = (normals.get_mut(v), shape.normals.get(j)) {
+                    *n = [n[0] + d[0] * k, n[1] + d[1] * k, n[2] + d[2] * k];
+                    normals_moved = true;
+                }
+            }
+        }
+    }
+    if normals_moved {
+        for n in &mut normals {
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if l > 1e-12 {
+                *n = [n[0] / l, n[1] / l, n[2] / l];
+            }
+        }
+    }
+    match &mesh.skin {
+        Some(skin) => Some(skin_points(mesh, skin, &positions, &normals, worlds)),
+        None => {
+            if normals.len() != positions.len() {
+                normals = model::smooth_normals(&positions, &mesh.indices);
+            }
+            Some((positions, normals))
+        }
+    }
+}
+
+/// How much each in-between shape counts at channel weight `w`, for shapes
+/// reached fully at `at` (sorted): between the two nearest (an implicit
+/// zero shape at 0), extrapolated past the last two (as ufbx does).
+pub fn in_between(at: &[f32], w: f32) -> Vec<f32> {
+    let n = at.len();
+    let mut out = vec![0.0; n];
+    if n == 0 {
+        return out;
+    }
+    let last_negative = at.iter().rposition(|&a| a < 0.0);
+    let value = |k: Option<usize>| k.map_or(0.0, |i| at[i]);
+    let (mut prev, mut next): (Option<usize>, Option<usize>) = (None, None);
+    if w > 0.0 {
+        if let Some(l) = last_negative {
+            prev = Some(l);
+        }
+        let first = last_negative.map_or(0, |l| l + 1);
+        for (i, &a) in at.iter().enumerate().skip(first) {
+            prev = next;
+            next = Some(i);
+            if a > w {
+                break;
+            }
+        }
+    } else {
+        let first = last_negative.map_or(0, |l| l + 1);
+        if first < n {
+            prev = Some(first);
+        }
+        if let Some(l) = last_negative {
+            for i in (0..=l).rev() {
+                prev = next;
+                next = Some(i);
+                if at[i] < w {
+                    break;
+                }
+            }
+        }
+    }
+    let delta = value(next) - value(prev);
+    if delta != 0.0 {
+        let t = (w - value(prev)) / delta;
+        if let Some(p) = prev {
+            out[p] = 1.0 - t;
+        }
+        if let Some(q) = next {
+            out[q] = t;
+        }
+    }
+    out
+}
+
+/// A value of linear keys at `time` (clamped to its keys).
+fn sample_scalar(times: &[f32], values: &[f32], time: f32) -> f32 {
+    let last = times.len() - 1;
+    if time <= times[0] {
+        return values[0];
+    }
+    if time >= times[last] {
+        return values[last];
+    }
+    let b = times.partition_point(|&t| t <= time).min(last);
+    let a = b - 1;
+    let span = times[b] - times[a];
+    let f = if span > 0.0 { (time - times[a]) / span } else { 0.0 };
+    values[a] + (values[b] - values[a]) * f
+}
+
 /// A skinned mesh's positions and normals for the given bone worlds
 /// (from [`bone_worlds`]); `None` for a mesh without a skin.
 pub fn skin_mesh(mesh: &Mesh, worlds: &[M4]) -> Option<Posed> {
     let skin = mesh.skin.as_ref()?;
+    Some(skin_points(mesh, skin, &skin.bind_positions, &skin.bind_normals, worlds))
+}
+
+/// Skins the given bind-space points and normals.
+fn skin_points(
+    mesh: &Mesh,
+    skin: &model::Skin,
+    bind_positions: &[[f32; 3]],
+    bind_normals: &[[f32; 3]],
+    worlds: &[M4],
+) -> Posed {
     let joint: Vec<M4> = skin
         .bones
         .iter()
@@ -49,7 +197,7 @@ pub fn skin_mesh(mesh: &Mesh, worlds: &[M4]) -> Option<Posed> {
         } else {
             Vec::new()
         };
-    let n = skin.bind_positions.len();
+    let n = bind_positions.len();
     let mut positions = Vec::with_capacity(n);
     let mut normals = Vec::with_capacity(n);
     for v in 0..n {
@@ -128,15 +276,15 @@ pub fn skin_mesh(mesh: &Mesh, worlds: &[M4]) -> Option<Posed> {
                 }
             }
         }
-        positions.push(model::transform_point(&m, skin.bind_positions[v]));
-        if let Some(nrm) = skin.bind_normals.get(v) {
+        positions.push(model::transform_point(&m, bind_positions[v]));
+        if let Some(nrm) = bind_normals.get(v) {
             normals.push(model::transform_dir(&m, *nrm));
         }
     }
     if normals.len() != positions.len() {
         normals = model::smooth_normals(&positions, &mesh.indices);
     }
-    Some((positions, normals))
+    (positions, normals)
 }
 
 /// A track's transform at `time` (clamped to its keys).
@@ -335,6 +483,7 @@ mod tests {
                 scale: vec![[1.0; 3]; 2],
                 matrices: Vec::new(),
             }],
+            weights: Vec::new(),
         };
         let model = Model { bones, meshes: vec![mesh.clone()], ..Default::default() };
         let rest = skin_mesh(&mesh, &bone_worlds(&model, None, 0.0)).unwrap();
@@ -345,6 +494,21 @@ mod tests {
         // Halfway: 45°.
         let mid = skin_mesh(&mesh, &bone_worlds(&model, Some(&clip), 0.5)).unwrap();
         assert!(close(mid.0[0], [2.0 * half, 2.0 * half, 0.0]), "{:?}", mid.0);
+    }
+
+    /// ufbx's rule: between the two nearest shapes (an implicit zero shape
+    /// at 0), extrapolated past the last two.
+    #[test]
+    fn in_between_shapes_blend_like_ufbx() {
+        let close = |a: Vec<f32>, b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-6);
+        assert!(close(in_between(&[1.0], 0.5), &[0.5]));
+        assert!(close(in_between(&[1.0], 1.5), &[1.5]));
+        assert!(close(in_between(&[0.5, 1.0], 0.25), &[0.5, 0.0]));
+        assert!(close(in_between(&[0.5, 1.0], 0.75), &[0.5, 0.5]));
+        assert!(close(in_between(&[0.5, 1.0], 1.5), &[-1.0, 2.0]));
+        assert!(close(in_between(&[0.5, 1.0], 0.0), &[0.0, 0.0]));
+        // A negative shape for negative weights.
+        assert!(close(in_between(&[-1.0, 1.0], -0.5), &[0.5, 0.0]));
     }
 
     #[test]

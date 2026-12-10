@@ -6,6 +6,7 @@
 mod anim;
 mod ascii;
 mod binary;
+mod blend;
 mod curve;
 mod node;
 mod scene;

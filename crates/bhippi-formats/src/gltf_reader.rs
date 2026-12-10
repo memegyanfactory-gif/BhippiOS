@@ -15,7 +15,10 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::ReadError;
-use crate::model::{self, Bone, Clip, Material, Mesh, Model, Skin, TextureSource, Track};
+use crate::model::{
+    self, Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, TextureSource,
+    Track, WeightTrack,
+};
 use crate::pose;
 
 type M4 = [[f32; 4]; 4];
@@ -454,6 +457,21 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             stack.push((c, Some(bone), world));
         }
     }
+    // Blend-shape channels: one per morph target of each node's mesh (its
+    // weights are the node's, else the mesh's).
+    let mut morph_base: HashMap<usize, (usize, usize)> = HashMap::new();
+    for &(ni, _, _) in &placed {
+        let Some(mesh) = uint(&nodes[ni], "mesh").and_then(|m| arr(&doc.json, "meshes").get(m))
+        else {
+            continue;
+        };
+        let count = arr(mesh, "primitives").first().map_or(0, |p| arr(p, "targets").len());
+        if count == 0 {
+            continue;
+        }
+        morph_base.insert(ni, (out.morph_channels.len(), count));
+        add_channels(&mut out, &nodes[ni], mesh, count);
+    }
     let ctx = Ctx {
         doc: &doc,
         bone_of: &bone_of,
@@ -463,13 +481,19 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
 
     // Meshes, once every bone exists (a skin's joints may sit anywhere).
     if placed.is_empty() {
-        for mi in 0..arr(&doc.json, "meshes").len() {
-            add_mesh(&ctx, mi, None, model::IDENTITY, None, &mut out);
+        for (mi, mesh) in arr(&doc.json, "meshes").iter().enumerate() {
+            let count = arr(mesh, "primitives").first().map_or(0, |p| arr(p, "targets").len());
+            let base = (count > 0).then_some(out.morph_channels.len());
+            if count > 0 {
+                add_channels(&mut out, &Value::Null, mesh, count);
+            }
+            add_mesh(&ctx, mi, None, model::IDENTITY, None, base, &mut out);
         }
     }
     for &(ni, bone, world) in &placed {
         if let Some(mi) = uint(&nodes[ni], "mesh") {
-            add_mesh(&ctx, mi, Some(bone), world, uint(&nodes[ni], "skin"), &mut out);
+            let base = morph_base.get(&ni).map(|b| b.0);
+            add_mesh(&ctx, mi, Some(bone), world, uint(&nodes[ni], "skin"), base, &mut out);
         }
     }
 
@@ -478,7 +502,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             .get("name")
             .and_then(Value::as_str)
             .map_or_else(|| format!("Animation {}", i + 1), str::to_string);
-        let c = clip(&doc, anim, name, &bone_of, &out.bones);
+        let c = clip(&doc, anim, name, &bone_of, &out.bones, &morph_base);
         out.clips.push(c);
     }
     // Meshes with a real skin are shown at their rest pose (glTF ignores the
@@ -492,6 +516,26 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         }
     }
     Ok(out)
+}
+
+/// Adds `count` blend-shape channels for a node's mesh: names from the
+/// mesh's `extras.targetNames`, rest weights from the node, else the mesh.
+fn add_channels(out: &mut Model, node: &Value, mesh: &Value, count: usize) {
+    let names = mesh.get("extras").map(|e| arr(e, "targetNames")).unwrap_or(&[]);
+    let weights = |v: &Value| -> Vec<f32> {
+        arr(v, "weights").iter().map(|w| w.as_f64().unwrap_or(0.0) as f32).collect()
+    };
+    let rest = Some(weights(node)).filter(|w| w.len() == count).unwrap_or_else(|| weights(mesh));
+    let mesh_name = mesh.get("name").and_then(Value::as_str).unwrap_or("Mesh");
+    for k in 0..count {
+        out.morph_channels.push(MorphChannel {
+            name: names
+                .get(k)
+                .and_then(Value::as_str)
+                .map_or_else(|| format!("{mesh_name} target {k}"), str::to_string),
+            weight: rest.get(k).copied().unwrap_or(0.0),
+        });
+    }
 }
 
 /// What every mesh of the file needs to know.
@@ -508,6 +552,7 @@ fn add_mesh(
     bone: Option<usize>,
     world: M4,
     skin: Option<usize>,
+    morph_base: Option<usize>,
     out: &mut Model,
 ) {
     let doc = ctx.doc;
@@ -613,7 +658,36 @@ fn add_mesh(
                 skinned: false,
             })
         });
+        // Morph targets: offsets in the space posing starts from (bind
+        // space with a skin, else the placed positions).
+        let mut morphs = Vec::new();
+        if let Some(base) = morph_base {
+            for (k, target) in arr(prim, "targets").iter().enumerate() {
+                let read = |name: &str| {
+                    uint(target, name).and_then(|a| doc.read::<3>(a)).filter(|v| v.len() == n)
+                };
+                let Some(offsets) = read("POSITION") else { continue };
+                let normal_offsets = read("NORMAL").unwrap_or_default();
+                let local = skin.is_some();
+                let place =
+                    |d: [f32; 3]| if local { d } else { model::transform_vector(&world, d) };
+                let mut shape = MorphShape { at: 1.0, ..MorphShape::default() };
+                for (v, d) in offsets.iter().enumerate() {
+                    let dn = normal_offsets.get(v).copied().unwrap_or([0.0; 3]);
+                    if *d == [0.0; 3] && dn == [0.0; 3] {
+                        continue;
+                    }
+                    shape.indices.push(v as u32);
+                    shape.positions.push(place(*d));
+                    if !normal_offsets.is_empty() {
+                        shape.normals.push(place(dn));
+                    }
+                }
+                morphs.push(Morph { channel: base + k, shapes: vec![shape] });
+            }
+        }
         out.meshes.push(Mesh {
+            morphs,
             name: match mesh_name {
                 Some(name) if pi == 0 => name.to_string(),
                 Some(name) => format!("{name}.{pi}"),
@@ -711,6 +785,7 @@ fn clip(
     name: String,
     bone_of: &HashMap<usize, usize>,
     bones: &[Bone],
+    morph_base: &HashMap<usize, (usize, usize)>,
 ) -> Clip {
     #[derive(Default)]
     struct Channels {
@@ -721,10 +796,24 @@ fn clip(
     let samplers = arr(anim, "samplers");
     let mut by_bone: HashMap<usize, Channels> = HashMap::new();
     let mut duration = 0.0f32;
+    let mut weights = Vec::new();
     for channel in arr(anim, "channels") {
         let Some(target) = channel.get("target") else { continue };
-        // Animation pointers (no node) and morph weights are not played.
-        let Some(&bone) = uint(target, "node").and_then(|n| bone_of.get(&n)) else { continue };
+        // Animation pointers (no node) are not played.
+        let Some(node) = uint(target, "node") else { continue };
+        if target.get("path").and_then(Value::as_str) == Some("weights") {
+            if let (Some(&(base, count)), Some(sampler)) =
+                (morph_base.get(&node), uint(channel, "sampler").and_then(|s| samplers.get(s)))
+            {
+                let tracks = weight_tracks(doc, sampler, base, count);
+                for t in &tracks {
+                    duration = duration.max(t.times.last().copied().unwrap_or(0.0));
+                }
+                weights.extend(tracks);
+            }
+            continue;
+        }
+        let Some(&bone) = bone_of.get(&node) else { continue };
         let Some(sampler) = uint(channel, "sampler").and_then(|s| samplers.get(s)) else {
             continue;
         };
@@ -791,7 +880,70 @@ fn clip(
         })
         .collect();
     tracks.sort_by_key(|t| t.bone);
-    Clip { name, duration, tracks }
+    Clip { name, duration, tracks, weights }
+}
+
+/// A `weights` sampler as one track per morph target: its keys (plus a
+/// sample just before each step, and 30 a second along cubic curves).
+fn weight_tracks(doc: &Doc, sampler: &Value, base: usize, count: usize) -> Vec<WeightTrack> {
+    let Some(times) = uint(sampler, "input").and_then(|a| doc.read::<1>(a)) else {
+        return Vec::new();
+    };
+    let times: Vec<f32> = times.into_iter().map(|t| t[0]).collect();
+    let Some(values) = uint(sampler, "output").and_then(|a| doc.read::<1>(a)) else {
+        return Vec::new();
+    };
+    let interp = match sampler.get("interpolation").and_then(Value::as_str) {
+        Some("STEP") => Interp::Step,
+        Some("CUBICSPLINE") => Interp::Cubic,
+        _ => Interp::Linear,
+    };
+    let per_key = if interp == Interp::Cubic { 3 } else { 1 };
+    if times.is_empty()
+        || times.iter().any(|t| !t.is_finite())
+        || values.len() < times.len() * per_key * count
+    {
+        return Vec::new();
+    }
+    let mut sample_times = times.clone();
+    for w in times.windows(2) {
+        match interp {
+            Interp::Step => sample_times.push(w[1] - (w[1] - w[0]).min(1.0 / 30.0) * 1e-3),
+            Interp::Cubic => {
+                let steps = ((w[1] - w[0]) * 30.0).ceil().clamp(1.0, 1000.0) as usize;
+                sample_times
+                    .extend((1..steps).map(|i| w[0] + (w[1] - w[0]) * i as f32 / steps as f32));
+            }
+            Interp::Linear => {}
+        }
+    }
+    sample_times.sort_by(f32::total_cmp);
+    sample_times.dedup();
+    (0..count)
+        .map(|k| {
+            // This target's values, as [in, value, out] per key when cubic.
+            let keys = Keys {
+                times: times.clone(),
+                values: (0..times.len() * per_key).map(|i| [values[i * count + k][0]]).collect(),
+                interp,
+            };
+            let weights = sample_times
+                .iter()
+                .map(|&t| {
+                    let (a, b, f) = segment(&keys.times, t);
+                    match interp {
+                        Interp::Cubic if a != b => hermite(&keys, a, b, f).map_or(0.0, |v| v[0]),
+                        Interp::Cubic => keys.values[a * 3 + 1][0],
+                        Interp::Step => keys.values[a][0],
+                        Interp::Linear => {
+                            keys.values[a][0] + (keys.values[b][0] - keys.values[a][0]) * f
+                        }
+                    }
+                })
+                .collect();
+            WeightTrack { channel: base + k, times: sample_times.clone(), weights }
+        })
+        .collect()
 }
 
 /// Where `time` falls between keys: (index before, index after, fraction).
@@ -881,5 +1033,65 @@ mod tests {
     #[test]
     fn percent_signs_decode() {
         assert_eq!(percent_decode("my%20file.bin"), "my file.bin");
+    }
+
+    /// A triangle on a node scaled 2×, one morph target lifting vertex 2 by
+    /// 1 in y, its weight animated 0 → 1 over a second. Halfway the vertex
+    /// is lifted by 0.5 · 1 · 2 = 1; at rest (no clip) by the mesh's weight 0.25.
+    #[test]
+    fn morph_targets_follow_their_animated_weight() {
+        use base64::Engine as _;
+        let mut bin = Vec::new();
+        let floats = [
+            0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, // positions
+            0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, // target offsets
+            0.0, 1.0, // times
+            0.0, 1.0, // weights
+        ];
+        for f in floats {
+            bin.extend_from_slice(&f.to_le_bytes());
+        }
+        let data = base64::engine::general_purpose::STANDARD.encode(&bin);
+        let json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],
+            "nodes":[{{"mesh":0,"scale":[2,2,2]}}],
+            "meshes":[{{"name":"tri","weights":[0.25],"extras":{{"targetNames":["lift"]}},
+              "primitives":[{{"attributes":{{"POSITION":0}},"targets":[{{"POSITION":1}}]}}]}}],
+            "buffers":[{{"byteLength":{len},"uri":"data:application/octet-stream;base64,{data}"}}],
+            "bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},
+              {{"buffer":0,"byteOffset":36,"byteLength":36}},
+              {{"buffer":0,"byteOffset":72,"byteLength":8}},
+              {{"buffer":0,"byteOffset":80,"byteLength":8}}],
+            "accessors":[
+              {{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},
+              {{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"}},
+              {{"bufferView":2,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]}},
+              {{"bufferView":3,"componentType":5126,"count":2,"type":"SCALAR"}}],
+            "animations":[{{"name":"lift","samplers":[{{"input":2,"output":3}}],
+              "channels":[{{"sampler":0,"target":{{"node":0,"path":"weights"}}}}]}}]}}"#,
+            len = bin.len()
+        );
+        let dir = std::env::temp_dir().join(format!("bhippi-morph-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tri.gltf");
+        std::fs::write(&path, json).unwrap();
+        let model = crate::read(&path).expect("read");
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(model.morph_channels.len(), 1);
+        assert_eq!(model.morph_channels[0].name, "lift");
+        assert_eq!(model.stats.blend_shapes, 1);
+        let clip = &model.clips[0];
+        assert_eq!(clip.weights.len(), 1);
+        let mesh = &model.meshes[0];
+        let lift = |clip: Option<&Clip>, t: f32| {
+            let worlds = pose::bone_worlds(&model, clip, t);
+            let w = pose::channel_weights(&model, clip, t);
+            let (p, _) = pose::pose_mesh(mesh, &worlds, &w).expect("posed");
+            p[2][1] - 2.0
+        };
+        assert!((lift(Some(clip), 0.5) - 1.0).abs() < 1e-5, "{}", lift(Some(clip), 0.5));
+        assert!((lift(Some(clip), 1.0) - 2.0).abs() < 1e-5);
+        assert!(lift(Some(clip), 0.0).abs() < 1e-5);
+        assert!((lift(None, 0.0) - 0.5).abs() < 1e-5, "{}", lift(None, 0.0));
     }
 }

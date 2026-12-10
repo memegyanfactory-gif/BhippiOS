@@ -8,12 +8,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::node::{Node, Value};
-use crate::model::{Material, Mesh, Model, Skin, TextureSource};
+use crate::model::{Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, TextureSource};
 
 pub(super) type M4 = [[f64; 4]; 4];
 /// Animated property values per model key ("Lcl Translation" and so on).
 pub(super) type Overrides = HashMap<String, HashMap<String, Vec<Value>>>;
-/// Animated property values per model key (`Lcl Translation` …).(super) type Overrides = HashMap<String, HashMap<String, Vec<Value>>>;
 pub(super) const IDENTITY: M4 = I4;
 const I4: M4 = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
 
@@ -122,7 +121,7 @@ fn take_defaults(
 }
 
 /// "Name\0\x01Class" (binary) or "Class::Name" (ASCII) → "Name".
-fn clean_name(raw: &str) -> String {
+pub(super) fn clean_name(raw: &str) -> String {
     if let Some(i) = raw.find("\u{0}\u{1}") {
         return raw[..i].to_string();
     }
@@ -748,9 +747,19 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
     let mut material_index: HashMap<String, usize> = HashMap::new();
     let mut texture_index: HashMap<String, Option<usize>> = HashMap::new();
     let rig = super::anim::Rig::new(scene);
+    // Blend-shape channel key → (model channel, rest weight in percent).
+    let mut morph_index: HashMap<String, (usize, f64)> = HashMap::new();
 
     for key in scene.mesh_geometries() {
         let geo = scene.objects[key].node;
+        let blends = scene.blend_channels(key);
+        for b in &blends {
+            if !morph_index.contains_key(&b.key) {
+                morph_index.insert(b.key.clone(), (out.morph_channels.len(), b.weight * 100.0));
+                out.morph_channels
+                    .push(MorphChannel { name: b.name.clone(), weight: b.weight as f32 });
+            }
+        }
         let positions = geo.child_floats("Vertices");
         let index = geo.child_ints("PolygonVertexIndex");
         let polys = polygons(&index);
@@ -827,6 +836,8 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                     material: model_mats.get(slot).copied().flatten(),
                     ..Default::default()
                 };
+                // The control point behind each vertex (for blend shapes).
+                let mut points: Vec<usize> = Vec::new();
                 for &p in &by_slot[&slot] {
                     let range = polys[p].clone();
                     if range.len() < 3 {
@@ -839,6 +850,9 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                     let base = mesh.positions.len() as u32;
                     for corner in range.clone() {
                         let v = vertex_of(index[corner]);
+                        if !blends.is_empty() {
+                            points.push(v);
+                        }
                         let pos = positions
                             .get(v * 3..v * 3 + 3)
                             .map_or([0.0; 3], |s| [s[0], s[1], s[2]]);
@@ -894,6 +908,40 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                 if mesh.uvs.len() != mesh.positions.len() {
                     mesh.uvs.clear();
                 }
+                // Blend shapes: per vertex, its control point's offset; in
+                // geometry space under a skin, else placed like the vertices.
+                let place = |m: &M4, d: [f64; 3]| {
+                    if skin.is_some() {
+                        d
+                    } else {
+                        let a = apply(m, d);
+                        [a[0] - m[3][0], a[1] - m[3][1], a[2] - m[3][2]]
+                    }
+                };
+                let f32s = |d: [f64; 3]| [d[0] as f32, d[1] as f32, d[2] as f32];
+                for b in &blends {
+                    let shapes: Vec<MorphShape> = b
+                        .shapes
+                        .iter()
+                        .map(|(at, offsets)| {
+                            let mut s = MorphShape { at: *at as f32, ..MorphShape::default() };
+                            let with_normals = offsets.values().any(|o| o.1.is_some());
+                            for (i, cp) in points.iter().enumerate() {
+                                let Some((d, n)) = offsets.get(cp) else { continue };
+                                s.indices.push(i as u32);
+                                s.positions.push(f32s(place(&world, *d)));
+                                if with_normals {
+                                    s.normals.push(f32s(place(&nworld, n.unwrap_or([0.0; 3]))));
+                                }
+                            }
+                            s
+                        })
+                        .filter(|s| !s.indices.is_empty())
+                        .collect();
+                    if !shapes.is_empty() {
+                        mesh.morphs.push(Morph { channel: morph_index[&b.key].0, shapes });
+                    }
+                }
                 if let Some(mut skin) = skin {
                     if skin.bind_normals.len() != skin.bind_positions.len() {
                         skin.bind_normals.clear();
@@ -910,7 +958,7 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
     out.joint_count =
         scene.order.iter().filter(|k| scene.objects[*k].subtype == "LimbNode").count();
     let mut warnings = Vec::new();
-    out.clips = rig.clips(scene, &mut warnings);
+    out.clips = rig.clips(scene, &mut warnings, &morph_index);
     out.warnings.extend(warnings);
     out.bones = rig.bones;
     out.root = conv.map(|c| c.map(|v| v as f32));

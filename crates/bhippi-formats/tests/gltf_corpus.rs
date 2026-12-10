@@ -45,23 +45,26 @@ fn every_sample_model_opens() {
         match bhippi_formats::read(path) {
             Err(e) => failures.push(format!("{name}: {e}")),
             Ok(model) => {
-                let Some(clip) =
-                    model.clips.iter().find(|c| !c.tracks.is_empty() && c.duration > 0.0)
+                // Bones or blend-shape weights.
+                let Some(clip) = model
+                    .clips
+                    .iter()
+                    .find(|c| (!c.tracks.is_empty() || !c.weights.is_empty()) && c.duration > 0.0)
                 else {
                     continue;
                 };
                 animated += 1;
                 // The pose at the start against a few later moments (a clip
                 // may pass back through its first pose).
-                let a = bhippi_formats::pose::bone_worlds(&model, Some(clip), 0.0);
+                use bhippi_formats::pose::{bone_worlds, channel_weights, pose_mesh};
+                let at = |t: f32| {
+                    (bone_worlds(&model, Some(clip), t), channel_weights(&model, Some(clip), t))
+                };
+                let (a, wa) = at(0.0);
                 let moved = [0.2f32, 0.37, 0.5, 0.63, 0.81].iter().any(|f| {
-                    let b =
-                        bhippi_formats::pose::bone_worlds(&model, Some(clip), clip.duration * f);
+                    let (b, wb) = at(clip.duration * f);
                     model.meshes.iter().any(|m| {
-                        match (
-                            bhippi_formats::pose::skin_mesh(m, &a),
-                            bhippi_formats::pose::skin_mesh(m, &b),
-                        ) {
+                        match (pose_mesh(m, &a, &wa), pose_mesh(m, &b, &wb)) {
                             (Some(x), Some(y)) => {
                                 x.0.iter()
                                     .zip(&y.0)

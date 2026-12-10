@@ -555,6 +555,9 @@ impl ModelView {
         if s.bones > 0 {
             v.push(("Bones", group(s.bones)));
         }
+        if s.blend_shapes > 0 {
+            v.push(("Blend shapes", group(s.blend_shapes)));
+        }
         if s.clips > 0 {
             v.push(("Animations", group(s.clips)));
         }

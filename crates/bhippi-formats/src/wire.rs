@@ -5,12 +5,15 @@
 //! never a panic or a huge allocation.
 
 use crate::ReadError;
-use crate::model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
+use crate::model::{
+    Bone, Clip, Material, Mesh, Model, Morph, MorphChannel, MorphShape, Skin, Stats, Texture,
+    Track, WeightTrack,
+};
 
 const MAGIC: &[u8; 4] = b"BHMD";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Changes whenever the encoding or what readers produce changes (cache keys use it).
-pub const FORMAT_TAG: &str = "bhmd-1-readers-2026-12-10";
+pub const FORMAT_TAG: &str = "bhmd-2-blend-shapes-2026-12-10";
 
 type M4 = [[f32; 4]; 4];
 
@@ -193,6 +196,20 @@ pub fn encode(m: &Model) -> Vec<u8> {
                 w.u8(u8::from(s.skinned));
             }
         }
+        w.len(mesh.morphs.len());
+        for morph in &mesh.morphs {
+            w.u64(morph.channel as u64);
+            w.len(morph.shapes.len());
+            for shape in &morph.shapes {
+                w.f32(shape.at);
+                w.len(shape.indices.len());
+                for i in &shape.indices {
+                    w.u32(*i);
+                }
+                w.floats(&shape.positions);
+                w.floats(&shape.normals);
+            }
+        }
     }
     w.len(m.materials.len());
     for mat in &m.materials {
@@ -233,6 +250,20 @@ pub fn encode(m: &Model) -> Vec<u8> {
             w.floats(&t.scale);
             w.m4s(&t.matrices);
         }
+        w.len(c.weights.len());
+        for t in &c.weights {
+            w.u64(t.channel as u64);
+            w.len(t.times.len());
+            for (x, y) in t.times.iter().zip(&t.weights) {
+                w.f32(*x);
+                w.f32(*y);
+            }
+        }
+    }
+    w.len(m.morph_channels.len());
+    for c in &m.morph_channels {
+        w.str(&c.name);
+        w.f32(c.weight);
     }
     w.m4s(&[m.root]);
     w.u64(m.joint_count as u64);
@@ -253,6 +284,7 @@ pub fn encode(m: &Model) -> Vec<u8> {
         s.clips,
         s.faces,
         s.quads,
+        s.blend_shapes,
     ] {
         w.u64(v as u64);
     }
@@ -320,7 +352,26 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
                 })
             }
         };
-        m.meshes.push(Mesh { name, positions, normals, uvs, indices, material, skin });
+        let nm = r.len(16)?;
+        let mut morphs = Vec::with_capacity(nm);
+        for _ in 0..nm {
+            let channel = r.usize()?;
+            let ns = r.len(12)?;
+            let mut shapes = Vec::with_capacity(ns);
+            for _ in 0..ns {
+                let at = r.f32()?;
+                let ni = r.len(4)?;
+                let mut idx = Vec::with_capacity(ni);
+                for _ in 0..ni {
+                    idx.push(r.u32()?);
+                }
+                let positions = r.floats::<3>()?;
+                let normals = r.floats::<3>()?;
+                shapes.push(MorphShape { at, indices: idx, positions, normals });
+            }
+            morphs.push(Morph { channel, shapes });
+        }
+        m.meshes.push(Mesh { name, positions, normals, uvs, indices, material, skin, morphs });
     }
     let materials = r.len(8)?;
     for _ in 0..materials {
@@ -377,7 +428,25 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             let matrices = r.m4s()?;
             tracks.push(Track { bone, times, translation, rotation, scale, matrices });
         }
-        m.clips.push(Clip { name, duration, tracks });
+        let nw = r.len(16)?;
+        let mut weights = Vec::with_capacity(nw);
+        for _ in 0..nw {
+            let channel = r.usize()?;
+            let n = r.len(8)?;
+            let (mut times, mut values) = (Vec::with_capacity(n), Vec::with_capacity(n));
+            for _ in 0..n {
+                times.push(r.f32()?);
+                values.push(r.f32()?);
+            }
+            weights.push(WeightTrack { channel, times, weights: values });
+        }
+        m.clips.push(Clip { name, duration, tracks, weights });
+    }
+    let nc = r.len(12)?;
+    for _ in 0..nc {
+        let name = r.str()?;
+        let weight = r.f32()?;
+        m.morph_channels.push(MorphChannel { name, weight });
     }
     m.root = *r.m4s()?.first().ok_or_else(bad)?;
     m.joint_count = r.usize()?;
@@ -387,7 +456,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
     for _ in 0..nw {
         m.warnings.push(r.str()?);
     }
-    let mut v = [0usize; 9];
+    let mut v = [0usize; 10];
     for x in &mut v {
         *x = r.usize()?;
     }
@@ -401,6 +470,7 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
         clips: v[6],
         faces: v[7],
         quads: v[8],
+        blend_shapes: v[9],
         file_bytes: r.u64()?,
     };
     Ok(m)

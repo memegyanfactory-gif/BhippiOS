@@ -964,7 +964,12 @@ impl<'s> Anim<'s> {
                 duration = duration.max(track.times.last().copied().unwrap_or(0.0));
                 tracks.push(track);
             }
-            out.clips.push(model::Clip { name: "Transforms".into(), duration, tracks });
+            out.clips.push(model::Clip {
+                name: "Transforms".into(),
+                duration,
+                tracks,
+                weights: Vec::new(),
+            });
         }
         for skel in self.skeletons.values() {
             let Some(anim_path) = &skel.animation else { continue };
@@ -1012,7 +1017,7 @@ impl<'s> Anim<'s> {
             }
             let duration = seconds(*times.last().unwrap_or(&self.start)).max(0.0);
             let name = anim_path.to_string().rsplit('/').next().unwrap_or("Animation").to_string();
-            out.clips.push(model::Clip { name, duration, tracks });
+            out.clips.push(model::Clip { name, duration, tracks, weights: Vec::new() });
         }
     }
 }

@@ -63,6 +63,48 @@ pub struct Mesh {
     pub material: Option<usize>,
     /// Set when the mesh moves with bones or animated nodes.
     pub skin: Option<Skin>,
+    /// Blend shapes (morph targets), applied before skinning.
+    pub morphs: Vec<Morph>,
+}
+
+/// A blend shape of one mesh: its offsets, driven by one of the model's
+/// [`MorphChannel`]s. Offsets are in the space posing starts from: the
+/// skin's bind space when the mesh has a skin, else that of `positions`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Morph {
+    /// The model's channel whose weight drives it.
+    pub channel: usize,
+    /// One shape, or several in-between shapes (FBX), sorted by `at`.
+    pub shapes: Vec<MorphShape>,
+}
+
+/// Offsets for some of a mesh's vertices, reached in full at weight `at`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MorphShape {
+    /// The weight at which the shape counts fully (1.0 for a single shape).
+    pub at: f32,
+    /// The vertices it moves, with an offset each.
+    pub indices: Vec<u32>,
+    pub positions: Vec<[f32; 3]>,
+    /// Normal offsets, one per index; empty when the file has none.
+    pub normals: Vec<[f32; 3]>,
+}
+
+/// A named blend-shape weight (FBX blend-shape channel, glTF morph target
+/// of a node), shared by every mesh piece it drives.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MorphChannel {
+    pub name: String,
+    /// The weight at rest (0 to 1, may go beyond).
+    pub weight: f32,
+}
+
+/// One channel's weight over time, interpolated linearly.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WeightTrack {
+    pub channel: usize,
+    pub times: Vec<f32>,
+    pub weights: Vec<f32>,
 }
 
 type M4 = [[f32; 4]; 4];
@@ -126,6 +168,8 @@ pub struct Clip {
     /// Seconds.
     pub duration: f32,
     pub tracks: Vec<Track>,
+    /// Blend-shape weights it animates.
+    pub weights: Vec<WeightTrack>,
 }
 
 /// What the viewer's details strip shows.
@@ -143,6 +187,8 @@ pub struct Stats {
     /// equals triangles and quads is 0.
     pub faces: usize,
     pub quads: usize,
+    /// Blend-shape channels.
+    pub blend_shapes: usize,
     pub file_bytes: u64,
 }
 
@@ -154,6 +200,8 @@ pub struct Model {
     /// Joints and animated nodes.
     pub bones: Vec<Bone>,
     pub clips: Vec<Clip>,
+    /// Blend-shape weights the meshes' morphs follow.
+    pub morph_channels: Vec<MorphChannel>,
     /// Applied after posing: the reader's axis and unit conversion (bones
     /// and bind vertices stay in the file's own space).
     pub root: M4,
@@ -179,6 +227,7 @@ impl Default for Model {
             textures: Vec::new(),
             bones: Vec::new(),
             clips: Vec::new(),
+            morph_channels: Vec::new(),
             root: IDENTITY,
             joint_count: 0,
             source_faces: 0,
@@ -356,6 +405,23 @@ impl Model {
                     mesh.skin = None;
                 }
             }
+            // Blend shapes: a known channel, offsets that fit the vertices.
+            let channels = self.morph_channels.len();
+            let n = mesh.positions.len() as u32;
+            let before = mesh.morphs.len();
+            for morph in &mut mesh.morphs {
+                morph.shapes.retain(|s| {
+                    s.at.is_finite()
+                        && s.positions.len() == s.indices.len()
+                        && (s.normals.is_empty() || s.normals.len() == s.indices.len())
+                        && s.indices.iter().all(|&i| i < n)
+                });
+                morph.shapes.sort_by(|a, b| a.at.total_cmp(&b.at));
+            }
+            mesh.morphs.retain(|m| m.channel < channels && !m.shapes.is_empty());
+            if mesh.morphs.len() != before {
+                self.warnings.push(format!("{}: skipped blend shapes that did not fit", mesh.name));
+            }
         }
         // Bones form a tree; animation keys name real bones and line up.
         let n = self.bones.len();
@@ -373,6 +439,10 @@ impl Model {
                     && t.rotation.len() == t.times.len()
                     && t.scale.len() == t.times.len()
                     && (t.matrices.is_empty() || t.matrices.len() == t.times.len())
+            });
+            let channels = self.morph_channels.len();
+            clip.weights.retain(|t| {
+                t.channel < channels && !t.times.is_empty() && t.weights.len() == t.times.len()
             });
             if !clip.duration.is_finite() || clip.duration < 0.0 {
                 clip.duration = 0.0;
@@ -395,6 +465,7 @@ impl Model {
             clips: self.clips.len(),
             faces: if self.source_faces > 0 { self.source_faces } else { triangles },
             quads: self.source_quads,
+            blend_shapes: self.morph_channels.len(),
             file_bytes,
         };
     }
@@ -438,6 +509,15 @@ pub fn transform_point(m: &[[f32; 4]; 4], p: [f32; 3]) -> [f32; 3] {
 }
 
 /// A 4×4 column-major matrix times a direction (normalised; no translation).
+/// `m`'s linear part applied to an offset (not normalised).
+pub fn transform_vector(m: &[[f32; 4]; 4], d: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2],
+        m[0][1] * d[0] + m[1][1] * d[1] + m[2][1] * d[2],
+        m[0][2] * d[0] + m[1][2] * d[1] + m[2][2] * d[2],
+    ]
+}
+
 pub fn transform_dir(m: &[[f32; 4]; 4], d: [f32; 3]) -> [f32; 3] {
     let v = [
         m[0][0] * d[0] + m[1][0] * d[1] + m[2][0] * d[2],
