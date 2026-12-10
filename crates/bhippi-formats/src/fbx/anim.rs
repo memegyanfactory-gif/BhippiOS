@@ -13,7 +13,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::curve::{Blend, Curve, TICKS};
-use super::node::Value;
+use super::node::{Node, Value};
 use super::scene::{M4, Overrides, Scene, mul, props};
 use crate::model::{Bone, Clip, Track, WeightTrack};
 use crate::pose;
@@ -86,9 +86,9 @@ pub(super) struct GeoSkin {
 
 impl Rig {
     pub fn new(scene: &Scene) -> Self {
-        let animated: HashSet<String> = stacks(scene)
-            .iter()
-            .flat_map(|s| stack_layers(scene, s))
+        let animated: HashSet<String> = sources(scene)
+            .into_iter()
+            .flat_map(|s| s.layers)
             .flat_map(|l| l.channels.into_iter().map(|c| c.model))
             .collect();
         // A model is moved when it or an ancestor is animated.
@@ -115,14 +115,7 @@ impl Rig {
         let skinned_models: HashSet<String> = scene
             .mesh_geometries()
             .iter()
-            .filter(|g| {
-                scene.children_of(g).any(|(c, _, _)| {
-                    scene
-                        .objects
-                        .get(c)
-                        .is_some_and(|o| o.class == "Deformer" && o.subtype == "Skin")
-                })
-            })
+            .filter(|g| clusters(scene, g).is_some())
             .flat_map(|g| scene.models_of(g))
             .collect();
         for key in &scene.order {
@@ -221,33 +214,22 @@ impl Rig {
 
     /// The skin deforming a geometry, if any.
     pub fn skin(&self, scene: &Scene, geometry: &str, model: &str) -> Option<GeoSkin> {
-        let skin = scene.children_of(geometry).find_map(|(c, _, _)| {
-            scene.objects.get(c).filter(|o| o.class == "Deformer" && o.subtype == "Skin").map(|_| c)
-        })?;
+        let (skin_node, clusters) = clusters(scene, geometry)?;
         let points = scene.objects[geometry].node.child_floats("Vertices").len() / 3;
         let mut per_point: Vec<Vec<(u16, f32)>> = vec![Vec::new(); points];
         let mut bones = Vec::new();
         let mut inverse_bind = Vec::new();
         let geometric = scene.geometric(model);
-        for (cluster, _, _) in scene.children_of(skin) {
-            let Some(o) = scene.objects.get(cluster) else { continue };
-            if !(o.class == "Deformer" && o.subtype == "Cluster") {
-                continue;
-            }
-            let Some(link) = scene.children_of(cluster).find_map(|(c, _, _)| {
-                scene.objects.get(c).filter(|o| o.class == "Model").map(|_| c.clone())
-            }) else {
-                continue;
-            };
+        for (link, cluster) in clusters {
             let Some(&bone) = self.bone_of.get(&link) else { continue };
             let Ok(joint) = u16::try_from(bones.len()) else { break };
             // `Transform` maps the mesh node into the bone's bind space; when
             // a file leaves it empty it comes from the bone's bind matrix
             // (`TransformLink`) and the mesh node's world (as ufbx does).
-            let transform = matrix(&o.node.child_floats("Transform"));
+            let transform = matrix(&cluster.child_floats("Transform"));
             let zero = |m: &M4| m.iter().flatten().all(|v| *v == 0.0);
             let mesh_to_bone = if zero(&transform) {
-                let mut link_m = matrix(&o.node.child_floats("TransformLink"));
+                let mut link_m = matrix(&cluster.child_floats("TransformLink"));
                 if zero(&link_m)
                     && let Some(pose) = self.bind_pose.get(&link)
                 {
@@ -260,8 +242,8 @@ impl Rig {
             let ib = mul(&mesh_to_bone, &geometric);
             bones.push(bone);
             inverse_bind.push(to_f32(&ib));
-            let indexes = o.node.child_ints("Indexes");
-            let weights = o.node.child_floats("Weights");
+            let indexes = cluster.child_ints("Indexes");
+            let weights = cluster.child_floats("Weights");
             for (&i, &w) in indexes.iter().zip(&weights) {
                 if let Some(slot) = usize::try_from(i).ok().and_then(|i| per_point.get_mut(i))
                     && w > 0.0
@@ -304,14 +286,13 @@ impl Rig {
             .collect();
         // Skinning method: DualQuaternion (all 1), Blend (per-vertex
         // BlendWeights), else linear.
-        let skin_node = scene.objects[skin].node;
-        let default_dq = match skin_node.child_str("SkinningType") {
+        let default_dq = match skin_node.and_then(|s| s.child_str("SkinningType")) {
             Some("DualQuaternion") => 1.0,
             _ => 0.0,
         };
         let mut dual_quaternion = vec![default_dq; points];
-        let dq_index = skin_node.child_ints("Indexes");
-        let dq_weights = skin_node.child_floats("BlendWeights");
+        let dq_index = skin_node.map(|s| s.child_ints("Indexes")).unwrap_or_default();
+        let dq_weights = skin_node.map(|s| s.child_floats("BlendWeights")).unwrap_or_default();
         for (&i, &w) in dq_index.iter().zip(&dq_weights) {
             if let Some(slot) = usize::try_from(i).ok().and_then(|i| dual_quaternion.get_mut(i)) {
                 *slot = w as f32;
@@ -332,12 +313,13 @@ impl Rig {
         morphs: &HashMap<String, (usize, f64)>,
     ) -> Vec<Clip> {
         let mut out = Vec::new();
-        for stack in stacks(scene) {
-            let name = scene.objects[&stack].name.clone();
-            let layers = stack_layers(scene, &stack);
+        for source in sources(scene) {
+            let Source { name, layers, props: sp, unreadable } = source;
+            if unreadable > 0 {
+                warnings.push(format!("{name}: {unreadable} animation channels could not be read"));
+            }
             // The stack's values over its template's; an empty range means the
             // clip runs over its keys (as ufbx reads it).
-            let sp = scene.object_props(&stack);
             let tick = |n: &str| {
                 sp.get(n).and_then(|v| v.first()).and_then(Value::as_f64).map(|t| t / TICKS)
             };
@@ -554,25 +536,141 @@ impl Rig {
                 weights: weight_tracks,
             });
         }
-        if out.is_empty() {
-            // FBX 6 keeps takes in a `Takes` section (listed, not played yet).
-            if let Some(takes) = scene.root.child("Takes") {
-                for take in takes.children_named("Take") {
-                    if let Some(name) = take.values.first().and_then(Value::as_str) {
-                        out.push(Clip { name: name.to_string(), ..Clip::default() });
-                    }
-                }
-                if !out.is_empty() {
-                    warnings.push("FBX 6 takes are listed but not played yet".into());
-                }
-            }
-        }
         out
     }
 }
 
-fn stacks(scene: &Scene) -> Vec<String> {
-    scene.order.iter().filter(|k| scene.objects[*k].class == "AnimationStack").cloned().collect()
+/// Where a clip comes from: an FBX 7 animation stack, or an FBX 6 (and
+/// older) take read as a stack with one layer.
+struct Source {
+    name: String,
+    layers: Vec<Layer>,
+    /// The range properties (`LocalStart`, `ReferenceStop` …) over defaults.
+    props: HashMap<String, Vec<Value>>,
+    /// Channels whose keys could not be read.
+    unreadable: usize,
+}
+
+/// Every clip source of the file: its stacks, and before FBX 7 its takes.
+fn sources(scene: &Scene) -> Vec<Source> {
+    let mut out: Vec<Source> = scene
+        .order
+        .iter()
+        .filter(|k| scene.objects[*k].class == "AnimationStack")
+        .map(|k| Source {
+            name: scene.objects[k].name.clone(),
+            layers: stack_layers(scene, k),
+            props: scene.object_props(k),
+            unreadable: 0,
+        })
+        .collect();
+    let version = super::blend::version(scene.root);
+    if version < 7000
+        && let Some(takes) = scene.root.child("Takes")
+    {
+        for take in takes.children_named("Take") {
+            let Some(name) = take.values.first().and_then(Value::as_str) else { continue };
+            let mut props = HashMap::new();
+            for (field, start, stop) in [
+                ("LocalTime", "LocalStart", "LocalStop"),
+                ("ReferenceTime", "ReferenceStart", "ReferenceStop"),
+            ] {
+                if let Some(t) = take.child(field)
+                    && let (Some(a), Some(b)) = (t.values.first(), t.values.get(1))
+                {
+                    props.insert(start.to_string(), vec![a.clone()]);
+                    props.insert(stop.to_string(), vec![b.clone()]);
+                }
+            }
+            let (layer, unreadable) = take_layer(scene, take, version);
+            out.push(Source { name: name.to_string(), layers: vec![layer], props, unreadable });
+        }
+    }
+    out
+}
+
+/// One FBX 6 take as a layer (ufbx's `ufbxi_read_take`): per `Model`, its
+/// `Transform` channel's `T`, `R` and `S` as `Lcl Translation`, `Rotation`
+/// and `Scaling`, and channels named after a `Shape` the model keeps as
+/// that shape's weight. Returns the layer and how many channels failed.
+fn take_layer(scene: &Scene, take: &Node, version: i64) -> (Layer, usize) {
+    let mut layer = Layer {
+        blend: Blend::of(&HashMap::new()),
+        weight: None,
+        channels: Vec::new(),
+        weights: Vec::new(),
+    };
+    let mut unreadable = 0;
+    // A channel with keys or a default: its curve and default.
+    let mut curve_of = |node: &Node| -> Option<(Option<Curve>, f64)> {
+        let has_keys = node.child("Key").is_some();
+        if !has_keys && node.child("Default").is_none() {
+            return None;
+        }
+        let default = node.child_value("Default").and_then(Value::as_f64).unwrap_or(0.0);
+        let curve = if has_keys { Curve::legacy(node, version) } else { None };
+        if has_keys && curve.is_none() {
+            unreadable += 1;
+        }
+        Some((curve, default))
+    };
+    for object in take.children_named("Model") {
+        let Some(target) = object.values.first().and_then(Value::as_str) else { continue };
+        let Some(o) = scene.objects.get(target).filter(|o| o.class == "Model") else { continue };
+        for channel in object.children_named("Channel") {
+            let Some(name) = channel.values.first().and_then(Value::as_str) else { continue };
+            if name == "Transform" {
+                for part in channel.children_named("Channel") {
+                    let property = match part.values.first().and_then(Value::as_str) {
+                        Some("T") => CHANNELS[0],
+                        Some("R") => CHANNELS[1],
+                        Some("S") => CHANNELS[2],
+                        _ => continue,
+                    };
+                    let mut axes: [Option<Curve>; 3] = [None, None, None];
+                    let mut defaults = [0.0; 3];
+                    let mut any = false;
+                    for axis in part.children_named("Channel") {
+                        let a = match axis.values.first().and_then(Value::as_str) {
+                            Some("X") => 0,
+                            Some("Y") => 1,
+                            Some("Z") => 2,
+                            _ => continue,
+                        };
+                        if let Some((curve, default)) = curve_of(axis) {
+                            axes[a] = curve;
+                            defaults[a] = default;
+                            any = true;
+                        }
+                    }
+                    if any {
+                        layer.channels.push(Channel {
+                            model: target.to_string(),
+                            property,
+                            axes,
+                            defaults,
+                        });
+                    }
+                }
+                continue;
+            }
+            // FBX 5 writes a shape's weight as "<name> (Shape)".
+            let shape =
+                if version < 6000 { name.strip_suffix(" (Shape)").unwrap_or(name) } else { name };
+            let keeps = o.node.children_named("Shape").any(|s| {
+                s.values.first().and_then(Value::as_str).map(super::scene::clean_name).as_deref()
+                    == Some(shape)
+            });
+            if keeps && let Some((curve, default)) = curve_of(channel) {
+                layer.weights.push(WeightChannel {
+                    key: super::blend::inline_key(target, shape),
+                    curve,
+                    default,
+                });
+            }
+        }
+    }
+    (layer, unreadable)
 }
 
 /// A stack's layers in order, with their animated properties.
@@ -695,7 +793,62 @@ fn cluster_links(scene: &Scene) -> HashSet<String> {
             }
         }
     }
+    // FBX 5 skins: `Link` nodes inside the mesh model.
+    for g in scene.mesh_geometries() {
+        if let Some((None, links)) = clusters(scene, g) {
+            out.extend(links.into_iter().map(|(link, _)| link));
+        }
+    }
     out
+}
+
+/// A geometry's skin clusters as (bone model key, cluster node), with the
+/// skin deformer's node: FBX 7 `Deformer` "Skin" → "Cluster"s, or FBX 5
+/// `Link` nodes inside the mesh model (each a cluster, as ufbx reads
+/// them; no skin node). `None` when the geometry has no skin.
+fn clusters<'a>(
+    scene: &'a Scene,
+    geometry: &str,
+) -> Option<(Option<&'a Node>, Vec<(String, &'a Node)>)> {
+    let skin = scene.children_of(geometry).find_map(|(c, _, _)| {
+        scene.objects.get(c).filter(|o| o.class == "Deformer" && o.subtype == "Skin").map(|_| c)
+    });
+    if let Some(skin) = skin {
+        let mut out = Vec::new();
+        for (cluster, _, _) in scene.children_of(skin) {
+            let Some(o) = scene.objects.get(cluster) else { continue };
+            if !(o.class == "Deformer" && o.subtype == "Cluster") {
+                continue;
+            }
+            if let Some(link) = scene.children_of(cluster).find_map(|(c, _, _)| {
+                scene.objects.get(c).filter(|o| o.class == "Model").map(|_| c.clone())
+            }) {
+                out.push((link, o.node));
+            }
+        }
+        return Some((Some(scene.objects[skin].node), out));
+    }
+    let node = scene.objects.get(geometry)?.node;
+    let links: Vec<(String, &Node)> = node
+        .children_named("Link")
+        .filter_map(|l| {
+            let name = l.values.first().and_then(Value::as_str)?;
+            let wanted = super::scene::clean_name(name);
+            let key = if scene.objects.get(name).is_some_and(|o| o.class == "Model") {
+                name.to_string()
+            } else {
+                scene
+                    .order
+                    .iter()
+                    .find(|k| {
+                        scene.objects[*k].class == "Model" && scene.objects[*k].name == wanted
+                    })?
+                    .clone()
+            };
+            Some((key, l))
+        })
+        .collect();
+    (!links.is_empty()).then_some((None, links))
 }
 
 /// Sixteen numbers, column by column (translation last), as a matrix;

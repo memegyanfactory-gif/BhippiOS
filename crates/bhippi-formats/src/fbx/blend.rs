@@ -36,7 +36,7 @@ pub(super) fn inline_key(geometry: &str, name: &str) -> String {
 }
 
 /// The FBX version the file declares.
-fn version(root: &Node) -> i64 {
+pub(super) fn version(root: &Node) -> i64 {
     root.child("FBXHeaderExtension")
         .and_then(|h| h.child_value("FBXVersion"))
         .and_then(Value::as_i64)

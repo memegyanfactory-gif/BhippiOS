@@ -365,6 +365,193 @@ impl Curve {
         })
     }
 
+    /// Reads an FBX 6 (and older) take channel's `Key` list: per key the
+    /// time, the value, a mode letter and its tangent data, by ufbx's rules
+    /// (`ufbxi_read_take_anim_channel`). `version` is the file's FBX
+    /// version (it picks the key layout when `KeyVer` is missing). `None`
+    /// when the channel has no keys or they do not parse.
+    pub fn legacy(node: &Node, version: i64) -> Option<Self> {
+        let key = node.child("Key")?;
+        // A mixed list: integers, floats and bare letters, all as numbers.
+        let one = |v: &Value| -> Vec<f64> {
+            match v {
+                Value::Int(i) => vec![*i as f64],
+                Value::Float(f) => vec![*f],
+                Value::Bool(b) => vec![f64::from(u8::from(*b))],
+                Value::String(s) => vec![s.chars().next().map_or(0.0, |c| c as u32 as f64)],
+                Value::Ints(v) => v.iter().map(|&i| i as f64).collect(),
+                Value::Floats(v) => v.clone(),
+                _ => Vec::new(),
+            }
+        };
+        let data: Vec<f64> = key.values.iter().flat_map(one).collect();
+        let letter = |x: f64| char::from_u32(x as u32).unwrap_or('\0');
+        let mut key_ver = node.child_value("KeyVer").and_then(Value::as_i64).unwrap_or(0);
+        if key_ver <= 0 {
+            key_ver = if version < 5000 {
+                4003
+            } else if version < 6000 {
+                4004
+            } else {
+                4005
+            };
+        }
+        let count = usize::try_from(node.child_value("KeyCount").and_then(Value::as_i64)?).ok()?;
+        if count == 0 || data.len() < 2 {
+            return None;
+        }
+        let mut keys: Vec<Key> = Vec::with_capacity(count.min(data.len() / 3));
+        let (mut slope_left, mut weight_left) = (0.0f32, 0.333_333f32);
+        let mut next_time = data[0] / TICKS;
+        let mut next_value = data[1];
+        let mut prev_time = 0.0f64;
+        let mut at = 0usize;
+        let take = |at: &mut usize, n: usize| -> Option<usize> {
+            let start = *at;
+            (start + n <= data.len()).then(|| {
+                *at += n;
+                start
+            })
+        };
+        for i in 0..count {
+            let base = take(&mut at, 3)?;
+            let (time, value, mode) = (next_time, next_value, letter(data[base + 2]));
+            let mut slope_right = 0.0f32;
+            let mut weight_right = 0.333_333f32;
+            let mut next_slope_left = 0.0f32;
+            let mut next_weight_left = 0.333_333f32;
+            let mut auto_slope = false;
+            let interp = match mode {
+                'U' => {
+                    let s = take(&mut at, 1)?;
+                    let mut weights = 1;
+                    match letter(data[s]) {
+                        's' | 'b' => {
+                            let p = take(&mut at, 2)?;
+                            slope_right = data[p] as f32;
+                            next_slope_left = data[p + 1] as f32;
+                            if key_ver == 4003 {
+                                weights = 0;
+                            }
+                        }
+                        'a' => {
+                            auto_slope = true;
+                            if key_ver <= 4004 {
+                                weights = 0;
+                            }
+                        }
+                        'p' | 'q' => {
+                            auto_slope = true;
+                            take(&mut at, 2)?;
+                            weights = if key_ver <= 4004 { 1 } else { 2 };
+                        }
+                        't' => {
+                            auto_slope = true;
+                            take(&mut at, 3)?;
+                            weights = 0;
+                        }
+                        'd' => {
+                            auto_slope = true;
+                            take(&mut at, 1)?;
+                        }
+                        _ => return None,
+                    }
+                    for _ in 0..weights {
+                        let w = take(&mut at, 1)?;
+                        match letter(data[w]) {
+                            'n' | 'c' => {}
+                            'a' => {
+                                let p = take(&mut at, 2)?;
+                                weight_right = data[p] as f32;
+                                next_weight_left = data[p + 1] as f32;
+                            }
+                            'l' => next_weight_left = data[take(&mut at, 1)?] as f32,
+                            'r' => weight_right = data[take(&mut at, 1)?] as f32,
+                            _ => return None,
+                        }
+                    }
+                    Interp::Cubic
+                }
+                'L' => Interp::Linear,
+                'C' => {
+                    if key_ver >= 4004 {
+                        let p = take(&mut at, 1)?;
+                        if letter(data[p]) == 'n' {
+                            Interp::ConstantNext
+                        } else {
+                            Interp::ConstantPrev
+                        }
+                    } else {
+                        Interp::ConstantPrev
+                    }
+                }
+                _ => return None,
+            };
+            if i + 1 < count {
+                let p = take(&mut at, 2)?;
+                next_time = data[p] / TICKS;
+                next_value = data[p + 1];
+                // The next key's data starts again at its time.
+                at = p;
+            }
+            if auto_slope {
+                if let Some(prev) = keys.last() {
+                    let s = auto_tangent(
+                        prev_time,
+                        time,
+                        next_time,
+                        prev.value,
+                        value,
+                        next_value,
+                        f64::from(weight_left),
+                        f64::from(weight_right),
+                        0.0,
+                        CLAMP_PROGRESSIVE | TIME_INDEPENDENT,
+                    ) as f32;
+                    slope_left = s;
+                    slope_right = s;
+                } else {
+                    slope_left = 0.0;
+                    slope_right = 0.0;
+                }
+            }
+            if interp == Interp::Linear {
+                let s = if next_time > time {
+                    ((next_value - value) / (next_time - time)) as f32
+                } else {
+                    0.0
+                };
+                slope_right = s;
+                next_slope_left = s;
+            }
+            let left = if time > prev_time {
+                let dx = (f64::from(weight_left) * (time - prev_time)) as f32;
+                (f64::from(dx), f64::from(dx * slope_left))
+            } else {
+                (0.0, 0.0)
+            };
+            let right = if next_time > time {
+                let dx = (f64::from(weight_right) * (next_time - time)) as f32;
+                (f64::from(dx), f64::from(dx * slope_right))
+            } else {
+                (0.0, 0.0)
+            };
+            keys.push(Key { time, value, interp, left, right });
+            slope_left = next_slope_left;
+            weight_left = next_weight_left;
+            prev_time = time;
+        }
+        // Every value read, as ufbx requires.
+        if at != data.len() {
+            return None;
+        }
+        Some(Self {
+            keys,
+            pre: extrapolation(node, "Pre-Extrapolation"),
+            post: extrapolation(node, "Post-Extrapolation"),
+        })
+    }
+
     /// Each key's time, and whether the value jumps at the next key (a
     /// constant segment), so sampling can keep the step sharp.
     pub fn key_times(&self) -> impl Iterator<Item = (f64, bool)> + '_ {
@@ -768,6 +955,48 @@ mod tests {
                 assert!((back[i] - e[i]).abs() < 1e-6, "order {order}: {back:?}");
             }
         }
+    }
+
+    /// FBX 6 take keys: a mixed list of time, value, mode letter and its
+    /// data. Linear, then a constant key holding until the next, then a
+    /// cubic key with explicit slopes ('s') and automatic weights ('n').
+    #[test]
+    fn legacy_take_keys() {
+        let t = TICKS as i64;
+        let field = |name: &str, values: Vec<Value>| Node {
+            name: name.into(),
+            values,
+            ..Default::default()
+        };
+        let key = |text: &str, letter_as_number: bool| -> Vec<Value> {
+            text.split(',')
+                .map(|w| match w.parse::<i64>() {
+                    Ok(i) => Value::Int(i),
+                    Err(_) if letter_as_number => Value::Int(w.chars().next().unwrap() as i64),
+                    Err(_) => Value::String(w.into()),
+                })
+                .collect()
+        };
+        let keys = format!("0,0,L,{t},10,C,n,{},20,U,s,0,0,n,{},20,L", 2 * t, 3 * t);
+        // ASCII files write bare letters; binary files store them as numbers.
+        for numbers in [false, true] {
+            let mut n = Node { name: "Channel".into(), ..Default::default() };
+            n.children.push(field("KeyVer", vec![Value::Int(4005)]));
+            n.children.push(field("KeyCount", vec![Value::Int(4)]));
+            n.children.push(field("Key", key(&keys, numbers)));
+            let c = Curve::legacy(&n, 6100).expect("keys");
+            assert!((c.at(0.5) - 5.0).abs() < 1e-9, "{}", c.at(0.5));
+            // 'C' with 'n': the next key's value right after the key.
+            assert!((c.at(1.5) - 20.0).abs() < 1e-9, "{}", c.at(1.5));
+            // Flat cubic between two equal values.
+            assert!((c.at(2.5) - 20.0).abs() < 1e-9, "{}", c.at(2.5));
+            assert_eq!(c.at(5.0), 20.0);
+        }
+        // A list that does not end where the keys do is refused.
+        let mut bad = Node { name: "Channel".into(), ..Default::default() };
+        bad.children.push(field("KeyCount", vec![Value::Int(2)]));
+        bad.children.push(field("Key", key("0,0,L", false)));
+        assert!(Curve::legacy(&bad, 6100).is_none());
     }
 
     #[test]
