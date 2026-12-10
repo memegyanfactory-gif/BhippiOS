@@ -32,6 +32,7 @@ mod selection;
 mod session_pane;
 mod sidebar;
 mod sidebar_collapsed;
+pub(crate) mod start;
 mod subchat_ui;
 mod tasks_all;
 mod tasks_pane;
@@ -239,6 +240,8 @@ pub enum WorkspaceEvent {
     },
     /// The sidebar asked for a new project (the New project dialog).
     NewProject,
+    /// The start screen asked for a sample project or the intro tour.
+    Start(start::StartAction),
     /// Show the plain projects window, Mission Control or a settings page
     /// (the Orchestrator's `app_navigate`, the sidebar's Bhippi OS menu).
     /// Projects and chats are opened here first, then arrive as `ShowProject`.
@@ -2096,6 +2099,14 @@ impl Workspace {
     pub fn demo_no_projects(&mut self, cx: &mut Context<Self>) {
         self.projects.clear();
         self.chats.clear();
+        self.panes.clear();
+        self.panels.tools.clear();
+        cx.notify();
+    }
+
+    /// The smoke run's `first-run-panels`: the projects stay, every panel
+    /// is closed (only in memory).
+    pub fn demo_no_panels(&mut self, cx: &mut Context<Self>) {
         self.panes.clear();
         self.panels.tools.clear();
         cx.notify();

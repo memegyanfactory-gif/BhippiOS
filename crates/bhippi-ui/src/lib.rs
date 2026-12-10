@@ -28,6 +28,7 @@ pub mod dock_drag;
 pub mod empty;
 pub mod file_cards;
 pub mod focus;
+pub mod folder_art;
 pub mod graph;
 pub mod hover;
 pub mod icons;

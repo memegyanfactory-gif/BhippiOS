@@ -1586,6 +1586,21 @@ impl Shell {
             ))
             .child(updates)
             .child(section(
+                "Getting started",
+                [setting_row(
+                    "Intro tour",
+                    "Six short steps round the app: projects, chats, tools, Mission Control \
+                     and Settings.",
+                    bhippi_ui::kit::outline_button(
+                        "about-tour",
+                        Some(bhippi_ui::icons::Icon::Compass),
+                        "Take the tour",
+                        &glass::theme(),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.open_tour(None, window, cx))),
+                )],
+            ))
+            .child(section(
                 "Licenses",
                 [setting_block("Licenses", "Open-source parts Bhippi is built from.", licenses)],
             ))

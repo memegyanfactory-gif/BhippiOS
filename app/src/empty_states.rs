@@ -12,12 +12,8 @@ use gpui::{AnyElement, App, ClickEvent, ImageSource, SharedString, Window, prelu
 /// The places that can be empty.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EmptyKind {
-    /// The sidebar with no project yet.
-    NoProjects,
     /// A project with no chats.
     NoChats,
-    /// The working surface with every panel closed.
-    NoPanels,
     /// The Editor with no file open.
     NoFileOpen,
     /// The Editor on a folder with no files in it.
@@ -63,10 +59,8 @@ pub struct EmptyCopy {
 
 impl EmptyKind {
     #[cfg(test)]
-    pub const ALL: [Self; 12] = [
-        Self::NoProjects,
+    pub const ALL: [Self; 10] = [
         Self::NoChats,
-        Self::NoPanels,
         Self::NoFileOpen,
         Self::NoFiles,
         Self::NoChanges,
@@ -81,9 +75,7 @@ impl EmptyKind {
     /// A stable name for element ids.
     pub const fn key(self) -> &'static str {
         match self {
-            Self::NoProjects => "no-projects",
             Self::NoChats => "no-chats",
-            Self::NoPanels => "no-panels",
             Self::NoFileOpen => "no-file-open",
             Self::NoFiles => "no-files",
             Self::NoChanges => "no-changes",
@@ -98,22 +90,10 @@ impl EmptyKind {
 
     pub const fn copy(self) -> EmptyCopy {
         let (art, title, detail, action) = match self {
-            Self::NoProjects => (
-                Art::Folder,
-                "No projects yet",
-                "A project is a folder your agents work in.",
-                "Add project",
-            ),
             Self::NoChats => (
                 Art::Chat(48),
                 "No chats yet",
                 "Start a chat to put an agent to work here.",
-                "New chat",
-            ),
-            Self::NoPanels => (
-                Art::Chat(96),
-                "No panels open",
-                "Start a chat, or open a tool from the top bar.",
                 "New chat",
             ),
             Self::NoFileOpen => (
@@ -291,10 +271,10 @@ mod tests {
 
     #[test]
     fn the_pictures_fit_their_places() {
-        // The 3D art where a whole pane or the sidebar is empty; line
-        // icons for tool panels and searches.
-        assert_eq!(EmptyKind::NoProjects.copy().art, Art::Folder);
-        assert_eq!(EmptyKind::NoPanels.copy().art, Art::Chat(96));
+        // The 3D art where a whole pane is empty; line icons for tool
+        // panels and searches. (No project and no panels have their own
+        // start screen: `workspace/start.rs`.)
+        assert_eq!(EmptyKind::NoChats.copy().art, Art::Chat(48));
         assert_eq!(EmptyKind::NoMission.copy().art, Art::Grid);
         assert!(matches!(EmptyKind::NoResults.copy().art, Art::Glyph(_)));
         assert_eq!(EmptyKind::NoChanges.copy().title, "No changes yet");

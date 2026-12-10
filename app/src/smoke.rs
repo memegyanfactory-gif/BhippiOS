@@ -67,6 +67,11 @@
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
+//!   First run (U9.7): `first-run` (no project: the start screen and the
+//!   sidebar's empty state), `first-run-open` (the same with the folders
+//!   shown open, as when pointed at), `first-run-panels` (a project with
+//!   every panel closed), `tour-1` … `tour-6` (the intro tour's steps over
+//!   the first-run window; nothing is saved but the run's own data).
 //!   Layout (0.1.10, C4; added, not run): `layout-multi` (Multi-chat: the
 //!   open and working chats tiled, the side panel listing working projects),
 //!   `layout-docked` (a docked arrangement: one tall pane, the others stacked
@@ -327,7 +332,10 @@ pub fn run(
                         let what = show.trim_start_matches("subagents").trim_start_matches("subagent");
                         workspace.demo_subagents(what.trim_start_matches('-'), window, cx);
                     }
-                    "sidebar-empty" => workspace.demo_no_projects(cx),
+                    "sidebar-empty" | "first-run" | "first-run-open" => {
+                        workspace.demo_no_projects(cx);
+                    }
+                    "first-run-panels" => workspace.demo_no_panels(cx),
                     // 0.1.10 layout (C4, added, not run): Multi-chat tiled with
                     // its side panel, a docked arrangement (one tall, the rest
                     // stacked), the drop preview (dock below), every open chat's
@@ -915,6 +923,12 @@ pub fn run(
                 "primitives" => shell.demo_primitives(cx),
                 // The first-run welcome screen, forced (nothing is saved).
                 "welcome" => shell.demo_welcome(cx),
+                // The intro tour over the first-run window (U9.7).
+                step if step.starts_with("tour-") => {
+                    let n: usize = step["tour-".len()..].parse().unwrap_or(1);
+                    shell.workspace().clone().update(cx, |w, cx| w.demo_no_projects(cx));
+                    shell.demo_tour(n.saturating_sub(1), window, cx);
+                }
                 // The launch splash over the app window, then its finale onto it.
                 "splash" => {
                     let (agents, projects) = shell.workspace().read_with(cx, |w, _| {

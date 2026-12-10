@@ -459,7 +459,7 @@ impl Workspace {
     pub(super) fn render_sidebar(
         &self,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         bhippi_ui::render_stats::count("sidebar");
