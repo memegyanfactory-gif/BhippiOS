@@ -66,6 +66,47 @@ Owner (2026-12-10): after Get started the window is "plain and uninviting" (a sm
 - [x] U9.7 Smoke keys: `first-run` (the empty start state), `first-run-panels` (no panels open with a project), `tour-1` … `tour-6`; screenshots looked at at a small (1100×680) and a large (1920×1040) window. Evidence: `BHIPPI_SMOKE_SHOW=first-run|first-run-open|first-run-panels|tour-1…tour-6`, every one looked at; `--smoke` exit 0.
 - [x] U9.8 Tests: tour steps and navigation (pure), `tour_done` saved once, folder opening curve. Evidence: `shell::tour::tests::the_tour_shows_once` and the tests above; `cargo test --workspace` exit 0, clippy exit 0. Light theme not screenshotted (no smoke switch) [unverified].
 
+## U12. Every chat knows what is open (owner, 2026-12-11)
+
+Owner's report: in a chat, asking about the other chats gives wrong answers. With three chats open in one project the chat insisted there were only two, and said a chat by its real name "does not exist". Sometimes it gets it right, sometimes not. Every chat must be able to see what is running and which chats are open, and use that whenever it needs to.
+
+Not started (plan only, written 2026-12-11).
+
+**What the code does today** (read 2026-12-11):
+- A normal chat gets only `handoff_create`, `peers` and its own `subchat_*` tools (`crates/bhippi-mcp/src/chats.rs`, test `only_the_orchestrator_sees_the_orchestration_tools`). `app_state`, `chat_status`, `chat_result`, `project_list` and the rest are for the Orchestrator only.
+- `peers` (`Hub::peers`, `crates/bhippi-core/src/hub.rs`) lists the **other** chats of the **same project**. It leaves out the caller itself, archived chats and every other project, and stops at 15 (`PEERS_LIMIT`).
+- So with three chats, `peers` shows "2 others" and the model reports 2. A chat in another project, or one the model names slightly differently, has no tool that can find it, so the model answers "no such chat". Whether it calls `peers` at all is the model's choice, and nothing in its instructions or turn context tells it what is open. That is why the answers vary.
+
+**Likely causes to confirm before fixing:**
+1. Counting "others" as "all": `peers` leaves the caller out and never says the total.
+2. No read-only tools for normal chats: no `app_state` (what is on screen, which chats the multi-chat panels show) and no `chat_list` or name lookup across projects.
+3. No context without a tool call: the model has no standing "you are X; these chats are open" line, so it guesses.
+4. Strict names: chat names are matched exactly and a miss gives no suggestions.
+5. Per provider: some agents may not load Bhippi's MCP tools at all, or may load them only after a restart. This needs checking for Claude, Codex and each ACP agent.
+
+**Plan:**
+- [ ] U12.1 Reproduce first. A test project with three chats open in multi-chat; in chat A ask "how many chats are open, and what is each doing?" and "what is <chat C> doing?". Do this with the fake agent in a test, and by hand with Claude, Codex and one ACP agent. Record which tools each called and what it answered (before and after the fix).
+- [ ] U12.2 Read-only awareness tools for **every** chat (not just the Orchestrator):
+  - `app_state`: windows, panes, the multi-chat panels and which chat each shows, and the focused chat;
+  - `chat_list`: every chat in every project with project, status, agent, whether it is open on screen and its parent (sub-chats), with the caller marked "you", and total counts;
+  - `chat_status` and `chat_result` by name.
+
+  Actions that change things (`chat_spawn`, `chat_send`, `chat_command`, `app_navigate`, projects) stay with the Orchestrator, or need the user's approval in a normal chat.
+- [ ] U12.3 Names that resolve: case-insensitive matching on the planet name, title or id, scoped to the caller's project first and then all projects. A miss never says only "does not exist"; it lists the chats that do exist and the closest names (did-you-mean, like the engine's errors).
+- [ ] U12.4 `peers` says the whole picture: it starts with "This project has 3 chats: you (Saturn) and 2 others" and then lists them, and pages instead of cutting off at 15.
+- [ ] U12.5 A short standing context line on each turn, cheap and kept current: "You are Saturn in Page maker. Open now: Saturn (you), Neptune (working), Sun (idle). Use chat_list or app_state for more." The chat then knows the basics without a tool call.
+- [ ] U12.6 Instructions: questions about other chats or the app are answered from `chat_list` or `app_state`, never from memory, and the chat never says a chat doesn't exist without checking.
+- [ ] U12.7 Fresh data: every tool reads the live state at the time of the call. A chat created or opened a moment ago is included; test it.
+- [ ] U12.8 Every provider gets the tools: confirm Claude, Codex and each built-in ACP agent see the same chat tools, and re-send them after a provider switch (see U8.4). Where an agent cannot take MCP tools, the standing context line (U12.5) still tells it what is open.
+- [ ] U12.9 Tests:
+  - three chats → `chat_list` returns 3 with "you" marked;
+  - `peers` gives the total;
+  - name lookup handles case and suggests close names;
+  - a new chat is seen at once;
+  - normal chats get the read-only tools but not the actions;
+  - update `only_the_orchestrator_sees_the_orchestration_tools` to the new tool sets, with the owner's OK if it counts as an agreed test.
+- [ ] U12.10 Done when: the U12.1 questions are answered correctly every time on Claude, Codex and one ACP agent (five tries each); fmt, clippy, tests and smoke pass; and the answers before and after are recorded here.
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.
