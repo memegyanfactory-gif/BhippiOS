@@ -802,14 +802,14 @@ fn cluster_links(scene: &Scene) -> HashSet<String> {
     out
 }
 
+/// The skin deformer's node (FBX 7) and each cluster as (bone model key, node).
+type Clusters<'a> = (Option<&'a Node>, Vec<(String, &'a Node)>);
+
 /// A geometry's skin clusters as (bone model key, cluster node), with the
 /// skin deformer's node: FBX 7 `Deformer` "Skin" → "Cluster"s, or FBX 5
 /// `Link` nodes inside the mesh model (each a cluster, as ufbx reads
 /// them; no skin node). `None` when the geometry has no skin.
-fn clusters<'a>(
-    scene: &'a Scene,
-    geometry: &str,
-) -> Option<(Option<&'a Node>, Vec<(String, &'a Node)>)> {
+fn clusters<'a>(scene: &'a Scene, geometry: &str) -> Option<Clusters<'a>> {
     let skin = scene.children_of(geometry).find_map(|(c, _, _)| {
         scene.objects.get(c).filter(|o| o.class == "Deformer" && o.subtype == "Skin").map(|_| c)
     });
