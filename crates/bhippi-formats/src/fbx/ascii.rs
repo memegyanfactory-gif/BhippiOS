@@ -14,6 +14,8 @@ enum Tok {
     Num(f64, bool), // value, written as an integer
     Word(String),
     Star(usize),
+    /// An FBX 7 array's contents (*N { a: ... }), read in one go.
+    Array(Value),
     Comma,
     Open,
     Close,
@@ -81,23 +83,174 @@ fn tokenize(text: &str) -> Vec<Tok> {
                 {
                     i += 1;
                 }
-                let word = std::str::from_utf8(&b[start..i]).unwrap_or("").to_string();
+                let word = std::str::from_utf8(&b[start..i]).unwrap_or("");
                 if i < b.len() && b[i] == b':' {
-                    out.push(Tok::Key(word));
                     i += 1;
+                    // `a:` right after `*N {`: the array's numbers, fast.
+                    // (Line breaks may sit between the `{` and the `a:`.)
+                    let mut n = out.len();
+                    while n > 0 && out[n - 1] == Tok::Newline {
+                        n -= 1;
+                    }
+                    if word == "a"
+                        && n >= 2
+                        && matches!(out[n - 2], Tok::Star(_))
+                        && out[n - 1] == Tok::Open
+                    {
+                        out.push(Tok::Key("a".into()));
+                        let (value, end) = array(b, i);
+                        out.push(Tok::Array(value));
+                        i = end;
+                        continue;
+                    }
+                    out.push(Tok::Key(word.to_string()));
                 } else if word.is_empty() {
                     i += 1; // a stray ':' or other byte
                 } else if let Ok(v) = word.parse::<i64>() {
                     out.push(Tok::Num(v as f64, true));
-                } else if let Some(v) = special_float(&word).or_else(|| word.parse::<f64>().ok()) {
+                } else if let Some(v) = special_float(word).or_else(|| word.parse::<f64>().ok()) {
                     out.push(Tok::Num(v, false));
                 } else {
-                    out.push(Tok::Word(word));
+                    out.push(Tok::Word(word.to_string()));
                 }
             }
         }
     }
     out
+}
+
+/// Reads an array's numbers from `at` up to its closing `}` (left for the
+/// tokenizer): integers while every number is one, else floats.
+fn array(b: &[u8], mut at: usize) -> (Value, usize) {
+    let mut ints: Vec<i64> = Vec::new();
+    let mut floats: Option<Vec<f64>> = None;
+    while at < b.len() {
+        match b[at] {
+            b'}' => break,
+            b' ' | b'\t' | b'\r' | b'\n' | b',' => at += 1,
+            b';' => {
+                while at < b.len() && b[at] != b'\n' {
+                    at += 1;
+                }
+            }
+            _ => {
+                let start = at;
+                while at < b.len()
+                    && !matches!(b[at], b' ' | b'\t' | b'\r' | b'\n' | b',' | b'}' | b';')
+                {
+                    at += 1;
+                }
+                let word = std::str::from_utf8(&b[start..at]).unwrap_or("");
+                let int = fast_int(word).or_else(|| word.parse::<i64>().ok());
+                match (&mut floats, int) {
+                    (None, Some(v)) => ints.push(v),
+                    (Some(f), Some(v)) => f.push(v as f64),
+                    (slot, None) => {
+                        let v = fast_float(word)
+                            .or_else(|| word.parse::<f64>().ok())
+                            .or_else(|| special_float(word))
+                            .unwrap_or(f64::NAN);
+                        let f =
+                            slot.get_or_insert_with(|| ints.iter().map(|&i| i as f64).collect());
+                        f.push(v);
+                    }
+                }
+            }
+        }
+    }
+    let value = match floats {
+        Some(f) => Value::Floats(f),
+        None => Value::Ints(ints),
+    };
+    (value, at)
+}
+
+/// A plain integer (optional sign, up to 18 digits) without the standard
+/// parser's overhead; `None` for anything else.
+fn fast_int(w: &str) -> Option<i64> {
+    let b = w.as_bytes();
+    let (neg, digits) = match b.first()? {
+        b'-' => (true, &b[1..]),
+        b'+' => (false, &b[1..]),
+        _ => (false, b),
+    };
+    if digits.is_empty() || digits.len() > 18 {
+        return None;
+    }
+    let mut v: i64 = 0;
+    for &d in digits {
+        if !d.is_ascii_digit() {
+            return None;
+        }
+        v = v * 10 + i64::from(d - b'0');
+    }
+    Some(if neg { -v } else { v })
+}
+
+/// A decimal like `-12.3456e-3` read exactly when its digits fit in 2^53
+/// and its power of ten in 10^22: then one correctly rounded division or
+/// multiplication of two exact numbers gives the same value as the
+/// standard parser. `None`: use the standard parser.
+fn fast_float(w: &str) -> Option<f64> {
+    const POW10: [f64; 23] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+        1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+    ];
+    let b = w.as_bytes();
+    let (neg, mut i) = match b.first()? {
+        b'-' => (true, 1),
+        b'+' => (false, 1),
+        _ => (false, 0),
+    };
+    let (mut mant, mut digits, mut exp, mut seen) = (0u64, 0u32, 0i32, false);
+    while i < b.len() && b[i].is_ascii_digit() {
+        mant = mant * 10 + u64::from(b[i] - b'0');
+        digits += 1;
+        seen = true;
+        i += 1;
+    }
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        while i < b.len() && b[i].is_ascii_digit() {
+            mant = mant * 10 + u64::from(b[i] - b'0');
+            digits += 1;
+            exp -= 1;
+            seen = true;
+            i += 1;
+        }
+    }
+    if !seen || digits > 15 {
+        return None;
+    }
+    if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+        i += 1;
+        let (eneg, start) = match b.get(i) {
+            Some(b'-') => (true, i + 1),
+            Some(b'+') => (false, i + 1),
+            _ => (false, i),
+        };
+        let mut e: i32 = 0;
+        i = start;
+        while i < b.len() && b[i].is_ascii_digit() && e < 10_000 {
+            e = e * 10 + i32::from(b[i] - b'0');
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+        exp += if eneg { -e } else { e };
+    }
+    if i != b.len() || mant >= 1 << 53 {
+        return None;
+    }
+    let m = mant as f64;
+    let v = match exp {
+        0 => m,
+        e @ 1..=22 => m * POW10[e as usize],
+        e @ -22..=-1 => m / POW10[(-e) as usize],
+        _ => return None,
+    };
+    Some(if neg { -v } else { v })
 }
 
 /// Infinity and not-a-number as writers spell them: `inf`, `Infinity`,
@@ -202,6 +355,10 @@ fn node(toks: &[Tok], pos: &mut usize, depth: usize) -> Result<Node, String> {
                 n.values.push(if *int { Value::Int(*v as i64) } else { Value::Float(*v) });
                 *pos += 1;
             }
+            Tok::Array(v) => {
+                n.values.push(v.clone());
+                *pos += 1;
+            }
             Tok::Word(w) => {
                 n.values.push(match w.as_str() {
                     "T" | "Y" => Value::Bool(true),
@@ -230,7 +387,12 @@ fn node(toks: &[Tok], pos: &mut usize, depth: usize) -> Result<Node, String> {
         after_comma = false;
     }
     if array && let Some(a) = n.children.iter().position(|c| c.name == "a") {
-        let a = n.children.remove(a);
+        let mut a = n.children.remove(a);
+        // Read in one go by the tokenizer: already an array value.
+        if a.values.len() == 1 && matches!(a.values[0], Value::Ints(_) | Value::Floats(_)) {
+            n.values = vec![a.values.remove(0)];
+            return Ok(n);
+        }
         let all_int = a.values.iter().all(|v| matches!(v, Value::Int(_)));
         n.values = vec![if all_int {
             Value::Ints(a.values.iter().filter_map(Value::as_i64).collect())
@@ -244,6 +406,31 @@ fn node(toks: &[Tok], pos: &mut usize, depth: usize) -> Result<Node, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fast_numbers_equal_the_standard_parser() {
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for _ in 0..200_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let digits = (x % 1_000_000_000_000) as i64 - 500_000_000_000;
+            let scale = (x >> 40) % 16;
+            let s = format!("{}e-{scale}", digits);
+            let d = format!("{:.*}", (x >> 50) as usize % 9, digits as f64 / 1e6);
+            for w in [s.as_str(), d.as_str()] {
+                if let Some(v) = fast_float(w) {
+                    assert_eq!(v.to_bits(), w.parse::<f64>().unwrap().to_bits(), "{w}");
+                }
+            }
+            let i = format!("{digits}");
+            assert_eq!(fast_int(&i), Some(digits));
+        }
+        assert_eq!(fast_float("1.5"), Some(1.5));
+        assert_eq!(fast_float("-0.25e1"), Some(-2.5));
+        assert_eq!(fast_float("1e"), None);
+        assert_eq!(fast_float("abc"), None);
+    }
 
     #[test]
     fn parses_nodes_values_arrays_and_continuations() {

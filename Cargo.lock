@@ -816,6 +816,7 @@ dependencies = [
  "stl_io",
  "tobj",
  "ufbx",
+ "zip",
 ]
 
 [[package]]

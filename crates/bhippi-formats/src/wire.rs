@@ -9,6 +9,8 @@ use crate::model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Trac
 
 const MAGIC: &[u8; 4] = b"BHMD";
 const VERSION: u32 = 1;
+/// Changes whenever the encoding or what readers produce changes (cache keys use it).
+pub const FORMAT_TAG: &str = "bhmd-1-readers-2026-12-10";
 
 type M4 = [[f32; 4]; 4];
 

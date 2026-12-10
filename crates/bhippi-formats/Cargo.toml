@@ -11,6 +11,8 @@ publish.workspace = true
 serde_json.workspace = true
 base64 = "0.22"
 tobj = "4"
+# 3MF packages are zip files (the version the app uses).
+zip = { version = "2", default-features = false, features = ["deflate"] }
 stl_io = "0.11"
 ply-rs-bw = "4"
 # Compressed FBX arrays (zlib), pure Rust backend.

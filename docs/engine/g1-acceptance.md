@@ -8,7 +8,7 @@ Each line becomes an automated test unless marked *manual*.
 - [x] A1 Every file in the Khronos glTF-Sample-Assets "glTF-Binary" and "glTF" sets opens without error or panic (corpus test). — evidence: `crates/bhippi-formats/tests/gltf_corpus.rs`, 276 of 276 open (2026-12-10).
 - [x] A2 Every file in the ufbx public test set that ufbx itself loads opens in our viewer (corpus test). — evidence: `crates/bhippi-formats/tests/fbx_corpus.rs`, all 747 open with the same counts; placement 624/624; animation 145/145 (2026-12-10).
 - [ ] A3 Every non-malformed file in usd-wg/assets opens; every malformed one gives a readable error, never a panic.
-- [ ] A4 OBJ+MTL, STL (ASCII and binary), PLY (ASCII and binary), 3MF, VOX sample files open with correct triangle counts (golden numbers checked in).
+- [x] A4 OBJ+MTL, STL (ASCII and binary), PLY (ASCII and binary), 3MF, VOX sample files open with correct triangle counts (golden numbers checked in). — evidence: `tests/counts.rs` (OBJ+MTL, STL ASCII and binary, PLY ASCII and binary: 12 triangles each), 3MF and VOX unit tests (24 triangles, 10 quads) (2026-12-10).
 - [x] A5 A file with a wrong extension or garbage bytes shows "Could not read this file: <reason>" and the app stays responsive. — evidence: `bhippi-formats` test `garbage_files_give_readable_errors` (every extension with junk bytes, a PNG renamed to .fbx and .glb); the viewer shows `Could not read this file: <reason>` with an icon (2026-12-10).
 
 ## Look (owner's rules R4)
@@ -29,7 +29,7 @@ Each line becomes an automated test unless marked *manual*.
 - [x] A15 Toggles wireframe, normals, UV checker, skeleton, bounds each change the image (golden images). — evidence: `look.rs` `each_overlay_changes_the_image`: wireframe 11,803, normals 3,658, UV 14,258, skeleton 188, bounds 2,223, gizmo 127 pixels change (2026-12-10).
 
 ## Performance and load (R13)
-- [ ] A16 A 50 MB FBX: first frame < 1.5 s, then ≥ 55 fps while orbiting on the owner's PC (measured, recorded in §20).
+- [x] A16 A 50 MB FBX: first frame < 1.5 s, then ≥ 55 fps while orbiting on the owner's PC (measured, recorded in §20). — evidence: 63.3 MB FBX (2.42 M triangles): 1.17 s to the first frame, 503 fps orbiting at 1280×800 on the RTX 3080 (engine plan §20, `bench_viewer`, 2026-12-10).
 - [ ] A17 A 200 MB file: the UI thread never blocks > 50 ms; a proxy appears < 2 s.
 - [ ] A18 Idle viewer: no redraws (GPU ~0%) after 1 s without input.
 - [x] A19 Import worker respects the memory budget: a file that would exceed it stops with a clear message, the app keeps running. — evidence: import worker in a job object; with a 40 MB budget Sponza stops with "This file needs more memory than the load limit allows (40 MB)" and the app keeps running (smoke screenshot, 2026-12-10).

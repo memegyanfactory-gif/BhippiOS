@@ -55,7 +55,7 @@ impl FileKind {
             "md" | "markdown" | "mdx" => Self::Markdown,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => Self::Image,
             // Keep in step with `bhippi_formats::EXTENSIONS`.
-            "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply" => Self::Model3D,
+            "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply" | "3mf" | "vox" => Self::Model3D,
             "txt" | "log" | "csv" | "tsv" | "" => Self::Text,
             _ => Self::Code,
         }

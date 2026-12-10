@@ -214,8 +214,11 @@ pub struct Viewer {
     targets: Option<Targets>,
     /// The model as read (for posing and overlays).
     model: Option<Model>,
-    /// Posed positions and normals per mesh (rest pose until posed).
-    posed: Vec<pose::Posed>,
+    /// Posed positions and normals of the meshes a pose moves (None: the
+    /// mesh as read).
+    posed: Vec<Option<pose::Posed>>,
+    /// The last bounds asked for: (pose, Z-up) and the answer.
+    bounds_cache: std::cell::Cell<Option<BoundsCache>>,
     /// Bone world transforms of the current pose.
     bone_worlds: Vec<M4>,
     /// The pose the vertex buffers hold.
@@ -496,6 +499,7 @@ impl Viewer {
             targets: None,
             model: None,
             posed: Vec::new(),
+            bounds_cache: std::cell::Cell::new(None),
             bone_worlds: Vec::new(),
             applied_pose: None,
             built_lines: None,
@@ -677,8 +681,8 @@ impl Viewer {
                 }
             })
             .collect();
-        self.posed =
-            model.meshes.iter().map(|m| (m.positions.clone(), m.normals.clone())).collect();
+        self.posed = vec![None; model.meshes.len()];
+        self.bounds_cache.set(None);
         self.bone_worlds = pose::bone_worlds(model, None, 0.0);
         self.model = Some(model.clone());
         self.applied_pose = Some(None);
@@ -687,11 +691,34 @@ impl Viewer {
 
     /// Bounds of the model as shown (posed, turned for the up axis).
     pub fn bounds(&self, view: &View) -> Option<([f32; 3], [f32; 3])> {
+        let key = (self.applied_pose.flatten(), view.z_up);
+        if let Some((k, b)) = self.bounds_cache.get()
+            && k == key
+        {
+            return b;
+        }
+        let b = self.compute_bounds(view);
+        self.bounds_cache.set(Some((key, b)));
+        b
+    }
+
+    /// Positions and normals of mesh i as shown.
+    fn shown(&self, i: usize) -> (&[[f32; 3]], &[[f32; 3]]) {
+        match (
+            self.posed.get(i).and_then(Option::as_ref),
+            self.model.as_ref().and_then(|m| m.meshes.get(i)),
+        ) {
+            (Some((p, n)), _) => (p, n),
+            (None, Some(m)) => (&m.positions, &m.normals),
+            _ => (&[], &[]),
+        }
+    }
+
+    fn compute_bounds(&self, view: &View) -> Option<([f32; 3], [f32; 3])> {
         let m = view.model_matrix();
-        let mut it = self
-            .posed
-            .iter()
-            .flat_map(|(p, _)| p.iter())
+        let count = self.posed.len();
+        let mut it = (0..count)
+            .flat_map(|i| self.shown(i).0.iter())
             .filter(|p| p.iter().all(|c| c.is_finite()))
             .map(|p| transform_point(&m, *p));
         let first = it.next()?;
@@ -715,13 +742,18 @@ impl Viewer {
         for (i, mesh) in model.meshes.iter().enumerate() {
             let posed =
                 if clip.is_some() { pose::skin_mesh(mesh, &self.bone_worlds) } else { None };
-            let (positions, normals) =
-                posed.unwrap_or_else(|| (mesh.positions.clone(), mesh.normals.clone()));
-            let vertices = vertices_of(mesh, &positions, &normals);
+            // Meshes that stay as read are not rewritten.
+            if posed.is_none() && self.posed[i].is_none() {
+                continue;
+            }
+            let vertices = match &posed {
+                Some((p, n)) => vertices_of(mesh, p, n),
+                None => vertices_of(mesh, &mesh.positions, &mesh.normals),
+            };
             if let Some(gpu) = self.meshes.get(i) {
                 self.queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(&vertices));
             }
-            self.posed[i] = (positions, normals);
+            self.posed[i] = posed;
         }
         self.applied_pose = Some(pose_at);
     }
@@ -743,7 +775,8 @@ impl Viewer {
         if let Some(model) = &self.model {
             if o.wireframe {
                 let c = [0.92, 0.93, 0.95, 0.55];
-                for (mesh, (p, _)) in model.meshes.iter().zip(&self.posed) {
+                for (i, mesh) in model.meshes.iter().enumerate() {
+                    let p = self.shown(i).0;
                     let mut seen = std::collections::HashSet::new();
                     for t in mesh.indices.as_chunks::<3>().0 {
                         for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
@@ -760,10 +793,11 @@ impl Viewer {
             }
             if o.normals {
                 let c = [0.35, 0.65, 1.0, 0.9];
-                let total: usize = self.posed.iter().map(|(p, _)| p.len()).sum();
+                let total: usize = (0..self.posed.len()).map(|i| self.shown(i).0.len()).sum();
                 let step = total.div_ceil(MAX_NORMALS).max(1);
                 let len = size * 0.02;
-                for (p, n) in &self.posed {
+                for i in 0..self.posed.len() {
+                    let (p, n) = self.shown(i);
                     for (pos, nrm) in p.iter().zip(n).step_by(step) {
                         let tip =
                             [pos[0] + nrm[0] * len, pos[1] + nrm[1] * len, pos[2] + nrm[2] * len];
@@ -1123,6 +1157,8 @@ fn f16_bits(v: f32) -> u16 {
 }
 
 pub type M4 = [[f32; 4]; 4];
+/// (pose, Z-up) and the bounds for them.
+type BoundsCache = ((Option<(usize, f32)>, bool), Option<([f32; 3], [f32; 3])>);
 
 const IDENTITY: M4 =
     [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];

@@ -81,8 +81,101 @@ fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / f64::from(1u32 << 30))
 }
 
-/// Reads `path` in a worker process held to `budget` bytes of memory.
+/// The model cache (engine plan G1.5): models already read, by the content
+/// hash of their file, in the app's local cache folder.
+mod cache {
+    use std::hash::Hasher as _;
+    use std::io::Read as _;
+    use std::path::{Path, PathBuf};
+
+    /// The cache holds at most this much; the oldest entries go first.
+    const MAX_BYTES: u64 = 2 << 30;
+
+    pub fn dir() -> Option<PathBuf> {
+        let base =
+            std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_CACHE_HOME"))?;
+        Some(PathBuf::from(base).join("BhippiOS").join("cache").join("models"))
+    }
+
+    /// A hash of the file's bytes (and the reader version, so a reader
+    /// change never serves an old result).
+    pub fn key(path: &Path) -> Option<String> {
+        let mut f = std::fs::File::open(path).ok()?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        h.write(env!("CARGO_PKG_VERSION").as_bytes());
+        h.write(bhippi_formats::wire::FORMAT_TAG.as_bytes());
+        let mut buf = vec![0u8; 1 << 20];
+        let mut total = 0u64;
+        loop {
+            let n = f.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            h.write(&buf[..n]);
+        }
+        h.write_u64(total);
+        Some(format!("{:016x}", h.finish()))
+    }
+
+    pub fn load(key: &str) -> Option<Vec<u8>> {
+        std::fs::read(dir()?.join(format!("{key}.bhmd"))).ok()
+    }
+
+    pub fn store(key: &str, bytes: &[u8]) {
+        let Some(dir) = dir() else { return };
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        // Write then rename, so a half-written entry is never read.
+        let tmp = dir.join(format!("{key}.tmp"));
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, dir.join(format!("{key}.bhmd")));
+        }
+        trim(&dir);
+    }
+
+    fn trim(dir: &Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+            .flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                Some((m.modified().ok()?, m.len(), e.path()))
+            })
+            .collect();
+        let mut total: u64 = files.iter().map(|f| f.1).sum();
+        files.sort();
+        for (_, len, path) in files {
+            if total <= MAX_BYTES {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= len;
+            }
+        }
+    }
+}
+
+/// Reads `path`: from the model cache when its contents were read before,
+/// else in a worker process held to `budget` bytes of memory (and cached).
 pub fn read(path: &Path, budget: Option<u64>) -> Result<Model, String> {
+    let key = cache::key(path);
+    if let Some(bytes) = key.as_deref().and_then(cache::load)
+        && let Ok(model) = bhippi_formats::wire::decode(&bytes)
+    {
+        return Ok(model);
+    }
+    let (model, bytes) = read_fresh(path, budget)?;
+    if let Some(key) = key {
+        cache::store(&key, &bytes);
+    }
+    Ok(model)
+}
+
+/// Reads `path` in a worker process held to `budget` bytes of memory;
+/// the model and its encoded bytes.
+fn read_fresh(path: &Path, budget: Option<u64>) -> Result<(Model, Vec<u8>), String> {
     let exe = std::env::current_exe().map_err(|e| format!("Could not start the reader: {e}"))?;
     let mut command = Command::new(exe);
     command.arg(FLAG).arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -118,7 +211,8 @@ pub fn read(path: &Path, budget: Option<u64>) -> Result<Model, String> {
     #[cfg(not(windows))]
     let near_limit = false;
     if status.success() {
-        return bhippi_formats::wire::decode(&bytes).map_err(|e| e.to_string());
+        let model = bhippi_formats::wire::decode(&bytes).map_err(|e| e.to_string())?;
+        return Ok((model, bytes));
     }
     let out_of_memory = near_limit
         || errors.contains("memory allocation")

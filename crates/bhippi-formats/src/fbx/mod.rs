@@ -103,3 +103,15 @@ pub fn counts(data: &[u8]) -> Result<Counts, String> {
     }
     Ok(c)
 }
+
+/// Timings of an ASCII file's phases (decode, tokenize+parse), for the
+/// performance notes. Not for normal use.
+#[doc(hidden)]
+pub fn ascii_phases(data: &[u8]) -> (std::time::Duration, std::time::Duration) {
+    let t = std::time::Instant::now();
+    let text = node::decode_text(data);
+    let decode = t.elapsed();
+    let t = std::time::Instant::now();
+    let _ = ascii::parse(&text);
+    (decode, t.elapsed())
+}
