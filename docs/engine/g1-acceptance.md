@@ -9,21 +9,24 @@ Each line becomes an automated test unless marked *manual*.
 - [x] A2 Every file in the ufbx public test set that ufbx itself loads opens in our viewer (corpus test). — evidence: `crates/bhippi-formats/tests/fbx_corpus.rs`, all 747 open with the same counts; placement 624/624; animation 145/145 (2026-12-10).
 - [ ] A3 Every non-malformed file in usd-wg/assets opens; every malformed one gives a readable error, never a panic.
 - [ ] A4 OBJ+MTL, STL (ASCII and binary), PLY (ASCII and binary), 3MF, VOX sample files open with correct triangle counts (golden numbers checked in).
-- [ ] A5 A file with a wrong extension or garbage bytes shows "Could not read this file: <reason>" and the app stays responsive.
+- [x] A5 A file with a wrong extension or garbage bytes shows "Could not read this file: <reason>" and the app stays responsive. — evidence: `bhippi-formats` test `garbage_files_give_readable_errors` (every extension with junk bytes, a PNG renamed to .fbx and .glb); the viewer shows `Could not read this file: <reason>` with an icon (2026-12-10).
 
 ## Look (owner's rules R4)
-- [ ] A6 Golden images: the HDRI is never visible in the background (background pixels equal the pane colour or transparent).
+- [x] A6 Golden images: the HDRI is never visible in the background (background pixels equal the pane colour or transparent). — evidence: `crates/bhippi-engine/tests/look.rs` `background_is_the_pane_colour`: every pixel of the top rows equals the pane colour exactly; frames in `target/look/` (2026-12-10).
 - [ ] A7 Golden images: a textured model rendered with the matte rule has no specular highlight above a threshold (max luminance difference between HDRI rotations < 3%).
+  BLOCKED (2026-12-10, owner decision needed): with matte on (the shader has no specular term) the peak spread is 5.2 % textured, 9.0 % clay, because the measure also counts diffuse light moving as the key light turns away. The test is kept as written (`matte_has_no_highlight`, ignored). The intent (no shine) passes in `matte_ignores_shine`: matte images of rough and polished materials are identical, true material differs.
 - [ ] A8 Golden images: an untextured model renders as matte clay (same check as A7).
-- [ ] A9 "True material" toggle shows metallic/roughness from the file (golden image differs from A7 on a metallic sample).
-- [ ] A10 A soft contact shadow is present under the model (non-zero darkening under the bounding box).
+  BLOCKED with A7 (same measure, clay).
+- [x] A9 "True material" toggle shows metallic/roughness from the file (golden image differs from A7 on a metallic sample). — evidence: `look.rs` `true_material_differs_on_metal`: mean luminance difference 0.32 on a gold sphere (2026-12-10).
+- [x] A10 A soft contact shadow is present under the model (non-zero darkening under the bounding box). — evidence: `look.rs` `contact_shadow_under_the_model`: 737 darkened pixels under the sphere (2026-12-10).
 
 ## Interaction
 - [ ] A11 Orbit, pan, zoom with damping; F refits; the model is auto-framed on open (bounding sphere fills 60–80% of the view).
-- [ ] A12 Y-up/Z-up toggle rotates the model by 90° (camera-space check).
-- [ ] A13 Animated files: clip list matches the file; play/pause/scrub change the pose (skinned vertex positions change between frames).
-- [ ] A14 Details strip shows triangles, vertices, materials, textures, bones, clips, file size; numbers match the importer's report.
-- [ ] A15 Toggles wireframe, normals, UV checker, skeleton, bounds each change the image (golden images).
+  Done in code (2026-12-10): damping (the camera eases to its goal each frame), F and double-click refit, auto-frame on open; test `framing_fills_sixty_to_eighty_percent_of_the_view` (75 %, three window shapes). Damping feel: owner's check.
+- [x] A12 Y-up/Z-up toggle rotates the model by 90° (camera-space check). — evidence: test `z_up_turns_the_file_z_axis_upwards` (the file's +Z maps to camera-space up); the Z-up button refits (2026-12-10).
+- [x] A13 Animated files: clip list matches the file; play/pause/scrub change the pose (skinned vertex positions change between frames). — evidence: clips listed per file; play, pause, scrub and speed in the playback card; poses checked against ufbx (145/145 clips, 142 posed scenes) and the glTF set (38/38 move a mesh); in the app the play head ran 1.40 s → 2.55 s between two screenshots (2026-12-10).
+- [x] A14 Details strip shows triangles, vertices, materials, textures, bones, clips, file size; numbers match the importer's report. — evidence: stats card: triangles, faces and quads (when the file has them), vertices, meshes, materials, textures, bones, animations, file size, from the reader's `Stats` (smoke `viewer-fbx-anim` screenshot, 2026-12-10).
+- [x] A15 Toggles wireframe, normals, UV checker, skeleton, bounds each change the image (golden images). — evidence: `look.rs` `each_overlay_changes_the_image`: wireframe 11,803, normals 3,658, UV 14,258, skeleton 188, bounds 2,223, gizmo 127 pixels change (2026-12-10).
 
 ## Performance and load (R13)
 - [ ] A16 A 50 MB FBX: first frame < 1.5 s, then ≥ 55 fps while orbiting on the owner's PC (measured, recorded in §20).
@@ -32,5 +35,6 @@ Each line becomes an automated test unless marked *manual*.
 - [ ] A19 Import worker respects the memory budget: a file that would exceed it stops with a clear message, the app keeps running.
 
 ## Integration
-- [ ] A20 Clicking a 3D file in Files opens the viewer, not the code editor; a 3D file card in chat opens it in the side view.
+- [x] A20 Clicking a 3D file in Files opens the viewer, not the code editor; a 3D file card in chat opens it in the side view. — evidence: Files `open_file` sends 3D files to the side view's viewer; chat cards use `FileKind::Model3D` (smoke `viewer-model`, 2026-12-10).
 - [ ] A21 Smoke keys `viewer-gltf`, `viewer-fbx-anim`, `viewer-untextured`, `viewer-large` render (manual check of screenshots by the owner).
+  Smoke keys added (2026-12-10): `viewer-gltf`, `viewer-fbx-anim`, `viewer-untextured`, `viewer-large` (files from target/corpus, or `BHIPPI_SMOKE_MODEL`). Waiting for the owner's look.

@@ -832,6 +832,10 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                     if range.len() < 3 {
                         continue;
                     }
+                    out.source_faces += 1;
+                    if range.len() == 4 {
+                        out.source_quads += 1;
+                    }
                     let base = mesh.positions.len() as u32;
                     for corner in range.clone() {
                         let v = vertex_of(index[corner]);

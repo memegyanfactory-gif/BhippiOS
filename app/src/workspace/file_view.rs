@@ -1262,7 +1262,7 @@ fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>
             )
         }
         Content::Image => "Image".to_string(),
-        Content::Model(_) => "3D model \u{b7} drag to turn, right-drag to move, scroll to zoom, double-click to reset".to_string(),
+        Content::Model(_) => "3D model \u{b7} drag to turn \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} F to frame".to_string(),
         Content::Missing => "Not on disk".to_string(),
         _ => String::new(),
     };

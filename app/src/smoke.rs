@@ -526,13 +526,34 @@ pub fn run(
                             workspace.demo_file_cards(&id, open, window, cx);
                         }
                     }
-                    // The 3D file viewer (engine plan G1) on the file in
-                    // BHIPPI_SMOKE_MODEL, in the side view.
-                    "viewer-model" => {
+                    // The 3D file viewer (engine plan G1.16) in the side view:
+                    // BHIPPI_SMOKE_MODEL, else a file of the test corpora
+                    // (target/corpus, see docs/engine/g1-acceptance.md).
+                    // `viewer-fbx-anim` plays its clip with the skeleton shown.
+                    "viewer-model" | "viewer-gltf" | "viewer-fbx-anim" | "viewer-untextured"
+                    | "viewer-large" => {
                         if let Some(id) = workspace.open_chats().1 {
                             workspace.show_alone_with_tab(&id, "", window, cx);
                         }
-                        if let Ok(path) = std::env::var("BHIPPI_SMOKE_MODEL") {
+                        let corpus = match show.as_str() {
+                            "viewer-gltf" => {
+                                "target/corpus/gltf/Models/DamagedHelmet/glTF-Binary/DamagedHelmet.glb"
+                            }
+                            "viewer-fbx-anim" => {
+                                "target/corpus/ufbx/data/blender_293_barbarian_7400_binary.fbx"
+                            }
+                            "viewer-untextured" => "target/corpus/gltf/Models/Box/glTF-Binary/Box.glb",
+                            "viewer-large" => "target/corpus/gltf/Models/Sponza/glTF/Sponza.gltf",
+                            _ => "",
+                        };
+                        let path = std::env::var("BHIPPI_SMOKE_MODEL").ok().or_else(|| {
+                            std::env::current_dir()
+                                .ok()
+                                .map(|d| d.join(corpus))
+                                .filter(|p| !corpus.is_empty() && p.exists())
+                                .map(|p| p.to_string_lossy().into_owned())
+                        });
+                        if let Some(path) = path {
                             let card = bhippi_ui::file_cards::FileCard {
                                 path,
                                 action: bhippi_ui::file_cards::FileAction::Edited,
@@ -2453,6 +2474,12 @@ fn init_repo(dir: &std::path::Path) -> std::io::Result<()> {
     git(&["init", "-q", "-b", "main"])?;
     git(&["add", "README.md"])?;
     git(&["commit", "-q", "-m", "init"])
+}
+
+/// Whether this is a `--smoke` run showing `key` (BHIPPI_SMOKE_SHOW).
+pub(crate) fn showing(key: &str) -> bool {
+    std::env::args().any(|a| a == "--smoke")
+        && std::env::var("BHIPPI_SMOKE_SHOW").is_ok_and(|s| s == key)
 }
 
 /// Runs `f` on the workspace inside the shell's window.

@@ -70,3 +70,37 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     model.finish(bytes);
     Ok(model)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Acceptance A5: a file with a wrong extension or garbage bytes gives
+    /// a readable error, never a panic.
+    #[test]
+    fn garbage_files_give_readable_errors() {
+        let dir =
+            std::env::temp_dir().join(format!("bhippi-formats-garbage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let junk: Vec<u8> =
+            (0..4096u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        for ext in EXTENSIONS {
+            let path = dir.join(format!("junk.{ext}"));
+            std::fs::write(&path, &junk).unwrap();
+            match read(&path) {
+                Err(e) => assert!(!e.to_string().trim().is_empty(), "{ext}: empty message"),
+                // Some formats accept almost anything (ASCII STL/PLY/OBJ
+                // with no faces): then there must be nothing to show.
+                Ok(m) => assert!(m.bounds().is_none() || m.stats.triangles > 0, "{ext}"),
+            }
+        }
+        // A PNG renamed to .fbx and to .glb.
+        let png = dir.join("picture.fbx");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+        assert!(read(&png).is_err());
+        let glb = dir.join("picture.glb");
+        std::fs::write(&glb, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+        assert!(read(&glb).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -33,6 +33,21 @@ fn main() {
             );
         }
     }
+    // Per mesh: how far the first clip (at 40 %) moves it from rest.
+    if let Some(clip) = model.clips.iter().find(|c| !c.tracks.is_empty()) {
+        let worlds = bhippi_formats::pose::bone_worlds(&model, Some(clip), clip.duration * 0.4);
+        for m in &model.meshes {
+            if let Some((p, _)) = bhippi_formats::pose::skin_mesh(m, &worlds) {
+                let top = |v: &[[f32; 3]]| v.iter().map(|q| q[1]).fold(f32::MIN, f32::max);
+                println!(
+                    "  {}: rest top {:.3}, posed top {:.3}",
+                    m.name,
+                    top(&m.positions),
+                    top(&p)
+                );
+            }
+        }
+    }
     for w in &model.warnings {
         println!("warning: {w}");
     }

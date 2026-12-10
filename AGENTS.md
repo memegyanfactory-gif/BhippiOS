@@ -27,3 +27,10 @@ Plans use checkboxes. `- [ ]` is not done; `- [x]` is done and has evidence (a t
 7. When something major is built, update the matching plan's checkboxes and `docs/mac-plan.md` §1 and §10 in the same commit.
 8. Before committing: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, and the smoke run in `docs/HANDOFF.md`.
 9. Never put the owner's email, tokens or keys in code, logs, commits or outside requests.
+10. Every piece of UI must look finished and clean (owner, 2026-12-10). Before calling any UI done:
+    - Controls are **icon buttons with tooltips**, not rows of plain text buttons. Missing icons get added to `crates/bhippi-ui/src/icons.rs` (same line style).
+    - Related controls sit in **grouped cards or pills** (raised surface, hairline border, rounded), with dividers between groups and even spacing from the theme constants.
+    - Numbers and facts are shown as **label / value pairs** (muted label, clear value), never one long run-on line.
+    - States are visible (pressed buttons, loading and error states with an icon and a short message).
+    - It stays still and sharp while resizing, and does no work when nothing changes.
+    - Take a **screenshot and look at it** before ticking the box; fix anything cramped, misaligned or noisy.

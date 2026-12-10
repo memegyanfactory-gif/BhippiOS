@@ -5,4 +5,4 @@
 pub mod viewer;
 
 pub use bhippi_formats::hdri;
-pub use viewer::{Frame, View, Viewer, built_in_environment};
+pub use viewer::{Frame, GIZMO_SIZE, Overlays, View, Viewer, built_in_environment};

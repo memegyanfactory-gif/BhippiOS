@@ -120,6 +120,11 @@ pub struct Stats {
     pub textures: usize,
     pub bones: usize,
     pub clips: usize,
+    /// Faces as the file has them (before triangulation), and how many
+    /// of them are quads; for formats that only store triangles, faces
+    /// equals triangles and quads is 0.
+    pub faces: usize,
+    pub quads: usize,
     pub file_bytes: u64,
 }
 
@@ -137,6 +142,9 @@ pub struct Model {
     /// Joints the file declares (for the details), when the reader knows
     /// more than it could turn into `bones`.
     pub joint_count: usize,
+    /// Faces and quads as the file has them, when the reader knows (0: not known).
+    pub source_faces: usize,
+    pub source_quads: usize,
     /// Things the reader skipped or guessed, in words.
     pub warnings: Vec<String>,
     pub stats: Stats,
@@ -152,6 +160,8 @@ impl Default for Model {
             clips: Vec::new(),
             root: IDENTITY,
             joint_count: 0,
+            source_faces: 0,
+            source_quads: 0,
             warnings: Vec::new(),
             stats: Stats::default(),
         }
@@ -257,14 +267,17 @@ impl Model {
                 material.base_color_texture = None;
             }
         }
+        let triangles: usize = self.meshes.iter().map(|m| m.indices.len() / 3).sum();
         self.stats = Stats {
             meshes: self.meshes.len(),
-            triangles: self.meshes.iter().map(|m| m.indices.len() / 3).sum(),
+            triangles,
             vertices: self.meshes.iter().map(|m| m.positions.len()).sum(),
             materials: self.materials.len(),
             textures: self.textures.len(),
             bones: self.joint_count.max(self.bones.iter().filter(|b| b.joint).count()),
             clips: self.clips.len(),
+            faces: if self.source_faces > 0 { self.source_faces } else { triangles },
+            quads: self.source_quads,
             file_bytes,
         };
     }

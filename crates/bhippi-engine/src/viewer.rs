@@ -2,8 +2,14 @@
 //! lit by a studio HDRI that is never shown, on a plain background with a
 //! soft contact shadow, and reads the frame back as BGRA bytes for the
 //! app to paint. 4× multisampling; renders only when asked.
+//!
+//! Besides the shaded model it draws, when asked: the model posed at a
+//! moment of one of its clips (skinned on the CPU), a wireframe, vertex
+//! normals, the skeleton, the bounding box, a UV checker in place of the
+//! colours, and an axis gizmo in the bottom-left corner. A Z-up toggle
+//! turns files authored with Z up the right way.
 
-use bhippi_formats::Model;
+use bhippi_formats::{Model, pose};
 use wgpu::util::DeviceExt as _;
 
 use bhippi_formats::hdri::{self, Equirect};
@@ -11,6 +17,24 @@ use bhippi_formats::hdri::{self, Equirect};
 const SAMPLES: u32 = 4;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// The axis gizmo's square, in pixels (before the window's scale).
+pub const GIZMO_SIZE: u32 = 84;
+/// How much of the view a freshly framed model's bounding sphere fills.
+pub const FRAME_FILL: f32 = 0.75;
+/// At most this many normals are drawn (every n-th vertex above it).
+const MAX_NORMALS: usize = 200_000;
+
+/// Overlays drawn over (or instead of) the shaded model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Overlays {
+    pub wireframe: bool,
+    pub normals: bool,
+    pub skeleton: bool,
+    pub bounds: bool,
+    pub uv_checker: bool,
+    /// The axis gizmo in the bottom-left corner.
+    pub gizmo: bool,
+}
 
 /// How to look at the model.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,35 +56,65 @@ pub struct View {
     pub exposure: f32,
     /// Rotates the lighting around the vertical axis (radians).
     pub light_rotation: f32,
+    /// The file was authored with Z up: turn it so Z points up.
+    pub z_up: bool,
+    /// Pose: a clip of the model and the time in it (seconds); `None`: rest.
+    pub pose: Option<(usize, f32)>,
+    pub overlays: Overlays,
+    /// The window's scale (device pixels per point), for the gizmo's size.
+    pub scale: f32,
 }
 
 impl View {
     /// A view that frames `bounds` from a pleasant three-quarter angle.
     pub fn framing(bounds: ([f32; 3], [f32; 3]), width: u32, height: u32) -> Self {
-        let (lo, hi) = bounds;
-        let target = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
-        let radius =
-            (0..3).map(|i| (hi[i] - lo[i]) / 2.0).map(|r| r * r).sum::<f32>().sqrt().max(1e-4);
-        let fov = 35f32.to_radians();
-        // Fit the bounding sphere into the smaller of the two view angles,
-        // filling about 70 % of it.
-        let aspect = width.max(1) as f32 / height.max(1) as f32;
-        let half = (fov / 2.0).min((fov / 2.0).tan().atan2(1.0 / aspect.min(1.0)));
-        // The bounding sphere is loose for most models, so frame a little inside it.
-        let distance = radius / half.sin() * 0.78;
-        Self {
+        let mut v = Self {
             width,
             height,
             yaw: 35f32.to_radians(),
             pitch: 20f32.to_radians(),
-            distance,
-            target,
-            fov,
+            distance: 1.0,
+            target: [0.0; 3],
+            fov: 35f32.to_radians(),
             background: [0.012, 0.012, 0.014],
             true_material: false,
             exposure: 0.7,
             light_rotation: 0.0,
-        }
+            z_up: false,
+            pose: None,
+            overlays: Overlays { gizmo: true, ..Overlays::default() },
+            scale: 1.0,
+        };
+        v.frame(bounds);
+        v
+    }
+
+    /// Points the camera at `bounds` and backs off until the bounding
+    /// sphere fills [`FRAME_FILL`] of the smaller view angle (acceptance
+    /// A11: 60–80 %).
+    pub fn frame(&mut self, bounds: ([f32; 3], [f32; 3])) {
+        let (lo, hi) = bounds;
+        self.target = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+        let radius =
+            (0..3).map(|i| (hi[i] - lo[i]) / 2.0).map(|r| r * r).sum::<f32>().sqrt().max(1e-4);
+        self.distance = radius / (self.half_angle() * FRAME_FILL).sin();
+    }
+
+    /// Half of the smaller of the two view angles.
+    pub fn half_angle(&self) -> f32 {
+        let aspect = self.width.max(1) as f32 / self.height.max(1) as f32;
+        let vertical = self.fov / 2.0;
+        // Narrow views: the horizontal angle is the smaller one.
+        let horizontal = (vertical.tan() * aspect).atan();
+        vertical.min(horizontal)
+    }
+
+    /// How much of the view the model's bounding sphere fills (its angular
+    /// radius over [`Self::half_angle`]).
+    pub fn sphere_fill(&self, bounds: ([f32; 3], [f32; 3])) -> f32 {
+        let (lo, hi) = bounds;
+        let radius = (0..3).map(|i| (hi[i] - lo[i]) / 2.0).map(|r| r * r).sum::<f32>().sqrt();
+        (radius / self.distance.max(1e-12)).clamp(0.0, 1.0).asin() / self.half_angle()
     }
 
     fn eye(&self) -> [f32; 3] {
@@ -71,6 +125,41 @@ impl View {
             self.target[1] + self.distance * sp,
             self.target[2] + self.distance * cp * cy,
         ]
+    }
+
+    /// The model's turn for the up-axis setting.
+    pub fn model_matrix(&self) -> M4 {
+        if self.z_up {
+            // (x, y, z) → (x, z, −y): the file's Z becomes up.
+            [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, -1.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ]
+        } else {
+            IDENTITY
+        }
+    }
+
+    /// Where the gizmo's X, Y and Z axis tips land, in points from the
+    /// gizmo square's top-left corner (for labels); the square is
+    /// [`GIZMO_SIZE`] points wide, at the bottom-left of the view.
+    pub fn gizmo_tips(&self) -> [[f32; 2]; 3] {
+        let m = mat_mul(&gizmo_proj(), &mat_mul(&self.rotation_only(), &self.model_matrix()));
+        let s = GIZMO_SIZE as f32;
+        [[1.15, 0.0, 0.0], [0.0, 1.15, 0.0], [0.0, 0.0, 1.15]].map(|p| {
+            let c = transform4(&m, [p[0], p[1], p[2], 1.0]);
+            [(c[0] * 0.5 + 0.5) * s, (1.0 - (c[1] * 0.5 + 0.5)) * s]
+        })
+    }
+
+    /// The camera's rotation alone (looking at the origin from its direction).
+    fn rotation_only(&self) -> M4 {
+        let e = self.eye();
+        let d = [e[0] - self.target[0], e[1] - self.target[1], e[2] - self.target[2]];
+        let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-20);
+        look_at([d[0] / l * 3.0, d[1] / l * 3.0, d[2] / l * 3.0], [0.0; 3], [0.0, 1.0, 0.0])
     }
 }
 
@@ -97,12 +186,22 @@ struct Targets {
     row: u32,
 }
 
+/// A batch of coloured lines and its uniform.
+struct Lines {
+    buffer: Option<wgpu::Buffer>,
+    count: u32,
+    uniform: wgpu::Buffer,
+    group: wgpu::BindGroup,
+}
+
 pub struct Viewer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     adapter_name: String,
     main: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    lines_depth: wgpu::RenderPipeline,
+    lines_top: wgpu::RenderPipeline,
     frame_buf: wgpu::Buffer,
     frame_layout: wgpu::BindGroupLayout,
     material_layout: wgpu::BindGroupLayout,
@@ -112,8 +211,20 @@ pub struct Viewer {
     sampler: wgpu::Sampler,
     meshes: Vec<GpuMesh>,
     materials: Vec<wgpu::BindGroup>,
-    shadow_disc: [f32; 4],
     targets: Option<Targets>,
+    /// The model as read (for posing and overlays).
+    model: Option<Model>,
+    /// Posed positions and normals per mesh (rest pose until posed).
+    posed: Vec<pose::Posed>,
+    /// Bone world transforms of the current pose.
+    bone_worlds: Vec<M4>,
+    /// The pose the vertex buffers hold.
+    applied_pose: Option<Option<(usize, f32)>>,
+    /// Overlays the line buffers were built for, and the pose.
+    built_lines: Option<(Overlays, Option<(usize, f32)>)>,
+    scene_lines: Lines,
+    top_lines: Lines,
+    gizmo_lines: Lines,
 }
 
 #[repr(C)]
@@ -126,12 +237,30 @@ struct Vertex {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct LineVertex {
+    pos: [f32; 3],
+    color: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct FrameUniform {
     view_proj: [[f32; 4]; 4],
+    model: [[f32; 4]; 4],
     camera: [f32; 4],
     sh: [[f32; 4]; 9],
     params: [f32; 4],
     shadow: [f32; 4],
+    flags: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct LineUniform {
+    view_proj: [[f32; 4]; 4],
+    model: [[f32; 4]; 4],
+    /// x: pull towards the camera (to sit on surfaces), in clip depth units.
+    params: [f32; 4],
 }
 
 #[repr(C)]
@@ -202,6 +331,10 @@ impl Viewer {
             label: Some("material"),
             entries: &[uniform(0, wgpu::ShaderStages::FRAGMENT), texture(1), sampler_entry(2)],
         });
+        let line_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("lines"),
+            entries: &[uniform(0, wgpu::ShaderStages::VERTEX)],
+        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
             bind_group_layouts: &[Some(&frame_layout), Some(&material_layout)],
@@ -212,11 +345,16 @@ impl Viewer {
             bind_group_layouts: &[Some(&frame_layout)],
             immediate_size: 0,
         });
-        let depth = |write| {
+        let lines_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&line_layout)],
+            immediate_size: 0,
+        });
+        let depth = |write, compare| {
             Some(wgpu::DepthStencilState {
                 format: DEPTH,
                 depth_write_enabled: Some(write),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                depth_compare: Some(compare),
                 stencil: Default::default(),
                 bias: Default::default(),
             })
@@ -242,11 +380,16 @@ impl Viewer {
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-            depth_stencil: depth(true),
+            depth_stencil: depth(true, wgpu::CompareFunction::LessEqual),
             multisample,
             multiview_mask: None,
             cache: None,
         });
+        let blend_target = [Some(wgpu::ColorTargetState {
+            format: COLOR,
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::ALL,
+        })];
         let shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("contact shadow"),
             layout: Some(&shadow_layout),
@@ -259,19 +402,48 @@ impl Viewer {
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
                 entry_point: Some("fs_shadow"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: COLOR,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &blend_target,
                 compilation_options: Default::default(),
             }),
             primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
-            depth_stencil: depth(false),
+            depth_stencil: depth(false, wgpu::CompareFunction::LessEqual),
             multisample,
             multiview_mask: None,
             cache: None,
         });
+        let line_pipeline = |label, compare| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&lines_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_line"),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<LineVertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x4],
+                    })],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_line"),
+                    targets: &blend_target,
+                    compilation_options: Default::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::LineList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: depth(false, compare),
+                multisample,
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let lines_depth = line_pipeline("lines on surfaces", wgpu::CompareFunction::LessEqual);
+        let lines_top = line_pipeline("lines on top", wgpu::CompareFunction::Always);
         let frame_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame"),
             size: std::mem::size_of::<FrameUniform>() as u64,
@@ -286,12 +458,32 @@ impl Viewer {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        Ok(Self {
+        let make_lines = || {
+            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("lines"),
+                size: std::mem::size_of::<LineUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("lines"),
+                layout: &line_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                }],
+            });
+            Lines { buffer: None, count: 0, uniform, group }
+        };
+        let (scene_lines, top_lines, gizmo_lines) = (make_lines(), make_lines(), make_lines());
+        let mut viewer = Self {
             device,
             queue,
             adapter_name,
             main,
             shadow,
+            lines_depth,
+            lines_top,
             frame_buf,
             frame_layout,
             material_layout,
@@ -301,13 +493,43 @@ impl Viewer {
             sampler,
             meshes: Vec::new(),
             materials: Vec::new(),
-            shadow_disc: [0.0; 4],
             targets: None,
-        })
+            model: None,
+            posed: Vec::new(),
+            bone_worlds: Vec::new(),
+            applied_pose: None,
+            built_lines: None,
+            scene_lines,
+            top_lines,
+            gizmo_lines,
+        };
+        // The gizmo's three axes never change.
+        let axes = [
+            ([1.0, 0.0, 0.0], [0.93, 0.32, 0.32, 1.0]),
+            ([0.0, 1.0, 0.0], [0.45, 0.85, 0.35, 1.0]),
+            ([0.0, 0.0, 1.0], [0.35, 0.55, 0.98, 1.0]),
+        ];
+        let gizmo: Vec<LineVertex> = axes
+            .iter()
+            .flat_map(|(d, c)| {
+                [LineVertex { pos: [0.0; 3], color: *c }, LineVertex { pos: *d, color: *c }]
+            })
+            .collect();
+        viewer.gizmo_lines.buffer = Some(viewer.line_buffer(&gizmo));
+        viewer.gizmo_lines.count = gizmo.len() as u32;
+        Ok(viewer)
     }
 
     pub fn adapter_name(&self) -> &str {
         &self.adapter_name
+    }
+
+    fn line_buffer(&self, lines: &[LineVertex]) -> wgpu::Buffer {
+        self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("lines"),
+            contents: bytemuck::cast_slice(lines),
+            usage: wgpu::BufferUsages::VERTEX,
+        })
     }
 
     /// Sets the lighting environment (a baked HDRI).
@@ -438,18 +660,12 @@ impl Viewer {
             .meshes
             .iter()
             .map(|m| {
-                let vertices: Vec<Vertex> = (0..m.positions.len())
-                    .map(|i| Vertex {
-                        pos: m.positions[i],
-                        normal: m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
-                        uv: m.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
-                    })
-                    .collect();
+                let vertices = vertices_of(m, &m.positions, &m.normals);
                 GpuMesh {
                     vertices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("vertices"),
                         contents: bytemuck::cast_slice(&vertices),
-                        usage: wgpu::BufferUsages::VERTEX,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     }),
                     indices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("indices"),
@@ -461,15 +677,154 @@ impl Viewer {
                 }
             })
             .collect();
-        // The contact shadow sits just under the model's lowest point.
-        self.shadow_disc = match model.bounds() {
-            Some((lo, hi)) => {
-                let r = ((hi[0] - lo[0]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt() * 0.6;
-                let lift = (hi[1] - lo[1]).max(r) * 0.001;
-                [(lo[0] + hi[0]) / 2.0, lo[1] - lift, (lo[2] + hi[2]) / 2.0, r.max(1e-4)]
+        self.posed =
+            model.meshes.iter().map(|m| (m.positions.clone(), m.normals.clone())).collect();
+        self.bone_worlds = pose::bone_worlds(model, None, 0.0);
+        self.model = Some(model.clone());
+        self.applied_pose = Some(None);
+        self.built_lines = None;
+    }
+
+    /// Bounds of the model as shown (posed, turned for the up axis).
+    pub fn bounds(&self, view: &View) -> Option<([f32; 3], [f32; 3])> {
+        let m = view.model_matrix();
+        let mut it = self
+            .posed
+            .iter()
+            .flat_map(|(p, _)| p.iter())
+            .filter(|p| p.iter().all(|c| c.is_finite()))
+            .map(|p| transform_point(&m, *p));
+        let first = it.next()?;
+        Some(it.fold((first, first), |(lo, hi), p| {
+            (
+                [lo[0].min(p[0]), lo[1].min(p[1]), lo[2].min(p[2])],
+                [hi[0].max(p[0]), hi[1].max(p[1]), hi[2].max(p[2])],
+            )
+        }))
+    }
+
+    /// Poses the model for `pose` (re-skinning only what moves).
+    fn apply_pose(&mut self, pose_at: Option<(usize, f32)>) {
+        if self.applied_pose == Some(pose_at) {
+            return;
+        }
+        let Some(model) = &self.model else { return };
+        let clip = pose_at.and_then(|(c, _)| model.clips.get(c));
+        let time = pose_at.map_or(0.0, |(_, t)| t);
+        self.bone_worlds = pose::bone_worlds(model, clip, time);
+        for (i, mesh) in model.meshes.iter().enumerate() {
+            let posed =
+                if clip.is_some() { pose::skin_mesh(mesh, &self.bone_worlds) } else { None };
+            let (positions, normals) =
+                posed.unwrap_or_else(|| (mesh.positions.clone(), mesh.normals.clone()));
+            let vertices = vertices_of(mesh, &positions, &normals);
+            if let Some(gpu) = self.meshes.get(i) {
+                self.queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(&vertices));
             }
-            None => [0.0; 4],
-        };
+            self.posed[i] = (positions, normals);
+        }
+        self.applied_pose = Some(pose_at);
+    }
+
+    /// Rebuilds the overlay lines when the overlays or the pose changed.
+    fn build_lines(&mut self, view: &View) {
+        let key = (view.overlays, view.pose);
+        if self.built_lines == Some(key) {
+            return;
+        }
+        let o = view.overlays;
+        let size = self
+            .bounds(&View { z_up: false, ..*view })
+            .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0f32, f32::max))
+            .unwrap_or(1.0)
+            .max(1e-6);
+        let mut surface = Vec::new();
+        let mut top = Vec::new();
+        if let Some(model) = &self.model {
+            if o.wireframe {
+                let c = [0.92, 0.93, 0.95, 0.55];
+                for (mesh, (p, _)) in model.meshes.iter().zip(&self.posed) {
+                    let mut seen = std::collections::HashSet::new();
+                    for t in mesh.indices.as_chunks::<3>().0 {
+                        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                            let key = if a < b { (a, b) } else { (b, a) };
+                            if seen.insert(key)
+                                && let (Some(pa), Some(pb)) = (p.get(a as usize), p.get(b as usize))
+                            {
+                                surface.push(LineVertex { pos: *pa, color: c });
+                                surface.push(LineVertex { pos: *pb, color: c });
+                            }
+                        }
+                    }
+                }
+            }
+            if o.normals {
+                let c = [0.35, 0.65, 1.0, 0.9];
+                let total: usize = self.posed.iter().map(|(p, _)| p.len()).sum();
+                let step = total.div_ceil(MAX_NORMALS).max(1);
+                let len = size * 0.02;
+                for (p, n) in &self.posed {
+                    for (pos, nrm) in p.iter().zip(n).step_by(step) {
+                        let tip =
+                            [pos[0] + nrm[0] * len, pos[1] + nrm[1] * len, pos[2] + nrm[2] * len];
+                        surface.push(LineVertex { pos: *pos, color: c });
+                        surface.push(LineVertex { pos: tip, color: c });
+                    }
+                }
+            }
+            if o.skeleton {
+                let c = [1.0, 0.62, 0.2, 1.0];
+                let pos = |w: &M4| [w[3][0], w[3][1], w[3][2]];
+                let any_joint = model.bones.iter().any(|b| b.joint);
+                for (i, bone) in model.bones.iter().enumerate() {
+                    if any_joint && !bone.joint {
+                        continue;
+                    }
+                    if let Some(parent) = bone.parent
+                        && (!any_joint || model.bones[parent].joint)
+                        && let (Some(a), Some(b)) =
+                            (self.bone_worlds.get(parent), self.bone_worlds.get(i))
+                    {
+                        top.push(LineVertex { pos: pos(a), color: c });
+                        top.push(LineVertex { pos: pos(b), color: c });
+                    }
+                }
+            }
+        }
+        if o.bounds
+            && let Some((lo, hi)) = self.bounds(&View { z_up: false, ..*view })
+        {
+            let c = [0.55, 1.0, 0.35, 0.9];
+            let corner = |i: usize| {
+                [
+                    if i & 1 == 0 { lo[0] } else { hi[0] },
+                    if i & 2 == 0 { lo[1] } else { hi[1] },
+                    if i & 4 == 0 { lo[2] } else { hi[2] },
+                ]
+            };
+            for (a, b) in [
+                (0, 1),
+                (2, 3),
+                (4, 5),
+                (6, 7),
+                (0, 2),
+                (1, 3),
+                (4, 6),
+                (5, 7),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ] {
+                top.push(LineVertex { pos: corner(a), color: c });
+                top.push(LineVertex { pos: corner(b), color: c });
+            }
+        }
+        self.scene_lines.count = surface.len() as u32;
+        self.scene_lines.buffer = (!surface.is_empty()).then(|| self.line_buffer(&surface));
+        self.top_lines.count = top.len() as u32;
+        self.top_lines.buffer = (!top.is_empty()).then(|| self.line_buffer(&top));
+        self.built_lines = Some(key);
     }
 
     fn upload_texture(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::TextureView {
@@ -572,16 +927,30 @@ impl Viewer {
         let Some(frame_group) = self.frame_group.clone() else {
             return Err("No lighting environment set".into());
         };
+        self.apply_pose(view.pose);
+        self.build_lines(view);
+        let model_m = view.model_matrix();
         let eye = view.eye();
         let proj =
             perspective(view.fov, w as f32 / h as f32, view.distance * 0.01, view.distance * 100.0);
         let view_m = look_at(eye, view.target, [0.0, 1.0, 0.0]);
+        let view_proj = mat_mul(&proj, &view_m);
         let mut sh = [[0.0f32; 4]; 9];
         for (dst, src) in sh.iter_mut().zip(self.sh.iter()) {
             *dst = [src[0], src[1], src[2], 0.0];
         }
+        // The contact shadow sits just under the model as shown.
+        let shadow = match self.bounds(view) {
+            Some((lo, hi)) => {
+                let r = ((hi[0] - lo[0]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt() * 0.6;
+                let lift = (hi[1] - lo[1]).max(r) * 0.001;
+                [(lo[0] + hi[0]) / 2.0, lo[1] - lift, (lo[2] + hi[2]) / 2.0, r.max(1e-4)]
+            }
+            None => [0.0; 4],
+        };
         let uniform = FrameUniform {
-            view_proj: mat_mul(&proj, &view_m),
+            view_proj,
+            model: model_m,
             camera: [eye[0], eye[1], eye[2], 1.0],
             sh,
             params: [
@@ -590,9 +959,28 @@ impl Viewer {
                 if view.true_material { 0.0 } else { 1.0 },
                 self.env_lod,
             ],
-            shadow: self.shadow_disc,
+            shadow,
+            flags: [if view.overlays.uv_checker { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&uniform));
+        let lines_uniform =
+            |pull: f32| LineUniform { view_proj, model: model_m, params: [pull, 0.0, 0.0, 0.0] };
+        self.queue.write_buffer(
+            &self.scene_lines.uniform,
+            0,
+            bytemuck::bytes_of(&lines_uniform(2e-4)),
+        );
+        self.queue.write_buffer(
+            &self.top_lines.uniform,
+            0,
+            bytemuck::bytes_of(&lines_uniform(0.0)),
+        );
+        let gizmo = LineUniform {
+            view_proj: mat_mul(&gizmo_proj(), &view.rotation_only()),
+            model: model_m,
+            params: [0.0; 4],
+        };
+        self.queue.write_buffer(&self.gizmo_lines.uniform, 0, bytemuck::bytes_of(&gizmo));
         let bg = view.background;
         self.targets(w, h);
         let t = self.targets.as_ref().expect("made above");
@@ -632,9 +1020,29 @@ impl Viewer {
                 pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..m.count, 0, 0..1);
             }
-            if self.shadow_disc[3] > 0.0 {
+            if shadow[3] > 0.0 {
                 pass.set_pipeline(&self.shadow);
                 pass.draw(0..6, 0..1);
+            }
+            for (lines, pipeline) in
+                [(&self.scene_lines, &self.lines_depth), (&self.top_lines, &self.lines_top)]
+            {
+                if let Some(buffer) = &lines.buffer {
+                    pass.set_pipeline(pipeline);
+                    pass.set_bind_group(0, &lines.group, &[]);
+                    pass.set_vertex_buffer(0, buffer.slice(..));
+                    pass.draw(0..lines.count, 0..1);
+                }
+            }
+            if view.overlays.gizmo
+                && let Some(buffer) = &self.gizmo_lines.buffer
+            {
+                let side = (GIZMO_SIZE as f32 * view.scale.max(0.5)).min(w as f32).min(h as f32);
+                pass.set_viewport(0.0, h as f32 - side, side, side, 0.0, 1.0);
+                pass.set_pipeline(&self.lines_top);
+                pass.set_bind_group(0, &self.gizmo_lines.group, &[]);
+                pass.set_vertex_buffer(0, buffer.slice(..));
+                pass.draw(0..self.gizmo_lines.count, 0..1);
             }
         }
         encoder.copy_texture_to_buffer(
@@ -664,6 +1072,20 @@ impl Viewer {
         t.readback.unmap();
         Ok(Frame { width: w, height: h, bgra })
     }
+}
+
+fn vertices_of(
+    m: &bhippi_formats::Mesh,
+    positions: &[[f32; 3]],
+    normals: &[[f32; 3]],
+) -> Vec<Vertex> {
+    (0..positions.len())
+        .map(|i| Vertex {
+            pos: positions[i],
+            normal: normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+            uv: m.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+        })
+        .collect()
 }
 
 /// The baked HDRI for a built-in name, from the app's assets.
@@ -700,7 +1122,10 @@ fn f16_bits(v: f32) -> u16 {
     if mant & 0x1000 != 0 { half + 1 } else { half }
 }
 
-type M4 = [[f32; 4]; 4];
+pub type M4 = [[f32; 4]; 4];
+
+const IDENTITY: M4 =
+    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
 fn mat_mul(a: &M4, b: &M4) -> M4 {
     let mut out = [[0.0; 4]; 4];
@@ -710,6 +1135,26 @@ fn mat_mul(a: &M4, b: &M4) -> M4 {
         }
     }
     out
+}
+
+fn transform4(m: &M4, v: [f32; 4]) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    for (r, o) in out.iter_mut().enumerate() {
+        *o = (0..4).map(|k| m[k][r] * v[k]).sum();
+    }
+    out
+}
+
+fn transform_point(m: &M4, p: [f32; 3]) -> [f32; 3] {
+    let v = transform4(m, [p[0], p[1], p[2], 1.0]);
+    [v[0], v[1], v[2]]
+}
+
+/// The gizmo's projection: orthographic, the unit axes filling its square.
+fn gizmo_proj() -> M4 {
+    let s = 1.0 / 1.45;
+    // Depth 0..1 for z in camera space −6..0 (the camera sits 3 units away).
+    [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, -1.0 / 6.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
 }
 
 /// Right-handed perspective, depth 0..1.
@@ -749,6 +1194,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_shader_parses_and_validates() {
+        let src = include_str!("viewer.wgsl");
+        let module = match wgpu::naga::front::wgsl::parse_str(src) {
+            Ok(m) => m,
+            Err(e) => panic!("{}", e.emit_to_string(src)),
+        };
+        let mut v = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        );
+        if let Err(e) = v.validate(&module) {
+            panic!("{}", e.emit_to_string(src));
+        }
+    }
+
+    #[test]
     fn half_floats_encode_common_values() {
         assert_eq!(f16_bits(1.0), 0x3c00);
         assert_eq!(f16_bits(0.0), 0);
@@ -757,9 +1218,32 @@ mod tests {
     }
 
     #[test]
+    fn framing_fills_sixty_to_eighty_percent_of_the_view() {
+        for (w, h) in [(800, 600), (300, 900), (1920, 400)] {
+            let b = ([-1.0, 0.0, -2.0], [3.0, 2.0, 1.0]);
+            let fill = View::framing(b, w, h).sphere_fill(b);
+            assert!((0.6..=0.8).contains(&fill), "{w}x{h}: {fill}");
+        }
+    }
+
+    #[test]
     fn framing_puts_the_model_in_view() {
         let v = View::framing(([-1.0, 0.0, -1.0], [1.0, 2.0, 1.0]), 800, 600);
         assert_eq!(v.target, [0.0, 1.0, 0.0]);
         assert!(v.distance > 1.7 && v.distance < 10.0, "{}", v.distance);
+    }
+
+    #[test]
+    fn z_up_turns_the_file_z_axis_upwards() {
+        let v = View { z_up: true, ..View::framing(([0.0; 3], [1.0; 3]), 10, 10) };
+        assert_eq!(transform_point(&v.model_matrix(), [0.0, 0.0, 1.0]), [0.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn gizmo_y_tip_points_up_on_screen() {
+        let v = View::framing(([0.0; 3], [1.0; 3]), 10, 10);
+        let tips = v.gizmo_tips();
+        let centre = GIZMO_SIZE as f32 / 2.0;
+        assert!(tips[1][1] < centre, "Y is drawn above the centre: {tips:?}");
     }
 }

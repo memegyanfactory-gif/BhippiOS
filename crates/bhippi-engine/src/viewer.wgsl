@@ -6,10 +6,12 @@
 
 struct Frame {
     view_proj: mat4x4<f32>,
+    model: mat4x4<f32>,     // the up-axis turn (rotation only)
     camera: vec4<f32>,      // xyz position
     sh: array<vec4<f32>, 9>,
     params: vec4<f32>,      // x exposure, y env rotation (radians), z matte (1/0), w max env lod
     shadow: vec4<f32>,      // xyz centre, w radius
+    flags: vec4<f32>,       // x UV checker (1/0)
 };
 
 struct Material {
@@ -40,9 +42,10 @@ struct VsOut {
 @vertex
 fn vs_main(v: VsIn) -> VsOut {
     var o: VsOut;
-    o.clip = frame.view_proj * vec4<f32>(v.pos, 1.0);
-    o.world = v.pos;
-    o.normal = v.normal;
+    let world = (frame.model * vec4<f32>(v.pos, 1.0)).xyz;
+    o.clip = frame.view_proj * vec4<f32>(world, 1.0);
+    o.world = world;
+    o.normal = (frame.model * vec4<f32>(v.normal, 0.0)).xyz;
     o.uv = v.uv;
     return o;
 }
@@ -96,13 +99,21 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     if (material.params.z > 0.5) {
         albedo *= textureSample(base_tex, base_smp, i.uv).rgb;
     }
+    let checker = frame.flags.x > 0.5;
+    if (checker) {
+        // UV checker: 8 squares per unit, with a tint that shows direction.
+        let cell = floor(i.uv * 8.0);
+        let odd = (i32(cell.x) + i32(cell.y)) & 1;
+        let base = select(vec3<f32>(0.18), vec3<f32>(0.75), odd == 1);
+        albedo = base * mix(vec3<f32>(1.0), vec3<f32>(fract(i.uv.x), 0.6, fract(i.uv.y)), 0.35);
+    }
     var n = normalize(i.normal);
     if (!front) { n = -n; }
     let v = normalize(frame.camera.xyz - i.world);
     let rot = frame.params.y;
     let diffuse_light = sh_irradiance(rotate_y(n, -rot));
     var color: vec3<f32>;
-    if (frame.params.z > 0.5) {
+    if (frame.params.z > 0.5 || checker) {
         // Matte: the textures and shape read without any shine.
         color = albedo * diffuse_light;
     } else {
@@ -142,4 +153,33 @@ fn fs_shadow(i: ShadowOut) -> @location(0) vec4<f32> {
     let r = length(i.local);
     let a = 0.45 * pow(1.0 - smoothstep(0.0, 1.0, r), 2.0);
     return vec4<f32>(0.0, 0.0, 0.0, a);
+}
+
+// Overlay lines (wireframe, normals, skeleton, bounds, the axis gizmo).
+struct LineFrame {
+    view_proj: mat4x4<f32>,
+    model: mat4x4<f32>,
+    params: vec4<f32>,      // x pull towards the camera (clip depth)
+};
+
+@group(0) @binding(0) var<uniform> line_frame: LineFrame;
+
+struct LineOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) color: vec4<f32>,
+};
+
+@vertex
+fn vs_line(@location(0) pos: vec3<f32>, @location(1) color: vec4<f32>) -> LineOut {
+    var o: LineOut;
+    var c = line_frame.view_proj * (line_frame.model * vec4<f32>(pos, 1.0));
+    c.z = c.z - line_frame.params.x * c.w;
+    o.clip = c;
+    o.color = color;
+    return o;
+}
+
+@fragment
+fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
+    return i.color;
 }

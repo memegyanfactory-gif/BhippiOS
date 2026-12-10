@@ -105,6 +105,22 @@ pub enum Icon {
     FileImage,
     /// A 3D model file (a box in perspective).
     Cube,
+    /// Pause playback.
+    Pause,
+    /// A triangle mesh: wireframe.
+    Wireframe,
+    /// Arrows off a surface: vertex normals.
+    Normals,
+    /// A checkerboard: UV checker.
+    Checker,
+    /// Corner marks: the bounding box.
+    Bounds,
+    /// Joints linked by bones: the skeleton.
+    Bone,
+    /// An up arrow over a Z: the up axis.
+    AxisUp,
+    /// A sphere with a highlight: true material.
+    Shine,
     /// Two overlapping sheets: copy.
     Copy,
     Rewind,
@@ -147,7 +163,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 102] = [
+    pub const ALL: [Self; 110] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -228,6 +244,14 @@ impl Icon {
         Self::FileText,
         Self::FileImage,
         Self::Cube,
+        Self::Pause,
+        Self::Wireframe,
+        Self::Normals,
+        Self::Checker,
+        Self::Bounds,
+        Self::Bone,
+        Self::AxisUp,
+        Self::Shine,
         Self::Copy,
         Self::Rewind,
         Self::Fork,
@@ -336,6 +360,14 @@ impl Icon {
             Self::FileText => "file-text",
             Self::FileImage => "file-image",
             Self::Cube => "cube",
+            Self::Pause => "pause",
+            Self::Wireframe => "wireframe",
+            Self::Normals => "normals",
+            Self::Checker => "checker",
+            Self::Bounds => "bounds",
+            Self::Bone => "bone",
+            Self::AxisUp => "axis-up",
+            Self::Shine => "shine",
             Self::Copy => "copy",
             Self::Rewind => "rewind",
             Self::Fork => "fork",
@@ -560,6 +592,30 @@ impl Icon {
             }
             Self::FileText => {
                 r#"<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/>"#
+            }
+            Self::Pause => {
+                r#"<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>"#
+            }
+            Self::Wireframe => {
+                r#"<path d="M3 20 12 4l9 16Z"/><path d="M7.5 12h9"/><path d="M12 20 7.5 12"/><path d="m12 20 4.5-8"/>"#
+            }
+            Self::Normals => {
+                r#"<path d="M3 20h18"/><path d="M7 20V9"/><path d="m4.5 11.5 2.5-2.5 2.5 2.5"/><path d="M17 20V6"/><path d="m14.5 8.5 2.5-2.5 2.5 2.5"/>"#
+            }
+            Self::Checker => {
+                r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h6V3"/><path d="M9 9h6v6H9z"/><path d="M15 15h6"/><path d="M15 21v-6"/><path d="M15 3v6h6"/><path d="M3 15h6v6"/>"#
+            }
+            Self::Bounds => {
+                r#"<path d="M3 8V5a2 2 0 0 1 2-2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/><path d="M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/>"#
+            }
+            Self::Bone => {
+                r#"<circle cx="12" cy="4.5" r="2"/><circle cx="6" cy="12" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="12" cy="19.5" r="2"/><path d="M10.6 6 7.4 10.5"/><path d="m13.4 6 3.2 4.5"/><path d="M12 6.5v11"/>"#
+            }
+            Self::AxisUp => {
+                r#"<path d="M12 3v9"/><path d="m8.5 6.5 3.5-3.5 3.5 3.5"/><path d="M8 15h8l-8 6h8"/>"#
+            }
+            Self::Shine => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="M8 9.5a4.5 4.5 0 0 1 3-2.5"/><circle cx="8.6" cy="7.9" r="0.6" fill="currentColor"/>"#
             }
             Self::Cube => {
                 r#"<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>"#
