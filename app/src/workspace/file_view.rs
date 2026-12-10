@@ -768,6 +768,9 @@ impl Workspace {
                         .bottom_0()
                         .left(px(-GRIP / 2.))
                         .w(px(GRIP))
+                        // Over the body's edge: presses stay on the grip
+                        // (a 3D view below would turn its model).
+                        .occlude()
                         .cursor(gpui::CursorStyle::ResizeColumn)
                         .hover({
                             let ring = theme.focus_ring;
@@ -1245,6 +1248,27 @@ impl Workspace {
     }
 }
 
+/// The line under a 3D view: how to move around it.
+const MODEL_HINT: &str = "3D model \u{b7} drag to turn \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} F to frame";
+
+/// The hint line under a 3D view shown outside the side view (the Files
+/// pane), drawn like the side view's footer.
+pub(super) fn model_hint(theme: &Theme) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .h(px(FOOTER_H))
+        .px(px(PANEL_HEADER_PAD))
+        .pr(px(64.))
+        .border_t_1()
+        .border_color(theme.border)
+        .text_size(px(TEXT_META))
+        .text_color(theme.text_faint)
+        .child(div().min_w_0().ellipsis().child(MODEL_HINT))
+        .into_any_element()
+}
+
 /// The footer: the file's language, lines, line endings and encoding.
 fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>) -> AnyElement {
     let text = match &view.content {
@@ -1262,7 +1286,7 @@ fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>
             )
         }
         Content::Image => "Image".to_string(),
-        Content::Model(_) => "3D model \u{b7} drag to turn \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} F to frame".to_string(),
+        Content::Model(_) => MODEL_HINT.to_string(),
         Content::Missing => "Not on disk".to_string(),
         _ => String::new(),
     };

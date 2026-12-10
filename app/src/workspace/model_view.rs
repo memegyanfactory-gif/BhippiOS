@@ -101,6 +101,8 @@ pub struct ModelView {
     has_bones: bool,
     /// The animation list is open.
     clip_menu: bool,
+    /// A clip was chosen: its pose shows even at the start, while paused.
+    posed: bool,
     /// The shapes show; their textures are still being read.
     refining: bool,
 }
@@ -232,6 +234,7 @@ impl ModelView {
             last_tick: Instant::now(),
             has_bones: false,
             clip_menu: false,
+            posed: false,
             refining: false,
         }
     }
@@ -260,10 +263,27 @@ impl ModelView {
         }
         self.stats = Some(l.stats);
         self.warnings = l.warnings;
+        // The finished model after an early look keeps the chosen clip.
+        if self.clip >= l.clips.len() {
+            self.clip = 0;
+            self.time = 0.0;
+        }
         self.clips = l.clips;
         self.has_bones = l.has_bones;
         self.load = Load::Ready;
         self.refining = !finished;
+        // Smoke screenshots: BHIPPI_SMOKE_CLIP picks a clip or opens the list.
+        if finished && crate::smoke::showing("viewer-files") {
+            match std::env::var("BHIPPI_SMOKE_CLIP").ok().as_deref() {
+                Some("menu") => self.clip_menu = true,
+                Some(n) => {
+                    if let Ok(i) = n.parse() {
+                        self.choose_clip(i, cx);
+                    }
+                }
+                None => {}
+            }
+        }
         // The smoke run's animated key: playing, skeleton shown.
         if finished && crate::smoke::showing("viewer-fbx-anim") {
             if let (Some(v), Some(g)) = (self.view.as_mut(), self.goal.as_mut()) {
@@ -287,7 +307,23 @@ impl ModelView {
     /// The pose the view should show: the chosen clip at the play head.
     fn pose(&self) -> Option<(usize, f32)> {
         let c = self.clips.get(self.clip)?;
-        (self.playing || self.time > 0.0).then_some((c.index, self.time))
+        (self.playing || self.posed || self.time > 0.0).then_some((c.index, self.time))
+    }
+
+    /// Switches to clip `i` from its start; a playing clip keeps playing.
+    fn choose_clip(&mut self, i: usize, cx: &mut Context<Self>) {
+        if i >= self.clips.len() {
+            return;
+        }
+        self.clip = i;
+        self.time = 0.0;
+        self.posed = true;
+        self.clip_menu = false;
+        if self.playing {
+            self.start_ticking(cx);
+        }
+        self.request_render(cx);
+        cx.notify();
     }
 
     /// Renders the current view on the background thread; a change while
@@ -424,6 +460,13 @@ impl ModelView {
     }
 
     fn mouse_move(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // A divider or window being dragged (GPUI's drag) never turns the
+        // model, even when its press also landed here.
+        if cx.has_active_drag() {
+            self.drag = None;
+            self.scrubbing = false;
+            return;
+        }
         if self.scrubbing {
             if e.pressed_button.is_none() {
                 self.scrubbing = false;
@@ -606,6 +649,27 @@ fn card(theme: &Theme) -> gpui::Div {
         .shadow_md()
 }
 
+/// Presses on a floating card stay on it: they never reach the picture
+/// below (which would close the clip list before its row is clicked, or
+/// start turning the model under a button).
+fn own_presses<E: InteractiveElement>(e: E) -> E {
+    e.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+}
+
+/// The playback card's widest size, and the narrowest it is drawn beside
+/// the axis gizmo (narrower panes lift it above the gizmo).
+const PLAYBACK_MAX: f32 = 520.;
+const PLAYBACK_MIN_BESIDE: f32 = 360.;
+/// Below these card widths the time, then the speed, are left out.
+const PLAYBACK_TIME_MIN: f32 = 340.;
+const PLAYBACK_SPEED_MIN: f32 = 240.;
+/// A viewer narrower than this puts the toolbar above the stats card; one
+/// narrower than `STATS_MIN_VIEW` leaves the stats card out.
+const TOP_ROW_MIN: f32 = 480.;
+const STATS_MIN_VIEW: f32 = 280.;
+
 /// A square icon button; `on` shows it pressed in the accent colour.
 fn icon_button(
     id: impl Into<gpui::ElementId>,
@@ -708,7 +772,13 @@ impl ModelView {
                     }),
                 )
             };
-        let mut bar = card(theme).flex().items_center().p(px(3.));
+        let mut bar = own_presses(card(theme).id("model-toolbar"))
+            .flex()
+            .flex_wrap()
+            .max_w_full()
+            .justify_end()
+            .items_center()
+            .p(px(3.));
         for b in show {
             bar = bar.child(button(b, cx));
         }
@@ -761,7 +831,7 @@ impl ModelView {
                 .child(div().text_color(theme.text_muted).child(w.clone()))
         });
         Some(
-            card(theme)
+            own_presses(card(theme).id("model-stats"))
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -784,8 +854,15 @@ impl ModelView {
         )
     }
 
-    fn playback(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    /// The playback card, `width` wide at most.
+    fn playback(
+        &self,
+        width: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
         let c = self.clips.get(self.clip)?;
+        let (show_time, show_speed) = (width >= PLAYBACK_TIME_MIN, width >= PLAYBACK_SPEED_MIN);
         let frac = (self.time / c.duration.max(1e-3)).clamp(0.0, 1.0);
         let placed = self.scrub_bar.clone();
         let (accent, track) = (theme.accent, theme.bg_active);
@@ -833,7 +910,7 @@ impl ModelView {
             );
         let many = self.clips.len() > 1;
         let clip_pill = pill("model-clip", theme)
-            .max_w(px(160.))
+            .max_w(px(if show_time { 160. } else { 110. }))
             .child(
                 div().overflow_hidden().text_ellipsis().whitespace_nowrap().child(c.name.clone()),
             )
@@ -852,7 +929,8 @@ impl ModelView {
                 }
             }));
         Some(
-            card(theme)
+            own_presses(card(theme).id("model-playback"))
+                .w_full()
                 .flex()
                 .items_center()
                 .gap(px(SPACE_SM))
@@ -874,23 +952,27 @@ impl ModelView {
                 )
                 .child(clip_pill)
                 .child(scrub)
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(TEXT_META))
-                        .font_family(bhippi_ui::theme::mono_family(cx))
-                        .text_color(theme.text_muted)
-                        .child(format!("{} / {}", clock(self.time), clock(c.duration))),
-                )
-                .child(
-                    pill("model-speed", theme)
-                        .child(format!("{}\u{d7}", SPEEDS[self.speed]))
-                        .tooltip(bhippi_ui::kit::tooltip("Playback speed"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.speed = (this.speed + 1) % SPEEDS.len();
-                            cx.notify();
-                        })),
-                ),
+                .when(show_time, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(TEXT_META))
+                            .font_family(bhippi_ui::theme::mono_family(cx))
+                            .text_color(theme.text_muted)
+                            .child(format!("{} / {}", clock(self.time), clock(c.duration))),
+                    )
+                })
+                .when(show_speed, |d| {
+                    d.child(
+                        pill("model-speed", theme)
+                            .child(format!("{}\u{d7}", SPEEDS[self.speed]))
+                            .tooltip(bhippi_ui::kit::tooltip("Playback speed"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.speed = (this.speed + 1) % SPEEDS.len();
+                                cx.notify();
+                            })),
+                    )
+                }),
         )
     }
 
@@ -916,21 +998,15 @@ impl ModelView {
                 .when(chosen, |d| d.bg(theme.bg_active))
                 .child(div().text_color(theme.text).child(c.name.clone()))
                 .child(div().text_color(theme.text_faint).child(clock(c.duration)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.clip = i;
-                    this.time = 0.0;
-                    this.clip_menu = false;
-                    this.request_render(cx);
-                    cx.notify();
-                }))
+                .on_click(cx.listener(move |this, _, _, cx| this.choose_clip(i, cx)))
         });
         Some(
-            card(theme)
-                .id("model-clip-menu")
+            own_presses(card(theme).id("model-clip-menu"))
                 .flex()
                 .flex_col()
                 .p(px(SPACE_XS))
-                .min_w(px(200.))
+                .min_w(px(160.))
+                .max_w_full()
                 .max_h(px(240.))
                 .overflow_y_scroll()
                 .text_size(px(TEXT_META))
@@ -1089,22 +1165,26 @@ impl Render for ModelView {
         }));
         let ready = matches!(self.load, Load::Ready);
         let gap = px(SPACE_SM);
+        // Wide: stats card left, toolbar right. Narrow: the toolbar (which
+        // wraps) above the stats card; very narrow: no stats card.
+        let width = self.area.get().map_or(f32::MAX, |(b, _)| f32::from(b.size.width));
         let top = ready.then(|| {
-            div()
-                .absolute()
-                .top(gap)
-                .left(gap)
-                .right(gap)
-                .flex()
-                .items_start()
-                .justify_between()
-                .gap(gap)
-                .children(self.stats_card(&theme))
-                .child(div().flex_1())
-                .child(self.toolbar(&theme, cx))
+            let stats = (width >= STATS_MIN_VIEW).then(|| self.stats_card(&theme)).flatten();
+            let row = div().absolute().top(gap).left(gap).right(gap).flex().gap(gap);
+            if width >= TOP_ROW_MIN {
+                row.items_start()
+                    .justify_between()
+                    .children(stats)
+                    .child(div().flex_1())
+                    .child(self.toolbar(&theme, cx))
+            } else {
+                row.flex_col()
+                    .items_end()
+                    .child(self.toolbar(&theme, cx))
+                    .child(div().w_full().flex().children(stats))
+            }
         });
         // Axis letters beside the gizmo's tips (bottom-left corner).
-        let lift = if ready && !self.clips.is_empty() { 52.0 } else { 0.0 };
         let labels = self.view.filter(|v| ready && v.overlays.gizmo).map(|v| {
             let tips = v.gizmo_tips();
             let colours = [gpui::rgb(0xee5252), gpui::rgb(0x73d959), gpui::rgb(0x598cfa)];
@@ -1129,24 +1209,33 @@ impl Render for ModelView {
         });
         let menu =
             if ready { self.clip_menu(&theme, cx).map(|m| m.into_any_element()) } else { None };
+        // The playback card: centred, at most PLAYBACK_MAX wide, as far
+        // from the right edge as the gizmo takes on the left; a narrow pane
+        // lifts it above the gizmo with small even gaps.
+        let gizmo = GIZMO_SIZE as f32;
+        let (side, lift) = if width - 2.0 * gizmo >= PLAYBACK_MIN_BESIDE {
+            (px(gizmo), gap)
+        } else {
+            (gap, px(gizmo))
+        };
+        let card_width = (width - 2.0 * f32::from(side)).min(PLAYBACK_MAX);
         let bottom = if ready {
-            self.playback(&theme, cx).map(|p| {
-                div()
-                    .absolute()
-                    .bottom(gap)
-                    .left(px(GIZMO_SIZE as f32))
-                    .right(gap)
-                    .flex()
-                    .flex_col()
-                    .items_start()
-                    .gap(px(SPACE_XS))
-                    .children(menu)
-                    .child(div().w_full().child(p))
+            self.playback(card_width, &theme, cx).map(|p| {
+                div().absolute().bottom(lift).left(side).right(side).flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(px(PLAYBACK_MAX))
+                        .flex()
+                        .flex_col()
+                        .items_start()
+                        .gap(px(SPACE_XS))
+                        .children(menu)
+                        .child(p),
+                )
             })
         } else {
             None
         };
-        let _ = lift;
         div()
             .size_full()
             .flex()

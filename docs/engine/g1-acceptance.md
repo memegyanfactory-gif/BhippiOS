@@ -36,5 +36,6 @@ Each line becomes an automated test unless marked *manual*.
 
 ## Integration
 - [x] A20 Clicking a 3D file in Files opens the viewer, not the code editor; a 3D file card in chat opens it in the side view. — evidence: Files `open_file` sends 3D files to the side view's viewer; chat cards use `FileKind::Model3D` (smoke `viewer-model`, 2026-12-10).
+  - Note (owner, 2026-12-10): a 3D file clicked in Files now shows in the Files pane's own reading area instead of the side view (no extra panel); chat cards still open the side view. The text above is kept as approved; see engine plan G1.17a.
 - [ ] A21 Smoke keys `viewer-gltf`, `viewer-fbx-anim`, `viewer-untextured`, `viewer-large` render (manual check of screenshots by the owner).
   Smoke keys added (2026-12-10): `viewer-gltf`, `viewer-fbx-anim`, `viewer-untextured`, `viewer-large` (files from target/corpus, or `BHIPPI_SMOKE_MODEL`). Waiting for the owner's look.

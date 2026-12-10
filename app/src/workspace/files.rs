@@ -11,7 +11,10 @@ use bhippi_editor::{EditorPanel, PanelEvent};
 use bhippi_git::Change;
 use bhippi_terminal::TabId;
 use bhippi_ui::icons::{Icon, icon};
-use bhippi_ui::theme::{BUTTON_H, RADIUS_SM, TEXT_META, TEXT_UI, TOOLBAR_H, Theme, mono_family};
+use bhippi_ui::theme::{
+    BUTTON_H, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, TOOLBAR_H, Theme,
+    mono_family,
+};
 use bhippi_ui::{TextInput, TextInputEvent};
 use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable, Window, div, prelude::*, px};
 
@@ -22,6 +25,14 @@ use super::{PaneTab, Workspace};
 const MAX_WALK: usize = 20_000;
 /// Width of the tree column.
 const TREE_WIDTH: f32 = 230.;
+
+/// A 3D file shown in the Files pane's reading area.
+pub struct ShownModel {
+    /// The path as opened (relative to the folder for the tree's rows).
+    pub path: String,
+    pub abs: PathBuf,
+    pub view: Entity<super::model_view::ModelView>,
+}
 
 #[derive(Default)]
 pub struct BrowserState {
@@ -37,6 +48,9 @@ pub struct BrowserState {
     pub runs: Vec<(TabId, PathBuf)>,
     /// The folder tree is hidden (Ctrl+B in the editor).
     pub tree_hidden: bool,
+    /// A 3D file shown in the reading area (in place of the editor): its
+    /// path as opened, its full path and the viewer.
+    pub model: Option<ShownModel>,
     generation: u64,
 }
 
@@ -152,18 +166,23 @@ impl Workspace {
     pub fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(dir) = self.browser.dir.clone().or_else(|| self.focused_dir()) else { return };
         self.browser.dir = Some(dir.clone());
-        // 3D files open in the 3D viewer (the side view), not as text.
+        // 3D files open in the 3D viewer right here, in place of the editor
+        // (engine plan G1.16a); chat file cards still use the side view.
         if bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D {
-            let card = bhippi_ui::file_cards::FileCard {
-                path: path.to_string(),
-                action: bhippi_ui::file_cards::FileAction::Edited,
-                counts: None,
-                lines: Vec::new(),
-                proposed: false,
-            };
-            self.open_file_view(card, Some(dir), cx);
+            for folder in ancestors(path) {
+                self.browser.open_dirs.insert(folder);
+            }
+            let abs = dir.join(path);
+            if self.browser.model.as_ref().is_none_or(|m| m.abs != abs) {
+                let file = abs.clone();
+                let view = cx.new(|cx| super::model_view::ModelView::new(file, cx));
+                self.browser.model = Some(ShownModel { path: path.to_string(), abs, view });
+            }
+            cx.notify();
             return;
         }
+        // Any other file goes to the editor; the 3D view closes.
+        self.browser.model = None;
         for folder in ancestors(path) {
             self.browser.open_dirs.insert(folder);
         }
@@ -423,7 +442,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // The tree hides only while files are open (else nothing could be opened).
-        let editing = self.browser.editor.as_ref().is_some_and(|e| e.read(cx).has_tabs());
+        let editing = self.browser.model.is_none()
+            && self.browser.editor.as_ref().is_some_and(|e| e.read(cx).has_tabs());
         let show_tree = !(self.browser.tree_hidden && editing);
         div()
             .flex()
@@ -452,8 +472,12 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         )
     }
 
-    /// The editor (tabs, code, find, problems), or the empty state.
+    /// The 3D view (when a 3D file is open), the editor (tabs, code, find,
+    /// problems), or the empty state.
     fn render_viewer(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        if let Some(model) = &self.browser.model {
+            return self.render_model(model, theme, cx);
+        }
         match &self.browser.editor {
             Some(editor) if editor.read(cx).has_tabs() => div()
                 .flex()
@@ -471,6 +495,99 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 .child(self.render_files_empty(theme, cx))
                 .into_any_element(),
         }
+    }
+
+    /// A 3D file in the reading area: a header as tall as the tree's filter
+    /// bar (name, folder; Copy path, Open folder, Close), the viewer, and
+    /// the same hint line as the side view.
+    fn render_model(
+        &self,
+        model: &ShownModel,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let shown = model.path.replace('\\', "/");
+        let (folder, name) = match shown.rfind('/') {
+            Some(at) => (shown[..at].to_string(), shown[at + 1..].to_string()),
+            None => (String::new(), shown.clone()),
+        };
+        let (copy, reveal) = (model.abs.clone(), model.abs.clone());
+        let header = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .h(px(TOOLBAR_H))
+            .pl(px(SPACE_MD + SPACE_XS))
+            .pr(px(SPACE_SM))
+            .border_b_1()
+            .border_color(theme.border)
+            .child(
+                icon(bhippi_ui::chat_view::file_icon(bhippi_ui::file_cards::FileKind::Model3D))
+                    .flex_none()
+                    .size(px(14.))
+                    .text_color(theme.text_muted),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(gpui::relative(0.7))
+                            .ellipsis()
+                            .text_size(px(TEXT_UI))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(theme.text)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .ellipsis()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(folder),
+                    ),
+            )
+            .child(
+                bhippi_ui::kit::icon_button_sm("files-model-copy", Icon::Copy, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Copy path"))
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                            copy.display().to_string(),
+                        ));
+                    }),
+            )
+            .child(
+                bhippi_ui::kit::icon_button_sm("files-model-folder", Icon::Folder, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Show in Explorer"))
+                    .on_click(move |_, _, _| crate::diagnostics::reveal(&reveal)),
+            )
+            .child(
+                bhippi_ui::kit::icon_button_sm("files-model-close", Icon::Close, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Close"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.browser.model = None;
+                        cx.notify();
+                    })),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(header)
+            .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(model.view.clone()))
+            .child(super::file_view::model_hint(theme))
+            .into_any_element()
     }
 
     /// The filter box over the folder tree.
@@ -532,8 +649,10 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 } else {
                     let changed: Vec<(&str, Change)> =
                         self.changes.files().iter().map(|f| (f.path.as_str(), f.change)).collect();
-                    let active_path =
-                        self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path());
+                    let active_path = match &self.browser.model {
+                        Some(m) => Some(m.path.clone()),
+                        None => self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path()),
+                    };
                     let active = active_path.as_deref();
                     let mut list = div().flex().flex_col().pb_2();
                     for (ix, row) in rows.into_iter().enumerate() {

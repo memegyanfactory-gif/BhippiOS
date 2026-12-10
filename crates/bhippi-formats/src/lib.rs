@@ -20,6 +20,11 @@ use std::path::Path;
 
 pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
 
+/// Names the readers' current behaviour. Change it whenever a reader's
+/// output for the same file changes (a fix or a new feature), so caches of
+/// read models (the app's model cache) never serve an older result.
+pub const READERS_TAG: &str = "usd-primitives-and-own-transform-2026-12-10";
+
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] =
     &["glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "vox", "usd", "usda", "usdc", "usdz"];

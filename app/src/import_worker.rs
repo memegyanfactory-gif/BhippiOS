@@ -105,13 +105,14 @@ mod cache {
         Some(PathBuf::from(base).join("BhippiOS").join("cache").join("models"))
     }
 
-    /// A hash of the file's bytes (and the reader version, so a reader
-    /// change never serves an old result).
+    /// A hash of the file's bytes (and the app version, the wire format and
+    /// the readers' tag, so a reader change never serves an old result).
     pub fn key(path: &Path) -> Option<String> {
         let mut f = std::fs::File::open(path).ok()?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
         h.write(env!("CARGO_PKG_VERSION").as_bytes());
         h.write(bhippi_formats::wire::FORMAT_TAG.as_bytes());
+        h.write(bhippi_formats::READERS_TAG.as_bytes());
         let mut buf = vec![0u8; 1 << 20];
         let mut total = 0u64;
         loop {

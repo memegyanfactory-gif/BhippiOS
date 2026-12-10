@@ -36,7 +36,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 | Orchestrator bubble, global hotkey | Works | Not built |
 | Tray icon, notifications | Works | Not built (menu-bar item, notification center) |
 | Updater, installer | Works | Not built (.app bundle, DMG) |
-| Game engine | G1 nearly done: 3D viewer in the side view (glTF, OBJ, FBX, STL, PLY, 3MF, VOX, USD; skins, blend shapes and animation; overlays; playback), import worker in a job object (memory budget), Settings › 3D & engine | Not tried: `bhippi-formats` and `bhippi-engine` are pure Rust + wgpu (Metal); the import worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
+| Game engine | G1 nearly done: 3D viewer in the Files pane and the side view (glTF, OBJ, FBX, STL, PLY, 3MF, VOX, USD; skins, blend shapes and animation; overlays; playback), import worker in a job object (memory budget), Settings › 3D & engine | Not tried: `bhippi-formats` and `bhippi-engine` are pure Rust + wgpu (Metal); the import worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
 
 ---
 

@@ -2,7 +2,8 @@
 //! Rust), which reads the files and composes the stage (references,
 //! payloads, variants, instancing). From the composed stage this reads:
 //! Mesh prims (polygons, normals, UVs with their interpolation and indices,
-//! left-handed orientation), every xformOp kind down the prim tree (with
+//! left-handed orientation), the primitive shapes (Sphere, Cube, Cylinder,
+//! Cone, Capsule) built as polygons, every xformOp kind down the prim tree (with
 //! `!invert!` and `!resetXformStack!`), the stage's up axis and units,
 //! display colours and UsdPreviewSurface colours, metal and roughness.
 
@@ -290,8 +291,8 @@ fn world(prim: &usd::Prim) -> M4 {
 }
 
 fn world_at(prim: &usd::Prim, time: Option<f64>) -> M4 {
-    let mut chain = vec![prim.clone()];
-    chain.extend(prim.ancestors());
+    // `ancestors` starts with the prim itself.
+    let chain: Vec<usd::Prim> = prim.ancestors().collect();
     let mut m = I4;
     for p in chain.iter().rev() {
         let (l, reset) = local(p, time);
@@ -381,10 +382,12 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     for p in &paths {
         let Ok(prim) = stage.prim(p.clone()) else { continue };
         let Ok(Some(t)) = prim.type_name() else { continue };
-        if t.as_str() != "Mesh" {
-            continue;
-        }
-        if let Some(b) = mesh(&prim, &root, &mut material_of, &mut out) {
+        let g = match t.as_str() {
+            "Mesh" => geom(&prim),
+            "Sphere" | "Cube" | "Cylinder" | "Cone" | "Capsule" => shape(&prim, t.as_str()),
+            _ => continue,
+        };
+        if let Some(b) = g.and_then(|g| mesh(&prim, g, &root, &mut material_of, &mut out)) {
             built.push((prim, b));
         }
     }
@@ -402,8 +405,8 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let _ = stage.traverse(usd::PrimPredicate::ALL, |p| all.push(p.clone()));
         for p in all.iter().filter(|p| !paths.contains(p)) {
             let Ok(prim) = stage.prim(p.clone()) else { continue };
-            if value(&prim, "points").is_some()
-                && let Some(b) = mesh(&prim, &root, &mut material_of, &mut out)
+            if let Some(g) = geom(&prim)
+                && let Some(b) = mesh(&prim, g, &root, &mut material_of, &mut out)
             {
                 out.meshes.push(b.mesh);
             }
@@ -432,12 +435,18 @@ struct Built {
     local_normals: Vec<[f32; 3]>,
 }
 
-fn mesh(
-    prim: &usd::Prim,
-    root: &M4,
-    material_of: &mut HashMap<String, usize>,
-    out: &mut Model,
-) -> Option<Built> {
+/// A prim's polygons in its own space, as a Mesh prim holds them.
+struct Geom {
+    points: Vec<[f32; 3]>,
+    counts: Vec<i64>,
+    indices: Vec<i64>,
+    left: bool,
+    normals: Option<Primvar<[f32; 3]>>,
+    st: Option<Primvar<[f32; 2]>>,
+}
+
+/// A Mesh prim's polygons, normals and UVs.
+fn geom(prim: &usd::Prim) -> Option<Geom> {
     let points = value(prim, "points").and_then(|v| vec3s(&v))?;
     let counts = value(prim, "faceVertexCounts").and_then(|v| ints(&v))?;
     let indices = value(prim, "faceVertexIndices").and_then(|v| ints(&v))?;
@@ -447,6 +456,193 @@ fn mesh(
     let st = primvar(prim, "primvars:st", vec2s, "faceVarying")
         .or_else(|| primvar(prim, "primvars:uv", vec2s, "faceVarying"))
         .or_else(|| primvar(prim, "primvars:st0", vec2s, "faceVarying"));
+    Some(Geom { points, counts, indices, left, normals, st })
+}
+
+/// Polygons built up one corner at a time (for the primitive shapes).
+#[derive(Default)]
+struct Shape {
+    points: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    uvs: Vec<[f32; 2]>,
+    counts: Vec<i64>,
+    indices: Vec<i64>,
+}
+
+impl Shape {
+    /// Adds a point with its normal and UV; returns its number.
+    fn vert(&mut self, p: [f64; 3], n: [f64; 3], uv: [f64; 2]) -> i64 {
+        self.points.push(p.map(|x| x as f32));
+        self.normals.push(n.map(|x| x as f32));
+        self.uvs.push(uv.map(|x| x as f32));
+        self.points.len() as i64 - 1
+    }
+
+    /// Adds a face (counter-clockwise seen from outside).
+    fn face(&mut self, corners: &[i64]) {
+        self.counts.push(corners.len() as i64);
+        self.indices.extend_from_slice(corners);
+    }
+
+    /// A surface of revolution round the w axis: rows from top to bottom,
+    /// each (distance from the axis, height, normal across, normal along,
+    /// v). A row at distance 0 closes the surface with triangles.
+    fn lathe(&mut self, rows: &[(f64, f64, f64, f64, f64)], segments: usize, point: Frame) {
+        let first = self.points.len() as i64;
+        let cols = segments + 1;
+        for &(r, w, nr, nw, v) in rows {
+            for j in 0..cols {
+                let a = std::f64::consts::TAU * j as f64 / segments as f64;
+                let (s, c) = a.sin_cos();
+                let u = j as f64 / segments as f64;
+                self.vert(point([r * c, r * s, w]), point([nr * c, nr * s, nw]), [u, v]);
+            }
+        }
+        let at = |i: usize, j: usize| first + (i * cols + j) as i64;
+        for i in 0..rows.len().saturating_sub(1) {
+            for j in 0..segments {
+                let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+                if rows[i].0 == 0.0 {
+                    self.face(&[a, b, c]);
+                } else if rows[i + 1].0 == 0.0 {
+                    self.face(&[a, b, d]);
+                } else {
+                    self.face(&[a, b, c, d]);
+                }
+            }
+        }
+    }
+
+    /// A flat round cap at height `w`, facing +w (`up`) or -w.
+    fn disc(&mut self, r: f64, w: f64, up: bool, segments: usize, point: Frame) {
+        let n = point([0.0, 0.0, if up { 1.0 } else { -1.0 }]);
+        let mut ring: Vec<i64> = (0..segments)
+            .map(|j| {
+                let a = std::f64::consts::TAU * j as f64 / segments as f64;
+                let (s, c) = a.sin_cos();
+                self.vert(point([r * c, r * s, w]), n, [0.5 + 0.5 * c, 0.5 + 0.5 * s])
+            })
+            .collect();
+        if !up {
+            ring.reverse();
+        }
+        self.face(&ring);
+    }
+}
+
+/// Places a point given along the w axis onto the shape's own axis.
+type Frame = fn([f64; 3]) -> [f64; 3];
+
+/// Around the edge of the round shapes.
+const SEGMENTS: usize = 32;
+/// Pole to pole on a sphere (half of them on each end of a capsule).
+const RINGS: usize = 16;
+
+/// A UsdGeom primitive (Sphere, Cube, Cylinder, Cone, Capsule) as
+/// polygons, centred on the origin, from its schema attributes and their
+/// defaults: smooth normals on curved parts, flat on caps and cube faces.
+fn shape(prim: &usd::Prim, kind: &str) -> Option<Geom> {
+    let num = |name: &str, default: f64| {
+        value(prim, name).and_then(|v| scalar(&v)).filter(|x| x.is_finite()).unwrap_or(default)
+    };
+    // Rotations (cyclic swaps) from the w axis onto X, Y or Z.
+    let point: Frame = match value(prim, "axis").and_then(|v| token(&v)).as_deref() {
+        Some("X") => |p| [p[2], p[0], p[1]],
+        Some("Y") => |p| [p[1], p[2], p[0]],
+        _ => |p| p,
+    };
+    let mut s = Shape::default();
+    let quarter = RINGS / 2;
+    let arc = |i: usize| std::f64::consts::PI * i as f64 / RINGS as f64;
+    match kind {
+        "Sphere" => {
+            let r = num("radius", 1.0);
+            let rows: Vec<_> = (0..=RINGS)
+                .map(|i| {
+                    let (sn, cs) = arc(i).sin_cos();
+                    let sn = if i == 0 || i == RINGS { 0.0 } else { sn };
+                    (r * sn, r * cs, sn, cs, 1.0 - i as f64 / RINGS as f64)
+                })
+                .collect();
+            s.lathe(&rows, SEGMENTS, point);
+        }
+        "Capsule" => {
+            let (r, h) = (num("radius", 0.5), num("height", 1.0));
+            // Top half-sphere, the straight part, bottom half-sphere; v by
+            // length along the outline.
+            let length = std::f64::consts::PI * r + h;
+            let mut rows = Vec::new();
+            for (range, w, before) in [(0..=quarter, h / 2.0, 0.0), (quarter..=RINGS, -h / 2.0, h)]
+            {
+                for i in range {
+                    let (sn, cs) = arc(i).sin_cos();
+                    let sn = if i == 0 || i == RINGS { 0.0 } else { sn };
+                    let along = r * arc(i) + before;
+                    let v = if length > 0.0 { 1.0 - along / length } else { 0.0 };
+                    rows.push((r * sn, w + r * cs, sn, cs, v));
+                }
+            }
+            s.lathe(&rows, SEGMENTS, point);
+        }
+        "Cylinder" => {
+            let (r, h) = (num("radius", 1.0), num("height", 2.0));
+            s.lathe(&[(r, h / 2.0, 1.0, 0.0, 1.0), (r, -h / 2.0, 1.0, 0.0, 0.0)], SEGMENTS, point);
+            s.disc(r, h / 2.0, true, SEGMENTS, point);
+            s.disc(r, -h / 2.0, false, SEGMENTS, point);
+        }
+        "Cone" => {
+            let (r, h) = (num("radius", 1.0), num("height", 2.0));
+            // The side's normal leans up by the slope.
+            let l = (h * h + r * r).sqrt().max(1e-20);
+            let (nr, nw) = (h / l, r / l);
+            s.lathe(&[(0.0, h / 2.0, nr, nw, 1.0), (r, -h / 2.0, nr, nw, 0.0)], SEGMENTS, point);
+            s.disc(r, -h / 2.0, false, SEGMENTS, point);
+        }
+        "Cube" => {
+            let half = num("size", 2.0) / 2.0;
+            for a in 0..3 {
+                for sign in [1.0, -1.0] {
+                    // Two in-face directions u × v = the face's axis.
+                    let (ua, va) = ((a + 1) % 3, (a + 2) % 3);
+                    let mut n = [0.0; 3];
+                    n[a] = sign;
+                    let corner = |du: f64, dv: f64| {
+                        let mut p = [0.0; 3];
+                        p[a] = sign * half;
+                        p[ua] = du * half;
+                        p[va] = dv * half;
+                        p
+                    };
+                    let mut quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+                        .map(|(du, dv)| (corner(du, dv), [(du + 1.0) / 2.0, (dv + 1.0) / 2.0]));
+                    if sign < 0.0 {
+                        quad.reverse();
+                    }
+                    let ids = quad.map(|(p, uv)| s.vert(p, n, uv));
+                    s.face(&ids);
+                }
+            }
+        }
+        _ => return None,
+    }
+    Some(Geom {
+        points: s.points,
+        counts: s.counts,
+        indices: s.indices,
+        left: false,
+        normals: Some(Primvar { values: s.normals, indices: None, interpolation: "vertex".into() }),
+        st: Some(Primvar { values: s.uvs, indices: None, interpolation: "vertex".into() }),
+    })
+}
+
+fn mesh(
+    prim: &usd::Prim,
+    g: Geom,
+    root: &M4,
+    material_of: &mut HashMap<String, usize>,
+    out: &mut Model,
+) -> Option<Built> {
+    let Geom { points, counts, indices, left, normals, st } = g;
     let world = mul(root, &world(prim));
     let nworld = normal_matrix(&world);
     let flip = (det3(&world) < 0.0) != left;
@@ -1063,5 +1259,179 @@ def Xform "World" (
         let (lo, hi) = m.bounds().unwrap();
         assert!((lo[0] - 10.0).abs() < 1e-5 && (hi[0] - 11.0).abs() < 1e-5, "{lo:?} {hi:?}");
         assert!((hi[1] - lo[1]).abs() < 1e-5, "flat: {lo:?} {hi:?}");
+    }
+
+    /// Reads a .usda text (metres, Y up) through a temp file.
+    fn read_text(name: &str, body: &str) -> crate::model::Model {
+        let path = std::env::temp_dir()
+            .join(format!("bhippi-usd-prim-{name}-{}.usda", std::process::id()));
+        let text = format!("#usda 1.0\n(\n    metersPerUnit = 1\n    upAxis = \"Y\"\n)\n{body}");
+        std::fs::write(&path, text).unwrap();
+        let m = crate::read(&path);
+        std::fs::remove_file(&path).ok();
+        m.unwrap()
+    }
+
+    fn near(a: [f32; 3], b: [f32; 3]) -> bool {
+        (0..3).all(|k| (a[k] - b[k]).abs() < 1e-4)
+    }
+
+    /// Every triangle faces the way its corners' normals do (outwards).
+    fn faces_out(m: &crate::model::Model) {
+        for mesh in &m.meshes {
+            for t in mesh.indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+                let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let g = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
+                if g.iter().map(|x| x * x).sum::<f32>() < 1e-12 {
+                    continue;
+                }
+                let n: f32 = t
+                    .iter()
+                    .map(|&i| {
+                        let n = mesh.normals[i as usize];
+                        n[0] * g[0] + n[1] * g[1] + n[2] * g[2]
+                    })
+                    .sum();
+                assert!(n > 0.0, "{}: a triangle faces inwards", mesh.name);
+            }
+        }
+    }
+
+    #[test]
+    fn a_sphere_of_radius_two() {
+        let m = read_text("sphere", "def Sphere \"Ball\"\n{\n    double radius = 2\n}\n");
+        assert_eq!(m.meshes.len(), 1);
+        // 32 segments × 16 rings, the pole rows as triangles.
+        assert_eq!(m.stats.triangles, 960);
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(near(lo, [-2.0; 3]) && near(hi, [2.0; 3]), "{lo:?} {hi:?}");
+        let mesh = &m.meshes[0];
+        assert_eq!(mesh.uvs.len(), mesh.positions.len());
+        // Smooth: each normal points away from the centre.
+        for (p, n) in mesh.positions.iter().zip(&mesh.normals) {
+            assert!(near(*n, p.map(|x| x / 2.0)), "{p:?} {n:?}");
+        }
+        faces_out(&m);
+    }
+
+    #[test]
+    fn primitive_defaults_follow_the_schema() {
+        // Sphere r 1, Cube size 2, Cylinder and Cone r 1 h 2, Capsule r 0.5
+        // h 1 (+ its ends), all along Z.
+        for (kind, tris, hi) in [
+            ("Sphere", 960, [1.0, 1.0, 1.0]),
+            ("Cube", 12, [1.0, 1.0, 1.0]),
+            ("Cylinder", 124, [1.0, 1.0, 1.0]),
+            ("Cone", 62, [1.0, 1.0, 1.0]),
+            ("Capsule", 1024, [0.5, 0.5, 1.0]),
+        ] {
+            let m =
+                read_text(&format!("default-{kind}"), &format!("def {kind} \"Shape\"\n{{\n}}\n"));
+            assert_eq!(m.stats.triangles, tris, "{kind}");
+            let (lo, top) = m.bounds().unwrap();
+            assert!(near(top, hi) && near(lo, hi.map(|x| -x)), "{kind}: {lo:?} {top:?}");
+            assert_eq!(m.meshes[0].uvs.len(), m.meshes[0].positions.len(), "{kind}");
+            faces_out(&m);
+        }
+    }
+
+    #[test]
+    fn primitive_sizes_and_axes() {
+        let m = read_text("cube", "def Cube \"Box\"\n{\n    double size = 2\n}\n");
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(near(lo, [-1.0; 3]) && near(hi, [1.0; 3]), "{lo:?} {hi:?}");
+        // Flat faces: 6 × 4 corners, each normal along an axis.
+        assert_eq!(m.meshes[0].positions.len(), 24);
+        assert_eq!(m.stats.quads, 6);
+        let m = read_text(
+            "cylinder",
+            "def Cylinder \"Can\"\n{\n    uniform token axis = \"X\"\n    double height = 4\n    double radius = 1\n}\n",
+        );
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(near(lo, [-2.0, -1.0, -1.0]) && near(hi, [2.0, 1.0, 1.0]), "{lo:?} {hi:?}");
+        faces_out(&m);
+        let m = read_text(
+            "cone",
+            "def Cone \"Tip\"\n{\n    uniform token axis = \"Y\"\n    double height = 3\n    double radius = 0.5\n}\n",
+        );
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(near(lo, [-0.5, -1.5, -0.5]) && near(hi, [0.5, 1.5, 0.5]), "{lo:?} {hi:?}");
+        // The point is at the top (+Y).
+        let top = m.meshes[0].positions.iter().filter(|p| p[1] > 1.49).count();
+        assert!(
+            top > 0
+                && m.meshes[0].positions.iter().filter(|p| p[1] > 1.49).all(|p| p[0].abs() < 1e-5)
+        );
+        faces_out(&m);
+        let m = read_text(
+            "capsule",
+            "def Capsule \"Pill\"\n{\n    uniform token axis = \"Y\"\n    double height = 2\n    double radius = 1\n}\n",
+        );
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(near(lo, [-1.0, -2.0, -1.0]) && near(hi, [1.0, 2.0, 1.0]), "{lo:?} {hi:?}");
+        faces_out(&m);
+    }
+
+    #[test]
+    fn primitives_take_transforms_and_display_colour() {
+        let m = read_text(
+            "moved",
+            r#"def Xform "World"
+{
+    double3 xformOp:translate = (10, 0, 0)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+    def Sphere "Ball"
+    {
+        double radius = 1
+        color3f[] primvars:displayColor = [(0, 1, 0)]
+        float3 xformOp:scale = (2, 2, 2)
+        uniform token[] xformOpOrder = ["xformOp:scale"]
+    }
+
+    def Cube "Box"
+    {
+        double3 xformOp:translate = (0, 5, 0)
+        double xformOp:rotateZ = 45
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]
+    }
+}
+"#,
+        );
+        assert_eq!(m.meshes.len(), 2);
+        let ball = m.meshes.iter().find(|x| x.name == "Ball").unwrap();
+        let lo =
+            ball.positions.iter().fold([f32::MAX; 3], |a, p| [0, 1, 2].map(|k| a[k].min(p[k])));
+        let hi =
+            ball.positions.iter().fold([f32::MIN; 3], |a, p| [0, 1, 2].map(|k| a[k].max(p[k])));
+        assert!(near(lo, [8.0, -2.0, -2.0]) && near(hi, [12.0, 2.0, 2.0]), "{lo:?} {hi:?}");
+        let colour = m.materials[ball.material.unwrap()].base_color;
+        assert_eq!(colour, [0.0, 1.0, 0.0, 1.0]);
+        let cube = m.meshes.iter().find(|x| x.name == "Box").unwrap();
+        // Turned 45° about Z: a corner reaches √2 out in x.
+        let x = cube.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+        assert!((x - (10.0 + 2f32.sqrt())).abs() < 1e-4, "{x}");
+        assert!(cube.positions.iter().all(|p| p[1] > 5.0 - 1.5 && p[1] < 5.0 + 1.5));
+        faces_out(&m);
+    }
+
+    #[test]
+    fn the_test_folder_sphere_opens() {
+        let path = std::path::Path::new(r"D:\Projects\Bhippi 3D Test\4 USD\sphere.usda");
+        if !path.exists() {
+            eprintln!("{} not found: skipped", path.display());
+            return;
+        }
+        let m = crate::read(path).unwrap();
+        assert_eq!(m.stats.triangles, 960);
+        // radius 1 in centimetres.
+        let (lo, hi) = m.bounds().unwrap();
+        assert!(near(lo, [-0.01; 3]) && near(hi, [0.01; 3]), "{lo:?} {hi:?}");
     }
 }

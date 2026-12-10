@@ -959,6 +959,9 @@ fn divider_grip(d: Divider, theme: &Theme, cx: &mut Context<Workspace>) -> AnyEl
     let grip = div()
         .id(SharedString::from(format!("panel-divider-{}-{}", d.split, d.index)))
         .absolute()
+        // The grip overlaps the panes' edges: a press on it is its own and
+        // never reaches the pane below (a 3D view would turn its model).
+        .occlude()
         .hover(move |s| s.bg(gpui::Rgba { a: 0.5, ..focus_ring }))
         .on_drag(drag, |_, _, _, cx| cx.new(|_| NoGhost))
         .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {

@@ -564,6 +564,18 @@ pub fn run(
                             workspace.open_file_view(card, None, cx);
                         }
                     }
+                    // A 3D file opened from the Files pane's tree: shown in
+                    // the pane's reading area (engine plan G1.16a). The
+                    // file is BHIPPI_SMOKE_MODEL; BHIPPI_SMOKE_CLIP picks a
+                    // clip (a number) or opens the clip list ("menu").
+                    "viewer-files" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        if let Ok(path) = std::env::var("BHIPPI_SMOKE_MODEL") {
+                            workspace.smoke_open_in_editor(&path, window, cx);
+                        }
+                    }
                     "chat-image-thumbs" | "image-viewer" => {
                         if let Some(id) = workspace.open_chats().1 {
                             workspace.show_alone_with_tab(&id, "", window, cx);
