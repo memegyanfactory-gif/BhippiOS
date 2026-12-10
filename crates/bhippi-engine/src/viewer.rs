@@ -176,6 +176,10 @@ pub struct Frame {
 }
 
 struct GpuMesh {
+    /// The model mesh it draws (part of), and which of its vertices (in
+    /// order) when the mesh had to be split for the GPU's buffer limit.
+    source: usize,
+    map: Option<Vec<u32>>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
@@ -303,9 +307,16 @@ impl Viewer {
         })
         .map_err(|e| format!("No graphics adapter: {e}"))?;
         let adapter_name = adapter.get_info().name;
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .map_err(|e| format!("The graphics device could not start: {e}"))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            // The adapter's own limits: big buffers for big models.
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .map_err(|e| format!("The graphics device could not start: {e}"))?;
+        // A GPU error is logged, never a crash of the app.
+        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| {
+            eprintln!("3D viewer graphics error: {e}");
+        }));
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("viewer"),
             source: wgpu::ShaderSource::Wgsl(include_str!("viewer.wgsl").into()),
@@ -773,27 +784,38 @@ impl Viewer {
             })
             .collect();
         let fallback = self.materials.len() - 1;
-        self.meshes = model
-            .meshes
-            .iter()
-            .map(|m| {
-                let vertices = vertices_of(m, &m.positions, &m.normals);
-                GpuMesh {
+        // Meshes bigger than the GPU's largest buffer are drawn in parts.
+        let max_bytes = self.device.limits().max_buffer_size.max(1 << 20);
+        let max_vertices = (max_bytes / std::mem::size_of::<Vertex>() as u64) as usize;
+        let max_indices = (max_bytes / 4) as usize;
+        let mut meshes = Vec::new();
+        for (source, m) in model.meshes.iter().enumerate() {
+            let material = m.material.unwrap_or(fallback).min(fallback);
+            let vertices = vertices_of(m, &m.positions, &m.normals);
+            for (map, indices) in split(m, max_vertices, max_indices) {
+                let local: Vec<Vertex> = match &map {
+                    Some(map) => map.iter().map(|&v| vertices[v as usize]).collect(),
+                    None => vertices.clone(),
+                };
+                meshes.push(GpuMesh {
+                    source,
                     vertices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("vertices"),
-                        contents: bytemuck::cast_slice(&vertices),
+                        contents: bytemuck::cast_slice(&local),
                         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     }),
                     indices: self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("indices"),
-                        contents: bytemuck::cast_slice(&m.indices),
+                        contents: bytemuck::cast_slice(&indices),
                         usage: wgpu::BufferUsages::INDEX,
                     }),
-                    count: m.indices.len() as u32,
-                    material: m.material.unwrap_or(fallback).min(fallback),
-                }
-            })
-            .collect();
+                    count: indices.len() as u32,
+                    material,
+                    map,
+                });
+            }
+        }
+        self.meshes = meshes;
         self.posed = vec![None; model.meshes.len()];
         self.bounds_cache.set(None);
         self.bone_worlds = pose::bone_worlds(model, None, 0.0);
@@ -863,8 +885,16 @@ impl Viewer {
                 Some((p, n)) => vertices_of(mesh, p, n),
                 None => vertices_of(mesh, &mesh.positions, &mesh.normals),
             };
-            if let Some(gpu) = self.meshes.get(i) {
-                self.queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(&vertices));
+            for gpu in self.meshes.iter().filter(|g| g.source == i) {
+                match &gpu.map {
+                    None => {
+                        self.queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(&vertices))
+                    }
+                    Some(map) => {
+                        let part: Vec<Vertex> = map.iter().map(|&v| vertices[v as usize]).collect();
+                        self.queue.write_buffer(&gpu.vertices, 0, bytemuck::cast_slice(&part));
+                    }
+                }
             }
             self.posed[i] = posed;
         }
@@ -1281,6 +1311,39 @@ impl Viewer {
         t.readback.unmap();
         Ok(Frame { width: w, height: h, bgra })
     }
+}
+
+/// A mesh's index list, split into parts whose vertex and index buffers fit
+/// the GPU's limits: (the source vertices of the part, its own indices).
+/// One part with no map when the mesh fits whole.
+fn split(
+    m: &bhippi_formats::Mesh,
+    max_vertices: usize,
+    max_indices: usize,
+) -> Vec<(Option<Vec<u32>>, Vec<u32>)> {
+    if m.positions.len() <= max_vertices && m.indices.len() <= max_indices {
+        return vec![(None, m.indices.clone())];
+    }
+    let mut parts = Vec::new();
+    let mut local: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
+    let (mut map, mut indices) = (Vec::new(), Vec::new());
+    for t in m.indices.as_chunks::<3>().0 {
+        if map.len() + 3 > max_vertices || indices.len() + 3 > max_indices {
+            parts.push((Some(std::mem::take(&mut map)), std::mem::take(&mut indices)));
+            local.clear();
+        }
+        for &v in t {
+            let i = *local.entry(v).or_insert_with(|| {
+                map.push(v);
+                (map.len() - 1) as u32
+            });
+            indices.push(i);
+        }
+    }
+    if !indices.is_empty() {
+        parts.push((Some(map), indices));
+    }
+    parts
 }
 
 fn vertices_of(

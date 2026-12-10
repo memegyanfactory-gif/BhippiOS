@@ -15,7 +15,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use crate::ReadError;
-use crate::model::{self, Bone, Clip, Material, Mesh, Model, Skin, Texture, Track};
+use crate::model::{self, Bone, Clip, Material, Mesh, Model, Skin, TextureSource, Track};
 use crate::pose;
 
 type M4 = [[f32; 4]; 4];
@@ -373,12 +373,6 @@ fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
         .or_else(|| uint(t, "source"))
 }
 
-fn decode_image(doc: &Doc, index: usize) -> Result<Texture, String> {
-    let bytes = doc.image_bytes(index)?;
-    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgba8();
-    Ok(Texture { width: img.width(), height: img.height(), rgba: img.into_raw() })
-}
-
 pub fn read(path: &Path) -> Result<Model, ReadError> {
     let doc = Doc::open(path)?;
     let mut out = Model::default();
@@ -391,10 +385,10 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         let color = material_color(m);
         let image = color.texture.and_then(|t| texture_image(&doc, t));
         let slot = image.and_then(|img| {
-            *image_slot.entry(img).or_insert_with(|| match decode_image(&doc, img) {
-                Ok(t) => {
-                    out.textures.push(t);
-                    Some(out.textures.len() - 1)
+            // Decoded later (`Model::decode_textures`), several at a time.
+            *image_slot.entry(img).or_insert_with(|| match doc.image_bytes(img) {
+                Ok(bytes) => {
+                    Some(out.pending_texture(TextureSource::Bytes(bytes), format!("image {img}")))
                 }
                 Err(e) => {
                     out.warnings.push(format!("image {img} could not be shown: {e}"));

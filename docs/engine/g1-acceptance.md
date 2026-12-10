@@ -30,7 +30,7 @@ Each line becomes an automated test unless marked *manual*.
 
 ## Performance and load (R13)
 - [x] A16 A 50 MB FBX: first frame < 1.5 s, then ≥ 55 fps while orbiting on the owner's PC (measured, recorded in §20). — evidence: 63.3 MB FBX (2.42 M triangles): 1.17 s to the first frame, 503 fps orbiting at 1280×800 on the RTX 3080 (engine plan §20, `bench_viewer`, 2026-12-10).
-- [ ] A17 A 200 MB file: the UI thread never blocks > 50 ms; a proxy appears < 2 s.
+- [x] A17 A 200 MB file: the UI thread never blocks > 50 ms; a proxy appears < 2 s. — evidence: 208 MB FBX: the early look is on screen after 1.50 s; all reading, decoding and GPU work runs off the UI thread (worker process, background tasks; refit and light changes too) (2026-12-10).
 - [ ] A18 Idle viewer: no redraws (GPU ~0%) after 1 s without input.
 - [x] A19 Import worker respects the memory budget: a file that would exceed it stops with a clear message, the app keeps running. — evidence: import worker in a job object; with a 40 MB budget Sponza stops with "This file needs more memory than the load limit allows (40 MB)" and the app keeps running (smoke screenshot, 2026-12-10).
 

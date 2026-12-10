@@ -6,16 +6,27 @@
 //! file that would need more stops with a clear message and the app keeps
 //! running. A crash in a reader takes only the worker down.
 
-use std::io::{Read as _, Write as _};
+use std::io::Read as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use bhippi_formats::Model;
 
 const FLAG: &str = "--import-worker";
+/// Triangles in the early look of a very big model.
+const PREVIEW_TRIANGLES: usize = 500_000;
 
-/// In the worker: reads the file named after the flag, writes the model to
-/// stdout and returns the exit code; `None` when this is not a worker.
+/// Writes one frame: its length (u64, little-endian), then the bytes.
+fn write_frame(out: &mut impl std::io::Write, bytes: &[u8]) -> std::io::Result<()> {
+    out.write_all(&(bytes.len() as u64).to_le_bytes())?;
+    out.write_all(bytes)?;
+    out.flush()
+}
+
+/// In the worker: reads the file named after the flag and writes frames to
+/// stdout: first the shapes alone when there are textures still to decode
+/// (so a big file shows at once), then the finished model. Returns the
+/// exit code; `None` when this is not a worker.
 pub fn run_if_asked() -> Option<i32> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some(FLAG) {
@@ -25,25 +36,36 @@ pub fn run_if_asked() -> Option<i32> {
         eprintln!("no file given");
         return Some(2);
     };
-    Some(match bhippi_formats::read(Path::new(&path)) {
-        Ok(model) => {
-            let bytes = bhippi_formats::wire::encode(&model);
-            let mut out = std::io::stdout().lock();
-            match out.write_all(&bytes).and_then(|()| out.flush()) {
-                Ok(()) => 0,
-                Err(e) => {
-                    eprintln!("could not hand the model over: {e}");
-                    3
-                }
-            }
-        }
+    let mut model = match bhippi_formats::read_parts(Path::new(&path)) {
+        Ok(m) => m,
         Err(e) => {
             eprintln!("{e}");
-            2
+            return Some(2);
+        }
+    };
+    let mut out = std::io::stdout().lock();
+    // An early look while the rest is prepared: a lighter stand-in for a
+    // very big model, or the shapes before their textures.
+    let big = model.stats.triangles > PREVIEW_TRIANGLES * 2;
+    if big || !model.pending_textures.is_empty() {
+        let early = if big { model.preview(PREVIEW_TRIANGLES) } else { model.clone() };
+        if write_frame(&mut out, &bhippi_formats::wire::encode(&early)).is_err() {
+            return Some(3);
+        }
+    }
+    let decoded =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.decode_textures()));
+    if decoded.is_err() {
+        model.warnings.push("a texture could not be decoded".into());
+    }
+    Some(match write_frame(&mut out, &bhippi_formats::wire::encode(&model)) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("could not hand the model over: {e}");
+            3
         }
     })
 }
-
 /// This PC's physical memory in bytes (`None`: unknown).
 pub fn physical_memory() -> Option<u64> {
     bhippi_governor::physical_memory()
@@ -145,14 +167,19 @@ mod cache {
 
 /// Reads `path`: from the model cache when its contents were read before,
 /// else in a worker process held to `budget` bytes of memory (and cached).
-pub fn read(path: &Path, budget: Option<u64>) -> Result<Model, String> {
+/// `early` gets the shapes alone first when textures are still decoding.
+pub fn read(
+    path: &Path,
+    budget: Option<u64>,
+    early: &mut dyn FnMut(Model),
+) -> Result<Model, String> {
     let key = cache::key(path);
     if let Some(bytes) = key.as_deref().and_then(cache::load)
         && let Ok(model) = bhippi_formats::wire::decode(&bytes)
     {
         return Ok(model);
     }
-    let (model, bytes) = read_fresh(path, budget)?;
+    let (model, bytes) = read_fresh(path, budget, early)?;
     if let Some(key) = key {
         cache::store(&key, &bytes);
     }
@@ -161,7 +188,11 @@ pub fn read(path: &Path, budget: Option<u64>) -> Result<Model, String> {
 
 /// Reads `path` in a worker process held to `budget` bytes of memory;
 /// the model and its encoded bytes.
-fn read_fresh(path: &Path, budget: Option<u64>) -> Result<(Model, Vec<u8>), String> {
+fn read_fresh(
+    path: &Path,
+    budget: Option<u64>,
+    early: &mut dyn FnMut(Model),
+) -> Result<(Model, Vec<u8>), String> {
     let exe = std::env::current_exe().map_err(|e| format!("Could not start the reader: {e}"))?;
     let mut command = Command::new(exe);
     command.arg(FLAG).arg(path).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -186,9 +217,24 @@ fn read_fresh(path: &Path, budget: Option<u64>) -> Result<(Model, Vec<u8>), Stri
         }
         s
     });
+    // Frames as they come: the last one is the model; any before it is
+    // the early look (shapes before their textures).
     let mut bytes = Vec::new();
     if let Some(out) = child.stdout.as_mut() {
-        let _ = out.read_to_end(&mut bytes);
+        let mut len = [0u8; 8];
+        while out.read_exact(&mut len).is_ok() {
+            let n = usize::try_from(u64::from_le_bytes(len)).unwrap_or(usize::MAX);
+            let mut frame = Vec::new();
+            if out.take(n as u64).read_to_end(&mut frame).is_err() || frame.len() != n {
+                break;
+            }
+            if !bytes.is_empty()
+                && let Ok(m) = bhippi_formats::wire::decode(&bytes)
+            {
+                early(m);
+            }
+            bytes = frame;
+        }
     }
     let status = child.wait().map_err(|e| format!("The reader stopped: {e}"))?;
     let errors = errors.join().unwrap_or_default();

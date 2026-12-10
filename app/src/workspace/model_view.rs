@@ -51,14 +51,22 @@ struct ClipInfo {
     duration: f32,
 }
 
-/// What the loader hands back.
+/// What the loader hands back for one model (the early look or the finished one).
 struct Loaded {
-    viewer: Viewer,
+    /// A new renderer (the first model); later models go into the existing one.
+    viewer: Option<Viewer>,
     bounds: ([f32; 3], [f32; 3]),
     stats: Stats,
     warnings: Vec<String>,
     clips: Vec<ClipInfo>,
     has_bones: bool,
+}
+
+/// What the reading thread sends.
+enum Msg {
+    /// A model; `true` when it is the finished one (not the early look).
+    Model(Box<bhippi_formats::Model>, bool),
+    Failed(String),
 }
 
 pub struct ModelView {
@@ -93,20 +101,32 @@ pub struct ModelView {
     has_bones: bool,
     /// The animation list is open.
     clip_menu: bool,
+    /// The shapes show; their textures are still being read.
+    refining: bool,
 }
 
 fn linear(c: f32) -> f32 {
     if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
 }
 
-fn load(path: PathBuf) -> Result<Loaded, String> {
-    // In a worker process held to the load limit's share of memory.
-    let budget = crate::import_worker::budget_for(crate::prefs::engine_load_limit());
-    let model = crate::import_worker::read(&path, budget)?;
+/// Puts a model in the renderer: a new one (the first model) or `viewer`.
+fn prepare(
+    model: bhippi_formats::Model,
+    viewer: Option<Arc<Mutex<Viewer>>>,
+) -> Result<Loaded, String> {
     let bounds = model.bounds().ok_or("The file holds no geometry to show.")?;
-    let mut viewer = Viewer::new()?;
-    viewer.set_environment(&built_in_environment(hdri::BUILT_IN[0].0)?);
-    viewer.set_model(&model);
+    let fresh = match viewer {
+        Some(v) => {
+            v.lock().map_err(|_| "renderer unavailable".to_string())?.set_model(&model);
+            None
+        }
+        None => {
+            let mut viewer = Viewer::new()?;
+            viewer.set_environment(&built_in_environment(hdri::BUILT_IN[0].0)?);
+            viewer.set_model(&model);
+            Some(viewer)
+        }
+    };
     let clips = model
         .clips
         .iter()
@@ -115,7 +135,7 @@ fn load(path: PathBuf) -> Result<Loaded, String> {
         .map(|(index, c)| ClipInfo { index, name: c.name.clone(), duration: c.duration })
         .collect();
     Ok(Loaded {
-        viewer,
+        viewer: fresh,
         bounds,
         stats: model.stats.clone(),
         warnings: model.warnings.clone(),
@@ -123,41 +143,66 @@ fn load(path: PathBuf) -> Result<Loaded, String> {
         has_bones: model.bones.iter().any(|b| b.joint),
     })
 }
-
 impl ModelView {
     pub fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
-        let task = cx.background_spawn(async move { load(path) });
+        // Read in a worker process held to the load limit; a big file's
+        // shapes arrive first, then the finished model.
+        let (tx, rx) = async_channel::unbounded::<Msg>();
+        cx.background_spawn(async move {
+            let budget = crate::import_worker::budget_for(crate::prefs::engine_load_limit());
+            let early_tx = tx.clone();
+            let result = crate::import_worker::read(&path, budget, &mut |m| {
+                let _ = early_tx.send_blocking(Msg::Model(Box::new(m), false));
+            });
+            let _ = tx.send_blocking(match result {
+                Ok(m) => Msg::Model(Box::new(m), true),
+                Err(e) => Msg::Failed(e),
+            });
+        })
+        .detach();
+        // The renderer starts while the file is read (it takes a moment).
+        let gpu = cx.background_spawn(async move {
+            let mut viewer = Viewer::new()?;
+            viewer.set_environment(&built_in_environment(hdri::BUILT_IN[0].0)?);
+            Ok::<_, String>(viewer)
+        });
         cx.spawn(async move |this, cx| {
-            let loaded = task.await;
-            this.update(cx, |this, cx| {
-                match loaded {
-                    Ok(l) => {
-                        let (w, h) = this.pixel_size().unwrap_or((800, 600));
-                        let mut view = View::framing(l.bounds, w, h);
-                        view.background = this.background;
-                        this.view = Some(view);
-                        this.goal = Some(view);
-                        this.viewer = Some(Arc::new(Mutex::new(l.viewer)));
-                        this.stats = Some(l.stats);
-                        this.warnings = l.warnings;
-                        this.clips = l.clips;
-                        this.has_bones = l.has_bones;
-                        this.load = Load::Ready;
-                        // The smoke run's animated key: playing, skeleton shown.
-                        if crate::smoke::showing("viewer-fbx-anim") {
-                            if let (Some(v), Some(g)) = (this.view.as_mut(), this.goal.as_mut()) {
-                                v.overlays.skeleton = true;
-                                g.overlays.skeleton = true;
-                            }
-                            this.toggle_play(cx);
-                        }
-                        this.request_render(cx);
+            let mut gpu = Some(gpu);
+            while let Ok(msg) = rx.recv().await {
+                let (model, finished) = match msg {
+                    Msg::Model(m, finished) => (*m, finished),
+                    Msg::Failed(e) => {
+                        this.update(cx, |this, cx| {
+                            this.load = Load::Failed(e);
+                            this.refining = false;
+                            cx.notify();
+                        })
+                        .ok();
+                        continue;
                     }
-                    Err(e) => this.load = Load::Failed(e),
+                };
+                // The first model goes into the renderer started above.
+                if let Some(task) = gpu.take() {
+                    match task.await {
+                        Ok(v) => {
+                            let shared = Arc::new(Mutex::new(v));
+                            this.update(cx, |this, _| this.viewer = Some(shared)).ok();
+                        }
+                        Err(e) => {
+                            this.update(cx, |this, cx| {
+                                this.load = Load::Failed(e);
+                                cx.notify();
+                            })
+                            .ok();
+                            break;
+                        }
+                    }
                 }
-                cx.notify();
-            })
-            .ok();
+                let Ok(viewer) = this.update(cx, |this, _| this.viewer.clone()) else { break };
+                let loaded =
+                    cx.background_executor().spawn(async move { prepare(model, viewer) }).await;
+                this.update(cx, |this, cx| this.apply(loaded, finished, cx)).ok();
+            }
         })
         .detach();
         Self {
@@ -187,7 +232,48 @@ impl ModelView {
             last_tick: Instant::now(),
             has_bones: false,
             clip_menu: false,
+            refining: false,
         }
+    }
+
+    /// Shows a model that has been put in the renderer. The first one frames
+    /// the camera; the finished model after an early look keeps it.
+    fn apply(&mut self, loaded: Result<Loaded, String>, finished: bool, cx: &mut Context<Self>) {
+        let l = match loaded {
+            Ok(l) => l,
+            Err(e) => {
+                self.load = Load::Failed(e);
+                cx.notify();
+                return;
+            }
+        };
+        let first = self.view.is_none();
+        if let Some(viewer) = l.viewer {
+            self.viewer = Some(Arc::new(Mutex::new(viewer)));
+        }
+        if first {
+            let (w, h) = self.pixel_size().unwrap_or((800, 600));
+            let mut view = View::framing(l.bounds, w, h);
+            view.background = self.background;
+            self.view = Some(view);
+            self.goal = Some(view);
+        }
+        self.stats = Some(l.stats);
+        self.warnings = l.warnings;
+        self.clips = l.clips;
+        self.has_bones = l.has_bones;
+        self.load = Load::Ready;
+        self.refining = !finished;
+        // The smoke run's animated key: playing, skeleton shown.
+        if finished && crate::smoke::showing("viewer-fbx-anim") {
+            if let (Some(v), Some(g)) = (self.view.as_mut(), self.goal.as_mut()) {
+                v.overlays.skeleton = true;
+                g.overlays.skeleton = true;
+            }
+            self.toggle_play(cx);
+        }
+        self.request_render(cx);
+        cx.notify();
     }
 
     /// The picture's size in device pixels, from the last layout.
@@ -396,10 +482,16 @@ impl ModelView {
     /// Frames the model as shown (posed, turned for Z-up).
     fn refit(&mut self, cx: &mut Context<Self>) {
         let (Some(viewer), Some(goal)) = (self.viewer.clone(), self.goal) else { return };
-        let bounds = viewer.lock().ok().and_then(|v| v.bounds(&goal));
-        if let Some(b) = bounds {
-            self.steer(cx, |v| v.frame(b));
-        }
+        // The bounds come from the renderer, which may be busy: ask off the
+        // UI thread.
+        let task =
+            cx.background_spawn(async move { viewer.lock().ok().and_then(|v| v.bounds(&goal)) });
+        cx.spawn(async move |this, cx| {
+            if let Some(b) = task.await {
+                this.update(cx, |this, cx| this.steer(cx, |v| v.frame(b))).ok();
+            }
+        })
+        .detach();
     }
 
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -430,10 +522,17 @@ impl ModelView {
         let Some(viewer) = self.viewer.clone() else { return };
         self.light = (self.light + 1) % hdri::BUILT_IN.len();
         let name = hdri::BUILT_IN[self.light].0;
-        if let (Ok(env), Ok(mut v)) = (built_in_environment(name), viewer.lock()) {
-            v.set_environment(&env);
-        }
-        self.request_render(cx);
+        // Building the light's maps takes a moment: off the UI thread.
+        let task = cx.background_spawn(async move {
+            if let (Ok(env), Ok(mut v)) = (built_in_environment(name), viewer.lock()) {
+                v.set_environment(&env);
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            task.await;
+            this.update(cx, |this, cx| this.request_render(cx)).ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -667,6 +766,16 @@ impl ModelView {
                 .px(px(SPACE_SM + 2.0))
                 .py(px(SPACE_SM))
                 .text_size(px(TEXT_META))
+                .children(self.refining.then(|| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .mb(px(2.))
+                        .text_color(theme.text_muted)
+                        .child(icon(Icon::Loader).size(px(12.)).text_color(theme.accent))
+                        .child("Loading textures\u{2026}")
+                }))
                 .children(rows)
                 .children(warning),
         )

@@ -576,10 +576,10 @@ fn material_for(
                     _ => None,
                 });
             if let Some(file) = texture {
-                match load_texture(&file, stage) {
-                    Ok(t) => {
-                        out.textures.push(t);
-                        material.base_color_texture = Some(out.textures.len() - 1);
+                match texture_source(&file, stage) {
+                    Ok(source) => {
+                        material.base_color_texture =
+                            Some(out.pending_texture(source, file.clone()));
                     }
                     Err(e) => out.warnings.push(format!("texture {file}: {e}")),
                 }
@@ -619,7 +619,7 @@ fn material_for(
 
 /// A texture file: a plain path (relative ones from the stage's own
 /// folder) or a file inside a package (`scene.usdz[textures/a.png]`).
-fn load_texture(file: &str, stage: &usd::Stage) -> Result<crate::model::Texture, String> {
+fn texture_source(file: &str, stage: &usd::Stage) -> Result<crate::model::TextureSource, String> {
     let bytes =
         if let Some((package, inner)) = file.strip_suffix(']').and_then(|f| f.split_once('[')) {
             let f = std::fs::File::open(package).map_err(|e| e.to_string())?;
@@ -638,8 +638,7 @@ fn load_texture(file: &str, stage: &usd::Stage) -> Result<crate::model::Texture,
             };
             std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?
         };
-    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgba8();
-    Ok(crate::model::Texture { width: img.width(), height: img.height(), rgba: img.into_raw() })
+    Ok(crate::model::TextureSource::Bytes(bytes))
 }
 
 fn apply(m: &M4, p: [f64; 3]) -> [f64; 3] {

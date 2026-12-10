@@ -8,6 +8,24 @@ pub struct Texture {
     pub rgba: Vec<u8>,
 }
 
+/// Where a texture's image comes from, before it is decoded.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TextureSource {
+    /// Encoded image bytes (embedded in the file).
+    Bytes(Vec<u8>),
+    /// Image files to try in order (the first that decodes wins).
+    Files(Vec<std::path::PathBuf>),
+}
+
+/// A texture slot waiting for its image (see [`Model::decode_textures`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingTexture {
+    pub slot: usize,
+    pub source: TextureSource,
+    /// For messages: the name the file gave it.
+    pub label: String,
+}
+
 /// A metallic-roughness PBR material (glTF's model).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Material {
@@ -145,6 +163,9 @@ pub struct Model {
     /// Faces and quads as the file has them, when the reader knows (0: not known).
     pub source_faces: usize,
     pub source_quads: usize,
+    /// Textures whose images are not decoded yet (their slots hold a 1×1
+    /// placeholder): see [`Model::decode_textures`].
+    pub pending_textures: Vec<PendingTexture>,
     /// Things the reader skipped or guessed, in words.
     pub warnings: Vec<String>,
     pub stats: Stats,
@@ -162,6 +183,7 @@ impl Default for Model {
             joint_count: 0,
             source_faces: 0,
             source_quads: 0,
+            pending_textures: Vec::new(),
             warnings: Vec::new(),
             stats: Stats::default(),
         }
@@ -169,6 +191,101 @@ impl Default for Model {
 }
 
 impl Model {
+    /// A light stand-in to show while a big model finishes loading: every
+    /// n-th triangle (at most `max_triangles` in all) with only the
+    /// vertices they use; no skins, animation or textures.
+    pub fn preview(&self, max_triangles: usize) -> Model {
+        let total: usize = self.meshes.iter().map(|m| m.indices.len() / 3).sum();
+        let step = total.div_ceil(max_triangles.max(1)).max(1);
+        let mut out = Model {
+            materials: self
+                .materials
+                .iter()
+                .map(|m| Material { base_color_texture: None, ..m.clone() })
+                .collect(),
+            warnings: self.warnings.clone(),
+            stats: self.stats.clone(),
+            joint_count: self.joint_count,
+            source_faces: self.source_faces,
+            source_quads: self.source_quads,
+            ..Model::default()
+        };
+        for m in &self.meshes {
+            let mut remap = std::collections::HashMap::new();
+            let mut mesh =
+                Mesh { name: m.name.clone(), material: m.material, ..Default::default() };
+            for t in m.indices.as_chunks::<3>().0.iter().step_by(step) {
+                for &v in t {
+                    let i = *remap.entry(v).or_insert_with(|| {
+                        let v = v as usize;
+                        mesh.positions.push(m.positions[v]);
+                        if let Some(n) = m.normals.get(v) {
+                            mesh.normals.push(*n);
+                        }
+                        (mesh.positions.len() - 1) as u32
+                    });
+                    mesh.indices.push(i);
+                }
+            }
+            if mesh.normals.len() != mesh.positions.len() {
+                mesh.normals.clear();
+            }
+            if !mesh.indices.is_empty() {
+                out.meshes.push(mesh);
+            }
+        }
+        out
+    }
+
+    /// Adds a texture slot to be decoded later; returns the slot.
+    pub fn pending_texture(&mut self, source: TextureSource, label: impl Into<String>) -> usize {
+        let slot = self.textures.len();
+        self.textures.push(Texture { width: 1, height: 1, rgba: vec![200, 200, 200, 255] });
+        self.pending_textures.push(PendingTexture { slot, source, label: label.into() });
+        slot
+    }
+
+    /// Decodes every pending texture (several at a time). One that cannot
+    /// be decoded leaves its materials untextured, with a warning.
+    pub fn decode_textures(&mut self) {
+        let pending = std::mem::take(&mut self.pending_textures);
+        if pending.is_empty() {
+            return;
+        }
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let results: Vec<std::sync::Mutex<Option<Result<Texture, String>>>> =
+            pending.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|s| {
+            for _ in 0..threads.min(pending.len()) {
+                s.spawn(|| {
+                    loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(p) = pending.get(i) else { break };
+                        let r = decode_source(&p.source);
+                        if let Ok(mut slot) = results[i].lock() {
+                            *slot = Some(r);
+                        }
+                    }
+                });
+            }
+        });
+        for (p, r) in pending.iter().zip(results) {
+            match r.into_inner().ok().flatten() {
+                Some(Ok(t)) => self.textures[p.slot] = t,
+                Some(Err(e)) => {
+                    self.warnings.push(format!("texture {}: {e}", p.label));
+                    for m in &mut self.materials {
+                        if m.base_color_texture == Some(p.slot) {
+                            m.base_color_texture = None;
+                        }
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+
     /// The axis-aligned bounds of every vertex: `(min, max)`, or `None` for
     /// an empty model.
     pub fn bounds(&self) -> Option<([f32; 3], [f32; 3])> {
@@ -344,6 +461,29 @@ pub fn mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
 
 pub const IDENTITY: [[f32; 4]; 4] =
     [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+
+/// Decodes one texture source to RGBA.
+fn decode_source(source: &TextureSource) -> Result<Texture, String> {
+    let decoded = match source {
+        TextureSource::Bytes(b) => image::load_from_memory(b).map_err(|e| e.to_string())?,
+        TextureSource::Files(files) => {
+            let mut last = "no file".to_string();
+            let mut found = None;
+            for f in files {
+                match image::open(f) {
+                    Ok(img) => {
+                        found = Some(img);
+                        break;
+                    }
+                    Err(e) => last = format!("{}: {e}", f.display()),
+                }
+            }
+            found.ok_or(last)?
+        }
+    };
+    let img = decoded.to_rgba8();
+    Ok(Texture { width: img.width(), height: img.height(), rgba: img.into_raw() })
+}
 
 #[cfg(test)]
 mod tests {

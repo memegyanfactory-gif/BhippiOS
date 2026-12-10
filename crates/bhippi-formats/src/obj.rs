@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::ReadError;
-use crate::model::{Material, Mesh, Model, Texture, srgb_to_linear};
+use crate::model::{Material, Mesh, Model, TextureSource, srgb_to_linear};
 
 pub fn read(path: &Path) -> Result<Model, ReadError> {
     let options = tobj::LoadOptions { triangulate: true, single_index: true, ..Default::default() };
@@ -16,15 +16,12 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             for m in materials {
                 let base_color_texture = m.diffuse_texture.as_ref().and_then(|name| {
                     let file = dir.join(name.trim());
-                    match load_texture(&file) {
-                        Some(t) => {
-                            out.textures.push(t);
-                            Some(out.textures.len() - 1)
-                        }
-                        None => {
-                            out.warnings.push(format!("texture not found or unreadable: {name}"));
-                            None
-                        }
+                    if file.is_file() {
+                        // Decoded later, several at a time.
+                        Some(out.pending_texture(TextureSource::Files(vec![file]), name.trim()))
+                    } else {
+                        out.warnings.push(format!("texture not found: {name}"));
+                        None
                     }
                 });
                 let d = m.diffuse.unwrap_or([0.8, 0.8, 0.8]);
@@ -60,13 +57,6 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         });
     }
     Ok(out)
-}
-
-/// Decodes an image file to RGBA 8-bit.
-pub(crate) fn load_texture(file: &Path) -> Option<Texture> {
-    let image = image::open(file).ok()?.to_rgba8();
-    let (width, height) = image.dimensions();
-    Some(Texture { width, height, rgba: image.into_raw() })
 }
 
 /// sRGB colour (0–1) to linear, for formats that store colours in sRGB.

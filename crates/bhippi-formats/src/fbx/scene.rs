@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::node::{Node, Value};
-use crate::model::{Material, Mesh, Model, Skin, Texture};
+use crate::model::{Material, Mesh, Model, Skin, TextureSource};
 
 pub(super) type M4 = [[f64; 4]; 4];
 /// Animated property values per model key ("Lcl Translation" and so on).
@@ -959,11 +959,9 @@ fn material(
         if let Some(&i) = textures.get(t) {
             return i;
         }
-        let decoded = texture(scene, t, dir);
-        let i = decoded.map(|tex| {
-            out.textures.push(tex);
-            out.textures.len() - 1
-        });
+        // Decoded later (`Model::decode_textures`), several at a time.
+        let label = scene.objects[t].name.clone();
+        let i = texture(scene, t, dir).map(|source| out.pending_texture(source, label));
         if i.is_none() {
             out.warnings.push(format!("texture of material {} not found", o.name));
         }
@@ -988,16 +986,16 @@ fn material(
     i
 }
 
-fn texture(scene: &Scene, key: &str, dir: &Path) -> Option<Texture> {
+/// Where a texture's image is: embedded in the file, or files beside it.
+fn texture(scene: &Scene, key: &str, dir: &Path) -> Option<TextureSource> {
     let node = scene.objects[key].node;
     if let Some(video) = scene.video_of(key)
         && let Some(Value::Bytes(bytes)) = video.child_value("Content")
-        && let Ok(img) = image::load_from_memory(bytes)
+        && !bytes.is_empty()
     {
-        let img = img.to_rgba8();
-        let (width, height) = img.dimensions();
-        return Some(Texture { width, height, rgba: img.into_raw() });
+        return Some(TextureSource::Bytes(bytes.clone()));
     }
+    let mut files = Vec::new();
     for field in ["RelativeFilename", "FileName", "Filename"] {
         let Some(name) = node.child_str(field).filter(|n| !n.is_empty()) else { continue };
         let name = name.replace('\\', "/");
@@ -1006,15 +1004,11 @@ fn texture(scene: &Scene, key: &str, dir: &Path) -> Option<Texture> {
         if let Some(file) = path.file_name() {
             candidates.push(dir.join(file));
         }
-        for c in candidates {
-            if let Some(t) = crate::obj::load_texture(&c) {
-                return Some(t);
-            }
-        }
+        files.extend(candidates.into_iter().filter(|c| c.is_file()));
     }
-    None
+    files.dedup();
+    (!files.is_empty()).then_some(TextureSource::Files(files))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

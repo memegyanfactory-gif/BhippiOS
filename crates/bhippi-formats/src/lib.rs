@@ -49,9 +49,21 @@ impl From<String> for ReadError {
     }
 }
 
-/// Reads any supported 3D file. Never panics on bad input: a reader that
-/// panics is caught and reported as an error.
+/// Reads any supported 3D file, textures decoded. Never panics on bad
+/// input: a reader that panics is caught and reported as an error.
 pub fn read(path: &Path) -> Result<Model, ReadError> {
+    let mut model = read_parts(path)?;
+    let decoded =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| model.decode_textures()));
+    if decoded.is_err() {
+        model.warnings.push("a texture could not be decoded".into());
+    }
+    Ok(model)
+}
+
+/// Reads a 3D file with its textures not yet decoded (`Model::pending_textures`),
+/// so its shapes can be shown first; `Model::decode_textures` finishes it.
+pub fn read_parts(path: &Path) -> Result<Model, ReadError> {
     let ext =
         path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
