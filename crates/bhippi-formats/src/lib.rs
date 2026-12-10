@@ -12,6 +12,7 @@ mod ply;
 pub mod pose;
 mod stl;
 mod threemf;
+mod usd;
 mod vox;
 pub mod wire;
 
@@ -20,7 +21,8 @@ use std::path::Path;
 pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
 
 /// File extensions the viewer opens (lower case, without the dot).
-pub const EXTENSIONS: &[&str] = &["glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "vox"];
+pub const EXTENSIONS: &[&str] =
+    &["glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "vox", "usd", "usda", "usdc", "usdz"];
 
 /// Whether `path` names a 3D file this crate reads.
 pub fn is_model_file(path: &Path) -> bool {
@@ -60,6 +62,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
         "fbx" => fbx::read(&path),
         "3mf" => threemf::read(&path),
         "vox" => vox::read(&path),
+        "usd" | "usda" | "usdc" | "usdz" => usd::read(&path),
         "stl" => stl::read(&path),
         "ply" => ply::read(&path),
         other => Err(ReadError(format!("Bhippi cannot read .{other} files yet."))),

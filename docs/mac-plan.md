@@ -36,7 +36,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 | Orchestrator bubble, global hotkey | Works | Not built |
 | Tray icon, notifications | Works | Not built (menu-bar item, notification center) |
 | Updater, installer | Works | Not built (.app bundle, DMG) |
-| Game engine | G1 in progress: 3D file viewer in the side view (glTF, OBJ, FBX with our own reader, STL, PLY), wgpu renderer, studio HDRIs | Not tried: `bhippi-formats` is pure Rust and `bhippi-engine` uses wgpu (Metal backend), neither has Windows-only code [unverified on Mac] |
+| Game engine | G1 nearly done: 3D viewer in the side view (glTF, OBJ, FBX, STL, PLY, 3MF, VOX, USD; skins and animation; overlays; playback), import worker in a job object (memory budget), Settings › 3D & engine | Not tried: `bhippi-formats` and `bhippi-engine` are pure Rust + wgpu (Metal); the import worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
 
 ---
 
@@ -254,6 +254,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `crates/bhippi-services/src/cli_updates.rs` | paths | not started |
 | `crates/bhippi-terminal` (`shells.rs`, `tabs.rs`) | shells | not started |
 | `crates/bhippi-formats`, `crates/bhippi-engine` | none (pure Rust, wgpu) | should build as is [unverified] |
+| `app/src/import_worker.rs` | job object memory limit, GlobalMemoryStatusEx | Mac: no limit yet (needs setrlimit / a memory watchdog) |
 | `crates/bhippi-ui` (`file_cards.rs`, `image_viewer.rs`) | paths/open | not started |
 | `crates/bhippi-updater/src/apply.rs` | exe replace | not started |
 | `crates/bhippi-voice` (`hotkey.rs`, `tts.rs`, `stt.rs`, `typing.rs`, `windows_stt.rs`, `service.rs`) | speech, hooks | not started |

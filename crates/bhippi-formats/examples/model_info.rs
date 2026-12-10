@@ -33,6 +33,14 @@ fn main() {
             );
         }
     }
+    for c in &model.clips {
+        for t in c.tracks.iter().filter(|t| t.times.len() <= 6) {
+            println!(
+                "  bone {} keys {:?} rotations {:?} translations {:?}",
+                t.bone, t.times, t.rotation, t.translation
+            );
+        }
+    }
     // Per mesh: how far the first clip (at 40 %) moves it from rest.
     if let Some(clip) = model.clips.iter().find(|c| !c.tracks.is_empty()) {
         let worlds = bhippi_formats::pose::bone_worlds(&model, Some(clip), clip.duration * 0.4);
