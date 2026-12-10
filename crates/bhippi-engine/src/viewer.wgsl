@@ -12,6 +12,8 @@ struct Frame {
     params: vec4<f32>,      // x exposure, y env rotation (radians), z matte (1/0), w max env lod
     shadow: vec4<f32>,      // xyz centre, w radius
     flags: vec4<f32>,       // x UV checker (1/0)
+    light_view_proj: mat4x4<f32>, // the key light's shadow-map projection
+    key: vec4<f32>,         // xyz towards the key light, w shadow strength
 };
 
 struct Material {
@@ -22,6 +24,8 @@ struct Material {
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var env_tex: texture_2d<f32>;
 @group(0) @binding(2) var env_smp: sampler;
+@group(0) @binding(3) var shadow_map: texture_depth_2d;
+@group(0) @binding(4) var shadow_smp: sampler_comparison;
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
 @group(1) @binding(2) var base_smp: sampler;
@@ -87,6 +91,32 @@ fn env_brdf(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
     return f0 * ab.x + ab.y;
 }
 
+// The key light's shadow on this point: 1 lit, down to 1 - strength in
+// shadow (3×3 filtered lookups, offset along the normal against acne).
+fn key_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (frame.key.w <= 0.0) {
+        return 1.0;
+    }
+    let facing = dot(n, frame.key.xyz);
+    let offset = world + n * 0.002 * length(world - frame.camera.xyz) * (1.0 - max(facing, 0.0));
+    let p = frame.light_view_proj * vec4<f32>(offset, 1.0);
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || p.z > 1.0) {
+        return 1.0;
+    }
+    let texel = 1.0 / 2048.0;
+    var lit = 0.0;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            lit += textureSampleCompareLevel(shadow_map, shadow_smp, uv + vec2<f32>(f32(dx), f32(dy)) * texel, p.z);
+        }
+    }
+    lit = lit / 9.0;
+    // Faces turned from the light are already dark in the ambient light.
+    lit = min(lit, smoothstep(-0.1, 0.25, facing) * 0.5 + 0.5);
+    return mix(1.0 - frame.key.w, 1.0, lit);
+}
+
 fn tonemap(c: vec3<f32>) -> vec3<f32> {
     // ACES filmic fit (Narkowicz).
     let a = 2.51; let b = 0.03; let cc = 2.43; let d = 0.59; let e = 0.14;
@@ -111,7 +141,7 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     if (!front) { n = -n; }
     let v = normalize(frame.camera.xyz - i.world);
     let rot = frame.params.y;
-    let diffuse_light = sh_irradiance(rotate_y(n, -rot));
+    let diffuse_light = sh_irradiance(rotate_y(n, -rot)) * key_shadow(i.world, n);
     var color: vec3<f32>;
     if (frame.params.z > 0.5 || checker) {
         // Matte: the textures and shape read without any shine.
@@ -182,4 +212,9 @@ fn vs_line(@location(0) pos: vec3<f32>, @location(1) color: vec4<f32>) -> LineOu
 @fragment
 fn fs_line(i: LineOut) -> @location(0) vec4<f32> {
     return i.color;
+}
+// The key light's depth pass (its shadow map).
+@vertex
+fn vs_depth(@location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) uv: vec2<f32>) -> @builtin(position) vec4<f32> {
+    return line_frame.view_proj * (line_frame.model * vec4<f32>(pos, 1.0));
 }

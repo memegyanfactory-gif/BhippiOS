@@ -196,6 +196,24 @@ fn background_is_the_pane_colour() {
     }
 }
 
+/// R4: a transparent background: off the model every pixel has alpha 0;
+/// on it, alpha 1.
+#[test]
+fn transparent_background_is_clear() {
+    let Some(mut v) = viewer() else { return };
+    let model = clay();
+    v.set_model(&model);
+    let mut view = base_view(&model);
+    view.transparent = true;
+    let shot = shoot(&mut v, &view);
+    shot.save("transparent");
+    let alpha = |x: u32, y: u32| shot.rgba[((y * W + x) * 4 + 3) as usize];
+    for x in 0..W {
+        assert_eq!(alpha(x, 0), 0, "pixel {x},0");
+    }
+    assert_eq!(alpha(W / 2, H / 2), 255, "the model is opaque");
+}
+
 /// The brightest model pixel under four light rotations: (max − min) / max.
 fn highlight_spread(v: &mut Viewer, model: &Model, name: &str, true_material: bool) -> f32 {
     v.set_model(model);

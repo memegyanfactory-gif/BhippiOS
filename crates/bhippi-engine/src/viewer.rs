@@ -21,6 +21,8 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const GIZMO_SIZE: u32 = 84;
 /// How much of the view a freshly framed model's bounding sphere fills.
 pub const FRAME_FILL: f32 = 0.75;
+/// The key light's shadow map, in texels a side.
+const SHADOW_SIZE: u32 = 2048;
 /// At most this many normals are drawn (every n-th vertex above it).
 const MAX_NORMALS: usize = 200_000;
 
@@ -63,6 +65,8 @@ pub struct View {
     pub overlays: Overlays,
     /// The window's scale (device pixels per point), for the gizmo's size.
     pub scale: f32,
+    /// A transparent background (for pictures to place elsewhere).
+    pub transparent: bool,
 }
 
 impl View {
@@ -84,6 +88,7 @@ impl View {
             pose: None,
             overlays: Overlays { gizmo: true, ..Overlays::default() },
             scale: 1.0,
+            transparent: false,
         };
         v.frame(bounds);
         v
@@ -200,6 +205,11 @@ pub struct Viewer {
     adapter_name: String,
     main: wgpu::RenderPipeline,
     shadow: wgpu::RenderPipeline,
+    /// The key light's shadow map and the depth pass that fills it.
+    shadow_map: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
+    shadow_pass: wgpu::RenderPipeline,
+    shadow_uniform: Lines,
     lines_depth: wgpu::RenderPipeline,
     lines_top: wgpu::RenderPipeline,
     frame_buf: wgpu::Buffer,
@@ -255,6 +265,10 @@ struct FrameUniform {
     params: [f32; 4],
     shadow: [f32; 4],
     flags: [f32; 4],
+    /// The key light's view-projection, for its shadow map.
+    light_view_proj: [[f32; 4]; 4],
+    /// xyz: towards the key light, w: how much its shadow darkens.
+    key: [f32; 4],
 }
 
 #[repr(C)]
@@ -328,6 +342,22 @@ impl Viewer {
                 uniform(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 texture(1),
                 sampler_entry(2),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
             ],
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -479,12 +509,68 @@ impl Viewer {
             Lines { buffer: None, count: 0, uniform, group }
         };
         let (scene_lines, top_lines, gizmo_lines) = (make_lines(), make_lines(), make_lines());
+        let shadow_uniform = make_lines();
+        // The key light's shadow map: depth only, drawn before each frame.
+        let shadow_map = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("key light shadow"),
+                size: wgpu::Extent3d {
+                    width: SHADOW_SIZE,
+                    height: SHADOW_SIZE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&Default::default());
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow_pass = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("key light depth"),
+            layout: Some(&lines_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_depth"),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<Vertex>() as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x2],
+                })],
+                compilation_options: Default::default(),
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let mut viewer = Self {
             device,
             queue,
             adapter_name,
             main,
             shadow,
+            shadow_map,
+            shadow_sampler,
+            shadow_pass,
+            shadow_uniform,
             lines_depth,
             lines_top,
             frame_buf,
@@ -602,8 +688,35 @@ impl Viewer {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&self.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.shadow_map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.shadow_sampler),
+                },
             ],
         }));
+    }
+
+    /// The key light: the environment's strongest direction (its first
+    /// spherical-harmonic band) turned with the light rotation, and how
+    /// directional the light is (0 even, 1 a single sun).
+    fn key_light(&self, rotation: f32) -> ([f32; 3], f32) {
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        // Band 1 holds y, z, x in that order.
+        let d = [lum(self.sh[3]), lum(self.sh[1]), lum(self.sh[2])];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let l0 = lum(self.sh[0]).max(1e-6);
+        if len < 1e-6 {
+            return ([0.0, 1.0, 0.0], 0.0);
+        }
+        let d = [d[0] / len, d[1] / len, d[2] / len];
+        let (s, c) = rotation.sin_cos();
+        let dir = [c * d[0] - s * d[2], d[1], s * d[0] + c * d[2]];
+        // A single direction projects to band 1 at 1.73× band 0.
+        (dir, (len / (1.732 * l0)).clamp(0.0, 1.0))
     }
 
     /// Uploads a model (replacing the one shown).
@@ -973,8 +1086,37 @@ impl Viewer {
         for (dst, src) in sh.iter_mut().zip(self.sh.iter()) {
             *dst = [src[0], src[1], src[2], 0.0];
         }
+        // The key light's shadow map covers the model's bounding sphere.
+        let shown = self.bounds(view);
+        let (key_dir, key_strength) = self.key_light(view.light_rotation);
+        let light_view_proj = match shown {
+            Some((lo, hi)) => {
+                let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+                let r = (0..3)
+                    .map(|i| (hi[i] - lo[i]) / 2.0)
+                    .map(|x| x * x)
+                    .sum::<f32>()
+                    .sqrt()
+                    .max(1e-4);
+                let eye = [
+                    c[0] + key_dir[0] * r * 2.0,
+                    c[1] + key_dir[1] * r * 2.0,
+                    c[2] + key_dir[2] * r * 2.0,
+                ];
+                let up = if key_dir[1].abs() > 0.95 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+                let (n, f) = (r * 0.5, r * 3.5);
+                let ortho = [
+                    [1.0 / r, 0.0, 0.0, 0.0],
+                    [0.0, 1.0 / r, 0.0, 0.0],
+                    [0.0, 0.0, -1.0 / (f - n), 0.0],
+                    [0.0, 0.0, -n / (f - n), 1.0],
+                ];
+                mat_mul(&ortho, &look_at(eye, c, up))
+            }
+            None => IDENTITY,
+        };
         // The contact shadow sits just under the model as shown.
-        let shadow = match self.bounds(view) {
+        let shadow = match shown {
             Some((lo, hi)) => {
                 let r = ((hi[0] - lo[0]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt() * 0.6;
                 let lift = (hi[1] - lo[1]).max(r) * 0.001;
@@ -995,7 +1137,18 @@ impl Viewer {
             ],
             shadow,
             flags: [if view.overlays.uv_checker { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            light_view_proj,
+            key: [key_dir[0], key_dir[1], key_dir[2], 0.55 * key_strength],
         };
+        self.queue.write_buffer(
+            &self.shadow_uniform.uniform,
+            0,
+            bytemuck::bytes_of(&LineUniform {
+                view_proj: light_view_proj,
+                model: model_m,
+                params: [0.0; 4],
+            }),
+        );
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&uniform));
         let lines_uniform =
             |pull: f32| LineUniform { view_proj, model: model_m, params: [pull, 0.0, 0.0, 0.0] };
@@ -1021,6 +1174,28 @@ impl Viewer {
         let mut encoder = self.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("key light depth"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_map,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.shadow_pass);
+            pass.set_bind_group(0, &self.shadow_uniform.group, &[]);
+            for m in &self.meshes {
+                pass.set_vertex_buffer(0, m.vertices.slice(..));
+                pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..m.count, 0, 0..1);
+            }
+        }
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("viewer"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &t.msaa,
@@ -1031,7 +1206,7 @@ impl Viewer {
                             r: f64::from(bg[0]),
                             g: f64::from(bg[1]),
                             b: f64::from(bg[2]),
-                            a: 1.0,
+                            a: if view.transparent { 0.0 } else { 1.0 },
                         }),
                         store: wgpu::StoreOp::Discard,
                     },
