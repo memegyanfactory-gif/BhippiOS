@@ -36,8 +36,6 @@ type Placed = Rc<Cell<Option<(Bounds<Pixels>, f32)>>>;
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1.0, 2.0];
 /// How much of the way to the goal the camera moves each frame.
 const EASE: f32 = 0.35;
-/// One animation frame.
-const TICK: Duration = Duration::from_millis(16);
 
 enum Load {
     Loading,
@@ -102,7 +100,9 @@ fn linear(c: f32) -> f32 {
 }
 
 fn load(path: PathBuf) -> Result<Loaded, String> {
-    let model = bhippi_formats::read(&path).map_err(|e| e.to_string())?;
+    // In a worker process held to the load limit's share of memory.
+    let budget = crate::import_worker::budget_for(crate::prefs::engine_load_limit());
+    let model = crate::import_worker::read(&path, budget)?;
     let bounds = model.bounds().ok_or("The file holds no geometry to show.")?;
     let mut viewer = Viewer::new()?;
     viewer.set_environment(&built_in_environment(hdri::BUILT_IN[0].0)?);
@@ -271,7 +271,8 @@ impl ModelView {
         self.last_tick = Instant::now();
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(TICK).await;
+                let cap = crate::prefs::engine_frame_cap().max(1);
+                cx.background_executor().timer(Duration::from_secs_f32(1.0 / cap as f32)).await;
                 let go_on = this.update(cx, |this, cx| this.tick(cx)).unwrap_or(false);
                 if !go_on {
                     break;

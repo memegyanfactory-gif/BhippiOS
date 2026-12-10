@@ -637,6 +637,52 @@ pub fn parse_mcp_server(
     Ok(ExtraMcpServer { name: name.into(), command, args: parts.collect(), url: String::new() })
 }
 
+// ---------------------------------------------------------------- 3D & engine
+
+/// Settings › 3D & engine › Load limit: how much of this PC the 3D viewer
+/// and engine processes may use (percent; engine plan §9 / R13).
+pub const ENGINE_LOAD_LIMIT_KEY: &str = "engine.load_limit";
+/// The 3D viewer's frame cap while it moves (frames per second).
+pub const ENGINE_FRAME_CAP_KEY: &str = "engine.frame_cap";
+pub const ENGINE_LOAD_LIMIT_DEFAULT: u32 = 80;
+pub const ENGINE_LOAD_LIMIT_CHOICES: [u32; 7] = [50, 60, 70, 75, 80, 85, 90];
+pub const ENGINE_FRAME_CAP_DEFAULT: u32 = 60;
+pub const ENGINE_FRAME_CAP_CHOICES: [u32; 3] = [30, 60, 120];
+
+static LOAD_LIMIT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(ENGINE_LOAD_LIMIT_DEFAULT);
+static FRAME_CAP: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(ENGINE_FRAME_CAP_DEFAULT);
+
+/// Reads the engine settings into the values the viewer uses (at start and
+/// after a change).
+pub fn load_engine_prefs(store: &SharedStore) {
+    let pick = |key: &str, choices: &[u32], default: u32| {
+        get(store, key)
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| choices.contains(v))
+            .unwrap_or(default)
+    };
+    LOAD_LIMIT.store(
+        pick(ENGINE_LOAD_LIMIT_KEY, &ENGINE_LOAD_LIMIT_CHOICES, ENGINE_LOAD_LIMIT_DEFAULT),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    FRAME_CAP.store(
+        pick(ENGINE_FRAME_CAP_KEY, &ENGINE_FRAME_CAP_CHOICES, ENGINE_FRAME_CAP_DEFAULT),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The load limit in percent.
+pub fn engine_load_limit() -> u32 {
+    LOAD_LIMIT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The viewer's frame cap in frames per second.
+pub fn engine_frame_cap() -> u32 {
+    FRAME_CAP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use bhippi_protocol::{ChatOrigin, PermissionMode, WorkspaceMode};

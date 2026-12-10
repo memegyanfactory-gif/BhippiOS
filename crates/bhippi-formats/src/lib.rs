@@ -11,6 +11,7 @@ mod obj;
 mod ply;
 pub mod pose;
 mod stl;
+pub mod wire;
 
 use std::path::Path;
 

@@ -748,6 +748,64 @@ impl Shell {
         self.workspace.update(cx, |w, cx| w.set_terminal_prefs(prefs, cx));
     }
 
+    /// Settings › 3D & engine: the load limit (80 % unless changed) and the
+    /// viewer's frame cap (engine plan G1.14).
+    pub(super) fn render_engine_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let limit = prefs::engine_load_limit();
+        let cap = prefs::engine_frame_cap();
+        let memory = match (
+            crate::import_worker::physical_memory(),
+            crate::import_worker::budget_for(limit),
+        ) {
+            (Some(total), Some(budget)) => format!(
+                "Reading a 3D file may use up to {:.1} GB of this PC's {:.1} GB. A file that needs \
+                 more stops with a message; Bhippi keeps running.",
+                budget as f64 / f64::from(1u32 << 30),
+                total as f64 / f64::from(1u32 << 30)
+            ),
+            _ => "The share of this PC's memory, processor and graphics card the 3D viewer and \
+                  the engine may use."
+                .to_string(),
+        };
+        page(Section::Engine, None)
+            .child(section(
+                "Load limit",
+                [setting_row(
+                    "Load limit",
+                    memory,
+                    choices(
+                        "engine-load",
+                        prefs::ENGINE_LOAD_LIMIT_CHOICES.map(|p| (p, format!("{p} %"))),
+                        limit,
+                        cx,
+                        |this, p, _| {
+                            this.save_setting(prefs::ENGINE_LOAD_LIMIT_KEY, &p.to_string());
+                            prefs::load_engine_prefs(&this.store);
+                        },
+                    ),
+                )],
+            ))
+            .child(section(
+                "3D viewer",
+                [setting_row(
+                    "Frame cap",
+                    "Frames a second while the model moves or plays. It draws nothing at all \
+                     while still.",
+                    choices(
+                        "engine-fps",
+                        prefs::ENGINE_FRAME_CAP_CHOICES.map(|f| (f, format!("{f} fps"))),
+                        cap,
+                        cx,
+                        |this, f, _| {
+                            this.save_setting(prefs::ENGINE_FRAME_CAP_KEY, &f.to_string());
+                            prefs::load_engine_prefs(&this.store);
+                        },
+                    ),
+                )],
+            ))
+            .into_any_element()
+    }
+
     pub(super) fn render_terminal_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let current = prefs::terminal_prefs(&self.store, &self.settings.shells);
         let installed: Vec<_> =

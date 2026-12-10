@@ -32,7 +32,7 @@ Each line becomes an automated test unless marked *manual*.
 - [ ] A16 A 50 MB FBX: first frame < 1.5 s, then ≥ 55 fps while orbiting on the owner's PC (measured, recorded in §20).
 - [ ] A17 A 200 MB file: the UI thread never blocks > 50 ms; a proxy appears < 2 s.
 - [ ] A18 Idle viewer: no redraws (GPU ~0%) after 1 s without input.
-- [ ] A19 Import worker respects the memory budget: a file that would exceed it stops with a clear message, the app keeps running.
+- [x] A19 Import worker respects the memory budget: a file that would exceed it stops with a clear message, the app keeps running. — evidence: import worker in a job object; with a 40 MB budget Sponza stops with "This file needs more memory than the load limit allows (40 MB)" and the app keeps running (smoke screenshot, 2026-12-10).
 
 ## Integration
 - [x] A20 Clicking a 3D file in Files opens the viewer, not the code editor; a 3D file card in chat opens it in the side view. — evidence: Files `open_file` sends 3D files to the side view's viewer; chat cards use `FileKind::Model3D` (smoke `viewer-model`, 2026-12-10).

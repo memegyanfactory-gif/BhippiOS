@@ -1,0 +1,435 @@
+//! A compact binary form of a [`Model`], to pass a model read in a worker
+//! process back to the app (and to cache it). Little-endian, lengths as
+//! u64, floats as raw bits; a magic and version up front. Decoding checks
+//! every length against what is left, so a damaged buffer is an error,
+//! never a panic or a huge allocation.
+
+use crate::ReadError;
+use crate::model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
+
+const MAGIC: &[u8; 4] = b"BHMD";
+const VERSION: u32 = 1;
+
+type M4 = [[f32; 4]; 4];
+
+struct W(Vec<u8>);
+
+impl W {
+    fn u8(&mut self, v: u8) {
+        self.0.push(v);
+    }
+    fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn u64(&mut self, v: u64) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn len(&mut self, n: usize) {
+        self.u64(n as u64);
+    }
+    fn f32(&mut self, v: f32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn str(&mut self, s: &str) {
+        self.bytes(s.as_bytes());
+    }
+    fn bytes(&mut self, b: &[u8]) {
+        self.len(b.len());
+        self.0.extend_from_slice(b);
+    }
+    fn opt(&mut self, v: Option<usize>) {
+        match v {
+            Some(v) => {
+                self.u8(1);
+                self.u64(v as u64);
+            }
+            None => self.u8(0),
+        }
+    }
+    fn floats<const N: usize>(&mut self, v: &[[f32; N]]) {
+        self.len(v.len());
+        self.0.reserve(v.len() * N * 4);
+        for a in v {
+            for x in a {
+                self.f32(*x);
+            }
+        }
+    }
+    fn m4s(&mut self, v: &[M4]) {
+        self.len(v.len());
+        for m in v {
+            for c in m {
+                for x in c {
+                    self.f32(*x);
+                }
+            }
+        }
+    }
+}
+
+struct R<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+fn bad() -> ReadError {
+    ReadError("The model data is damaged.".into())
+}
+
+impl<'a> R<'a> {
+    fn take(&mut self, n: usize) -> Result<&'a [u8], ReadError> {
+        let end = self.at.checked_add(n).ok_or_else(bad)?;
+        let s = self.b.get(self.at..end).ok_or_else(bad)?;
+        self.at = end;
+        Ok(s)
+    }
+    fn u8(&mut self) -> Result<u8, ReadError> {
+        Ok(self.take(1)?[0])
+    }
+    fn u32(&mut self) -> Result<u32, ReadError> {
+        let b = self.take(4)?;
+        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    fn u64(&mut self) -> Result<u64, ReadError> {
+        let b = self.take(8)?;
+        Ok(u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
+    }
+    fn f32(&mut self) -> Result<f32, ReadError> {
+        Ok(f32::from_bits(self.u32()?))
+    }
+    /// A length whose items take at least `unit` bytes each.
+    fn len(&mut self, unit: usize) -> Result<usize, ReadError> {
+        let n = usize::try_from(self.u64()?).map_err(|_| bad())?;
+        if n.saturating_mul(unit.max(1)) > self.b.len() - self.at {
+            return Err(bad());
+        }
+        Ok(n)
+    }
+    fn usize(&mut self) -> Result<usize, ReadError> {
+        usize::try_from(self.u64()?).map_err(|_| bad())
+    }
+    fn str(&mut self) -> Result<String, ReadError> {
+        let n = self.len(1)?;
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
+    }
+    fn bytes(&mut self) -> Result<Vec<u8>, ReadError> {
+        let n = self.len(1)?;
+        Ok(self.take(n)?.to_vec())
+    }
+    fn opt(&mut self) -> Result<Option<usize>, ReadError> {
+        Ok(match self.u8()? {
+            0 => None,
+            _ => Some(self.usize()?),
+        })
+    }
+    fn floats<const N: usize>(&mut self) -> Result<Vec<[f32; N]>, ReadError> {
+        let n = self.len(N * 4)?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut a = [0.0; N];
+            for x in &mut a {
+                *x = self.f32()?;
+            }
+            out.push(a);
+        }
+        Ok(out)
+    }
+    fn m4s(&mut self) -> Result<Vec<M4>, ReadError> {
+        let n = self.len(64)?;
+        let mut out = Vec::with_capacity(n);
+        for _ in 0..n {
+            let mut m = [[0.0; 4]; 4];
+            for c in &mut m {
+                for x in c {
+                    *x = self.f32()?;
+                }
+            }
+            out.push(m);
+        }
+        Ok(out)
+    }
+}
+
+/// The model as bytes.
+pub fn encode(m: &Model) -> Vec<u8> {
+    let mut w = W(Vec::new());
+    w.0.extend_from_slice(MAGIC);
+    w.u32(VERSION);
+    w.len(m.meshes.len());
+    for mesh in &m.meshes {
+        w.str(&mesh.name);
+        w.floats(&mesh.positions);
+        w.floats(&mesh.normals);
+        w.floats(&mesh.uvs);
+        w.len(mesh.indices.len());
+        for i in &mesh.indices {
+            w.u32(*i);
+        }
+        w.opt(mesh.material);
+        match &mesh.skin {
+            None => w.u8(0),
+            Some(s) => {
+                w.u8(1);
+                w.len(s.bones.len());
+                for b in &s.bones {
+                    w.u64(*b as u64);
+                }
+                w.m4s(&s.inverse_bind);
+                w.len(s.joints.len());
+                for j in &s.joints {
+                    for x in j {
+                        w.0.extend_from_slice(&x.to_le_bytes());
+                    }
+                }
+                w.floats(&s.weights);
+                w.floats(&s.bind_positions);
+                w.floats(&s.bind_normals);
+                w.len(s.dual_quaternion.len());
+                for d in &s.dual_quaternion {
+                    w.f32(*d);
+                }
+                w.u8(u8::from(s.skinned));
+            }
+        }
+    }
+    w.len(m.materials.len());
+    for mat in &m.materials {
+        w.str(&mat.name);
+        w.floats(&[mat.base_color]);
+        w.opt(mat.base_color_texture);
+        w.f32(mat.metallic);
+        w.f32(mat.roughness);
+        w.floats(&[mat.emissive]);
+    }
+    w.len(m.textures.len());
+    for t in &m.textures {
+        w.u32(t.width);
+        w.u32(t.height);
+        w.bytes(&t.rgba);
+    }
+    w.len(m.bones.len());
+    for b in &m.bones {
+        w.str(&b.name);
+        w.opt(b.parent);
+        w.m4s(&[b.rest]);
+        w.u8(u8::from(b.inherit));
+        w.u8(u8::from(b.joint));
+    }
+    w.len(m.clips.len());
+    for c in &m.clips {
+        w.str(&c.name);
+        w.f32(c.duration);
+        w.len(c.tracks.len());
+        for t in &c.tracks {
+            w.u64(t.bone as u64);
+            w.len(t.times.len());
+            for x in &t.times {
+                w.f32(*x);
+            }
+            w.floats(&t.translation);
+            w.floats(&t.rotation);
+            w.floats(&t.scale);
+            w.m4s(&t.matrices);
+        }
+    }
+    w.m4s(&[m.root]);
+    w.u64(m.joint_count as u64);
+    w.u64(m.source_faces as u64);
+    w.u64(m.source_quads as u64);
+    w.len(m.warnings.len());
+    for s in &m.warnings {
+        w.str(s);
+    }
+    let s = &m.stats;
+    for v in [
+        s.meshes,
+        s.triangles,
+        s.vertices,
+        s.materials,
+        s.textures,
+        s.bones,
+        s.clips,
+        s.faces,
+        s.quads,
+    ] {
+        w.u64(v as u64);
+    }
+    w.u64(s.file_bytes);
+    w.0
+}
+
+/// A model from [`encode`]'s bytes.
+pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
+    let mut r = R { b: bytes, at: 0 };
+    if r.take(4)? != MAGIC || r.u32()? != VERSION {
+        return Err(bad());
+    }
+    let mut m = Model::default();
+    let meshes = r.len(8)?;
+    for _ in 0..meshes {
+        let name = r.str()?;
+        let positions = r.floats::<3>()?;
+        let normals = r.floats::<3>()?;
+        let uvs = r.floats::<2>()?;
+        let n = r.len(4)?;
+        let mut indices = Vec::with_capacity(n);
+        for _ in 0..n {
+            indices.push(r.u32()?);
+        }
+        let material = r.opt()?;
+        let skin = match r.u8()? {
+            0 => None,
+            _ => {
+                let nb = r.len(8)?;
+                let mut bones = Vec::with_capacity(nb);
+                for _ in 0..nb {
+                    bones.push(r.usize()?);
+                }
+                let inverse_bind = r.m4s()?;
+                let nj = r.len(8)?;
+                let mut joints = Vec::with_capacity(nj);
+                for _ in 0..nj {
+                    let b = r.take(8)?;
+                    joints.push([
+                        u16::from_le_bytes([b[0], b[1]]),
+                        u16::from_le_bytes([b[2], b[3]]),
+                        u16::from_le_bytes([b[4], b[5]]),
+                        u16::from_le_bytes([b[6], b[7]]),
+                    ]);
+                }
+                let weights = r.floats::<4>()?;
+                let bind_positions = r.floats::<3>()?;
+                let bind_normals = r.floats::<3>()?;
+                let nd = r.len(4)?;
+                let mut dual_quaternion = Vec::with_capacity(nd);
+                for _ in 0..nd {
+                    dual_quaternion.push(r.f32()?);
+                }
+                let skinned = r.u8()? != 0;
+                Some(Skin {
+                    bones,
+                    inverse_bind,
+                    joints,
+                    weights,
+                    bind_positions,
+                    bind_normals,
+                    dual_quaternion,
+                    skinned,
+                })
+            }
+        };
+        m.meshes.push(Mesh { name, positions, normals, uvs, indices, material, skin });
+    }
+    let materials = r.len(8)?;
+    for _ in 0..materials {
+        let name = r.str()?;
+        let base_color = *r.floats::<4>()?.first().ok_or_else(bad)?;
+        let base_color_texture = r.opt()?;
+        let metallic = r.f32()?;
+        let roughness = r.f32()?;
+        let emissive = *r.floats::<3>()?.first().ok_or_else(bad)?;
+        m.materials.push(Material {
+            name,
+            base_color,
+            base_color_texture,
+            metallic,
+            roughness,
+            emissive,
+        });
+    }
+    let textures = r.len(16)?;
+    for _ in 0..textures {
+        let width = r.u32()?;
+        let height = r.u32()?;
+        let rgba = r.bytes()?;
+        if rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return Err(bad());
+        }
+        m.textures.push(Texture { width, height, rgba });
+    }
+    let bones = r.len(8)?;
+    for _ in 0..bones {
+        let name = r.str()?;
+        let parent = r.opt()?;
+        let rest = *r.m4s()?.first().ok_or_else(bad)?;
+        let inherit = r.u8()? != 0;
+        let joint = r.u8()? != 0;
+        m.bones.push(Bone { name, parent, rest, inherit, joint });
+    }
+    let clips = r.len(8)?;
+    for _ in 0..clips {
+        let name = r.str()?;
+        let duration = r.f32()?;
+        let nt = r.len(8)?;
+        let mut tracks = Vec::with_capacity(nt);
+        for _ in 0..nt {
+            let bone = r.usize()?;
+            let n = r.len(4)?;
+            let mut times = Vec::with_capacity(n);
+            for _ in 0..n {
+                times.push(r.f32()?);
+            }
+            let translation = r.floats::<3>()?;
+            let rotation = r.floats::<4>()?;
+            let scale = r.floats::<3>()?;
+            let matrices = r.m4s()?;
+            tracks.push(Track { bone, times, translation, rotation, scale, matrices });
+        }
+        m.clips.push(Clip { name, duration, tracks });
+    }
+    m.root = *r.m4s()?.first().ok_or_else(bad)?;
+    m.joint_count = r.usize()?;
+    m.source_faces = r.usize()?;
+    m.source_quads = r.usize()?;
+    let nw = r.len(8)?;
+    for _ in 0..nw {
+        m.warnings.push(r.str()?);
+    }
+    let mut v = [0usize; 9];
+    for x in &mut v {
+        *x = r.usize()?;
+    }
+    m.stats = Stats {
+        meshes: v[0],
+        triangles: v[1],
+        vertices: v[2],
+        materials: v[3],
+        textures: v[4],
+        bones: v[5],
+        clips: v[6],
+        faces: v[7],
+        quads: v[8],
+        file_bytes: r.u64()?,
+    };
+    Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_survives_the_round_trip() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/corpus/ufbx/data/blender_293_barbarian_7400_binary.fbx");
+        let model = if path.exists() {
+            crate::read(&path).expect("read")
+        } else {
+            Model {
+                meshes: vec![Mesh {
+                    name: "m".into(),
+                    positions: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                    indices: vec![0, 1, 2],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+        };
+        let bytes = encode(&model);
+        assert_eq!(decode(&bytes).expect("decode"), model);
+        // Damage anywhere is an error, never a panic.
+        for cut in [0, 3, 10, bytes.len() / 2, bytes.len() - 1] {
+            assert!(decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+    }
+}

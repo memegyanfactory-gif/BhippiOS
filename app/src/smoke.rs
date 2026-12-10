@@ -1012,6 +1012,7 @@ pub fn run(
                     shell.demo_spoken_reply(cx);
                 }
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
+                "settings-engine" => shell.open_settings(Section::Engine, cx),
                 // Settings › Voice at its Sound effects card (nothing plays).
                 "settings-voice-sounds" => {
                     shell.open_settings(Section::Voice, cx);

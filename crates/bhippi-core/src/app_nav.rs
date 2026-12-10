@@ -3,7 +3,7 @@
 //! ([`NavTarget`]).
 
 /// Settings pages, by the name Settings shows.
-pub const SETTINGS_SECTIONS: [&str; 23] = [
+pub const SETTINGS_SECTIONS: [&str; 24] = [
     "General",
     "Projects",
     "Archived chats",
@@ -17,6 +17,7 @@ pub const SETTINGS_SECTIONS: [&str; 23] = [
     "Pet",
     "Browser",
     "Mobile",
+    "3D & engine",
     "Terminal",
     "Git",
     "Notifications",

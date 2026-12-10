@@ -40,6 +40,7 @@ pub enum Section {
     Pet,
     Browser,
     Mobile,
+    Engine,
     Terminal,
     Git,
     Notifications,
@@ -69,6 +70,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
             Section::Pet,
             Section::Browser,
             Section::Mobile,
+            Section::Engine,
             Section::Terminal,
             Section::Git,
         ],
@@ -89,7 +91,7 @@ pub const NAV_GROUPS: [(Option<&str>, &[Section]); 4] = [
 
 impl Section {
     /// Every page, in the order the page list shows them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::General,
         Self::Projects,
         Self::ArchivedChats,
@@ -103,6 +105,7 @@ impl Section {
         Self::Pet,
         Self::Browser,
         Self::Mobile,
+        Self::Engine,
         Self::Terminal,
         Self::Git,
         Self::Notifications,
@@ -130,6 +133,7 @@ impl Section {
             Self::Pet => "Pet",
             Self::Browser => "Browser",
             Self::Mobile => "Mobile",
+            Self::Engine => "3D & engine",
             Self::Terminal => "Terminal",
             Self::Git => "Git",
             Self::Notifications => "Notifications",
@@ -158,6 +162,7 @@ impl Section {
             Self::Pet => Icon::Palette,
             Self::Browser => Icon::Globe,
             Self::Mobile => Icon::Devices,
+            Self::Engine => Icon::Cube,
             Self::Terminal => Icon::Terminal,
             Self::Git => Icon::Branch,
             Self::Notifications => Icon::Bell,
@@ -187,6 +192,7 @@ impl Section {
             Self::Pet => "A pixel-art companion that walks on Bhippi's panels.",
             Self::Browser => "The built-in browser and what agents may do in it.",
             Self::Mobile => "Building phone apps: the Android phone in the Mobile pane.",
+            Self::Engine => "The 3D viewer and the engine: how much of this PC they may use.",
             Self::Terminal => "The Terminal panel's shell, text and cursor.",
             Self::Git => "Worktrees, branch names and GitHub.",
             Self::Notifications => "Windows notifications when a chat needs you.",
@@ -243,6 +249,9 @@ impl Section {
             }
             Self::Mobile => {
                 "mobile android emulator phone tablet app expo flutter react native java sdk                  setup install folder agents tools device"
+            }
+            Self::Engine => {
+                "3d engine viewer model fbx gltf load limit memory cpu gpu frame cap fps performance"
             }
             Self::Terminal => {
                 "shell pwsh powershell cmd git bash font text size scrollback cursor block bar \
@@ -824,6 +833,7 @@ impl Shell {
             Section::Pet => self.render_pet_settings(cx),
             Section::Browser => self.render_browser_settings(cx),
             Section::Mobile => self.render_mobile_settings(cx),
+            Section::Engine => self.render_engine_settings(cx),
             Section::Terminal => self.render_terminal_settings(cx),
             Section::Git => self.render_git_settings(cx),
             Section::Notifications => self.render_notification_settings(cx),

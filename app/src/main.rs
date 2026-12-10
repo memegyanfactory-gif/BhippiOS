@@ -6,6 +6,7 @@ mod diagnostics;
 mod empty_states;
 mod env_path;
 mod fuzzy;
+mod import_worker;
 mod instance;
 mod mobile;
 mod mobile_preview;
@@ -178,6 +179,10 @@ fn main() -> Result<()> {
     if run_update_guard().is_some() {
         return Ok(());
     }
+    // A 3D file reader process (see import_worker): no window, no app.
+    if let Some(code) = import_worker::run_if_asked() {
+        std::process::exit(code);
+    }
     quiet_launch_errors();
     // A Start-menu launch carries Explorer's PATH from sign-in time; agent
     // CLIs installed since then would look missing without this.
@@ -229,6 +234,7 @@ fn main() -> Result<()> {
     let store =
         Store::open(&launch.data_dir.join("bhippi.db")).context("could not open the database")?;
     let store: SharedStore = Arc::new(Mutex::new(store));
+    prefs::load_engine_prefs(&store);
     // The composer's typing suggestions learn how the user words prompts
     // from what was sent before (read off the UI thread; nothing leaves the PC).
     if !launch.smoke {
