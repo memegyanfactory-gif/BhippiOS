@@ -8,9 +8,13 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use super::node::{Node, Value};
-use crate::model::{Material, Mesh, Model, Texture};
+use crate::model::{Material, Mesh, Model, Skin, Texture};
 
-type M4 = [[f64; 4]; 4];
+pub(super) type M4 = [[f64; 4]; 4];
+/// Animated property values per model key ("Lcl Translation" and so on).
+pub(super) type Overrides = HashMap<String, HashMap<String, Vec<Value>>>;
+/// Animated property values per model key (`Lcl Translation` …).(super) type Overrides = HashMap<String, HashMap<String, Vec<Value>>>;
+pub(super) const IDENTITY: M4 = I4;
 const I4: M4 = [[1., 0., 0., 0.], [0., 1., 0., 0.], [0., 0., 1., 0.], [0., 0., 0., 1.]];
 
 /// One object of the `Objects` section.
@@ -243,9 +247,17 @@ impl<'a> Scene<'a> {
 
     /// A model's typed properties: its class template's defaults, its own
     /// values over them, and legacy take defaults for what is still unset.
-    fn model_props(&self, key: &str) -> HashMap<String, Vec<Value>> {
+    pub(super) fn model_props(&self, key: &str) -> HashMap<String, Vec<Value>> {
+        self.model_props_with(key, &Overrides::new())
+    }
+
+    /// [`Self::model_props`] with animated values over them.
+    fn model_props_with(&self, key: &str, over: &Overrides) -> HashMap<String, Vec<Value>> {
         let mut p = self.templates.get("Model").cloned().unwrap_or_default();
         p.extend(props(self.objects[key].node));
+        if let Some(values) = over.get(key) {
+            p.extend(values.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
         if let Some(extra) = self.legacy.get(key) {
             for (k, v) in extra {
                 p.entry(k.clone()).or_insert_with(|| v.clone());
@@ -267,7 +279,7 @@ impl<'a> Scene<'a> {
             .collect()
     }
 
-    fn parents_of(
+    pub(super) fn parents_of(
         &self,
         key: &str,
     ) -> impl Iterator<Item = &(String, String, Option<String>)> + '_ {
@@ -275,7 +287,7 @@ impl<'a> Scene<'a> {
         self.links.iter().filter(move |(c, _, _)| *c == key)
     }
 
-    fn children_of(
+    pub(super) fn children_of(
         &self,
         key: &str,
     ) -> impl Iterator<Item = &(String, String, Option<String>)> + '_ {
@@ -296,7 +308,7 @@ impl<'a> Scene<'a> {
     }
 
     /// A model's parent model, if any.
-    fn parent_model(&self, model: &str) -> Option<&String> {
+    pub(super) fn parent_model(&self, model: &str) -> Option<&String> {
         self.parents_of(model)
             .find(|(_, p, prop)| {
                 prop.is_none() && self.objects.get(p).is_some_and(|o| o.class == "Model")
@@ -344,35 +356,60 @@ impl<'a> Scene<'a> {
     /// transforms are not part of it: they move only this model's own
     /// geometry, never its children ([`Self::geometry_world`]).
     pub fn world(&self, model: &str, depth: usize) -> M4 {
-        let p = self.model_props(model);
+        self.world_with(model, depth, &Overrides::new())
+    }
+
+    /// [`Self::world`] with animated property values (per model key).
+    pub(super) fn world_with(&self, model: &str, depth: usize, over: &Overrides) -> M4 {
+        self.node_xf(model, depth, over).world
+    }
+
+    /// A node's world transforms by FBX's inherit rules (as ufbx applies
+    /// them): `InheritType` 1 multiplies the parent's world; 0 (RrSs) and 2
+    /// (Rrs) rebuild the node on its parent's unscaled world, with the
+    /// translation scaled by the parent's own scale and the node's scale
+    /// multiplied by the scale it inherits (the parent's for RrSs, the
+    /// parent's inherited one for Rrs).
+    fn node_xf(&self, model: &str, depth: usize, over: &Overrides) -> NodeXf {
+        let p = self.model_props_with(model, over);
         let local = node_transform(&p);
-        match self.parent_model(model) {
-            Some(parent) if depth < 64 => {
-                let mut parent_world = self.world(parent, depth + 1);
-                // InheritType 2 ("Rrs"): the parent's scale is not inherited.
-                let inherit = p
-                    .get("InheritType")
-                    .and_then(|v| v.first())
-                    .and_then(Value::as_i64)
-                    .unwrap_or(1);
-                // InheritType 0 ("RrSs"): rotations combine first, then the
-                // parent's scale applies in the child's own axes.
-                if inherit == 0 {
-                    return inherit_rrss(&parent_world, &local);
-                }
-                if inherit == 2 {
-                    for col in parent_world.iter_mut().take(3) {
-                        let len = (col[0] * col[0] + col[1] * col[1] + col[2] * col[2]).sqrt();
-                        if len > 1e-20 {
-                            for v in col.iter_mut().take(3) {
-                                *v /= len;
-                            }
-                        }
-                    }
-                }
-                mul(&parent_world, &local)
-            }
-            _ => local,
+        let t = [local[3][0], local[3][1], local[3][2]];
+        let r = rotation_part(&p);
+        let s = vec3(&p, "Lcl Scaling", [1.0; 3]);
+        let parent = self.parent_model(model).filter(|_| depth < 64);
+        let Some(parent) = parent else {
+            return NodeXf {
+                world: local,
+                unscaled: mul(&translate(t), &r),
+                inherit_scale: s,
+                scale_source: None,
+            };
+        };
+        let px = self.node_xf(parent, depth + 1, over);
+        let inherit =
+            p.get("InheritType").and_then(|v| v.first()).and_then(Value::as_i64).unwrap_or(1);
+        if inherit != 0 && inherit != 2 {
+            return NodeXf {
+                world: mul(&px.world, &local),
+                unscaled: mul(&px.world, &mul(&translate(t), &r)),
+                inherit_scale: s,
+                scale_source: None,
+            };
+        }
+        let (parent_scale, scale_source) = if inherit == 0 {
+            (px.inherit_scale, Some(px.inherit_scale))
+        } else {
+            (px.scale_source.unwrap_or([1.0; 3]), px.scale_source)
+        };
+        let s2 = [s[0] * parent_scale[0], s[1] * parent_scale[1], s[2] * parent_scale[2]];
+        let t2 =
+            [t[0] * px.inherit_scale[0], t[1] * px.inherit_scale[1], t[2] * px.inherit_scale[2]];
+        let tr = mul(&translate(t2), &r);
+        NodeXf {
+            world: mul(&px.unscaled, &mul(&tr, &scale(s2[0], s2[1], s2[2]))),
+            unscaled: mul(&px.unscaled, &tr),
+            inherit_scale: s2,
+            scale_source,
         }
     }
 
@@ -380,6 +417,19 @@ impl<'a> Scene<'a> {
     /// geometric transform.
     pub fn geometry_world(&self, model: &str) -> M4 {
         mul(&self.world(model, 0), &geometric_transform(&self.model_props(model)))
+    }
+
+    /// Any object's properties over its class template's defaults.
+    pub(super) fn object_props(&self, key: &str) -> HashMap<String, Vec<Value>> {
+        let o = &self.objects[key];
+        let mut p = self.templates.get(o.class).cloned().unwrap_or_default();
+        p.extend(props(o.node));
+        p
+    }
+
+    /// A model's geometric transform alone.
+    pub(super) fn geometric(&self, model: &str) -> M4 {
+        geometric_transform(&self.model_props(model))
     }
 
     /// Converts the file's axes and unit to right-handed Y-up metres.
@@ -451,29 +501,23 @@ fn vec3(props: &HashMap<String, Vec<Value>>, name: &str, default: [f64; 3]) -> [
     }
 }
 
-/// Splits a matrix (no shear) into translation, rotation (unit columns)
-/// and per-axis scale.
-fn decompose(m: &M4) -> ([f64; 3], M4, [f64; 3]) {
-    let mut rot = I4;
-    let mut s = [1.0; 3];
-    for c in 0..3 {
-        let len = (m[c][0] * m[c][0] + m[c][1] * m[c][1] + m[c][2] * m[c][2]).sqrt();
-        s[c] = len;
-        for r in 0..3 {
-            rot[c][r] = if len > 1e-20 { m[c][r] / len } else { 0.0 };
-        }
-    }
-    ([m[3][0], m[3][1], m[3][2]], rot, s)
+/// A node's transforms on the way down the tree (see `Scene::node_xf`).
+struct NodeXf {
+    world: M4,
+    /// The world transform without this node's own scale.
+    unscaled: M4,
+    /// The scale this node passes on (its own, times what it inherited).
+    inherit_scale: [f64; 3],
+    /// The inherited scale of the node this one takes scale from, if any.
+    scale_source: Option<[f64; 3]>,
 }
 
-/// FBX's RrSs inheritance: world = T(parent·child position) · Rparent ·
-/// Rchild · S(parent scale × child scale).
-fn inherit_rrss(parent: &M4, local: &M4) -> M4 {
-    let (_, rp, sp) = decompose(parent);
-    let (tl, rl, sl) = decompose(local);
-    let t = apply(parent, tl);
-    let r = mul(&rp, &rl);
-    mul(&mul(&translate(t), &r), &scale(sp[0] * sl[0], sp[1] * sl[1], sp[2] * sl[2]))
+/// A node's rotation: pre-rotation · rotation (in its order) · post-rotation⁻¹.
+fn rotation_part(p: &HashMap<String, Vec<Value>>) -> M4 {
+    let r = vec3(p, "Lcl Rotation", [0.0; 3]);
+    let pre = vec3(p, "PreRotation", [0.0; 3]);
+    let post = vec3(p, "PostRotation", [0.0; 3]);
+    mul(&mul(&euler(pre, 0), &euler(r, rotation_order(p))), &transpose3(&euler(post, 0)))
 }
 
 fn rotation_order(p: &HashMap<String, Vec<Value>>) -> i64 {
@@ -511,7 +555,7 @@ fn node_transform(p: &HashMap<String, Vec<Value>>) -> M4 {
 
 /// The geometric transform (moves only this node's geometry); its rotation
 /// is always in XYZ order (checked against ufbx).
-fn geometric_transform(p: &HashMap<String, Vec<Value>>) -> M4 {
+pub(super) fn geometric_transform(p: &HashMap<String, Vec<Value>>) -> M4 {
     let gt = vec3(p, "GeometricTranslation", [0.0; 3]);
     let gr = vec3(p, "GeometricRotation", [0.0; 3]);
     let gs = vec3(p, "GeometricScaling", [1.0; 3]);
@@ -592,7 +636,7 @@ pub(super) fn mul(a: &M4, b: &M4) -> M4 {
     out
 }
 
-fn apply(m: &M4, p: [f64; 3]) -> [f64; 3] {
+pub(super) fn apply(m: &M4, p: [f64; 3]) -> [f64; 3] {
     [
         m[0][0] * p[0] + m[1][0] * p[1] + m[2][0] * p[2] + m[3][0],
         m[0][1] * p[0] + m[1][1] * p[1] + m[2][1] * p[2] + m[3][1],
@@ -703,6 +747,7 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
     let conv = scene.conversion();
     let mut material_index: HashMap<String, usize> = HashMap::new();
     let mut texture_index: HashMap<String, Option<usize>> = HashMap::new();
+    let rig = super::anim::Rig::new(scene);
 
     for key in scene.mesh_geometries() {
         let geo = scene.objects[key].node;
@@ -722,6 +767,14 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
             let world =
                 if model.is_empty() { conv } else { mul(&conv, &scene.geometry_world(model)) };
             let nworld = normal_matrix(&world);
+            // How the mesh follows bones: its skin, or its own node when animated.
+            let geo_skin = if model.is_empty() { None } else { rig.skin(scene, key, model) };
+            let rigid = match (&geo_skin, rig.bone_of.get(model)) {
+                (None, Some(&bone)) if rig.moves(model) => {
+                    Some((bone, scene.geometric(model).map(|c| c.map(|v| v as f32))))
+                }
+                _ => None,
+            };
             let flip = det3(&world) < 0.0;
             let model_mats: Vec<Option<usize>> = if model.is_empty() {
                 Vec::new()
@@ -754,6 +807,18 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
             let mut slots: Vec<usize> = by_slot.keys().copied().collect();
             slots.sort_unstable();
             for slot in slots {
+                let mut skin = match (&geo_skin, rigid) {
+                    (Some(g), _) => Some(Skin {
+                        bones: g.bones.clone(),
+                        inverse_bind: g.inverse_bind.clone(),
+                        skinned: true,
+                        ..Skin::default()
+                    }),
+                    (None, Some((bone, ib))) => {
+                        Some(Skin { bones: vec![bone], inverse_bind: vec![ib], ..Skin::default() })
+                    }
+                    _ => None,
+                };
                 let mut mesh = Mesh {
                     name: scene
                         .objects
@@ -774,6 +839,27 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                             .get(v * 3..v * 3 + 3)
                             .map_or([0.0; 3], |s| [s[0], s[1], s[2]]);
                         let w = apply(&world, pos);
+                        if let Some(skin) = &mut skin {
+                            let (joints, weights) = match &geo_skin {
+                                Some(g) => {
+                                    let p = g.per_point.get(v).copied().unwrap_or_default();
+                                    (p.map(|x| x.0), p.map(|x| x.1))
+                                }
+                                None => ([0; 4], [1.0, 0.0, 0.0, 0.0]),
+                            };
+                            skin.joints.push(joints);
+                            skin.weights.push(weights);
+                            if let Some(g) =
+                                geo_skin.as_ref().filter(|g| !g.dual_quaternion.is_empty())
+                            {
+                                skin.dual_quaternion
+                                    .push(g.dual_quaternion.get(v).copied().unwrap_or(0.0));
+                            }
+                            skin.bind_positions.push([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+                            if let Some(n) = normals.as_ref().and_then(|l| l.get(corner, v, p)) {
+                                skin.bind_normals.push([n[0] as f32, n[1] as f32, n[2] as f32]);
+                            }
+                        }
                         mesh.positions.push([w[0] as f32, w[1] as f32, w[2] as f32]);
                         if let Some(n) = normals.as_ref().and_then(|l| l.get(corner, v, p)) {
                             let d = apply(&nworld, [n[0], n[1], n[2]]);
@@ -804,28 +890,26 @@ pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
                 if mesh.uvs.len() != mesh.positions.len() {
                     mesh.uvs.clear();
                 }
+                if let Some(mut skin) = skin {
+                    if skin.bind_normals.len() != skin.bind_positions.len() {
+                        skin.bind_normals.clear();
+                    }
+                    // A mirrored bind flips the winding the same way as the rest pose.
+                    mesh.skin = Some(skin);
+                }
                 if !mesh.indices.is_empty() {
                     out.meshes.push(mesh);
                 }
             }
         }
     }
-    out.bones = scene.order.iter().filter(|k| scene.objects[*k].subtype == "LimbNode").count();
-    out.clips = scene
-        .order
-        .iter()
-        .filter(|k| scene.objects[*k].class == "AnimationStack")
-        .map(|k| scene.objects[k].name.clone())
-        .collect();
-    if out.clips.is_empty() {
-        // FBX 6 keeps takes in a `Takes` section.
-        if let Some(takes) = scene.root.child("Takes") {
-            out.clips = takes
-                .children_named("Take")
-                .filter_map(|t| t.values.first().and_then(Value::as_str).map(str::to_string))
-                .collect();
-        }
-    }
+    out.joint_count =
+        scene.order.iter().filter(|k| scene.objects[*k].subtype == "LimbNode").count();
+    let mut warnings = Vec::new();
+    out.clips = rig.clips(scene, &mut warnings);
+    out.warnings.extend(warnings);
+    out.bones = rig.bones;
+    out.root = conv.map(|c| c.map(|v| v as f32));
     out
 }
 

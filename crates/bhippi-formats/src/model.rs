@@ -43,6 +43,71 @@ pub struct Mesh {
     /// Triangles.
     pub indices: Vec<u32>,
     pub material: Option<usize>,
+    /// Set when the mesh moves with bones or animated nodes.
+    pub skin: Option<Skin>,
+}
+
+type M4 = [[f32; 4]; 4];
+
+/// A joint, or a node that animation moves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bone {
+    pub name: String,
+    pub parent: Option<usize>,
+    /// The bone's transform at rest: relative to its parent when
+    /// `inherit`, else in the file's world space.
+    pub rest: M4,
+    /// Multiplied by the parent's world transform (glTF). FBX bones carry
+    /// world transforms already (its inherit rules are applied by the reader).
+    pub inherit: bool,
+    /// A skeleton joint (counted in the details), not just an animated node.
+    pub joint: bool,
+}
+
+/// How a mesh follows its bones: vertices in bind space and up to four
+/// weighted bones each. Posed: `Σ w · root · world(bone) · inverse_bind · v`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Skin {
+    /// Model bone of each skin joint.
+    pub bones: Vec<usize>,
+    /// Per skin joint.
+    pub inverse_bind: Vec<M4>,
+    /// Per vertex: skin joint numbers and their weights (summing to 1).
+    pub joints: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+    pub bind_positions: Vec<[f32; 3]>,
+    /// Empty: normals are recomputed from the posed shape.
+    pub bind_normals: Vec<[f32; 3]>,
+    /// Per vertex, how much dual-quaternion skinning counts (0 linear,
+    /// 1 dual quaternion, between: blended). Empty: all linear.
+    pub dual_quaternion: Vec<f32>,
+    /// A real skin (weights over joints); false for a mesh that only
+    /// follows its animated node.
+    pub skinned: bool,
+}
+
+/// One bone's keys: translation, rotation (quaternion x, y, z, w) and
+/// scale at each time, interpolated linearly.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Track {
+    pub bone: usize,
+    pub times: Vec<f32>,
+    pub translation: Vec<[f32; 3]>,
+    pub rotation: Vec<[f32; 4]>,
+    pub scale: Vec<[f32; 3]>,
+    /// Whole transforms per key, used instead of the three above when a
+    /// bone's transform has shear (a rotated child of a non-uniformly
+    /// scaled parent); interpolated entry by entry. Usually empty.
+    pub matrices: Vec<M4>,
+}
+
+/// An animation of the file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Clip {
+    pub name: String,
+    /// Seconds.
+    pub duration: f32,
+    pub tracks: Vec<Track>,
 }
 
 /// What the viewer's details strip shows.
@@ -58,18 +123,39 @@ pub struct Stats {
     pub file_bytes: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Model {
     pub meshes: Vec<Mesh>,
     pub materials: Vec<Material>,
     pub textures: Vec<Texture>,
-    /// Joints and animations the file holds (counted now; played in a later
-    /// phase).
-    pub bones: usize,
-    pub clips: Vec<String>,
+    /// Joints and animated nodes.
+    pub bones: Vec<Bone>,
+    pub clips: Vec<Clip>,
+    /// Applied after posing: the reader's axis and unit conversion (bones
+    /// and bind vertices stay in the file's own space).
+    pub root: M4,
+    /// Joints the file declares (for the details), when the reader knows
+    /// more than it could turn into `bones`.
+    pub joint_count: usize,
     /// Things the reader skipped or guessed, in words.
     pub warnings: Vec<String>,
     pub stats: Stats,
+}
+
+impl Default for Model {
+    fn default() -> Self {
+        Self {
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            textures: Vec::new(),
+            bones: Vec::new(),
+            clips: Vec::new(),
+            root: IDENTITY,
+            joint_count: 0,
+            warnings: Vec::new(),
+            stats: Stats::default(),
+        }
+    }
 }
 
 impl Model {
@@ -123,6 +209,47 @@ impl Model {
             if mesh.material.is_some_and(|m| m >= self.materials.len()) {
                 mesh.material = None;
             }
+            // A skin that does not fit its mesh is dropped (the mesh stays, at rest).
+            let bones = self.bones.len();
+            if let Some(skin) = &mesh.skin {
+                let n = mesh.positions.len();
+                let fits = skin.joints.len() == n
+                    && skin.weights.len() == n
+                    && skin.bind_positions.len() == n
+                    && (skin.bind_normals.is_empty() || skin.bind_normals.len() == n)
+                    && (skin.dual_quaternion.is_empty() || skin.dual_quaternion.len() == n)
+                    && skin.bones.len() == skin.inverse_bind.len()
+                    && skin.bones.iter().all(|&b| b < bones)
+                    && skin.joints.iter().flatten().all(|&j| usize::from(j) < skin.bones.len());
+                if !fits {
+                    self.warnings.push(format!(
+                        "{}: its skin did not fit the mesh; shown at rest",
+                        mesh.name
+                    ));
+                    mesh.skin = None;
+                }
+            }
+        }
+        // Bones form a tree; animation keys name real bones and line up.
+        let n = self.bones.len();
+        for (i, bone) in self.bones.iter_mut().enumerate() {
+            if bone.parent.is_some_and(|p| p >= i) {
+                // Readers list parents first; anything else would loop.
+                bone.parent = None;
+            }
+        }
+        for clip in &mut self.clips {
+            clip.tracks.retain(|t| {
+                t.bone < n
+                    && !t.times.is_empty()
+                    && t.translation.len() == t.times.len()
+                    && t.rotation.len() == t.times.len()
+                    && t.scale.len() == t.times.len()
+                    && (t.matrices.is_empty() || t.matrices.len() == t.times.len())
+            });
+            if !clip.duration.is_finite() || clip.duration < 0.0 {
+                clip.duration = 0.0;
+            }
         }
         self.meshes.retain(|m| !m.indices.is_empty());
         for material in &mut self.materials {
@@ -136,7 +263,7 @@ impl Model {
             vertices: self.meshes.iter().map(|m| m.positions.len()).sum(),
             materials: self.materials.len(),
             textures: self.textures.len(),
-            bones: self.bones,
+            bones: self.joint_count.max(self.bones.iter().filter(|b| b.joint).count()),
             clips: self.clips.len(),
             file_bytes,
         };

@@ -142,7 +142,11 @@ impl<'a> Reader<'a> {
         let kind = self.u8()?;
         Ok(Some(match kind {
             b'Y' => Value::Int(i64::from(num!(self, i16, 2))),
-            b'C' => Value::Bool(self.u8()? != 0),
+            // One byte: a boolean, or a character (extrapolation types are letters).
+            b'C' => match self.u8()? {
+                b @ 0..=1 => Value::Bool(b != 0),
+                b => Value::Int(i64::from(b)),
+            },
             b'I' => Value::Int(i64::from(num!(self, i32, 4))),
             b'F' => Value::Float(f64::from(num!(self, f32, 4))),
             b'D' => Value::Float(num!(self, f64, 8)),

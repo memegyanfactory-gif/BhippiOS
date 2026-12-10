@@ -9,11 +9,12 @@ pub mod hdri;
 mod model;
 mod obj;
 mod ply;
+pub mod pose;
 mod stl;
 
 use std::path::Path;
 
-pub use model::{Material, Mesh, Model, Stats, Texture};
+pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &["glb", "gltf", "obj", "fbx", "stl", "ply"];

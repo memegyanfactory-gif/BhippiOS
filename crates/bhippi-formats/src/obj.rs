@@ -56,6 +56,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             uvs,
             indices: mesh.indices,
             material: mesh.material_id,
+            skin: None,
         });
     }
     Ok(out)

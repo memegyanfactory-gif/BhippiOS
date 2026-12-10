@@ -283,21 +283,27 @@ Scripted ACP agent (and Claude Code / Codex app-server emulators) used by tests.
 
 | File | Lines | Purpose | Main public items |
 |---|---|---|---|
+| `examples/anim_debug.rs` | 146 | Prints a bone's world position over a clip, ours beside ufbx's. cargo run -p bhippi-formats --example anim_debug -- <file.fbx> <bone> |  |
 | `examples/fbx_dump.rs` | 13 | Prints an FBX file's node tree (names and value kinds), for debugging the reader: `cargo run -p bhippi-formats --example fbx_dump -- <file> [depth]`. |  |
+| `examples/model_info.rs` | 39 | Prints what our readers make of a 3D file: meshes, skins, bones, clips. cargo run -p bhippi-formats --example model_info -- <file> |  |
 | `examples/ufbx_dump.rs` | 27 | What the reference (ufbx) makes of a file: element counts and its warnings. Debugging aid for the FBX reader. |  |
+| `src/fbx/anim.rs` | 674 | FBX skins and animation (FBX 7 animation stacks). | `struct Rig`, `struct GeoSkin`, `fn invert` |
 | `src/fbx/ascii.rs` | 269 | ASCII FBX: lines of `Name: value, value, ... {` with children up to `}`. `;` starts a comment. A value list continues across a line break after a comma. FBX 7 writes arrays as `Name: *N { a: v,v,v ... | `fn parse` |
-| `src/fbx/binary.rs` | 210 | Binary FBX: a 27-byte header (magic, 0x1A, an endianness byte, version), then node records. Each record holds its end offset, its property count and the byte length of its properties, its name, its... | `const MAGIC`, `struct Parsed`, `fn parse` |
-| `src/fbx/mod.rs` | 103 | FBX, our own pure-Rust reader: binary and ASCII files, FBX 6 and 7. Geometry, node transforms, axes and units (converted to right-handed Y-up metres), materials and textures (beside the file or emb... | `fn read`, `fn has_duplicate_objects`, `fn dump`, `struct Counts`, `fn counts` |
+| `src/fbx/binary.rs` | 214 | Binary FBX: a 27-byte header (magic, 0x1A, an endianness byte, version), then node records. Each record holds its end offset, its property count and the byte length of its properties, its name, its... | `const MAGIC`, `struct Parsed`, `fn parse` |
+| `src/fbx/curve.rs` | 791 | FBX animation curves: keys with their interpolation (constant, linear, cubic Bézier with user, auto, weighted or TCB tangents), extrapolation before and after the keys (constant, slope, repeat, mir... | `const TICKS`, `struct Curve`, `struct Blend` |
+| `src/fbx/mod.rs` | 105 | FBX, our own pure-Rust reader: binary and ASCII files, FBX 6 and 7. Geometry, node transforms, axes and units (converted to right-handed Y-up metres), materials and textures (beside the file or emb... | `fn read`, `fn has_duplicate_objects`, `fn dump`, `struct Counts`, `fn counts` |
 | `src/fbx/node.rs` | 135 | The FBX node tree both file kinds parse into: a node has a name, a list of property values and child nodes. | `fn decode_text`, `enum Value`, `struct Node` |
-| `src/fbx/scene.rs` | 953 | From the node tree to a scene: objects and their connections, mesh geometry (FBX 7 `Geometry` objects, FBX 6 meshes inside `Model`), node transforms (translation, rotation with its order, pre/post ... | `struct Object`, `struct Scene`, `fn props`, `fn mul`, `fn polygons`, `fn build` |
-| `src/gltf_reader.rs` | 139 | glTF 2.0 (`.gltf` with its buffers and images, and binary `.glb`). | `fn read` |
+| `src/fbx/scene.rs` | 1037 | From the node tree to a scene: objects and their connections, mesh geometry (FBX 7 `Geometry` objects, FBX 6 meshes inside `Model`), node transforms (translation, rotation with its order, pre/post ... | `type M4`, `type Overrides`, `const IDENTITY`, `struct Object`, `struct Scene`, `fn props`, `fn geometric_transform`, `fn mul`, `fn apply`, `fn polygons`, +1 more |
+| `src/gltf_reader.rs` | 891 | glTF 2.0, our own reader (`.gltf` with its buffers and images, and binary `.glb`): meshes (triangles, strips and fans), materials (metallic-roughness, the specular-glossiness fallback, texture tran... | `fn read` |
 | `src/hdri.rs` | 281 | Studio HDRIs for image-based lighting. | `const BUILT_IN`, `const BAKED_W`, `const BAKED_H`, `struct Equirect`, `fn sh_eval`, `fn encode_baked`, `fn decode_baked` |
-| `src/lib.rs` | 71 | 3D file readers: every supported format becomes one [`Model`] (meshes with positions, normals, UVs and indices in world space, PBR materials, decoded textures, and stats). The 3D file viewer and th... | `mod fbx`, `mod hdri`, `const EXTENSIONS`, `fn is_model_file`, `struct ReadError`, `fn read` |
-| `src/model.rs` | 240 | The internal model every reader produces. | `struct Texture`, `struct Material`, `struct Mesh`, `struct Stats`, `struct Model`, `fn smooth_normals`, `fn srgb_to_linear`, `fn transform_point`, `fn transform_dir`, `fn mul`, +1 more |
-| `src/obj.rs` | 75 | Wavefront OBJ with its MTL materials and their diffuse textures. | `fn read`, `fn load_texture`, `fn linear` |
+| `src/lib.rs` | 72 | 3D file readers: every supported format becomes one [`Model`] (meshes with positions, normals, UVs and indices in world space, PBR materials, decoded textures, and stats). The 3D file viewer and th... | `mod fbx`, `mod hdri`, `mod pose`, `const EXTENSIONS`, `fn is_model_file`, `struct ReadError`, `fn read` |
+| `src/model.rs` | 367 | The internal model every reader produces. | `struct Texture`, `struct Material`, `struct Mesh`, `struct Bone`, `struct Skin`, `struct Track`, `struct Clip`, `struct Stats`, `struct Model`, `fn smooth_normals`, +5 more |
+| `src/obj.rs` | 76 | Wavefront OBJ with its MTL materials and their diffuse textures. | `fn read`, `fn load_texture`, `fn linear` |
 | `src/ply.rs` | 94 | PLY, ASCII and binary: vertices (with normals and UVs when present) and polygon faces (fanned into triangles). A file with no faces is a point cloud, which the viewer does not draw yet. | `fn read` |
+| `src/pose.rs` | 357 | Posing a model at a moment of one of its clips: each bone's transform from its keys (linear, rotations by shortest-path slerp), world transforms down the bone tree, then the skinned meshes' vertice... | `type Posed`, `fn bone_worlds`, `fn skin_mesh`, `fn sample`, `fn trs`, `fn decompose`, `fn slerp` |
 | `src/stl.rs` | 19 | STL, ASCII and binary (geometry only). | `fn read` |
-| `tests/fbx_corpus.rs` | 192 | Our FBX reader against ufbx on the ufbx public test corpus. |  |
+| `tests/fbx_corpus.rs` | 348 | Our FBX reader against ufbx on the ufbx public test corpus. |  |
+| `tests/gltf_corpus.rs` | 95 | Engine plan acceptance A1: every file in the Khronos glTF-Sample-Assets "glTF-Binary" and "glTF" sets opens without an error or a panic. For files with animation, posing the first clip at two momen... |  |
 
 ## `bhippi-git` — `crates/bhippi-git`
 

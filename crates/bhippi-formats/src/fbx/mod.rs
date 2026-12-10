@@ -3,8 +3,10 @@
 //! Y-up metres), materials and textures (beside the file or embedded).
 //! Checked against ufbx on its public test corpus (`tests/fbx_corpus.rs`).
 
+mod anim;
 mod ascii;
 mod binary;
+mod curve;
 mod node;
 mod scene;
 

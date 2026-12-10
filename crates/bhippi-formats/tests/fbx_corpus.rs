@@ -79,6 +79,162 @@ fn reference_bounds(bytes: &[u8]) -> Option<([f64; 3], [f64; 3])> {
     any.then_some((lo, hi))
 }
 
+/// Animation: at one sampled moment of each clip, every bone's world
+/// position (after axis and unit conversion) must match ufbx's evaluation
+/// of the same stack at the same time.
+#[test]
+fn animation_matches_ufbx_on_the_corpus() {
+    let Some(dir) = std::env::var_os("BHIPPI_FBX_CORPUS") else {
+        eprintln!("BHIPPI_FBX_CORPUS not set: skipped");
+        return;
+    };
+    let mut list = Vec::new();
+    files(Path::new(&dir), &mut list);
+    list.sort();
+    let opts = || ufbx::LoadOpts {
+        target_axes: ufbx::CoordinateAxes::right_handed_y_up(),
+        target_unit_meters: 1.0,
+        space_conversion: ufbx::SpaceConversion::ModifyGeometry,
+        ..Default::default()
+    };
+    let (mut clips, mut clips_ok, mut bones_checked, mut meshes_checked) = (0, 0, 0, 0);
+    let mut differ = Vec::new();
+    for path in &list {
+        if path.components().any(|c| c.as_os_str() == "fuzz") {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(path) else { continue };
+        let Ok(scene) = ufbx::load_memory(&bytes, opts()) else { continue };
+        let Ok(model) = bhippi_formats::read(path) else { continue };
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Bone names that occur once in both (so the match is certain).
+        let unique = |n: &str| model.bones.iter().filter(|b| b.name == n).count() == 1;
+        for clip in &model.clips {
+            if clip.tracks.is_empty() {
+                continue;
+            }
+            let Some(stack) =
+                scene.anim_stacks.iter().find(|s| s.element.name == clip.name.as_str())
+            else {
+                continue;
+            };
+            // One of our sampled moments, about a third in.
+            let samples = &clip.tracks[0].times;
+            let local = samples[samples.len() / 3];
+            let time = stack.time_begin + f64::from(local);
+            let Ok(eval) = ufbx::evaluate_scene(&scene, &stack.anim, time, Default::default())
+            else {
+                continue;
+            };
+            let worlds = bhippi_formats::pose::bone_worlds(&model, Some(clip), local);
+            let size = model
+                .bounds()
+                .map(|(lo, hi)| (0..3).map(|i| hi[i] - lo[i]).fold(0.0f32, f32::max))
+                .unwrap_or(1.0)
+                .max(1e-3);
+            clips += 1;
+            let mut worst = 0.0f32;
+            let mut worst_bone = String::new();
+            for (bone, world) in model.bones.iter().zip(&worlds) {
+                if !unique(&bone.name) {
+                    continue;
+                }
+                let Some(node) = eval.nodes.iter().find(|n| n.element.name == bone.name.as_str())
+                else {
+                    continue;
+                };
+                let m = &node.node_to_world;
+                let want = [m.m03 as f32, m.m13 as f32, m.m23 as f32];
+                let got = [world[3][0], world[3][1], world[3][2]];
+                let d = (0..3).map(|i| (want[i] - got[i]).abs()).fold(0.0f32, f32::max) / size;
+                bones_checked += 1;
+                if d > worst {
+                    worst = d;
+                    worst_bone = bone.name.clone();
+                }
+            }
+            // The posed meshes: our skinned and node-following meshes against
+            // ufbx's skinning, compared as the bounds of the whole posed scene.
+            if let Ok(skinned) = ufbx::evaluate_scene(
+                &scene,
+                &stack.anim,
+                time,
+                ufbx::EvaluateOpts { evaluate_skinning: true, ..Default::default() },
+            ) {
+                let mut want = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+                for node in skinned.nodes.iter() {
+                    let Some(mesh) = node.mesh.as_ref() else { continue };
+                    let skin = !mesh.skin_deformers.is_empty();
+                    for face in mesh.faces.iter().filter(|f| f.num_indices >= 3) {
+                        for i in face.index_begin..face.index_begin + face.num_indices {
+                            let p = if skin {
+                                let v = mesh.skinned_position.values
+                                    [mesh.skinned_position.indices[i as usize] as usize];
+                                if mesh.skinned_is_local {
+                                    ufbx::transform_position(&node.geometry_to_world, v)
+                                } else {
+                                    v
+                                }
+                            } else {
+                                ufbx::transform_position(
+                                    &node.geometry_to_world,
+                                    mesh.vertex_position[i as usize],
+                                )
+                            };
+                            for (k, v) in
+                                [p.x as f32, p.y as f32, p.z as f32].into_iter().enumerate()
+                            {
+                                if v.is_finite() {
+                                    want.0[k] = want.0[k].min(v);
+                                    want.1[k] = want.1[k].max(v);
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut got = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+                for mesh in &model.meshes {
+                    let posed = bhippi_formats::pose::skin_mesh(mesh, &worlds);
+                    let points = posed.as_ref().map_or(&mesh.positions, |p| &p.0);
+                    for p in points.iter().filter(|p| p.iter().all(|c| c.is_finite())) {
+                        for k in 0..3 {
+                            got.0[k] = got.0[k].min(p[k]);
+                            got.1[k] = got.1[k].max(p[k]);
+                        }
+                    }
+                }
+                if want.0[0].is_finite() && got.0[0].is_finite() {
+                    let off = (0..3)
+                        .map(|k| (want.0[k] - got.0[k]).abs().max((want.1[k] - got.1[k]).abs()))
+                        .fold(0.0f32, f32::max)
+                        / size;
+                    meshes_checked += 1;
+                    if off > worst {
+                        worst = off;
+                        worst_bone = "(posed mesh bounds)".into();
+                    }
+                }
+            }
+            if worst <= 5e-3 {
+                clips_ok += 1;
+            } else if differ.len() < 30 {
+                differ.push(format!(
+                    "{name} [{}] bone {worst_bone}: off by {worst:.4} of the model size",
+                    clip.name
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "animation: {clips_ok} of {clips} clips match ufbx ({bones_checked} bone positions, {meshes_checked} posed scenes)"
+    );
+    for d in &differ {
+        eprintln!("  {d}");
+    }
+    assert!(clips > 0, "no animated files found");
+    assert_eq!(clips_ok, clips, "{} clips posed differently from ufbx", clips - clips_ok);
+}
+
 #[test]
 fn matches_ufbx_on_the_corpus() {
     let Some(dir) = std::env::var_os("BHIPPI_FBX_CORPUS") else {

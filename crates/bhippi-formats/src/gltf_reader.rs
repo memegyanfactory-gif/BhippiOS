@@ -1,139 +1,891 @@
-//! glTF 2.0 (`.gltf` with its buffers and images, and binary `.glb`).
+//! glTF 2.0, our own reader (`.gltf` with its buffers and images, and
+//! binary `.glb`): meshes (triangles, strips and fans), materials
+//! (metallic-roughness, the specular-glossiness fallback, texture
+//! transforms), textures (PNG, JPEG, WebP), skins and animations. Every node
+//! of the scene is a bone (parents first), so skinned meshes follow their
+//! joints and other meshes follow their node when an animation moves it.
+//!
+//! It reads what it can show and passes over what it cannot (lights,
+//! cameras, morph targets, animation pointers, extra material layers, GPU
+//! texture formats) instead of refusing the file.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use serde_json::Value;
+
 use crate::ReadError;
-use crate::model::{self, Material, Mesh, Model, Texture};
+use crate::model::{self, Bone, Clip, Material, Mesh, Model, Skin, Texture, Track};
+use crate::pose;
+
+type M4 = [[f32; 4]; 4];
+
+const GLB_MAGIC: &[u8; 4] = b"glTF";
+const CHUNK_JSON: u32 = 0x4E4F_534A;
+const CHUNK_BIN: u32 = 0x004E_4942;
+
+/// The parsed document with its buffers.
+struct Doc {
+    json: Value,
+    buffers: Vec<Vec<u8>>,
+    dir: std::path::PathBuf,
+    warnings: Vec<String>,
+}
+
+fn err(msg: impl Into<String>) -> ReadError {
+    ReadError(format!("Not a valid glTF file: {}", msg.into()))
+}
+
+fn arr<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    v.get(key).and_then(Value::as_array).map_or(&[], Vec::as_slice)
+}
+
+fn uint(v: &Value, key: &str) -> Option<usize> {
+    v.get(key).and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok())
+}
+
+fn num(v: &Value, key: &str, default: f32) -> f32 {
+    v.get(key).and_then(Value::as_f64).map_or(default, |x| x as f32)
+}
+
+fn floats<const N: usize>(v: &Value, key: &str, default: [f32; N]) -> [f32; N] {
+    match v.get(key).and_then(Value::as_array) {
+        Some(a) if a.len() >= N => {
+            let mut out = default;
+            for (o, x) in out.iter_mut().zip(a) {
+                *o = x.as_f64().map_or(*o, |x| x as f32);
+            }
+            out
+        }
+        _ => default,
+    }
+}
+
+fn index_list(v: &Value, key: &str) -> Vec<usize> {
+    arr(v, key).iter().filter_map(|x| x.as_u64().and_then(|n| usize::try_from(n).ok())).collect()
+}
+
+/// `%20` and friends in a relative URI.
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Some(b) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(b);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// A buffer or image URI: embedded base64 data, or a file beside the glTF.
+fn load_uri(uri: &str, dir: &Path) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    if let Some(rest) = uri.strip_prefix("data:") {
+        let (meta, data) = rest.split_once(',').ok_or("a data URI without data")?;
+        if meta.ends_with(";base64") {
+            return base64::engine::general_purpose::STANDARD
+                .decode(data.trim())
+                .map_err(|e| format!("bad base64 data: {e}"));
+        }
+        return Ok(percent_decode(data).into_bytes());
+    }
+    let path = dir.join(percent_decode(uri));
+    std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+impl Doc {
+    fn open(path: &Path) -> Result<Self, ReadError> {
+        let bytes = std::fs::read(path).map_err(|e| err(e.to_string()))?;
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let (json_bytes, bin) =
+            if bytes.starts_with(GLB_MAGIC) { glb_chunks(&bytes)? } else { (bytes, None) };
+        let json: Value = serde_json::from_slice(&json_bytes).map_err(|e| err(e.to_string()))?;
+        if !json.is_object() {
+            return Err(err("the JSON is not an object"));
+        }
+        let mut warnings = Vec::new();
+        let mut buffers = Vec::new();
+        let mut bin = bin;
+        for (i, b) in arr(&json, "buffers").iter().enumerate() {
+            let data = match b.get("uri").and_then(Value::as_str) {
+                Some(uri) => load_uri(uri, &dir).unwrap_or_else(|e| {
+                    warnings.push(format!("buffer {i} could not be read: {e}"));
+                    Vec::new()
+                }),
+                // The GLB's own binary chunk (the buffer without a URI).
+                None => bin.take().unwrap_or_default(),
+            };
+            buffers.push(data);
+        }
+        Ok(Self { json, buffers, dir, warnings })
+    }
+
+    /// The bytes of a buffer view, and its stride.
+    fn view(&self, index: usize) -> Option<(&[u8], Option<usize>)> {
+        let v = arr(&self.json, "bufferViews").get(index)?;
+        let buffer = self.buffers.get(uint(v, "buffer")?)?;
+        let offset = uint(v, "byteOffset").unwrap_or(0);
+        let length = uint(v, "byteLength")?;
+        let end = offset.checked_add(length)?;
+        Some((buffer.get(offset..end)?, uint(v, "byteStride")))
+    }
+
+    /// An accessor's elements as floats (`N` components each), normalised
+    /// integers scaled to 0..1 or -1..1, sparse values applied.
+    fn read<const N: usize>(&self, index: usize) -> Option<Vec<[f32; N]>> {
+        let a = arr(&self.json, "accessors").get(index)?;
+        let count = uint(a, "count")?;
+        let comps = match a.get("type").and_then(Value::as_str)? {
+            "SCALAR" => 1,
+            "VEC2" => 2,
+            "VEC3" => 3,
+            "VEC4" | "MAT2" => 4,
+            "MAT3" => 9,
+            "MAT4" => 16,
+            _ => return None,
+        };
+        if comps != N || count > 1 << 28 {
+            return None;
+        }
+        let ctype = uint(a, "componentType")?;
+        let size = component_size(ctype)?;
+        let normalized = a.get("normalized").and_then(Value::as_bool).unwrap_or(false);
+        let mut out = vec![[0.0f32; N]; count];
+        if let Some(view) = uint(a, "bufferView") {
+            let (bytes, stride) = self.view(view)?;
+            let offset = uint(a, "byteOffset").unwrap_or(0);
+            let elem = size * N;
+            let stride = stride.filter(|&s| s >= elem).unwrap_or(elem);
+            for (i, o) in out.iter_mut().enumerate() {
+                let base = offset + i * stride;
+                for (c, slot) in o.iter_mut().enumerate() {
+                    let at = base + c * size;
+                    *slot = component(bytes.get(at..at + size)?, ctype, normalized)?;
+                }
+            }
+        }
+        if let Some(sparse) = a.get("sparse") {
+            let n = uint(sparse, "count")?;
+            let idx = sparse.get("indices")?;
+            let val = sparse.get("values")?;
+            let (ib, _) = self.view(uint(idx, "bufferView")?)?;
+            let ioff = uint(idx, "byteOffset").unwrap_or(0);
+            let ityp = uint(idx, "componentType")?;
+            let isize = component_size(ityp)?;
+            let (vb, _) = self.view(uint(val, "bufferView")?)?;
+            let voff = uint(val, "byteOffset").unwrap_or(0);
+            for k in 0..n {
+                let at = ioff + k * isize;
+                let target = component(ib.get(at..at + isize)?, ityp, false)? as usize;
+                let Some(o) = out.get_mut(target) else { continue };
+                for (c, slot) in o.iter_mut().enumerate() {
+                    let at = voff + (k * N + c) * size;
+                    *slot = component(vb.get(at..at + size)?, ctype, normalized)?;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// An index accessor as integers (read directly: large indices do not
+    /// fit a float exactly).
+    fn read_indices(&self, index: usize) -> Option<Vec<u32>> {
+        let a = arr(&self.json, "accessors").get(index)?;
+        let ctype = uint(a, "componentType")?;
+        if !matches!(ctype, 5121 | 5123 | 5125) {
+            return None;
+        }
+        let count = uint(a, "count")?;
+        if count > 1 << 28 {
+            return None;
+        }
+        let (bytes, stride) = self.view(uint(a, "bufferView")?)?;
+        let size = component_size(ctype)?;
+        let stride = stride.filter(|&s| s >= size).unwrap_or(size);
+        let offset = uint(a, "byteOffset").unwrap_or(0);
+        let mut out = Vec::with_capacity(count);
+        for i in 0..count {
+            let at = offset + i * stride;
+            let b = bytes.get(at..at + size)?;
+            out.push(match ctype {
+                5121 => u32::from(b[0]),
+                5123 => u32::from(u16::from_le_bytes([b[0], b[1]])),
+                _ => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            });
+        }
+        Some(out)
+    }
+
+    /// Image bytes: a URI or a buffer view.
+    fn image_bytes(&self, index: usize) -> Result<Vec<u8>, String> {
+        let img = arr(&self.json, "images").get(index).ok_or("no such image")?;
+        if let Some(uri) = img.get("uri").and_then(Value::as_str) {
+            return load_uri(uri, &self.dir);
+        }
+        let view = uint(img, "bufferView").ok_or("an image without data")?;
+        self.view(view).map(|(b, _)| b.to_vec()).ok_or_else(|| "a broken image view".into())
+    }
+}
+
+fn glb_chunks(bytes: &[u8]) -> Result<(Vec<u8>, Option<Vec<u8>>), ReadError> {
+    let u32_at = |at: usize| -> Option<u32> {
+        bytes.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let version = u32_at(4).ok_or_else(|| err("a truncated GLB header"))?;
+    if version != 2 {
+        return Err(err(format!("GLB version {version} (only 2 is glTF 2.0)")));
+    }
+    let total = (u32_at(8).unwrap_or(0) as usize).min(bytes.len());
+    let mut at = 12;
+    let (mut json, mut bin) = (None, None);
+    while at + 8 <= total {
+        let len = u32_at(at).unwrap_or(0) as usize;
+        let kind = u32_at(at + 4).unwrap_or(0);
+        let end = (at + 8).saturating_add(len).min(total);
+        let data = bytes.get(at + 8..end).unwrap_or(&[]);
+        match kind {
+            CHUNK_JSON if json.is_none() => json = Some(data.to_vec()),
+            CHUNK_BIN if bin.is_none() => bin = Some(data.to_vec()),
+            _ => {}
+        }
+        at = at + 8 + len.div_ceil(4) * 4;
+    }
+    Ok((json.ok_or_else(|| err("a GLB without its JSON chunk"))?, bin))
+}
+
+fn component_size(ctype: usize) -> Option<usize> {
+    match ctype {
+        5120 | 5121 => Some(1),
+        5122 | 5123 => Some(2),
+        5125 | 5126 => Some(4),
+        _ => None,
+    }
+}
+
+fn component(b: &[u8], ctype: usize, normalized: bool) -> Option<f32> {
+    Some(match ctype {
+        5120 => {
+            let v = f32::from(b[0] as i8);
+            if normalized { (v / 127.0).max(-1.0) } else { v }
+        }
+        5121 => {
+            let v = f32::from(b[0]);
+            if normalized { v / 255.0 } else { v }
+        }
+        5122 => {
+            let v = f32::from(i16::from_le_bytes([b[0], b[1]]));
+            if normalized { (v / 32767.0).max(-1.0) } else { v }
+        }
+        5123 => {
+            let v = f32::from(u16::from_le_bytes([b[0], b[1]]));
+            if normalized { v / 65535.0 } else { v }
+        }
+        5125 => u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as f32,
+        5126 => f32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+        _ => return None,
+    })
+}
+
+fn node_local(n: &Value) -> M4 {
+    if let Some(m) = n.get("matrix").and_then(Value::as_array).filter(|m| m.len() == 16) {
+        let mut out = model::IDENTITY;
+        for (i, v) in m.iter().enumerate() {
+            out[i / 4][i % 4] = v.as_f64().unwrap_or(0.0) as f32;
+        }
+        return out;
+    }
+    pose::trs(
+        floats(n, "translation", [0.0; 3]),
+        floats(n, "rotation", [0.0, 0.0, 0.0, 1.0]),
+        floats(n, "scale", [1.0; 3]),
+    )
+}
+
+/// KHR_texture_transform: offset, rotation (radians) and scale of UVs.
+#[derive(Clone, Copy)]
+struct UvTransform {
+    offset: [f32; 2],
+    rotation: f32,
+    scale: [f32; 2],
+}
+
+impl UvTransform {
+    fn apply(&self, uv: [f32; 2]) -> [f32; 2] {
+        let (s, c) = self.rotation.sin_cos();
+        let (x, y) = (uv[0] * self.scale[0], uv[1] * self.scale[1]);
+        [c * x + s * y + self.offset[0], -s * x + c * y + self.offset[1]]
+    }
+}
+
+/// The base colour of a material and where its texture comes from.
+struct ColorSource {
+    factor: [f32; 4],
+    texture: Option<usize>,
+    tex_coord: usize,
+    transform: Option<UvTransform>,
+}
+
+fn color_source(factor: [f32; 4], info: Option<&Value>) -> ColorSource {
+    let Some(info) = info else {
+        return ColorSource { factor, texture: None, tex_coord: 0, transform: None };
+    };
+    let mut tex_coord = uint(info, "texCoord").unwrap_or(0);
+    let transform = info.get("extensions").and_then(|e| e.get("KHR_texture_transform")).map(|t| {
+        if let Some(tc) = uint(t, "texCoord") {
+            tex_coord = tc;
+        }
+        UvTransform {
+            offset: floats(t, "offset", [0.0, 0.0]),
+            rotation: num(t, "rotation", 0.0),
+            scale: floats(t, "scale", [1.0, 1.0]),
+        }
+    });
+    ColorSource { factor, texture: uint(info, "index"), tex_coord, transform }
+}
+
+fn material_color(m: &Value) -> ColorSource {
+    if let Some(pbr) = m.get("pbrMetallicRoughness") {
+        return color_source(floats(pbr, "baseColorFactor", [1.0; 4]), pbr.get("baseColorTexture"));
+    }
+    // The older specular-glossiness model: its diffuse is the colour.
+    if let Some(sg) = m.get("extensions").and_then(|e| e.get("KHR_materials_pbrSpecularGlossiness"))
+    {
+        return color_source(floats(sg, "diffuseFactor", [1.0; 4]), sg.get("diffuseTexture"));
+    }
+    color_source([1.0; 4], None)
+}
+
+/// The image a texture shows: its own source, else one from an image
+/// extension we can decode (WebP); GPU formats (Basis, DDS) are skipped.
+fn texture_image(doc: &Doc, texture: usize) -> Option<usize> {
+    let t = arr(&doc.json, "textures").get(texture)?;
+    t.get("extensions")
+        .and_then(|e| e.get("EXT_texture_webp"))
+        .and_then(|w| uint(w, "source"))
+        .or_else(|| uint(t, "source"))
+}
+
+fn decode_image(doc: &Doc, index: usize) -> Result<Texture, String> {
+    let bytes = doc.image_bytes(index)?;
+    let img = image::load_from_memory(&bytes).map_err(|e| e.to_string())?.to_rgba8();
+    Ok(Texture { width: img.width(), height: img.height(), rgba: img.into_raw() })
+}
 
 pub fn read(path: &Path) -> Result<Model, ReadError> {
-    let (doc, buffers, images) =
-        gltf::import(path).map_err(|e| ReadError(format!("Not a valid glTF file: {e}")))?;
-    let mut out = Model { textures: images.iter().map(texture).collect(), ..Model::default() };
-    for m in doc.materials() {
-        let pbr = m.pbr_metallic_roughness();
-        out.materials.push(Material {
-            name: m.name().unwrap_or("").to_string(),
-            base_color: pbr.base_color_factor(),
-            base_color_texture: pbr.base_color_texture().map(|t| t.texture().source().index()),
-            metallic: pbr.metallic_factor(),
-            roughness: pbr.roughness_factor(),
-            emissive: m.emissive_factor(),
+    let doc = Doc::open(path)?;
+    let mut out = Model::default();
+    out.warnings.extend(doc.warnings.iter().cloned());
+
+    // Materials, and the images their base colours use (each decoded once).
+    let mut image_slot: HashMap<usize, Option<usize>> = HashMap::new();
+    let mut colors = Vec::new();
+    for m in arr(&doc.json, "materials") {
+        let color = material_color(m);
+        let image = color.texture.and_then(|t| texture_image(&doc, t));
+        let slot = image.and_then(|img| {
+            *image_slot.entry(img).or_insert_with(|| match decode_image(&doc, img) {
+                Ok(t) => {
+                    out.textures.push(t);
+                    Some(out.textures.len() - 1)
+                }
+                Err(e) => {
+                    out.warnings.push(format!("image {img} could not be shown: {e}"));
+                    None
+                }
+            })
         });
+        let pbr = m.get("pbrMetallicRoughness");
+        out.materials.push(Material {
+            name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+            base_color: color.factor,
+            base_color_texture: slot,
+            metallic: pbr.map_or(0.0, |p| num(p, "metallicFactor", 1.0)),
+            roughness: pbr.map_or(0.6, |p| num(p, "roughnessFactor", 1.0)),
+            emissive: floats(m, "emissiveFactor", [0.0; 3]),
+        });
+        colors.push(color);
     }
-    let scene = doc.default_scene().or_else(|| doc.scenes().next());
-    match scene {
-        Some(scene) => {
-            for node in scene.nodes() {
-                visit(&node, model::IDENTITY, &buffers, &mut out);
+
+    // Bones: every node of the scene, parents first.
+    let nodes = arr(&doc.json, "nodes");
+    let joints: HashSet<usize> =
+        arr(&doc.json, "skins").iter().flat_map(|s| index_list(s, "joints")).collect();
+    out.joint_count = joints.len();
+    let roots: Vec<usize> = {
+        let scenes = arr(&doc.json, "scenes");
+        let scene = uint(&doc.json, "scene").and_then(|s| scenes.get(s)).or(scenes.first());
+        match scene {
+            Some(s) => index_list(s, "nodes"),
+            None => {
+                // No scene: every node that is nobody's child.
+                let children: HashSet<usize> =
+                    nodes.iter().flat_map(|n| index_list(n, "children")).collect();
+                (0..nodes.len()).filter(|i| !children.contains(i)).collect()
             }
         }
-        None => {
-            // No scene: show every mesh untransformed.
-            for mesh in doc.meshes() {
-                add_mesh(&mesh, model::IDENTITY, &buffers, &mut out);
-            }
+    };
+    let mut bone_of: HashMap<usize, usize> = HashMap::new();
+    let mut placed: Vec<(usize, usize, M4)> = Vec::new();
+    let mut stack: Vec<(usize, Option<usize>, M4)> =
+        roots.iter().rev().map(|&r| (r, None, model::IDENTITY)).collect();
+    while let Some((ni, parent, parent_world)) = stack.pop() {
+        let Some(n) = nodes.get(ni) else { continue };
+        if bone_of.contains_key(&ni) {
+            continue; // reached twice (a cycle or a shared child)
+        }
+        let local = node_local(n);
+        let world = model::mul(&parent_world, &local);
+        let bone = out.bones.len();
+        out.bones.push(Bone {
+            name: n
+                .get("name")
+                .and_then(Value::as_str)
+                .map_or_else(|| format!("Node {ni}"), str::to_string),
+            parent,
+            rest: local,
+            inherit: true,
+            joint: joints.contains(&ni),
+        });
+        bone_of.insert(ni, bone);
+        placed.push((ni, bone, world));
+        for c in index_list(n, "children").into_iter().rev() {
+            stack.push((c, Some(bone), world));
         }
     }
-    out.bones = doc.skins().map(|s| s.joints().count()).sum();
-    out.clips = doc
-        .animations()
-        .enumerate()
-        .map(|(i, a)| a.name().map_or_else(|| format!("Animation {}", i + 1), str::to_string))
-        .collect();
+    let ctx = Ctx {
+        doc: &doc,
+        bone_of: &bone_of,
+        animated: !arr(&doc.json, "animations").is_empty(),
+        colors: &colors,
+    };
+
+    // Meshes, once every bone exists (a skin's joints may sit anywhere).
+    if placed.is_empty() {
+        for mi in 0..arr(&doc.json, "meshes").len() {
+            add_mesh(&ctx, mi, None, model::IDENTITY, None, &mut out);
+        }
+    }
+    for &(ni, bone, world) in &placed {
+        if let Some(mi) = uint(&nodes[ni], "mesh") {
+            add_mesh(&ctx, mi, Some(bone), world, uint(&nodes[ni], "skin"), &mut out);
+        }
+    }
+
+    for (i, anim) in arr(&doc.json, "animations").iter().enumerate() {
+        let name = anim
+            .get("name")
+            .and_then(Value::as_str)
+            .map_or_else(|| format!("Animation {}", i + 1), str::to_string);
+        let c = clip(&doc, anim, name, &bone_of, &out.bones);
+        out.clips.push(c);
+    }
+    // Meshes with a real skin are shown at their rest pose (glTF ignores the
+    // node transform of a skinned mesh).
+    let rest = pose::bone_worlds(&out, None, 0.0);
+    for mesh in &mut out.meshes {
+        let real_skin = mesh.skin.as_ref().is_some_and(|s| s.skinned);
+        if real_skin && let Some((positions, normals)) = pose::skin_mesh(mesh, &rest) {
+            mesh.positions = positions;
+            mesh.normals = normals;
+        }
+    }
     Ok(out)
 }
 
-fn visit(
-    node: &gltf::Node,
-    parent: [[f32; 4]; 4],
-    buffers: &[gltf::buffer::Data],
-    out: &mut Model,
-) {
-    let world = model::mul(&parent, &node.transform().matrix());
-    if let Some(mesh) = node.mesh() {
-        add_mesh(&mesh, world, buffers, out);
-    }
-    for child in node.children() {
-        visit(&child, world, buffers, out);
-    }
+/// What every mesh of the file needs to know.
+struct Ctx<'a> {
+    doc: &'a Doc,
+    bone_of: &'a HashMap<usize, usize>,
+    animated: bool,
+    colors: &'a [ColorSource],
 }
 
 fn add_mesh(
-    mesh: &gltf::Mesh,
-    world: [[f32; 4]; 4],
-    buffers: &[gltf::buffer::Data],
+    ctx: &Ctx,
+    mesh_index: usize,
+    bone: Option<usize>,
+    world: M4,
+    skin: Option<usize>,
     out: &mut Model,
 ) {
-    for (i, prim) in mesh.primitives().enumerate() {
-        if prim.mode() != gltf::mesh::Mode::Triangles {
+    let doc = ctx.doc;
+    let Some(mesh) = arr(&doc.json, "meshes").get(mesh_index) else { return };
+    let mesh_name = mesh.get("name").and_then(Value::as_str);
+    // The skin's joints as model bones, and their inverse bind matrices.
+    let skin_parts = skin.and_then(|s| arr(&doc.json, "skins").get(s)).and_then(|s| {
+        let bones: Option<Vec<usize>> =
+            index_list(s, "joints").into_iter().map(|j| ctx.bone_of.get(&j).copied()).collect();
+        let bones = bones?;
+        let inverse: Vec<M4> = match uint(s, "inverseBindMatrices") {
+            Some(a) => doc
+                .read::<16>(a)?
+                .into_iter()
+                .map(|m| {
+                    let mut out = [[0.0; 4]; 4];
+                    for (i, v) in m.iter().enumerate() {
+                        out[i / 4][i % 4] = *v;
+                    }
+                    out
+                })
+                .collect(),
+            None => vec![model::IDENTITY; bones.len()],
+        };
+        (inverse.len() == bones.len()).then_some((bones, inverse))
+    });
+    for (pi, prim) in arr(mesh, "primitives").iter().enumerate() {
+        let mode = uint(prim, "mode").unwrap_or(4);
+        if !(4..=6).contains(&mode) {
             out.warnings.push(format!(
-                "{}: a {:?} primitive was skipped (only triangles are shown)",
-                mesh.name().unwrap_or("mesh"),
-                prim.mode()
+                "{}: a primitive of points or lines was skipped (only surfaces are shown)",
+                mesh_name.unwrap_or("mesh")
             ));
             continue;
         }
-        let reader = prim.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
-        let Some(positions) = reader.read_positions() else { continue };
-        let positions: Vec<[f32; 3]> =
-            positions.map(|p| model::transform_point(&world, p)).collect();
-        let normals: Vec<[f32; 3]> = reader
-            .read_normals()
-            .map(|n| n.map(|n| model::transform_dir(&world, n)).collect())
-            .unwrap_or_default();
-        let uvs: Vec<[f32; 2]> =
-            reader.read_tex_coords(0).map(|t| t.into_f32().collect()).unwrap_or_default();
-        let indices: Vec<u32> = match reader.read_indices() {
-            Some(ix) => ix.into_u32().collect(),
-            None => (0..positions.len() as u32).collect(),
+        let empty = Value::Null;
+        let attrs = prim.get("attributes").unwrap_or(&empty);
+        let attr = |name: &str| uint(attrs, name);
+        let Some(local_positions) = attr("POSITION").and_then(|a| doc.read::<3>(a)) else {
+            continue;
         };
+        let n = local_positions.len();
+        let local_normals: Vec<[f32; 3]> = attr("NORMAL")
+            .and_then(|a| doc.read::<3>(a))
+            .filter(|v| v.len() == n)
+            .unwrap_or_default();
+        let material = uint(prim, "material").filter(|&m| m < out.materials.len());
+        let color = material.and_then(|m| ctx.colors.get(m));
+        let tex_coord = color.map_or(0, |c| c.tex_coord);
+        let mut uvs: Vec<[f32; 2]> = attr(&format!("TEXCOORD_{tex_coord}"))
+            .and_then(|a| doc.read::<2>(a))
+            .filter(|v| v.len() == n)
+            .unwrap_or_default();
+        if let Some(t) = color.and_then(|c| c.transform) {
+            for uv in &mut uvs {
+                *uv = t.apply(*uv);
+            }
+        }
+        let raw: Vec<u32> = match uint(prim, "indices") {
+            Some(a) => match doc.read_indices(a) {
+                Some(ix) => ix,
+                None => continue,
+            },
+            None => (0..n as u32).collect(),
+        };
+        let mut indices = match mode {
+            5 => strip_to_triangles(&raw),
+            6 => fan_to_triangles(&raw),
+            _ => raw,
+        };
+        let positions: Vec<[f32; 3]> =
+            local_positions.iter().map(|&p| model::transform_point(&world, p)).collect();
+        let normals: Vec<[f32; 3]> =
+            local_normals.iter().map(|&v| model::transform_dir(&world, v)).collect();
         // A mirrored transform flips the winding.
-        let mut indices = indices;
         if determinant(&world) < 0.0 {
             for t in indices.as_chunks_mut::<3>().0.iter_mut() {
                 t.swap(1, 2);
             }
         }
+        let skin = skin_parts.as_ref().and_then(|(bones, inverse)| {
+            influences(doc, attrs, n).map(|(joints, weights)| Skin {
+                bones: bones.clone(),
+                inverse_bind: inverse.clone(),
+                joints,
+                weights,
+                bind_positions: local_positions.clone(),
+                bind_normals: local_normals.clone(),
+                dual_quaternion: Vec::new(),
+                skinned: true,
+            })
+        });
+        // Otherwise a mesh that animation may move with its node.
+        let skin = skin.or_else(|| {
+            bone.filter(|_| ctx.animated).map(|b| Skin {
+                bones: vec![b],
+                inverse_bind: vec![model::IDENTITY],
+                joints: vec![[0; 4]; n],
+                weights: vec![[1.0, 0.0, 0.0, 0.0]; n],
+                bind_positions: local_positions.clone(),
+                bind_normals: local_normals.clone(),
+                dual_quaternion: Vec::new(),
+                skinned: false,
+            })
+        });
         out.meshes.push(Mesh {
-            name: match mesh.name() {
-                Some(n) if i == 0 => n.to_string(),
-                Some(n) => format!("{n}.{i}"),
+            name: match mesh_name {
+                Some(name) if pi == 0 => name.to_string(),
+                Some(name) => format!("{name}.{pi}"),
                 None => format!("Mesh {}", out.meshes.len() + 1),
             },
             positions,
             normals,
             uvs,
             indices,
-            material: prim.material().index(),
+            material,
+            skin,
         });
     }
 }
 
-fn determinant(m: &[[f32; 4]; 4]) -> f32 {
+/// One JOINTS_n / WEIGHTS_n pair as read.
+type RawInfluences = (Vec<[f32; 4]>, Vec<[f32; 4]>);
+
+/// Per vertex: up to four joints and their weights (summing to 1).
+type Influences = (Vec<[u16; 4]>, Vec<[f32; 4]>);
+
+/// JOINTS_0/1 and WEIGHTS_0/1: the four strongest influences per vertex.
+fn influences(doc: &Doc, attrs: &Value, n: usize) -> Option<Influences> {
+    let set = |k: usize| -> Option<RawInfluences> {
+        let j = doc.read::<4>(uint(attrs, &format!("JOINTS_{k}"))?)?;
+        let w = doc.read::<4>(uint(attrs, &format!("WEIGHTS_{k}"))?)?;
+        (j.len() == n && w.len() == n).then_some((j, w))
+    };
+    let first = set(0)?;
+    let second = set(1);
+    let mut joints = Vec::with_capacity(n);
+    let mut weights = Vec::with_capacity(n);
+    for v in 0..n {
+        let mut list: Vec<(u16, f32)> =
+            (0..4).map(|c| (first.0[v][c] as u16, first.1[v][c])).collect();
+        if let Some((j, w)) = &second {
+            list.extend((0..4).map(|c| (j[v][c] as u16, w[v][c])));
+        }
+        list.retain(|x| x.1 > 0.0 && x.1.is_finite());
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+        list.truncate(4);
+        let total: f32 = list.iter().map(|x| x.1).sum();
+        let mut jo = [0u16; 4];
+        let mut we = [0.0f32; 4];
+        for (k, (j, w)) in list.into_iter().enumerate() {
+            jo[k] = j;
+            we[k] = if total > 0.0 { w / total } else { 0.0 };
+        }
+        joints.push(jo);
+        weights.push(we);
+    }
+    Some((joints, weights))
+}
+
+fn strip_to_triangles(ix: &[u32]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for i in 2..ix.len() {
+        if i % 2 == 0 {
+            out.extend_from_slice(&[ix[i - 2], ix[i - 1], ix[i]]);
+        } else {
+            out.extend_from_slice(&[ix[i - 1], ix[i - 2], ix[i]]);
+        }
+    }
+    out
+}
+
+fn fan_to_triangles(ix: &[u32]) -> Vec<u32> {
+    let mut out = Vec::new();
+    for i in 2..ix.len() {
+        out.extend_from_slice(&[ix[0], ix[i - 1], ix[i]]);
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Interp {
+    Linear,
+    Step,
+    Cubic,
+}
+
+/// One channel's key times, values and interpolation.
+struct Keys<T> {
+    times: Vec<f32>,
+    values: Vec<T>,
+    interp: Interp,
+}
+
+/// One animation: per animated node, its translation, rotation and scale
+/// resampled onto the union of their key times (plus a sample just before
+/// each step, so steps stay sharp).
+fn clip(
+    doc: &Doc,
+    anim: &Value,
+    name: String,
+    bone_of: &HashMap<usize, usize>,
+    bones: &[Bone],
+) -> Clip {
+    #[derive(Default)]
+    struct Channels {
+        t: Option<Keys<[f32; 3]>>,
+        r: Option<Keys<[f32; 4]>>,
+        s: Option<Keys<[f32; 3]>>,
+    }
+    let samplers = arr(anim, "samplers");
+    let mut by_bone: HashMap<usize, Channels> = HashMap::new();
+    let mut duration = 0.0f32;
+    for channel in arr(anim, "channels") {
+        let Some(target) = channel.get("target") else { continue };
+        // Animation pointers (no node) and morph weights are not played.
+        let Some(&bone) = uint(target, "node").and_then(|n| bone_of.get(&n)) else { continue };
+        let Some(sampler) = uint(channel, "sampler").and_then(|s| samplers.get(s)) else {
+            continue;
+        };
+        let Some(times) = uint(sampler, "input").and_then(|a| doc.read::<1>(a)) else { continue };
+        let times: Vec<f32> = times.into_iter().map(|t| t[0]).collect();
+        if times.is_empty() {
+            continue;
+        }
+        duration =
+            duration.max(times.iter().copied().filter(|t| t.is_finite()).fold(0.0, f32::max));
+        let interp = match sampler.get("interpolation").and_then(Value::as_str) {
+            Some("STEP") => Interp::Step,
+            Some("CUBICSPLINE") => Interp::Cubic,
+            _ => Interp::Linear,
+        };
+        let Some(output) = uint(sampler, "output") else { continue };
+        let entry = by_bone.entry(bone).or_default();
+        match target.get("path").and_then(Value::as_str) {
+            Some("translation") => {
+                entry.t = doc.read::<3>(output).map(|values| Keys { times, values, interp });
+            }
+            Some("rotation") => {
+                entry.r = doc.read::<4>(output).map(|values| Keys { times, values, interp });
+            }
+            Some("scale") => {
+                entry.s = doc.read::<3>(output).map(|values| Keys { times, values, interp });
+            }
+            _ => {}
+        }
+    }
+    let mut tracks: Vec<Track> = by_bone
+        .into_iter()
+        .map(|(bone, ch)| {
+            let (rest_t, rest_r, rest_s) = pose::decompose(&bones[bone].rest);
+            let keyed: Vec<(Interp, &Vec<f32>)> = [
+                ch.t.as_ref().map(|c| (c.interp, &c.times)),
+                ch.r.as_ref().map(|c| (c.interp, &c.times)),
+                ch.s.as_ref().map(|c| (c.interp, &c.times)),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let mut times: Vec<f32> = keyed
+                .iter()
+                .flat_map(|(_, t)| t.iter().copied())
+                .filter(|t| t.is_finite())
+                .collect();
+            for (interp, t) in &keyed {
+                if *interp == Interp::Step {
+                    for w in t.windows(2) {
+                        times.push(w[1] - (w[1] - w[0]).min(1.0 / 30.0) * 1e-3);
+                    }
+                }
+            }
+            times.sort_by(f32::total_cmp);
+            times.dedup();
+            let translation =
+                times.iter().map(|&t| sample3(ch.t.as_ref(), t).unwrap_or(rest_t)).collect();
+            let rotation =
+                times.iter().map(|&t| sample_rot(ch.r.as_ref(), t).unwrap_or(rest_r)).collect();
+            let scale =
+                times.iter().map(|&t| sample3(ch.s.as_ref(), t).unwrap_or(rest_s)).collect();
+            Track { bone, times, translation, rotation, scale, matrices: Vec::new() }
+        })
+        .collect();
+    tracks.sort_by_key(|t| t.bone);
+    Clip { name, duration, tracks }
+}
+
+/// Where `time` falls between keys: (index before, index after, fraction).
+fn segment(times: &[f32], time: f32) -> (usize, usize, f32) {
+    let last = times.len() - 1;
+    if time <= times[0] {
+        return (0, 0, 0.0);
+    }
+    if time >= times[last] {
+        return (last, last, 0.0);
+    }
+    let b = times.partition_point(|&t| t <= time).min(last);
+    let a = b - 1;
+    let span = times[b] - times[a];
+    (a, b, if span > 0.0 { (time - times[a]) / span } else { 0.0 })
+}
+
+/// Cubic Hermite (glTF CUBICSPLINE): each key stores in-tangent, value and
+/// out-tangent.
+fn hermite<const N: usize>(k: &Keys<[f32; N]>, a: usize, b: usize, f: f32) -> Option<[f32; N]> {
+    let dt = k.times[b] - k.times[a];
+    let p0 = *k.values.get(a * 3 + 1)?;
+    let m0 = *k.values.get(a * 3 + 2)?;
+    let p1 = *k.values.get(b * 3 + 1)?;
+    let m1 = *k.values.get(b * 3)?;
+    let (t2, t3) = (f * f, f * f * f);
+    let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    let h10 = t3 - 2.0 * t2 + f;
+    let h01 = -2.0 * t3 + 3.0 * t2;
+    let h11 = t3 - t2;
+    let mut out = [0.0; N];
+    for (i, o) in out.iter_mut().enumerate() {
+        *o = h00 * p0[i] + h10 * dt * m0[i] + h01 * p1[i] + h11 * dt * m1[i];
+    }
+    Some(out)
+}
+
+fn sample3(ch: Option<&Keys<[f32; 3]>>, time: f32) -> Option<[f32; 3]> {
+    let k = ch?;
+    let (a, b, f) = segment(&k.times, time);
+    match k.interp {
+        Interp::Cubic if a != b => hermite(k, a, b, f),
+        Interp::Cubic => k.values.get(a * 3 + 1).copied(),
+        Interp::Step => k.values.get(a).copied(),
+        Interp::Linear => {
+            let (x, y) = (*k.values.get(a)?, *k.values.get(b)?);
+            Some([x[0] + (y[0] - x[0]) * f, x[1] + (y[1] - x[1]) * f, x[2] + (y[2] - x[2]) * f])
+        }
+    }
+}
+
+fn sample_rot(ch: Option<&Keys<[f32; 4]>>, time: f32) -> Option<[f32; 4]> {
+    let k = ch?;
+    let (a, b, f) = segment(&k.times, time);
+    // `pose::trs` normalises the quaternion.
+    match k.interp {
+        Interp::Cubic if a != b => hermite(k, a, b, f),
+        Interp::Cubic => k.values.get(a * 3 + 1).copied(),
+        Interp::Step => k.values.get(a).copied(),
+        Interp::Linear => Some(pose::slerp(*k.values.get(a)?, *k.values.get(b)?, f)),
+    }
+}
+
+fn determinant(m: &M4) -> f32 {
     m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2])
         - m[1][0] * (m[0][1] * m[2][2] - m[2][1] * m[0][2])
         + m[2][0] * (m[0][1] * m[1][2] - m[1][1] * m[0][2])
 }
 
-fn texture(image: &gltf::image::Data) -> Texture {
-    use gltf::image::Format;
-    let px = (image.width * image.height) as usize;
-    let rgba = match image.format {
-        Format::R8G8B8A8 => image.pixels.clone(),
-        Format::R8G8B8 => {
-            image.pixels.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect()
-        }
-        Format::R8G8 => {
-            image.pixels.as_chunks::<2>().0.iter().flat_map(|c| [c[0], c[0], c[0], c[1]]).collect()
-        }
-        Format::R8 => image.pixels.iter().flat_map(|&c| [c, c, c, 255]).collect(),
-        // 16-bit and float images: take the high byte of each channel.
-        Format::R16G16B16A16 => image.pixels.as_chunks::<2>().0.iter().map(|c| c[1]).collect(),
-        Format::R16G16B16 => {
-            image.pixels.as_chunks::<6>().0.iter().flat_map(|c| [c[1], c[3], c[5], 255]).collect()
-        }
-        _ => vec![200; px * 4],
-    };
-    let rgba = if rgba.len() == px * 4 { rgba } else { vec![200; px * 4] };
-    Texture { width: image.width, height: image.height, rgba }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_and_fans_become_triangles() {
+        assert_eq!(strip_to_triangles(&[0, 1, 2, 3]), vec![0, 1, 2, 2, 1, 3]);
+        assert_eq!(fan_to_triangles(&[0, 1, 2, 3]), vec![0, 1, 2, 0, 2, 3]);
+    }
+
+    #[test]
+    fn components_normalise() {
+        assert_eq!(component(&[255], 5121, true), Some(1.0));
+        assert_eq!(component(&[0x80], 5120, true), Some(-1.0));
+        assert_eq!(component(&[0, 0, 0x80, 0x3f], 5126, false), Some(1.0));
+    }
+
+    #[test]
+    fn percent_signs_decode() {
+        assert_eq!(percent_decode("my%20file.bin"), "my file.bin");
+    }
 }
