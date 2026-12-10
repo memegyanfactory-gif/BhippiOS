@@ -1,8 +1,10 @@
-//! The Bhippi game engine. Phase G1 holds its renderer, used by the 3D file
-//! viewer: physically based shading lit by a studio HDRI (image-based
-//! lighting), rendered offscreen and read back as BGRA frames.
+//! The Bhippi game engine: its renderer (phase G1, used by the 3D file
+//! viewer: physically based shading lit by a studio HDRI, rendered offscreen
+//! and read back as BGRA frames) and its world (G2: entities, components,
+//! scene tree, change ticks, scenes as text).
 
 pub mod viewer;
+pub mod world;
 
 pub use bhippi_formats::hdri;
 pub use viewer::{Frame, GIZMO_SIZE, Overlays, View, Viewer, built_in_environment};

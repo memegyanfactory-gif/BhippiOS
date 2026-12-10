@@ -624,7 +624,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 |---|---|---|---|---|
 | G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
 | G1 | 3D file viewer | M | 15 / 16 | **In progress**: G1.5 waits for the G2 project layout; the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
-| G2 | Engine core, Game pane, AI loop | XL | 1 / 31 | **In progress** |
+| G2 | Engine core, Game pane, AI loop | XL | 2 / 31 | **In progress** |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
 | G5 | Characters and effects | XL | 0 / 14 | Not started |
@@ -682,7 +682,7 @@ Exit gate: the G1 acceptance list passes; owner checks the look on their own mod
 
 ### 17.3 G2 — Engine core, Game pane, AI loop (R1, R2, R7 part, R12, R16 part, R17 part)
 - [x] **G2.0** Write the G2 acceptance test list and get the owner's OK (§16.2). — `docs/engine/g2-acceptance.md` (B1–B47), approved by the owner on 2026-12-10.
-- [ ] **G2.1** World core (ours): entities, components, scene tree, change ticks, stable IDs.
+- [x] **G2.1** World core (ours): entities, components, scene tree, change ticks, stable IDs. Evidence (2026-12-10): `crates/bhippi-engine/src/world/`: entities as index + generation (a stale handle never reaches a reused slot), stable IDs (1 to 2^53−1) kept through save and load, one sparse set per component type, change ticks read through `ChangeCursor` (net change per entity since that reader's last read: added, changed, removed; each write seen once by every reader), an ordered scene tree (cycles refused, subtrees despawned), `world_matrix`; scenes as flat JSON in tree order with `parent` (no depth limit, entries in any order on load, byte-identical save → load → save, components checked through `SceneComponent`); errors in the §6.2 format with `did_you_mean`. 14 tests in `world::tests` and `world::error` (incl. 20,000 random operations against a plain map, a 500-level tree, remove-then-add in one frame). Level 2 fresh-context review: 2 high, 2 medium and 4 low findings, all fixed with a test each.
 - [ ] **G2.2** Schemas for every file kind; `schemars` JSON Schema output; migration framework.
 - [ ] **G2.3** Validator: schema, references, structure, naming; error format of §6.2 with `did_you_mean`.
 - [ ] **G2.4** `bhippi-player` binary: editor-hosted, headless, standalone modes; control protocol; crash restart.

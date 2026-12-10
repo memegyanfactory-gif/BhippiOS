@@ -11,6 +11,8 @@ bhippi-formats.workspace = true
 wgpu = "31"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
