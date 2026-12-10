@@ -18,7 +18,7 @@ and projects, with panels (terminal, editor, diff, browser, usage, tasks), an Or
 (double-tap Ctrl), voice (wake word "Chamunda"), pets, computer use, a notification-area icon and
 self-updates from the private GitHub repo `memegyanfactory-gif/BhippiOS`.
 
-- Repo: `D:\Projects\Bhippi OS`, branch `main`. Last release: **v0.1.5** (commit `bc8f586`),
+- Repo: `D:\Projects\Bhippi OS`, branch `main`. Last release: **v0.1.21** (commit `5374cc2`),
   installed on this PC at `%LOCALAPPDATA%\Programs\Bhippi OS`.
 - Look: copy the friend's app **Nexa** in layout/motion, keep Bhippi's colours; toxic-green accent
   #3BE47A used sparingly (2–5%); logo "Branch B" (`crates/bhippi-ui/assets/brand/src/`).
