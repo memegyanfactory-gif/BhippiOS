@@ -221,6 +221,35 @@ Built, not ticked: the owner asked for one combined test pass by the lead after 
 - U14.6 smoke keys (`BHIPPI_SMOKE_SHOW`): `picture-png`, `picture-zoom`, `picture-alpha`, `picture-gif`, `picture-exr`, `picture-exr-layers`, `picture-dds`, `picture-svg`, `picture-damaged`, `picture-unsupported`, `picture-side` (samples made by `bhippi_formats::picture::samples`). Screenshots still to take.
 
 
+## U17. Owner's fixes of 2026-12-11 (evening)
+
+### U17.1 Clicking a project's icon offers "Change icon" and "Upload image" again
+Found: the icon picker only rendered under the project panel's header card; in the labelled sidebar the icon click just picked the project, and with the panel hidden (Rail, or Multi-chat's inline lists) the picker and the ⋯ menu opened nowhere.
+- [x] U17.1a Clicking a project's icon in the labelled sidebar opens the picker beside it (pixel icons, More icons, Upload image, Use default); tooltip "Change icon". Evidence: `sidebar.rs` row tile `on_click` → `toggle_avatar_picker(.., PopAt::Row, ..)`; screenshot of smoke `icon-picker-row` looked at (picker under the icon, Upload image button).
+- [x] U17.1b The picker and the ⋯ menu show beside whichever icon is on screen (`PopAt::{Header, Row, Rail}`, `avatar_ui::pop_at`); opening the picker no longer flips the sidebar's state. Evidence: test `avatar_ui::tests::popovers_show_beside_the_icon_on_screen`.
+
+### U17.2 Game pane empty state: template tiles inside the card
+- [x] U17.2 The four template tiles spilled out of the "No game here yet" card and their text ran past the tiles (a wrapping flex row was measured without its later rows). Now a two-column grid; text wraps in its column. Evidence: screenshot of smoke `pane-game-empty` looked at.
+
+### U17.3 Multi-chat: as many chats as wanted, fitted to the screen, scrolling past that
+Found: in Multi-chat only a chat row in the sidebar opened beside the others; clicking a project, New chat (sidebar, panel, ⋯ menu, + menu), the palette, the overview and a notification replaced the focused chat, so only one or two ever showed.
+- [x] U17.3a Every way of opening a chat adds a panel in Multi-chat (`Workspace::click_mode`; Ctrl+click still splits in One chat). Evidence: call sites in `selection.rs`, `sidebar.rs`, `project_panel.rs`, `project_new.rs`, `avatar_ui.rs`, `overview.rs`, `palette.rs`, `shell.rs`, `user_worktrees.rs`; smoke `multi-16` shows 16 chats open.
+- [x] U17.3b Screen-aware fit: from the surface's size, how many panels fit at the minimum usable size (`FIT_MIN_W` 320 × `FIT_MIN_H` 240 px: 1600×960 holds 5×4 = 20); up to that the panels share the surface (balanced rows when they fit, else the column count with the most room); past it, full rows as wide as fit, the panels keep the minimum height and the surface scrolls (scrollbar on the right, wheel over it or Alt+wheel anywhere; the chat just opened or focused is scrolled into view). Evidence: tests `panel_layout::tests::the_fit_follows_the_screen_and_scrolls_past_it` (1–60 panels at four surface sizes tile, never narrower than the minimum, scroll exactly past the limit); screenshots of smoke `multi-16` and `multi-scroll` (24 chats) looked at.
+- [ ] U17.3c Terminals as their own panels in Multi-chat: today every project terminal is a tab of the one Terminal panel (any number of tabs). Waits for the owner: say if each terminal should be its own tiled panel.
+
+### U17.4 The composer stays pinned to the bottom of its pane
+Found: everything between the header and the composer (transcript, pinned task list, live status line, notices) stacked with only the transcript able to shrink, so a tall task list, notice or queue pushed the composer below the pane's bottom while typing or dictating.
+- [x] U17.4a The middle (transcript, task list, status, notices) is one area that gives way (`ChatView::render_middle`, `flex_1` + `min_h_0` + clipped); the composer is fixed at the bottom. Evidence: `cargo test -p bhippi-ui` 248 passed; clippy `-D warnings` clean.
+- [x] U17.4b The composer block is at most 60% of its pane (`COMPOSER_BLOCK_MAX_SHARE`); queued messages above the box give way first; the text box keeps its wrapped-line cap (`composer_lines`, 2–8 lines by pane height) and scrolls inside. Evidence: `chrome.rs::render_composer`.
+- [x] U17.4c Screenshots: smoke `composer-long-split` (a 36-line draft in a split pane: lines 28–36 in view, controls row on screen) and `chat-plan-live` (task list, status line and composer all above the bottom edge) looked at 2026-12-11.
+
+### U17.5 Markdown files: Preview · Code in the file's own header
+Found: the Files pane's editor showed `.md` only as code; the rendered page existed only in the separate side view opened from chat file cards.
+- [ ] U17.5a A Markdown tab in the Files pane opens rendered (Preview) with a Preview (eye) · Code (`</>`) pill in the editor's toolbar, the one in use lit; Ctrl+Shift+V switches; a jump to a line (search, Problems) shows the code; the preview is parsed again only when the text changes (`EditorPanel::render_view_toggle`, `render_preview`, `is_markdown`). Evidence to add: clippy, test, screenshot.
+
+### U17.6 The editor wraps long lines to the pane by default
+- [x] U17.6a Soft wrap is on by default (no sideways scrolling); it re-wraps as the pane is resized and a wrapped line keeps one line number with blank gutter rows under it (the wrap mode already drew numbers on a line's first row only). Alt+Z and the status bar's Wrap button still turn it off. Evidence: `cargo test -p bhippi-editor` 65 passed; screenshot of smoke `pane-files-md-code` looked at (README's long lines wrap in a narrow pane, continuation rows unnumbered).
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.

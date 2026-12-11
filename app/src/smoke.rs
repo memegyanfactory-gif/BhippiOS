@@ -10,7 +10,8 @@
 //!   display at 150% leaves), to check layouts at higher display scales.
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
-//!   `pane-session`, `pane-diff`, `pane-files`, `pane-terminal`, `pane-browser`,
+//!   `pane-session`, `pane-diff`, `pane-files` (README.md rendered:
+//!   Preview), `pane-files-md-code` (the same as code, long lines wrapped), `pane-terminal`, `pane-browser`,
 //!   `pane-mobile` (the Mobile pane's test phone; `pane-mobile-picker`,
 //!   `-picker-search`, `-picker-custom`, `-sheet`, `-sheet-landscape`, or a
 //!   model: `pane-mobile-iphone-14-landscape`, `pane-mobile-pixel-fold-open`),
@@ -89,7 +90,8 @@
 //!   UI fixes U11: `multi-many` (seven chats in Multi-chat, balanced rows of
 //!   four and three; the extra chats are made in the run's data folder) and
 //!   `multi-many-resized` (the same after dragging a column and a row
-//!   divider). UI fixes U15: `new-menu` (a project's + menu: New chat, New
+//!   divider), `multi-16` (sixteen chats tiled to the screen) and
+//!   `multi-scroll` (24 chats: past what fits, rows that scroll). UI fixes U15: `new-menu` (a project's + menu: New chat, New
 //!   terminal), `new-terminal` (a terminal made in the first project, in
 //!   the Terminal panel and under the project's row), `panels-moved` (two
 //!   chats with Background tasks and the Terminal, the Terminal dragged
@@ -158,7 +160,9 @@
 //!   `sidebar-mode-full`, `sidebar-mode-rail`, `sidebar-mode-toggled` (one
 //!   toggle from Full: the rail); `icon-picker` (the
 //!   pixel icons for the first project), `avatar-picker` (its "More icons"
-//!   page), `machine-menu` and `filter-menu` (the bottom bar's popovers),
+//!   page), `icon-picker-row` (opened by clicking the first project's icon
+//!   in the labelled sidebar), `icon-picker-rail` (opened from the rail's
+//!   menu, beside the tile), `machine-menu` and `filter-menu` (the bottom bar's popovers),
 //!   `settings-subchats`.
 //!   `subagents`, `subagents-tasks`, `subagent-detail` (made-up subagents
 //!   in the transcript, the Background tasks list and one subagent's steps),
@@ -381,6 +385,12 @@ pub fn run(
                     "multi-many" | "multi-many-resized" => {
                         workspace.demo_many_panes(7, show.ends_with("-resized"), window, cx);
                     }
+                    // Any number of chats, tiled to fit the screen: 16
+                    // (`multi-16`), and 24 (`multi-scroll`: more than fit,
+                    // so the panels keep a usable size and scroll; shown
+                    // scrolled to the last one opened).
+                    "multi-16" => workspace.demo_many_panes(16, false, window, cx),
+                    "multi-scroll" => workspace.demo_many_panes(24, false, window, cx),
                     // UI fixes U15: the first project's + menu open
                     // (`new-menu`); a terminal made from it, listed under the
                     // project (`new-terminal`); chats and tools side by side,
@@ -460,6 +470,14 @@ pub fn run(
                         workspace.demo_avatar_picker(false, cx);
                     }
                     "avatar-picker" => workspace.demo_avatar_picker(true, cx),
+                    "icon-picker-row" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
+                        workspace.demo_avatar_picker_at_row(cx);
+                    }
+                    "icon-picker-rail" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Rail, cx);
+                        workspace.demo_avatar_picker(false, cx);
+                    }
                     // Restyle step 5: the focused chat made up in memory.
                     "home" | "home-draft" | "chat-working" | "chat-failed" | "composer-queue" | "usage-limits"
                     | "question-card" | "composer-attachments" | "chat-activity" | "chat-steps"
@@ -800,7 +818,7 @@ pub fn run(
                                 "pane-diff-split" | "pane-diff-search" | "pane-diff-hscroll"
                                 | "pane-diff-split-hscroll" | "pane-diff-wrap"
                                 | "pane-diff-long" | "pane-diff-search-far" => "diff".to_string(),
-                                "pane-files-long" => "files".to_string(),
+                                "pane-files-long" | "pane-files-md-code" => "files".to_string(),
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 mobile if mobile.starts_with("pane-mobile") => "mobile".to_string(),
                                 game if game.starts_with("pane-game") => "game".to_string(),
@@ -862,6 +880,11 @@ pub fn run(
                                 );
                                 if show.starts_with("pane-editor") {
                                     workspace.demo_editor(&show, window, cx);
+                                }
+                                // README.md as code (Preview · Code switched;
+                                // its long line 24 wraps to the pane).
+                                if show == "pane-files" || show == "pane-files-md-code" {
+                                    workspace.demo_markdown_mode(show == "pane-files", cx);
                                 }
                             }
                             if tabs.split('+').any(|t| t == "browser")

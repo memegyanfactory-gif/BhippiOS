@@ -5,7 +5,7 @@
 
 use gpui::{Context, Window};
 
-use super::{OpenMode, Workspace};
+use super::Workspace;
 
 /// A chat as selection sees it: (id, project id, last used).
 pub(super) type ChatRef<'a> = (&'a str, &'a str, i64);
@@ -84,7 +84,7 @@ impl Workspace {
         let chat = chat_for_project(&self.chat_refs(), project_id, &open, focused, &visited)
             .map(str::to_string);
         if let Some(chat) = chat {
-            self.open_chat(&chat, OpenMode::Replace, window, cx);
+            self.open_chat(&chat, self.click_mode(false), window, cx);
         }
     }
 

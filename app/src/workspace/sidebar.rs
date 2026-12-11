@@ -31,6 +31,7 @@ use gpui::{
     canvas, deferred, div, point, prelude::*, px,
 };
 
+use super::avatar_ui::PopAt;
 use super::sidebar_collapsed::{Anchor, anchor_probe, attention_badge};
 use super::tree::{self, TreeRow};
 use super::{OpenMode, Workspace};
@@ -133,6 +134,9 @@ impl Workspace {
         let motion = status::motion(cx);
         let (select_id, menu_id, more_id) =
             (project.id.clone(), project.id.clone(), project.id.clone());
+        let icon_id = project.id.clone();
+        let picker_open = self.avatar_picker_shown(&project.id, PopAt::Row);
+        let menu_open = self.project_menu_shown(&project.id, PopAt::Row, cx);
         let group = key.clone();
         let row = div()
             .id(key.clone())
@@ -186,12 +190,24 @@ impl Workspace {
                     .children(working_ring(working, motion, theme))
                     .child(bhippi_ui::avatars::avatar(&avatar, PROJECT_TILE))
                     .children(attention_badge(count, dot, theme))
-                    .when(working > 0, |tile| {
-                        tile.tooltip(kit::tooltip(if working == 1 {
-                            "1 chat working".to_string()
-                        } else {
-                            format!("{working} chats working")
-                        }))
+                    .tooltip(kit::tooltip(match working {
+                        0 => "Change icon".to_string(),
+                        1 => "1 chat working · click to change icon".to_string(),
+                        n => format!("{n} chats working · click to change icon"),
+                    }))
+                    // Clicking the icon opens the icon picker beside it
+                    // (pick an icon or upload an image).
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_avatar_picker(&icon_id, PopAt::Row, cx);
+                    }))
+                    .when(picker_open, |tile| {
+                        tile.child(self.render_icon_picker(
+                            project,
+                            PROJECT_TILE + SPACE_SM,
+                            theme,
+                            cx,
+                        ))
                     }),
             )
             .child(
@@ -208,15 +224,26 @@ impl Workspace {
             // New chat or New terminal in this project (U15.1).
             .child(self.render_new_button(&project.id, group.clone(), theme, cx))
             .child(
-                kit::icon_button_sm(format!("project-more-{}", project.id), Icon::Ellipsis, theme)
-                    .invisible()
-                    .group_hover(group, |s| s.visible())
-                    .tooltip(kit::tooltip("More"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.select_project(&more_id, cx);
-                        this.toggle_project_menu(&more_id, cx);
-                    })),
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        kit::icon_button_sm(
+                            format!("project-more-{}", project.id),
+                            Icon::Ellipsis,
+                            theme,
+                        )
+                        .when(!menu_open, |b| b.invisible().group_hover(group, |s| s.visible()))
+                        .tooltip(kit::tooltip("More"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.select_project(&more_id, cx);
+                            this.toggle_project_menu(&more_id, cx);
+                        })),
+                    )
+                    .when(menu_open, |more| {
+                        more.child(self.render_project_menu(project, theme, cx))
+                    }),
             )
             .when(probes && selected, |r| r.child(anchor_probe(&self.connector, Anchor::Tile)))
     }
@@ -313,7 +340,7 @@ impl Workspace {
     pub fn new_chat_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.panel_project_id() {
             Some(project_id) => {
-                self.create_chat(&project_id, OpenMode::Replace, window, cx);
+                self.create_chat(&project_id, self.click_mode(false), window, cx);
             }
             None => self.prompt_add_project(window, cx),
         }
@@ -820,11 +847,7 @@ impl Workspace {
             // Click shows the chat; Ctrl+click (or Multi-chat) opens it
             // beside the others.
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                let mode = if event.modifiers().control || this.dock.multi {
-                    OpenMode::Split
-                } else {
-                    OpenMode::Replace
-                };
+                let mode = this.click_mode(event.modifiers().control);
                 this.chat_menu = None;
                 this.open_chat(&id_for_select, mode, window, cx);
                 cx.notify();

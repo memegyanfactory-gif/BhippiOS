@@ -25,9 +25,10 @@ use gpui::{
     AnyElement, Context, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px,
 };
 
+use super::Workspace;
+use super::avatar_ui::PopAt;
 use super::sidebar_collapsed::{Anchor, SidebarMode, anchor_probe, group_color};
 use super::tree::{self, ChatGroup, TreeRow};
-use super::{OpenMode, Workspace};
 
 /// Height of the panel's header card (the 28 px tile, 4 px round it).
 pub(super) const HEADER_H: f32 = PROJECT_TILE + 2. * SPACE_XS + 2.;
@@ -96,8 +97,7 @@ impl Workspace {
             .child(icon(Icon::Plus).size(px(ICON_SM)))
             .child("New chat")
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                let mode =
-                    if event.modifiers().control { OpenMode::Split } else { OpenMode::Replace };
+                let mode = this.click_mode(event.modifiers().control);
                 this.create_chat(&id_for_new, mode, window, cx);
                 cx.notify();
             }));
@@ -133,7 +133,7 @@ impl Workspace {
                     if searching {
                         this.search = None;
                     } else {
-                        this.create_chat(&project_id, OpenMode::Replace, window, cx);
+                        this.create_chat(&project_id, this.click_mode(false), window, cx);
                     }
                     cx.notify();
                 }),
@@ -222,8 +222,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let open = self.panel_header_open;
-        let menu_open = self.project_menu.as_deref() == Some(project.id.as_str());
-        let picker_open = self.avatar_picker.as_ref().is_some_and(|p| p.project_id == project.id);
+        let menu_open = self.project_menu_shown(&project.id, PopAt::Header, cx);
+        let picker_open = self.avatar_picker_shown(&project.id, PopAt::Header);
         let avatar = self.project_avatar(&project.id);
         let (icon_id, menu_id, more_id) =
             (project.id.clone(), project.id.clone(), project.id.clone());
@@ -238,7 +238,7 @@ impl Workspace {
             .child(bhippi_ui::avatars::avatar(&avatar, PROJECT_TILE))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.toggle_avatar_picker(&icon_id, cx);
+                this.toggle_avatar_picker(&icon_id, PopAt::Header, cx);
             }));
         let more = div()
             .relative()
@@ -337,7 +337,9 @@ impl Workspace {
             .flex_none()
             .child(card)
             .children(chips)
-            .when(picker_open, |d| d.child(self.render_icon_picker(project, theme, cx)))
+            .when(picker_open, |d| {
+                d.child(self.render_icon_picker(project, HEADER_H + SPACE_SM, theme, cx))
+            })
     }
 
     /// The project's chats by state (or as one list), each block on its

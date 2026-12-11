@@ -46,6 +46,7 @@ use gpui::{
 };
 
 use super::Workspace;
+use super::avatar_ui::PopAt;
 use super::tree::ChatGroup;
 
 /// How long the widths take to change.
@@ -741,6 +742,14 @@ impl Workspace {
                 .children(attention_badge(count, dot, theme))
                 .when(is_selected && probes, |t| {
                     t.child(anchor_probe(&self.connector, Anchor::Tile))
+                })
+                // The ⋯ menu (right-click) and the icon picker it opens show
+                // beside the tile, since the rail has no panel.
+                .when(self.project_menu_shown(&project.id, PopAt::Rail, cx), |t| {
+                    t.child(self.render_project_menu(project, theme, cx))
+                })
+                .when(self.avatar_picker_shown(&project.id, PopAt::Rail), |t| {
+                    t.child(self.render_icon_picker(project, RAIL_TILE + SPACE_SM, theme, cx))
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.pick_project(&id, window, cx);

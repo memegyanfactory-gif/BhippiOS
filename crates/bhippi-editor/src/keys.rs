@@ -96,6 +96,7 @@ actions!(
         Run,
         ToggleTree,
         ToggleProblems,
+        TogglePreview,
         RenameFile,
     ]
 );
@@ -208,6 +209,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         // Over the workspace's sidebar toggle while the editor has focus.
         KeyBinding::new("ctrl-b", ToggleTree, p),
         KeyBinding::new("ctrl-shift-m", ToggleProblems, p),
+        KeyBinding::new("ctrl-shift-v", TogglePreview, p),
         KeyBinding::new("f2", RenameFile, p),
     ]
 }

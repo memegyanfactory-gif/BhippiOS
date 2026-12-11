@@ -35,6 +35,9 @@ pub struct GameTools {
     player: PlayerFactory,
     /// The QA level from Settings (0–2); 1 until the app sets it.
     qa_level: Arc<dyn Fn() -> u32 + Send + Sync>,
+    /// Whether a chat's composer QA button is on (its QA passes run): the
+    /// gate is Thorough (level 2) for that chat (§7.6).
+    chat_qa: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// Starts a read-only reviewer sub-chat under a chat with a brief;
     /// returns the reviewer's chat id (QA level 2, G2.28).
     reviewer: Option<Reviewer>,
@@ -119,6 +122,7 @@ impl GameTools {
             folder_of,
             player,
             qa_level: Arc::new(|| 1),
+            chat_qa: Arc::new(|_| false),
             reviewer: None,
             reviewing: Default::default(),
             unattended: false,
@@ -144,9 +148,16 @@ impl GameTools {
         self
     }
 
-    fn qa(&self, args: &Value) -> crate::gate::Qa {
+    /// Reads whether a chat's composer QA button is on.
+    pub fn with_chat_qa(mut self, on: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
+        self.chat_qa = on;
+        self
+    }
+
+    fn qa(&self, caller: &Caller, args: &Value) -> crate::gate::Qa {
+        let button = caller.chat_id.as_deref().is_some_and(|c| (self.chat_qa)(c));
         crate::gate::Qa {
-            level: (self.qa_level)(),
+            level: qa_level_for((self.qa_level)(), button),
             review: args.get("review").and_then(Value::as_object).cloned(),
         }
     }
@@ -420,14 +431,14 @@ impl GameTools {
                 Ok(ok(json!({ "passed": passed, "total": v.len(), "tests": v })))
             }
             "game_phase_check" => Ok(ok(
-                json!({ "report": crate::gate::phase_check(&(self.player)(), &root, need_str(args, "phase")?, &self.qa(args))? }),
+                json!({ "report": crate::gate::phase_check(&(self.player)(), &root, need_str(args, "phase")?, &self.qa(caller, args))? }),
             )),
             "game_phase_complete" => {
                 let report = crate::gate::phase_complete(
                     &(self.player)(),
                     &root,
                     need_str(args, "phase")?,
-                    &self.qa(args),
+                    &self.qa(caller, args),
                 )?;
                 let note = if report.passed {
                     "The phase passed and is marked passed."
@@ -905,5 +916,25 @@ impl ToolSet for GameTools {
             r.join("game.json").is_file() || r.join(crate::plan::PLAN_JSON).is_file()
         });
         Some(if in_game { GUIDANCE.to_string() } else { crate::guidance::ONE_LINE.to_string() })
+    }
+}
+
+/// The QA level a phase gate uses: the Settings level, raised to Thorough
+/// (2) while the chat's composer QA button is on (§7.6: "QA button on").
+pub fn qa_level_for(settings: u32, button_on: bool) -> u32 {
+    if button_on { settings.max(2) } else { settings }
+}
+
+#[cfg(test)]
+mod qa_button_tests {
+    use super::qa_level_for;
+
+    #[test]
+    fn the_qa_button_makes_the_gate_thorough() {
+        assert_eq!(qa_level_for(0, false), 0);
+        assert_eq!(qa_level_for(1, false), 1);
+        assert_eq!(qa_level_for(0, true), 2);
+        assert_eq!(qa_level_for(1, true), 2);
+        assert_eq!(qa_level_for(2, true), 2);
     }
 }

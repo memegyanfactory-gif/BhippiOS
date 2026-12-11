@@ -2578,10 +2578,43 @@ impl Render for ChatView {
             .text_size(px(14.))
             .child(self.measure_pane(cx))
             .when(self.show_header, |view| view.child(self.render_header(&theme, window, cx)))
-            .when(!home, |view| view.children(self.render_error_banner(&theme, cx)))
+            .child(self.render_middle(home, status_shown, body, &theme, window, cx))
+            .when(!self.read_only && !home, |view| {
+                view.child(self.render_composer(&theme, window, cx))
+            })
+            .children(self.render_rewind_confirm(&theme, cx))
+    }
+}
+
+impl ChatView {
+    /// Everything between the header and the composer: the transcript, the
+    /// pinned task list, the live status line and the notices. It takes the
+    /// room the composer leaves and gives way first (the transcript, then
+    /// the rest is clipped), so the composer stays pinned to the pane's
+    /// bottom and never moves below it however tall things above it get.
+    fn render_middle(
+        &self,
+        home: bool,
+        status_shown: bool,
+        body: AnyElement,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let _ = window;
+        let theme = *theme;
+        let theme = &theme;
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .overflow_hidden()
+            .when(!home, |view| view.children(self.render_error_banner(theme, cx)))
             .child(body)
             // The running turn's task list, always in view.
-            .when(!home, |view| view.children(self.render_pinned_plan(&theme, cx)))
+            .when(!home, |view| view.children(self.render_pinned_plan(theme, cx)))
             .when(status_shown, |view| {
                 view.child(
                     div()
@@ -2619,11 +2652,9 @@ impl Render for ChatView {
                 )
             })
             .when(!self.read_only, |view| {
-                view.children(self.render_provider_notice(&theme, cx))
-                    .when(!home, |view| view.children(self.render_actions_notice(&theme, cx)))
-                    .when(!home, |view| view.child(self.render_composer(&theme, window, cx)))
+                view.children(self.render_provider_notice(theme, cx))
+                    .when(!home, |view| view.children(self.render_actions_notice(theme, cx)))
             })
-            .children(self.render_rewind_confirm(&theme, cx))
     }
 }
 

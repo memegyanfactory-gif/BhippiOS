@@ -454,9 +454,8 @@ impl Shell {
             let known = self.workspace.read(cx).chats().iter().any(|c| c.id == chat_id);
             if known {
                 self.show_workspace(cx);
-                self.workspace.update(cx, |w, cx| {
-                    w.open_chat(&chat_id, crate::workspace::OpenMode::Replace, window, cx)
-                });
+                self.workspace
+                    .update(cx, |w, cx| w.open_chat(&chat_id, w.click_mode(false), window, cx));
             }
         }
         cx.notify();

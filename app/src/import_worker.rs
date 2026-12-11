@@ -90,16 +90,40 @@ fn gigabytes(bytes: u64) -> String {
 }
 
 /// The model cache (engine plan G1.5): models already read, by the content
-/// hash of their file, in the app's local cache folder.
+/// hash of their file: in the game project's `.bhippi/cache/models` when
+/// the file is inside a game project (a folder with `game.json`), else in
+/// the app's local cache folder.
 mod cache {
     use std::hash::Hasher as _;
     use std::io::Read as _;
     use std::path::{Path, PathBuf};
 
-    /// The cache holds at most this much; the oldest entries go first.
+    /// The app's cache holds at most this much; the oldest entries go first.
     const MAX_BYTES: u64 = 2 << 30;
+    /// A project's own cache holds at most this much.
+    const PROJECT_MAX_BYTES: u64 = 1 << 30;
 
-    pub fn dir() -> Option<PathBuf> {
+    /// The game project holding `path` (the nearest folder above it with a
+    /// `game.json`), if any.
+    pub fn project_of(path: &Path) -> Option<PathBuf> {
+        path.parent()?
+            .ancestors()
+            .find(|dir| dir.join("game.json").is_file())
+            .map(Path::to_path_buf)
+    }
+
+    /// Where `path`'s model is cached, and that cache's size limit.
+    pub fn dir_for(path: &Path) -> Option<(PathBuf, u64)> {
+        match project_of(path) {
+            Some(project) => {
+                Some((project.join(".bhippi").join("cache").join("models"), PROJECT_MAX_BYTES))
+            }
+            None => Some((app_dir()?, MAX_BYTES)),
+        }
+    }
+
+    /// The app's own model cache folder.
+    pub fn app_dir() -> Option<PathBuf> {
         let base =
             std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("XDG_CACHE_HOME"))?;
         Some(PathBuf::from(base).join("BhippiOS").join("cache").join("models"))
@@ -127,24 +151,30 @@ mod cache {
         Some(format!("{:016x}", h.finish()))
     }
 
-    pub fn load(key: &str) -> Option<Vec<u8>> {
-        std::fs::read(dir()?.join(format!("{key}.bhmd"))).ok()
+    pub fn load(dir: &Path, key: &str) -> Option<Vec<u8>> {
+        std::fs::read(dir.join(format!("{key}.bhmd"))).ok()
     }
 
-    pub fn store(key: &str, bytes: &[u8]) {
-        let Some(dir) = dir() else { return };
-        if std::fs::create_dir_all(&dir).is_err() {
+    pub fn store(dir: &Path, max: u64, key: &str, bytes: &[u8]) {
+        if std::fs::create_dir_all(dir).is_err() {
             return;
+        }
+        // A project's cache keeps itself out of git (`.bhippi/cache/*`).
+        if let Some(cache) = dir.parent().filter(|c| c.ends_with(".bhippi/cache")) {
+            let ignore = cache.join(".gitignore");
+            if !ignore.exists() {
+                let _ = std::fs::write(ignore, "*\n");
+            }
         }
         // Write then rename, so a half-written entry is never read.
         let tmp = dir.join(format!("{key}.tmp"));
         if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, dir.join(format!("{key}.bhmd")));
         }
-        trim(&dir);
+        trim(dir, max);
     }
 
-    fn trim(dir: &Path) {
+    fn trim(dir: &Path, max: u64) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
             .flatten()
@@ -156,7 +186,7 @@ mod cache {
         let mut total: u64 = files.iter().map(|f| f.1).sum();
         files.sort();
         for (_, len, path) in files {
-            if total <= MAX_BYTES {
+            if total <= max {
                 break;
             }
             if std::fs::remove_file(&path).is_ok() {
@@ -175,14 +205,16 @@ pub fn read(
     early: &mut dyn FnMut(Model),
 ) -> Result<Model, String> {
     let key = cache::key(path);
-    if let Some(bytes) = key.as_deref().and_then(cache::load)
+    let place = cache::dir_for(path);
+    if let (Some(key), Some((dir, _))) = (&key, &place)
+        && let Some(bytes) = cache::load(dir, key)
         && let Ok(model) = bhippi_formats::wire::decode(&bytes)
     {
         return Ok(model);
     }
     let (model, bytes) = read_fresh(path, budget, early)?;
-    if let Some(key) = key {
-        cache::store(&key, &bytes);
+    if let (Some(key), Some((dir, max))) = (key, place) {
+        cache::store(&dir, max, &key, &bytes);
     }
     Ok(model)
 }
@@ -284,5 +316,31 @@ mod tests {
         }
         assert_eq!(gigabytes(3 << 30), "3.0 GB");
         assert_eq!(gigabytes(40 << 20), "40 MB");
+    }
+
+    #[test]
+    fn models_in_a_game_project_are_cached_in_its_own_folder() {
+        let root = std::env::temp_dir().join(format!("bhippi-cache-test-{}", std::process::id()));
+        let game = root.join("game");
+        let model_dir = game.join("assets").join("models");
+        std::fs::create_dir_all(&model_dir).unwrap();
+        std::fs::write(game.join("game.json"), "{}").unwrap();
+        let model = model_dir.join("crate.glb");
+        std::fs::write(&model, b"glb").unwrap();
+        // Inside the game: its own `.bhippi/cache/models`.
+        assert_eq!(cache::project_of(&model).as_deref(), Some(game.as_path()));
+        let (dir, _) = cache::dir_for(&model).unwrap();
+        assert_eq!(dir, game.join(".bhippi").join("cache").join("models"));
+        // Stored there, kept out of git, and read back.
+        cache::store(&dir, 1 << 20, "abc", b"bytes");
+        assert_eq!(cache::load(&dir, "abc").as_deref(), Some(&b"bytes"[..]));
+        let ignore = std::fs::read_to_string(game.join(".bhippi/cache/.gitignore")).unwrap();
+        assert_eq!(ignore.trim(), "*");
+        // Outside any game: the app's cache.
+        let loose = root.join("loose.glb");
+        std::fs::write(&loose, b"glb").unwrap();
+        assert_eq!(cache::project_of(&loose), None);
+        assert_eq!(cache::dir_for(&loose).map(|d| d.0), cache::app_dir());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

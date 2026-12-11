@@ -759,19 +759,39 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let compact = self.compact;
+        // Pinned to the pane's bottom and never taller than a share of it:
+        // the queued messages above the box give way (clipped, the newest
+        // kept next to the box) before the box, whose text scrolls inside.
+        let pane_h = self.pane_h.get();
+        let queue = self.render_queue(theme, cx).map(|queue| {
+            div()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .items_center()
+                .w_full()
+                .flex_shrink()
+                .min_h_0()
+                .overflow_hidden()
+                .child(queue)
+        });
         div()
             .flex()
             .flex_col()
             .flex_none()
             .items_center()
             .w_full()
+            .when(pane_h > 0., |d| {
+                d.max_h(px(pane_h * super::composer_height::COMPOSER_BLOCK_MAX_SHARE))
+            })
             .when(!compact, |d| d.px(px(self.side_pad())).pt_1().pb(px(SPACE_LG)))
             // Centred between equal margins, clear of the floating button.
             .when(!compact && self.float_gap, |d| d.px(px(FLOAT_RESERVE)))
             .when(compact, |d| d.px_2().pb_2())
-            .children(self.render_queue(theme, cx))
+            .children(queue)
             .child(
                 div()
+                    .flex_none()
                     .w_full()
                     .max_w(px(COLUMN_WIDTH))
                     .child(self.render_composer_box(theme, window, cx)),

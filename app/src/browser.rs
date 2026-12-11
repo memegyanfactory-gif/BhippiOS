@@ -197,6 +197,7 @@ fn start_mcp(
                     }),
                 )
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))
+                .with_chat_qa(Arc::new(crate::prefs::chat_qa_on))
                 .with_reviewer({
                     let ops = review_ops.clone();
                     Arc::new(move |parent: &str, brief: String| {

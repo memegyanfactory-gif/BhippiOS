@@ -312,6 +312,13 @@ impl Workspace {
     /// (the Save / Don't save / Cancel prompt), `pane-editor-conflict` (the
     /// "changed on disk" bar), `pane-editor-quickopen` (Ctrl+P with the
     /// second row selected). Nothing is saved, built or run.
+    /// The smoke run: the Markdown tab in front as Preview or as Code.
+    pub fn demo_markdown_mode(&mut self, preview: bool, cx: &mut Context<Self>) {
+        if let Some(panel) = self.browser.editor.clone() {
+            panel.update(cx, |p, cx| p.set_preview(preview, cx));
+        }
+    }
+
     pub fn demo_editor(&mut self, mode: &str, window: &mut Window, cx: &mut Context<Self>) {
         const OUTPUT: &str = "   Compiling demo v0.1.0\n\
 error[E0425]: cannot find value `total` in this scope\n --> src/main.rs:14:31\n\

@@ -1,5 +1,7 @@
 //! Project icons in the sidebar: the project ⋯ menu ("Change icon…"), the
-//! icon picker under the project panel's header card ("Icon for <project>":
+//! icon picker opened by clicking a project's icon, shown beside whichever
+//! icon is on screen (the panel's header card, the labelled row or the rail
+//! tile) ("Icon for <project>":
 //! the 50 pixel icons in a scrolling 5-wide grid, "Upload image", and "More icons" for
 //! the 50 vector tiles), saving a user's picture cropped to a square, and
 //! focusing one project.
@@ -33,9 +35,33 @@ const PICKER_GAP: f32 = SPACE_SM;
 /// The picker's width: five tiles, their gaps, its padding and hairline.
 const PICKER_W: f32 = PICKER_COLUMNS as f32 * TILE + 4. * PICKER_GAP + 2. * SPACE_LG + 2.;
 
+/// Where a project's popovers (its ⋯ menu and the icon picker) show: next
+/// to whichever of its icons is on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PopAt {
+    /// Under the project panel's header card.
+    Header,
+    /// Under the project's row in the labelled sidebar.
+    Row,
+    /// Beside the project's tile in the icon rail.
+    Rail,
+}
+
+/// Where a popover shows when the sidebar is in this state: the panel's
+/// header card when the panel is shown, else the labelled row, else the rail.
+pub(super) const fn pop_at(full: bool, panel_shown: bool) -> PopAt {
+    match (full, panel_shown) {
+        (true, true) => PopAt::Header,
+        (true, false) => PopAt::Row,
+        (false, _) => PopAt::Rail,
+    }
+}
+
 /// The open icon picker.
 pub struct AvatarPicker {
     pub(super) project_id: String,
+    /// The icon it was opened from.
+    pub(super) at: PopAt,
     busy: bool,
     error: Option<String>,
     /// Showing the 50 vector tiles ("More icons") instead of the pixel icons.
@@ -124,13 +150,33 @@ impl Workspace {
         }
     }
 
-    /// Opens the picker under the project panel's header card (showing
-    /// the project there first).
+    /// Where the project's ⋯ menu and the icon picker show right now.
+    pub(super) fn popover_at(&self, cx: &gpui::App) -> PopAt {
+        let full = self.sidebar_mode.panel_shown();
+        pop_at(full, full && !self.multi_inline(cx))
+    }
+
+    /// Opens the picker beside the project's icon that is on screen
+    /// (showing the project in the panel first).
     pub fn open_avatar_picker(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let at = self.popover_at(cx);
+        self.open_avatar_picker_at(project_id, at, cx);
+    }
+
+    /// Opens the picker beside the icon at `at`.
+    pub(super) fn open_avatar_picker_at(
+        &mut self,
+        project_id: &str,
+        at: PopAt,
+        cx: &mut Context<Self>,
+    ) {
         self.project_menu = None;
-        self.select_project(project_id, cx);
+        // Shown in the panel without changing the sidebar's state (the
+        // picker opens beside the icon that was clicked).
+        self.show_in_panel(project_id, cx);
         self.avatar_picker = Some(AvatarPicker {
             project_id: project_id.to_string(),
+            at,
             busy: false,
             error: None,
             more: false,
@@ -138,16 +184,32 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The header card's icon tile: opens the picker, or closes it (a click
-    /// right after a click outside closed it leaves it closed).
-    pub(super) fn toggle_avatar_picker(&mut self, project_id: &str, cx: &mut Context<Self>) {
+    /// A project's icon tile (header card or labelled row): opens the
+    /// picker beside it, or closes it (a click right after a click outside
+    /// closed it leaves it closed).
+    pub(super) fn toggle_avatar_picker(
+        &mut self,
+        project_id: &str,
+        at: PopAt,
+        cx: &mut Context<Self>,
+    ) {
         let just_closed =
             self.avatar_picker_closed_at.is_some_and(|t| t.elapsed() < MENU_REOPEN_GUARD);
         if self.avatar_picker.is_some() {
             self.close_avatar_picker(cx);
         } else if !just_closed {
-            self.open_avatar_picker(project_id, cx);
+            self.open_avatar_picker_at(project_id, at, cx);
         }
+    }
+
+    /// The picker is open for `project_id` beside the icon at `at`.
+    pub(super) fn avatar_picker_shown(&self, project_id: &str, at: PopAt) -> bool {
+        self.avatar_picker.as_ref().is_some_and(|p| p.project_id == project_id && p.at == at)
+    }
+
+    /// The ⋯ menu is open for `project_id` and shows at `at` now.
+    pub(super) fn project_menu_shown(&self, project_id: &str, at: PopAt, cx: &gpui::App) -> bool {
+        self.project_menu.as_deref() == Some(project_id) && self.popover_at(cx) == at
     }
 
     /// "Upload image…": asks for a picture, crops and saves it, and uses it.
@@ -248,7 +310,7 @@ impl Workspace {
                         cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.project_menu = None;
-                            this.create_chat(&new_id, super::OpenMode::Replace, window, cx);
+                            this.create_chat(&new_id, this.click_mode(false), window, cx);
                             cx.notify();
                         }),
                     ))
@@ -288,10 +350,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The picker under the header card (its parent must be `relative()`).
+    /// The picker `top` pixels under the top of its parent (which must be
+    /// `relative()`): the header card, a sidebar row's tile or a rail tile.
     pub(super) fn render_icon_picker(
         &self,
         project: &Project,
+        top: f32,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -407,7 +471,7 @@ impl Workspace {
             );
         div()
             .absolute()
-            .top(px(super::project_panel::HEADER_H + SPACE_SM))
+            .top(px(top))
             .left_0()
             .child(
                 deferred(anchored().snap_to_window_with_margin(px(SPACE_MD)).child(body))
@@ -428,6 +492,16 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The smoke run: the picker opened by clicking the first project's icon
+    /// in the labelled sidebar.
+    pub fn demo_avatar_picker_at_row(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.projects.first().map(|p| p.id.clone()) {
+            self.open_avatar_picker_at(&project, PopAt::Row, cx);
+        }
+    }
+}
+
 /// Deletes a replaced picture Bhippi saved (never a file elsewhere).
 fn remove_old_picture(old: &Avatar, data_dir: &Path) {
     if let Avatar::File(path) = old
@@ -440,6 +514,17 @@ fn remove_old_picture(old: &Avatar, data_dir: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popovers_show_beside_the_icon_on_screen() {
+        // Full sidebar with the project panel: the panel's header card.
+        assert_eq!(pop_at(true, true), PopAt::Header);
+        // Full sidebar without the panel (Multi-chat inline): the row.
+        assert_eq!(pop_at(true, false), PopAt::Row);
+        // The icon rail: its tile, never the hidden panel.
+        assert_eq!(pop_at(false, false), PopAt::Rail);
+        assert_eq!(pop_at(false, true), PopAt::Rail);
+    }
 
     #[test]
     fn a_picture_is_cropped_square_and_saved_as_png() {

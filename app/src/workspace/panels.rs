@@ -77,6 +77,12 @@ pub(super) struct Panels {
     pub right_drawn: Cell<bool>,
     /// The user turned the column on while squeezed: it shows anyway.
     pub right_forced: Cell<bool>,
+    /// How far the panels are scrolled down, in px, when there are more
+    /// than fit on the surface (Multi-chat past its fit limit).
+    pub scroll_y: Rc<Cell<f32>>,
+    /// A panel to bring into view on the next frame (one just opened or
+    /// focused while the panels scroll).
+    pub reveal: Option<PanelKey>,
 }
 
 impl Panels {
@@ -107,6 +113,8 @@ impl Default for Panels {
             right_squeezed: Cell::new(false),
             right_drawn: Cell::new(false),
             right_forced: Cell::new(false),
+            scroll_y: Rc::new(Cell::new(0.)),
+            reveal: None,
         }
     }
 }
@@ -175,6 +183,29 @@ impl Workspace {
         self.panels.auto_fit
     }
 
+    /// Multi-chat's tiling for the panels on screen, aware of the
+    /// surface's size (`None`: tiled by count or as arranged). Four and
+    /// more panels tile to fit; past what fits at the minimum size, the
+    /// panels keep that size and the surface scrolls.
+    pub(super) fn panel_fit(&self) -> Option<pl::Fit> {
+        let full_focus = !self.panels.auto_fit && self.panels.arrangement == Arrangement::FullFocus;
+        if full_focus || !self.multi_chat() {
+            return None;
+        }
+        let n = self.panel_keys().len();
+        let (w, h) = self.panels.surface_size();
+        let fit = pl::fit_grid(n, w, h)?;
+        // Up to three panels keep their own arrangements unless even they
+        // do not fit; the user's own docking is kept while all fit.
+        let arranged = n <= 3 || !self.panels.auto_fit || self.dock.tree.is_some();
+        (fit.scrolls() || (!arranged && n >= 4)).then_some(fit)
+    }
+
+    /// How many surface heights the panels take (1: all in view).
+    pub(super) fn surface_scale(&self) -> f32 {
+        self.panel_fit().map_or(1., |f| f.scale())
+    }
+
     /// Where every shown panel goes, and the dividers between them.
     pub(super) fn target_layout(&self) -> (Vec<(PanelKey, Rect)>, Vec<Divider>) {
         let mut keys = self.panel_keys();
@@ -182,10 +213,13 @@ impl Workspace {
         if full_focus {
             keys = self.focused_panel().into_iter().collect();
         }
-        // The chats as the user docked them (`dock.rs`), else tiled by count.
-        let docked = if full_focus { None } else { self.dock_node(&keys) };
-        let Some(node) =
-            docked.or_else(|| pl::tree(keys.len(), self.panels.arrangement, self.panels.auto_fit))
+        // Past what fits on the surface: rows to scroll; else the chats as
+        // the user docked them (`dock.rs`), else tiled by count.
+        let fitted = self.panel_fit().and_then(|f| pl::tree_rows(&f.rows));
+        let docked = if full_focus || fitted.is_some() { None } else { self.dock_node(&keys) };
+        let Some(node) = fitted
+            .or(docked)
+            .or_else(|| pl::tree(keys.len(), self.panels.arrangement, self.panels.auto_fit))
         else {
             return (Vec::new(), Vec::new());
         };
@@ -773,13 +807,31 @@ impl Workspace {
         let focused = self.focused_panel();
         let split = frames.len() > 1;
         let surface = self.panels.surface.clone();
+        // More panels than fit: they keep a usable size, laid out over
+        // `scale` surface heights, and the surface scrolls.
+        let scale = self.surface_scale();
+        let (_, sh) = self.panels.surface_size();
+        let content_h = sh * scale;
+        let max_scroll = (content_h - sh).max(0.);
+        let scroll = self.panels.scroll_y.clone();
+        if let Some(key) = self.panels.reveal.take() {
+            // Bring a panel just opened or focused into view.
+            if let Some(r) = self.panel_rect(&key).filter(|_| scale > 1.) {
+                let (top, bottom) = (r.y * content_h, r.bottom() * content_h);
+                let at = scroll.get();
+                if top < at {
+                    scroll.set(top);
+                } else if bottom > at + sh {
+                    scroll.set(bottom - sh);
+                }
+            }
+        }
+        scroll.set(scroll.get().clamp(0., max_scroll));
+        let offset = scroll.get();
 
         let mut root = div()
             .id("panel-surface")
             .relative()
-            .flex_1()
-            .min_w_0()
-            .size_full()
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<DividerDrag>, _, cx| {
                 let drag = *event.drag(cx);
                 let b = event.bounds;
@@ -802,24 +854,14 @@ impl Workspace {
                 |this, event: &DragMoveEvent<super::dock::PanelDrag>, _, cx| {
                     this.on_panel_drag_move(event, cx);
                 },
-            ))
-            // Measures the surface (the Diff panel puts its file list beside
-            // the diff when wide enough; dividers keep panels' minimums).
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                        // A new size (the window resized) is drawn again, so
-                        // rules that read it (the right column) catch up.
-                        if surface.replace(size) != size {
-                            window.request_animation_frame();
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            );
+            ));
+        // All in view: the panels fill the surface; else they are laid out
+        // `scale` surface heights tall and moved up by the scroll.
+        root = if scale > 1. {
+            root.absolute().left_0().w_full().top(px(-offset)).h(px(content_h))
+        } else {
+            root.size_full()
+        };
 
         for frame in &frames {
             let is_focused = !split || focused.as_ref() == Some(&frame.key);
@@ -832,7 +874,80 @@ impl Workspace {
             }
         }
         root = root.children(self.render_dock_overlay(theme, window, cx));
-        root.into_any_element()
+
+        let wheel = scroll.clone();
+        let viewport = div()
+            .id("panel-viewport")
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .size_full()
+            .overflow_hidden()
+            // Measures the surface (the Diff panel puts its file list beside
+            // the diff when wide enough; dividers keep panels' minimums;
+            // Multi-chat's fit limit). Alt+wheel scrolls the panels when
+            // there are more than fit (a plain wheel scrolls the chat under
+            // the pointer).
+            .child(
+                canvas(
+                    move |bounds, window, _| {
+                        let size = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        // A new size (the window resized) is drawn again, so
+                        // rules that read it (the right column) catch up.
+                        if surface.replace(size) != size {
+                            window.request_animation_frame();
+                        }
+                    },
+                    move |bounds, _, window, _| {
+                        if max_scroll <= 0. {
+                            return;
+                        }
+                        let wheel = wheel.clone();
+                        window.on_mouse_event(
+                            move |event: &gpui::ScrollWheelEvent, phase, window, cx| {
+                                // Over the scrollbar's strip a plain wheel
+                                // scrolls the panels too.
+                                let on_bar = event.position.x
+                                    > bounds.right() - px(bhippi_ui::scrollbar::BAR);
+                                if phase != gpui::DispatchPhase::Capture
+                                    || !(event.modifiers.alt || on_bar)
+                                    || !bounds.contains(&event.position)
+                                {
+                                    return;
+                                }
+                                let dy = f32::from(event.delta.pixel_delta(px(40.)).y);
+                                let to = (wheel.get() - dy).clamp(0., max_scroll);
+                                if to != wheel.get() {
+                                    wheel.set(to);
+                                    window.refresh();
+                                }
+                                cx.stop_propagation();
+                            },
+                        );
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(root);
+        let bar = (max_scroll > 0.)
+            .then(|| {
+                let to = scroll.clone();
+                bhippi_ui::scrollbar::scrollbar(
+                    "panel-surface-bar",
+                    bhippi_ui::scrollbar::Axis::Vertical,
+                    bhippi_ui::scrollbar::ScrollModel { offset, max: max_scroll, viewport: sh },
+                    move |y, window, _| {
+                        to.set(y.clamp(0., max_scroll));
+                        window.refresh();
+                    },
+                    theme,
+                    window,
+                    cx,
+                )
+            })
+            .flatten();
+        viewport.children(bar).into_any_element()
     }
 
     /// Every panel closed: the start screen when there is no project yet,

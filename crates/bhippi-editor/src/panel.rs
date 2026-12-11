@@ -85,7 +85,19 @@ struct Tab {
     disk: Option<Stamp>,
     /// Changed on disk while it had unsaved changes: ask Reload / Keep mine.
     conflict: bool,
+    /// A Markdown file shown rendered (Preview) instead of as code.
+    preview: bool,
+    /// The rendered Markdown for the text version it was parsed from.
+    preview_blocks: Option<(u64, std::rc::Rc<Vec<bhippi_ui::markdown::Block>>)>,
+    preview_scroll: ScrollHandle,
     _subscription: Option<Subscription>,
+}
+
+/// A Markdown file (shown as Preview or Code).
+pub fn is_markdown(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["md", "markdown", "mdx", "mdown", "mkd"].contains(&e.to_ascii_lowercase().as_str())
+    })
 }
 
 struct FindBar {
@@ -324,6 +336,7 @@ impl EditorPanel {
     }
 
     fn new_tab(&mut self, abs: PathBuf, untitled: bool, state: TabState) -> u64 {
+        let abs_for_preview = abs.clone();
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         self.tabs.push(Tab {
@@ -335,6 +348,10 @@ impl EditorPanel {
             encoding: Encoding::Utf8,
             disk: None,
             conflict: false,
+            // Markdown opens rendered; a new file starts as code to write in.
+            preview: !untitled && is_markdown(&abs_for_preview),
+            preview_blocks: None,
+            preview_scroll: ScrollHandle::new(),
             _subscription: None,
         });
         self.active = self.tabs.len() - 1;
@@ -354,6 +371,7 @@ impl EditorPanel {
             self.activate(ix, cx);
             if let (Some((line, col)), TabState::Open(editor)) = (at, &self.tabs[ix].state) {
                 editor.update(cx, |e, cx| e.go_to(line, col, cx));
+                self.tabs[ix].preview = false;
             }
             return;
         }
@@ -435,6 +453,10 @@ impl EditorPanel {
                     editor.update(cx, |e, cx| e.go_to(line, col, cx));
                 }
                 let tab = &mut self.tabs[ix];
+                // A jump to a line (search, Problems) shows the code there.
+                if at.is_some() {
+                    tab.preview = false;
+                }
                 tab.line_ending = decoded.line_ending;
                 tab.encoding = decoded.encoding;
                 tab.disk = disk;
@@ -1263,6 +1285,11 @@ impl EditorPanel {
     fn on_run(&mut self, _: &Run, _: &mut Window, cx: &mut Context<Self>) {
         self.run_kind(TaskKind::Run, cx);
     }
+    fn on_toggle_preview(&mut self, _: &TogglePreview, _: &mut Window, cx: &mut Context<Self>) {
+        let on = !self.is_preview();
+        self.set_preview(on, cx);
+    }
+
     fn on_toggle_problems(&mut self, _: &ToggleProblems, _: &mut Window, cx: &mut Context<Self>) {
         self.show_problems = !self.show_problems;
         cx.notify();
@@ -1378,6 +1405,7 @@ impl EditorPanel {
             .border_b_1()
             .border_color(theme.border)
             .child(self.render_tabs(theme, cx))
+            .children(self.render_view_toggle(theme, cx))
             .child(
                 bhippi_ui::kit::icon_button_sm("editor-find-files", Icon::Search, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Find in files (Ctrl+Shift+F)"))
@@ -1417,6 +1445,129 @@ impl EditorPanel {
             )
             .child(self.more.clone())
             .into_any_element()
+    }
+
+    /// Preview · Code for a Markdown tab: two icon buttons in a pill, the
+    /// one in use lit (like the file header in Claude's app).
+    fn render_view_toggle(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.tabs.get(self.active)?;
+        if !is_markdown(&tab.abs) || !matches!(tab.state, TabState::Open(_)) {
+            return None;
+        }
+        let preview = tab.preview;
+        let button = |id: &'static str, glyph: Icon, lit: bool, tip: &'static str, to: bool| {
+            bhippi_ui::kit::icon_button_sm(id, glyph, theme)
+                .when(lit, |b| b.bg(theme.bg_active).text_color(theme.text))
+                .tooltip(bhippi_ui::kit::tooltip(tip))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_preview(to, cx)))
+        };
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(2.))
+                .p(px(2.))
+                .mr_1()
+                .rounded(px(RADIUS_SM + 2.))
+                .border_1()
+                .border_color(theme.border)
+                .child(button(
+                    "editor-md-preview",
+                    Icon::Eye,
+                    preview,
+                    "Preview (Ctrl+Shift+V)",
+                    true,
+                ))
+                .child(button("editor-md-code", Icon::Code, !preview, "Code (Ctrl+Shift+V)", false))
+                .into_any_element(),
+        )
+    }
+
+    /// Shows the active Markdown tab rendered (`true`) or as code.
+    pub fn set_preview(&mut self, on: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active) else { return };
+        if !is_markdown(&tab.abs) || tab.preview == on {
+            return;
+        }
+        tab.preview = on;
+        if !on {
+            self.focus_editor = true;
+        }
+        cx.notify();
+    }
+
+    /// Whether the active tab shows rendered Markdown.
+    pub fn is_preview(&self) -> bool {
+        self.tabs.get(self.active).is_some_and(|t| t.preview && is_markdown(&t.abs))
+    }
+
+    /// The active tab's Markdown, rendered and scrolling, parsed again only
+    /// when its text changed.
+    fn render_preview(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let tab = self.tabs.get_mut(self.active)?;
+        let TabState::Open(editor) = &tab.state else { return None };
+        let buffer = &editor.read(cx).buffer;
+        let version = buffer.version();
+        let blocks = match &tab.preview_blocks {
+            Some((v, blocks)) if *v == version => blocks.clone(),
+            _ => {
+                let blocks = std::rc::Rc::new(bhippi_ui::markdown::parse(&buffer.text()));
+                tab.preview_blocks = Some((version, blocks.clone()));
+                blocks
+            }
+        };
+        let scroll = tab.preview_scroll.clone();
+        let style = bhippi_ui::markdown::MarkdownStyle {
+            theme: *theme,
+            font: gpui::font(bhippi_ui::theme::FONT_UI),
+            mono: bhippi_ui::theme::mono_font(cx),
+            font_size: px(14.),
+            code_font_size: px(12.5),
+            line_height: 1.6,
+            text_system: cx.text_system().clone(),
+            streaming: false,
+            on_local_link: None,
+        };
+        let bar = bhippi_ui::scrollbar::for_handle(
+            "editor-md-preview-vbar",
+            bhippi_ui::scrollbar::Axis::Vertical,
+            &scroll,
+            theme,
+            window,
+            cx,
+        );
+        Some(
+            div()
+                .relative()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("editor-md-preview")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .child(
+                            div().w_full().max_w(px(820.)).mx_auto().px(px(28.)).py(px(22.)).child(
+                                bhippi_ui::markdown::render_markdown(
+                                    "editor-md",
+                                    blocks.iter(),
+                                    &style,
+                                ),
+                            ),
+                        ),
+                )
+                .children(bar)
+                .into_any_element(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)] // One chip per find option, all drawn alike.
@@ -2221,7 +2372,12 @@ impl Render for EditorPanel {
             self.focus_editor = false;
             editor.read(cx).focus(window);
         }
+        let preview =
+            if self.is_preview() { self.render_preview(&theme, window, cx) } else { None };
         let body = match self.tabs.get(self.active).map(|t| &t.state) {
+            Some(TabState::Open(_)) if preview.is_some() => {
+                preview.unwrap_or_else(|| div().into_any_element())
+            }
             None => div()
                 .flex()
                 .flex_col()
@@ -2288,6 +2444,7 @@ impl Render for EditorPanel {
             .on_action(cx.listener(Self::on_build))
             .on_action(cx.listener(Self::on_run))
             .on_action(cx.listener(Self::on_toggle_problems))
+            .on_action(cx.listener(Self::on_toggle_preview))
             .child(self.render_toolbar(&theme, cx))
             .children(question)
             .children(find)

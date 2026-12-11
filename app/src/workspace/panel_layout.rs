@@ -264,6 +264,97 @@ pub fn balanced_rows(n: usize) -> Vec<usize> {
     (0..rows).map(|r| base + usize::from(r < extra)).collect()
 }
 
+/// The smallest a tiled panel gets in Multi-chat before the surface
+/// scrolls instead of shrinking it further (a chat stays readable and its
+/// composer usable at this size).
+pub const FIT_MIN_W: f32 = 320.;
+pub const FIT_MIN_H: f32 = 240.;
+
+/// Panels tiled to the surface's size: `rows[r]` panels in row `r`, of
+/// which `visible_rows` fill the surface's height; the rest are below and
+/// the surface scrolls to them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fit {
+    pub rows: Vec<usize>,
+    pub visible_rows: usize,
+}
+
+impl Fit {
+    /// How many surface heights the panels take (1 when all are in view).
+    pub fn scale(&self) -> f32 {
+        (self.rows.len() as f32 / self.visible_rows.max(1) as f32).max(1.)
+    }
+
+    /// The panels are taller in total than the surface.
+    pub fn scrolls(&self) -> bool {
+        self.rows.len() > self.visible_rows
+    }
+}
+
+/// How many panels fit on a surface of `w`×`h` px at their minimum size
+/// (`FIT_MIN_W`×`FIT_MIN_H`): at least one column and one row.
+pub fn fit_limit(w: f32, h: f32) -> (usize, usize) {
+    let cols = ((w / FIT_MIN_W).floor() as usize).max(1);
+    let rows = ((h / FIT_MIN_H).floor() as usize).max(1);
+    (cols, rows)
+}
+
+/// `n` panels spread over `rows` rows, the fuller rows on top, differing by
+/// at most one.
+fn spread(n: usize, rows: usize) -> Vec<usize> {
+    let rows = rows.clamp(1, n.max(1));
+    let (base, extra) = (n / rows, n % rows);
+    (0..rows).map(|r| base + usize::from(r < extra)).collect()
+}
+
+/// Tiles `n` panels on a `w`×`h` px surface, aware of its size (`None`
+/// until the surface has been measured). Up to what fits at the minimum
+/// size the panels share the surface (the balanced rows by count when they
+/// fit, else the column count that leaves each panel the most room); past
+/// that, as many columns as fit, full rows, the panels kept at a usable
+/// height, and the surface scrolls.
+pub fn fit_grid(n: usize, w: f32, h: f32) -> Option<Fit> {
+    if n == 0 || w < 1. || h < 1. {
+        return None;
+    }
+    let (max_cols, max_rows) = fit_limit(w, h);
+    if n > max_cols * max_rows {
+        let mut rows = vec![max_cols; n / max_cols];
+        if !n.is_multiple_of(max_cols) {
+            rows.push(n % max_cols);
+        }
+        return Some(Fit { rows, visible_rows: max_rows });
+    }
+    let balanced = balanced_rows(n);
+    let widest = balanced.iter().copied().max().unwrap_or(1);
+    if widest <= max_cols && balanced.len() <= max_rows {
+        let visible_rows = balanced.len();
+        return Some(Fit { rows: balanced, visible_rows });
+    }
+    // The column count whose panels have the most room relative to the
+    // minimum size.
+    let room = |cols: usize| {
+        let rows = n.div_ceil(cols);
+        (w / cols as f32 / FIT_MIN_W).min(h / rows as f32 / FIT_MIN_H)
+    };
+    let cols = (1..=max_cols)
+        .filter(|c| n.div_ceil(*c) <= max_rows)
+        .max_by(|a, b| room(*a).total_cmp(&room(*b)))
+        .unwrap_or(max_cols);
+    let rows = spread(n, n.div_ceil(cols));
+    let visible_rows = rows.len();
+    Some(Fit { rows, visible_rows })
+}
+
+/// The tree for rows of panels, `rows[r]` in row `r`.
+pub fn tree_rows(rows: &[usize]) -> Option<Node> {
+    if rows.iter().sum::<usize>() == 0 {
+        return None;
+    }
+    let mut b = Builder { next: 0 };
+    Some(b.rows_sized(0, rows))
+}
+
 /// The tree for `n` panels: auto-fit (`auto`) by count, else `arrangement`.
 /// Panel 0 is the main one (the chat). Full focus shows one panel; the
 /// caller passes only that one.
@@ -723,6 +814,51 @@ mod tests {
             assert!(tiles(&rects(n)), "{n} panels do not tile the surface");
         }
         assert!(tree(0, Arrangement::Grid, true).is_none());
+    }
+
+    #[test]
+    fn the_fit_follows_the_screen_and_scrolls_past_it() {
+        // Unmeasured: no fit (the count-based tiling is used).
+        assert_eq!(fit_grid(5, 0., 0.), None);
+        // A 1600×960 surface holds 5×4 panels at the minimum size.
+        assert_eq!(fit_limit(1600., 960.), (5, 4));
+        // Few panels: the balanced rows by count.
+        assert_eq!(fit_grid(4, 1600., 960.).unwrap().rows, [2, 2]);
+        assert!(!fit_grid(20, 1600., 960.).unwrap().scrolls());
+        // 16 on a big screen still share it.
+        let f = fit_grid(16, 1600., 960.).unwrap();
+        assert!(!f.scrolls(), "{f:?}");
+        assert_eq!(f.rows.iter().sum::<usize>(), 16);
+        // A small window: 9 panels need three columns, two fit, so they
+        // go two wide and the rows fit the height.
+        let f = fit_grid(4, 700., 960.).unwrap();
+        assert_eq!(f.rows, [2, 2]);
+        let f = fit_grid(6, 700., 960.).unwrap();
+        assert!(f.rows.iter().all(|r| *r <= 2), "{f:?}");
+        assert!(!f.scrolls());
+        // Past the limit: full rows as wide as fit, scrolling.
+        let f = fit_grid(23, 1600., 960.).unwrap();
+        assert_eq!(f.rows, [5, 5, 5, 5, 3]);
+        assert_eq!(f.visible_rows, 4);
+        assert!(f.scrolls());
+        assert!((f.scale() - 1.25).abs() < 1e-6);
+        // Any count, any size: every panel placed, never narrower or
+        // shorter than the minimum when scrolling.
+        for (w, h) in [(700., 500.), (1100., 680.), (1600., 960.), (2500., 1350.)] {
+            let (cols, rows) = fit_limit(w, h);
+            for n in 1..=60 {
+                let f = fit_grid(n, w, h).unwrap();
+                assert_eq!(f.rows.iter().sum::<usize>(), n, "{n} at {w}x{h}");
+                assert!(f.rows.iter().all(|r| *r <= cols), "{n} at {w}x{h}: {f:?}");
+                assert_eq!(f.scrolls(), n > cols * rows, "{n} at {w}x{h}: {f:?}");
+                if f.scrolls() {
+                    assert!(h / f.visible_rows as f32 >= FIT_MIN_H - 0.5);
+                }
+                let node = tree_rows(&f.rows).unwrap();
+                let (rects, _) = layout(&node, n, &Sizes::new());
+                assert!(tiles(&rects), "{n} at {w}x{h} do not tile");
+            }
+        }
     }
 
     #[test]

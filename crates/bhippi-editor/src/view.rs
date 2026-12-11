@@ -202,7 +202,9 @@ impl CodeEditor {
             current_match: None,
             marks: Vec::new(),
             widest,
-            wrap: false,
+            // Long lines wrap to the pane's width (no sideways scrolling);
+            // a wrapped line keeps one number. Alt+Z turns it off.
+            wrap: true,
             wrap_map: None,
             wrap_key: (0, 0, 0),
             caret_on: true,

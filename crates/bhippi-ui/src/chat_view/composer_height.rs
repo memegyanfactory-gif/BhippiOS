@@ -11,6 +11,9 @@ use super::ChatView;
 
 /// The composer never takes more than this share of its pane.
 pub const COMPOSER_MAX_SHARE: f32 = 0.4;
+/// The whole composer block (queued messages and the box) never takes
+/// more than this share of its pane; the queue gives way first.
+pub const COMPOSER_BLOCK_MAX_SHARE: f32 = 0.6;
 /// Lines of text the composer shows at most, however tall the pane.
 pub const COMPOSER_MAX_LINES: usize = 8;
 /// The composer's text line (the text input's line height).

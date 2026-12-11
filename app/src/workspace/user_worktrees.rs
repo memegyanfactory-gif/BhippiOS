@@ -25,7 +25,7 @@ use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::{ICON_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 
-use super::{OpenMode, Workspace};
+use super::Workspace;
 
 /// The user's worktrees per project, read in the background.
 #[derive(Default)]
@@ -197,7 +197,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(chat) = self.create_chat_placed(project_id, OpenMode::Replace, false, window, cx)
+        let Some(chat) =
+            self.create_chat_placed(project_id, self.click_mode(false), false, window, cx)
         else {
             return;
         };

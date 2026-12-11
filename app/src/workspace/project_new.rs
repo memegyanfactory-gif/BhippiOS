@@ -23,7 +23,7 @@ use gpui::{
 };
 
 use super::sidebar_collapsed::MENU_REOPEN_GUARD;
-use super::{OpenMode, PaneTab, Workspace};
+use super::{PaneTab, Workspace};
 
 /// What the **+** menu offers, in order (room for more later).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,7 +107,7 @@ impl Workspace {
         self.new_menu = None;
         match item {
             NewItem::Chat => {
-                self.create_chat(project_id, OpenMode::Replace, window, cx);
+                self.create_chat(project_id, self.click_mode(false), window, cx);
             }
             NewItem::Terminal => {
                 self.new_project_terminal(project_id, window, cx);

@@ -684,6 +684,26 @@ pub fn load_engine_prefs(store: &SharedStore) {
     );
 }
 
+/// Chats whose composer QA button is on (their QA passes run): their game
+/// gate is Thorough (engine plan G2.20, §7.6).
+static QA_BUTTON_CHATS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// A message was sent in `chat`: a QA pass turns the chat's QA button on,
+/// any other message the user sends turns it off.
+pub fn note_chat_message(chat: &str, text: &str) {
+    let on = bhippi_ui::chat_view::qa::parse(text).is_some();
+    let Ok(mut chats) = QA_BUTTON_CHATS.lock() else { return };
+    chats.retain(|c| c != chat);
+    if on {
+        chats.push(chat.to_string());
+    }
+}
+
+/// The chat's composer QA button is on.
+pub fn chat_qa_on(chat: &str) -> bool {
+    QA_BUTTON_CHATS.lock().is_ok_and(|chats| chats.iter().any(|c| c == chat))
+}
+
 /// The game QA level (0–2).
 pub fn game_qa_level() -> u32 {
     QA_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
@@ -701,6 +721,17 @@ pub fn engine_frame_cap() -> u32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_qa_pass_turns_the_chats_qa_button_on_until_another_message() {
+        let chat = "qa-button-test-chat";
+        assert!(!chat_qa_on(chat));
+        note_chat_message(chat, &bhippi_ui::chat_view::qa::prompt(1, 2, "make the game"));
+        assert!(chat_qa_on(chat));
+        assert!(!chat_qa_on("another-chat"));
+        note_chat_message(chat, "now add a score");
+        assert!(!chat_qa_on(chat));
+    }
     use bhippi_protocol::{ChatOrigin, PermissionMode, WorkspaceMode};
 
     use super::*;

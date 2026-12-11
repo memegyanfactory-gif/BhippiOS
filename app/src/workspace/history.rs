@@ -78,7 +78,7 @@ impl NavHistory {
 pub enum LayoutPreset {
     /// The focused chat alone (with its tools).
     Single,
-    /// The open chats tiled automatically, up to four (drag to arrange).
+    /// Every open chat tiled to fit the screen, scrolling past that.
     Multi,
 }
 
@@ -96,7 +96,7 @@ impl LayoutPreset {
         match self {
             Self::Single => "The focused chat, with its tools",
             Self::Multi => {
-                "The open and working chats tiled, up to four (drag a header to arrange)"
+                "Every chat you open, tiled to fit the screen; past that they scroll (Alt+wheel)"
             }
         }
     }

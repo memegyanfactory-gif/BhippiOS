@@ -1090,6 +1090,12 @@ impl Workspace {
         cx.notify();
     }
 
+    /// How a chat the user clicked opens: beside the others in Multi-chat
+    /// or with Ctrl, else in the focused pane.
+    pub fn click_mode(&self, ctrl: bool) -> OpenMode {
+        if ctrl || self.dock.multi { OpenMode::Split } else { OpenMode::Replace }
+    }
+
     /// Shows a chat. If it is already on screen its pane is focused.
     pub fn open_chat(
         &mut self,
@@ -1134,6 +1140,9 @@ impl Workspace {
         let changed = self.focused != ix;
         self.focused = ix;
         self.panels.focus = None;
+        // When the panels scroll (more than fit), the focused one is
+        // brought into view.
+        self.panels.reveal = Some(panels::PanelKey::Chat(self.panes[ix].uid));
         self.note_visit();
         self.panel_follows_focus(cx);
         // With several chats on screen a focus change never re-lays out
@@ -1788,11 +1797,15 @@ impl Workspace {
                 self.open_subchat(chat_id, &brief, window, cx);
             }
             ChatViewEvent::Send(text) => {
+                // A QA pass (the composer's QA button) makes this chat's
+                // game gate Thorough until the user sends something else.
+                crate::prefs::note_chat_message(chat_id, text);
                 if !self.hold_or_route(chat_id, text, &[], cx) {
                     self.send_message(chat_id, text.clone());
                 }
             }
             ChatViewEvent::SendFiles { text, files } => {
+                crate::prefs::note_chat_message(chat_id, text);
                 if !self.hold_or_route(chat_id, text, files, cx) {
                     self.send_message_with_files(chat_id, text.clone(), files.clone());
                 }

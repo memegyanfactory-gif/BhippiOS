@@ -51,6 +51,9 @@ pub enum Device {
     Tablet,
 }
 
+/// Template tiles per row in the empty state.
+const TEMPLATE_COLUMNS: usize = 2;
+
 impl Device {
     const ALL: [Self; 4] = [Self::Desktop, Self::PhonePortrait, Self::PhoneLandscape, Self::Tablet];
 
@@ -1016,8 +1019,7 @@ impl GamePane {
         let hover = theme.bg_hover;
         div()
             .id(gpui::SharedString::from(format!("game-template-{}", t.key)))
-            .flex_1()
-            .min_w(px(140.))
+            .min_w_0()
             .p(px(SPACE_SM))
             .flex()
             .flex_col()
@@ -1049,7 +1051,14 @@ impl GamePane {
                         }),
                     ),
             )
-            .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(t.about))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(t.about),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let Some(folder) = this.folder.clone() else { return };
                 match bhippi_game::templates::create(&folder, t.key) {
@@ -1064,18 +1073,27 @@ impl GamePane {
     }
 
     fn empty(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let tiles = div().w_full().flex().flex_wrap().gap(px(SPACE_SM)).mt(px(SPACE_SM)).children(
-            bhippi_game::templates::ALL
-                .iter()
-                .map(|t| self.template_tile(t, theme, cx).into_any_element())
-                .collect::<Vec<_>>(),
-        );
+        // A two-column grid: each row is as tall as its taller tile, and the
+        // text wraps inside its column (a wrapping flex row was measured
+        // without its later rows, so they spilled out of the card).
+        let tiles = div()
+            .w_full()
+            .grid()
+            .grid_cols(TEMPLATE_COLUMNS as u16)
+            .gap(px(SPACE_SM))
+            .mt(px(SPACE_SM))
+            .children(
+                bhippi_game::templates::ALL
+                    .iter()
+                    .map(|t| self.template_tile(t, theme, cx).into_any_element())
+                    .collect::<Vec<_>>(),
+            );
         div().id("game-empty").size_full().overflow_y_scroll().flex().items_center().justify_center().p(px(SPACE_MD)).child(
             card(theme)
                 .flex_none()
                 .w_full()
                 .p(px(20.))
-                .max_w(px(400.))
+                .max_w(px(420.))
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1083,7 +1101,7 @@ impl GamePane {
                 .child(icon(Icon::Gamepad).size(px(28.)).text_color(theme.accent))
                 .child(div().text_size(px(16.)).text_color(theme.text).child("No game here yet"))
                 .child(
-                    div().text_size(px(TEXT_UI)).text_color(theme.text_muted).text_center().child(
+                    div().w_full().text_size(px(TEXT_UI)).text_color(theme.text_muted).text_center().child(
                         "Describe a game in chat, or open a project folder that has a game.json. Or start from a template:",
                     ),
                 )

@@ -7,8 +7,8 @@ use bhippi_ui::status::Dot;
 use bhippi_ui::theme::{RADIUS, TEXT_META, TEXT_UI, Theme};
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
+use super::Workspace;
 use super::sidebar::status_dot;
-use super::{OpenMode, Workspace};
 
 impl Workspace {
     pub(super) fn render_overview(
@@ -118,8 +118,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(move |s| s.border_color(hover_border))
             .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                let mode =
-                    if event.modifiers().control { OpenMode::Split } else { OpenMode::Replace };
+                let mode = this.click_mode(event.modifiers().control);
                 this.open_chat(&id, mode, window, cx);
                 cx.notify();
             }))

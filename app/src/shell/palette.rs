@@ -12,7 +12,7 @@ use gpui::{
 use super::Shell;
 use super::settings::Section;
 use crate::fuzzy::{fuzzy_match, rank};
-use crate::workspace::{OpenMode, PaneTab};
+use crate::workspace::PaneTab;
 
 /// The most rows the palette lists.
 const MAX_ROWS: usize = 60;
@@ -328,14 +328,15 @@ impl Shell {
         match action {
             A::OpenProject(id) => self.open_project(&id, window, cx),
             A::OpenChat(id) => {
-                self.workspace.update(cx, |w, cx| w.open_chat(&id, OpenMode::Replace, window, cx));
+                self.workspace
+                    .update(cx, |w, cx| w.open_chat(&id, w.click_mode(false), window, cx));
                 self.show_workspace(cx);
             }
             A::NewChat => {
                 let project = self.workspace.read(cx).focused_project_id();
                 if let Some(project) = project {
                     self.workspace.update(cx, |w, cx| {
-                        w.create_chat(&project, OpenMode::Replace, window, cx);
+                        w.create_chat(&project, w.click_mode(false), window, cx);
                     });
                     self.show_workspace(cx);
                 }
