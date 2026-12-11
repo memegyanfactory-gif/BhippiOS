@@ -8,6 +8,7 @@ mod gltf_reader;
 pub mod hdri;
 mod model;
 mod obj;
+pub mod picture;
 mod ply;
 pub mod pose;
 mod stl;

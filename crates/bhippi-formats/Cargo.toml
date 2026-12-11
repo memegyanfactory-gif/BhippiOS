@@ -19,7 +19,28 @@ stl_io = "0.11"
 ply-rs-bw = "4"
 # Compressed FBX arrays (zlib), pure Rust backend.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "tga", "webp"] }
+# Pictures (U14): the everyday formats through `image` (MIT OR Apache-2.0).
+image = { version = "0.25", default-features = false, features = [
+    "png", "jpeg", "bmp", "tga", "webp", "gif", "ico", "tiff", "qoi", "pnm", "hdr",
+] }
+# TIFF pages (MIT).
+tiff = "0.11"
+# GPU block formats: BC1-BC7, ETC1/ETC2/EAC, ASTC (MIT OR Apache-2.0).
+texture2ddecoder = "0.1.2"
+# Basis Universal (ETC1S, UASTC) in KTX2 and .basis, pure Rust (Apache-2.0).
+basisu = "0.1"
+# Zstandard-supercompressed KTX2 levels (MIT).
+ruzstd = "0.9"
+# Half floats in textures (MIT OR Apache-2.0).
+half = "2"
+# AVIF, pure Rust (MIT).
+avif-rust = "0.3"
+# HEIC/HEIF with its own HEVC decoder, pure Rust (MIT OR Apache-2.0 OR Zlib).
+zune-heic = "0.5"
+# Photoshop files: the flattened composite and the layer list (MIT OR Apache-2.0).
+psd = "0.3"
+# SVG rendered (Apache-2.0 OR MIT; the version GPUI uses).
+resvg = "0.45"
 # HDR environment maps (OpenEXR), pure Rust.
 exr = { version = "1.74", default-features = false }
 
