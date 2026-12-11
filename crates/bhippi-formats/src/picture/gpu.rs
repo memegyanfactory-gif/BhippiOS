@@ -137,7 +137,9 @@ impl Texel {
         } else {
             row
         };
-        (row * u64::from(h.div_ceil(bh))) as usize
+        // Saturating: a damaged header's huge sides give a size no file has,
+        // which the callers then report as cut short.
+        usize::try_from(row.saturating_mul(u64::from(h.div_ceil(bh)))).unwrap_or(usize::MAX)
     }
 
     /// Floats (HDR) or display values.
