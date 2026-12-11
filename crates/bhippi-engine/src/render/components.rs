@@ -194,7 +194,7 @@ impl Default for Sky {
             top: [0.30, 0.50, 0.85],
             horizon: [0.75, 0.82, 0.90],
             ground: [0.30, 0.28, 0.26],
-            ambient: 0.6,
+            ambient: 0.35,
             sun_disc: true,
         }
     }

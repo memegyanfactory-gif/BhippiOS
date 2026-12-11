@@ -172,7 +172,9 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     let metallic = object.material.x;
     let rough = clamp(object.material.y, 0.04, 1.0);
     // Ambient from the sky colours, by which way the surface faces.
-    let ambient = mix(frame.sky_ground.rgb, frame.sky_top.rgb, n.y * 0.5 + 0.5) * frame.sky_top.w;
+    // The sky lights softly: overhead it is half horizon, half zenith (less blue).
+    let overhead = mix(frame.sky_horizon.rgb, frame.sky_top.rgb, 0.5);
+    let ambient = mix(frame.sky_ground.rgb, overhead, n.y * 0.5 + 0.5) * frame.sky_top.w;
     var c = albedo * ambient * (1.0 - metallic * 0.5);
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);

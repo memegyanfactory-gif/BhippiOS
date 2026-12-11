@@ -22,7 +22,9 @@ use super::{FileKind, Migrations, check_file};
 use crate::world::{EngineError, Registry, did_you_mean};
 
 /// Top-level entries a project may have.
-const TOP_LEVEL: [&str; 13] = [
+const TOP_LEVEL: [&str; 15] = [
+    "LICENSE",
+    "LICENSE.md",
     "game.json",
     "plan.json",
     "PLAN.md",
@@ -60,7 +62,7 @@ impl Report {
 }
 
 /// Every file of the project (relative paths with `/`), skipping `.bhippi/`.
-fn walk(root: &Path) -> Vec<String> {
+pub(crate) fn walk(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![PathBuf::new()];
     while let Some(rel) = stack.pop() {
@@ -69,7 +71,9 @@ fn walk(root: &Path) -> Vec<String> {
             let name = e.file_name().to_string_lossy().into_owned();
             let child = rel.join(&name);
             let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
-            if rel.as_os_str().is_empty() && name == ".bhippi" {
+            // Hidden entries (.git, .gitignore, .bhippi, editor settings)
+            // belong to tools around the game, not to it.
+            if name.starts_with('.') {
                 continue;
             }
             if is_dir {

@@ -163,3 +163,18 @@ fn layout_rules() {
     let _ = FileKind::Game;
     std::fs::remove_dir_all(root).ok();
 }
+
+/// Games live in git repositories: .git and other hidden entries are not part of the layout.
+#[test]
+fn hidden_entries_are_ignored() {
+    let root = std::env::temp_dir().join(format!("bhippi-validate-hidden-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(".git/objects")).unwrap();
+    std::fs::write(root.join(".git/HEAD"), "ref: refs/heads/main").unwrap();
+    std::fs::write(root.join(".gitignore"), "target/").unwrap();
+    std::fs::write(root.join("LICENSE"), "MIT").unwrap();
+    let paths: Vec<String> = super::validate::walk(&root);
+    assert!(paths.iter().all(|p| !p.starts_with('.')), "{paths:?}");
+    assert!(paths.contains(&"LICENSE".to_string()));
+    std::fs::remove_dir_all(root).ok();
+}

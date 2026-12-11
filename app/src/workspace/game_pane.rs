@@ -131,6 +131,10 @@ pub struct GamePane {
     plan_watch: bool,
     /// An exported game: only the picture, playing from the start.
     standalone: bool,
+    /// Play as soon as the folder is known (smoke keys).
+    play_when_ready: bool,
+    /// The player has the project loaded.
+    loaded: bool,
 }
 
 impl GamePane {
@@ -164,6 +168,8 @@ impl GamePane {
             plan_stamp: None,
             plan_watch: false,
             standalone: false,
+            play_when_ready: false,
+            loaded: false,
         }
     }
 
@@ -180,6 +186,10 @@ impl GamePane {
         self.plan = None;
         self.plan_stamp = None;
         self.reload_plan();
+        if self.play_when_ready && self.game_root().is_some() {
+            self.play_when_ready = false;
+            self.play(cx);
+        }
         cx.notify();
     }
 
@@ -194,6 +204,7 @@ impl GamePane {
         self.reader = None;
         self.sent_size = None;
         self.ticking = false;
+        self.loaded = false;
     }
 
     fn log(&mut self, line: String) {
@@ -215,6 +226,7 @@ impl GamePane {
         match PlayerHost::spawn(options) {
             Ok(mut host) => {
                 let _ = host.send(Command::Load { project: root, seed: None });
+                self.log("Game player started.".into());
                 self.host = Some(host);
                 self.run = Run::Starting;
                 self.wake(cx);
@@ -301,6 +313,7 @@ impl GamePane {
             changed = true;
             match event {
                 Event::Loaded { name, .. } => {
+                    self.loaded = true;
                     self.name = name;
                     if self.run == Run::Starting {
                         self.run = Run::Stopped;
@@ -311,7 +324,17 @@ impl GamePane {
                 Event::Log { text } => self.log(text),
                 Event::Error { error } => {
                     self.log(format!("{}: {}", error.code, error.message));
-                    if self.run == Run::Starting {
+                    if !self.loaded && error.code != "no_game" {
+                        // The project did not load: say why instead of an empty picture.
+                        let fix = if error.fix.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" {}", error.fix)
+                        };
+                        self.run =
+                            Run::Failed(format!("{} ({}){fix}", error.message, error.location));
+                        self.shut_down();
+                    } else if self.run == Run::Starting {
                         self.run = Run::Failed(error.message);
                     } else if self.run == Run::Playing && error.code.starts_with("script") {
                         self.run = Run::Paused;
@@ -322,6 +345,9 @@ impl GamePane {
         }
         if self.reader.is_none() && self.host.is_some() {
             self.reader = FrameReader::open(&self.frames_name, MAX_FRAME.0, MAX_FRAME.1).ok();
+            if self.reader.is_some() {
+                self.log("Picture connected.".into());
+            }
         }
         self.send_size();
         if let Some(f) = self.reader.as_mut().and_then(FrameReader::read)
@@ -464,7 +490,17 @@ impl GamePane {
             }
             "console" => self.side = Some(Side::Console),
             "stats" => self.side = Some(Side::Stats),
-            "play" | "playing" => self.play(cx),
+            "playing-console" => {
+                self.side = Some(Side::Console);
+                self.demo("playing", cx);
+            }
+            "play" | "playing" => {
+                if self.game_root().is_some() {
+                    self.play(cx);
+                } else {
+                    self.play_when_ready = true;
+                }
+            }
             _ => {}
         }
         cx.notify();
@@ -980,7 +1016,8 @@ impl GamePane {
         let hover = theme.bg_hover;
         div()
             .id(gpui::SharedString::from(format!("game-template-{}", t.key)))
-            .w(px(156.))
+            .flex_1()
+            .min_w(px(140.))
             .p(px(SPACE_SM))
             .flex()
             .flex_col()
@@ -1027,16 +1064,17 @@ impl GamePane {
     }
 
     fn empty(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let tiles =
-            div().flex().flex_wrap().justify_center().gap(px(SPACE_SM)).mt(px(SPACE_SM)).children(
-                bhippi_game::templates::ALL
-                    .iter()
-                    .map(|t| self.template_tile(t, theme, cx).into_any_element())
-                    .collect::<Vec<_>>(),
-            );
-        div().size_full().flex().items_center().justify_center().child(
+        let tiles = div().w_full().flex().flex_wrap().gap(px(SPACE_SM)).mt(px(SPACE_SM)).children(
+            bhippi_game::templates::ALL
+                .iter()
+                .map(|t| self.template_tile(t, theme, cx).into_any_element())
+                .collect::<Vec<_>>(),
+        );
+        div().id("game-empty").size_full().overflow_y_scroll().flex().items_center().justify_center().p(px(SPACE_MD)).child(
             card(theme)
-                .p(px(24.))
+                .flex_none()
+                .w_full()
+                .p(px(20.))
                 .max_w(px(400.))
                 .flex()
                 .flex_col()
@@ -1213,7 +1251,8 @@ impl Render for GamePane {
         let mut root = root.child(stage);
         if waiting {
             let label = match self.run {
-                Run::Starting => "Starting the game…",
+                Run::Starting | Run::Playing => "Starting the game…",
+                Run::Paused => "Paused",
                 _ => "Press Play to start",
             };
             root = root.child(

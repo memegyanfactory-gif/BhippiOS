@@ -2601,6 +2601,9 @@ pub(crate) fn ws<R>(
 /// A small 3D game for the Game pane's smoke keys: a floor, a red cube, a
 /// sun with shadows, a sky and a camera.
 fn write_demo_game(dir: &std::path::Path) {
+    // A game folder holds only the game: drop the coding demo files.
+    let _ = std::fs::remove_file(dir.join("notes.txt"));
+    let _ = std::fs::remove_dir_all(dir.join("src"));
     let _ = std::fs::create_dir_all(dir.join("scenes"));
     let _ = std::fs::write(
         dir.join("game.json"),
