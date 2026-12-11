@@ -30,7 +30,7 @@ pub struct GameTools {
     player: Arc<dyn Fn() -> PlayerOptions + Send + Sync>,
 }
 
-const NAMES: [&str; 19] = [
+const NAMES: [&str; 21] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -50,6 +50,8 @@ const NAMES: [&str; 19] = [
     "game_replay",
     "game_phase_check",
     "game_phase_complete",
+    "game_blocker",
+    "game_plan_amend",
 ];
 
 fn ok(v: Value) -> ToolOutput {
@@ -221,6 +223,18 @@ impl GameTools {
                 &["phase"],
             ),
             tool(
+                "game_blocker",
+                "Records that an item is stuck and why; it shows in the user's Plan panel. Then move on to the next independent task.",
+                json!({ "id": s("The requirement, phase, task or test"), "reason": s("What blocks it, in one sentence") }),
+                &["id", "reason"],
+            ),
+            tool(
+                "game_plan_amend",
+                "Changes the plan (the whole new plan plus the reason). Unchanged items keep their status. When the plan is approved or a locked test changes, the change waits for the user's OK in the Plan panel; tell the user it is waiting.",
+                json!({ "reason": s("Why: the user's words or the cause"), "plan": { "type": "object", "description": "The whole changed plan" } }),
+                &["reason", "plan"],
+            ),
+            tool(
                 "game_components",
                 "Every component name the engine knows, with one line each.",
                 json!({}),
@@ -319,6 +333,32 @@ impl GameTools {
                     "Not passed: fix the failing items inside the phase, then try again."
                 };
                 Ok(ok(json!({ "report": report, "note": note })))
+            }
+            "game_blocker" => {
+                let mut l = Ledger::load(&root)?;
+                let id = need_str(args, "id")?;
+                l.block(id, need_str(args, "reason")?)?;
+                Ok(ok(
+                    json!({ "blocked": id, "next": "Move on to the next task that does not depend on it." }),
+                ))
+            }
+            "game_plan_amend" => {
+                let mut l = Ledger::load(&root)?;
+                let next: PlanFile =
+                    serde_json::from_value(need(args, "plan")?.clone()).map_err(|e| {
+                        EngineError::new("bad_plan", "plan", e.to_string())
+                            .fix("Follow engine_docs topic `plan`.")
+                    })?;
+                let state = l.amend(need_str(args, "reason")?, next)?;
+                let changes =
+                    l.plan.amendments.last().map(|a| a.changes.clone()).unwrap_or_default();
+                let note = match state {
+                    bhippi_engine::files::kinds::AmendmentState::Waiting => {
+                        "Waiting for the user's OK in the Plan panel; tell them what changes and why."
+                    }
+                    _ => "Applied.",
+                };
+                Ok(ok(json!({ "state": state, "changes": changes, "note": note })))
             }
             "game_replay_record" => self.replay_record(&root, args),
             "game_replay" => self.replay(&root, args),

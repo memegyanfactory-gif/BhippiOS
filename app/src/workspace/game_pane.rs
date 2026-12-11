@@ -691,7 +691,7 @@ impl GamePane {
                     })),
             );
         let body = match side {
-            Side::Plan => self.plan_body(theme),
+            Side::Plan => self.plan_body(theme, cx),
             Side::Console => {
                 let mut lines = div()
                     .id("game-console-lines")
@@ -763,7 +763,7 @@ impl GamePane {
     /// The Plan panel: progress, then each phase with its tasks and tests.
     /// A filled tick means the engine's checks passed it; a dashed ring
     /// means done but not checked yet.
-    fn plan_body(&self, theme: &Theme) -> gpui::AnyElement {
+    fn plan_body(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         use bhippi_engine::files::kinds::Status;
         let Some(plan) = &self.plan else {
             return div()
@@ -834,6 +834,94 @@ impl GamePane {
             for t in &p.tests {
                 let lock = if t.locked { " (locked)" } else { "" };
                 body = body.child(line(t.status, format!("Test {}{lock}", t.file), 18.));
+            }
+        }
+        // A plan change waiting for the user's OK.
+        if let Some(a) = plan
+            .amendments
+            .last()
+            .filter(|a| a.state == bhippi_engine::files::kinds::AmendmentState::Waiting)
+        {
+            let decide = |approve: bool| {
+                cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, _, cx| {
+                    if let Some(root) = this.folder.clone()
+                        && let Ok(mut l) = bhippi_game::plan::Ledger::load(&root)
+                        && let Err(e) = l.decide(approve, bhippi_game::plan::Actor::User)
+                    {
+                        this.log(format!("{}: {}", e.code, e.message));
+                    }
+                    this.plan_stamp = None;
+                    this.reload_plan();
+                    cx.notify();
+                })
+            };
+            let action = |id: &'static str, label: &'static str, primary: bool| {
+                div()
+                    .id(id)
+                    .h(px(26.))
+                    .px(px(SPACE_SM))
+                    .flex()
+                    .items_center()
+                    .rounded(px(RADIUS_SM))
+                    .cursor_pointer()
+                    .text_size(px(TEXT_META))
+                    .when(primary, |d| d.bg(theme.accent).text_color(theme.bg))
+                    .when(!primary, |d| d.bg(theme.bg_active).text_color(theme.text))
+                    .child(label)
+            };
+            body = body.child(
+                div()
+                    .mt(px(SPACE_SM))
+                    .p(px(SPACE_SM))
+                    .rounded(px(RADIUS_SM))
+                    .border_1()
+                    .border_color(theme.accent)
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_XS))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_UI))
+                            .text_color(theme.text)
+                            .child("Plan change waiting for you"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(a.reason.clone()),
+                    )
+                    .children(a.changes.iter().map(|c| {
+                        div()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text)
+                            .child(format!("• {c}"))
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(SPACE_XS))
+                            .mt(px(SPACE_XS))
+                            .child(
+                                action("game-plan-approve", "Approve", true)
+                                    .tooltip(bhippi_ui::kit::tooltip(
+                                        "Apply this change to the plan",
+                                    ))
+                                    .on_click(decide(true)),
+                            )
+                            .child(
+                                action("game-plan-decline", "Decline", false)
+                                    .tooltip(bhippi_ui::kit::tooltip("Keep the plan as it is"))
+                                    .on_click(decide(false)),
+                            ),
+                    ),
+            );
+        }
+        let blocked: Vec<_> = plan.blockers.iter().filter(|b| !b.resolved).collect();
+        if !blocked.is_empty() {
+            body = body.child(div().h(px(1.)).my(px(SPACE_XS)).bg(theme.border));
+            for b in blocked {
+                body = body.child(line(Status::Blocked, format!("{}: {}", b.id, b.reason), 0.));
             }
         }
         if !plan.open_questions.is_empty() {

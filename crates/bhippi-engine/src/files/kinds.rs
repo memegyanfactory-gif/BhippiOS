@@ -197,6 +197,46 @@ pub struct PlanFile {
     /// Items still marked NEEDS CLARIFICATION.
     #[serde(default)]
     pub open_questions: Vec<String>,
+    /// Items the agent could not finish, and why (`game_blocker`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blockers: Vec<Blocker>,
+    /// Changes to the plan, newest last (`game_plan_amend`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amendments: Vec<Amendment>,
+}
+
+/// An item the agent is stuck on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Blocker {
+    /// The requirement, phase, task or test.
+    pub id: String,
+    pub reason: String,
+    /// Cleared when the item moves on.
+    #[serde(default)]
+    pub resolved: bool,
+}
+
+/// A change to the plan with its reason; waits for the user when it
+/// touches an approved plan or a locked test.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Amendment {
+    pub reason: String,
+    /// One line per change ("G-R4 added", "tests/jump.test.ts changed").
+    pub changes: Vec<String>,
+    pub state: AmendmentState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AmendmentState {
+    /// Applied at once (nothing approved or locked was touched).
+    Applied,
+    /// Waiting for the user's OK; the new plan is in `.bhippi/plan.pending.json`.
+    Waiting,
+    Approved,
+    Declined,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

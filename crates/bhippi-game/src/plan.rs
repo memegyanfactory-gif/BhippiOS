@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use bhippi_engine::files::kinds::{PlanFile, PlanSize, Status};
+use bhippi_engine::files::kinds::{Amendment, AmendmentState, Blocker, PlanFile, PlanSize, Status};
 use bhippi_engine::world::EngineError;
 
 pub const PLAN_JSON: &str = "plan.json";
@@ -188,6 +188,119 @@ impl Ledger {
             }
         }
         *self.status_mut(item, id) = status;
+        // Moving on from blocked clears its blocker.
+        if status != Status::Blocked {
+            for b in self.plan.blockers.iter_mut().filter(|b| b.id == id) {
+                b.resolved = true;
+            }
+        }
+        self.save()
+    }
+
+    /// `game_blocker`: the item is stuck, and why; shows in the Plan panel.
+    pub fn block(&mut self, id: &str, reason: &str) -> Result<(), EngineError> {
+        if reason.trim().is_empty() {
+            return Err(err("missing_argument", "reason", "Say why it is blocked."));
+        }
+        self.set_status(id, Status::Blocked, Actor::Agent)?;
+        self.plan.blockers.retain(|b| !(b.id == id && !b.resolved));
+        self.plan.blockers.push(Blocker {
+            id: id.to_string(),
+            reason: reason.trim().to_string(),
+            resolved: false,
+        });
+        self.save()
+    }
+
+    fn pending_path(&self) -> PathBuf {
+        self.root.join(".bhippi").join("plan.pending.json")
+    }
+
+    /// `game_plan_amend`: a changed plan with its reason. Applied at once
+    /// unless it touches an approved plan or a locked test; then it waits
+    /// for the user ([`Ledger::decide`]).
+    pub fn amend(&mut self, reason: &str, next: PlanFile) -> Result<AmendmentState, EngineError> {
+        if reason.trim().is_empty() {
+            return Err(err("missing_argument", "reason", "Say why the plan changes.")
+                .fix("Give the user's words or the cause."));
+        }
+        let changes = describe_changes(&self.plan, &next);
+        if changes.is_empty() {
+            return Err(err(
+                "no_change",
+                PLAN_JSON,
+                "The new plan is the same as the current one.",
+            ));
+        }
+        let touches_locked = self.plan.phases.iter().flat_map(|p| &p.tests).any(|t| {
+            t.locked
+                && next
+                    .phases
+                    .iter()
+                    .flat_map(|p| &p.tests)
+                    .find(|n| n.id == t.id)
+                    .is_none_or(|n| n.file != t.file || n.requirements != t.requirements)
+        });
+        let wait = self.plan.approved || touches_locked;
+        // Check the merged plan before anything is stored.
+        let merged = merge(&self.plan, next);
+        let probe = Ledger { root: self.root.clone(), plan: merged.clone() };
+        let structural: Vec<String> =
+            probe.problems().into_iter().filter(|p| p.structural).map(|p| p.text).collect();
+        if !structural.is_empty() {
+            return Err(err("bad_plan", PLAN_JSON, structural.join("; ")));
+        }
+        let state = if wait { AmendmentState::Waiting } else { AmendmentState::Applied };
+        self.plan.amendments.push(Amendment { reason: reason.trim().to_string(), changes, state });
+        if wait {
+            let path = self.pending_path();
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)
+                    .map_err(|e| err("write_failed", ".bhippi", e.to_string()))?;
+            }
+            let json = serde_json::to_string_pretty(&merged)
+                .map_err(|e| err("bad_plan", PLAN_JSON, e.to_string()))?;
+            std::fs::write(&path, json)
+                .map_err(|e| err("write_failed", ".bhippi/plan.pending.json", e.to_string()))?;
+        } else {
+            let amendments = std::mem::take(&mut self.plan.amendments);
+            self.plan = merged;
+            self.plan.amendments = amendments;
+        }
+        self.save()?;
+        Ok(state)
+    }
+
+    /// The waiting amendment, if any.
+    pub fn waiting(&self) -> Option<&Amendment> {
+        self.plan.amendments.last().filter(|a| a.state == AmendmentState::Waiting)
+    }
+
+    /// The user's answer to the waiting amendment.
+    pub fn decide(&mut self, approve: bool, by: Actor) -> Result<(), EngineError> {
+        if by != Actor::User {
+            return Err(err("user_only", PLAN_JSON, "Only the user approves plan changes.")
+                .fix("Ask the user in chat and wait."));
+        }
+        if self.waiting().is_none() {
+            return Err(err("nothing_waiting", PLAN_JSON, "No plan change is waiting."));
+        }
+        let path = self.pending_path();
+        if approve {
+            let text = std::fs::read_to_string(&path)
+                .map_err(|e| err("read_failed", ".bhippi/plan.pending.json", e.to_string()))?;
+            let next: PlanFile = serde_json::from_str(&text)
+                .map_err(|e| err("bad_plan", ".bhippi/plan.pending.json", e.to_string()))?;
+            let mut amendments = std::mem::take(&mut self.plan.amendments);
+            if let Some(a) = amendments.last_mut() {
+                a.state = AmendmentState::Approved;
+            }
+            self.plan = next;
+            self.plan.amendments = amendments;
+        } else if let Some(a) = self.plan.amendments.last_mut() {
+            a.state = AmendmentState::Declined;
+        }
+        let _ = std::fs::remove_file(path);
         self.save()
     }
 
@@ -308,6 +421,104 @@ impl Ledger {
         }
         out
     }
+}
+
+/// The new plan with the old statuses kept for items whose text did not
+/// change; a changed or new test is unlocked and todo, a changed item
+/// loses `passed`.
+fn merge(old: &PlanFile, mut next: PlanFile) -> PlanFile {
+    for r in &mut next.requirements {
+        r.status = match old.requirements.iter().find(|o| o.id == r.id) {
+            Some(o) if o.text == r.text => o.status,
+            _ => clean(r.status),
+        };
+    }
+    for p in &mut next.phases {
+        let op = old.phases.iter().find(|o| o.id == p.id);
+        p.status = match op {
+            Some(o) if o.requirements == p.requirements && o.tasks.len() == p.tasks.len() => {
+                o.status
+            }
+            _ => clean(p.status),
+        };
+        for t in &mut p.tasks {
+            t.status = match op.and_then(|o| o.tasks.iter().find(|x| x.id == t.id)) {
+                Some(o) if o.text == t.text => o.status,
+                _ => clean(t.status),
+            };
+        }
+        for t in &mut p.tests {
+            match op.and_then(|o| o.tests.iter().find(|x| x.id == t.id)) {
+                Some(o) if o.file == t.file && o.requirements == t.requirements => {
+                    t.status = o.status;
+                    t.locked = o.locked;
+                    t.sha256 = o.sha256.clone();
+                }
+                _ => {
+                    t.status = Status::Todo;
+                    t.locked = false;
+                    t.sha256 = None;
+                }
+            }
+        }
+    }
+    next.approved = old.approved;
+    next.blockers = old.blockers.clone();
+    next
+}
+
+/// One line per difference between two plans.
+fn describe_changes(old: &PlanFile, next: &PlanFile) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in &next.requirements {
+        match old.requirements.iter().find(|o| o.id == r.id) {
+            None => out.push(format!("{} added", r.id)),
+            Some(o) if o.text != r.text => out.push(format!("{} changed", r.id)),
+            _ => {}
+        }
+    }
+    out.extend(
+        old.requirements
+            .iter()
+            .filter(|o| !next.requirements.iter().any(|r| r.id == o.id))
+            .map(|o| format!("{} removed", o.id)),
+    );
+    for p in &next.phases {
+        let Some(o) = old.phases.iter().find(|o| o.id == p.id) else {
+            out.push(format!("phase {} added", p.id));
+            continue;
+        };
+        if o.requirements != p.requirements || o.name != p.name {
+            out.push(format!("phase {} changed", p.id));
+        }
+        for t in &p.tasks {
+            if !o.tasks.iter().any(|x| x.id == t.id && x.text == t.text) {
+                out.push(format!("task {} added or changed", t.id));
+            }
+        }
+        for t in &p.tests {
+            if !o
+                .tests
+                .iter()
+                .any(|x| x.id == t.id && x.file == t.file && x.requirements == t.requirements)
+            {
+                out.push(format!("test {} ({}) added or changed", t.id, t.file));
+            }
+        }
+    }
+    out.extend(
+        old.phases
+            .iter()
+            .filter(|o| !next.phases.iter().any(|p| p.id == o.id))
+            .map(|o| format!("phase {} removed", o.id)),
+    );
+    if old.summary != next.summary {
+        out.push("summary changed".into());
+    }
+    if old.open_questions != next.open_questions {
+        out.push("open questions changed".into());
+    }
+    out
 }
 
 /// SHA-256 as lowercase hex.
@@ -442,6 +653,25 @@ pub fn render(plan: &PlanFile) -> String {
                     note(t.status)
                 ));
             }
+        }
+    }
+    let open: Vec<_> = plan.blockers.iter().filter(|b| !b.resolved).collect();
+    if !open.is_empty() {
+        s.push_str("\n## Blocked\n\n");
+        for b in open {
+            s.push_str(&format!("- BLOCKED: {} — {}\n", b.id, b.reason));
+        }
+    }
+    if !plan.amendments.is_empty() {
+        s.push_str("\n## Changes to the plan\n\n");
+        for a in &plan.amendments {
+            let state = match a.state {
+                AmendmentState::Applied => "applied",
+                AmendmentState::Waiting => "**waiting for your OK**",
+                AmendmentState::Approved => "approved",
+                AmendmentState::Declined => "declined",
+            };
+            s.push_str(&format!("- {} ({state}): {}\n", a.reason, a.changes.join("; ")));
         }
     }
     if !plan.open_questions.is_empty() {

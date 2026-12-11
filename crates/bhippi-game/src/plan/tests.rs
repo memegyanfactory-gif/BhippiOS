@@ -51,6 +51,8 @@ fn plan() -> PlanFile {
             }],
         }],
         open_questions: vec![],
+        blockers: vec![],
+        amendments: vec![],
     }
 }
 
@@ -115,4 +117,54 @@ fn gaps_and_bad_references_are_found() {
         "{}",
         e.message
     );
+}
+
+#[test]
+fn blockers_show_and_clear() {
+    let d = dir("blocker");
+    let mut l = Ledger::write(&d, plan()).unwrap();
+    l.block("T1", "the jump sound is not in the library").unwrap();
+    assert_eq!(l.plan.phases[0].tasks[0].status, Status::Blocked);
+    assert!(
+        std::fs::read_to_string(d.join(PLAN_MD))
+            .unwrap()
+            .contains("the jump sound is not in the library")
+    );
+    l.set_status("T1", Status::Doing, Actor::Agent).unwrap();
+    assert!(l.plan.blockers[0].resolved, "moving on clears the blocker");
+    assert_eq!(l.block("T9", "x").unwrap_err().code, "unknown_id");
+}
+
+#[test]
+fn amendments_wait_for_the_user_when_approved_work_changes() {
+    let d = dir("amend");
+    std::fs::create_dir_all(d.join("tests")).unwrap();
+    std::fs::write(d.join("tests/coins.test.ts"), "export function check() { return true; }\n")
+        .unwrap();
+    let mut l = Ledger::write(&d, plan()).unwrap();
+    // Not approved, nothing locked: applied at once, statuses kept.
+    l.set_status("T1", Status::Done, Actor::Agent).unwrap();
+    let mut next = l.plan.clone();
+    next.requirements.push(Requirement {
+        id: "G-R3".into(),
+        text: "A timer counts down.".into(),
+        status: Status::Todo,
+    });
+    next.phases[0].requirements.push("G-R3".into());
+    let state = l.amend("the user wants a timer", next).unwrap();
+    assert_eq!(state, bhippi_engine::files::kinds::AmendmentState::Applied);
+    assert_eq!(l.plan.phases[0].tasks[0].status, Status::Done, "unchanged items keep their status");
+    assert_eq!(l.plan.requirements.len(), 3);
+    // Approved and locked: the change waits.
+    l.approve(Actor::User).unwrap();
+    l.lock_tests("P1", Actor::User).unwrap();
+    let mut next = l.plan.clone();
+    next.phases[0].tests[0].requirements.push("G-R2".into());
+    let state = l.amend("the coin test should also check movement", next).unwrap();
+    assert_eq!(state, bhippi_engine::files::kinds::AmendmentState::Waiting);
+    assert_eq!(l.plan.phases[0].tests[0].requirements, vec!["G-R1".to_string()], "not applied yet");
+    assert_eq!(l.decide(true, Actor::Agent).unwrap_err().code, "user_only");
+    l.decide(true, Actor::User).unwrap();
+    assert_eq!(l.plan.phases[0].tests[0].requirements.len(), 2);
+    assert!(!l.plan.phases[0].tests[0].locked, "a changed test needs approving again");
 }
