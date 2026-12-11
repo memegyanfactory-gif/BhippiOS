@@ -1,28 +1,30 @@
-//! The sidebar's frame and its three states, laid out like Nexa's:
+//! The sidebar's frame and its two states, laid out like Nexa's:
 //!
 //! - **Full**: the nav column with labels (`sidebar.rs`) beside the project
-//!   panel (`project_panel.rs`);
-//! - **Rail + panel**: the nav column shrinks to icons (the rail, drawn
-//!   here), the project panel stays;
-//! - **Rail only**: the panel is hidden too and the bottom bar's buttons
-//!   stack at the foot of the rail.
+//!   panel (`project_panel.rs`); in Multi-chat each project's working chats
+//!   sit under its row instead and the panel takes no width;
+//! - **Rail**: the nav column shrinks to icons (the rail, drawn here), the
+//!   panel is hidden and the bottom bar's buttons stack at the foot of the
+//!   rail.
 //!
-//! The title bar's sidebar button and Ctrl+B (rebindable) cycle Full →
-//! Rail + panel → Rail → Full; the panel's « hides it and the rail's »
-//! brings it back. The widths ease over 180 ms (no motion with Windows'
-//! animation effects off) and the state is remembered.
+//! The title bar's sidebar button and Ctrl+B (rebindable) switch between
+//! the two; the panel's « goes to the rail and the rail's » back to Full.
+//! (A third state, the rail beside the panel, was removed on 2026-12-10; a
+//! saved `rail-panel` opens as the rail.) The widths ease over 180 ms (no
+//! motion with Windows' animation effects off) and the state is remembered.
 //!
-//! A thin connector with rounded corners joins the selected project's tile
-//! to the panel's header card; it draws itself in when the selection
-//! changes. Its ends are wherever the tile and the card were laid out this
-//! frame (probes inside them note their bounds), so it follows scrolling.
+//! In Full, a thin connector with rounded corners joins the selected
+//! project's row to the panel's header card; it draws itself in when the
+//! selection changes. Its ends are wherever the row and the card were laid
+//! out this frame (probes inside them note their bounds), so it follows
+//! scrolling. At rest it is still; only while a chat of the project works
+//! does a light run along it (and only then is the window redrawn for it).
 //!
 //! The bottom bar: the machine button ("Run agents on" → This computer),
 //! Settings, the version (with the update badge; opens Settings › Updates)
 //! and, while the panel shows, the list-view toggle and the state filter.
 
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -48,7 +50,8 @@ use super::tree::ChatGroup;
 
 /// How long the widths take to change.
 const ANIMATION: Duration = Duration::from_millis(180);
-/// Settings key: the sidebar's state ("full", "rail-panel", "rail").
+/// Settings key: the sidebar's state ("full" or "rail"; the old
+/// "rail-panel" reads as "rail").
 pub const MODE_KEY: &str = "sidebar.mode";
 /// The older key (collapsed "on": the icon column alone), read once when
 /// there is no state saved yet.
@@ -60,23 +63,20 @@ pub const FILTER_KEY: &str = "sidebar.filter";
 /// A click on a menu's button right after a click outside closed it.
 pub(super) const MENU_REOPEN_GUARD: Duration = Duration::from_millis(300);
 
-/// The sidebar's three states.
+/// The sidebar's two states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarMode {
     /// The nav column with labels, and the project panel.
     Full,
-    /// The icon rail and the project panel.
-    RailPanel,
     /// The icon rail alone.
     Rail,
 }
 
 impl SidebarMode {
-    /// The next state for the sidebar button and Ctrl+B.
+    /// The other state, for the sidebar button and Ctrl+B.
     pub const fn next(self) -> Self {
         match self {
-            Self::Full => Self::RailPanel,
-            Self::RailPanel => Self::Rail,
+            Self::Full => Self::Rail,
             Self::Rail => Self::Full,
         }
     }
@@ -84,26 +84,29 @@ impl SidebarMode {
     pub const fn key(self) -> &'static str {
         match self {
             Self::Full => "full",
-            Self::RailPanel => "rail-panel",
             Self::Rail => "rail",
         }
     }
 
+    /// A saved state. "rail-panel" (the icon rail beside the panel, removed
+    /// on 2026-12-10) opens as the rail.
     pub fn from_key(key: &str) -> Option<Self> {
-        [Self::Full, Self::RailPanel, Self::Rail].into_iter().find(|m| m.key() == key)
+        match key {
+            "rail-panel" => Some(Self::Rail),
+            _ => [Self::Full, Self::Rail].into_iter().find(|m| m.key() == key),
+        }
     }
 
     /// How open the nav column's labels and the project panel are (0–1).
     pub const fn openness(self) -> (f32, f32) {
         match self {
             Self::Full => (1., 1.),
-            Self::RailPanel => (0., 1.),
             Self::Rail => (0., 0.),
         }
     }
 
     pub const fn panel_shown(self) -> bool {
-        !matches!(self, Self::Rail)
+        matches!(self, Self::Full)
     }
 }
 
@@ -124,18 +127,13 @@ pub(super) fn width_at(nav: f32, panel: f32) -> f32 {
 }
 
 /// Where the connector's two ends were laid out this frame, in window
-/// coordinates, and the nav list's visible area (a tile scrolled out of it
+/// coordinates, and the nav list's visible area (a row scrolled out of it
 /// gets no line).
 #[derive(Default)]
 pub struct ConnectorAnchors {
     pub tile: Cell<Option<Bounds<Pixels>>>,
     pub header: Cell<Option<Bounds<Pixels>>>,
     pub list: Cell<Option<Bounds<Pixels>>>,
-    /// Multi-chat: every project's tile, its group's header in the panel's
-    /// list, and that list's visible area.
-    pub tiles: RefCell<HashMap<String, Bounds<Pixels>>>,
-    pub heads: RefCell<HashMap<String, Bounds<Pixels>>>,
-    pub panel: Cell<Option<Bounds<Pixels>>>,
 }
 
 impl ConnectorAnchors {
@@ -143,9 +141,6 @@ impl ConnectorAnchors {
         self.tile.set(None);
         self.header.set(None);
         self.list.set(None);
-        self.panel.set(None);
-        self.tiles.borrow_mut().clear();
-        self.heads.borrow_mut().clear();
     }
 }
 
@@ -155,45 +150,6 @@ pub(super) enum Anchor {
     Tile,
     Header,
     List,
-    /// The Multi-chat list's visible area.
-    Panel,
-}
-
-/// One Multi-chat line: where it starts and ends, and whether its project
-/// is working.
-type Link = ((f32, f32), (f32, f32), bool);
-
-/// Which end of a project's Multi-chat line a probe notes.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum LinkEnd {
-    /// Its tile in the nav column.
-    Tile,
-    /// Its group's header in the panel.
-    Head,
-}
-
-/// Like [`anchor_probe`], for one project's end of its Multi-chat line.
-pub(super) fn link_probe(
-    anchors: &Rc<ConnectorAnchors>,
-    end: LinkEnd,
-    project_id: &str,
-) -> impl IntoElement {
-    let anchors = anchors.clone();
-    let id = project_id.to_string();
-    canvas(
-        move |bounds, _, _| {
-            let map = match end {
-                LinkEnd::Tile => &anchors.tiles,
-                LinkEnd::Head => &anchors.heads,
-            };
-            map.borrow_mut().insert(id, bounds);
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
 }
 
 /// An invisible layer filling its parent (which must be `relative()`) that
@@ -206,7 +162,6 @@ pub(super) fn anchor_probe(anchors: &Rc<ConnectorAnchors>, which: Anchor) -> imp
                 Anchor::Tile => &anchors.tile,
                 Anchor::Header => &anchors.header,
                 Anchor::List => &anchors.list,
-                Anchor::Panel => &anchors.panel,
             };
             cell.set(Some(bounds));
         },
@@ -308,6 +263,12 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The smoke run: one press of the sidebar button, without the
+    /// animation or saving it.
+    pub fn demo_toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.demo_sidebar_mode(self.sidebar_mode.next(), cx);
+    }
+
     /// The smoke run's older names: collapsed is the rail alone.
     pub fn demo_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
         self.demo_sidebar_mode(if collapsed { SidebarMode::Rail } else { SidebarMode::Full }, cx);
@@ -343,7 +304,7 @@ impl Workspace {
     pub(super) fn select_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         self.show_in_panel(project_id, cx);
         if !self.sidebar_mode.panel_shown() {
-            self.set_sidebar_mode(SidebarMode::RailPanel, cx);
+            self.set_sidebar_mode(SidebarMode::Full, cx);
         }
         cx.notify();
     }
@@ -545,22 +506,20 @@ impl Workspace {
         self.background_working = working;
     }
 
+    /// The connector is drawn: Full, with the project panel taking width
+    /// (not Multi-chat's inline lists).
+    pub(super) fn connector_shown(&self, cx: &gpui::App) -> bool {
+        self.sidebar_mode.panel_shown() && !self.multi_inline(cx)
+    }
+
     /// Keeps the connector's light moving: ≈30 frames a second while its
-    /// glow travels (a project's chat is working), a few a second for the
-    /// idle pulse, none while the panel is hidden or Windows' animations
+    /// glow travels (a chat of the panel's project is working). At rest the
+    /// line is still, so nothing is redrawn for it; neither while it is not
+    /// drawn (the rail, Multi-chat's inline lists) or Windows' animations
     /// are off.
     pub(super) fn ensure_connector_tick(&mut self, cx: &mut Context<Self>) {
-        // Multi-chat draws a line per listed project: any of them working.
-        let live = if self.multi_panel_shown(cx) {
-            self.multi_links().iter().any(|(_, live)| *live)
-        } else {
-            self.panel_project_live()
-        };
-        let want = (status::motion(cx) && self.sidebar_mode.panel_shown()).then_some(if live {
-            GLOW_TICK
-        } else {
-            PULSE_TICK
-        });
+        let want = (status::motion(cx) && self.connector_shown(cx) && self.panel_project_live())
+            .then_some(GLOW_TICK);
         if self.connector_tick.as_ref().map(|(every, _)| *every) == want {
             return;
         }
@@ -577,13 +536,10 @@ impl Workspace {
         });
     }
 
-    /// The line from the selected project's tile to the panel's header card,
-    /// in the accent green: drawn in when shown, then a slow pulse; while a
-    /// chat of the project works, a glow runs along it every few seconds.
+    /// The line from the selected project's row to the panel's header card,
+    /// in the accent green: drawn in when shown, then still; while a chat of
+    /// the project works, dots flow along it into the project.
     fn render_connector(&self, panel: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        if self.multi_panel_shown(cx) {
-            return self.render_multi_connectors(panel, theme, cx);
-        }
         let anchors = self.connector.clone();
         let now = Instant::now();
         let motion = status::motion(cx);
@@ -630,71 +586,6 @@ impl Workspace {
         .into_any_element()
     }
 
-    /// Multi-chat: one line per project in the panel's list, from its tile
-    /// in the nav column to its group's header, each in its own lane so they
-    /// read as branches of one graph. A working project's line carries the
-    /// moving dots and the glow; the others breathe.
-    fn render_multi_connectors(
-        &self,
-        panel: f32,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let anchors = self.connector.clone();
-        let links = self.multi_links();
-        let now = Instant::now();
-        let motion = status::motion(cx);
-        let progress = kit::connector_progress(self.connector_since, now, motion);
-        let t = if motion { now.saturating_duration_since(epoch()).as_secs_f32() } else { 0. };
-        let base = theme.accent_green;
-        canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let inside = |area: Option<Bounds<Pixels>>, y: f32| {
-                    area.is_none_or(|a| y >= f32::from(a.top()) && y <= f32::from(a.bottom()))
-                };
-                let (tiles, heads) = (anchors.tiles.borrow(), anchors.heads.borrow());
-                // (from, to, working), down the list.
-                let mut lines: Vec<Link> = Vec::new();
-                for (id, live) in &links {
-                    let (Some(tile), Some(head)) = (tiles.get(id), heads.get(id)) else {
-                        continue;
-                    };
-                    let from = (f32::from(tile.right()), f32::from(tile.center().y));
-                    let to = (f32::from(head.left()), f32::from(head.center().y));
-                    if to.0 - from.0 < 6.
-                        || !inside(anchors.list.get(), from.1)
-                        || !inside(anchors.panel.get(), to.1)
-                    {
-                        continue;
-                    }
-                    lines.push((from, to, *live));
-                }
-                let ends: Vec<(f32, f32)> = lines.iter().map(|(f, t, _)| (f.1, t.1)).collect();
-                let lanes = kit::link_lanes(&ends);
-                let count = lanes.iter().max().map_or(0, |m| m + 1);
-                for ((from, to, live), lane) in lines.into_iter().zip(lanes) {
-                    let (alpha, _) = connector_light(live, motion, t);
-                    let marching = live && motion;
-                    let line_alpha = if marching { 0.28 } else { alpha };
-                    let color = gpui::Rgba { a: base.a * panel * line_alpha, ..base };
-                    let glow_color = gpui::Rgba { a: base.a * panel, ..base };
-                    let mid = kit::lane_x(lane, count, from.0, to.0);
-                    let points = kit::bracket_points(from, mid, to, kit::CONNECTOR_RADIUS);
-                    kit::paint_connector(&points, progress, color.into(), window);
-                    if marching && progress >= 1. {
-                        kit::paint_connector_streaks(&points, t, glow_color.into(), window);
-                    }
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .into_any_element()
-    }
-
     /// The icon rail: Bhippi's mark (the app menu), Search, Mission Control,
     /// New chat, Add project, then one tile per project.
     fn render_rail(
@@ -723,9 +614,9 @@ impl Workspace {
             .when(self.app_menu_open, |d| d.child(self.render_app_menu(theme, cx)));
         let show_panel = (!self.sidebar_mode.panel_shown()).then(|| {
             rail_button("rail-show-panel", Icon::ChevronsRight, false, theme)
-                .tooltip(kit::tooltip("Show project panel"))
+                .tooltip(kit::tooltip("Expand sidebar"))
                 .on_click(
-                    cx.listener(|this, _, _, cx| this.set_sidebar_mode(SidebarMode::RailPanel, cx)),
+                    cx.listener(|this, _, _, cx| this.set_sidebar_mode(SidebarMode::Full, cx)),
                 )
         });
         let search = rail_button("rail-search", Icon::Search, self.search.is_some(), theme)
@@ -851,7 +742,6 @@ impl Workspace {
                 .when(is_selected && probes, |t| {
                     t.child(anchor_probe(&self.connector, Anchor::Tile))
                 })
-                .when(probes, |t| t.child(link_probe(&self.connector, LinkEnd::Tile, &project.id)))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.pick_project(&id, window, cx);
                 }))
@@ -1223,15 +1113,13 @@ fn rail_button_with(id: &'static str, selected: bool, theme: &Theme) -> gpui::St
 
 /// The connector's redraw rate while its glow travels.
 const GLOW_TICK: std::time::Duration = std::time::Duration::from_millis(33);
-/// The redraw rate of its idle pulse.
-const PULSE_TICK: std::time::Duration = std::time::Duration::from_millis(200);
 /// One glow cycle: it travels for `GLOW_TRAVEL`, then rests.
 const GLOW_CYCLE: f32 = 3.5;
 const GLOW_TRAVEL: f32 = 1.2;
 /// The glow's length, as a share of the line.
 const GLOW_LEN: f32 = 0.22;
-/// One breath of the idle pulse.
-const PULSE_CYCLE: f32 = 6.;
+/// The line's opacity at rest (still: no breathing, so no redraws).
+const REST_ALPHA: f32 = 0.65;
 
 /// When the connector's light started (shared, so it never jumps).
 fn epoch() -> Instant {
@@ -1241,19 +1129,17 @@ fn epoch() -> Instant {
 
 /// The connector's opacity and, while the glow travels, how far along the
 /// line its head is (0–1 plus its length, so it leaves at the end), `t`
-/// seconds into the light.
+/// seconds into the light. At rest it is the same at every `t`.
 pub(super) fn connector_light(live: bool, motion: bool, t: f32) -> (f32, Option<f32>) {
+    if !live {
+        return (REST_ALPHA, None);
+    }
     if !motion {
-        return (if live { 0.9 } else { 0.7 }, None);
+        return (0.9, None);
     }
-    if live {
-        let phase = t.rem_euclid(GLOW_CYCLE);
-        let head = (phase < GLOW_TRAVEL).then(|| phase / GLOW_TRAVEL * (1. + GLOW_LEN));
-        (0.85, head)
-    } else {
-        let breath = 0.5 - 0.5 * (t / PULSE_CYCLE * std::f32::consts::TAU).cos();
-        (0.5 + 0.3 * breath, None)
-    }
+    let phase = t.rem_euclid(GLOW_CYCLE);
+    let head = (phase < GLOW_TRAVEL).then(|| phase / GLOW_TRAVEL * (1. + GLOW_LEN));
+    (0.85, head)
 }
 
 #[cfg(test)]
@@ -1261,7 +1147,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_connector_glows_while_working_and_breathes_at_rest() {
+    fn the_connector_glows_while_working_and_is_still_at_rest() {
         // Still with Windows' animations off.
         assert_eq!(connector_light(true, false, 1.), (0.9, None));
         assert_eq!(connector_light(false, false, 1.).1, None);
@@ -1271,36 +1157,40 @@ mod tests {
         assert!(mid > 0.4 && mid < 0.8);
         assert_eq!(connector_light(true, true, GLOW_TRAVEL + 0.5).1, None);
         assert_eq!(connector_light(true, true, GLOW_CYCLE).1, Some(0.));
-        // At rest: a gentle breath, never gone.
-        let (low, high) = (connector_light(false, true, 0.).0, connector_light(false, true, 3.).0);
-        assert!(low >= 0.5 && high <= 0.8 + 1e-6 && high > low);
+        // At rest: the same at every moment (nothing to redraw), never gone.
+        for t in [0., 1.5, 3., 6., 100.] {
+            assert_eq!(connector_light(false, true, t), (REST_ALPHA, None));
+        }
     }
 
     #[test]
-    fn the_states_cycle_and_round_trip() {
+    fn the_toggle_goes_between_two_states_and_round_trips() {
         let mut mode = SidebarMode::Full;
         let mut seen = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..2 {
             seen.push(mode);
             assert_eq!(SidebarMode::from_key(mode.key()), Some(mode));
             mode = mode.next();
         }
         assert_eq!(mode, SidebarMode::Full);
-        assert_eq!(seen, [SidebarMode::Full, SidebarMode::RailPanel, SidebarMode::Rail]);
+        assert_eq!(seen, [SidebarMode::Full, SidebarMode::Rail]);
         assert_eq!(SidebarMode::from_key("wide"), None);
-        assert!(!SidebarMode::Rail.panel_shown() && SidebarMode::RailPanel.panel_shown());
+        assert!(!SidebarMode::Rail.panel_shown() && SidebarMode::Full.panel_shown());
+    }
+
+    #[test]
+    fn a_saved_rail_beside_the_panel_opens_as_the_rail() {
+        assert_eq!(SidebarMode::from_key("rail-panel"), Some(SidebarMode::Rail));
+        assert_eq!(SidebarMode::from_key("rail"), Some(SidebarMode::Rail));
+        assert_eq!(SidebarMode::from_key("full"), Some(SidebarMode::Full));
     }
 
     #[test]
     fn the_widths_ease_between_the_states() {
         let (nav, panel) = SidebarMode::Full.openness();
         assert_eq!(width_at(nav, panel), SIDEBAR_NAV_W + SIDEBAR_PANEL_W);
-        let (nav, panel) = SidebarMode::RailPanel.openness();
-        assert_eq!(width_at(nav, panel), SIDEBAR_RAIL_W + SIDEBAR_PANEL_W);
         let (nav, panel) = SidebarMode::Rail.openness();
         assert_eq!(width_at(nav, panel), SIDEBAR_RAIL_W);
-        // Rail + panel measures like Nexa's (the surface at x 271).
-        assert!((width_at(0., 1.) - 272.).abs() <= 2.);
         assert_eq!(ease(1., 0., Duration::ZERO), 1.);
         assert_eq!(ease(1., 0., ANIMATION), 0.);
         assert_eq!(ease(1., 0., ANIMATION * 3), 0.);

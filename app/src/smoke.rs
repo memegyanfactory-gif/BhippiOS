@@ -80,8 +80,7 @@
 //!   tasks panel for every open chat, made-up subagents in the focused one),
 //!   `sidebar-aurora` and `layout-multi-aurora` (the soft aurora working
 //!   indicator on the nav column, the project panel and the Multi-chat list),
-//!   `layout-multi-rail` (Multi-chat with the icon rail: the lines from each
-//!   listed project's tile to its group).
+//!   `layout-multi-rail` (Multi-chat with the icon rail alone).
 //!   `subagents-commands`: the Session pane's task list with a long
 //!   background script opened (its full command, Copy and output).
 //!   `home-draft`: the home screen with a three-line draft in the composer
@@ -139,7 +138,9 @@
 //!   Control), the sidebar's states (in memory, the saved one is left
 //!   alone): `sidebar-collapsed` (the rail alone), `sidebar-expanded` (full,
 //!   the first project in the panel), `sidebar-full` (full as it is),
-//!   `sidebar-rail` (the rail and the project panel); `icon-picker` (the
+//!   `sidebar-rail` (the rail), and for U10 (two states):
+//!   `sidebar-mode-full`, `sidebar-mode-rail`, `sidebar-mode-toggled` (one
+//!   toggle from Full: the rail); `icon-picker` (the
 //!   pixel icons for the first project), `avatar-picker` (its "More icons"
 //!   page), `machine-menu` and `filter-menu` (the bottom bar's popovers),
 //!   `settings-subchats`.
@@ -343,18 +344,18 @@ pub fn run(
                     "layout-multi" | "layout-docked" | "layout-dock-preview" => {
                         workspace.demo_layout(&show, window, cx);
                     }
-                    // Multi-chat with the icon rail: a line from each listed
-                    // project's tile to its group in the panel.
+                    // Multi-chat with the icon rail alone (U10: no panel
+                    // beside it any more).
                     "layout-multi-rail" => {
                         workspace.demo_layout("layout-multi", window, cx);
-                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx);
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Rail, cx);
                         workspace.demo_status_dots(cx);
                     }
                     // Multi-chat with the Terminal (and Background tasks) opened
                     // beside the tiled chats: it must not hang the window.
                     "layout-multi-terminal" => {
                         workspace.demo_layout("layout-multi", window, cx);
-                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx);
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Rail, cx);
                         workspace.show_panel(crate::workspace::PaneTab::Tasks, window, cx);
                         workspace.show_panel(crate::workspace::PaneTab::Terminal, window, cx);
                     }
@@ -384,9 +385,13 @@ pub fn run(
                         workspace.demo_status_dots(cx);
                         workspace.set_overview(true, cx);
                     }
-                    // The sidebar's states (in memory; the saved one is left
-                    // alone): rail only, full with the first project in the
-                    // panel, full as it is, rail + panel.
+                    // The sidebar's two states (in memory; the saved one is
+                    // left alone): rail, full with the first project in the
+                    // panel, full as it is. U10: `sidebar-rail` and
+                    // `sidebar-mode-rail` are the rail, `sidebar-mode-full`
+                    // the labelled sidebar with Multi-chat's inline lists, and
+                    // `sidebar-mode-toggled` the rail reached by one toggle
+                    // from Full (two toggles come back to Full).
                     "sidebar-collapsed" => workspace.demo_sidebar_collapsed(true, cx),
                     "sidebar-expanded" => {
                         workspace.demo_sidebar_collapsed(false, cx);
@@ -398,8 +403,17 @@ pub fn run(
                     "sidebar-full" => {
                         workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx)
                     }
-                    "sidebar-rail" => {
-                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::RailPanel, cx)
+                    "sidebar-rail" | "sidebar-mode-rail" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Rail, cx)
+                    }
+                    "sidebar-mode-full" => {
+                        workspace.demo_layout("layout-multi", window, cx);
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
+                        workspace.demo_status_dots(cx);
+                    }
+                    "sidebar-mode-toggled" => {
+                        workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Full, cx);
+                        workspace.demo_toggle_sidebar(cx);
                     }
                     // The icon picker under the first project's header card:
                     // the pixel icons, or the vector tiles ("More icons").

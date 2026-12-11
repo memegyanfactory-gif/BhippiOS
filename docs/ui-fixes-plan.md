@@ -66,6 +66,43 @@ Owner (2026-12-10): after Get started the window is "plain and uninviting" (a sm
 - [x] U9.7 Smoke keys: `first-run` (the empty start state), `first-run-panels` (no panels open with a project), `tour-1` … `tour-6`; screenshots looked at at a small (1100×680) and a large (1920×1040) window. Evidence: `BHIPPI_SMOKE_SHOW=first-run|first-run-open|first-run-panels|tour-1…tour-6`, every one looked at; `--smoke` exit 0.
 - [x] U9.8 Tests: tour steps and navigation (pure), `tour_done` saved once, folder opening curve. Evidence: `shell::tour::tests::the_tour_shows_once` and the tests above; `cargo test --workspace` exit 0, clippy exit 0. Light theme not screenshotted (no smoke switch) [unverified].
 
+## U10. Sidebar: two states, not three
+Owner (2026-12-10, after trying v0.1.21): the sidebar button (Ctrl+B) cycles three layouts: (a) the full labelled sidebar, (b) the icon rail alone, (c) the icon rail plus a "Working projects" panel with animated connector lines. Keep (a) and (b); remove (c).
+- [x] U10.1 The toggle goes back and forth between Full and Rail only; the rail's » opens Full; a project's menu opened from the rail no longer opens (c). Evidence: `SidebarMode` has two variants (`sidebar_collapsed.rs`); test `the_toggle_goes_between_two_states_and_round_trips` (`cargo check -p bhippi -p bhippi-ui --tests` exit 0; the tests are written and run in the lead's full pass, by the owner's process of 2026-12-11).
+- [x] U10.2 Remove the code only (c) used: the `RailPanel` state, the "Working projects" panel (`render_multi_panel`), the one-line-per-project connectors and their lanes (`kit::link_lanes`, `kit::lane_x`). Evidence: removed with `render_multi_project`, `multi_links`, `multi_panel_shown`, `link_probe`/`LinkEnd`, the anchors' `tiles`/`heads`/`panel` and their test; nothing else used them (cargo check exit 0, no dead-code warnings).
+- [x] U10.3 A saved `sidebar.mode` of `rail-panel` opens as the rail (b). Evidence: `SidebarMode::from_key`; test `a_saved_rail_beside_the_panel_opens_as_the_rail` (`cargo check -p bhippi -p bhippi-ui --tests` exit 0; the tests are written and run in the lead's full pass, by the owner's process of 2026-12-11).
+- [ ] U10.4 The connector's redraw timer runs only while a connector is drawn (it ticked at 5 a second in the rail and in Multi-chat's Full state, where nothing was drawn); measure the idle redraws before and after.
+  - Done in code: `ensure_connector_tick` asks for frames only while the connector is drawn (`connector_shown`: Full with the panel taking width) **and** a chat of its project works; at rest the line is still (no breathing pulse, `PULSE_TICK` removed; test `the_connector_glows_while_working_and_is_still_at_rest`).
+  - Before (v0.1.21 code, debug build, `BHIPPI_RENDER_STATS=1`, 1100×680, smoke at rest, 8 one-second samples): Multi-chat with the labelled sidebar (`layout-multi`, no connector drawn at all) `workspace` 6–8 renders a second, each also redrawing 3 of the 4 chat views; one chat in Full (`right-cards`) 6–7 a second.
+  - After: not measured here (the owner's process of 2026-12-11 leaves runs to the lead). Expected 0 a second from the sidebar at rest [unverified]. To measure: `BHIPPI_RENDER_STATS=1`, `BHIPPI_SMOKE_SHOW=layout-multi` and `right-cards`, `BHIPPI_SMOKE_HOLD_MS=15000`.
+- [ ] U10.5 Smoke keys for both states; screenshots looked at, small and large window. Keys added: `sidebar-mode-full`, `sidebar-mode-rail`, `sidebar-mode-toggled` (`layout-multi-rail`, `layout-multi-terminal` and `sidebar-rail` now show the rail). Screenshots not taken: left to the lead's pass.
+
+## U11. Multi-chat: any number of panels, balanced, resizable
+Owner (2026-12-10): open as many chat windows as wanted in Multi-chat; each new one re-arranges the others to fit; then any of them can be resized by dragging the borders between them.
+- [ ] U11.1 Find what stops it (a cap, missing or dead dividers, a layout that snaps back) and write it down here.
+- [ ] U11.2 No cap on chat panels opened by the user (the Multi-chat preset still fills at most four by itself).
+- [ ] U11.3 Balanced arrangement by count (rows of columns, rows differing by at most one panel) whenever a chat panel is added or closed; the docked arrangement and dragged sizes are kept until then.
+- [ ] U11.4 Dividers drag in both directions with the panel minimums; still and sharp while dragging, no work at rest; 3D views in panels do not turn while a divider is dragged.
+- [ ] U11.5 Smoke key: several panels after a divider drag; screenshots looked at, small and large window.
+
+## U15. New terminal in a project, every window movable, the layout remembered (owner, 2026-12-11)
+
+Owner:
+- A terminal can't be created inside a project today. The **+** under a project should offer a choice, **Chat** or **Terminal**, and create that inside the project.
+- Every window must be movable and resizable the way chats are: terminal, background tasks, editor, usage, browser, mobile and the rest.
+- The layout is saved: when the user closes the app it remembers the layout and uses it as the default next time; when the user changes it and closes again, the new layout is remembered. Whatever the user arranges becomes the saved default.
+
+Builds on U11 (any number of multi-chat panels, balanced, resizable; branch `claude/sidebar-multichat-6be114`, not finished).
+
+- [ ] U15.1 The project's **+** opens a small menu (icon rows with short labels, keyboard reachable): **New chat** and **New terminal**, with room for more later. A terminal made there starts in the project's folder (or the chat's worktree when made from a chat), belongs to the project, and shows under it like a chat does (name, icon, running or stopped). Closing the menu with Esc or a click outside does nothing.
+- [ ] U15.2 Every panel kind is a first-class window in the layout: chat, terminal, background tasks, editor, files, diff, usage, browser, mobile, Mission Control and the Game pane later. Each can be opened beside the others, dragged to another place (drop zones like the chat's), resized by its dividers, and closed, all the same way.
+- [ ] U15.3 Resizing behaves the same everywhere: draggable dividers in both directions, sensible minimum sizes per kind (a terminal keeps at least 20 columns, a browser stays usable), still and sharp while dragging (rule 10), and no work when nothing moves.
+- [ ] U15.4 The layout is saved: which panels are open, their places, sizes and order, which one has focus, and the sidebar state, per project, plus the window's size and position. It is written when it changes (debounced, never on every pixel of a drag) and on quit.
+- [ ] U15.5 Opening the app (or a project) restores the saved layout. A panel whose content is gone (a deleted chat, a closed worktree) is dropped quietly, and the rest re-flows. The first run uses a clean default.
+- [ ] U15.6 The saved layout is the default from then on. A "Reset layout" action (command palette and View menu) goes back to the clean default.
+- [ ] U15.7 Tests: the layout's save and load round-trip (every panel kind); a missing chat is dropped on restore; a new terminal from **+** starts in the project folder; dividers keep minimum sizes; a smoke key per state (the menu open, several panel kinds side by side after a resize, the layout restored after a restart); screenshots looked at.
+
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.
@@ -82,4 +119,4 @@ Owner (2026-12-10): after Get started the window is "plain and uninviting" (a sm
 - [ ] Faster capture (DXGI desktop duplication) and an optional screenshot after each action.
 - [ ] UI Automation element tree and click-by-name tools; drag, hold-key, region zoom tools.
 - [ ] Antigravity quota: read real plan quota if the CLI exposes it (`agy` `/usage`, `/credits`) [unverified].
-- [ ] Idle cost of the window at rest (found 2026-12-10 while measuring engine A18). With nothing moving the window still draws 5 to 7 frames a second: the sidebar connector's idle breathing pulse (`PULSE_TICK` 200 ms, `sidebar_collapsed.rs`) repaints the whole window, about 2 to 4% of a core and 10% of the GPU's 3D engine in a release build. In about one run in three (with or without a 3D model open) a worker thread inside NVIDIA's Direct3D driver (`nvwgf2umx.dll`) then spins at 20 to 30% of a core for the rest of the run; the window renderer (GPUI, Direct3D 11) owns it, not the 3D viewer (Vulkan). To do: draw only the connector's own area, or pause the pulse when the window is not focused, and find what wakes the driver thread (measure with `hot_threads`-style thread sampling: thread start address in `nvwgf2umx.dll`).
+- [ ] Idle cost of the window at rest (2026-12-11, U10.4: the sidebar connector no longer breathes and its timer runs only while a drawn connector's project works; before-numbers there, after-numbers still to measure; the driver-thread spin below is not looked at.) (found 2026-12-10 while measuring engine A18). With nothing moving the window still draws 5 to 7 frames a second: the sidebar connector's idle breathing pulse (`PULSE_TICK` 200 ms, `sidebar_collapsed.rs`) repaints the whole window, about 2 to 4% of a core and 10% of the GPU's 3D engine in a release build. In about one run in three (with or without a 3D model open) a worker thread inside NVIDIA's Direct3D driver (`nvwgf2umx.dll`) then spins at 20 to 30% of a core for the rest of the run; the window renderer (GPUI, Direct3D 11) owns it, not the 3D viewer (Vulkan). To do: draw only the connector's own area, or pause the pulse when the window is not focused, and find what wakes the driver thread (measure with `hot_threads`-style thread sampling: thread start address in `nvwgf2umx.dll`).

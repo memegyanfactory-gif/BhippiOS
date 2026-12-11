@@ -31,7 +31,7 @@ use gpui::{
     canvas, deferred, div, point, prelude::*, px,
 };
 
-use super::sidebar_collapsed::{Anchor, LinkEnd, anchor_probe, attention_badge, link_probe};
+use super::sidebar_collapsed::{Anchor, anchor_probe, attention_badge};
 use super::tree::{self, TreeRow};
 use super::{OpenMode, Workspace};
 
@@ -213,7 +213,6 @@ impl Workspace {
                     })),
             )
             .when(probes && selected, |r| r.child(anchor_probe(&self.connector, Anchor::Tile)))
-            .when(probes, |r| r.child(link_probe(&self.connector, LinkEnd::Tile, &project.id)))
     }
 
     /// Remembers chats that just appeared; new sub-chats draw their branch in.
