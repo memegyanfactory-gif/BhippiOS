@@ -1,8 +1,9 @@
 //! The Bhippi game engine: its renderer (phase G1, used by the 3D file
 //! viewer: physically based shading lit by a studio HDRI, rendered offscreen
 //! and read back as BGRA frames) and its world (G2: entities, components,
-//! scene tree, change ticks, scenes as text).
+//! scene tree, change ticks, scenes as text; project file schemas and migrations).
 
+pub mod files;
 pub mod viewer;
 pub mod world;
 

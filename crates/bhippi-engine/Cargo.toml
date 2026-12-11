@@ -13,8 +13,12 @@ pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
+# File schemas (G2.2), MIT.
+schemars = { version = "1.2", features = ["derive"] }
 
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Golden images: perceptual comparison (G1.15).
 image-compare = "0.5"
+# Checks the generated file schemas (G2.2), MIT; no HTTP or TLS.
+jsonschema = { version = "0.65", default-features = false }

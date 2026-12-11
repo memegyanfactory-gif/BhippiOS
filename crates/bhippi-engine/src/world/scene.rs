@@ -21,6 +21,7 @@
 use std::any::TypeId;
 use std::collections::{BTreeMap, HashMap};
 
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -35,7 +36,9 @@ const FIELDS: [&str; 4] = ["id", "parent", "name", "components"];
 
 /// A component scene files can hold. `check` refuses values that must not
 /// be saved or loaded (NaN positions, …), with a reason.
-pub trait SceneComponent: Serialize + DeserializeOwned + Send + Sync + 'static {
+pub trait SceneComponent:
+    Serialize + DeserializeOwned + JsonSchema + Send + Sync + 'static
+{
     fn check(&self) -> Result<(), String> {
         Ok(())
     }
@@ -43,10 +46,12 @@ pub trait SceneComponent: Serialize + DeserializeOwned + Send + Sync + 'static {
 
 type SaveFn = fn(&World, Entity) -> Option<Result<Box<RawValue>, String>>;
 type LoadFn = fn(&mut World, Entity, &Value) -> Result<(), String>;
+type SchemaFn = fn(&mut SchemaGenerator) -> Schema;
 
 struct Entry {
     save: SaveFn,
     load: LoadFn,
+    schema: SchemaFn,
 }
 
 /// The component types scene files may hold, by their file name.
@@ -84,8 +89,20 @@ impl Registry {
             w.insert(e, value);
             Ok(())
         }
-        self.by_name.insert(name, Entry { save: save::<T>, load: load::<T> });
+        fn schema<T: SceneComponent>(generator: &mut SchemaGenerator) -> Schema {
+            generator.subschema_for::<T>()
+        }
+        self.by_name.insert(name, Entry { save: save::<T>, load: load::<T>, schema: schema::<T> });
         self.by_type.insert(TypeId::of::<T>(), name);
+    }
+
+    /// Each registered component's name and JSON Schema, in name order
+    /// (shared definitions go into `generator`).
+    pub fn component_schemas(&self, generator: &mut SchemaGenerator) -> Vec<(&'static str, Value)> {
+        self.by_name
+            .iter()
+            .map(|(name, entry)| (*name, (entry.schema)(generator).to_value()))
+            .collect()
     }
 
     pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {

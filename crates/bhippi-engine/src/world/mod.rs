@@ -55,7 +55,7 @@ impl std::fmt::Display for StableId {
 pub struct Name(pub String);
 
 /// Position, rotation (quaternion x, y, z, w) and scale relative to the parent.
-#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Transform {
     pub translation: [f32; 3],

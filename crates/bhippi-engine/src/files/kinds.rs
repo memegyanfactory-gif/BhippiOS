@@ -1,0 +1,303 @@
+//! The typed shape (version 1) of each project file kind other than scenes
+//! and prefabs (whose components come from the registry, see
+//! [`super::scene_schema`]). Every struct refuses unknown fields, so a typo
+//! is an error, not a silently ignored key.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// `game.json` at the project root: what the game is and where it runs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GameFile {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub version: u64,
+    /// The game's name, shown in windows and stores.
+    pub name: String,
+    pub dimension: Dimension,
+    /// The scene the game starts in, relative to the project root.
+    pub start_scene: String,
+    pub targets: Vec<Target>,
+    #[serde(default)]
+    pub quality: Quality,
+    /// The engine version the project was made with.
+    pub engine: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Dimension {
+    #[serde(rename = "2d")]
+    TwoD,
+    #[serde(rename = "3d")]
+    ThreeD,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Target {
+    Windows,
+    Android,
+    Web,
+    Ios,
+    Macos,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    Low,
+    #[default]
+    Medium,
+    High,
+}
+
+/// `materials/*.mat.json`: a physically based (metallic-roughness) material.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialFile {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub version: u64,
+    /// Linear RGBA, 0 to 1.
+    #[serde(default = "white")]
+    pub base_color: [f32; 4],
+    /// An image in `assets/textures/`, relative to the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_color_texture: Option<String>,
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "half")]
+    pub roughness: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normal_texture: Option<String>,
+    /// Linear RGB light the surface gives off.
+    #[serde(default)]
+    pub emissive: [f32; 3],
+    #[serde(default)]
+    pub alpha: AlphaMode,
+    /// For `mask`: pixels below this alpha are not drawn.
+    #[serde(default = "half")]
+    pub alpha_cutoff: f32,
+}
+
+fn white() -> [f32; 4] {
+    [1.0; 4]
+}
+
+fn half() -> f32 {
+    0.5
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum AlphaMode {
+    #[default]
+    Opaque,
+    Mask,
+    Blend,
+}
+
+/// `ui/*.ui.json`: a HUD or menu as a tree of widgets.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiFile {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub version: u64,
+    pub root: UiNode,
+}
+
+/// One widget. Position is an offset from its anchor on the parent, in
+/// points; `size` of 0 on an axis means "fit the content".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiNode {
+    /// Lowercase, hyphenated; unique in the file (scripts find widgets by it).
+    pub id: String,
+    pub kind: UiKind,
+    #[serde(default)]
+    pub anchor: Anchor,
+    #[serde(default)]
+    pub offset: [f32; 2],
+    #[serde(default)]
+    pub size: [f32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// An image in `assets/`, relative to the project root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+    /// sRGB RGBA, 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[f32; 4]>,
+    /// For buttons: the script function to call, as `file#function`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_click: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<UiNode>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum UiKind {
+    Panel,
+    Text,
+    Image,
+    Button,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum Anchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    #[default]
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+    /// Fills the parent (offset and size then act as margins).
+    Stretch,
+}
+
+/// `plan.json`: the plan ledger (engine plan §7.2–§7.3). Every
+/// requirement, task and test has an id and a status; only the engine's
+/// verifier sets `passed` (enforced by the plan tools, G2.17–G2.19).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanFile {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    pub version: u64,
+    /// Three sentences: the game, its platforms, its controls.
+    pub summary: String,
+    pub size: PlanSize,
+    /// Whether the user approved the plan (M and L wait for it).
+    #[serde(default)]
+    pub approved: bool,
+    pub requirements: Vec<Requirement>,
+    #[serde(default)]
+    pub content: Vec<ContentItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub art: Option<Art>,
+    /// The exact folder tree and file names, one path per entry.
+    #[serde(default)]
+    pub structure: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budgets: Option<Budgets>,
+    pub phases: Vec<Phase>,
+    /// Items still marked NEEDS CLARIFICATION.
+    #[serde(default)]
+    pub open_questions: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum PlanSize {
+    S,
+    M,
+    L,
+}
+
+/// A testable sentence, numbered `G-R1`, `G-R2`, ….
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Requirement {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub status: Status,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    #[default]
+    Todo,
+    Doing,
+    Done,
+    /// Set only by the engine's verifier.
+    Passed,
+    Failed,
+    Blocked,
+    NeedsClarification,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ContentItem {
+    pub name: String,
+    pub kind: String,
+    pub source: ContentSource,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentSource {
+    Library,
+    Make,
+    Provided,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Art {
+    pub style: String,
+    #[serde(default)]
+    pub palette: Vec<String>,
+    #[serde(default)]
+    pub lighting: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Budgets {
+    pub fps: u32,
+    pub triangles: u64,
+    pub texture_mb: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Phase {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub status: Status,
+    /// The requirement ids this phase serves.
+    #[serde(default)]
+    pub requirements: Vec<String>,
+    #[serde(default)]
+    pub tasks: Vec<Task>,
+    #[serde(default)]
+    pub tests: Vec<TestEntry>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Task {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub status: Status,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TestEntry {
+    pub id: String,
+    /// The test file, such as `tests/coins.test.ts`.
+    pub file: String,
+    /// The requirement ids it checks.
+    #[serde(default)]
+    pub requirements: Vec<String>,
+    #[serde(default)]
+    pub status: Status,
+    /// Locked after the user approved it (read-only to the agent).
+    #[serde(default)]
+    pub locked: bool,
+}
