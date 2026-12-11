@@ -334,13 +334,18 @@ impl Physics2d {
                 CharacterMode::Platformer => {
                     let grounded = self.is_grounded(e);
                     let fall = self.fall.entry(e).or_insert(0.0);
+                    // On the ground it moves only sideways (snapping keeps it
+                    // on slopes); pushing into the floor every step cost part
+                    // of the sideways move.
                     if grounded && *fall < 0.0 {
                         *fall = 0.0;
                     }
                     if grounded && intent.jump {
                         *fall = ch.jump_speed;
                     }
-                    *fall += gravity * dt;
+                    if !grounded || *fall > 0.0 {
+                        *fall += gravity * dt;
+                    }
                     Vector::new(dx.clamp(-1.0, 1.0) * ch.speed * dt, *fall * dt)
                 }
             };

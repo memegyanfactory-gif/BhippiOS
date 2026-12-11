@@ -525,7 +525,7 @@ mod tests {
         tm.check().unwrap();
         let boxes = tm.solid_boxes();
         assert_eq!(boxes.len(), 2, "{boxes:?}");
-        assert!(boxes.contains(&[5.0, -1.0, 1.0, 1.0]), "the 2×2 block");
+        assert!(boxes.contains(&[5.0, -1.5, 1.0, 1.5]), "the 2×2 block with the floor under it");
         assert!(boxes.contains(&[2.0, -2.5, 2.0, 0.5]), "the floor left of it");
         assert_eq!(tm.draw_list().len(), 10);
         let bad = Tilemap { width: 5, ..tm };

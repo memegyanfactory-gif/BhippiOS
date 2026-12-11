@@ -158,7 +158,7 @@ mod tests {
                 || e.exe.ends_with("coin-hunt\\coin-hunt.exe")
         );
         assert!(e.folder.join("game/game.json").is_file());
-        assert!(e.folder.join("game/assets/tiles.png").is_file());
+        assert!(e.folder.join("game/assets/tiles/tiles.png").is_file());
         assert!(!e.folder.join("game/tests").exists(), "tests stay behind");
         std::fs::remove_dir_all(base).ok();
     }

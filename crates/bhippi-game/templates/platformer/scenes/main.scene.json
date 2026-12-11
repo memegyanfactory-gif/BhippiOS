@@ -37,7 +37,7 @@
           ]
         },
         "tilemap": {
-          "tileset": "assets/tiles.png",
+          "tileset": "assets/tiles/tiles.png",
           "grid": {
             "columns": 4,
             "rows": 1
@@ -386,7 +386,7 @@
           ]
         },
         "sprite": {
-          "image": "assets/tiles.png",
+          "image": "assets/tiles/tiles.png",
           "grid": {
             "columns": 4,
             "rows": 1

@@ -96,9 +96,13 @@ fn the_sun_lights_meshes_and_casts_cascaded_shadows() {
     let (shadow, lit, top) = (px(&f, sx, sy), px(&f, lx, ly), px(&f, cx, cy));
     assert!(luma(shadow) < luma(lit) * 0.7, "shadow {shadow:?} vs lit {lit:?}");
     assert!(top[0] > top[1] + 40 && top[0] > top[2] + 40, "the red cube's top {top:?}");
-    // The sky fills the top row.
+    // Beyond the floor's edge the top row looks below the horizon: the sky's ground colour.
     let sky = px(&f, 80, 0);
-    assert!(sky[2] > sky[0], "a blue-ish sky {sky:?}");
+    let want = Sky::default().ground.map(|c| (c * 255.0) as i32);
+    assert!(
+        (0..3).all(|i| (sky[i] as i32 - want[i]).abs() < 12),
+        "the sky's ground colour {sky:?}"
+    );
 }
 
 #[test]

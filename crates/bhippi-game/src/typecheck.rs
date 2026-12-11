@@ -91,6 +91,22 @@ pub fn check(
 
 /// The checker's lines (`path(line,col): error TS1234: message`) as errors,
 /// with paths relative to the project.
+/// The engine API scripts call (`engine.<name>`).
+const ENGINE_API: [&str; 9] =
+    ["get", "set", "spawn", "despawn", "find", "input", "log", "time", "frame"];
+
+/// When the checker suggests nothing for "Property 'x' does not exist",
+/// the closest engine API name.
+fn own_suggestion(message: &str) -> Vec<String> {
+    let Some(name) = message.strip_prefix("Property '").and_then(|r| r.split('\'').next()) else {
+        return Vec::new();
+    };
+    if !message.contains("does not exist") {
+        return Vec::new();
+    }
+    bhippi_engine::world::did_you_mean(name, ENGINE_API)
+}
+
 pub fn parse_output(project: &Path, text: &str) -> Vec<EngineError> {
     let root = project.to_string_lossy().replace('\\', "/");
     let mut out = Vec::new();
@@ -111,7 +127,7 @@ pub fn parse_output(project: &Path, text: &str) -> Vec<EngineError> {
             .nth(1)
             .and_then(|s| s.split('\'').next())
             .map(|s| vec![s.to_string()])
-            .unwrap_or_default();
+            .unwrap_or_else(|| own_suggestion(message));
         out.push(
             EngineError::new(
                 "type_error",

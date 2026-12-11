@@ -36,13 +36,13 @@ pub fn create(root: &Path, key: &str) -> Result<Vec<String>, EngineError> {
         written.push(rel.to_string());
     }
     if t.two_d {
-        let path = root.join("assets").join("tiles.png");
+        let path = root.join("assets").join("tiles").join("tiles.png");
         std::fs::create_dir_all(path.parent().expect("assets"))
             .map_err(|e| EngineError::new("write_failed", "assets", e.to_string()))?;
-        tiles()
-            .save(&path)
-            .map_err(|e| EngineError::new("write_failed", "assets/tiles.png", e.to_string()))?;
-        written.push("assets/tiles.png".into());
+        tiles().save(&path).map_err(|e| {
+            EngineError::new("write_failed", "assets/tiles/tiles.png", e.to_string())
+        })?;
+        written.push("assets/tiles/tiles.png".into());
     }
     Ok(written)
 }
