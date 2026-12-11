@@ -218,6 +218,35 @@ pub fn turn_spans(items: &[TranscriptItem], clock: &TurnClock, busy: bool) -> Ve
         .collect()
 }
 
+/// Whether a finished turn's files row goes after item `ix`: once, after
+/// the turn's last item.
+pub fn files_after(span: &TurnSpan, ix: usize) -> bool {
+    span.finished && span.end == ix + 1
+}
+
+/// The item to rebuild rows from when rows change from item `first` on.
+///
+/// Rows are rebuilt from where something changed; the rows before stay. A
+/// finished turn can grow without a new message or a status change (Claude
+/// Code goes on by itself after a background task ends): its end and reply
+/// move, so the rows drawn at its old end (the "N files changed" card, the
+/// footer) and its folding are out of date. That turn is rebuilt from its
+/// message, or each new reply would add another copy of the same card.
+/// `old` are the spans the rows were built with, `new` the current ones.
+pub fn rebuild_start(old: &[TurnSpan], new: &[TurnSpan], first: usize) -> usize {
+    let Some(prev) = first.checked_sub(1) else { return first };
+    let at = new.partition_point(|span| span.user_ix <= prev);
+    let Some(span) = at.checked_sub(1).map(|ix| &new[ix]).filter(|s| s.contains(prev)) else {
+        return first;
+    };
+    let Some(was) = old.iter().find(|s| s.user_ix == span.user_ix) else { return first };
+    let moved = was.end != span.end
+        || was.answer_ix != span.answer_ix
+        || was.activity != span.activity
+        || was.finished != span.finished;
+    if was.finished && moved { first.min(span.user_ix) } else { first }
+}
+
 /// Items that say something (an empty reply or plan does not).
 fn is_meaningful(item: &TranscriptItem) -> bool {
     match item {
@@ -460,6 +489,72 @@ mod tests {
         assert_eq!(span.summary().as_deref(), Some("Worked for 46s"));
         assert!(is_activity(transcript.items(), 1, span.answer_ix));
         assert!(!is_activity(transcript.items(), 2, span.answer_ix));
+    }
+
+    /// The items after which a files row is drawn, laid out as `ChatView`
+    /// does: rows from item `from` on are redone, earlier rows stay.
+    fn lay_files(rows: &mut Vec<usize>, spans: &[TurnSpan], from: usize, len: usize) {
+        rows.retain(|&ix| ix < from);
+        for ix in from..len {
+            if spans.iter().any(|span| span.contains(ix) && files_after(span, ix)) {
+                rows.push(ix);
+            }
+        }
+    }
+
+    /// U16: a finished turn that goes on by itself (no new message, no
+    /// status change) showed its "N files changed" card again after every
+    /// new reply. Its rows are now redone, so the card shows once.
+    #[test]
+    fn a_turn_that_goes_on_by_itself_shows_its_files_once() {
+        let edit = AgentEvent::ToolStart {
+            tool_call_id: "e".into(),
+            kind: ToolKind::Edit,
+            title: "Edit a.rs".into(),
+            input: Some(r#"{"file_path":"a.rs","old_string":"x","new_string":"y"}"#.into()),
+        };
+        let mut events = vec![
+            user("u1"),
+            status(ChatStatus::Running),
+            edit,
+            tool_end("e"),
+            reply("a1", "Changed a.rs."),
+            status(ChatStatus::Done),
+        ];
+        let clock = TurnClock::default();
+        let spans_of = |events: &[AgentEvent]| {
+            let transcript = Transcript::from_events(events);
+            (turn_spans(transcript.items(), &clock, false), transcript.len())
+        };
+        let (mut spans, len) = spans_of(&events);
+        let mut before_fix = Vec::new();
+        let mut fixed = Vec::new();
+        lay_files(&mut before_fix, &spans, 0, len);
+        lay_files(&mut fixed, &spans, 0, len);
+        assert_eq!(fixed, [len - 1]);
+
+        // Claude goes on after a background task: replies, nothing else.
+        for (n, text) in
+            ["The watch is re-armed.", "Still waiting.", "Done waiting."].into_iter().enumerate()
+        {
+            events.push(reply(&format!("more{n}"), text));
+            let (new, new_len) = spans_of(&events);
+            // Only the new item changed.
+            let first = new_len - 1;
+            lay_files(&mut before_fix, &new, first, new_len);
+            lay_files(&mut fixed, &new, rebuild_start(&spans, &new, first), new_len);
+            spans = new;
+        }
+        assert_eq!(before_fix.len(), 4, "the old way: the same card four times");
+        assert_eq!(fixed, [spans[0].end - 1], "once, after the turn's last item");
+
+        // Nothing grew: rows are redone from where they changed.
+        assert_eq!(rebuild_start(&spans, &spans, 3), 3);
+        // A turn still running places nothing at its end yet.
+        let running = turn_spans(Transcript::from_events(&events).items(), &clock, true);
+        let more = [&events[..], &[reply("live", "x")]].concat();
+        let after = turn_spans(Transcript::from_events(&more).items(), &clock, true);
+        assert_eq!(rebuild_start(&running, &after, after[0].end - 1), after[0].end - 1);
     }
 
     #[test]
