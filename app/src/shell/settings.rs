@@ -248,7 +248,7 @@ impl Section {
                 "homepage browser tools agents downloads folder allowed sites permission"
             }
             Self::Mobile => {
-                "mobile android emulator phone tablet app expo flutter react native java sdk                  setup install folder agents tools device"
+                "mobile android emulator phone tablet app expo flutter react native java sdk setup install folder agents tools device"
             }
             Self::Engine => {
                 "3d engine viewer model fbx gltf load limit memory cpu gpu frame cap fps performance"

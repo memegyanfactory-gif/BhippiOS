@@ -232,7 +232,7 @@ pub struct SessionHandle {
 pub enum AdapterError {
     /// The CLI was not found anywhere Bhippi looks (the display name).
     #[error(
-        "{0} wasn't found in PATH or its usual install folders. Install it or set its path in          Settings › Providers."
+        "{0} wasn't found in PATH or its usual install folders. Install it or set its path in Settings › Providers."
     )]
     NotInstalled(String),
     /// The CLI is installed but its account is not signed in (or the sign-in expired).
@@ -242,6 +242,13 @@ pub enum AdapterError {
     Spawn(String),
     #[error("the agent did not follow its protocol: {0}")]
     Protocol(String),
+}
+
+/// Whether an error's text (as [`AdapterError`] displays it) says the CLI was
+/// not found: for callers that only have the message, such as a failed
+/// model list.
+pub fn is_not_installed_message(message: &str) -> bool {
+    message.contains("wasn't found in PATH or its usual install folders")
 }
 
 /// One per CLI. Implementations must be cheap to keep around: no process is
@@ -258,6 +265,16 @@ pub trait AgentAdapter: Send + Sync {
     fn display_name(&self) -> &str;
     fn capabilities(&self) -> Capabilities;
     async fn detect(&self) -> Option<Install>;
+
+    /// Where the CLI's program is right now, found by a path lookup alone:
+    /// never starts a process, so it is cheap enough to ask every few
+    /// seconds while the CLI is missing (an update replacing its files).
+    /// `None`: not found, or (the default) this adapter cannot tell without
+    /// starting something.
+    fn program_path(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError>;
 
     /// The models this agent offers, asked from the CLI itself where it can say

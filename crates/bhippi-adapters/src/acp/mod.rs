@@ -211,6 +211,10 @@ impl AgentAdapter for AcpAdapter {
     /// `logged_in` is `Some(false)` once a model probe found the agent signed
     /// out (until one succeeds); ACP cannot tell otherwise without starting a
     /// session.
+    fn program_path(&self) -> Option<std::path::PathBuf> {
+        self.program().map(|launch| launch.shown())
+    }
+
     async fn detect(&self) -> Option<Install> {
         let launch = self.program()?;
         let path = launch.shown();

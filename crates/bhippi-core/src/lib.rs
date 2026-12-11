@@ -206,9 +206,18 @@ impl Default for CoreOptions {
 /// when the agent gets its first extra account.
 pub const DEFAULT_ACCOUNT_LABEL: &str = "Default sign-in";
 
-/// How long a start that found no CLI waits before its one retry (an
-/// updater may be swapping the CLI's files right then).
-const NOT_INSTALLED_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(1500);
+/// How long a start that found no CLI keeps looking for it before it fails:
+/// a CLI updating itself (Claude Code does, in the background) has no
+/// program on disk for a few seconds while its package folder is replaced.
+pub const MISSING_CLI_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+/// How often the start looks again meanwhile (a path lookup per try: an
+/// adapter answers `NotInstalled` before it starts anything).
+const MISSING_CLI_POLL: std::time::Duration = std::time::Duration::from_millis(750);
+
+/// What a chat shows while its start waits for the agent's CLI to come back.
+pub fn waiting_for_cli_text(agent_name: &str) -> String {
+    format!("{agent_name} is updating… waiting for it")
+}
 
 struct Inner {
     store: SharedStore,
@@ -244,6 +253,8 @@ struct Inner {
     /// What each chat is doing now (folder, files this turn, activity), for
     /// `peers` and the "also editing" notice.
     live: Mutex<peers::LiveChats>,
+    /// How long a start waits for a missing CLI ([`MISSING_CLI_WAIT`]).
+    missing_cli_wait: Mutex<std::time::Duration>,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -306,10 +317,32 @@ impl Core {
             deliveries: async_channel::unbounded(),
             checkpoints: Mutex::new(None),
             live: Mutex::new(peers::LiveChats::default()),
+            missing_cli_wait: Mutex::new(MISSING_CLI_WAIT),
         });
         runtime.spawn(announce_resets(inner.clone()));
         runtime.spawn(deliver_results(inner.clone(), runtime.handle().clone()));
         Ok((Self { runtime, inner }, updates_rx))
+    }
+
+    /// Changes how long a start keeps looking for a CLI it did not find
+    /// ([`MISSING_CLI_WAIT`] by default) before the chat shows the error.
+    pub fn set_missing_cli_wait(&self, wait: std::time::Duration) {
+        *lock(&self.inner.missing_cli_wait) = wait;
+    }
+
+    /// Where each agent's CLI is right now, by a path lookup alone (no
+    /// program is started, so it is cheap enough to ask every few seconds).
+    /// `None` for an agent whose CLI is not found, or whose adapter cannot
+    /// tell without starting something. The answer arrives once.
+    pub fn locate_agents(&self) -> Receiver<Vec<(String, Option<PathBuf>)>> {
+        let (tx, rx) = async_channel::bounded(1);
+        let inner = self.inner.clone();
+        self.runtime.spawn_blocking(move || {
+            let found =
+                inner.agents().map(|(info, adapter)| (info.id, adapter.program_path())).collect();
+            let _ = tx.send_blocking(found);
+        });
+        rx
     }
 
     /// Every registered agent, in registration order, without checking what is installed.
@@ -1515,6 +1548,13 @@ impl Inner {
             self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq: None });
     }
 
+    /// A live-only activity line for the chat (never kept in its log).
+    fn live_activity(&self, chat_id: &str, text: Option<String>) {
+        let event = AgentEvent::Activity { text };
+        let _ =
+            self.updates.try_send(CoreUpdate { chat_id: chat_id.to_string(), event, seq: None });
+    }
+
     fn status(&self, chat_id: &str, status: ChatStatus) {
         self.record(chat_id, AgentEvent::Status { status });
     }
@@ -1601,17 +1641,25 @@ impl Inner {
             guidance.push(extra);
         }
         opts.instructions = (!guidance.is_empty()).then(|| guidance.join("\n\n"));
-        let started = match adapter.start(opts.clone()).await {
-            // Adapters resolve their CLI afresh on every start, so a CLI that
-            // was being moved or updated a moment ago may be there now: tell
-            // the UI to detect agents again, wait a moment and try once more.
-            Err(AdapterError::NotInstalled(_)) => {
-                let _ = self.notices.0.try_send(HubNotice::AgentMissing(target.agent_id.clone()));
-                tokio::time::sleep(NOT_INSTALLED_RETRY_DELAY).await;
-                adapter.start(opts).await
+        let mut started = adapter.start(opts.clone()).await;
+        // Adapters resolve their CLI afresh on every start, so a CLI that is
+        // being updated (its files replaced for a few seconds) is found again
+        // a moment later: tell the UI to look for the agents again, show a
+        // calm "updating" line and keep trying for a while before failing.
+        if matches!(started, Err(AdapterError::NotInstalled(_))) {
+            let _ = self.notices.0.try_send(HubNotice::AgentMissing(target.agent_id.clone()));
+            let wait = *lock(&self.missing_cli_wait);
+            let deadline = tokio::time::Instant::now() + wait;
+            self.live_activity(&target.chat_id, Some(waiting_for_cli_text(adapter.display_name())));
+            while matches!(started, Err(AdapterError::NotInstalled(_)))
+                && tokio::time::Instant::now() < deadline
+            {
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                tokio::time::sleep(MISSING_CLI_POLL.min(left)).await;
+                started = adapter.start(opts.clone()).await;
             }
-            other => other,
-        };
+            self.live_activity(&target.chat_id, None);
+        }
         started.map_err(|err| StartError {
             auth: matches!(err, AdapterError::AuthRequired(_)),
             message: err.to_string(),

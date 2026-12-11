@@ -93,25 +93,83 @@ pub fn installs_text(agents: &[bhippi_core::AgentInfo]) -> String {
 }
 
 /// Fills in, for agents not detected yet, the install remembered in `saved`
-/// (from [`installs_text`]) when its program still exists: so the app knows
-/// its agents the moment it opens, before (or without) a fresh detection.
-pub fn restore_installs(
-    agents: &mut [bhippi_core::AgentInfo],
-    saved: &str,
-    exists: &dyn Fn(&std::path::Path) -> bool,
-) {
+/// (from [`installs_text`]): so the app knows its agents the moment it
+/// opens, before (or without) a fresh detection. Restored even when the
+/// program is missing right now (a CLI updating itself replaces its files
+/// for a few seconds): detection then keeps it for a few more looks
+/// ([`keep_installed`]) and drops it only when it stays gone.
+pub fn restore_installs(agents: &mut [bhippi_core::AgentInfo], saved: &str) {
     for line in saved.lines() {
         let mut parts = line.split('\t');
         let (Some(id), Some(path)) = (parts.next(), parts.next()) else { continue };
         let version = parts.next().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string);
         let path = std::path::PathBuf::from(path);
-        if path.as_os_str().is_empty() || !exists(&path) {
+        if path.as_os_str().is_empty() {
             continue;
         }
         if let Some(agent) = agents.iter_mut().find(|a| a.id == id && a.install.is_none()) {
             agent.install = Some(bhippi_protocol::Install { path, version, logged_in: None });
         }
     }
+}
+
+/// How often agents marked unavailable are looked for again, by a path
+/// lookup alone (no program is started). Nothing runs while every agent
+/// that was ever installed is available.
+pub const UNAVAILABLE_RECHECK: Duration = Duration::from_secs(30);
+/// The least time between two looks when the window gains focus.
+pub const FOCUS_RECHECK_GAP: Duration = Duration::from_secs(5);
+
+/// The agents to keep looking for: ones installed on this PC before (this
+/// run, or the last one) and not found now, and installed ones whose model
+/// list failed because their program was missing.
+pub fn agents_to_watch(
+    agents: &[AgentInfo],
+    known_installed: &std::collections::HashSet<String>,
+    extras: &std::collections::HashMap<String, AgentExtras>,
+) -> Vec<String> {
+    agents
+        .iter()
+        .filter(|a| match &a.install {
+            None => known_installed.contains(&a.id),
+            Some(_) => extras.get(&a.id).and_then(|e| e.models.as_ref()).is_some_and(
+                |m| matches!(m, Err(e) if bhippi_protocol::is_not_installed_message(e)),
+            ),
+        })
+        .map(|a| a.id.clone())
+        .collect()
+}
+
+/// When a program file was last written (its version changes with it).
+pub fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+/// Whether a quick look (`located`: where each agent's program is now) says
+/// the agents should be detected again: a watched agent is back, an
+/// installed one moved or went missing, or its program file changed since
+/// detection (`stamps`), which is how an update shows (a new version to read).
+pub fn needs_redetect(
+    agents: &[AgentInfo],
+    stamps: &std::collections::HashMap<String, Option<std::time::SystemTime>>,
+    watch: &[String],
+    located: &[(String, Option<std::path::PathBuf>)],
+    modified: &dyn Fn(&std::path::Path) -> Option<std::time::SystemTime>,
+) -> bool {
+    located.iter().any(|(id, now)| {
+        let install = agents.iter().find(|a| &a.id == id).and_then(|a| a.install.as_ref());
+        match (now, install) {
+            (Some(_), _) if watch.contains(id) => true,
+            // Still missing: nothing new to learn from a detection.
+            (None, _) if watch.contains(id) => false,
+            (Some(path), Some(install)) => {
+                *path != install.path
+                    || stamps.get(id).is_some_and(|stamp| *stamp != modified(path))
+            }
+            (None, Some(_)) => true,
+            _ => false,
+        }
+    })
 }
 
 /// One line for the log: what a detection found.
@@ -226,12 +284,7 @@ impl Workspace {
             let id = agent.id.clone();
             cx.spawn(async move |this, cx| {
                 if let Ok(result) = models.recv().await {
-                    this.update(cx, |this, cx| {
-                        this.extras.entry(id).or_default().models = Some(result);
-                        this.push_composer_state(cx);
-                        cx.notify();
-                    })
-                    .ok();
+                    this.update(cx, |this, cx| this.models_arrived(id, result, cx)).ok();
                 }
             })
             .detach();
@@ -251,12 +304,7 @@ impl Workspace {
         let id = agent_id.to_string();
         cx.spawn(async move |this, cx| {
             if let Ok(result) = models.recv().await {
-                this.update(cx, |this, cx| {
-                    this.extras.entry(id).or_default().models = Some(result);
-                    this.push_composer_state(cx);
-                    cx.notify();
-                })
-                .ok();
+                this.update(cx, |this, cx| this.models_arrived(id, result, cx)).ok();
             }
         })
         .detach();
@@ -270,6 +318,104 @@ impl Workspace {
         // for this one instead of answering with an older list.
         self.refresh_agent_models(agent_id, cx);
         self.redetect_agents(cx);
+    }
+
+    fn models_arrived(
+        &mut self,
+        id: String,
+        result: Result<Vec<ModelInfo>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.extras.entry(id).or_default().models = Some(result);
+        // A list that failed because the program was missing (mid-update):
+        // looked for again until it is back.
+        self.watch_unavailable(cx);
+        self.push_composer_state(cx);
+        cx.notify();
+    }
+
+    /// The agents to keep looking for now (see [`agents_to_watch`]).
+    fn watched_agents(&self) -> Vec<String> {
+        agents_to_watch(&self.agents, &self.known_installed, &self.extras)
+    }
+
+    /// Looks where each agent's program is now (a path lookup, no process
+    /// started) and detects the agents again when that says something
+    /// changed ([`needs_redetect`]): a missing agent is back, or an
+    /// installed one was updated (its version is read again).
+    pub(super) fn recheck_agents(&mut self, cx: &mut Context<Self>) {
+        if self.rechecking {
+            return;
+        }
+        self.rechecking = true;
+        self.last_recheck = std::time::Instant::now();
+        let located = self.core.locate_agents();
+        cx.spawn(async move |this, cx| {
+            let located = located.recv().await;
+            this.update(cx, |this, cx| {
+                this.rechecking = false;
+                let Ok(located) = located else { return };
+                let watch = this.watched_agents();
+                if needs_redetect(&this.agents, &this.stamps, &watch, &located, &modified) {
+                    this.redetect_agents(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// While some agent is unavailable ([`agents_to_watch`]), looks for it
+    /// every [`UNAVAILABLE_RECHECK`]; stops by itself once none is (so
+    /// nothing runs while every agent is available).
+    pub(super) fn watch_unavailable(&mut self, cx: &mut Context<Self>) {
+        if self.watching || self.watched_agents().is_empty() {
+            return;
+        }
+        self.watching = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(UNAVAILABLE_RECHECK).await;
+                let go_on = this.update(cx, |this, cx| {
+                    if this.watched_agents().is_empty() {
+                        this.watching = false;
+                        return false;
+                    }
+                    this.recheck_agents(cx);
+                    true
+                });
+                if !matches!(go_on, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The window gained focus: a quick look for agents that went missing
+    /// or were updated while it was in the background (at most every
+    /// [`FOCUS_RECHECK_GAP`]).
+    pub(super) fn recheck_on_focus(&mut self, cx: &mut Context<Self>) {
+        if self.last_detect.elapsed() >= REDETECT_AFTER {
+            self.redetect_agents(cx);
+        } else if self.agents_detected && self.last_recheck.elapsed() >= FOCUS_RECHECK_GAP {
+            self.recheck_agents(cx);
+        }
+    }
+
+    /// For the `provider-missing` smoke screen: the chat's agent as when its
+    /// model list failed because its program was missing (mid-update).
+    pub fn demo_provider_missing(&mut self, chat_id: &str, cx: &mut Context<Self>) {
+        let Some(agent_id) =
+            self.chats.iter().find(|c| c.id == chat_id).map(|c| c.agent_id.clone())
+        else {
+            return;
+        };
+        let name = self.agent_name(&agent_id);
+        let message = bhippi_protocol::AdapterError::NotInstalled(name).to_string();
+        self.extras.entry(agent_id).or_default().models = Some(Err(message));
+        self.push_composer_state(cx);
+        cx.notify();
     }
 
     /// An agent was switched on or off for chats: the composers' pickers follow.
@@ -433,7 +579,7 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::*;
 
@@ -482,16 +628,77 @@ mod tests {
         // Installs are remembered across launches while the program exists.
         let saved = installs_text(&known);
         assert_eq!(saved.lines().count(), 1);
+        // Even while its program is missing (mid-update): detection then
+        // keeps it for a few looks, as above, instead of "not installed".
         let mut fresh = vec![agent("claude", false), agent("gemini", false)];
-        restore_installs(&mut fresh, &saved, &gone);
-        assert!(fresh[0].install.is_none(), "the program is gone");
-        restore_installs(&mut fresh, &saved, &there);
+        restore_installs(&mut fresh, &saved);
         let install = fresh[0].install.clone().expect("remembered");
         assert_eq!(install.version.as_deref(), Some("1.0"));
         assert_eq!(install.logged_in, None);
         assert!(fresh[1].install.is_none());
-        restore_installs(&mut fresh, "nonsense\n\t\t", &there);
+        restore_installs(&mut fresh, "nonsense\n\t\t");
         assert_eq!(detection_summary(&fresh), "agents found: [claude 1.0]; not found: [gemini]");
+    }
+
+    #[test]
+    fn a_quick_look_brings_back_an_unavailable_agent() {
+        use std::collections::{HashMap, HashSet};
+        use std::time::{Duration, SystemTime};
+
+        let installed = |id: &str, path: &str| bhippi_core::AgentInfo {
+            id: id.into(),
+            display_name: id.into(),
+            install: Some(bhippi_protocol::Install {
+                path: path.into(),
+                version: Some("1.0".into()),
+                logged_in: Some(true),
+            }),
+        };
+        let missing = |id: &str| bhippi_core::AgentInfo {
+            id: id.into(),
+            display_name: id.into(),
+            install: None,
+        };
+        let not_found = bhippi_protocol::AdapterError::NotInstalled("Claude Code".into());
+        let known: HashSet<String> = ["claude".to_string(), "codex".to_string()].into();
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        let t1 = t0 + Duration::from_secs(60);
+        let at = |t: SystemTime| move |_: &Path| Some(t);
+
+        // Claude was installed and is missing now; Gemini never was.
+        let agents =
+            vec![missing("claude"), missing("gemini"), installed("codex", r"C:\x\codex.exe")];
+        let mut extras = HashMap::new();
+        let watch = agents_to_watch(&agents, &known, &extras);
+        assert_eq!(watch, ["claude"]);
+        let stamps: HashMap<_, _> = [("codex".to_string(), Some(t0))].into();
+        let still_gone =
+            [("claude".to_string(), None), ("codex".into(), Some(r"C:\x\codex.exe".into()))];
+        assert!(!needs_redetect(&agents, &stamps, &watch, &still_gone, &at(t0)), "nothing new");
+        // Back: detected again, which clears "Unavailable".
+        let back = [("claude".to_string(), Some(PathBuf::from(r"C:\y\claude.exe")))];
+        assert!(needs_redetect(&agents, &stamps, &watch, &back, &at(t0)));
+
+        // Installed, but its model list failed because the program was missing.
+        let agents = vec![installed("claude", r"C:\y\claude.exe")];
+        extras.insert(
+            "claude".to_string(),
+            AgentExtras { models: Some(Err(not_found.to_string())), ..Default::default() },
+        );
+        assert_eq!(agents_to_watch(&agents, &known, &extras), ["claude"]);
+        // Any other failure is not a missing program.
+        extras.get_mut("claude").unwrap().models = Some(Err("timed out".into()));
+        assert!(agents_to_watch(&agents, &known, &extras).is_empty(), "no idle work");
+
+        // Updated in place: the program file changed, so the version is read again.
+        let stamps: HashMap<_, _> = [("claude".to_string(), Some(t0))].into();
+        let here = [("claude".to_string(), Some(PathBuf::from(r"C:\y\claude.exe")))];
+        assert!(!needs_redetect(&agents, &stamps, &[], &here, &at(t0)));
+        assert!(needs_redetect(&agents, &stamps, &[], &here, &at(t1)));
+        // Moved, or gone since the last detection: detect again.
+        let moved = [("claude".to_string(), Some(PathBuf::from(r"C:\z\claude.exe")))];
+        assert!(needs_redetect(&agents, &stamps, &[], &moved, &at(t0)));
+        assert!(needs_redetect(&agents, &stamps, &[], &[("claude".to_string(), None)], &at(t0)));
     }
 
     #[test]

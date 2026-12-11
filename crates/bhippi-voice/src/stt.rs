@@ -125,11 +125,11 @@ pub fn resolve(chosen: Engine, available: Available) -> Resolved {
         ),
         Engine::Automatic if available.whisper_built => (
             Engine::Windows,
-            "No Deepgram key and no local Whisper model yet, so Windows' built-in              recogniser is used.",
+            "No Deepgram key and no local Whisper model yet, so Windows' built-in recogniser is used.",
         ),
         Engine::Automatic => (
             Engine::Windows,
-            "No Deepgram key, and this build has no local Whisper, so Windows' built-in              recogniser is used.",
+            "No Deepgram key, and this build has no local Whisper, so Windows' built-in recogniser is used.",
         ),
         forced => (forced, "Chosen above."),
     };
