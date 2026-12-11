@@ -10,10 +10,14 @@ use std::process::Command;
 use bhippi_engine::script::dts::engine_dts;
 use bhippi_engine::world::{EngineError, Registry};
 
-/// The bundled checker: `BHIPPI_TSC`, else `tools\tsc.exe` or `tsc.exe`
+/// The checker: `BHIPPI_TSC`, else the one embedded in Bhippi (unpacked
+/// on first use, see [`crate::tools`]), else `tools\tsc.exe` or `tsc.exe`
 /// beside the running program.
 pub fn find_tsc() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("BHIPPI_TSC").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    if let Ok(Some(p)) = crate::tools::ensure_tsc() {
         return Some(p);
     }
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();

@@ -10,3 +10,8 @@ publish.workspace = true
 bhippi-engine.workspace = true
 bhippi-governor.workspace = true
 serde_json.workspace = true
+# Unpacks the embedded TypeScript checker (G2.9).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[build-dependencies]
+sha2 = "0.10"

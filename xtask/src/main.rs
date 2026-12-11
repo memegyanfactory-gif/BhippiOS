@@ -18,6 +18,8 @@
 //! - `hdri`: bakes the 3D viewer's studio HDRIs from `assets/hdri/src/*.exr`.
 //! - `codemap [--check]`: writes `docs/CODEMAP.md`, the map of every crate and
 //!   file for AI agents (see `codemap`); `--check` fails when it is stale.
+//! - `tools`: fetches the helper packages Bhippi embeds (the TypeScript 7
+//!   checker) into `target/tools/` and checks their SHA-256 (needs `npm`).
 
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -43,8 +45,9 @@ fn main() -> ExitCode {
         Some("icon") => icon::make(&root()).map(|path| println!("wrote {}", path.display())),
         Some("codemap") => codemap::run(&root(), &args[1..]),
         Some("hdri") => bake_hdri(&root()),
+        Some("tools") => fetch_tools(&root()),
         _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
-                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check]"
+                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools"
             .into()),
     };
     match result {
@@ -57,6 +60,31 @@ fn main() -> ExitCode {
 }
 
 type Result<T = ()> = std::result::Result<T, String>;
+
+/// The TypeScript checker package `bhippi-game` embeds (see its build.rs).
+const TS_PACKAGE: &str = "@typescript/typescript-win32-x64@7.0.2";
+const TS_FILE: &str = "typescript-typescript-win32-x64-7.0.2.tgz";
+const TS_SHA256: &str = "61fc4e141d2bc687db580e71bbfa63b9c209f0310645d82ca1b457eb3a24fd19";
+
+/// `cargo xtask tools`: fetches the embedded helper packages with `npm pack`
+/// into `target/tools/` and checks their SHA-256.
+fn fetch_tools(root: &Path) -> Result {
+    use sha2::{Digest, Sha256};
+    let dir = root.join("target/tools/typescript-7.0.2");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(TS_FILE);
+    if !file.is_file() {
+        let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
+        run(Command::new(npm).current_dir(&dir).args(["pack", TS_PACKAGE, "--silent"]))?;
+    }
+    let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let hash = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if hash != TS_SHA256 {
+        return Err(format!("{} has SHA-256 {hash}, expected {TS_SHA256}", file.display()));
+    }
+    println!("{} ok ({} bytes)", file.display(), bytes.len());
+    Ok(())
+}
 
 /// `cargo xtask hdri`: bakes `assets/hdri/src/<name>_4k.exr` (not committed)
 /// into `assets/hdri/<name>.bhdr` (512×256 RGBE, committed) for each

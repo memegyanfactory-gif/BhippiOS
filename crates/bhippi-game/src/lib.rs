@@ -2,6 +2,7 @@
 //! by the app's Game pane and by agent tools alike.
 
 pub mod player;
+pub mod tools;
 pub mod typecheck;
 
 pub use player::{PlayerHost, PlayerOptions};
