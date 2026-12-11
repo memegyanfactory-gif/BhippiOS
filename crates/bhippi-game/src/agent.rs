@@ -35,6 +35,9 @@ pub struct GameTools {
     reviewer: Option<Reviewer>,
     /// Reviewer chats and what they review: (project folder, phase).
     reviewing: std::sync::Mutex<std::collections::HashMap<String, (PathBuf, String)>>,
+    /// Unattended benchmark runs (GameBench): `game_approve` stands in for
+    /// the absent user. Never in the app.
+    unattended: bool,
 }
 
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
@@ -116,7 +119,15 @@ impl GameTools {
             qa_level: Arc::new(|| 1),
             reviewer: None,
             reviewing: Default::default(),
+            unattended: false,
         }
+    }
+
+    /// For GameBench runs only: adds `game_approve`, which approves the plan
+    /// and locks a phase's tests as the user would.
+    pub fn unattended(mut self) -> Self {
+        self.unattended = true;
+        self
     }
 
     /// How to start fresh-context reviewers.
@@ -850,10 +861,32 @@ fn status(root: &Path) -> Value {
 
 impl ToolSet for GameTools {
     fn list(&self, _caller: &Caller) -> Vec<Value> {
-        Self::definitions()
+        let mut defs = Self::definitions();
+        if self.unattended {
+            defs.push(tool(
+                "game_approve",
+                "Unattended benchmark only: approves the plan and, with `phase`, locks that phase's tests, as the user would.",
+                json!({ "phase": { "type": "string" } }),
+                &[],
+            ));
+        }
+        defs
     }
 
     fn call(&self, caller: &Caller, name: &str, args: &Value) -> Option<ToolOutput> {
+        if name == "game_approve" && self.unattended {
+            let run = || -> Result<ToolOutput, EngineError> {
+                let root = self.root(caller)?;
+                let mut l = Ledger::load(&root)?;
+                l.approve(Actor::User)?;
+                let locked = match args.get("phase").and_then(Value::as_str) {
+                    Some(p) => l.lock_tests(p, Actor::User)?,
+                    None => 0,
+                };
+                Ok(ok(json!({ "approved": true, "tests_locked": locked })))
+            };
+            return Some(run().unwrap_or_else(fail));
+        }
         if !NAMES.contains(&name) {
             return None;
         }

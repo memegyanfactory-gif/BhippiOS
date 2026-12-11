@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "briefs": [
+    {
+      "id": "pong",
+      "size": "S",
+      "dimension": "2d",
+      "title": "Pong",
+      "prompt": "Make a two-player Pong game: two paddles (W/S and Up/Down), a ball that bounces off paddles and the top and bottom walls, and a score for each side shown on the HUD. First to 5 wins."
+    },
+    {
+      "id": "coin-dash",
+      "size": "S",
+      "dimension": "2d",
+      "title": "Coin dash",
+      "prompt": "Make a top-down game where the player collects 10 coins scattered around a walled arena within 60 seconds. Show the coins left and the time left on the HUD; show a win or lose message at the end."
+    },
+    {
+      "id": "platform-climb",
+      "size": "M",
+      "dimension": "2d",
+      "title": "Platform climb",
+      "prompt": "Make a 2D platformer with three short levels made of tiles. The player runs and jumps; spikes send them back to the level start; reaching a flag loads the next level. Show the level number on the HUD."
+    },
+    {
+      "id": "asteroid-field",
+      "size": "M",
+      "dimension": "2d",
+      "title": "Asteroid field",
+      "prompt": "Make a 2D space game: a ship that rotates and thrusts, shoots, and asteroids that split into two smaller ones when hit. Three lives, a score on the HUD, and an explosion effect when an asteroid breaks."
+    },
+    {
+      "id": "lane-runner",
+      "size": "S",
+      "dimension": "3d",
+      "title": "Lane runner",
+      "prompt": "Make a 3D endless runner with three lanes: the player changes lanes and jumps over obstacles; speed rises over time; the score is the distance; hitting an obstacle ends the run with a restart button."
+    },
+    {
+      "id": "tower-topple",
+      "size": "S",
+      "dimension": "3d",
+      "title": "Tower topple",
+      "prompt": "Make a 3D physics game: a tower of 10 boxes on a platform, and the player throws balls at it by clicking. Count the boxes knocked off the platform; the player has 5 balls."
+    },
+    {
+      "id": "marble-maze",
+      "size": "M",
+      "dimension": "3d",
+      "title": "Marble maze",
+      "prompt": "Make a 3D marble maze: tilting the board with the arrow keys rolls a ball; reach the goal without falling through the holes. Add a timer, a best time, and three mazes of growing difficulty."
+    },
+    {
+      "id": "cave-explorer",
+      "size": "M",
+      "dimension": "3d",
+      "title": "Cave explorer",
+      "prompt": "Make a 3D exploration game in a dark cave lit by the player's torch (a point light that follows them): find three glowing crystals, avoid falling rocks, and reach the exit. Show crystals found on the HUD and play a sound when one is picked up."
+    }
+  ]
+}

@@ -185,6 +185,21 @@ fn main() -> Result<()> {
         bhippi_player::run(std::env::args().skip(2).collect());
         return Ok(());
     }
+    // The game tools as a stdio MCP server on the current folder (GameBench).
+    if std::env::args().nth(1).as_deref() == Some("--game-mcp") {
+        let folder = std::env::current_dir().unwrap_or_default();
+        bhippi_game::stdio::run(
+            folder,
+            std::sync::Arc::new(|| {
+                let exe = std::env::current_exe().unwrap_or_default();
+                let mut o =
+                    bhippi_game::PlayerOptions::new(exe, bhippi_engine::control::Mode::Headless);
+                o.prefix = vec!["--player".into()];
+                o
+            }),
+        );
+        return Ok(());
+    }
     // An exported game (game\game.json beside this program): only the game.
     if let Some(result) = standalone::run_if_game() {
         return result;

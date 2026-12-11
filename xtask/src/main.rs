@@ -20,6 +20,8 @@
 //!   file for AI agents (see `codemap`); `--check` fails when it is stale.
 //! - `engine-docs [--check]`: writes the agents' engine reference into
 //!   `docs/engine/reference/` from the engine itself (G2.25).
+//! - `gamebench [--provider claude] [--only <id>] [--program <exe>] [--score <folder> --brief <id>]`:
+//!   runs the GameBench briefs with an agent CLI in fresh folders and scores them (G2.26).
 //! - `tools`: fetches the helper packages Bhippi embeds (the TypeScript 7
 //!   checker) into `target/tools/` and checks their SHA-256 (needs `npm`).
 
@@ -48,9 +50,10 @@ fn main() -> ExitCode {
         Some("codemap") => codemap::run(&root(), &args[1..]),
         Some("hdri") => bake_hdri(&root()),
         Some("tools") => fetch_tools(&root()),
+        Some("gamebench") => gamebench(&root(), &args[1..]),
         Some("engine-docs") => engine_docs(&root(), args.iter().any(|a| a == "--check")),
         _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
-                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools | engine-docs [--check]"
+                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools | engine-docs [--check] | gamebench"
             .into()),
     };
     match result {
@@ -63,6 +66,93 @@ fn main() -> ExitCode {
 }
 
 type Result<T = ()> = std::result::Result<T, String>;
+
+/// The Bhippi program GameBench uses: `--program`, else this checkout's
+/// debug build, else the installed app.
+fn bench_program(args: &[String]) -> Result<PathBuf> {
+    let flag =
+        args.iter().position(|a| a == "--program").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    let built = target_dir().join("debug").join("bhippi.exe");
+    let installed = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join("Programs").join("Bhippi OS").join("bhippi.exe"));
+    flag.or_else(|| built.is_file().then_some(built))
+        .or_else(|| installed.filter(|p| p.is_file()))
+        .ok_or_else(|| {
+            "no bhippi.exe: build it (cargo build -p bhippi) or pass --program".to_string()
+        })
+}
+
+/// `cargo xtask gamebench`: each brief in a fresh folder under
+/// `target/gamebench/<provider>/`, the agent started there once with the
+/// brief and the game tools (`bhippi.exe --game-mcp`), then scored by the
+/// engine's own gate. Writes `scores.json` and `SCORES.md`.
+fn gamebench(root: &Path, args: &[String]) -> Result {
+    let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    let program = bench_program(args)?;
+    let player = || {
+        let mut o =
+            bhippi_game::PlayerOptions::new(&program, bhippi_engine::control::Mode::Headless);
+        o.prefix = vec!["--player".into()];
+        o
+    };
+    if let Some(folder) = value("--score") {
+        let brief = value("--brief").unwrap_or_else(|| "custom".into());
+        let s = bhippi_game::bench::score(&player(), Path::new(&folder), &brief);
+        println!("{}", serde_json::to_string_pretty(&s).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
+    let provider = value("--provider").unwrap_or_else(|| "claude".into());
+    if provider != "claude" {
+        return Err(format!("BLOCKED: only the claude CLI is wired so far (asked for {provider})"));
+    }
+    let only = value("--only");
+    let out = root.join("target").join("gamebench").join(&provider);
+    let mut scores = Vec::new();
+    for brief in bhippi_game::bench::briefs() {
+        if only.as_deref().is_some_and(|o| o != brief.id) {
+            continue;
+        }
+        let dir = out.join(&brief.id);
+        if dir.exists() {
+            fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        }
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mcp = serde_json::json!({ "mcpServers": { "bhippi-game": { "command": program, "args": ["--game-mcp"] } } });
+        fs::write(dir.join(".mcp.json"), mcp.to_string()).map_err(|e| e.to_string())?;
+        println!("== {} ({} {})", brief.id, brief.size, brief.dimension);
+        let started = std::time::Instant::now();
+        let claude = if cfg!(windows) { "claude.cmd" } else { "claude" };
+        let status = Command::new(claude)
+            .current_dir(&dir)
+            .args([
+                "-p",
+                &bhippi_game::bench::message(&brief),
+                "--mcp-config",
+                ".mcp.json",
+                "--allowedTools",
+            ])
+            .args(["mcp__bhippi-game", "Read", "Write", "Edit", "Glob", "Grep"])
+            .stdout(fs::File::create(dir.join("agent.log")).map_err(|e| e.to_string())?)
+            .status();
+        let minutes = started.elapsed().as_secs_f64() / 60.0;
+        if let Err(e) = status {
+            return Err(format!("could not start {claude}: {e}"));
+        }
+        let mut s = bhippi_game::bench::score(&player(), &dir, &brief.id);
+        s.notes.push(format!("{minutes:.1} min"));
+        println!("   {} points", s.points);
+        scores.push(s);
+    }
+    fs::write(
+        out.join("scores.json"),
+        serde_json::to_string_pretty(&scores).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(out.join("SCORES.md"), bhippi_game::bench::table(&provider, &scores))
+        .map_err(|e| e.to_string())?;
+    println!("scores in {}", out.display());
+    Ok(())
+}
 
 /// `cargo xtask engine-docs`: the reference agents read (the same text
 /// `engine_docs` serves), so it can be read without Bhippi running.

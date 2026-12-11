@@ -2,6 +2,7 @@
 //! by the app's Game pane and by agent tools alike.
 
 pub mod agent;
+pub mod bench;
 pub mod docs;
 pub mod export;
 pub mod gate;
@@ -9,6 +10,7 @@ pub mod guidance;
 pub mod plan;
 pub mod player;
 pub mod project;
+pub mod stdio;
 pub mod templates;
 pub mod tools;
 pub mod typecheck;
