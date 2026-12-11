@@ -464,7 +464,7 @@ impl GamePane {
             }
             "console" => self.side = Some(Side::Console),
             "stats" => self.side = Some(Side::Stats),
-            "play" => self.play(cx),
+            "play" | "playing" => self.play(cx),
             _ => {}
         }
         cx.notify();
