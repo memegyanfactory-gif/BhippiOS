@@ -134,6 +134,10 @@ pub enum Icon {
     Rotate,
     /// Run the project on the device (the Mobile pane).
     Play,
+    /// A game controller: the Game pane.
+    Gamepad,
+    /// Advance one frame (the Game pane while paused).
+    StepForward,
     /// Save a picture of the device's screen (the Mobile pane).
     Camera,
     /// The phone's volume-down button.
@@ -169,7 +173,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 113] = [
+    pub const ALL: [Self; 115] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -266,6 +270,8 @@ impl Icon {
         Self::Devices,
         Self::Rotate,
         Self::Play,
+        Self::Gamepad,
+        Self::StepForward,
         Self::Camera,
         Self::VolumeDown,
         Self::VolumeUp,
@@ -385,6 +391,8 @@ impl Icon {
             Self::Devices => "devices",
             Self::Rotate => "rotate",
             Self::Play => "play",
+            Self::Gamepad => "gamepad",
+            Self::StepForward => "step-forward",
             Self::Camera => "camera",
             Self::VolumeDown => "volume-down",
             Self::VolumeUp => "volume-up",
@@ -642,6 +650,10 @@ impl Icon {
                 r#"<path d="M8 5V4.5A1.5 1.5 0 0 1 9.5 3h10A1.5 1.5 0 0 1 21 4.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><rect width="8" height="13" x="3" y="8" rx="1.8"/><path d="M6.5 18h1"/>"#
             }
             Self::Play => r#"<path d="M7 4.5v15l12-7.5z"/>"#,
+            Self::Gamepad => {
+                r#"<path d="M6 11h4"/><path d="M8 9v4"/><path d="M15 12h.01"/><path d="M18 10h.01"/><path d="M17.32 5H6.68a4 4 0 0 0-3.98 3.59l-.9 7.2A2.6 2.6 0 0 0 4.4 18.7c.9 0 1.73-.48 2.18-1.26L7.6 15.7a2 2 0 0 1 1.73-1h5.34a2 2 0 0 1 1.73 1l1.02 1.74a2.52 2.52 0 0 0 2.18 1.26 2.6 2.6 0 0 0 2.6-2.91l-.9-7.2A4 4 0 0 0 17.32 5z"/>"#
+            }
+            Self::StepForward => r#"<path d="M6 5v14l9-7z"/><path d="M18 5v14"/>"#,
             Self::NavBack => r#"<path d="M15.5 5.8 7 12l8.5 6.2z"/>"#,
             Self::NavHome => r#"<circle cx="12" cy="12" r="6.5"/>"#,
             Self::NavRecents => r#"<rect width="12" height="12" x="6" y="6" rx="2.6"/>"#,

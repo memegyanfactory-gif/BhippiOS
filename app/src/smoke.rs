@@ -719,6 +719,10 @@ pub fn run(
                                 if show.ends_with("-long") {
                                     write_long_files(&dir);
                                 }
+                                // `pane-game-*` (not `-empty`): a small 3D game to play.
+                                if show.starts_with("pane-game") && show != "pane-game-empty" {
+                                    write_demo_game(&dir);
+                                }
                             }
                             // `pane-code`: the Files pane on a Rust file, for syntax colours.
                             let code = show == "pane-code" || show.starts_with("pane-editor");
@@ -731,12 +735,17 @@ pub fn run(
                                 "pane-files-long" => "files".to_string(),
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 mobile if mobile.starts_with("pane-mobile") => "mobile".to_string(),
+                                game if game.starts_with("pane-game") => "game".to_string(),
                                 other => other.trim_start_matches("pane-").to_string(),
                             };
                             workspace.show_alone_with_tab(&id, &tabs, window, cx);
                             // `pane-mobile-<what>`: see `MobilePane::demo`.
                             if let Some(what) = show.strip_prefix("pane-mobile") {
                                 workspace.demo_mobile(what.trim_start_matches('-'), window, cx);
+                            }
+                            // `pane-game-<what>`: see `GamePane::demo`.
+                            if let Some(what) = show.strip_prefix("pane-game") {
+                                workspace.demo_game(what.trim_start_matches('-'), cx);
                             }
                             match show.as_str() {
                                 "pane-diff-split" => workspace.set_diff_split(true, window, cx),
@@ -2519,4 +2528,24 @@ pub(crate) fn ws<R>(
         let workspace = shell.workspace().clone();
         workspace.update(cx, |w, cx| f(w, window, cx))
     })
+}
+
+/// A small 3D game for the Game pane's smoke keys: a floor, a red cube, a
+/// sun with shadows, a sky and a camera.
+fn write_demo_game(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir.join("scenes"));
+    let _ = std::fs::write(
+        dir.join("game.json"),
+        r#"{ "version": 1, "name": "Demo", "dimension": "3d", "start_scene": "scenes/main.scene.json", "targets": ["windows"], "engine": "0.1.21" }"#,
+    );
+    let _ = std::fs::write(
+        dir.join("scenes/main.scene.json"),
+        r#"{ "version": 1, "entities": [
+  { "id": 1, "name": "camera", "components": { "transform": { "translation": [0, 4, 7], "rotation": [-0.2588, 0, 0, 0.9659] }, "camera": {} } },
+  { "id": 2, "name": "sun", "components": { "transform": { "rotation": [-0.5, 0.3, 0.1, 0.8] }, "light": { "kind": "directional", "intensity": 3 }, "sky": {} } },
+  { "id": 3, "name": "floor", "components": { "transform": { "scale": [20, 1, 20] }, "mesh": { "primitive": "plane" } } },
+  { "id": 4, "name": "cube", "components": { "transform": { "translation": [0, 1, 0] }, "mesh": { "primitive": "cube", "surface": { "color": [0.85, 0.25, 0.2, 1] } } } },
+  { "id": 5, "name": "ball", "components": { "transform": { "translation": [2, 0.75, 1], "scale": [1.5, 1.5, 1.5] }, "mesh": { "primitive": "sphere", "surface": { "color": [0.9, 0.9, 0.92, 1], "metallic": 1, "roughness": 0.25 } } } }
+] }"#,
+    );
 }

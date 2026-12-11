@@ -282,7 +282,10 @@ impl Workspace {
             PaneTab::Usage => self.load_usage(cx),
             _ => {}
         }
-        if !matches!(tab, PaneTab::Browser | PaneTab::Mission | PaneTab::Usage | PaneTab::Mobile) {
+        if !matches!(
+            tab,
+            PaneTab::Browser | PaneTab::Mission | PaneTab::Usage | PaneTab::Mobile | PaneTab::Game
+        ) {
             self.refresh_changes(cx);
         }
     }
@@ -863,6 +866,7 @@ impl Workspace {
             PaneTab::Mission => self.render_overview(theme, window, cx),
             PaneTab::Usage => self.render_usage(theme, window, cx),
             PaneTab::Mobile => self.mobile_view(cx).into_any_element(),
+            PaneTab::Game => self.game_view(cx),
         }
     }
 

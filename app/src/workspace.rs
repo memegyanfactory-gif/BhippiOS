@@ -13,6 +13,7 @@ mod dock;
 mod file_tree;
 mod file_view;
 mod files;
+mod game_pane;
 mod handoff;
 mod history;
 mod image_overlay;
@@ -140,10 +141,12 @@ pub enum PaneTab {
     /// A phone or tablet beside the chat, for building mobile apps
     /// (docs/mobile-dev-plan.md). Not Phone mode.
     Mobile,
+    /// The game of the project in front (engine plan §8).
+    Game,
 }
 
 impl PaneTab {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Session,
         Self::Tasks,
         Self::Diff,
@@ -153,6 +156,7 @@ impl PaneTab {
         Self::Usage,
         Self::Mission,
         Self::Mobile,
+        Self::Game,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -166,6 +170,7 @@ impl PaneTab {
             Self::Usage => "Usage",
             Self::Mission => "Mission Control",
             Self::Mobile => "Mobile",
+            Self::Game => "Game",
         }
     }
 
@@ -181,6 +186,7 @@ impl PaneTab {
             Self::Usage => "usage",
             Self::Mission => "mission",
             Self::Mobile => "mobile",
+            Self::Game => "game",
         }
     }
 
@@ -196,6 +202,7 @@ impl PaneTab {
             Self::Usage => Icon::Gauge,
             Self::Mission => Icon::Grid,
             Self::Mobile => Icon::Devices,
+            Self::Game => Icon::Gamepad,
         }
     }
 
@@ -352,6 +359,7 @@ pub struct Workspace {
     web: Option<Entity<crate::browser::BrowserView>>,
     /// The Mobile pane's view, made the first time the pane is shown.
     mobile: Option<Entity<mobile_pane::MobilePane>>,
+    game: Option<Entity<game_pane::GamePane>>,
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
@@ -562,6 +570,7 @@ impl Workspace {
             terminal_voice_hint_dismissed: false,
             web: None,
             mobile: None,
+            game: None,
             confirm_remove: None,
             error: None,
             sidebar_mode: sidebar_collapsed::SidebarMode::Full,

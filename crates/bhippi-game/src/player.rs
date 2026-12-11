@@ -19,8 +19,12 @@ use bhippi_engine::world::EngineError;
 /// How to start the player.
 #[derive(Clone, Debug)]
 pub struct PlayerOptions {
-    /// The `bhippi-player` executable.
+    /// The `bhippi-player` executable (or `bhippi.exe` with `prefix: ["--player"]`).
     pub exe: PathBuf,
+    /// Arguments before the player's own (`--player` for the app itself).
+    pub prefix: Vec<String>,
+    /// More arguments after `--mode` (for example `--frames <name>`).
+    pub extra: Vec<String>,
     pub mode: Mode,
     /// The load limit in percent of the PC (`None`: no job object).
     pub load_limit: Option<u32>,
@@ -32,7 +36,15 @@ pub struct PlayerOptions {
 
 impl PlayerOptions {
     pub fn new(exe: impl Into<PathBuf>, mode: Mode) -> Self {
-        Self { exe: exe.into(), mode, load_limit: Some(80), env: Vec::new(), max_restarts: 3 }
+        Self {
+            exe: exe.into(),
+            prefix: Vec::new(),
+            extra: Vec::new(),
+            mode,
+            load_limit: Some(80),
+            env: Vec::new(),
+            max_restarts: 3,
+        }
     }
 }
 
@@ -70,7 +82,9 @@ fn start(
     };
     let mut process = Process::new(&options.exe);
     process
+        .args(&options.prefix)
         .args(["--mode", mode])
+        .args(&options.extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

@@ -179,6 +179,11 @@ fn main() -> Result<()> {
     if run_update_guard().is_some() {
         return Ok(());
     }
+    // A game player process for the Game pane (engine G2.16): no window, no app.
+    if std::env::args().nth(1).as_deref() == Some("--player") {
+        bhippi_player::run(std::env::args().skip(2).collect());
+        return Ok(());
+    }
     // A 3D file reader process (see import_worker): no window, no app.
     if let Some(code) = import_worker::run_if_asked() {
         std::process::exit(code);

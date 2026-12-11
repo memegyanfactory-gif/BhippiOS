@@ -34,6 +34,9 @@ bhippi-mobile.workspace = true
 # The 3D file viewer: readers and renderer (engine plan G1).
 bhippi-formats.workspace = true
 bhippi-engine.workspace = true
+# The Game pane (engine G2.16): the player runs as `bhippi.exe --player`.
+bhippi-game.workspace = true
+bhippi-player.workspace = true
 # The load limit's per-process caps (job objects).
 bhippi-governor.workspace = true
 semver = "1"
