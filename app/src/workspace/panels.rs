@@ -347,9 +347,23 @@ impl Workspace {
         else {
             return;
         };
+        // The largest minimum of the panels the split holds (a browser
+        // needs more room than a chat).
+        let (layout, _) = self.target_layout();
+        let inside = |r: &Rect| {
+            r.x >= d.area.x - EPS
+                && r.y >= d.area.y - EPS
+                && r.right() <= d.area.right() + EPS
+                && r.bottom() <= d.area.bottom() + EPS
+        };
+        let (min_w, min_h) = layout
+            .iter()
+            .filter(|(_, r)| inside(r))
+            .map(|(k, _)| panel_min(k))
+            .fold((PANEL_MIN_W, PANEL_MIN_H), |(a, b), (w, h)| (a.max(w), b.max(h)));
         let (at, min) = match d.axis {
-            Axis::Row => ((ux - d.area.x) / d.area.w, PANEL_MIN_W / (d.area.w * w).max(1.)),
-            Axis::Column => ((uy - d.area.y) / d.area.h, PANEL_MIN_H / (d.area.h * h).max(1.)),
+            Axis::Row => ((ux - d.area.x) / d.area.w, min_w / (d.area.w * w).max(1.)),
+            Axis::Column => ((uy - d.area.y) / d.area.h, min_h / (d.area.h * h).max(1.)),
         };
         let fracs = d.shares.clone();
         self.panels.sizes.insert(d.split, pl::set_boundary(&fracs, d.index, at, min));
@@ -400,6 +414,64 @@ impl Workspace {
         cx.notify();
     }
 
+    /// "Reset layout" (the command palette and the app menu, UI fixes
+    /// U15.6): the clean default. The tools close, the chats on screen stay
+    /// and tile by count with even dividers, the right card column shows,
+    /// the sidebar is Full; the project's saved layout becomes that.
+    pub fn reset_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock.tree = None;
+        self.panels.focus = None;
+        self.panels.right_forced.set(false);
+        self.apply_saved(SavedPanels::default(), window, cx);
+        self.set_sidebar_mode(super::SidebarMode::Full, cx);
+        self.save_panels();
+        cx.notify();
+    }
+
+    /// The smoke run (U15): two chats, Background tasks and the Terminal;
+    /// the Terminal moved below the first chat and a divider of each
+    /// direction dragged. With `restore`, the layout is then saved, thrown
+    /// away (balanced again) and put back from the saved line the way a
+    /// restart does.
+    pub fn demo_panels_moved(
+        &mut self,
+        restore: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.demo_many_panes(2, false, window, cx);
+        self.show_panel(PaneTab::Tasks, window, cx);
+        self.show_panel(PaneTab::Terminal, window, cx);
+        self.drop_stale_dock();
+        let first = self.panes.first().map(|p| p.uid);
+        if let Some(first) = first {
+            let terminal = super::dock::dock_uid(&PanelKey::Tool(PaneTab::Terminal));
+            self.move_panel(terminal, first, super::dock::Zone::Bottom, window, cx);
+        }
+        self.panels.sizes_for = self.panel_keys();
+        let (w, h) = self.panels.surface.get();
+        let (w, h) = (w.max(800.), h.max(500.));
+        let (_, dividers) = self.target_layout();
+        for axis in [Axis::Row, Axis::Column] {
+            let Some(d) = dividers.iter().find(|d| d.axis == axis).cloned() else { continue };
+            let (ux, uy) = match axis {
+                Axis::Row => (d.at + d.area.w * 0.15, 0.),
+                Axis::Column => (0., d.at - d.area.h * 0.15),
+            };
+            self.drag_divider(DividerDrag { split: d.split, index: d.index }, ux, uy, w, h);
+        }
+        if restore {
+            self.panels.project = self.focused_project_id();
+            self.save_panels();
+            self.dock.tree = None;
+            self.panels.sizes.clear();
+            self.restore_saved_layout();
+        }
+        self.panels.snap = true;
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
     /// Double-click on a divider: its split back to even shares.
     fn reset_divider(&mut self, split: usize, cx: &mut Context<Self>) {
         self.panels.sizes.remove(&split);
@@ -415,7 +487,72 @@ impl Workspace {
             auto_fit: self.panels.auto_fit,
             sizes: self.panels.sizes.clone(),
             right: self.panels.right,
+            dock: self.dock_line(),
         }
+    }
+
+    /// The user's arrangement by name (chats by id, tools by key), for the
+    /// saved layout; empty when tiled by count.
+    fn dock_line(&self) -> String {
+        let Some(tree) = &self.dock.tree else { return String::new() };
+        let name = |uid: u64| match super::dock::key_for_uid(uid) {
+            PanelKey::Chat(uid) => {
+                self.panes.iter().find(|p| p.uid == uid).map(|p| format!("c:{}", p.chat_id))
+            }
+            PanelKey::Tool(tab) => Some(format!("t:{}", tab.key())),
+        };
+        super::dock::encode_dock(tree, &name).unwrap_or_default()
+    }
+
+    /// Puts back a saved arrangement over the panels open now: chats and
+    /// tools that are gone are dropped quietly and the rest closes up;
+    /// panels it does not name join it. The saved divider sizes come back
+    /// only when the arrangement came back whole.
+    fn apply_saved_dock(&mut self, saved: &SavedPanels) {
+        let uids = self.panel_uids();
+        let uid_of = |name: &str| -> Option<u64> {
+            let uid = if let Some(chat_id) = name.strip_prefix("c:") {
+                self.panes.iter().find(|p| p.chat_id == chat_id).map(|p| p.uid)
+            } else {
+                let tab = PaneTab::parse(name.strip_prefix("t:")?)?;
+                Some(super::dock::dock_uid(&PanelKey::Tool(tab)))
+            };
+            uid.filter(|u| uids.contains(u))
+        };
+        let restored = super::dock::decode_dock(&saved.dock, &uid_of);
+        let whole = restored.as_ref().is_some_and(|tree| {
+            let mut leaves = tree.leaves();
+            let mut all = uids.clone();
+            leaves.sort_unstable();
+            all.sort_unstable();
+            leaves == all
+        });
+        self.dock.tree = restored.and_then(|tree| tree.reconcile(&uids));
+        if self.dock.tree.is_some() {
+            self.panels.sizes = if whole { saved.sizes.clone() } else { Sizes::new() };
+        }
+        self.panels.sizes_for = self.panel_keys();
+    }
+
+    /// At launch, once the chats that were on screen are open again: the
+    /// focused project's saved arrangement and sizes (U15.5).
+    pub(super) fn restore_saved_layout(&mut self) {
+        let Some(project) = self.panels.project.clone() else { return };
+        let saved = self
+            .with_store(|s| s.get_setting(&format!("{PANELS_KEY}:{project}")))
+            .flatten()
+            .and_then(|line| SavedPanels::decode(&line));
+        let Some(saved) = saved else { return };
+        if saved.dock.is_empty() {
+            // Tiled by count: the saved sizes fit when the count is the same.
+            let keys = self.panel_keys();
+            if self.panels.sizes_for != keys {
+                self.panels.sizes = saved.sizes;
+                self.panels.sizes_for = keys;
+            }
+            return;
+        }
+        self.apply_saved_dock(&saved);
     }
 
     /// Writes the focused project's panels when they changed.
@@ -465,8 +602,9 @@ impl Workspace {
         self.panels.arrangement = saved.arrangement;
         self.panels.auto_fit = saved.auto_fit;
         self.panels.right = saved.right;
-        self.panels.sizes = saved.sizes;
+        self.panels.sizes = saved.sizes.clone();
         self.panels.sizes_for = self.panel_keys();
+        self.apply_saved_dock(&saved);
         self.refresh_pane_headers(cx);
         cx.notify();
     }
@@ -654,6 +792,12 @@ impl Workspace {
             .on_drag_move(cx.listener(
                 |this, event: &DragMoveEvent<bhippi_ui::dock_drag::ChatDrag>, _, cx| {
                     this.on_chat_drag_move(event, cx);
+                },
+            ))
+            // A panel dragged by its header (U15.2).
+            .on_drag_move(cx.listener(
+                |this, event: &DragMoveEvent<super::dock::PanelDrag>, _, cx| {
+                    this.on_panel_drag_move(event, cx);
                 },
             ))
             // Measures the surface (the Diff panel puts its file list beside
@@ -864,6 +1008,17 @@ impl Workspace {
                 .tooltip(bhippi_ui::kit::tooltip("Close"))
                 .on_click(cx.listener(move |this, _, _, cx| this.close_panel(tab, cx))),
             );
+        // Drag the header to move the panel, like a chat's (U15.2).
+        let drag = super::dock::PanelDrag {
+            uid: super::dock::dock_uid(&PanelKey::Tool(tab)),
+            label: self.panel_title(tab).1,
+        };
+        let ghost_theme = *theme;
+        let header = div()
+            .id(SharedString::from(format!("panel-header-{key}")))
+            .flex_none()
+            .on_drag(drag, move |drag, _, _, cx| cx.new(|_| drag.ghost(&ghost_theme)))
+            .child(header);
         let body = self.render_tool_body(tab, theme, window, cx);
         div()
             .flex()
@@ -970,6 +1125,18 @@ impl Workspace {
     }
 }
 
+/// The least room a panel keeps while dividers are dragged: a chat or most
+/// tools the theme's minimum, the browser and the phone more so their
+/// pages stay usable (UI fixes U15.3).
+pub(super) fn panel_min(key: &PanelKey) -> (f32, f32) {
+    match key {
+        PanelKey::Tool(PaneTab::Browser) => (360., 220.),
+        PanelKey::Tool(PaneTab::Mobile) => (300., 360.),
+        PanelKey::Tool(PaneTab::Usage) => (320., PANEL_MIN_H),
+        _ => (PANEL_MIN_W, PANEL_MIN_H),
+    }
+}
+
 /// A panel header's left part: icon and title, 16 px in; callers add
 /// their buttons at the right.
 pub(super) fn header_strip(glyph: Icon, title: SharedString, theme: &Theme) -> gpui::Div {
@@ -1052,4 +1219,23 @@ pub(super) fn pane_scroll(
 ) -> AnyElement {
     let frame = div().flex().flex_col().flex_1().min_w_0().min_h_0();
     bhippi_ui::scrollbar::vertical(key, frame, scroller, theme, window, cx).into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_panel_kind_keeps_a_usable_minimum() {
+        for tab in PaneTab::ALL {
+            let (w, h) = panel_min(&PanelKey::Tool(tab));
+            assert!(w >= PANEL_MIN_W && h >= PANEL_MIN_H, "{tab:?}");
+        }
+        // A terminal keeps at least 20 columns (about 8 px each, plus padding).
+        assert!(panel_min(&PanelKey::Tool(PaneTab::Terminal)).0 >= 20. * 8. + 32.);
+        // The browser and the phone need more room than a chat.
+        let chat = panel_min(&PanelKey::Chat(1));
+        assert!(panel_min(&PanelKey::Tool(PaneTab::Browser)).0 > chat.0);
+        assert!(panel_min(&PanelKey::Tool(PaneTab::Mobile)).1 > chat.1);
+    }
 }

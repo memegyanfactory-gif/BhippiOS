@@ -84,7 +84,12 @@
 //!   UI fixes U11: `multi-many` (seven chats in Multi-chat, balanced rows of
 //!   four and three; the extra chats are made in the run's data folder) and
 //!   `multi-many-resized` (the same after dragging a column and a row
-//!   divider).
+//!   divider). UI fixes U15: `new-menu` (a project's + menu: New chat, New
+//!   terminal), `new-terminal` (a terminal made in the first project, in
+//!   the Terminal panel and under the project's row), `panels-moved` (two
+//!   chats with Background tasks and the Terminal, the Terminal dragged
+//!   below the first chat, dividers dragged) and `layout-restored` (that
+//!   layout saved, scrambled, and put back the way a restart does).
 //!   `subagents-commands`: the Session pane's task list with a long
 //!   background script opened (its full command, Copy and output).
 //!   `home-draft`: the home screen with a three-line draft in the composer
@@ -368,6 +373,22 @@ pub fn run(
                     // after a column divider and a row divider were dragged.
                     "multi-many" | "multi-many-resized" => {
                         workspace.demo_many_panes(7, show.ends_with("-resized"), window, cx);
+                    }
+                    // UI fixes U15: the first project's + menu open
+                    // (`new-menu`); a terminal made from it, listed under the
+                    // project (`new-terminal`); chats and tools side by side,
+                    // the Terminal dragged below the first chat and dividers
+                    // dragged (`panels-moved`); the same saved and put back as
+                    // at a restart (`layout-restored`).
+                    "new-menu" => workspace.demo_new_menu(window, cx),
+                    "new-terminal" => {
+                        let first = workspace.projects().first().map(|p| p.id.clone());
+                        if let Some(first) = first {
+                            workspace.new_project_terminal(&first, window, cx);
+                        }
+                    }
+                    "panels-moved" | "layout-restored" => {
+                        workspace.demo_panels_moved(show == "layout-restored", window, cx);
                     }
                     "tasks-all" => workspace.demo_tasks_all(window, cx),
                     "sidebar-aurora" => {

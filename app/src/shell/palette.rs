@@ -43,6 +43,8 @@ pub enum PaletteAction {
     Orchestrator,
     OpenBrowser,
     Tour,
+    /// The panels back to the clean default (UI fixes U15.6).
+    ResetLayout,
 }
 
 #[derive(Debug, Clone)]
@@ -145,7 +147,7 @@ impl Shell {
             None,
         ));
         items.push(action(
-            "Change the sidebar (full, rail and panel, rail)",
+            "Change the sidebar (full or rail)",
             Icon::PanelLeft,
             A::ToggleSidebar,
             Some(crate::shortcuts::display_for(cx, crate::shortcuts::SIDEBAR).into()),
@@ -160,6 +162,7 @@ impl Shell {
             ));
         }
         items.push(action("Open browser", Icon::Globe, A::OpenBrowser, None));
+        items.push(action("Reset layout", Icon::Grid, A::ResetLayout, None));
         items.push(action("Intro tour", Icon::Compass, A::Tour, None));
         for section in Section::ALL {
             let mut item = PaletteItem::new(
@@ -345,6 +348,10 @@ impl Shell {
             }
             A::ToggleSidebar => {
                 self.workspace.update(cx, |w, cx| w.toggle_sidebar(cx));
+                self.show_workspace(cx);
+            }
+            A::ResetLayout => {
+                self.workspace.update(cx, |w, cx| w.reset_layout(window, cx));
                 self.show_workspace(cx);
             }
             A::SwitchTheme => {

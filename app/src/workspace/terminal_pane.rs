@@ -16,6 +16,12 @@ impl Workspace {
         if self.terminals.is_some() {
             return;
         }
+        self.make_terminals(cx);
+        self.new_shell(window, cx);
+    }
+
+    /// The Terminal panel's tabs, with no tab yet.
+    pub(super) fn make_terminals(&mut self, cx: &mut Context<Self>) {
         let prefs = self.terminal_prefs.clone();
         let tabs = cx.new(|cx| {
             let mut tabs = TerminalTabs::new(cx);
@@ -37,7 +43,6 @@ impl Workspace {
         })
         .detach();
         self.terminals = Some(tabs);
-        self.new_shell(window, cx);
     }
 
     /// A shell in the focused chat's folder.

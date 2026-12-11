@@ -24,6 +24,7 @@ mod overview;
 pub(crate) mod panel_layout;
 mod panels;
 mod popout;
+mod project_new;
 mod project_panel;
 pub mod pull_request;
 mod reorder;
@@ -347,6 +348,13 @@ pub struct Workspace {
     diff_focus: gpui::FocusHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
+    /// Terminals made from a project's **+**, with their project (U15.1).
+    project_terminals: Vec<(bhippi_terminal::TabId, String)>,
+    /// The project whose **+** menu is open, when it last closed, and the
+    /// focus it takes (for Esc).
+    new_menu: Option<String>,
+    new_menu_closed_at: Option<std::time::Instant>,
+    new_menu_focus: gpui::FocusHandle,
     /// The "/voice tap" hint over a terminal running Claude was closed.
     terminal_voice_hint_dismissed: bool,
     /// The built-in browser (the Browser pane).
@@ -560,6 +568,10 @@ impl Workspace {
             diff_scroll: gpui::ScrollHandle::new(),
             diff_focus: cx.focus_handle(),
             terminals: None,
+            project_terminals: Vec::new(),
+            new_menu: None,
+            new_menu_closed_at: None,
+            new_menu_focus: cx.focus_handle(),
             terminal_voice_hint_dismissed: false,
             web: None,
             mobile: None,
@@ -963,6 +975,8 @@ impl Workspace {
                     self.focused = ix;
                 }
             }
+            // The arrangement and sizes saved with the project (U15.5).
+            self.restore_saved_layout();
         }
         // The focused pane's chat is gone: the panel shows what is focused now.
         if self.focused_chat_id() != was_focused {

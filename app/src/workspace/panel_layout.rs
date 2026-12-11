@@ -548,6 +548,9 @@ pub struct SavedPanels {
     pub sizes: Sizes,
     /// The right card column (Environment, Context, Changes) is shown.
     pub right: bool,
+    /// The user's arrangement (`dock::encode_dock`, panels by name); empty
+    /// when tiled by count.
+    pub dock: String,
 }
 
 impl Default for SavedPanels {
@@ -558,13 +561,15 @@ impl Default for SavedPanels {
             auto_fit: true,
             sizes: Sizes::new(),
             right: true,
+            dock: String::new(),
         }
     }
 }
 
 impl SavedPanels {
     /// One line: `v1;auto=1;layout=grid;tools=terminal,diff;sizes=0:0.4/0.6;right=1`
-    /// (lines saved before `right` existed read as shown).
+    /// and `;dock=R(c:id,t:terminal)` when arranged (lines saved before
+    /// `right` existed read as shown).
     pub fn encode(&self) -> String {
         let sizes: Vec<String> = self
             .sizes
@@ -574,14 +579,19 @@ impl SavedPanels {
                 format!("{id}:{}", f.join("/"))
             })
             .collect();
-        format!(
+        let mut line = format!(
             "v1;auto={};layout={};tools={};sizes={};right={}",
             u8::from(self.auto_fit),
             self.arrangement.key(),
             self.tools.join(","),
             sizes.join(","),
             u8::from(self.right)
-        )
+        );
+        if !self.dock.is_empty() && !self.dock.contains(';') {
+            line.push_str(";dock=");
+            line.push_str(&self.dock);
+        }
+        line
     }
 
     /// The line [`encode`](Self::encode) wrote; `None` for anything else.
@@ -596,6 +606,7 @@ impl SavedPanels {
             match key {
                 "auto" => saved.auto_fit = value == "1",
                 "right" => saved.right = value == "1",
+                "dock" => saved.dock = value.to_string(),
                 "layout" => saved.arrangement = Arrangement::parse(value)?,
                 "tools" => {
                     saved.tools =
@@ -877,8 +888,10 @@ mod tests {
             auto_fit: false,
             sizes,
             right: false,
+            dock: "R(c:chat-a,t:terminal)".into(),
         };
         let line = saved.encode();
+        assert!(line.ends_with(";dock=R(c:chat-a,t:terminal)"), "{line}");
         assert_eq!(SavedPanels::decode(&line), Some(saved.clone()));
         assert_eq!(
             SavedPanels::decode(&SavedPanels::default().encode()),

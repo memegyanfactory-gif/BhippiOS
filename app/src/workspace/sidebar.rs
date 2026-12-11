@@ -90,6 +90,10 @@ impl Workspace {
             {
                 rows.push(chats);
             }
+            // Its terminals made from its **+** (U15.1).
+            if let Some(terminals) = self.render_project_terminals(&project.id, theme, cx) {
+                rows.push(terminals);
+            }
         }
         list = list.children(rows);
         let list_area = div()
@@ -201,6 +205,8 @@ impl Workspace {
                     .child(project.name.clone()),
             )
             .children(matches.map(|n| kit::count_pill(n, None, theme)))
+            // New chat or New terminal in this project (U15.1).
+            .child(self.render_new_button(&project.id, group.clone(), theme, cx))
             .child(
                 kit::icon_button_sm(format!("project-more-{}", project.id), Icon::Ellipsis, theme)
                     .invisible()
@@ -931,7 +937,7 @@ impl Workspace {
     }
 
     /// The menu under Bhippi's mark (Settings, Updates, Keyboard shortcuts,
-    /// About, Quit). Its parent must be `relative()`.
+    /// About, Reset layout, Quit). Its parent must be `relative()`.
     pub(super) fn render_app_menu(
         &self,
         theme: &Theme,
@@ -985,6 +991,13 @@ impl Workspace {
                         ))
                         .child(settings("app-about", Icon::Info, "About Bhippi OS", "", "About"))
                         .child(kit::menu_separator(theme))
+                        .child(item("app-reset-layout", Icon::Grid, "Reset layout", "").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.app_menu_open = false;
+                                this.reset_layout(window, cx);
+                            }),
+                        ))
                         .child(
                             item("app-quit", Icon::Close, "Quit Bhippi", "Ctrl+Q")
                                 .on_click(cx.listener(|_, _, _, cx| cx.quit())),
