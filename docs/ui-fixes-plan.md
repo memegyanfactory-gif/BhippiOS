@@ -107,6 +107,28 @@ Not started (plan only, written 2026-12-11).
   - update `only_the_orchestrator_sees_the_orchestration_tools` to the new tool sets, with the owner's OK if it counts as an agreed test.
 - [ ] U12.10 Done when: the U12.1 questions are answered correctly every time on Claude, Codex and one ACP agent (five tries each); fmt, clippy, tests and smoke pass; and the answers before and after are recorded here.
 
+## U14. Every image and texture shows perfectly in Files (owner, 2026-12-11)
+
+Owner: when a file is selected in the Files pane, every image must show properly, including textures and every image and texture format (EXR and the rest), with nothing broken or missing.
+
+Today (checked 2026-12-11): only `png`, `jpg`, `jpeg`, `gif` and `webp` count as images (`IMAGE_EXTENSIONS` in `crates/bhippi-protocol/src/events.rs`); everything else in `app/src/workspace/file_view.rs` shows "Not shown here".
+
+- [ ] U14.1 Formats, each read correctly (§15 "use or write" applies: a permissive Rust crate where a good one exists, our own reader where not; write `[unverified]` until checked):
+  - everyday: PNG (incl. 16-bit and APNG), JPEG (incl. CMYK and EXIF rotation), WebP (incl. animated), GIF (animated), BMP, ICO and CUR, TIFF (multi-page), TGA, QOI, PNM, AVIF and HEIC where a pure-Rust decoder exists;
+  - HDR and textures: EXR (half and float, multi-layer and multi-part), Radiance HDR, DDS (BC1–BC7, uncompressed, cube maps, arrays, mips), KTX and KTX2 (incl. Basis Universal and BCn, ASTC and ETC2), our own `.bhdr`;
+  - design files: SVG (rendered, not as text), PSD (flattened composite, layers listed).
+- [ ] U14.2 Decoding off the UI thread, sized to the view (a large image is decoded once and downscaled for display; a 16k texture never blocks or runs out of memory); held to the load limit like the 3D import worker.
+- [ ] U14.3 A viewer that looks finished (rule 10):
+  - fit and 1:1 zoom, scroll-to-zoom around the pointer, pan, F to fit;
+  - a checkerboard behind transparent images;
+  - a channel picker (RGB, R, G, B, A);
+  - for HDR and EXR: exposure and tone-mapping controls, and the layer or part picker;
+  - for textures: mip level, array layer and cube face pickers;
+  - animated images play, with pause and frame stepping.
+- [ ] U14.4 An info card with label/value pairs: format, size, bit depth, colour space, channels, mips, layers, frames, file size; plus a clear error state with an icon when a file is damaged or truly unsupported (never a blank pane).
+- [ ] U14.5 Everywhere images appear: chat file cards, attachments and the 3D viewer's textures use the same decoders, so a format that works in one place works in all.
+- [ ] U14.6 Tests: a sample of every format (generated where possible, or small public test images with their licences noted), each decoded and compared with a reference (a pixel check or golden image); damaged files give the error state; smoke keys per viewer state; screenshots looked at.
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.
