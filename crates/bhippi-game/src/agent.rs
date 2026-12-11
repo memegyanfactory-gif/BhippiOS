@@ -40,7 +40,7 @@ pub struct GameTools {
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 23] = [
+const NAMES: [&str; 24] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -64,6 +64,7 @@ const NAMES: [&str; 23] = [
     "game_plan_amend",
     "game_review",
     "game_review_submit",
+    "game_template",
 ];
 
 fn ok(v: Value) -> ToolOutput {
@@ -284,6 +285,12 @@ impl GameTools {
                 &["signed"],
             ),
             tool(
+                "game_template",
+                "Starts the game from a playable template in this chat's empty folder: runner (3D), physics-puzzle (3D), platformer (2D) or top-down (2D). Each has scripts, a HUD, a passing test and a docs page.",
+                json!({ "template": s("runner, physics-puzzle, platformer or top-down") }),
+                &["template"],
+            ),
+            tool(
                 "game_components",
                 "Every component name the engine knows, with one line each.",
                 json!({}),
@@ -343,6 +350,12 @@ impl GameTools {
                     need_str(args, "dimension")?,
                 )?;
                 Ok(ok(json!({ "written": made })))
+            }
+            "game_template" => {
+                let written = crate::templates::create(&root, need_str(args, "template")?)?;
+                Ok(ok(
+                    json!({ "written": written, "next": "Read docs/README.md, run game_test, then plan your changes." }),
+                ))
             }
             "game_validate" => {
                 let report =

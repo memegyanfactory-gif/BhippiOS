@@ -1,0 +1,421 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": 1,
+      "name": "camera",
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            3,
+            7
+          ],
+          "rotation": [
+            -0.1305,
+            0,
+            0,
+            0.9914
+          ]
+        },
+        "camera": {},
+        "audio-listener": {}
+      }
+    },
+    {
+      "id": 2,
+      "name": "sun",
+      "components": {
+        "transform": {
+          "rotation": [
+            -0.5,
+            0.3,
+            0.1,
+            0.8
+          ]
+        },
+        "light": {
+          "kind": "directional",
+          "intensity": 3.0
+        },
+        "sky": {}
+      }
+    },
+    {
+      "id": 3,
+      "name": "floor",
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            -3,
+            0
+          ],
+          "scale": [
+            30,
+            1,
+            30
+          ]
+        },
+        "mesh": {
+          "primitive": "plane",
+          "surface": {
+            "color": [
+              0.3,
+              0.32,
+              0.35,
+              1
+            ]
+          }
+        },
+        "rigid-body": {
+          "kind": "fixed"
+        },
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.05,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "table",
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            0.5,
+            0
+          ],
+          "scale": [
+            3,
+            1,
+            2
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.45,
+              0.3,
+              0.2,
+              1
+            ]
+          }
+        },
+        "rigid-body": {
+          "kind": "fixed"
+        },
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "pusher",
+      "components": {
+        "transform": {
+          "translation": [
+            -2.2,
+            1.25,
+            0
+          ],
+          "scale": [
+            0.3,
+            0.5,
+            1.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.2,
+              0.7,
+              0.4,
+              1
+            ]
+          }
+        },
+        "rigid-body": {
+          "kind": "kinematic"
+        },
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 6,
+      "name": "box-6",
+      "components": {
+        "transform": {
+          "translation": [
+            -0.55,
+            1.25,
+            0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.95,
+              0.75,
+              0.3,
+              1
+            ]
+          }
+        },
+        "rigid-body": {},
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "name": "box-7",
+      "components": {
+        "transform": {
+          "translation": [
+            0.0,
+            1.25,
+            0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.95,
+              0.75,
+              0.3,
+              1
+            ]
+          }
+        },
+        "rigid-body": {},
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "name": "box-8",
+      "components": {
+        "transform": {
+          "translation": [
+            0.55,
+            1.25,
+            0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.95,
+              0.75,
+              0.3,
+              1
+            ]
+          }
+        },
+        "rigid-body": {},
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 9,
+      "name": "box-9",
+      "components": {
+        "transform": {
+          "translation": [
+            -0.275,
+            1.75,
+            0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.95,
+              0.75,
+              0.3,
+              1
+            ]
+          }
+        },
+        "rigid-body": {},
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 10,
+      "name": "box-10",
+      "components": {
+        "transform": {
+          "translation": [
+            0.275,
+            1.75,
+            0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.95,
+              0.75,
+              0.3,
+              1
+            ]
+          }
+        },
+        "rigid-body": {},
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 11,
+      "name": "box-11",
+      "components": {
+        "transform": {
+          "translation": [
+            0.0,
+            2.25,
+            0
+          ],
+          "scale": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "mesh": {
+          "primitive": "cube",
+          "surface": {
+            "color": [
+              0.95,
+              0.75,
+              0.3,
+              1
+            ]
+          }
+        },
+        "rigid-body": {},
+        "collider": {
+          "shape": {
+            "type": "box",
+            "half_extents": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 20,
+      "name": "score-text",
+      "components": {
+        "ui-text": {
+          "widget": "score",
+          "text": "Boxes down: 0 of 6"
+        }
+      }
+    }
+  ]
+}

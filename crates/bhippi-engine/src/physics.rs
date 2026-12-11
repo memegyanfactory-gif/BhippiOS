@@ -175,11 +175,14 @@ impl SceneComponent for Character {}
 
 /// What a character wants to do this step (set by scripts or input): a
 /// direction on the ground plane (x, z; length up to 1) and a jump.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct MoveIntent {
     pub direction: [f32; 2],
     pub jump: bool,
 }
+
+impl SceneComponent for MoveIntent {}
 
 /// A raycast hit.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -194,6 +197,7 @@ pub fn register(registry: &mut Registry) {
     registry.register::<RigidBody>("rigid-body");
     registry.register::<Collider>("collider");
     registry.register::<Character>("character");
+    registry.register::<MoveIntent>("move-intent");
 }
 
 fn shape_of(shape: Shape, scale: [f32; 3]) -> SharedShape {
@@ -230,6 +234,8 @@ pub struct Physics3d {
     body_cursor: ChangeCursor,
     collider_cursor: ChangeCursor,
     character_cursor: ChangeCursor,
+    /// Transforms scripts move: kinematic bodies follow them.
+    transform_cursor: ChangeCursor,
     /// Each character's vertical speed (gravity and jumps).
     fall: HashMap<Entity, f32>,
     grounded: HashMap<Entity, bool>,
@@ -253,6 +259,7 @@ impl Physics3d {
             body_cursor: ChangeCursor::default(),
             collider_cursor: ChangeCursor::default(),
             character_cursor: ChangeCursor::default(),
+            transform_cursor: ChangeCursor::default(),
             fall: HashMap::new(),
             grounded: HashMap::new(),
         }
@@ -343,6 +350,21 @@ impl Physics3d {
                 self.build(world, e);
             } else {
                 self.remove(e);
+            }
+        }
+        // Kinematic bodies (not characters) go where scripts put them.
+        let moved = world.read_changes::<Transform>(&mut self.transform_cursor);
+        for e in moved.changed.iter().chain(&moved.added) {
+            if world.has::<Character>(*e)
+                || world.get::<RigidBody>(*e).is_none_or(|b| b.kind != BodyKind::Kinematic)
+            {
+                continue;
+            }
+            let (Some(handle), Some(t)) = (self.bodies.get(e), world.get::<Transform>(*e)) else {
+                continue;
+            };
+            if let Some(rb) = self.world.bodies.get_mut(*handle) {
+                rb.set_next_kinematic_position(pose_of(t));
             }
         }
     }

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "Coin Hunt",
+  "dimension": "2d",
+  "start_scene": "scenes/main.scene.json",
+  "targets": [
+    "windows"
+  ],
+  "engine": "0.1.21",
+  "actions": {
+    "move_x": [
+      {
+        "device": "key_axis",
+        "negative": "a",
+        "positive": "d"
+      },
+      {
+        "device": "key_axis",
+        "negative": "left",
+        "positive": "right"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "left_x"
+      }
+    ],
+    "move_y": [
+      {
+        "device": "key_axis",
+        "negative": "s",
+        "positive": "w"
+      },
+      {
+        "device": "key_axis",
+        "negative": "down",
+        "positive": "up"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "left_y"
+      }
+    ]
+  }
+}

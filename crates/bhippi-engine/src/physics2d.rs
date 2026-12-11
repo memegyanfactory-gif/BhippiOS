@@ -117,11 +117,14 @@ impl SceneComponent for Character2d {}
 
 /// What a 2D character wants this step: a direction (x, y; length up to 1;
 /// platformers use only x) and a jump.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct MoveIntent2d {
     pub direction: [f32; 2],
     pub jump: bool,
 }
+
+impl SceneComponent for MoveIntent2d {}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RayHit2d {
@@ -135,6 +138,7 @@ pub struct RayHit2d {
 pub fn register(registry: &mut Registry) {
     registry.register::<Collider2d>("collider-2d");
     registry.register::<Character2d>("character-2d");
+    registry.register::<MoveIntent2d>("move-intent-2d");
 }
 
 /// The angle about Z of a quaternion.

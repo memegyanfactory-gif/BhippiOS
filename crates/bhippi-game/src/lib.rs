@@ -8,6 +8,7 @@ pub mod guidance;
 pub mod plan;
 pub mod player;
 pub mod project;
+pub mod templates;
 pub mod tools;
 pub mod typecheck;
 

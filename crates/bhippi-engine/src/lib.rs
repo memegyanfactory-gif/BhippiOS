@@ -32,5 +32,6 @@ pub fn registry() -> world::Registry {
     particles::register(&mut r);
     twod::register(&mut r);
     render::register(&mut r);
+    hud::register(&mut r);
     r
 }

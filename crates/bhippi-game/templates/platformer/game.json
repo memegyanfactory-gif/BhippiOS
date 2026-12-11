@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "name": "Platformer",
+  "dimension": "2d",
+  "start_scene": "scenes/main.scene.json",
+  "targets": [
+    "windows"
+  ],
+  "engine": "0.1.21",
+  "actions": {
+    "move_x": [
+      {
+        "device": "key_axis",
+        "negative": "a",
+        "positive": "d"
+      },
+      {
+        "device": "key_axis",
+        "negative": "left",
+        "positive": "right"
+      },
+      {
+        "device": "gamepad_axis",
+        "axis": "left_x"
+      }
+    ],
+    "jump": [
+      {
+        "device": "key",
+        "key": "space"
+      },
+      {
+        "device": "key",
+        "key": "up"
+      },
+      {
+        "device": "gamepad_button",
+        "button": "south"
+      },
+      {
+        "device": "touch",
+        "zone": [
+          0.5,
+          0.0,
+          0.5,
+          1.0
+        ]
+      }
+    ]
+  }
+}

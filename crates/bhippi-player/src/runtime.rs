@@ -160,6 +160,14 @@ impl Runtime {
                 bhippi_engine::twod::follow(&mut self.sim.world, dt);
             }
             self.particles.step(&self.sim.world, dt);
+            if let Some(hud) = self.hud.as_mut() {
+                for (_, t) in self.sim.world.query::<bhippi_engine::hud::UiText>() {
+                    if hud.set_text(&t.widget, &t.text).is_err() {
+                        continue;
+                    }
+                    let _ = hud.set_visible(&t.widget, t.visible);
+                }
+            }
             self.sim.step(1);
             self.audio.update(&mut self.sim.world);
             logs.append(&mut self.audio.errors);

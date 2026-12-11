@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "root": {
+    "id": "root",
+    "kind": "panel",
+    "anchor": "stretch",
+    "children": [
+      {
+        "id": "score",
+        "kind": "text",
+        "anchor": "top-left",
+        "offset": [
+          20,
+          16
+        ],
+        "text": "Score: 0",
+        "font_size": 22
+      },
+      {
+        "id": "message",
+        "kind": "text",
+        "anchor": "center",
+        "text": "",
+        "font_size": 32
+      }
+    ]
+  }
+}

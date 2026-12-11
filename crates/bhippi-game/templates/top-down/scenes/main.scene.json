@@ -1,0 +1,196 @@
+{
+  "version": 1,
+  "entities": [
+    {
+      "id": 1,
+      "name": "camera",
+      "components": {
+        "transform": {},
+        "camera-2d": {
+          "view_height": 10,
+          "clear_color": [
+            0.18,
+            0.32,
+            0.2,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": 2,
+      "name": "player",
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            0,
+            0
+          ]
+        },
+        "sprite": {
+          "image": "assets/tiles.png",
+          "grid": {
+            "columns": 4,
+            "rows": 1
+          },
+          "cell": 2,
+          "size": [
+            0.8,
+            0.8
+          ],
+          "order": 1
+        },
+        "rigid-body": {
+          "kind": "kinematic"
+        },
+        "collider-2d": {
+          "shape": {
+            "type": "circle",
+            "radius": 0.4
+          }
+        },
+        "character-2d": {
+          "mode": "top_down",
+          "speed": 4
+        },
+        "move-intent-2d": {}
+      }
+    },
+    {
+      "id": 10,
+      "name": "coin-1",
+      "components": {
+        "transform": {
+          "translation": [
+            3,
+            0,
+            0
+          ]
+        },
+        "sprite": {
+          "image": "assets/tiles.png",
+          "grid": {
+            "columns": 4,
+            "rows": 1
+          },
+          "cell": 3,
+          "size": [
+            0.6,
+            0.6
+          ]
+        }
+      }
+    },
+    {
+      "id": 11,
+      "name": "coin-2",
+      "components": {
+        "transform": {
+          "translation": [
+            -3,
+            2,
+            0
+          ]
+        },
+        "sprite": {
+          "image": "assets/tiles.png",
+          "grid": {
+            "columns": 4,
+            "rows": 1
+          },
+          "cell": 3,
+          "size": [
+            0.6,
+            0.6
+          ]
+        }
+      }
+    },
+    {
+      "id": 12,
+      "name": "coin-3",
+      "components": {
+        "transform": {
+          "translation": [
+            0,
+            -3,
+            0
+          ]
+        },
+        "sprite": {
+          "image": "assets/tiles.png",
+          "grid": {
+            "columns": 4,
+            "rows": 1
+          },
+          "cell": 3,
+          "size": [
+            0.6,
+            0.6
+          ]
+        }
+      }
+    },
+    {
+      "id": 13,
+      "name": "coin-4",
+      "components": {
+        "transform": {
+          "translation": [
+            4,
+            3,
+            0
+          ]
+        },
+        "sprite": {
+          "image": "assets/tiles.png",
+          "grid": {
+            "columns": 4,
+            "rows": 1
+          },
+          "cell": 3,
+          "size": [
+            0.6,
+            0.6
+          ]
+        }
+      }
+    },
+    {
+      "id": 14,
+      "name": "coin-5",
+      "components": {
+        "transform": {
+          "translation": [
+            -4,
+            -3,
+            0
+          ]
+        },
+        "sprite": {
+          "image": "assets/tiles.png",
+          "grid": {
+            "columns": 4,
+            "rows": 1
+          },
+          "cell": 3,
+          "size": [
+            0.6,
+            0.6
+          ]
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "score-text",
+      "components": {
+        "ui-text": {
+          "widget": "score",
+          "text": "Coins: 0 of 5"
+        }
+      }
+    }
+  ]
+}

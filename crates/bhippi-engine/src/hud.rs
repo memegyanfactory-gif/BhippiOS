@@ -13,7 +13,35 @@
 
 use std::collections::HashMap;
 
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
 use crate::files::kinds::{Anchor, UiFile, UiKind, UiNode};
+
+/// A HUD widget's text set from a script: put it on any entity
+/// (`engine.set(id, "ui-text", { widget: "score", text: "Score: 3" })`);
+/// the player shows it on the HUD after the step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct UiText {
+    /// The widget's id in `ui/hud.ui.json`.
+    pub widget: String,
+    pub text: String,
+    /// Hide the widget (and what is inside it) when false.
+    pub visible: bool,
+}
+
+impl Default for UiText {
+    fn default() -> Self {
+        Self { widget: String::new(), text: String::new(), visible: true }
+    }
+}
+
+impl crate::world::SceneComponent for UiText {}
+
+pub fn register(registry: &mut crate::world::Registry) {
+    registry.register::<UiText>("ui-text");
+}
 
 /// Measures text in points: (width, height) for `text` at `font_size`.
 pub trait TextMeasure {
