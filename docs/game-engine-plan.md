@@ -1,8 +1,8 @@
 # Bhippi Game Engine — plan
 
-**Status: PLANNING DONE, BUILDING NOT STARTED.** Phase G0 is next (§17).
+**Status (2026-12-11): BUILDING.** G0 done; G1 15 of 16 (exit gate waits for the owner); G2 in progress: G2.0–G2.2 ticked, G2.3–G2.6 implemented and waiting for their test pass, G2.7 (physics) being written. §17.0 is the live table.
 Written 2026-12-09, rewritten 2026-12-10 after the owner's decisions and eight research passes.
-Added 2026-12-11: the production renderer (CPU, GPU, CPU+GPU path tracer), §13A and phases RT0–RT7 in §17.10.
+Added 2026-12-11: the production renderer (§13A, phases RT0–RT7), hair and fur (§13B, HR1–HR4), particles and effects (§13C, VX1–VX4), physics and simulation (§13D, PX1–PX5), how the agent sees (§6.4), the coverage map (§1.3) and the speed rules (§16.5).
 Companion plans: [`docs/mac-plan.md`](mac-plan.md) (everything about macOS and iOS), [`docs/ui-fixes-plan.md`](ui-fixes-plan.md) (app polish done before engine work).
 
 How progress is shown: every piece of work in this file is a checkbox. `- [ ]` is not done, `- [x]` is done and verified (§0.3 says what "verified" means). The phase table in §17.0 is the one-glance summary. Open this file at any time to see exactly what is finished.
@@ -84,13 +84,41 @@ Each requirement has an ID. Phases refer to these IDs; a requirement is ticked o
 | R19 | Fast, AI-understandable, reliable; each piece the best we can make | §4, §16 | all |
 | R20 | Free, nothing extra to install | §4 | all |
 | R21 | Own production renderer in Rust: path tracer on CPU, GPU (CUDA when present) or both together; film features (caustics, volumes, hair, subsurface, AOVs, denoise, bloom); every setting reachable by agents | §13A | RT0–RT7 |
+| R22 | Full hair and fur system: grooming, simulation, real-time and final rendering, levels of detail down to phones | §13B | HR1–HR4 |
+| R23 | Advanced particles and effects: node graph, CPU and GPU, millions of particles, 2D and 3D, readable by agents | §13C | G2, VX1–VX4 |
+| R24 | Advanced physics and simulation: joints, ragdolls, cloth, ropes, soft bodies, vehicles, destruction, liquids, smoke and fire | §13D | G2, PX1–PX5 |
 
 - [ ] R1 · - [ ] R2 · - [ ] R3 · - [ ] R4 · - [ ] R5 · - [ ] R6 · - [ ] R7 · - [ ] R8 · - [ ] R9 · - [ ] R10
-- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21
+- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21 · - [ ] R22 · - [ ] R23 · - [ ] R24
 
 ### 1.2 Honest scale
 
 Unreal, Unity, Blender and Maya are each thousands of person-years. "Everything they have" is the destination. The phases put the AI loop and a playable, exportable game first (G0–G2), then the creation suite (G3), then depth. Every phase ends in something the owner can use.
+
+### 1.3 Coverage map (is anything a professional would look for missing?)
+
+The aim is one program that covers what people today use several for. This table is the check: every area has a home in this plan, or is listed as a gap. "Best in the world" is a goal we measure towards (budgets, benches, the owner's eye), never a claim made without numbers.
+
+| Area (what people use today) | Here | Phases |
+|---|---|---|
+| Polygon and curve modelling, modifiers, booleans (Blender, Maya) | §10 | G3, G7 |
+| Procedural nodes for geometry, scatter, assemblies (Houdini, Geometry Nodes) | §10.1a | G3, G7 |
+| Sculpting (ZBrush) | §10.2 | G7 |
+| UVs, baking, texture painting, smart materials (Substance Painter) | §10.3 | G3, G7 |
+| Materials and shader graphs, MaterialX, OpenPBR | §13, §13A | G7, RT3 |
+| Rigging and animation, retargeting, motion capture | §10.2, §13 | G5 |
+| Hair and fur (XGen, Blender hair) | §13B | HR1–HR4 |
+| Particles and effects (Niagara, VFX Graph) | §13C | VX1–VX4 |
+| Physics, cloth, soft bodies, vehicles, destruction | §13D | PX1–PX3 |
+| Liquids, smoke, fire, ocean (Houdini, Mantaflow) | §13D.3 | PX4–PX5 |
+| Final rendering (Arnold, Redshift, Cycles) | §13A | RT0–RT7 |
+| Real-time rendering and a game engine (Unreal, Unity) | §13, §5 | G2–G8 |
+| 2D art, animation and 2D games (Aseprite, Spine) | §11 | G2–G5 |
+| File formats in and out | §9.3 | G1, G3 |
+| Asset library | §12 | G3 |
+| Terrain and foliage | §13, G3.25 | G3, G7 |
+| Audio | §13 | G2+ |
+| **Gaps, not yet planned in detail** (each gets a section before work starts, rule 9): a node compositor for rendered layers; a cinematics timeline (cameras, cuts, cutscenes); camera tracking from video; a video editor; CAD import (STEP); an add-on API for users' own tools | G8+ list | G8+ |
 
 ---
 
@@ -120,9 +148,10 @@ Unreal, Unity, Blender and Maya are each thousands of person-years. "Everything 
 |---|---|
 | Pane | **Game** (`PaneTab::Game`, key `game`, icon `Gamepad`) |
 | Settings page | **Settings › Game engine** (`game.*` keys) |
-| Agent tools | `game_*`, `scene_*`, `model_*`, `paint_*`, `draw_*`, `asset_*`, `library_*`, `render_*`, `engine_docs` (seen as `mcp__bhippi__…`) |
+| Agent tools | `game_*`, `scene_*`, `model_*`, `paint_*`, `draw_*`, `asset_*`, `library_*`, `render_*`, `groom_*`, `vfx_*`, `physics_*`, `sim_*`, `engine_docs` (seen as `mcp__bhippi__…`) |
 | Viewer | `model_view.rs`, `FileKind::Model3D`, smoke keys `viewer-*` |
-| Smoke keys | `pane-game-*`, `viewer-*`, `model-*`, `paint-*`, `draw-*`, `render-*` |
+| Smoke keys | `pane-game-*`, `viewer-*`, `model-*`, `paint-*`, `draw-*`, `render-*`, `groom-*`, `vfx-*` |
+| Hair, effects, simulation | files `grooms/*.groom.json`, `vfx/*.vfx.json`; crate `bhippi-sim`; viewport modes **Groom** and **Effects** |
 | Production renderer | **Bhippi Render**: crate `bhippi-render`, settings files `render/*.render.json`, viewport mode **Rendered**, panel **Render** |
 | Project marker | `game.json` at the project root |
 | Words in the UI | "game", "scene", "play", "asset", "library". Never "level editor", "Unity", "Unreal" |
@@ -155,6 +184,7 @@ Kept to a few crates so the workspace stays fast to build on a weak machine; eac
 | `bhippi-geom` | Creation suite core: n-gon mesh kernel, modifiers, booleans, subdivision, curves, sculpt, UVs, bake, paint layers, rigging, 2D raster/vector, command system and history, checks |
 | `bhippi-formats` | Readers/writers: glTF/GLB, FBX, OBJ, STL, PLY, 3MF, USD, COLLADA, VOX, VRM, BVH, **Alembic (our own)**, **.blend (our own semantic layer)**, textures (EXR, HDR, KTX2, DDS, Basis), 2D (Aseprite, Tiled, SVG, PSD) |
 | `bhippi-render` | Production renderer (§13A): path tracer kernel, BVH, CPU / wgpu / CUDA / hybrid devices, film and AOVs, denoiser, colour, film effects, image output |
+| `bhippi-sim` | Our solvers (§13D): constraint core for cloth, soft bodies, ropes and hair rods; liquid, smoke and fire solvers; caches. Used by the engine and the suite |
 | `bhippi-governor` | Hardware detection, live load sampling, budgets, job objects, power/thermal (Windows now; macOS in mac-plan) |
 | `bhippi-player` | Binary: runs a game. Modes: editor-hosted (frames to the pane), headless (tests), standalone (exported games) |
 | `bhippi-game` | Host side, no UI: project detection, plan ledger, player and worker processes, frame transport, library, export, the Blender bridge |
@@ -193,6 +223,8 @@ my-game/
   scripts/*.ts          gameplay code
   ui/*.ui.json          HUD and menus
   materials/*.mat.json
+  grooms/*.groom.json   hair and fur (§13B)
+  vfx/*.vfx.json        particle effects (§13C)
   render/*.render.json  production render settings (§13A.6)
   renders/              rendered images (kept or ignored: the user's choice)
   assets/models|textures|audio|sprites|tiles|fonts/
@@ -249,6 +281,10 @@ Setting: **Settings › Game engine › System load limit**, default **80%**, ra
 | Gate | `game_phase_check` (runs the gate, §7.5) and `game_phase_complete` (only succeeds if the check passed) |
 | Assets | `model_run`, `paint_run`, `draw_run` (command lists), `asset_import`, `asset_inspect`, `asset_render`, `library_search`, `library_add`, `blender_run` (only after the user asked, §10.5) |
 | Lighting | `environment_set`, `lighting_bake` |
+| Hair | `groom_run`, `groom_inspect` (§13B.3) |
+| Effects | `vfx_run`, `vfx_inspect` (§13C.4) |
+| Physics and simulation | `physics_inspect`, `sim_run`, `sim_bake`, `sim_inspect` (§13D.5) |
+| Seeing | `scene_describe` and the options of `game_screenshot` (§6.4) |
 | Render | `render_devices`, `render_preset_list`, `render_settings_get`, `render_settings_set`, `render_estimate`, `render_start`, `render_status`, `render_pause`, `render_resume`, `render_stop`, `render_result`, `render_compare` (§13A.8) |
 | Ship | `game_export { target }` |
 
@@ -268,6 +304,38 @@ Setting: **Settings › Game engine › System load limit**, default **80%**, ra
 - Same seed + same input = same result (physics `enhanced-determinism`, seeded scripts).
 - Outputs are short by default and paged; big results go to a file the tool names.
 - The agent edits scripts and JSON with its normal file tools; the engine validates on save and reports errors on the next tool call.
+
+### 6.4 How the agent sees (pictures and numbers, always both)
+
+An agent cannot watch the screen. Every domain therefore gives it a **picture made for a model to read** and the **same facts as numbers**, so providers with and without vision both work.
+
+| Need | Tool and option |
+|---|---|
+| What is in the scene, in words | `scene_describe`: entities in view with stable IDs, size in metres, position, distance, what hides what, screen boxes; short and paged |
+| A look from the right side | `game_screenshot { view }`: game camera, top, front, side, a four-view sheet, or framed on an entity |
+| Knowing which thing is which | `labels: true` draws each entity's ID beside it, so the agent can say "move 14 left" without guessing |
+| Hidden structure | `overlay`: wireframe, colliders, contacts and joints, skeleton, bounds, light shapes, hair guides, particle bounds, UV checker, overdraw |
+| Motion in one image | `contact_sheet { frames, every }`: the same view at evenly spaced times on one sheet (animation, physics, effects, hair) |
+| Small details | `zoom { region }` or `zoom { entity }` at full resolution |
+| Is it right? | `render_compare`, and the QA visual comparison with reference images (§7.6) |
+| Facts per domain | `asset_inspect`, `groom_inspect`, `vfx_inspect`, `physics_inspect`, `sim_inspect`, `render_result`, `game_perf`, `game_query` |
+
+Rules: screenshots are sized for models (default long side 1024 px, larger on request); every picture comes with a one-line caption of what it shows; every run tool returns the frame number and state hash so the agent knows *when* it is looking.
+
+### 6.5 Known ways agents go wrong, and the guard for each
+
+| Mistake | Guard |
+|---|---|
+| Invents a component, setting or node name | Schemas, `engine_docs`, `did_you_mean` on every error |
+| Wrong scale or axis (a 100 m chair, a model on its side) | Units and axes fixed in `engine_docs` (U26); validator flags sizes that cannot be right; importers fix axes and units |
+| Says "done" without looking | Gates need recorded screenshots and passing tests (§7.5); only the verifier sets `passed` |
+| Loses track in a long task | `game_status` gives phase, next task and failing checks at any time (§6.1) |
+| Floods its own context | Short, paged outputs; big results to a named file |
+| Physics explodes or things fall through the floor | Physics lints and `physics_inspect` with the fix named (§13D.5) |
+| Effects or hair far over budget | Budgets in the asset gate; `vfx_inspect` and `groom_inspect` show cost per tier |
+| Starts a job the machine cannot carry | Tools refuse with the reason; `game_perf` and `render_estimate` say what fits (§5.6) |
+| Breaks something that worked | Locked tests, replays, golden images run at every gate |
+| Two agents edit the same file | Files are text with stable IDs; `scene_patch` is by ID and reports conflicts instead of overwriting |
 
 ---
 
@@ -501,8 +569,9 @@ Templates: 2D platformer, top-down adventure, endless runner, match-three, tower
 | Environment | static sky | atmosphere, terrain LOD, foliage instancing, water | volumetric clouds, ocean |
 | Materials | PBR + maps | shader graph, instances, OpenPBR, MaterialX import | subsurface, hair, MaterialX export |
 | Animation | skinning, clips, crossfade (our runtime) | blend trees, state machines, root motion, morphs, IK, events | retargeting at runtime, motion matching |
-| Physics | rapier3d bodies, colliders, raycasts, gravity, character controller | joints, triggers, layers, CCD, ragdolls | vehicles, soft body, destruction |
-| Particles | CPU presets (fire, smoke, sparks) | GPU particles, trails, collision | node VFX |
+| Physics (detail: §13D) | rapier3d bodies, colliders, raycasts, gravity, character controller | joints, triggers, layers, CCD, ragdolls, cloth, ropes | vehicles, soft body, destruction, liquids, smoke |
+| Particles (detail: §13C) | CPU presets (fire, smoke, sparks) | GPU particles, trails, collision, effect graphs | simulation-driven effects |
+| Hair and fur (detail: §13B) | — | grooms, strand simulation, strands and cards | a million strands, fur, feathers |
 | Audio | kira playback, 3D attenuation | buses, effects, streaming | HRTF (our node on `hrtf`), occlusion, adaptive music |
 | UI/HUD | widgets, anchors, text, images, buttons (taffy + parley) | flex/grid, themes, data binding, animation | rich text, world-space UI, accessibility |
 | Input | keyboard, mouse, gamepad, touch, action map | rebinding, gestures, haptics | — |
@@ -897,6 +966,182 @@ The CPU backend and the `wgpu` backend (Metal) are the Mac routes; CUDA does not
 
 ---
 
+## 13B. Hair and fur (R22, owner 2026-12-11)
+
+One hair system for everything: made in the suite (**Groom**), moved by our own solver, drawn by the real-time renderer in games and by the production renderer (§13A) in final images. Phases HR1–HR4 are in §17.11.
+
+### 13B.1 Parts
+
+| Part | What it is |
+|---|---|
+| Data | A groom is **strands**: curves with a root on a mesh, points, width, and per-strand and per-point attributes (colour, clump id, stiffness). A few thousand **guides** are styled and simulated; up to millions of **children** are made from them when drawn. Stored as `grooms/<name>.groom.json` (the node graph and settings, text) plus a binary strand cache in `.bhippi/cache` (rebuilt from the graph at any time) |
+| Groom graph | Non-destructive nodes like the rest of the suite (§10.1a): scatter roots (density, masks, painted maps) → guides (from brushes, curves or a mesh) → interpolate children → length → clump → curl → noise/frizz → cut → part → width profile → colour (melanin and redness, or root-to-tip gradient, per-strand variation). Any value can come from a painted map |
+| Brushes (Groom mode) | Comb, cut, length, add, remove, smooth, puff, clump, part, with symmetry; each stroke is a recorded command, so the agent can do the same strokes by numbers |
+| Binding | Roots follow the skin: bound to the rest mesh by triangle and barycentric position, carried by skinning and blend shapes; re-bound by surface position after the mesh is edited |
+| Simulation | Our rod solver (§13D, shared with ropes): stretch, bend and twist per strand, so curls keep their shape; collisions with the body (capsules and signed-distance shapes); hair-on-hair by a density and velocity grid (volume kept, friction, clumping); wind and force fields; styling stiffness pulls towards the groomed pose. Guides are simulated, children follow |
+| Real-time drawing | Strands as thin camera-facing ribbons with a physically based hair shading model, self-shadowing through the hair (deep opacity), thin-strand anti-aliasing. Level-of-detail chain: all strands → fewer, thicker strands → **hair cards** (made automatically from the groom, with baked colour, alpha, depth, direction and id textures) → shell fur or a cap mesh on the lowest tier |
+| Final renders | The curve primitive and the hair shader of §13A (RT3.5): the same groom, the same colour inputs, so the game look and the rendered look agree |
+| In and out | Alembic curves (our reader, §9.4), USD curves, hair curves from `.blend` files; export the same; bake a simulation to a cache |
+
+### 13B.2 Settings (`hair` component on the character, and the groom file)
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `groom` | asset reference | — | Which groom |
+| `children` | 0–10,000,000 | 50,000 | Strands drawn at full detail |
+| `lod.bias` | 0.25–4 | 1 | Pushes the detail chain up or down |
+| `lod.cards_below_px` | pixels of screen height | 200 | Switch to cards when the head is smaller than this |
+| `width.root` / `width.tip` | mm | 0.08 / 0.03 | Strand thickness |
+| `shading.melanin` / `redness` / `roughness` | 0–1 | 0.5 / 0 / 0.3 | Natural hair colour and shine (or `shading.color` for dyed hair) |
+| `sim.enabled` | bool | true | |
+| `sim.guides` | 16–100,000 | 2,000 | Simulated strands |
+| `sim.points_per_strand` | 4–64 | 12 | |
+| `sim.stiffness.stretch` / `bend` / `twist` | 0–1 | 1 / 0.3 / 0.3 | |
+| `sim.style_hold` | 0–1 | 0.4 | Pull back to the groomed shape (hair spray) |
+| `sim.damping`, `sim.gravity_scale`, `sim.wind_scale` | 0–1, −10 to 10, 0–10 | 0.1, 1, 1 | |
+| `sim.self_collision` | `off` · `volume` | `volume` | Hair-on-hair by the grid |
+| `sim.substeps` | 1–16 | 2 | More = steadier with fast motion |
+| `sim.teleport_distance` | metres | 2 | A jump further than this resets the hair instead of whipping it |
+
+### 13B.3 For the agent
+
+- `groom_run` (command lists: graph edits and brush strokes), `groom_inspect` (strand and guide counts, length histogram, scalp coverage, strands inside the body, cost per tier), presets in the library (short, long straight, wavy, curly, coiled, braids later, beard, eyebrows, lashes, short fur, long fur).
+- The agent sees a groom through a fixed four-view render plus the numbers; `engine_docs` recipes: "hairstyle from a reference image", "fur for an animal", "make hair cheap for phones".
+- Asset gate: strand budget per tier, no roots off the mesh, cards exist for the low tiers.
+
+### 13B.4 Proof
+
+Rod solver against known answers (a hanging strand's shape, a bent beam, a twisted rod unwinding, a helix keeping its curl); same seed → same motion; no strand passes through the head in a fixed head-shake test; real-time look compared with the path-traced look of the same groom; budgets in §16.3.
+
+---
+
+## 13C. Particles and visual effects (R23, owner 2026-12-11)
+
+One effects system from a few sparks on a phone to millions of particles on a desktop GPU, in 2D and 3D, editable as a node graph, and readable by an agent that cannot watch a video. Phases VX1–VX4 are in §17.12. G2.13 (CPU particles with presets) is the first slice of VX1.
+
+### 13C.1 Design
+
+- An effect is a file `vfx/<name>.vfx.json`: one or more **emitters**, each a small graph of **modules** in five stages: **Spawn → Initialise → Update → Events → Draw**. Text, schema, validator and `did_you_mean` like every file.
+- The graph compiles to a flat bytecode with two runners: a **CPU runner** (deterministic with the game seed; used for particles that matter to gameplay, on the web and on weak devices) and a **GPU runner** (compute shaders; millions of particles). Both must give the same picture on the parity tests; a module the GPU runner lacks keeps that emitter on the CPU with a note.
+- Particles carry typed attributes (position, velocity, age, life, size, colour, rotation, plus any the graph adds).
+- Every effect has a **budget** (most particles, most milliseconds) and a **significance** (how much it matters); when the frame is over budget the least significant effects thin out first. Nothing allocates while playing: pools are sized at load.
+
+### 13C.2 Modules (the target; each group is a task in §17.12)
+
+| Stage | Modules |
+|---|---|
+| Spawn | Rate, bursts, per distance moved, on event, from script; from shapes (point, box, sphere, cone, ring, line), mesh surfaces and vertices, skinned meshes, splines, volumes, other particles |
+| Initialise | Position, velocity (cone, radial, inherit from parent), life, size, colour, rotation, random ranges (seeded), sub-image |
+| Update | Gravity, drag, wind and the shared force fields (§13D), curl-noise turbulence, vortex, attractors and repellers, vector fields, orbit, size/colour/alpha over life and by speed, rotation, flipbook animation, kill volumes, follow a spline or a bone |
+| Collision | Analytic shapes, the depth buffer (GPU), a scene distance field (GPU), physics ray casts (CPU, exact); bounce, slide, stick, die; collision events |
+| Events | On spawn / death / collision: start another emitter, spawn decals, play a sound, call a script |
+| Draw | Billboards (facing, velocity-stretched), meshes, ribbons and trails, beams and lightning, decals, point lights, sprites with flipbooks and motion-vector blending, soft particles, lit particles (normal maps, six-direction lighting for smoke), shadows, distortion (heat haze), fog and volume injection |
+| Data in | Skeleton and sockets, physics queries, camera, textures and curves, audio levels, game values set from scripts |
+
+Later, with the simulation work (§13D): real-time smoke and fire on a grid, particle liquids with a smooth surface, weather kit (rain with splashes, snow, wind), debris and dust tied to destruction.
+
+### 13C.3 Pipeline
+
+- **Effects** editing in the viewport: the shared node editor, a timeline to scrub and loop, a stats strip (alive, spawned per second, milliseconds, overdraw), an overdraw heat view. UI rule 10 applies.
+- Flipbook baker: render any effect or simulation to a sprite sheet with motion vectors (for cheap smoke and explosions).
+- Final renders: particles go to the production renderer as points, instances or volumes (§13A); caches can be saved and replayed.
+
+### 13C.4 For the agent
+
+- `vfx_run` (command lists on the graph), library presets (fire, smoke, sparks, dust, explosion, magic, rain, snow, water splash, muzzle flash, trail, portal, impact).
+- **`vfx_inspect`** is how an agent "watches" an effect: a **contact sheet** (one image with the effect at evenly spaced times), plus numbers over time: alive count, bounds, mean colour and brightness, speed, cost, overdraw, and whether it ends or loops. Providers that cannot see images work from the numbers.
+- Lints: no life limit, unbounded spawn, bounds too small (effect would pop), over budget for the target tier, texture missing.
+
+### 13C.5 Proof
+
+CPU against GPU runner on every module; same seed → same particles on the CPU runner; known answers (a particle under gravity and drag follows the formula; spawn counts exact); golden contact sheets for every preset; budgets in §16.3 on desktop and on the phone tier.
+
+---
+
+## 13D. Physics and simulation (R24, owner 2026-12-11)
+
+Two layers that share code and scenes: **game physics** (real time, deterministic, in exported games) and **simulation in the suite** (high quality, baked: cloth, liquids, smoke, fire, destruction, for cutscenes and renders). Phases PX1–PX5 are in §17.13. G2.7 (the Rapier bridge with bodies, colliders, ray casts and characters) is the first slice of PX1.
+
+### 13D.1 Where it lives
+
+| Part | Place |
+|---|---|
+| Rigid bodies, joints, queries | `bhippi-engine::physics` on `rapier3d` / `rapier2d` (USE, §15), behind our own components so the solver can be replaced |
+| Our solvers | New crate **`bhippi-sim`**: one constraint core (particles, constraints, sub-steps, fixed order) used by cloth, soft bodies, ropes and hair rods; grid and particle solvers for liquids, smoke and fire. Used by the engine (real time) and the suite (baked) |
+| Caches | `.bhippi/sim/` while working; baked results as Alembic (meshes, points), VDB (volumes) or keyframes, saved under `assets/` |
+| Tools | `physics_inspect`, `sim_run`, `sim_bake`, `sim_inspect` (§13D.5) |
+
+### 13D.2 Game physics (real time)
+
+| Area | Features | Phase |
+|---|---|---|
+| Bodies and shapes | Dynamic, fixed, kinematic; box, sphere, capsule, cylinder, cone, convex hull, compound, triangle mesh, height field; automatic colliders (best-fit shape, hull, convex decomposition) | G2.7, PX1 |
+| Contacts | Friction and bounce materials with combine rules, continuous collision for fast bodies, sleeping, one-way platforms, contact and trigger events to scripts (enter, stay, exit, impulse) | PX1 |
+| Filtering | Named layers and a who-hits-whom table in the project settings | PX1 |
+| Joints | Fixed, hinge, slider, ball, generic six-axis, spring, distance; limits, motors, breaking force | PX1 |
+| Queries | Ray, shape sweep, overlap, closest point; batched; by layer | G2.7, PX1 |
+| Characters | Kinematic controllers (3D, platformer, top-down): steps, slopes, moving platforms, pushing | G2.7 |
+| Ragdolls | Built automatically from a skeleton with joint limits; blend from animation to ragdoll and back; powered ragdolls that follow animation (hit reactions, get up) | PX2 |
+| Cloth | Capes, skirts, flags, hair cards: stretch, bend, pins, body collision, self-collision, wind, tearing later | PX2 |
+| Ropes, chains, cables | The rod solver shared with hair; attach to bodies; cutting | PX2 |
+| Soft bodies | Jelly, tyres, flesh: volume-keeping deformables, coupled both ways with rigid bodies | PX2 |
+| Forces | Wind, radial, vortex, turbulence, gravity zones: one set of force fields shared by bodies, cloth, hair and particles | PX3 |
+| Water | Buoyancy and drag in water volumes; boats | PX3 |
+| Vehicles | Wheels by ray cast, suspension, tyre grip model, engine, gearbox, differential, steering help; car, truck and kart presets; simple aircraft and drones | PX3 |
+| Destruction | Objects pre-cut by our geometry kernel (cell patterns, glass, wood splinters), held by a bond graph that breaks under damage; debris budget and clean-up | PX3 |
+| World | Exact snapshot and restore (Stop, replays, later network rollback); moving origin for very large worlds; 2D has the same list on `rapier2d` | PX1, PX3, PX5 |
+
+**Project settings** (`physics` block in `game.json`; a scene may override):
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `gravity` | [x, y, z] m/s² | 9.81 downwards | |
+| `step_hz` | 30–240 | 60 | Fixed physics rate (§4 principle 5) |
+| `substeps` | 1–8 | 1 | Extra accuracy for stacks and fast things |
+| `solver_iterations` | 1–32 | 4 | |
+| `ccd` | bool | true | Stop fast bodies passing through thin walls (per body switch too) |
+| `sleep` | bool | true | Resting bodies cost nothing |
+| `layers` | list of names + table | `default`, `player`, `enemy`, `world`, `trigger` | Who collides with whom |
+| `max_bodies` | budget per tier | set by quality tier | The gate fails a scene over budget |
+| `deterministic` | bool | true | Same seed and input → same result (single fixed order) |
+
+### 13D.3 Simulation in the suite (baked, for cutscenes and renders)
+
+Solvers are nodes in the same graph system (§10.1a): sources, colliders and forces go in; meshes, points or volumes come out; results are cached per frame and can be scrubbed.
+
+| Solver | Features | Phase |
+|---|---|---|
+| Rigid bodies | Thousands of pieces, baked to keyframes; destruction shots | PX4 |
+| Cloth and soft bodies | High-resolution garments with robust collisions; pinning and stiffness painted as maps | PX4 |
+| Liquids | Particle-and-grid liquid solver on a sparse grid: emitters, obstacles, viscosity, surface tension; smooth surface mesh; foam, spray and bubbles | PX4 |
+| Smoke and fire | Gas solver on a sparse grid: buoyancy, swirl detail, burning with temperature; output as volumes for §13A | PX4 |
+| Ocean | Wave spectrum surface with foam; joins the water kit of RT5.7 | PX4 |
+| Hair | §13B, baked for shots | HR2 |
+| Sand, snow, mud | Grain and material-point solvers | PX5 |
+| Crowds | Many agents with avoidance and animation variety | PX5 |
+
+On the owner's PC these run on the CPU under the load limit (rule 10); GPU solvers come in PX5 with CPU parity tests.
+
+### 13D.4 Rules that keep physics trustworthy
+
+1. **Fixed step, fixed order, no shortcuts that change results**: the same seed and input give the same state hash (the G2.6 hash) on every run.
+2. **One metre is one unit**, and masses are in kilograms; the validator flags sizes and masses that cannot be right.
+3. **Our solvers never blow up silently**: a non-finite value or runaway energy stops that object, reports it by name and suggests the fix.
+4. **Real time and baked agree in kind**: the same cloth settings give the same sort of cloth in both, differing in detail only.
+
+### 13D.5 For the agent
+
+- **`physics_inspect`**: bodies (awake / asleep), contacts, deepest overlap, fastest body, energy over the last second, joints under strain, anything unstable, cost per step. Screenshots can show colliders, contacts, joints and forces as an overlay (§6.4).
+- **Lints** at validate time, each with the fix: rigid body with no collider; triangle-mesh collider on a moving body; non-uniform scale on a sphere or capsule; mass ratio over 1:1000 across a joint; collider far bigger or smaller than its mesh; joint with a missing end; fast thin body without continuous collision; scene over the body budget.
+- `sim_run { frames }` steps a suite simulation and returns numbers; `sim_bake` writes the cache; `sim_inspect` gives volume kept (liquids), particles escaped, deepest penetration (cloth), time per frame, and a contact sheet.
+- Recipes in `engine_docs`: a door on a hinge, a rope bridge, a cape, a ragdoll on death, a drivable car, a breakable wall, pouring water into a glass, a campfire, a flag.
+
+### 13D.6 Proof
+
+Known answers (free fall, pendulum period, bounce heights from restitution, the slope angle where friction gives way, a floating box's waterline, a hanging rope's curve, liquid volume kept, gas rising at the expected rate for a set buoyancy); stability (a tower of ten boxes stands for a minute; a 1,000-body pile comes to rest); determinism by state hash; snapshot → steps → restore → same steps → same hash; no cloth through the body in a fixed animation set; budgets in §16.3.
+
+---
+
 ## 14. Play and export (R16, R17)
 | Target | Play inside Bhippi | Export | Phase |
 |---|---|---|---|
@@ -920,8 +1165,10 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 | Windowing for exported games | USE | `winit` (Apache) — mac-plan covers iOS shell |
 | Entity/scene core | **WRITE** | our world: sparse sets + scene tree, change ticks, schemas |
 | Physics | USE | `rapier3d`, `rapier2d` 0.36 (Apache), `enhanced-determinism` |
-| Fluids | USE (later) | `salva3d` (Apache) |
-| Cloth, soft body, hair | **WRITE** | XPBD, projective dynamics, discrete elastic rods |
+| Fluids | USE (later) for real-time particle liquids; **WRITE** the suite's sparse-grid liquid and gas solvers | `salva3d` (Apache); ours in `bhippi-sim` (PX4) |
+| Cloth, soft body, hair, ropes | **WRITE** | `bhippi-sim`: XPBD, projective dynamics, elastic rods (§13B, §13D) |
+| Ragdolls, vehicles, destruction, buoyancy, force fields | **WRITE** on Rapier bodies and joints | ours (§13D) |
+| Particle and effects system, groom system | **WRITE** | ours (§13C, §13B) |
 | Audio | USE | `kira` 0.12, `cpal` 0.18 (MIT/Apache); decoding `symphonia` (MPL, unmodified) |
 | HRTF, Doppler | **WRITE** node on `hrtf` (MIT) | |
 | Animation runtime + compression | **WRITE** | own sampler, blend trees, state machines; curve compression after ACL (MIT) ideas |
@@ -1008,6 +1255,13 @@ Before a phase starts, its exit-gate tests are written and listed under the phas
 | Boolean on 100k-tri meshes | < 250 ms |
 | Auto-unwrap 100k tris | < 2 s |
 | Idle editor | 0% GPU (no redraws) |
+| Physics: 5,000 awake rigid bodies | ≤ 4 ms per step |
+| Cloth: 10,000 vertices, real time | ≤ 2 ms per step |
+| Hair: 2,000 guides × 12 points simulated | ≤ 2 ms per step |
+| Hair: 100,000 strands drawn | frame cap held on a desktop GPU |
+| Particles: 10,000 on the CPU runner | ≤ 1 ms per frame |
+| Particles: 1,000,000 on the GPU runner | frame cap held on a desktop GPU |
+| Effects, hair, physics while nothing moves | no cost (asleep, culled or paused) |
 | Render: device detection | < 300 ms first time, cached after |
 | Render: live preview, first pixels after a camera move (1 M triangles) | < 100 ms |
 | Render: BVH build, 10 M triangles, `balanced` | < 3 s on this PC's CPU |
@@ -1021,6 +1275,18 @@ Before a phase starts, its exit-gate tests are written and listed under the phas
 ### 16.4 Engine-work QA levels
 The same levels as §7.6 apply to building the engine itself: Level 1 for ordinary tasks; **Level 2 (fresh-context review) for every phase exit and every new file reader, kernel op or public API**; Level 3 before any release that includes engine features.
 
+### 16.5 Speed rules for all engine code
+
+Rust makes speed possible; these rules make it happen.
+1. **A budget before the code.** Every hot path has a row in §16.3 and a bench; a change that breaks a budget fails the check like a failing test.
+2. **Measure, then tune.** No speed claim without a number in §20, taken on a quiet machine, with the machine named.
+3. **Data laid out for the processor.** Hot loops run over flat arrays, not trees of pointers; no allocation per frame, per ray, per particle or per step (pools and arenas).
+4. **Use every core, inside the load limit.** Work is split into jobs sized by the governor; results must not depend on thread count where determinism is promised.
+5. **SIMD where it pays**, chosen at run time with a plain fallback, and tested to give the same answers.
+6. **Do nothing when nothing changes.** Change ticks, caches by content hash, render on change, sleeping bodies, culled effects.
+7. **Do less with distance.** Levels of detail for meshes, hair, effects, physics and animation, with per-tier budgets.
+8. **The agent's loop is part of speed.** Tools answer fast and small; nothing the agent does compiles Rust (principle 3).
+
 ---
 
 ## 17. Phases and tasks
@@ -1030,7 +1296,7 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 |---|---|---|---|---|
 | G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
 | G1 | 3D file viewer | M | 15 / 16 | **In progress**: G1.5 waits for the G2 project layout; the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
-| G2 | Engine core, Game pane, AI loop | XL | 3 / 31 | **In progress** |
+| G2 | Engine core, Game pane, AI loop | XL | 3 / 31 | **In progress** (2026-12-11): G2.3–G2.6 implemented, ticked after their combined test pass; G2.7 physics bridge being written |
 | G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
 | G5 | Characters and effects | XL | 0 / 14 | Not started |
@@ -1045,8 +1311,21 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 | RT5 | Renderer: caustics, many lights, dispersion | XL | 0 / 9 | Not started |
 | RT6 | Renderer: outputs, denoise, colour, film effects | L | 0 / 11 | Not started |
 | RT7 | Renderer: speed, scale, use everywhere | L | 0 / 9 | Not started |
+| HR1 | Hair: groom core | L | 0 / 8 | Not started |
+| HR2 | Hair: simulation | L | 0 / 7 | Not started |
+| HR3 | Hair: games on every device | L | 0 / 7 | Not started |
+| HR4 | Hair: depth | L | 0 / 6 | Not started |
+| VX1 | Effects: core (CPU) | M | 0 / 8 | Not started (G2.13 is its first slice) |
+| VX2 | Effects: GPU and full modules | L | 0 / 9 | Not started |
+| VX3 | Effects: editing and pipeline | M | 0 / 7 | Not started |
+| VX4 | Effects: simulation-driven | L | 0 / 6 | Not started |
+| PX1 | Physics: game physics complete | L | 0 / 12 | Not started (G2.7 is its first slice) |
+| PX2 | Physics: characters and soft things | XL | 0 / 9 | Not started |
+| PX3 | Physics: vehicles, forces, water, destruction | XL | 0 / 9 | Not started |
+| PX4 | Physics: simulation in the suite | XL | 0 / 9 | Not started |
+| PX5 | Physics: scale | XL | 0 / 7 | Not started |
 
-Update the counts whenever a task is ticked. G4–G8 tasks are outlines; before starting such a phase, expand its tasks to the detail of G1–G3 and get the owner's OK (rule 9).
+Update the counts whenever a task is ticked. Order: finish G2 first (the AI loop and a playable game are what everything else is tested through). The RT, HR, VX and PX tracks then run beside G3–G7 as helpers allow; the owner sets which goes first. G4–G8 tasks, and the one-line tasks in the HR, VX and PX tracks, are outlines; before starting such a phase, expand its tasks to the detail of G1–G3 and get the owner's OK (rule 9).
 
 ### 17.1 G0 — Spikes and measurements
 Goal: answer the unknowns with numbers before committing to designs. Spike code lives in `spikes/` and is not shipped.
@@ -1107,7 +1386,7 @@ Exit gate: the G1 acceptance list passes; owner checks the look on their own mod
 - [ ] **G2.6** Fixed timestep, seeded RNG, frame stepping, state hash.
   Implemented (2026-12-11): `crates/bhippi-engine/src/sim.rs`: `FixedClock` (fixed steps, at most 8 per frame, long stalls dropped, blend factor), `Rng` (our xoshiro256** seeded through splitmix64; `next_f64` for scripts' `Math.random`, unbiased `below`), `state_hash` (FNV-1a over the canonical scene text), `Sim` (systems at the fixed step, exact `step(n)`, `run_for`). Tests written (same seed → same hash after 10,000 steps, stepping exact, clock, random numbers); they run in the combined pass, then this box is ticked.
 - [ ] **G2.7** Physics bridge (rapier3d + rapier2d), colliders, raycasts, character controllers (3D, platformer, top-down).
-  3D part implemented (2026-12-11): `crates/bhippi-engine/src/physics.rs` on `rapier3d` 0.36 (`enhanced-determinism`, Apache-2.0): components `rigid-body`, `collider` (box, sphere, capsule, cylinder) and `character` with schemas; `Physics3d` syncs through change ticks, moves characters by `MoveIntent` (Rapier's kinematic controller: gravity, slope limit, auto-step, ground snap, jump), steps and writes poses back; `raycast` returns the entity, distance and normal. Tests written (a dropped box rests within 2 s and a ray finds it; a character walks, stops and holds a 20° slope; removal; bad values). The 2D part (`rapier2d`, platformer and top-down) is next. Tests run in the combined pass.
+  3D part implemented (2026-12-11): `crates/bhippi-engine/src/physics.rs` on `rapier3d` 0.36 (`enhanced-determinism`, Apache-2.0): components `rigid-body`, `collider` (box, sphere, capsule, cylinder) and `character` with schemas; `Physics3d` syncs through change ticks, moves characters by `MoveIntent` (Rapier's kinematic controller: gravity, slope limit, auto-step, ground snap, jump), steps and writes poses back; `raycast` returns the entity, distance and normal. Tests written (a dropped box rests within 2 s and a ray finds it; a character walks, stops and holds a 20° slope; removal; bad values). 2D part (2026-12-11): `crates/bhippi-engine/src/physics2d.rs` on `rapier2d` 0.36 (`enhanced-determinism`): `collider-2d` (box, circle, capsule), `character-2d` in platformer mode (gravity, run, jump, slopes, steps) or top-down mode (any direction, no gravity), `Physics2d` with the same sync and write-back, 2D raycasts. Tests written (a platformer runs, stops and jumps back to the floor; a top-down character moves freely and a wall stops it). All physics tests run in the combined pass, then this box is ticked.
 - [ ] **G2.8** Script host: QuickJS, sandbox limits, seeded APIs, `engine.d.ts` generation, hot reload with state kept.
 - [ ] **G2.9** Type-check + transpile pipeline (G0.6 decision); errors to the agent.
 - [ ] **G2.10** Input actions (keyboard, mouse, gamepad, touch).
@@ -1179,6 +1458,7 @@ Exit gate: a user changes a HUD label, moves a platform and swaps a mesh without
 ### 17.6 G5 — Characters and effects (outline)
 - [ ] G5.1 Skeletons, auto weights, weight paint · - [ ] G5.2 IK/FK, constraints, shape keys, humanoid rig · - [ ] G5.3 Animation editor (timeline, curves, dope sheet, layers) · - [ ] G5.4 Retargeting, BVH/FBX mocap · - [ ] G5.5 Runtime blend trees, state machines, root motion · - [ ] G5.6 Ragdolls, joints · - [ ] G5.7 Cloth (XPBD) and bake · - [ ] G5.8 GPU particles, trails · - [ ] G5.9 Navmesh and agents · - [ ] G5.10 Full UI layout · - [ ] G5.11 2D skeletal with mesh deform · - [ ] G5.12 2D lights, auto-tiling, iso/hex, 2D paths · - [ ] G5.13 Auto-rig the owner's base meshes · - [ ] G5.14 Third-person template
 Exit gate: third-person template with an animated, ragdolling character and pathfinding enemies at the frame cap.
+Detail for G5.6 (ragdolls) and G5.7 (cloth) is PX2 in §17.13; for G5.8 (GPU particles, trails) it is VX2 in §17.12. A G5 box is ticked when the matching PX/VX tasks are.
 
 ### 17.7 G6 — Mobile and web export (outline)
 - [ ] G6.1 Android player build (cargo-ndk, GameActivity) · - [ ] G6.2 APK/AAB packaging, 16 KB pages · - [ ] G6.3 Run on emulator and USB from the pane · - [ ] G6.4 Web build (WASM, WebGPU, WebGL2 fallback), PWA · - [ ] G6.5 Texture compression per platform · - [ ] G6.6 Quality tiers per device · - [ ] G6.7 Touch controls kit · - [ ] G6.8 QuickJS Android bindings · - [ ] G6.9 Export tests · - [ ] G6.10 Docs
@@ -1188,7 +1468,7 @@ Exit gate: the G2 games run on the emulator, a real Android phone and a phone br
 - [ ] G7.1 Clustered lighting, shadow atlas · - [ ] G7.2 Probes and our lightmap baker · - [ ] G7.3 Post effects, TAA, upscaling · - [ ] G7.4 Atmosphere, terrain LOD, foliage, water · - [ ] G7.5 Shader graph, OpenPBR · - [ ] G7.6 MaterialX import (ours) · - [ ] G7.7 Sculpting · - [ ] G7.8 UV editor, UDIM · - [ ] G7.9 Full brush engine, painting, filters · - [ ] G7.10 Node materials · - [ ] G7.11 NURBS · - [ ] G7.12 Remaining modifiers · - [ ] G7.13 Golden-image suite · - [ ] G7.14 Docs · - [ ] G7.15 Object-aware materials (N3) · - [ ] G7.16 Assemblies, kits, splines (N5) · - [ ] G7.17 Graph baking and industry recipes (N7, N8)
 
 ### 17.9 G8+ — Advanced (each gets its own plan section first)
-Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruction, node VFX, visual scripting, XR, procedural geometry graph, fluids, hair, splats and point clouds, our own texture encoders, replacing bridges with our own code. (The path tracer moved out of this list on 2026-12-11: it is §13A and the RT phases below.)
+Real-time GI, meshlets, networking and rollback, visual scripting, XR, splats and point clouds, our own texture encoders, replacing bridges with our own code; and the gaps of §1.3: node compositor, cinematics timeline, camera tracking, video editor, CAD import, add-on API. (Vehicles, soft bodies, destruction, fluids, hair and node effects moved out on 2026-12-11 to §13B–§13D and their tracks.) (The path tracer moved out of this list on 2026-12-11: it is §13A and the RT phases below.)
 
 ### 17.10 RT0–RT7 — Production renderer (R21, §13A)
 
@@ -1310,6 +1590,114 @@ Exit gate: a 100-frame animation renders unattended with AOVs, Cryptomatte, deno
 
 Exit gate: budgets of §16.3 hold on RenderBench; three providers pass AI RenderBench; the owner signs off the look against their own reference renders.
 
+### 17.11 HR1–HR4 — Hair and fur (R22, §13B)
+
+Needs the node graph core (G3.31) and skinned characters (G5.1); HR1 can start once those exist. Tests with every task.
+
+**HR1 — Groom core**
+- [ ] **HR1.1** Strand data model, `*.groom.json` schema, binary strand cache, validator rules.
+- [ ] **HR1.2** Groom nodes: scatter roots, guides, interpolate children, length, clump, curl, noise, cut, part, width, colour; values from painted maps.
+- [ ] **HR1.3** Root binding to static and skinned meshes; re-bind after a mesh edit.
+- [ ] **HR1.4** In and out: Alembic curves, USD curves, `.blend` hair curves.
+- [ ] **HR1.5** Real-time strands: ribbons, hair shading model, self-shadowing, thin-strand anti-aliasing.
+- [ ] **HR1.6** `groom_run`, `groom_inspect`, ten starter presets, recipes in `engine_docs`.
+- [ ] **HR1.7** Groom mode brushes: comb, cut, length, add, remove, smooth, puff, clump, part, symmetry.
+- [ ] **HR1.8** Tests: graph replay gives the same strands; import/export round trips; golden four-view images; smoke keys `groom-*`.
+
+Exit gate: an agent makes five different hairstyles on a library head from reference images; the owner accepts the look.
+
+**HR2 — Hair that moves**
+- [ ] **HR2.1** Rod solver in `bhippi-sim` (stretch, bend, twist) with the known-answer tests of §13B.4.
+- [ ] **HR2.2** Collisions with the body (capsules, signed-distance shapes).
+- [ ] **HR2.3** Hair-on-hair by a density and velocity grid: volume, friction, clumping.
+- [ ] **HR2.4** Guides simulated, children follow; fewer guides with distance.
+- [ ] **HR2.5** Wind and force fields, style hold, teleport reset, animated characters.
+- [ ] **HR2.6** `hair` component settings (§13B.2), determinism, bake to cache.
+- [ ] **HR2.7** Tests and budgets into §20.
+
+Exit gate: long hair on a running, turning character stays out of the body, keeps its style and its curls, and meets the §16.3 budget.
+
+**HR3 — Hair in games on every device**
+- [ ] **HR3.1** Level-of-detail chain: fewer, thicker strands with distance. · - [ ] **HR3.2** Hair cards made from the groom with baked textures. · - [ ] **HR3.3** Shell fur and cap mesh for the lowest tier. · - [ ] **HR3.4** Phone and web tiers; strand budget in the asset gate. · - [ ] **HR3.5** Strand simulation on the GPU with CPU parity. · - [ ] **HR3.6** Production renderer hook-up (RT3.5) and a look-match test between real time and path traced. · - [ ] **HR3.7** Character template with hair.
+
+Exit gate: the same character keeps recognisably the same hair from the desktop tier down to a phone, inside each tier's budget.
+
+**HR4 — Depth**
+- [ ] **HR4.1** Braids, buns and tied styles; feathers. · - [ ] **HR4.2** Animal fur with painted groom maps; wet hair. · - [ ] **HR4.3** Correct blending of many thin strands (order-independent transparency). · - [ ] **HR4.4** Scale: a million strands and more. · - [ ] **HR4.5** AI GroomBench: ten hairstyles from reference images on three providers. · - [ ] **HR4.6** User guide.
+
+### 17.12 VX1–VX4 — Particles and visual effects (R23, §13C)
+
+VX1 follows G2.13 directly (it is the same code grown up); VX2 needs the compute path of the real-time renderer.
+
+**VX1 — Effects core (CPU)**
+- [ ] **VX1.1** `*.vfx.json` schema, stages, first module list, validator and lints (§13C.4).
+- [ ] **VX1.2** Bytecode and the CPU runner: deterministic, pooled, no allocation while playing.
+- [ ] **VX1.3** Modules: rate and burst spawn, shapes, initial values, gravity, drag, wind, size/colour/alpha over life, rotation.
+- [ ] **VX1.4** Drawing: billboards, stretched billboards, flipbooks, soft particles, sorting.
+- [ ] **VX1.5** Presets: fire, smoke, sparks, dust, rain, snow, explosion, magic, water splash, muzzle flash (ticks G2.13 with it).
+- [ ] **VX1.6** `vfx_run` and `vfx_inspect` (numbers over time and the contact sheet).
+- [ ] **VX1.7** The same system in 2D games.
+- [ ] **VX1.8** Tests of §13C.5 that apply; budgets into §20.
+
+Exit gate: an agent adds fitting effects to the four G2 games using only the tools, on a provider that sees images and on one that does not.
+
+**VX2 — GPU particles and the full module set**
+- [ ] **VX2.1** Bytecode to compute shaders; CPU/GPU parity tests. · - [ ] **VX2.2** Curl-noise turbulence, vortex, attractors, vector fields, orbit. · - [ ] **VX2.3** Collision: analytic shapes, depth buffer, scene distance field, physics ray casts. · - [ ] **VX2.4** Ribbons and trails, beams and lightning, mesh particles, decals, particle lights. · - [ ] **VX2.5** Events and sub-emitters; script and sound events. · - [ ] **VX2.6** Spawn from meshes, skinned meshes, splines, volumes. · - [ ] **VX2.7** Lit particles, six-direction smoke lighting, shadows, distortion. · - [ ] **VX2.8** Budgets, significance, per-tier scaling, culling, pre-warm. · - [ ] **VX2.9** Tests and budgets.
+
+Exit gate: a million particles with collision at the frame cap on a desktop GPU test machine (not a heavy run on the owner's PC), and the same effects scaled down correctly on the phone tier.
+
+**VX3 — Editing and pipeline**
+- [ ] **VX3.1** Effects editing in the viewport: node view, timeline, stats strip, overdraw view; smoke keys `vfx-*`. · - [ ] **VX3.2** Flipbook baker with motion vectors. · - [ ] **VX3.3** Data inputs: skeleton, physics, camera, textures, audio, script values. · - [ ] **VX3.4** Caches; particles to the production renderer. · - [ ] **VX3.5** Phone and web checks. · - [ ] **VX3.6** Recipes and VFXBench (ten effect briefs, three providers). · - [ ] **VX3.7** User guide.
+
+**VX4 — Effects driven by simulation**
+- [ ] **VX4.1** Real-time smoke and fire on a grid, drawn as volumes. · - [ ] **VX4.2** Real-time particle liquid with a smooth surface. · - [ ] **VX4.3** Fog and volume injection, lights in fog. · - [ ] **VX4.4** Debris and dust tied to destruction (PX3.5). · - [ ] **VX4.5** Weather kit: rain with splashes, snow, wind. · - [ ] **VX4.6** Tests.
+
+### 17.13 PX1–PX5 — Physics and simulation (R24, §13D)
+
+PX1 follows G2.7 directly. Our solvers are written to the papers in §22; no engine's code is used (rule 6).
+
+**PX1 — Game physics complete**
+- [ ] **PX1.1** Joints: fixed, hinge, slider, ball, six-axis, spring, distance; limits, motors, breaking.
+- [ ] **PX1.2** Triggers and contact events to scripts (enter, stay, exit, impulse).
+- [ ] **PX1.3** Layers and the who-hits-whom table; materials with combine rules.
+- [ ] **PX1.4** Continuous collision, sleeping, moving platforms, one-way platforms.
+- [ ] **PX1.5** Queries: ray, shape sweep, overlap, closest point; batched.
+- [ ] **PX1.6** Colliders made automatically: best-fit shape, hull, convex decomposition, triangle mesh, height field, compound.
+- [ ] **PX1.7** `physics` settings block (§13D.2) and scene overrides, in the schemas.
+- [ ] **PX1.8** Physics lints in the validator (§13D.5).
+- [ ] **PX1.9** `physics_inspect`, the debug overlay in screenshots, the instability detector.
+- [ ] **PX1.10** The same list in 2D.
+- [ ] **PX1.11** Exact snapshot and restore.
+- [ ] **PX1.12** Tests of §13D.6 that apply; budgets into §20.
+
+Exit gate: the physics puzzle template uses joints, triggers and layers; every known-answer test passes; an agent fixes three deliberately broken physics scenes using `physics_inspect` and the lints alone.
+
+**PX2 — Characters and soft things**
+- [ ] **PX2.1** `bhippi-sim` crate: constraint core (particles, constraints, sub-steps, fixed order) with tests.
+- [ ] **PX2.2** Ragdolls built from a skeleton; blend between animation and ragdoll.
+- [ ] **PX2.3** Powered ragdolls: follow animation, hit reactions, get up.
+- [ ] **PX2.4** Cloth: stretch, bend, pins, body collision, self-collision, wind (this is G5.7's detail).
+- [ ] **PX2.5** Ropes, chains and cables on the rod solver; cutting.
+- [ ] **PX2.6** Soft bodies that keep their volume.
+- [ ] **PX2.7** Two-way coupling between our solvers and rigid bodies.
+- [ ] **PX2.8** Painted pin and stiffness maps; presets (cotton, silk, leather, rubber, jelly).
+- [ ] **PX2.9** Tests and budgets.
+
+Exit gate: a caped character runs, is knocked down as a ragdoll and gets up, with a rope bridge and a soft ball in the scene, at the frame cap.
+
+**PX3 — Vehicles, forces, water, destruction**
+- [ ] **PX3.1** Shared force fields (wind, radial, vortex, turbulence, gravity zones) for bodies, cloth, hair and particles. · - [ ] **PX3.2** Buoyancy and drag in water volumes. · - [ ] **PX3.3** Vehicles: wheels, suspension, tyre model, engine, gearbox, differential; car, truck, kart presets. · - [ ] **PX3.4** Boats; simple aircraft and drones. · - [ ] **PX3.5** Destruction: pre-cut pieces, bond graph, damage, debris budget. · - [ ] **PX3.6** Breaking patterns for glass and wood at run time. · - [ ] **PX3.7** Moving origin for large worlds; bodies streamed in and out. · - [ ] **PX3.8** Racing and destruction templates. · - [ ] **PX3.9** Tests and budgets.
+
+Exit gate: a drivable car crosses a breakable wall and a river with a floating bridge in one scene, deterministic on replay.
+
+**PX4 — Simulation in the suite**
+- [ ] **PX4.1** Solvers as graph nodes, per-frame caches, timeline scrub, `sim_run`, `sim_bake`, `sim_inspect`. · - [ ] **PX4.2** Rigid-body shots baked to keyframes. · - [ ] **PX4.3** Liquid solver on a sparse grid: emitters, obstacles, viscosity, surface tension. · - [ ] **PX4.4** Liquid surface mesh; foam, spray, bubbles. · - [ ] **PX4.5** Smoke and fire solver; volumes out. · - [ ] **PX4.6** Ocean surface with foam. · - [ ] **PX4.7** High-resolution cloth and soft bodies. · - [ ] **PX4.8** Caches out as Alembic and VDB; rendered by §13A. · - [ ] **PX4.9** Known-answer tests (volume kept, rise rates) and reference shots.
+
+Exit gate: water poured into a glass, a campfire with smoke, and a collapsing tower are simulated, cached and rendered with §13A by an agent following recipes.
+
+**PX5 — Scale**
+- [ ] **PX5.1** GPU solvers (cloth, liquid, gas) with CPU parity. · - [ ] **PX5.2** Sand, snow and mud. · - [ ] **PX5.3** Rollback support for networking (snapshot, re-simulate). · - [ ] **PX5.4** Crowds. · - [ ] **PX5.5** Parallel rigid-body stepping that stays deterministic (re-check of G0.7 with the parallel feature). · - [ ] **PX5.6** SimBench (speed) and AI SimBench (ten briefs, three providers). · - [ ] **PX5.7** User guide.
+
 ---
 
 ## 18. Risks
@@ -1331,6 +1719,10 @@ Exit gate: budgets of §16.3 hold on RenderBench; three providers pass AI Render
 | CUDA / OptiX licence or driver limits | Driver loaded at run time only; U14 checked before any OptiX work; the wgpu backend covers every GPU without them |
 | GPU rendering against the 200 W rule | Watt cap in the governor (RT0.7); CPU-only by default on the owner's PC until it is proven |
 | No neural denoiser (D9) means more samples for clean images | Adaptive sampling, guiding, our regression denoiser; D15 is the owner's to change |
+| Four new tracks spread the work too thin | G2 finishes first; one track at a time per helper; every track's first phase gives something usable alone |
+| Our own solvers (cloth, rods, liquids) are hard to make stable | Known-answer tests first; the instability detector; fixed sub-steps; papers in §22; Rapier stays for rigid bodies |
+| Hair and effects too heavy for phones | Level-of-detail chains to cards and CPU runner; per-tier budgets enforced by the asset gate |
+| Agents cannot judge motion | Contact sheets and numbers over time (§6.4) |
 | Speed claims that are not true | Nothing stated without a §20 measurement; RenderBench on every release |
 
 ## 19. Unknowns register
@@ -1356,6 +1748,12 @@ Exit gate: budgets of §16.3 hold on RenderBench; three providers pass AI Render
 | U18 | Licences of public reference scenes | RT0.9 | open |
 | U19 | Licence of the sky-model data we would use for the physical sun and sky | RT3.9 | open |
 | U20 | Deep EXR writing with the `exr` crate | RT6.9 | open |
+| U21 | Which rod model gives stable curls at game step sizes | HR2.1 | open |
+| U22 | Strand drawing cost through wgpu on mid-range GPUs; best thin-strand anti-aliasing | HR1.5 | open |
+| U23 | A scene distance field for particle collision: cost to build and update | VX2.3 | open |
+| U24 | Rapier's parallel stepping and determinism together | PX5.5 | open |
+| U25 | Liquid and gas solver choices at the quality we want on the CPU under the load limit | PX4.3, PX4.5 | open |
+| U26 | Units and axis convention written once in `engine_docs` and checked against the code | G2.25 | open |
 
 ## 20. Measurements
 | Date | Item | Value | Machine | Notes |
@@ -1395,6 +1793,7 @@ Exit gate: budgets of §16.3 hold on RenderBench; three providers pass AI Render
 | 2026-12-10 | G0.4 decision: booleans use `manifold-rust` (pure Rust); zero failures in 1,000 cases | spike evidence |
 | 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
 | 2026-12-11 | **Production renderer added** (R21, D14, §13A, phases RT0–RT7): our own Rust path tracer on CPU, GPU (CUDA through the driver when present, wgpu on any GPU) and both together; caustics, volumes, hair, subsurface, AOVs, denoise, bloom; full settings reference and `render_*` tools. The path tracer left the G8+ list. D15 (non-neural denoiser) proposed, waits for the owner | owner |
+| 2026-12-11 | **Hair, effects, physics and simulation planned in full** (R22–R24; §13B, §13C, §13D; tracks HR, VX, PX; crate `bhippi-sim`); vehicles, soft bodies, destruction, fluids, hair and node effects left the G8+ list. Added §1.3 coverage map with named gaps, §6.4 how the agent sees, §6.5 agent mistakes and guards, §16.5 speed rules. Status header and G2 row brought up to date | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
 
 ## 22. Sources
@@ -1403,4 +1802,5 @@ Exit gate: budgets of §16.3 hold on RenderBench; three providers pass AI Render
 - Geometry: Manifold, manifold-rust, opensubdiv-rs, meshoptimizer, uvunwrap, obvhs, curvo, truck, faer, parry; papers: LSCM, ABF++, SLIM, OptCuts, Instant Meshes, bone heat, XPBD, FABRIK.
 - Runtime: wgpu 31 docs, Rapier determinism docs, kira, rquickjs, TypeScript 7 announcements, tsrs, oxc, taffy, parley, Microsoft job-object and DXGI docs.
 - Production renderer (ideas and maths only, no code): Pharr, Jakob, Humphreys "Physically Based Rendering" 4th ed.; Veach 1997 (multiple importance sampling, bidirectional); OpenPBR Surface specification; Kulla & Conty 2017 (energy compensation); Chiang et al. 2016 (hair); random-walk subsurface (Wrenninge et al. 2017); Novák et al. 2014 and Kutz et al. 2017 (volume tracking); Kulla & Fajardo 2012 (equiangular sampling); Conty Estevez & Kulla 2018 (many lights); Müller et al. 2017 (practical path guiding); Hanika et al. 2015 and Zeltner et al. 2020 (manifold sampling for caustics); Hachisuka & Jensen 2009 (progressive photon mapping); Georgiev et al. 2012 (vertex connection and merging); Wilkie et al. 2014 (hero wavelength); Bitterli et al. 2020 (ReSTIR); Burley 2020 (Owen-scrambled Sobol); Laine et al. 2013 (wavefront path tracing); Ylitie et al. 2017 (compressed wide BVH); Dammertz et al. 2010 and Schied et al. 2017 (wavelet denoising); Bitterli et al. 2016 (regression denoising); Friedman & Jones 2015 (Cryptomatte); Arnold, Redshift and Cycles user manuals for the settings people expect. Exact citations are checked when each task starts (rule 4).
+- Hair, effects, simulation (ideas and maths only, no code): Müller et al. 2007 and Macklin et al. 2016 (position-based dynamics, XPBD); Bouaziz et al. 2014 (projective dynamics); Bergou et al. 2008 and Kugelstadt & Schömer 2016 (elastic and position-based rods); Petrovic et al. 2005 (hair as a volume); Marschner et al. 2003 (hair shading); Yuksel & Keyser 2008 (deep opacity maps); Zhu & Bridson 2005 and Jiang et al. 2015 (FLIP, APIC liquids); Stam 1999, Fedkiw et al. 2001 (smoke); Macklin & Müller 2013 (position-based fluids); Tessendorf 2001 (ocean waves); Stomakhin et al. 2013 (material point method for snow); Bridson 2007 (curl noise); Rapier user guide. Exact citations are checked when each task starts (rule 4).
 - Earlier sources (Sculta, image-to-3D models considered and rejected, MaterialX/OpenPBR, Godot/Unreal/Unity renderer docs, Android/Web export) are kept in git history of this file.
