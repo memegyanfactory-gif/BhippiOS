@@ -76,6 +76,14 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         down: Option<bool>,
     },
+    /// Runs an acceptance test (`tests/*.test.ts`) from the scene as saved:
+    /// its `frames` steps with its `inputs` (none when `no_input`), then its
+    /// `check()`. The scene is restored afterwards.
+    Test {
+        file: String,
+        #[serde(default)]
+        no_input: bool,
+    },
     /// A script changed on disk: transpile and swap it in, keeping its state.
     ReloadScript {
         file: String,
@@ -138,6 +146,16 @@ pub enum Event {
     },
     Error {
         error: EngineError,
+    },
+    /// A test's verdict: `check()` returned true, or the reason it did not.
+    TestResult {
+        file: String,
+        no_input: bool,
+        passed: bool,
+        message: String,
+        frames: u64,
+        /// Input actions the test sends (0: nothing to remove for the no-input control).
+        inputs: usize,
     },
     Log {
         text: String,

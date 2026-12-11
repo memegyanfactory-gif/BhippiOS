@@ -30,7 +30,7 @@ pub struct GameTools {
     player: Arc<dyn Fn() -> PlayerOptions + Send + Sync>,
 }
 
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 19] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -45,6 +45,11 @@ const NAMES: [&str; 14] = [
     "game_run",
     "game_screenshot",
     "game_components",
+    "game_test",
+    "game_replay_record",
+    "game_replay",
+    "game_phase_check",
+    "game_phase_complete",
 ];
 
 fn ok(v: Value) -> ToolOutput {
@@ -182,8 +187,38 @@ impl GameTools {
             tool(
                 "game_screenshot",
                 "A picture of the game after `frames` steps (default 1), as the player would draw it.",
-                json!({ "frames": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" } }),
+                json!({ "frames": { "type": "integer" }, "width": { "type": "integer" }, "height": { "type": "integer" }, "save": s("Also save the PNG here, e.g. docs/evidence/P1.png") }),
                 &[],
+            ),
+            tool(
+                "game_test",
+                "Runs the plan's acceptance tests (all, or one `id`) in the headless player and records the results: a test passes when its check() returns true, its file still matches the hash it was locked with, and (when it sends input) the same run with no input fails.",
+                json!({ "id": s("One test id (optional)") }),
+                &[],
+            ),
+            tool(
+                "game_replay_record",
+                "Records a replay: runs `frames` with `inputs` and saves tests/replays/<name>.replay.json with the final state hash.",
+                json!({ "name": s("lowercase-hyphenated"), "frames": { "type": "integer" }, "inputs": { "type": "array", "items": { "type": "object" } } }),
+                &["name", "frames"],
+            ),
+            tool(
+                "game_replay",
+                "Plays a recorded replay: it passes when the run ends in the recorded state and the same run with no input does not.",
+                json!({ "name": s("The replay's name") }),
+                &["name"],
+            ),
+            tool(
+                "game_phase_check",
+                "The phase gate, item by item: validator clean, locked tests pass with their no-input controls, every requirement of the phase has a passing test, a screenshot in docs/evidence/<phase>.png, docs pages, no plan gaps. Marks nothing.",
+                json!({ "phase": s("The phase id") }),
+                &["phase"],
+            ),
+            tool(
+                "game_phase_complete",
+                "Ends a phase: runs game_phase_check and, only when every item passes, marks the phase and its requirements passed. Otherwise returns what to fix.",
+                json!({ "phase": s("The phase id") }),
+                &["phase"],
             ),
             tool(
                 "game_components",
@@ -263,6 +298,30 @@ impl GameTools {
                 Ok(ok(json!({ "file": file, "entities": written })))
             }
             "game_run" => self.game_run(&root, args),
+            "game_test" => {
+                let v = crate::gate::game_test(
+                    &(self.player)(),
+                    &root,
+                    args.get("id").and_then(Value::as_str),
+                )?;
+                let passed = v.iter().filter(|t| t.passed).count();
+                Ok(ok(json!({ "passed": passed, "total": v.len(), "tests": v })))
+            }
+            "game_phase_check" => Ok(ok(
+                json!({ "report": crate::gate::phase_check(&(self.player)(), &root, need_str(args, "phase")?)? }),
+            )),
+            "game_phase_complete" => {
+                let report =
+                    crate::gate::phase_complete(&(self.player)(), &root, need_str(args, "phase")?)?;
+                let note = if report.passed {
+                    "The phase passed and is marked passed."
+                } else {
+                    "Not passed: fix the failing items inside the phase, then try again."
+                };
+                Ok(ok(json!({ "report": report, "note": note })))
+            }
+            "game_replay_record" => self.replay_record(&root, args),
+            "game_replay" => self.replay(&root, args),
             "game_screenshot" => self.screenshot(&root, args),
             _ => Err(EngineError::new("unknown_tool", name, "No such game tool.")),
         }
@@ -396,6 +455,90 @@ impl GameTools {
         })))
     }
 
+    /// The final state hash of a run (through `game_run`), and its errors.
+    fn final_hash(
+        &self,
+        root: &Path,
+        frames: u64,
+        seed: u64,
+        inputs: &Value,
+    ) -> Result<(Option<String>, Value), EngineError> {
+        let out =
+            self.game_run(root, &json!({ "frames": frames, "seed": seed, "inputs": inputs }))?;
+        let text =
+            out.content.first().and_then(|c| c.get("text")).and_then(Value::as_str).unwrap_or("{}");
+        let v: Value = serde_json::from_str(text).unwrap_or(json!({}));
+        let hash = v.pointer("/state/hash").and_then(Value::as_str).map(String::from);
+        Ok((hash, v.get("errors").cloned().unwrap_or(json!([]))))
+    }
+
+    fn replay_record(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
+        let name = need_str(args, "name")?.trim();
+        if name.is_empty()
+            || !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(EngineError::new(
+                "bad_name",
+                name,
+                "Replay names are lowercase and hyphenated.",
+            ));
+        }
+        let frames = args.get("frames").and_then(Value::as_u64).unwrap_or(60).min(36_000);
+        let inputs = args.get("inputs").cloned().unwrap_or(json!([]));
+        let (hash, errors) = self.final_hash(root, frames, 1, &inputs)?;
+        let hash = hash.ok_or_else(|| {
+            EngineError::new("run_failed", name, format!("The run did not finish: {errors}"))
+        })?;
+        let rel = format!("tests/replays/{name}.replay.json");
+        let path = inside(root, &rel)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| EngineError::new("write_failed", &rel, e.to_string()))?;
+        }
+        let doc =
+            json!({ "version": 1, "frames": frames, "seed": 1, "inputs": inputs, "hash": hash });
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n")
+            .map_err(|e| EngineError::new("write_failed", &rel, e.to_string()))?;
+        Ok(ok(json!({ "written": rel, "hash": hash })))
+    }
+
+    fn replay(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
+        let name = need_str(args, "name")?.trim();
+        let rel = format!("tests/replays/{name}.replay.json");
+        let text = std::fs::read_to_string(inside(root, &rel)?).map_err(|e| {
+            EngineError::new("no_replay", &rel, e.to_string())
+                .fix("Record it with game_replay_record.")
+        })?;
+        let doc: Value = serde_json::from_str(&text)
+            .map_err(|e| EngineError::new("bad_json", &rel, e.to_string()))?;
+        let frames = doc.get("frames").and_then(Value::as_u64).unwrap_or(60);
+        let seed = doc.get("seed").and_then(Value::as_u64).unwrap_or(1);
+        let inputs = doc.get("inputs").cloned().unwrap_or(json!([]));
+        let want = doc.get("hash").and_then(Value::as_str).unwrap_or_default().to_string();
+        let (got, errors) = self.final_hash(root, frames, seed, &inputs)?;
+        let same = got.as_deref() == Some(want.as_str());
+        let has_input = inputs.as_array().is_some_and(|a| !a.is_empty());
+        let control = if has_input {
+            Some(
+                self.final_hash(root, frames, seed, &json!([]))?.0.as_deref()
+                    == Some(want.as_str()),
+            )
+        } else {
+            None
+        };
+        let passed = same && control != Some(true);
+        let reason = if !same {
+            "the run no longer ends in the recorded state"
+        } else if control == Some(true) {
+            "the same run with no input ends the same way, so the replay checks nothing"
+        } else {
+            ""
+        };
+        Ok(ok(
+            json!({ "replay": name, "passed": passed, "reason": reason, "passes_without_input": control, "errors": errors }),
+        ))
+    }
+
     fn screenshot(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
         let frames = args.get("frames").and_then(Value::as_u64).unwrap_or(1).min(36_000);
         let (w, h) = (
@@ -444,6 +587,14 @@ impl GameTools {
             .ok_or_else(|| EngineError::new("render_failed", "", "bad frame size"))?
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .map_err(|e| EngineError::new("render_failed", "", e.to_string()))?;
+        if let Some(save) = args.get("save").and_then(Value::as_str) {
+            let path = inside(root, save)?;
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            std::fs::write(&path, &png)
+                .map_err(|e| EngineError::new("write_failed", save, e.to_string()))?;
+        }
         use base64::Engine as _;
         let mut out = ToolOutput::text(format!(
             "The game after {frames} frames ({w} × {h}). Problems: {:?}",

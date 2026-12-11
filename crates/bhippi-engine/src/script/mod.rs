@@ -398,6 +398,54 @@ impl ScriptHost {
     pub fn files(&self) -> &[String] {
         &self.order
     }
+
+    /// Reads export `name` of the loaded module `file` as JSON: a value as
+    /// it is, a function called with no arguments (with the world readable
+    /// through `engine.*`). `None` when there is no such export.
+    pub fn export_json(
+        &mut self,
+        world: &mut World,
+        registry: &Registry,
+        file: &str,
+        name: &str,
+    ) -> Result<Option<serde_json::Value>, EngineError> {
+        {
+            let mut f = self.frame.borrow_mut();
+            f.world = Some(world as *mut World);
+            f.registry = Some(registry as *const Registry);
+            f.logs.clear();
+        }
+        self.started.set(Some(Instant::now()));
+        let r = self.context.with(|ctx| {
+            let run = || -> rquickjs::Result<Option<String>> {
+                let scripts: Object = ctx.globals().get("__scripts")?;
+                let Some(entry) = scripts.get::<_, Option<Object>>(file)? else { return Ok(None) };
+                let exports: Object = entry.get("exports")?;
+                let value: Value = exports.get(name)?;
+                if value.is_undefined() {
+                    return Ok(None);
+                }
+                let value = match value.as_function() {
+                    Some(f) => f.call::<_, Value>(())?,
+                    None => value,
+                };
+                Ok(ctx.json_stringify(value)?.map(|s| s.to_string()).transpose()?)
+            };
+            run().map_err(|e| script_error(&ctx, e, file))
+        });
+        self.started.set(None);
+        {
+            let mut f = self.frame.borrow_mut();
+            f.world = None;
+            f.registry = None;
+        }
+        match r? {
+            None => Ok(None),
+            Some(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| EngineError::new("script_error", file, format!("export {name}: {e}"))),
+        }
+    }
 }
 
 /// Runs `f` with the world and registry of the call in progress.

@@ -225,6 +225,20 @@ impl Player {
                         });
                     }
                 }
+                Command::Test { file, no_input } => {
+                    let result = self.run_test(&file, no_input);
+                    // The scene goes back as it was, whatever the test did.
+                    self.handle(Command::Stop);
+                    let (passed, message, frames, inputs) = result?;
+                    self.emit(&Event::TestResult {
+                        file,
+                        no_input,
+                        passed,
+                        message,
+                        frames,
+                        inputs,
+                    });
+                }
                 Command::ReloadScript { file } => {
                     let ms = self.game.as_mut().ok_or_else(no_game)?.rt.reload(&file)?;
                     self.emit(&Event::Reloaded { file, ms });
@@ -304,6 +318,45 @@ impl Player {
         for text in problems {
             self.emit(&Event::Log { text });
         }
+    }
+}
+
+impl Player {
+    /// One acceptance test from the saved scene (see `Command::Test`).
+    fn run_test(
+        &mut self,
+        file: &str,
+        no_input: bool,
+    ) -> Result<(bool, String, u64, usize), EngineError> {
+        let game = self.game.as_mut().ok_or_else(no_game)?;
+        let world = load_scene(&game.pristine, &self.registry, "(restore)")?;
+        game.rt = Runtime::start(
+            &game.project,
+            world,
+            game.seed,
+            game.dimension,
+            game.actions.clone(),
+            false,
+        )?;
+        game.inputs.clear();
+        game.devices.clear();
+        let (frames, inputs) = game.rt.load_test(&self.registry, file)?;
+        let count = inputs.len();
+        let mut logs = Vec::new();
+        for f in 0..frames {
+            let now: Vec<(String, f32)> = if no_input {
+                Vec::new()
+            } else {
+                inputs.iter().filter(|i| i.0 == f).map(|i| (i.1.clone(), i.2)).collect()
+            };
+            let (mut more, _) = game.rt.step(&self.registry, 1, now, Vec::new())?;
+            logs.append(&mut more);
+        }
+        let (passed, message) = game.rt.check_test(&self.registry, file)?;
+        for text in logs {
+            self.emit(&Event::Log { text });
+        }
+        Ok((passed, message, frames, count))
     }
 }
 

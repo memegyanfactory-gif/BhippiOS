@@ -187,6 +187,53 @@ impl Drop for Runtime {
 }
 
 impl Runtime {
+    /// Loads a test module; returns its `frames` (default 60) and `inputs`
+    /// as (frame, action, value).
+    pub fn load_test(
+        &mut self,
+        registry: &bhippi_engine::world::Registry,
+        file: &str,
+    ) -> Result<(u64, Vec<(u64, String, f32)>), EngineError> {
+        load_one(&mut self.scripts, &self.project, file)?;
+        let frames = self
+            .scripts
+            .export_json(&mut self.sim.world, registry, file, "frames")?
+            .and_then(|v| v.as_u64())
+            .unwrap_or(60)
+            .min(36_000);
+        let inputs = self
+            .scripts
+            .export_json(&mut self.sim.world, registry, file, "inputs")?
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|i| {
+                Some((
+                    i.get("frame")?.as_u64()?,
+                    i.get("action")?.as_str()?.to_string(),
+                    i.get("value").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                ))
+            })
+            .collect();
+        Ok((frames, inputs))
+    }
+
+    /// Calls the test's `check()`: true passes, a string is the reason it failed.
+    pub fn check_test(
+        &mut self,
+        registry: &bhippi_engine::world::Registry,
+        file: &str,
+    ) -> Result<(bool, String), EngineError> {
+        match self.scripts.export_json(&mut self.sim.world, registry, file, "check")? {
+            Some(serde_json::Value::Bool(true)) => Ok((true, String::new())),
+            Some(serde_json::Value::String(s)) => Ok((false, s)),
+            Some(serde_json::Value::Bool(false)) => Ok((false, "check() returned false".into())),
+            None => Err(EngineError::new("no_check", file, "The test has no check() export.")
+                .fix("Export function check(): true | string.")),
+            Some(other) => Ok((false, format!("check() returned {other}, not true"))),
+        }
+    }
+
     /// Draws the game as it is now at `size` pixels.
     pub fn draw(
         &self,

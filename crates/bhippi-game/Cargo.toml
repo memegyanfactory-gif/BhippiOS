@@ -10,10 +10,12 @@ publish.workspace = true
 bhippi-engine.workspace = true
 bhippi-governor.workspace = true
 serde_json.workspace = true
+serde.workspace = true
 # Agent tools on Bhippi's MCP server (G2.18).
 bhippi-mcp.workspace = true
 schemars = "1.2"
 base64 = "0.22"
+sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Unpacks the embedded TypeScript checker (G2.9).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }

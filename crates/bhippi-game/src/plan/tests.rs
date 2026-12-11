@@ -47,6 +47,7 @@ fn plan() -> PlanFile {
                 requirements: vec!["G-R1".into()],
                 status: Status::Passed,
                 locked: true,
+                sha256: None,
             }],
         }],
         open_questions: vec![],
@@ -87,6 +88,9 @@ fn only_the_verifier_marks_passed() {
 fn locked_tests_are_read_only_to_the_agent() {
     let d = dir("locked");
     let mut l = Ledger::write(&d, plan()).unwrap();
+    std::fs::create_dir_all(d.join("tests")).unwrap();
+    std::fs::write(d.join("tests/coins.test.ts"), "export function check() { return true; }\n")
+        .unwrap();
     assert_eq!(l.lock_tests("P1", Actor::Agent).unwrap_err().code, "user_only");
     assert_eq!(l.lock_tests("P1", Actor::User).unwrap(), 1);
     assert!(l.is_locked_file("tests/coins.test.ts"));

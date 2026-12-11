@@ -76,6 +76,7 @@ impl Ledger {
             for t in &mut p.tests {
                 t.status = clean(t.status);
                 t.locked = false;
+                t.sha256 = None;
             }
         }
         // Approval is the user's: an agent's plan is never approved by itself.
@@ -211,7 +212,18 @@ impl Ledger {
         };
         let n = self.plan.phases[p].tests.len();
         for t in &mut self.plan.phases[p].tests {
+            let path = self.root.join(&t.file);
+            let bytes = std::fs::read(&path).map_err(|e| {
+                err("read_failed", &t.file, format!("The test file is missing ({e})."))
+            })?;
+            t.sha256 = Some(sha256_hex(&bytes));
             t.locked = true;
+            // Read-only on disk too, so an agent's own file tools refuse it.
+            if let Ok(meta) = std::fs::metadata(&path) {
+                let mut perms = meta.permissions();
+                perms.set_readonly(true);
+                let _ = std::fs::set_permissions(&path, perms);
+            }
         }
         self.save()?;
         Ok(n)
@@ -296,6 +308,12 @@ impl Ledger {
         }
         out
     }
+}
+
+/// SHA-256 as lowercase hex.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// One thing wrong with a plan.

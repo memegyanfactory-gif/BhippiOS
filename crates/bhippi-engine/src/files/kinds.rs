@@ -303,4 +303,7 @@ pub struct TestEntry {
     /// Locked after the user approved it (read-only to the agent).
     #[serde(default)]
     pub locked: bool,
+    /// The file's SHA-256 when it was locked; the gate fails if it changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
 }
