@@ -146,6 +146,19 @@ Builds on U11 (any number of multi-chat panels, balanced, resizable; branch `cla
 - [ ] U15.6 The saved layout is the default from then on. A "Reset layout" action (command palette and View menu) goes back to the clean default.
 - [ ] U15.7 Tests: the layout's save and load round-trip (every panel kind); a missing chat is dropped on restore; a new terminal from **+** starts in the project folder; dividers keep minimum sizes; a smoke key per state (the menu open, several panel kinds side by side after a resize, the layout restored after a restart); screenshots looked at.
 
+## U16. A turn's "N files changed" card shows once (owner, 2026-12-11)
+
+Owner: "if it changes code it should show it once when it did that, not saying the same thing again and again." In one chat the same "2 files changed +33 −7 ›" card (and the Copy / Retry footer) came back after almost every reply, five times for one change; the replies after the first changed nothing.
+
+Root cause (found 2026-12-11): the card is **not** built from a cumulative or uncommitted git diff. `file_cards::turn_files` already builds it from the turn's own edit tool calls, keyed by the turn's message id. The repeat came from the chat's row list. `ChatView::remeasure_from` rebuilds rows only from the item that changed and keeps the rows before it. A finished turn can grow without a new user message or a status change: Claude Code goes on by itself after a background task ends (the adapter starts no turn of ours for that output, so no `Status` event arrives). Each new reply then joined the same finished turn, and its end moved, but the "Files" row and the footer drawn at the turn's old end stayed. A new pair was added at the new end. Each Files row looks up the same turn's cards, so the identical card repeated after every reply. Reloading the chat rebuilt every row from the start, so the repeat lived only in the live view.
+
+- [x] U16.1 Root cause written above. Evidence: `chat_view.rs` `rebuild_rows` / `remeasure_from` / `push_turn_files`; `claude/session.rs` emits no `Status` for output after a turn ended unless a mid-turn message was unread.
+- [x] U16.2 Fix: `turns::rebuild_start` compares the turn spans the rows were built with against the new ones. When a finished turn's end, reply, folding or state moved, its rows are rebuilt from its user message, so the card and footer move instead of repeating. `remeasure_from` splices the list from that earlier row. `turns::files_after` is the one rule for where the card goes (once, after the turn's last item). Evidence: `cargo check -p bhippi-ui --all-targets` passes.
+- [x] U16.3 A turn that changed nothing has no card, and a later edit of the same file counts only that turn's lines (already true of `turn_files`; now covered by a test). A cumulative view stays in the Diff pane.
+- [x] U16.4 Old saved chats: reloading rebuilds every row from the start (`load_timed` → `rebuild_rows(0)`), so a saved chat already shows each card once. Nothing is stored per message, so there is no stored data to migrate. Evidence: code read; `load_timed` clears `rows` and `turn_files` before `rebuild_rows(0)`.
+- [ ] U16.5 Tests: `chat_view::turns::tests::a_turn_that_goes_on_by_itself_shows_its_files_once` reproduces the repeat (the old incremental rule gives four cards, the new one gives one). `file_cards::tests::each_turn_counts_only_its_own_changes` covers per-turn counts. Both compile (`cargo check --all-targets`); running them is left to the lead's combined test pass (owner's process rule for this fix) `[unverified]`.
+- Note: when Claude goes on by itself, the work joins the turn of the last user message, so the card sits once at that turn's end (after the newest reply). A separate follow-up could have the Claude adapter mark that output as a new turn (a `Status` Running/Done pair) so the live status line shows it too.
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.

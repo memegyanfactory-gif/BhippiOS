@@ -2122,10 +2122,15 @@ impl ChatView {
     /// Rebuilds the rows of items `first..` (rows before them stay). A
     /// turn's user message also carries its time divider and, once the turn
     /// is over, its folded summary; the work it folds takes no rows.
-    fn rebuild_rows(&mut self, first: usize) {
+    ///
+    /// Returns the item the rows were rebuilt from: earlier than `first`
+    /// when a finished turn grew and its rows are redone
+    /// ([`turns::rebuild_start`]).
+    fn rebuild_rows(&mut self, first: usize) -> usize {
+        let old = std::mem::take(&mut self.spans);
         self.spans = turns::turn_spans(self.transcript.items(), &self.clock, self.busy());
         self.dividers = turns::dividers(&self.spans);
-        let first = first.min(self.item_rows.len());
+        let first = turns::rebuild_start(&old, &self.spans, first.min(self.item_rows.len()));
         let start = self.item_rows.get(first).copied().unwrap_or(self.rows.len());
         self.rows.truncate(start);
         self.item_rows.truncate(first);
@@ -2165,13 +2170,14 @@ impl ChatView {
                 self.rows.push(Row { item, block: None, extra: Extra::Footer });
             }
         }
+        first
     }
 
     /// After a finished turn's last item: the row of the files it touched,
     /// when it touched any.
     fn push_turn_files(&mut self, span_ix: usize, item: usize) {
         let span = &self.spans[span_ix];
-        if !span.finished || span.end != item + 1 {
+        if !turns::files_after(span, item) {
             return;
         }
         let cards = crate::file_cards::turn_files(&self.transcript, span.user_ix..span.end);
@@ -2212,7 +2218,13 @@ impl ChatView {
         } else {
             0
         };
-        self.rebuild_rows(item);
+        let rebuilt = self.rebuild_rows(item);
+        // A grown turn was redone from its message: the list changes from there.
+        let (start, block) = if rebuilt < item {
+            (self.item_rows.get(rebuilt).copied().unwrap_or(start), 0)
+        } else {
+            (start, block)
+        };
         let new_len = self.rows.len();
         let first = (start + block.min(old_count)).min(old_len).min(new_len);
         let saved = self.list_state.logical_scroll_top();

@@ -833,6 +833,65 @@ mod tests {
         assert_eq!(files_heading(1), "1 file changed");
     }
 
+    /// U16: each turn's card holds only what that turn changed. A turn that
+    /// changed nothing has none; a later edit of the same file counts only
+    /// the later lines.
+    #[test]
+    fn each_turn_counts_only_its_own_changes() {
+        let user = |id: &str| AgentEvent::UserMessage {
+            message_id: id.into(),
+            text: "go".into(),
+            files: vec![],
+        };
+        let edit = |id: &str, input: &str| {
+            [
+                AgentEvent::ToolStart {
+                    tool_call_id: id.into(),
+                    kind: ToolKind::Edit,
+                    title: "Edit".into(),
+                    input: Some(input.into()),
+                },
+                AgentEvent::ToolEnd { tool_call_id: id.into(), ok: true, output: None },
+                AgentEvent::FileChanged { path: "a.rs".into(), change: FileChange::Modified },
+            ]
+        };
+        let reply = |id: &str| AgentEvent::MessageDone { message_id: id.into(), text: "ok".into() };
+        let mut events = vec![user("u1")];
+        events.extend(edit("e1", r#"{"file_path":"a.rs","old_string":"a","new_string":"b\nc"}"#));
+        events.push(reply("a1"));
+        // Turn 2 only reads and talks.
+        events.push(user("u2"));
+        events.push(AgentEvent::ToolStart {
+            tool_call_id: "r".into(),
+            kind: ToolKind::Read,
+            title: "Read a.rs".into(),
+            input: Some(r#"{"file_path":"a.rs"}"#.into()),
+        });
+        events.push(AgentEvent::ToolEnd { tool_call_id: "r".into(), ok: true, output: None });
+        events.push(reply("a2"));
+        // Turn 3 edits the same file again.
+        events.push(user("u3"));
+        events.extend(edit("e3", r#"{"file_path":"a.rs","old_string":"c","new_string":"d"}"#));
+        events.push(reply("a3"));
+        let transcript = Transcript::from_events(&events);
+        let starts: Vec<usize> = transcript
+            .items()
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| matches!(item, TranscriptItem::User(_)))
+            .map(|(ix, _)| ix)
+            .collect();
+        let turn = |n: usize| {
+            let end = starts.get(n + 1).copied().unwrap_or(transcript.len());
+            turn_files(&transcript, starts[n]..end)
+        };
+        assert_eq!(turn(0).len(), 1);
+        assert_eq!(turn(0)[0].counts, Some((2, 1)));
+        assert!(turn(1).is_empty(), "a turn that changed nothing has no card");
+        assert_eq!(turn(2).len(), 1);
+        assert_eq!(turn(2)[0].counts, Some((1, 1)), "only this turn's change");
+    }
+
     #[test]
     fn permission_requests_propose_a_file() {
         let card = proposed_file(
