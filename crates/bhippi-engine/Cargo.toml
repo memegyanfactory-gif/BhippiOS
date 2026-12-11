@@ -19,6 +19,8 @@ schemars = { version = "1.2", features = ["derive"] }
 rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
 rapier2d = { version = "0.36", features = ["enhanced-determinism"] }
 # Script host (G2.8), MIT: QuickJS-NG, as measured in G0.5.
+# Audio output (G2.11): kira 0.12 on cpal, decoding by symphonia (MPL, unmodified).
+kira = { version = "0.12", default-features = false, features = ["cpal", "ogg", "vorbis", "wav", "mp3", "flac", "pcm"] }
 rquickjs = "0.15"
 # TypeScript to JavaScript (G2.9), MIT.
 oxc_allocator = "0.162"

@@ -6,8 +6,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use bhippi_engine::audio::{AudioSystem, Backend, KiraBackend, NullBackend};
 use bhippi_engine::files::kinds::Dimension;
 use bhippi_engine::input::{ActionMap, DeviceEvent, InputState};
+use bhippi_engine::particles::Particles;
 use bhippi_engine::physics::Physics3d;
 use bhippi_engine::physics2d::Physics2d;
 use bhippi_engine::script::ScriptHost;
@@ -29,6 +31,10 @@ pub struct Runtime {
     /// Raw devices, read through the game's action map.
     devices: InputState,
     actions: ActionMap,
+    /// Sound output: the speakers when the game is seen, else nothing.
+    pub audio: AudioSystem<Box<dyn Backend>>,
+    /// CPU particles, seeded from the game's seed.
+    pub particles: Particles,
     project: PathBuf,
 }
 
@@ -60,6 +66,14 @@ fn load_one(scripts: &mut ScriptHost, project: &Path, file: &str) -> Result<(), 
     scripts.load(file, &js)
 }
 
+/// The speakers when asked for and present, else silence.
+fn backend(speakers: bool) -> Box<dyn Backend> {
+    if speakers && let Ok(k) = KiraBackend::new() {
+        return Box::new(k);
+    }
+    Box::new(NullBackend::default())
+}
+
 impl Runtime {
     /// Starts a game on `world`: every script loaded, physics for its dimension.
     pub fn start(
@@ -68,6 +82,7 @@ impl Runtime {
         seed: u64,
         dimension: Dimension,
         actions: ActionMap,
+        speakers: bool,
     ) -> Result<Self, EngineError> {
         let mut scripts = ScriptHost::new(seed)?;
         for file in script_files(project) {
@@ -84,6 +99,8 @@ impl Runtime {
             held: HashMap::new(),
             devices: InputState::default(),
             actions,
+            audio: AudioSystem::new(backend(speakers), project),
+            particles: Particles::new(seed),
             project: project.to_path_buf(),
         })
     }
@@ -118,7 +135,10 @@ impl Runtime {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
                 Physics::Three(p) => p.step(&mut self.sim.world, dt),
             }
+            self.particles.step(&self.sim.world, dt);
             self.sim.step(1);
+            self.audio.update(&mut self.sim.world);
+            logs.append(&mut self.audio.errors);
             if i == 0 {
                 let frame = self.sim.frame;
                 seen.extend(new_input.iter().map(|(a, v)| (a.clone(), *v, frame)));
@@ -132,5 +152,12 @@ impl Runtime {
         let started = Instant::now();
         load_one(&mut self.scripts, &self.project, file)?;
         Ok(started.elapsed().as_secs_f64() * 1e3)
+    }
+}
+
+/// Sound handles do not stop on drop, so a replaced or closed game stops its sounds.
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.audio.stop_all();
     }
 }

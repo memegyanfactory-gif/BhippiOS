@@ -72,7 +72,14 @@ impl Player {
         let world = load_scene(&scene_text, &self.registry, &game.start_scene)?;
         let pristine = save_scene(&world, &self.registry)?;
         let entities = world.len();
-        let rt = Runtime::start(project, world, seed, game.dimension, game.actions.clone())?;
+        let rt = Runtime::start(
+            project,
+            world,
+            seed,
+            game.dimension,
+            game.actions.clone(),
+            self.mode != Mode::Headless,
+        )?;
         self.game = Some(Game {
             rt,
             project: project.to_path_buf(),
@@ -146,6 +153,7 @@ impl Player {
                         game.seed,
                         game.dimension,
                         game.actions.clone(),
+                        self.mode != Mode::Headless,
                     )?;
                     game.playing = false;
                     game.inputs.clear();
@@ -224,6 +232,8 @@ fn main() {
     let mut registry = Registry::new();
     bhippi_engine::physics::register(&mut registry);
     bhippi_engine::physics2d::register(&mut registry);
+    bhippi_engine::audio::register(&mut registry);
+    bhippi_engine::particles::register(&mut registry);
     let mut player = Player { mode, registry, game: None, out: std::io::stdout() };
     player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
     if mode == Mode::Standalone {
