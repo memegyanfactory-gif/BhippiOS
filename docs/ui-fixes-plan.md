@@ -129,6 +129,23 @@ Today (checked 2026-12-11): only `png`, `jpg`, `jpeg`, `gif` and `webp` count as
 - [ ] U14.5 Everywhere images appear: chat file cards, attachments and the 3D viewer's textures use the same decoders, so a format that works in one place works in all.
 - [ ] U14.6 Tests: a sample of every format (generated where possible, or small public test images with their licences noted), each decoded and compared with a reference (a pixel check or golden image); damaged files give the error state; smoke keys per viewer state; screenshots looked at.
 
+## U15. New terminal in a project, every window movable, the layout remembered (owner, 2026-12-11)
+
+Owner:
+- A terminal can't be created inside a project today. The **+** under a project should offer a choice, **Chat** or **Terminal**, and create that inside the project.
+- Every window must be movable and resizable the way chats are: terminal, background tasks, editor, usage, browser, mobile and the rest.
+- The layout is saved: when the user closes the app it remembers the layout and uses it as the default next time; when the user changes it and closes again, the new layout is remembered. Whatever the user arranges becomes the saved default.
+
+Builds on U11 (any number of multi-chat panels, balanced, resizable; branch `claude/sidebar-multichat-6be114`, not finished).
+
+- [ ] U15.1 The project's **+** opens a small menu (icon rows with short labels, keyboard reachable): **New chat** and **New terminal**, with room for more later. A terminal made there starts in the project's folder (or the chat's worktree when made from a chat), belongs to the project, and shows under it like a chat does (name, icon, running or stopped). Closing the menu with Esc or a click outside does nothing.
+- [ ] U15.2 Every panel kind is a first-class window in the layout: chat, terminal, background tasks, editor, files, diff, usage, browser, mobile, Mission Control and the Game pane later. Each can be opened beside the others, dragged to another place (drop zones like the chat's), resized by its dividers, and closed, all the same way.
+- [ ] U15.3 Resizing behaves the same everywhere: draggable dividers in both directions, sensible minimum sizes per kind (a terminal keeps at least 20 columns, a browser stays usable), still and sharp while dragging (rule 10), and no work when nothing moves.
+- [ ] U15.4 The layout is saved: which panels are open, their places, sizes and order, which one has focus, and the sidebar state, per project, plus the window's size and position. It is written when it changes (debounced, never on every pixel of a drag) and on quit.
+- [ ] U15.5 Opening the app (or a project) restores the saved layout. A panel whose content is gone (a deleted chat, a closed worktree) is dropped quietly, and the rest re-flows. The first run uses a clean default.
+- [ ] U15.6 The saved layout is the default from then on. A "Reset layout" action (command palette and View menu) goes back to the clean default.
+- [ ] U15.7 Tests: the layout's save and load round-trip (every panel kind); a missing chat is dropped on restore; a new terminal from **+** starts in the project folder; dividers keep minimum sizes; a smoke key per state (the menu open, several panel kinds side by side after a resize, the layout restored after a restart); screenshots looked at.
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.

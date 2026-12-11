@@ -15,6 +15,8 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 # File schemas (G2.2), MIT.
 schemars = { version = "1.2", features = ["derive"] }
+# Physics (G2.7), Apache-2.0; the version G0.7 proved deterministic here.
+rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
 
 [target.'cfg(windows)'.dependencies]
 # Frame transport: shared memory (G2.5).

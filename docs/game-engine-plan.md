@@ -2,6 +2,7 @@
 
 **Status: PLANNING DONE, BUILDING NOT STARTED.** Phase G0 is next (§17).
 Written 2026-12-09, rewritten 2026-12-10 after the owner's decisions and eight research passes.
+Added 2026-12-11: the production renderer (CPU, GPU, CPU+GPU path tracer), §13A and phases RT0–RT7 in §17.10.
 Companion plans: [`docs/mac-plan.md`](mac-plan.md) (everything about macOS and iOS), [`docs/ui-fixes-plan.md`](ui-fixes-plan.md) (app polish done before engine work).
 
 How progress is shown: every piece of work in this file is a checkbox. `- [ ]` is not done, `- [x]` is done and verified (§0.3 says what "verified" means). The phase table in §17.0 is the one-glance summary. Open this file at any time to see exactly what is finished.
@@ -82,9 +83,10 @@ Each requirement has an ID. Phases refer to these IDs; a requirement is ticked o
 | R18 | Read and write Alembic with our own Rust reader | §9.3 | G3 |
 | R19 | Fast, AI-understandable, reliable; each piece the best we can make | §4, §16 | all |
 | R20 | Free, nothing extra to install | §4 | all |
+| R21 | Own production renderer in Rust: path tracer on CPU, GPU (CUDA when present) or both together; film features (caustics, volumes, hair, subsurface, AOVs, denoise, bloom); every setting reachable by agents | §13A | RT0–RT7 |
 
 - [ ] R1 · - [ ] R2 · - [ ] R3 · - [ ] R4 · - [ ] R5 · - [ ] R6 · - [ ] R7 · - [ ] R8 · - [ ] R9 · - [ ] R10
-- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20
+- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21
 
 ### 1.2 Honest scale
 
@@ -107,6 +109,8 @@ Unreal, Unity, Blender and Maya are each thousands of person-years. "Everything 
 - [x] **D11 Viewer** — textured and untextured models both matte. (2026-12-10)
 - [x] **D12 Blender exception** — only on the user's explicit request, using their own install. (2026-12-10)
 - [x] **D13 Mac** — a full Mac plan lives in `docs/mac-plan.md` and is kept current. (2026-12-10)
+- [x] **D14 Production renderer** — our own path tracer in Rust (§13A), rendering on CPU, GPU or both; CUDA and hardware ray tracing are used through the driver already on the PC, never shipped or installed by us; the CPU renderer is the reference. (2026-12-11)
+- [ ] **D15 Denoiser** — proposed: our own non-neural denoiser, because D9 forbids AI models. Waits for the owner after the RT0.8 results (a neural denoiser would need D9 changed). (proposed 2026-12-11)
 
 ---
 
@@ -116,9 +120,10 @@ Unreal, Unity, Blender and Maya are each thousands of person-years. "Everything 
 |---|---|
 | Pane | **Game** (`PaneTab::Game`, key `game`, icon `Gamepad`) |
 | Settings page | **Settings › Game engine** (`game.*` keys) |
-| Agent tools | `game_*`, `scene_*`, `model_*`, `paint_*`, `draw_*`, `asset_*`, `library_*`, `engine_docs` (seen as `mcp__bhippi__…`) |
+| Agent tools | `game_*`, `scene_*`, `model_*`, `paint_*`, `draw_*`, `asset_*`, `library_*`, `render_*`, `engine_docs` (seen as `mcp__bhippi__…`) |
 | Viewer | `model_view.rs`, `FileKind::Model3D`, smoke keys `viewer-*` |
-| Smoke keys | `pane-game-*`, `viewer-*`, `model-*`, `paint-*`, `draw-*` |
+| Smoke keys | `pane-game-*`, `viewer-*`, `model-*`, `paint-*`, `draw-*`, `render-*` |
+| Production renderer | **Bhippi Render**: crate `bhippi-render`, settings files `render/*.render.json`, viewport mode **Rendered**, panel **Render** |
 | Project marker | `game.json` at the project root |
 | Words in the UI | "game", "scene", "play", "asset", "library". Never "level editor", "Unity", "Unreal" |
 
@@ -149,6 +154,7 @@ Kept to a few crates so the workspace stays fast to build on a weak machine; eac
 | `bhippi-engine` | Runtime: world (our own entity/component store and scene tree), renderer (wgpu), physics bridge, animation runtime, particles, audio, input, UI (taffy + parley), script host (QuickJS), 2D systems, save, networking later |
 | `bhippi-geom` | Creation suite core: n-gon mesh kernel, modifiers, booleans, subdivision, curves, sculpt, UVs, bake, paint layers, rigging, 2D raster/vector, command system and history, checks |
 | `bhippi-formats` | Readers/writers: glTF/GLB, FBX, OBJ, STL, PLY, 3MF, USD, COLLADA, VOX, VRM, BVH, **Alembic (our own)**, **.blend (our own semantic layer)**, textures (EXR, HDR, KTX2, DDS, Basis), 2D (Aseprite, Tiled, SVG, PSD) |
+| `bhippi-render` | Production renderer (§13A): path tracer kernel, BVH, CPU / wgpu / CUDA / hybrid devices, film and AOVs, denoiser, colour, film effects, image output |
 | `bhippi-governor` | Hardware detection, live load sampling, budgets, job objects, power/thermal (Windows now; macOS in mac-plan) |
 | `bhippi-player` | Binary: runs a game. Modes: editor-hosted (frames to the pane), headless (tests), standalone (exported games) |
 | `bhippi-game` | Host side, no UI: project detection, plan ledger, player and worker processes, frame transport, library, export, the Blender bridge |
@@ -187,6 +193,8 @@ my-game/
   scripts/*.ts          gameplay code
   ui/*.ui.json          HUD and menus
   materials/*.mat.json
+  render/*.render.json  production render settings (§13A.6)
+  renders/              rendered images (kept or ignored: the user's choice)
   assets/models|textures|audio|sprites|tiles|fonts/
   tests/*.test.ts       acceptance tests (locked after approval, §7.4) and unit tests
   .bhippi/              cache, evidence, run logs (not committed)
@@ -241,6 +249,7 @@ Setting: **Settings › Game engine › System load limit**, default **80%**, ra
 | Gate | `game_phase_check` (runs the gate, §7.5) and `game_phase_complete` (only succeeds if the check passed) |
 | Assets | `model_run`, `paint_run`, `draw_run` (command lists), `asset_import`, `asset_inspect`, `asset_render`, `library_search`, `library_add`, `blender_run` (only after the user asked, §10.5) |
 | Lighting | `environment_set`, `lighting_bake` |
+| Render | `render_devices`, `render_preset_list`, `render_settings_get`, `render_settings_set`, `render_estimate`, `render_start`, `render_status`, `render_pause`, `render_resume`, `render_stop`, `render_result`, `render_compare` (§13A.8) |
 | Ship | `game_export { target }` |
 
 ### 6.2 Error format (every tool)
@@ -422,7 +431,7 @@ Phasing: N2, N4 core and N6 land with G3 (texturing core); N1 scatter/instance/d
 | Animation | — | keys, timeline, curves, dope sheet, layers, retargeting, mocap (FBX, BVH) | procedural, crowds |
 | Simulation | — | rigid bodies, cloth (XPBD), bake to animation | soft bodies, fluids (salva), smoke, hair |
 | Scene tools | collections, instances, measure, pivots, align | scatter, LODs, collision shapes, lightmap UVs | USD editing |
-| Rendering | engine viewport; CPU preview renders | turntables, thumbnails | offline path tracer |
+| Rendering | engine viewport; CPU preview renders | turntables, thumbnails | production renderer (§13A, phases RT0–RT7) |
 
 ### 10.3 Texturing and UVs — Substance Painter level (R6)
 **Paint mode** of the viewport with an optional 2D UV view.
@@ -508,6 +517,384 @@ Templates: 2D platformer, top-down adventure, endless runner, match-three, tower
 
 Mobile and weak-PC default: forward, 2–4 cascades, baked lighting, MSAA, render scale.
 
+The table above is the **real-time** renderer (what games run on). Final-quality still and animation renders come from the **production renderer** in §13A; both read the same scenes and materials.
+
+---
+
+## 13A. Production renderer — "Bhippi Render" (R21, owner 2026-12-11)
+
+Owner: "a proper renderer that is completely built in Rust and is fast … it detects the computer and sees if there is CUDA available, or it can run the render on the CPU, or both combined … it should compete with Maya's Arnold … everything from water caustics to bloom to everything that is in a pro renderer like Arnold, Redshift and Cycles … very fast … in detail with all the settings, so each AI provider can reach it properly, with tools too."
+
+So: a physically based **path tracer**, written by us in Rust, that renders on the **CPU**, on the **GPU**, or on **both at once**, with the feature set of a film renderer, driven by one settings file and by `render_*` agent tools. Phases RT0–RT7 are in §17.10.
+
+### 13A.0 Rules for this renderer (binding, on top of §0)
+
+1. **Our own code, in Rust.** No Cycles, Arnold, Embree, OptiX-SDK, OIDN, OSL, OpenVDB or pbrt code is linked or copied. Papers and public docs are the source (§22). Allowed outside code: the crates §15 lists, and the **graphics driver already on the user's PC**, loaded at run time (that is what "CUDA" means here: we call the NVIDIA driver, we do not ship NVIDIA code).
+2. **Nothing to install** (principle 6). CUDA and hardware ray tracing are used only when the user's driver already has them. No toolkit, no SDK, no download.
+3. **The CPU renderer is the reference.** Every feature lands on the CPU first with its tests. A GPU backend may only tick a feature when its image matches the CPU image within the tolerance in §13A.12. A feature a GPU backend lacks makes that device step aside for that render with a clear message; it never renders a different-looking picture silently.
+4. **One answer per scene.** Same scene + same settings + same seed = the same image on any device mix, within tolerance. Device choice changes speed only.
+5. **Respect the machine.** Every render runs in a worker under the load limit (§5.6). On the owner's PC, GPU work stays under 200 W (rule 10): device `auto` picks CPU there until RT0.7 proves the watt cap holds. GPU tests during development are tiny and short, and need the owner's OK.
+6. **No AI models** (D9). The denoiser is our own maths (§13A.9), not a neural network. If the owner later wants a neural denoiser, that is a change to D9 through rule 9 (see U16).
+7. **Honest speed claims.** No number is written anywhere unless it was measured and is in §20. "Fast" is defined by the budgets in §16.3 and RenderBench (RT7).
+8. **Every setting has a key, a type, a default, a range and a sentence** (§13A.7), served by `engine_docs`. An agent never needs to guess a setting name.
+
+### 13A.1 Honest scale
+
+Arnold, Redshift and Cycles are each many years of work by teams. "Everything they have" is the destination; the phases make each step useful by itself: RT1 already gives correct, good-looking CPU renders of our PBR scenes; RT2 adds the GPU and CPU+GPU; RT3–RT6 add film features group by group; RT7 is the speed and scale pass. Nothing in §13A.4 counts as done until its checkbox in §17.10 has evidence.
+
+### 13A.2 Where it lives
+
+| Part | Place |
+|---|---|
+| Renderer crate | **`bhippi-render`** (new; CPU-heavy maths builds separately from the engine). Modules: `scene` (render snapshot), `accel` (BVH), `kernel` (integrators, BSDFs, lights, volumes: the code every device runs), `device` (`cpu`, `wgpu`, `cuda`, `hybrid`), `film` (samples, AOVs, adaptive), `denoise`, `color`, `post`, `output`, `settings` |
+| Device detection | `bhippi-governor` (it already reads hardware and enforces budgets) |
+| Process | `bhippi-player --worker render` inside the load-limit job object; the host shows progress and can pause, resume and cancel. A crash or lost GPU cannot take Bhippi down |
+| Settings | `render/<name>.render.json` in the project (schema + version like every file, §5.4) |
+| Images | `renders/<name>/…` (the path pattern is a setting); checkpoints in `.bhippi/render/` |
+| Tools | `render_*` in `bhippi-mcp/src/game.rs` (§13A.8) |
+| UI | **Rendered** mode of the viewport (live preview) and a **Render** panel under More (§13A.10) |
+| Exported games | The production renderer is **not** shipped inside exported games; games use the real-time renderer and baked lighting. Bakes (lightmaps, probes, texture maps) use this renderer's kernel (RT7.5) |
+
+Scene input is the same world, materials, node graphs and formats as the engine: no separate "render scene" to keep in step. The worker takes a **snapshot** (meshes, instances, curves, volumes, materials, lights, cameras, environment) and, in live preview, applies only what changed.
+
+### 13A.3 Devices: detect the computer, then use all of it
+
+**Detection** (once at start, cached, re-run when hardware or driver changes; shown by `render_devices`):
+
+| What | How | Used for |
+|---|---|---|
+| CPU | cores, threads, cache sizes, SIMD level (SSE4.2 / AVX2 / AVX-512 / NEON) by run-time feature detection | picks the SIMD code path; sizes the thread pool under the load limit |
+| RAM | total and free | scene and texture-cache budgets |
+| GPUs (any maker) | wgpu adapter list: name, vendor, type (discrete / integrated / software), video memory (DXGI budget on Windows), limits, whether hardware ray tracing is offered | the portable GPU backend |
+| CUDA | try to load the NVIDIA driver library (`nvcuda.dll` on Windows), initialise, list devices: name, compute capability, memory. Missing library = "no CUDA", never an error | the CUDA backend |
+| NVIDIA hardware ray tracing | whether the driver's OptiX library is present and usable under our licence rules (U14) | faster ray traversal on RTX cards |
+| Power and heat | governor signals (§5.6); GPU watts from the driver when readable (U15) | watt cap, back-off |
+| Speed test | a 1–2 second built-in scene per usable device, at low load | work split for hybrid; estimates for `render_estimate` |
+
+**Backends:**
+
+| Backend | Runs on | Ray traversal | Notes |
+|---|---|---|---|
+| `cpu` | every PC and Mac | our wide BVH with SIMD | Reference. Always available. All features |
+| `wgpu` | any GPU wgpu supports: NVIDIA, AMD, Intel, Apple (DX12 / Vulkan / Metal) | our BVH in compute shaders; hardware ray queries where the adapter offers them (U13) | Portable GPU path; the only GPU path on macOS |
+| `cuda` | NVIDIA GPUs with a current driver | our BVH in CUDA kernels; OptiX traversal when allowed (U14) | The owner's "CUDA" route. Several GPUs supported |
+| `hybrid` | CPU + one or more GPUs together | each device its own | §13A.5 |
+
+Setting `device` = `auto` chooses: usable GPUs + CPU together (`hybrid`) when the scene fits in video memory and the load and watt limits allow; else the fastest single device; else CPU. The choice and the reason are in the render's status ("CPU only: GPU held by the 200 W limit").
+
+**One kernel, every device.** The rendering maths must not be written three times. RT0.2 decides how, by measurement:
+
+| Option | Idea | State |
+|---|---|---|
+| A (preferred) | The kernel is one `no_std` Rust crate, compiled natively for the CPU, to SPIR-V for wgpu, and to PTX for CUDA | Needs the Rust→SPIR-V and Rust→PTX compilers to work on our kernel at engine build time (never on the user's PC) [unverified, U11, U12] |
+| B | Kernel in Rust for CPU; the same source run through our own small translator to WGSL and CUDA text | More work for us, no outside compiler |
+| C (fallback) | Rust CPU kernel + hand-kept WGSL kernel; CUDA backend reuses the WGSL logic through a generated port | Two sources kept in step by the parity tests |
+
+Whatever is chosen, shipped GPU code is precompiled or cached at first use (pipeline warm-up cache, §15), so the user never waits for a compiler mid-render.
+
+### 13A.4 Feature list (the target; each line is a task in §17.10)
+
+| Area | Features | Phase |
+|---|---|---|
+| Integrators | Unidirectional path tracing with next-event estimation and multiple importance sampling; Russian roulette; per-type ray depths; clamping; path guiding; bidirectional (vertex connection and merging) for the hardest light paths | RT1, RT5 |
+| Sampling | Sobol sequence with Owen scrambling; adaptive sampling to a noise threshold; per-pixel sample-count and noise AOVs; pixel filters (Blackman-Harris, Gaussian, Mitchell, triangle, box) | RT1 |
+| Many lights | Light tree (importance sampling of thousands of lights and emissive meshes); resampled direct lighting (ReSTIR) for live preview | RT5 |
+| **Caustics** | Reflective and refractive caustics by plain paths; **manifold next-event estimation** for sharp caustics through glass and water; **photon pass** (progressive photon mapping) for pools, glasses, jewellery; path guiding for the rest; roughness filtering to remove fireflies when caustics are off | RT5 |
+| Spectral | Optional hero-wavelength mode: **dispersion** (rainbows in glass, diamonds), thin-film colours | RT5 |
+| Surface shader | **OpenPBR Surface** as the standard: diffuse, specular, metal, transmission (with absorption, scattering, dispersion), subsurface, coat, fuzz/sheen, thin film, emission, opacity, thin-walled; energy compensation so rough materials do not darken | RT1 core, RT3 full |
+| Other shaders | Standard hair (Chiang model: melanin or colour), standard volume, car paint, toon, layered mix, two-sided, ray switch, shadow catcher/matte, ambient occlusion, curvature, wireframe, round corners (bevel in shading), utility maths | RT3 |
+| Shader graphs | The material and texture nodes of §10.1a (N2) compile to a small bytecode that every device runs; MaterialX documents import into the same graph (G7.6) | RT3 |
+| Subsurface | Random-walk subsurface scattering (skin, wax, marble, milk) with per-channel radius and anisotropy | RT3 |
+| Hair and fur | Curve primitives (ribbons and round tubes), millions of strands, the hair shader above | RT3 |
+| Volumes | Homogeneous media inside meshes with nested-dielectric priority (ice in water in glass); heterogeneous volumes on sparse grids (smoke, fire, clouds, fog) with delta/ratio tracking; VDB import; emission and blackbody; multiple scattering; god rays; atmosphere | RT4 |
+| Water | Water surface kit: waves by displacement, absorption by depth, foam mask, underwater volume, caustics on the floor | RT5 |
+| Geometry | Triangles and quads, instancing in the billions (two-level BVH), render-time subdivision (adaptive to pixel size), displacement (scalar and vector) with autobump, curves, points/spheres, volumes, lazy stand-ins (a USD or Alembic file loaded only when a ray comes near) | RT1, RT3 |
+| Motion blur | Camera, transform and deformation blur with any number of time steps; shutter curve; rolling shutter; motion-blurred volumes | RT3, RT4 |
+| Cameras | Perspective, orthographic, fisheye, panoramic (equirectangular), stereo and VR; thin-lens depth of field with aperture blades, blade rotation, anamorphic squeeze; lens distortion; physical exposure (f-stop, shutter, ISO) | RT1, RT3 |
+| Lights | Point, spot, distant/sun, quad, disk, sphere, cylinder, mesh lights, sky dome (HDRI, importance sampled), physical sun and sky, IES profiles, light filters (gobo, barn doors, decay, blockers), portals, **light linking**, per-ray-type visibility, soft radius on every light | RT1, RT3 |
+| Texturing | Tiled, mip-mapped texture cache (only the tiles and levels rays need are in memory, so 8K UDIM sets render on small machines); ray differentials for filtering; UDIM; triplanar; colour-space tags | RT1, RT3 |
+| Outputs (AOVs) | Beauty, alpha, depth, position, normal, UV, albedo, motion vectors, object/material IDs, **Cryptomatte**, direct/indirect × diffuse/glossy/transmission/subsurface/volume, emission, background, shadow, ambient occlusion, caustics, **light groups**, custom **light path expressions**, sample count, noise, render time | RT6 |
+| Denoising | Our own, non-neural: fast wavelet filter for preview; feature-guided regression for finals; per-AOV; temporal mode for animation (§13A.9) | RT6 |
+| Colour | Scene-linear working space (ACEScg or linear Rec.709); view transforms AgX, ACES, Standard; exposure, white balance; display sRGB / Display P3 / Rec.709; looks | RT1 basic, RT6 |
+| Film effects | **Bloom and glare** (soft bloom, streaks, ghosts), vignette, chromatic aberration, lens distortion, film grain, sharpen. Applied after the render to the display image; the EXR keeps clean data unless asked | RT6 |
+| Render control | Progressive and bucket modes; region and crop; overscan; time limit; pause/resume; checkpoints and resume after a crash or restart; animation sequences; render queue | RT1, RT6 |
+| Live preview | **Rendered** mode in the viewport: restarts on any change, refines while idle, stops using the machine when converged | RT1 |
+| Files out | Multi-layer OpenEXR (half or float; ZIP, PIZ and other `exr`-crate codecs), PNG, JPEG, TIFF; deep EXR later [unverified] | RT1, RT6 |
+
+Per-object render controls (components, so the agent sets them with `scene_patch`): visibility per ray type (camera, diffuse, glossy, transmission, shadow, volume), matte/holdout, shadow catcher, subdivision level and pixel error, displacement height and bounds, motion blur on/off and steps, light-link sets, light group name, Cryptomatte name overrides.
+
+### 13A.5 How it is fast
+
+| Layer | Design |
+|---|---|
+| Ray traversal (CPU) | Two-level BVH: one per object (built once, shared by all instances), one over instances. 8-wide nodes traversed with SIMD (AVX2/AVX-512/NEON picked at run time, scalar fallback); surface-area-heuristic builds with spatial splits at `bvh_quality: high`; parallel build; motion BVHs for blurred objects; watertight ray–triangle test. Start from `obvhs` (§15) and replace only where RT0.5 shows a gain |
+| Ray traversal (GPU) | Compressed wide BVH in compute/CUDA kernels; hardware ray queries or OptiX traversal when present and allowed (U13, U14) |
+| Path state | **Wavefront** on the GPU: millions of paths advanced one step at a time in queues, compacted and sorted by material so each kernel stays coherent. Small sorted batches on the CPU for the same cache benefit |
+| Shading | Shader graphs become flat bytecode; closures are evaluated without allocation; all per-thread scratch memory comes from arenas reset per sample |
+| Fewer rays for the same picture | Multiple importance sampling everywhere; light tree; adaptive sampling (pixels stop when under the noise threshold); Owen-scrambled Sobol (lower error per sample); path guiding for indirect light; Russian roulette; denoising so fewer samples are needed |
+| Textures | Tile cache with a memory budget; mip level from ray differentials; textures converted once to our tiled format and cached by content hash |
+| Memory | Instancing, quantised vertex data where exact enough, lazy stand-ins, out-of-core textures; on the GPU a video-memory budget from the governor, with CPU fallback and a clear message when a scene cannot fit |
+| **Hybrid CPU+GPU** | One shared work queue of (tile, sample-range) chunks. Each device pulls chunks sized by its measured speed, so a fast GPU and a slow CPU both stay busy and neither waits. Sample sequences depend only on pixel and sample index, so who rendered a chunk does not change the picture (rule 4). Devices can join or leave mid-render (GPU lost → the CPU finishes) |
+| Start-up | Parallel BVH build, textures loaded on demand, kernels precompiled/cached: first pixels fast. Live preview re-uses everything that did not change (move a light: no BVH rebuild) |
+| Load limit | Thread count, chunk pacing and GPU duty cycle are steered by the governor; "held at 80%" and "GPU held at 200 W" are shown, never hidden |
+
+### 13A.6 The settings file
+
+`render/<name>.render.json`, checked by the validator, migrated by version, edited by the Render panel and by `render_settings_set` (same command). Unknown keys are refused with `did_you_mean`. A file may name a preset and list only what differs:
+
+```json
+{ "$schema": "https://bhippi.dev/schemas/render-1.json", "version": 1,
+  "preset": "production",
+  "camera": "entity:main-camera",
+  "resolution": [1920, 1080],
+  "device": "auto",
+  "samples": { "max": 512, "noise_threshold": 0.01 },
+  "caustics": { "refractive": true, "method": "auto" },
+  "denoise": { "enabled": true },
+  "aovs": ["beauty", "albedo", "normal", "depth", "cryptomatte_object"],
+  "output": { "path": "renders/{name}/{aov}.{frame}.exr" } }
+```
+(The schema address above is a placeholder; the real one is fixed in RT1.11.)
+
+### 13A.7 Every setting
+
+Defaults are the `production` preset. Presets are in the last table.
+
+**Device and performance**
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `device` | `auto` · `cpu` · `gpu` · `hybrid` | `auto` | Which hardware renders (§13A.3) |
+| `gpu_backend` | `auto` · `cuda` · `wgpu` | `auto` | GPU route; `auto` takes the fastest one that passes parity on this PC |
+| `gpu_devices` | `"all"` or list of device ids from `render_devices` | `"all"` | Which GPUs |
+| `hardware_ray_tracing` | `auto` · `on` · `off` | `auto` | Use the card's ray-tracing hardware when present |
+| `threads` | 0–1024 (0 = decided by the load limit) | 0 | CPU threads |
+| `load_limit` | `inherit` or 50–95 | `inherit` | Per-render override of §5.6 (can only lower it) |
+| `gpu_power_limit_w` | `inherit` or watts | `inherit` | Watt cap for GPU rendering |
+| `mode` | `progressive` · `bucket` | `progressive` | Whole image refining, or finished tiles |
+| `bucket_size` | 16–1024 px | 128 | Tile size in bucket mode |
+| `bucket_order` | `spiral` · `hilbert` · `top_down` | `spiral` | Tile order |
+| `time_limit_s` | 0 = none | 0 | Stop and keep the image after this long |
+| `bvh_quality` | `fast` · `balanced` · `high` | `balanced` | Build time against ray speed |
+| `texture_cache_mb` | `auto` or MB | `auto` | Memory for the texture tile cache |
+| `checkpoint_every_s` | 0 = off | 120 | How often progress is saved for resume |
+
+**Sampling**
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `samples.max` | 1–1,048,576 | 512 | Most samples per pixel |
+| `samples.min` | 1–`max` | 32 | Samples before a pixel may stop |
+| `samples.adaptive` | bool | true | Stop pixels that are clean |
+| `samples.noise_threshold` | 0.0001–1 | 0.01 | Lower = cleaner and slower |
+| `samples.split` | `{diffuse, glossy, transmission, subsurface, volume}` each 1–64 | all 1 | Extra rays per bounce type at the first hit |
+| `sampler` | `sobol_owen` · `random` | `sobol_owen` | Sample pattern (`random` is for tests) |
+| `seed` | integer | 0 | Same seed = same noise |
+| `animate_seed` | bool | true | Different noise each frame (better for denoised animation) |
+| `pixel_filter` | `blackman_harris` · `gaussian` · `mitchell` · `triangle` · `box` | `blackman_harris` | Reconstruction filter |
+| `filter_width` | 0.5–8 px | 1.5 | Filter size |
+| `clamp.direct` | 0 = off, else max value | 0 | Limits direct-light fireflies |
+| `clamp.indirect` | 0 = off, else max value | 10 | Limits bounce-light fireflies |
+| `roulette_depth` | 1–64 | 3 | Bounce where random path ending starts |
+| `light_sampling` | `tree` · `power` · `uniform` | `tree` | How lights are chosen |
+| `light_threshold` | 0–1 | 0.01 | Skip shadow rays for lights that add less than this |
+
+**Ray depth** (bounces)
+
+| Key | Range | Default | Meaning |
+|---|---|---|---|
+| `depth.total` | 0–1024 | 12 | Most bounces of any kind |
+| `depth.diffuse` | 0–1024 | 4 | Matte bounces |
+| `depth.glossy` | 0–1024 | 4 | Mirror-like bounces |
+| `depth.transmission` | 0–1024 | 12 | Through glass and water |
+| `depth.volume` | 0–1024 | 2 | Scatterings inside smoke, fog, clouds |
+| `depth.transparent` | 0–1024 | 16 | Straight-through cut-out surfaces (leaves, hair cards) |
+
+**Light transport and caustics**
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `integrator` | `path` · `guided` · `bidirectional` | `path` | `guided` learns where light comes from; `bidirectional` is the slow, thorough one |
+| `guiding.training_samples` | 0–4096 | 128 | Samples spent learning (`guided`) |
+| `guiding.surface` / `guiding.volume` | bool | true / true | Where guiding is used |
+| `caustics.reflective` | bool | false | Light focused by mirrors and metal |
+| `caustics.refractive` | bool | false | Light focused through glass and water |
+| `caustics.method` | `auto` · `path` · `manifold` · `photon` | `auto` | `auto`: manifold for shadows through clear surfaces, photons for focused patterns |
+| `caustics.photons` | 10,000–1,000,000,000 | 5,000,000 | Photons per pass (`photon`) |
+| `caustics.photon_radius` | `auto` or scene units | `auto` | Gather radius; shrinks as passes add up |
+| `caustics.filter_glossy` | 0–10 | 0 | Blurs sharp reflections seen after a bounce: less noise, softer caustics |
+| `spectral` | `off` · `hero` | `off` | Wavelength rendering; needed for `dispersion` |
+| `dispersion` | bool | false | Colour splitting in glass and gems (turns `spectral` on) |
+
+**Volumes and subsurface**
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `volumes.enabled` | bool | true | Render smoke, fog, clouds, fire |
+| `volumes.majorant_grid` | 8–256 | 64 | Coarse grid that speeds up empty space; higher helps thin, patchy volumes |
+| `volumes.emission_sampling` | bool | true | Treat fire as a light source |
+| `volumes.motion_blur` | bool | false | Blur moving volumes |
+| `sss.method` | `random_walk` · `diffusion` | `random_walk` | Accurate, or faster and softer |
+
+**Geometry and motion**
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `subdivision.max_level` | 0–8 | 3 | Cap on render-time subdivision |
+| `subdivision.pixel_error` | 0.1–16 px | 1.0 | Subdivide until edges are this small on screen |
+| `displacement.enabled` | bool | true | Real displaced geometry |
+| `displacement.autobump` | bool | true | Detail finer than the mesh becomes bump |
+| `curves.shape` | `ribbon` · `tube` | `ribbon` | Hair as flat strips (fast) or round tubes |
+| `motion_blur.enabled` | bool | false | |
+| `motion_blur.shutter` | 0–2 frames | 0.5 | Open time (0.5 = 180°) |
+| `motion_blur.position` | `start` · `center` · `end` | `center` | Shutter timing in the frame |
+| `motion_blur.transform_steps` / `deform_steps` | 2–32 | 2 / 2 | Time samples for moving / deforming objects |
+| `motion_blur.rolling_shutter` | 0–1 | 0 | Scan time as a share of the shutter |
+
+**Camera and film** (lens values live on the camera component; these override per render)
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `camera` | entity reference | scene's main camera | |
+| `resolution` | [w, h] 1–65,536 | [1920, 1080] | |
+| `resolution_scale` | 1–400 % | 100 | Quick smaller tests |
+| `region` | `null` or [x0, y0, x1, y1] 0–1 | `null` | Render part of the frame |
+| `overscan` | 0–100 % | 0 | Extra border for later lens work |
+| `pixel_aspect` | 0.1–10 | 1 | |
+| `frames` | `"current"` or `{start, end, step}` | `"current"` | Still or sequence |
+| `dof.enabled` | bool | camera's value | Depth of field |
+| `dof.f_stop`, `dof.focus_distance` or `dof.focus_entity` | number / entity | camera's value | |
+| `dof.blades`, `dof.blade_rotation`, `dof.anamorphic` | 0–16, degrees, 0.25–4 | 0, 0, 1 | Bokeh shape |
+| `exposure_ev` | −20 to 20 | 0 | Brightness in stops |
+| `transparent_background` | bool | false | Alpha instead of the sky |
+
+**Colour**
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `color.working_space` | `acescg` · `linear_rec709` | `acescg` | Space the light maths runs in |
+| `color.view` | `agx` · `aces` · `standard` · `raw` | `agx` | Tone mapping for display images |
+| `color.look` | `none` · `low_contrast` · `medium_contrast` · `high_contrast` · `punchy` | `none` | |
+| `color.display` | `srgb` · `display_p3` · `rec709` | `srgb` | |
+| `color.white_balance_k` | 1,000–40,000 | 6,500 | |
+
+**Denoise**
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `denoise.enabled` | bool | true | |
+| `denoise.method` | `auto` · `wavelet` · `regression` | `auto` | Fast for preview, careful for finals |
+| `denoise.strength` | 0–1 | 1 | Blend with the raw image |
+| `denoise.temporal` | bool | true for sequences | Uses neighbouring frames to stop flicker |
+| `denoise.aovs` | list of AOV names | `["beauty"]` | What else to clean |
+| `denoise.keep_raw` | bool | true | Also save the raw (noisy) layers |
+
+**Outputs**
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `aovs` | list of names or `{name, lpe, filter, denoise}` | `["beauty"]` | Built-ins from §13A.4, or a light path expression |
+| `light_groups` | bool | false | One beauty layer per light group |
+| `cryptomatte.levels` | 2–16 | 6 | Mask precision |
+| `output.path` | pattern with `{name}`, `{aov}`, `{frame}`, `{camera}` | `renders/{name}/{aov}.{frame}.exr` | |
+| `output.format` | `exr` · `png` · `jpg` · `tiff` | `exr` | |
+| `output.exr.multilayer` | bool | true | All AOVs in one file |
+| `output.exr.depth` | `half` · `float` | `half` (depth/position always float) | |
+| `output.exr.compression` | `zip` · `piz` · `pxr24` · `rle` · `none` | `zip` | |
+| `output.display_copy` | `none` · `png` · `jpg` | `png` | A tone-mapped copy with film effects, for people and for agents to look at |
+
+**Film effects** (on the display copy; `post.bake_into_exr` writes them into the beauty layer too)
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `post.bloom.enabled` | bool | false | Soft glow around bright areas |
+| `post.bloom.threshold` / `intensity` / `radius` | ≥0 / 0–10 / 0–1 of image width | 1.0 / 0.1 / 0.05 | |
+| `post.glare.streaks` / `streak_rotation` / `ghosts` | 0–16 / degrees / 0–8 | 0 / 0 / 0 | Star streaks and lens ghosts |
+| `post.vignette` | 0–1 | 0 | Darker corners |
+| `post.chromatic_aberration` | 0–1 | 0 | Colour fringes at the edges |
+| `post.lens_distortion` | −1 to 1 | 0 | Barrel / pincushion |
+| `post.film_grain` | 0–1 | 0 | |
+| `post.sharpen` | 0–1 | 0 | |
+| `post.bake_into_exr` | bool | false | |
+
+**Presets** (`render_preset_list` returns these; projects may save their own)
+
+| Preset | Samples max / noise | Depth total | Caustics | Denoise | Use |
+|---|---|---|---|---|---|
+| `draft` | 32 / 0.1 | 4 | off, `filter_glossy` 1 | wavelet | Seconds; layout checks; what `asset_render` uses |
+| `preview` | 128 / 0.05 | 8 | off | auto | Look development |
+| `production` | 512 / 0.01 | 12 | off unless asked | regression | Default finals |
+| `final` | 4096 / 0.002 | 24 | on, `auto` | regression, keep raw | Hero stills |
+| `caustics` | 2048 / 0.005 | 32 (transmission 32) | on, photons | regression | Water, glass, gems |
+| `animation` | 256 / 0.02 | 10 | off | regression + temporal | Sequences |
+| `bake` | fixed per map | per map | off | per map | Lightmaps and texture bakes (RT7.5) |
+
+### 13A.8 The AI contract for rendering
+
+Same rules as §6: typed, dry-run, short outputs, errors with `did_you_mean` and a fix. The agent's whole loop is: `render_devices` → `render_settings_set` → `render_estimate` → `render_start` → `render_status` → `render_result` → look, adjust, repeat.
+
+| Tool | Does |
+|---|---|
+| `render_devices` | What this PC has: CPU, GPUs, CUDA yes/no, hardware ray tracing yes/no, memory, current limits, what `auto` would choose and why |
+| `render_preset_list` | Presets with their values |
+| `render_settings_get { name }` | The resolved settings (preset + overrides), each with its default and range |
+| `render_settings_set { name, patch, dry_run }` | Change settings; validates ranges and combinations ("`dispersion` needs `spectral: hero`; set it for you? fix: …") |
+| `render_estimate { name }` | Time and memory guess from the speed test and a short probe render; says if the scene does not fit on the GPU |
+| `render_start { name, frames?, region?, preset? }` | Starts a job in the worker; returns a job id. Refuses when the machine cannot fit the job, with the reason |
+| `render_status { job }` | Progress, samples done, noise level, time left, device in use, "held at …" notes, a small current image |
+| `render_pause` / `render_resume` / `render_stop { job }` | Stop keeps the image so far |
+| `render_result { job }` | Paths of the files, a display copy, per-AOV statistics (mean, min, max, noise), warnings (fireflies found, texture missing, clipped highlights) |
+| `render_compare { a, b }` | Difference of two renders or a render and a reference image: score, heat map, per-region notes (for providers that cannot see images, the numbers are enough) |
+| `engine_docs { query: "render …" }` | Every setting, shader input, light type and AOV with examples and recipes |
+
+Recipes in `engine_docs` (short, tested): product shot on a studio HDRI; interior lit by a window (portals, guiding); glass of water with caustics; pool with caustics; skin; hair; car paint; fire and smoke; foggy forest with god rays; outdoor sun and sky; turntable; clean an image that is still noisy (which setting to raise for which kind of noise: the noise AOVs tell the agent whether it is direct, indirect, volume or caustic noise).
+
+Providers that see images judge the display copy; providers that cannot use `render_result` statistics and `render_compare` numbers (§10.4).
+
+### 13A.9 Denoiser (ours, no neural network)
+
+| Stage | Method | For |
+|---|---|---|
+| Preview | Edge-avoiding wavelet filter guided by albedo, normal and depth, with variance from the sampler | Live preview, `draft` |
+| Final | Feature-guided local regression on half-buffers (two independent halves of the samples give an error estimate, so detail is kept where the data supports it) | Stills |
+| Animation | The final filter extended over neighbouring frames along motion vectors | Sequences |
+
+Albedo, normal, depth, variance and the two half-images are rendered for free alongside the beauty. RT0.8 measures quality against clean references. Known limit, stated plainly: a neural denoiser cleans very low sample counts better than these methods; we make up for it with adaptive sampling, guiding and speed. Changing this is the owner's call (D15, U16).
+
+### 13A.10 UI (rule 10 of `AGENTS.md` applies)
+
+- **Rendered** mode joins Scene / Model / Paint / Draw in the viewport: live path-traced view; a small pill shows samples, noise, device ("CPU + RTX 3080"), and any "held at" note.
+- **Render** panel under More, as grouped cards: Device · Quality (preset, samples, noise) · Light paths · Caustics · Volumes · Motion and camera · Colour · Denoise · Outputs · Film effects. Icon buttons with tooltips for Render, Render region, Pause, Stop, Open folder, Save preset. Values as label/value pairs; every control shows its default and can be reset.
+- Progress: bucket or progressive picture in the viewport, a queue list for sequences, time left, clear error states with an icon and a short message.
+- Smoke keys `render-*` (panel, rendering, finished, error).
+
+### 13A.11 Uses elsewhere in Bhippi
+
+| User | What it gets |
+|---|---|
+| `asset_render` (§6.1), modelling and texturing loops (§10.4) | Fast `draft` renders the agent judges |
+| QA levels 2–3 (§7.6) | Reference-quality images for visual comparison |
+| Lightmap, probe and texture bakers (G3.9, G7.2) | The same kernel, so baked light matches rendered light (RT7.5) |
+| Real-time renderer tests | Path-traced ground truth for golden images |
+| Library thumbnails, turntables, 3D-to-sprite (§11.2) | Clean images with normal maps |
+
+### 13A.12 How correctness is proven
+
+| Test | What |
+|---|---|
+| Analytic | White furnace (energy kept for every BSDF at every roughness), closed-form scenes (sphere light over a plane, uniform sky), volume transmittance against the formula |
+| Convergence | Each integrator converges to the same image as the plain path tracer on scenes all can render |
+| Reference images | A fixed scene set rendered once at very high samples by our CPU reference and reviewed by the owner; later renders compared by `image-compare` with a threshold. Public reference scenes are added only after their licences are checked (U18) |
+| Device parity | CPU vs each GPU backend vs hybrid: same scene, same seed, relative mean-squared error under a fixed tolerance per scene |
+| Determinism | Same seed → identical image on the same device, twice; thread count does not change the CPU image |
+| Fireflies and bias | Clamp off: mean matches reference; clamp on: documented energy loss measured |
+| Fuzzing | Settings files, shader graphs and VDB input |
+| Speed | RenderBench (RT7.1): fixed scenes, time to reach a set noise level, per device; results in §20. Optional dev-only comparison with Cycles through the owner's own Blender install, with the owner's OK (R9 still holds: never shipped, never used by the agent on its own) |
+
+### 13A.13 macOS
+
+The CPU backend and the `wgpu` backend (Metal) are the Mac routes; CUDA does not exist there and detection simply reports "no CUDA". Mac rows go into `docs/mac-plan.md` §1 and §10 when RT2 lands (RT2.11).
+
 ---
 
 ## 14. Play and export (R16, R17)
@@ -577,6 +964,16 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 | Golden-image harness | **WRITE** on `image-compare` (MIT); `dssim` is AGPL, not used |
 | Testing tools | USE | `insta`, `cargo-fuzz`, `cargo-nextest`, `criterion` |
 | Profiling | USE | `profiling` + `puffin`/`tracy-client` |
+| Production renderer: integrators, BSDFs, lights, volumes, sampler, film, AOVs, light path expressions, Cryptomatte, denoiser, colour transforms, film effects | **WRITE** | `bhippi-render` (§13A); from papers (§22), no renderer code copied |
+| Render BVH | USE → maybe WRITE | `obvhs` first; our 8-wide SIMD BVH if RT0.5 shows a gain |
+| GPU kernels | decided by RT0.2 | Rust→SPIR-V and Rust→PTX compilers at engine build time (option A) [unverified, U11, U12], or our own translator (B), or hand-kept WGSL (C) |
+| CUDA | driver only, loaded at run time | the NVIDIA driver library on the user's PC through our own thin FFI; no NVIDIA code shipped; a binding crate only after its licence and upkeep are checked [unverified] |
+| Hardware ray tracing | USE if offered | wgpu ray queries (U13); OptiX traversal only if U14 clears |
+| GPU power reading | USE if checked | NVIDIA's management library in the driver, called through our FFI or a checked crate [unverified, U15] |
+| Sparse volumes, VDB reading | **WRITE** grid; reader USE or WRITE | a pure-Rust VDB reader if one passes corpus tests [unverified, U17], else ours |
+| Tiled texture cache and format | **WRITE** | ours, on `exr` and `image` decoders |
+| EXR output | USE | `exr` (already listed in §9.3) |
+| Render thread pool | **WRITE** small pool sized by the governor, or USE `rayon` (MIT/Apache) | decided in RT1.13 |
 
 ---
 
@@ -611,6 +1008,15 @@ Before a phase starts, its exit-gate tests are written and listed under the phas
 | Boolean on 100k-tri meshes | < 250 ms |
 | Auto-unwrap 100k tris | < 2 s |
 | Idle editor | 0% GPU (no redraws) |
+| Render: device detection | < 300 ms first time, cached after |
+| Render: live preview, first pixels after a camera move (1 M triangles) | < 100 ms |
+| Render: BVH build, 10 M triangles, `balanced` | < 3 s on this PC's CPU |
+| Render: converged live preview | 0% CPU and GPU |
+| Render: hybrid CPU+GPU speed | ≥ 90% of (CPU alone + GPU alone) |
+| Render: CPU, time to equal noise on RenderBench | no slower than 1.3× Cycles CPU on the same machine; aim: faster (RT7.2) |
+| Render: GPU, same measure | no slower than 1.3× Cycles on the same GPU; aim: faster |
+| Render: `caustics` preset, pool scene 1080p | time budget set from RT5 measurements |
+| Render: load and watt limits | never above the set limit for more than a moment (measured in RT0.7, RT2.9) |
 
 ### 16.4 Engine-work QA levels
 The same levels as §7.6 apply to building the engine itself: Level 1 for ordinary tasks; **Level 2 (fresh-context review) for every phase exit and every new file reader, kernel op or public API**; Level 3 before any release that includes engine features.
@@ -631,6 +1037,14 @@ The same levels as §7.6 apply to building the engine itself: Level 1 for ordina
 | G6 | Mobile and web export | L | 0 / 10 | Not started |
 | G7 | Rendering V1 and suite Full tier | XL | 0 / 17 | Not started |
 | G8+ | Advanced | open | — | Not started |
+| RT0 | Renderer: spikes and decisions | S | 0 / 9 | Not started |
+| RT1 | Renderer: CPU path tracer core | XL | 0 / 16 | Not started |
+| RT2 | Renderer: GPU and CPU+GPU | XL | 0 / 12 | Not started |
+| RT3 | Renderer: production shading and geometry | XL | 0 / 13 | Not started |
+| RT4 | Renderer: volumes | L | 0 / 8 | Not started |
+| RT5 | Renderer: caustics, many lights, dispersion | XL | 0 / 9 | Not started |
+| RT6 | Renderer: outputs, denoise, colour, film effects | L | 0 / 11 | Not started |
+| RT7 | Renderer: speed, scale, use everywhere | L | 0 / 9 | Not started |
 
 Update the counts whenever a task is ticked. G4–G8 tasks are outlines; before starting such a phase, expand its tasks to the detail of G1–G3 and get the owner's OK (rule 9).
 
@@ -693,6 +1107,7 @@ Exit gate: the G1 acceptance list passes; owner checks the look on their own mod
 - [ ] **G2.6** Fixed timestep, seeded RNG, frame stepping, state hash.
   Implemented (2026-12-11): `crates/bhippi-engine/src/sim.rs`: `FixedClock` (fixed steps, at most 8 per frame, long stalls dropped, blend factor), `Rng` (our xoshiro256** seeded through splitmix64; `next_f64` for scripts' `Math.random`, unbiased `below`), `state_hash` (FNV-1a over the canonical scene text), `Sim` (systems at the fixed step, exact `step(n)`, `run_for`). Tests written (same seed → same hash after 10,000 steps, stepping exact, clock, random numbers); they run in the combined pass, then this box is ticked.
 - [ ] **G2.7** Physics bridge (rapier3d + rapier2d), colliders, raycasts, character controllers (3D, platformer, top-down).
+  3D part implemented (2026-12-11): `crates/bhippi-engine/src/physics.rs` on `rapier3d` 0.36 (`enhanced-determinism`, Apache-2.0): components `rigid-body`, `collider` (box, sphere, capsule, cylinder) and `character` with schemas; `Physics3d` syncs through change ticks, moves characters by `MoveIntent` (Rapier's kinematic controller: gravity, slope limit, auto-step, ground snap, jump), steps and writes poses back; `raycast` returns the entity, distance and normal. Tests written (a dropped box rests within 2 s and a ray finds it; a character walks, stops and holds a 20° slope; removal; bad values). The 2D part (`rapier2d`, platformer and top-down) is next. Tests run in the combined pass.
 - [ ] **G2.8** Script host: QuickJS, sandbox limits, seeded APIs, `engine.d.ts` generation, hot reload with state kept.
 - [ ] **G2.9** Type-check + transpile pipeline (G0.6 decision); errors to the agent.
 - [ ] **G2.10** Input actions (keyboard, mouse, gamepad, touch).
@@ -773,7 +1188,127 @@ Exit gate: the G2 games run on the emulator, a real Android phone and a phone br
 - [ ] G7.1 Clustered lighting, shadow atlas · - [ ] G7.2 Probes and our lightmap baker · - [ ] G7.3 Post effects, TAA, upscaling · - [ ] G7.4 Atmosphere, terrain LOD, foliage, water · - [ ] G7.5 Shader graph, OpenPBR · - [ ] G7.6 MaterialX import (ours) · - [ ] G7.7 Sculpting · - [ ] G7.8 UV editor, UDIM · - [ ] G7.9 Full brush engine, painting, filters · - [ ] G7.10 Node materials · - [ ] G7.11 NURBS · - [ ] G7.12 Remaining modifiers · - [ ] G7.13 Golden-image suite · - [ ] G7.14 Docs · - [ ] G7.15 Object-aware materials (N3) · - [ ] G7.16 Assemblies, kits, splines (N5) · - [ ] G7.17 Graph baking and industry recipes (N7, N8)
 
 ### 17.9 G8+ — Advanced (each gets its own plan section first)
-Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruction, node VFX, visual scripting, XR, procedural geometry graph, fluids, hair, path tracer, splats and point clouds, our own texture encoders, replacing bridges with our own code.
+Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruction, node VFX, visual scripting, XR, procedural geometry graph, fluids, hair, splats and point clouds, our own texture encoders, replacing bridges with our own code. (The path tracer moved out of this list on 2026-12-11: it is §13A and the RT phases below.)
+
+### 17.10 RT0–RT7 — Production renderer (R21, §13A)
+
+A track of its own beside the G phases. It needs only what is already built (the world core G2.1, the formats and the viewer renderer of G1), so RT0 and RT1 can run while G2 and G3 continue; which track gets the helpers first is the owner's call. The §13A.0 rules apply to every task. Every feature: CPU first, tests with it, then the GPU backends.
+
+**RT0 — Spikes and decisions** (code in `spikes/`, not shipped; every result in §20, every decision in §21)
+- [ ] **RT0.1** Device detection: CPU SIMD level and cores, wgpu adapter list with memory, CUDA through the driver library with nothing installed (devices, capability, memory), hardware ray tracing offered or not; time taken.
+- [ ] **RT0.2** One kernel for every device: a small kernel (BVH traversal, ray–triangle, one diffuse bounce) built by options A, B and C of §13A.3; record what each needs at build time, kernel speed, and whether anything must be on the user's PC (answer must be "nothing"). Decide. Resolves U11, U12.
+- [ ] **RT0.3** CUDA from Rust end to end: load the driver, make a context, load a kernel, render a 256×256 test, read it back; behaviour with no NVIDIA card and with an old driver (clean "no CUDA").
+- [ ] **RT0.4** Hardware ray tracing: what wgpu 31 offers on DX12/Vulkan/Metal (U13); whether NVIDIA's OptiX traversal can be called without linking or shipping NVIDIA code and under a licence §4 allows (U14); speed against our own BVH on the GPU.
+- [ ] **RT0.5** CPU BVH: `obvhs` against our own 8-wide SIMD prototype on three scenes (build time, rays per second, memory). Decide USE or WRITE.
+- [ ] **RT0.6** Hybrid queue prototype: CPU and one GPU pulling chunks from one queue; combined speed against the sum of both alone.
+- [ ] **RT0.7** GPU watt cap: read GPU power, steer by duty cycle, show it holds under a set limit (U15). Short runs, owner's OK before running on the owner's PC.
+- [ ] **RT0.8** Denoiser: wavelet and regression filters on three noisy renders against clean references; numbers and pictures for the owner; owner confirms or changes D15 (U16).
+- [ ] **RT0.9** Reference scene set chosen with licences checked (U18); **RT1 acceptance test list written and approved by the owner** (§16.2).
+
+Exit gate: every RT0 item has numbers in §20 and a decision in §21; the owner has approved the RT1 acceptance list.
+
+**RT1 — CPU path tracer core**
+- [ ] **RT1.1** Crate `bhippi-render`; render snapshot from the world (meshes, instances, materials, lights, cameras, environment) with change-only updates.
+- [ ] **RT1.2** Two-level BVH (RT0.5 decision), watertight ray–triangle test, robust ray offsets (no shadow acne, no leaks).
+- [ ] **RT1.3** Cameras: perspective and orthographic, thin-lens depth of field, pixel filters.
+- [ ] **RT1.4** Sampler: Owen-scrambled Sobol, seeds, values that depend only on pixel and sample index.
+- [ ] **RT1.5** Path integrator: next-event estimation, multiple importance sampling, Russian roulette, per-type depths, clamps.
+- [ ] **RT1.6** OpenPBR Surface core: diffuse, specular, metal, transmission, coat, emission, opacity, with energy compensation; white-furnace tests at every roughness.
+- [ ] **RT1.7** Lights: point, spot, distant, quad, disk, sphere, emissive meshes, HDRI dome with importance sampling; power-based light choice (tree in RT5.1).
+- [ ] **RT1.8** Image textures with ray-differential filtering, normal and bump maps, colour-space tags.
+- [ ] **RT1.9** Film: progressive and bucket modes, adaptive sampling with a noise estimate, region, time limit.
+- [ ] **RT1.10** Output: multi-layer EXR (beauty, alpha, depth, normal, albedo), PNG display copy, basic view transform (AgX, Standard).
+- [ ] **RT1.11** `*.render.json`: schema, presets, validator rules, migration, `engine_docs` pages generated from the schema (every key of §13A.7 that exists so far).
+- [ ] **RT1.12** Tools: `render_devices` (CPU part), `render_preset_list`, `render_settings_get/set`, `render_estimate`, `render_start`, `render_status`, `render_pause/resume/stop`, `render_result`; `asset_render` uses the `draft` preset; §6.2 errors.
+- [ ] **RT1.13** Worker process under the governor: thread budget, pause/resume/cancel, checkpoints and resume after a kill.
+- [ ] **RT1.14** **Rendered** viewport mode in the viewer and the Game pane: restarts on change, refines while idle, 0% use when converged.
+- [ ] **RT1.15** Render panel (§13A.10), smoke keys `render-panel`, `render-running`, `render-done`, `render-error`; screenshots looked at.
+- [ ] **RT1.16** Tests of §13A.12 that apply: analytic, reference images, determinism, budgets of §16.3 measured into §20.
+
+Exit gate: the RT1 acceptance list passes; an agent, from one chat message, lights and renders a library model as a product shot and the owner accepts the picture.
+
+**RT2 — GPU and CPU+GPU together**
+- [ ] **RT2.1** Kernel on the GPU by the RT0.2 route; wavefront path state, queue compaction, sorting by material.
+- [ ] **RT2.2** `wgpu` backend on any GPU with our BVH in compute.
+- [ ] **RT2.3** Hardware ray queries where offered (RT0.4).
+- [ ] **RT2.4** `cuda` backend through the driver; several GPUs.
+- [ ] **RT2.5** OptiX traversal, only if RT0.4 allowed it; else `BLOCKED:` with the reason.
+- [ ] **RT2.6** Detection and speed test in `bhippi-governor`; full `render_devices`; `device: auto` rules with the reason shown.
+- [ ] **RT2.7** Hybrid scheduler (§13A.5): shared chunk queue, speed-sized chunks, devices joining and leaving, GPU lost → CPU finishes.
+- [ ] **RT2.8** Video-memory budget, out-of-core textures on the GPU, clear CPU fallback when a scene does not fit.
+- [ ] **RT2.9** GPU load and watt steering through the governor; "held at" notes in status and UI.
+- [ ] **RT2.10** Device parity tests for every RT1 feature on every backend and on hybrid.
+- [ ] **RT2.11** macOS: `wgpu`/Metal backend checked on a Mac; `docs/mac-plan.md` §1 and §10 updated.
+- [ ] **RT2.12** Budgets measured into §20: GPU against CPU, hybrid against the sum.
+
+Exit gate: the RT1 scenes render on CPU, on GPU and on both together with matching images; hybrid reaches the §16.3 scaling budget on a test machine; on the owner's PC the watt cap is shown to hold or GPU stays off by default.
+
+**RT3 — Production shading and geometry**
+- [ ] **RT3.1** OpenPBR Surface complete: fuzz, thin film, subsurface slot, thin-walled, transmission depth colour and scatter.
+- [ ] **RT3.2** Shader-graph bytecode: the N2 nodes of §10.1a evaluated on every device.
+- [ ] **RT3.3** Tiled mip-mapped texture cache with a memory budget; conversion tool and content-hash cache; UDIM.
+- [ ] **RT3.4** Render-time subdivision (adaptive to pixel size) and displacement (scalar, vector, autobump).
+- [ ] **RT3.5** Curve primitive (ribbon, tube) and the hair shader.
+- [ ] **RT3.6** Random-walk subsurface scattering.
+- [ ] **RT3.7** Motion blur: camera, transform, deformation; shutter position; rolling shutter.
+- [ ] **RT3.8** Cameras complete: fisheye, panoramic, stereo/VR, aperture blades, anamorphic, lens distortion, physical exposure.
+- [ ] **RT3.9** Lights complete: cylinder, IES, light filters (gobo, barn doors, decay, blockers), portals, physical sun and sky (U19), light linking, per-ray visibility.
+- [ ] **RT3.10** Shadow catcher, mattes and holdouts, transparent background.
+- [ ] **RT3.11** Instancing at scale (scatter graphs of N1), points primitive, lazy USD/Alembic stand-ins.
+- [ ] **RT3.12** Utility and special shaders: car paint, toon, layered mix, two-sided, ray switch, ambient occlusion, curvature, wireframe, round corners.
+- [ ] **RT3.13** Tests and recipes (skin, hair, car paint, product shot) in `engine_docs`.
+
+Exit gate: a character with skin, hair and cloth, and a vehicle with car paint on a displaced ground, render correctly on CPU and GPU from recipes an agent followed.
+
+**RT4 — Volumes**
+- [ ] **RT4.1** Homogeneous media inside meshes; nested dielectrics by priority.
+- [ ] **RT4.2** Our sparse volume grid; delta and ratio tracking with a majorant grid.
+- [ ] **RT4.3** VDB import (U17).
+- [ ] **RT4.4** Standard volume shader: density, scatter colour, anisotropy, absorption, emission, blackbody from temperature.
+- [ ] **RT4.5** Light sampling inside volumes (equiangular), emission sampling, multiple scattering.
+- [ ] **RT4.6** Fog and atmosphere, god rays.
+- [ ] **RT4.7** Volume motion blur; volumes on the GPU backends.
+- [ ] **RT4.8** Tests: transmittance against the formula; cloud, smoke-and-fire and foggy-forest reference scenes.
+
+Exit gate: smoke with fire, a cloud lit by the sun and a foggy forest with god rays match their references on CPU and GPU.
+
+**RT5 — Hard light: caustics, many lights, dispersion**
+- [ ] **RT5.1** Light tree for thousands of lights and emissive triangles.
+- [ ] **RT5.2** Path guiding (surface and volume).
+- [ ] **RT5.3** Manifold next-event estimation for light through clear surfaces.
+- [ ] **RT5.4** Photon pass (progressive photon mapping) for focused caustics, with a `caustics` AOV.
+- [ ] **RT5.5** Bidirectional integrator (vertex connection and merging), CPU first.
+- [ ] **RT5.6** Hero-wavelength spectral mode; dispersion; thin-film colours.
+- [ ] **RT5.7** Water kit: wave displacement, absorption by depth, foam, underwater volume.
+- [ ] **RT5.8** Resampled direct lighting for the live preview.
+- [ ] **RT5.9** Tests: swimming pool floor, glass of water on a table, metal ring (cardioid), diamond with dispersion, room lit through a small window; each converges to the bidirectional reference.
+
+Exit gate: the pool, the glass, the ring and the diamond scenes show clean, correct caustics within the `caustics` preset's time budget (§16.3), and an agent reaches them from the recipe alone.
+
+**RT6 — Outputs, denoise, colour, film effects**
+- [ ] **RT6.1** AOV system and all built-ins of §13A.4. · - [ ] **RT6.2** Light path expressions. · - [ ] **RT6.3** Cryptomatte (object, material, asset). · - [ ] **RT6.4** Light groups.
+- [ ] **RT6.5** Denoiser: final regression filter, per-AOV, temporal for sequences (§13A.9).
+- [ ] **RT6.6** Colour management: working spaces, AgX / ACES / Standard views, looks, displays; reading an outside colour config later [unverified].
+- [ ] **RT6.7** Film effects: bloom, glare streaks and ghosts, vignette, chromatic aberration, lens distortion, grain, sharpen.
+- [ ] **RT6.8** Animation sequences, render queue, resume of a sequence after a restart.
+- [ ] **RT6.9** File options: EXR codecs and depths, PNG/JPEG/TIFF; deep EXR investigated [unverified].
+- [ ] **RT6.10** `render_compare`; noise-kind statistics in `render_result`.
+- [ ] **RT6.11** Tests: AOVs sum to beauty; Cryptomatte masks match object coverage; denoised sequence has no flicker above a set measure.
+
+Exit gate: a 100-frame animation renders unattended with AOVs, Cryptomatte, denoising and bloom, survives a forced restart, and opens correctly in an outside compositing tool the owner chooses.
+
+**RT7 — Speed, scale and use everywhere**
+- [ ] **RT7.1** RenderBench: fixed scenes, time to a set noise level per device, tracked in §20 on every release.
+- [ ] **RT7.2** Dev-only comparison with Cycles on the same machine and scenes (owner's Blender, owner's OK); gaps become tasks.
+- [ ] **RT7.3** Profile-driven speed passes on traversal, shading and memory layout until the §16.3 budgets hold.
+- [ ] **RT7.4** Scale tests: a billion instanced triangles, 100 GB of textures through the cache, 8K and larger frames by region.
+- [ ] **RT7.5** Lightmap, probe and texture bakers moved onto this kernel (G3.9, G7.2).
+- [ ] **RT7.6** Thumbnails, turntables and 3D-to-sprite use it.
+- [ ] **RT7.7** AI RenderBench: ten render briefs ("light and render this like the reference image") run by three providers, scored by `render_compare` and the owner.
+- [ ] **RT7.8** User guide and full `engine_docs` recipe set.
+- [ ] **RT7.9** Level 3 QA (§16.4) on the whole renderer.
+
+Exit gate: budgets of §16.3 hold on RenderBench; three providers pass AI RenderBench; the owner signs off the look against their own reference renders.
 
 ---
 
@@ -790,6 +1325,13 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | Frame readback too slow | Measured in G0; shared texture plan B; IOSurface on Mac |
 | Quality varies by provider | Recipes, smart materials, numeric checks, QA levels, hand editing |
 | iOS needs a Mac | Mac plan; Web export meanwhile |
+| A film-class renderer is years of work | RT phases that each give usable renders; CPU reference first; features ticked only with tests |
+| Three device backends drift apart | One kernel source (RT0.2); device parity tests on every feature; a backend that lacks a feature steps aside |
+| GPU compilers for Rust kernels are young | RT0.2 measures three routes; fallbacks B and C need no outside compiler |
+| CUDA / OptiX licence or driver limits | Driver loaded at run time only; U14 checked before any OptiX work; the wgpu backend covers every GPU without them |
+| GPU rendering against the 200 W rule | Watt cap in the governor (RT0.7); CPU-only by default on the owner's PC until it is proven |
+| No neural denoiser (D9) means more samples for clean images | Adaptive sampling, guiding, our regression denoiser; D15 is the owner's to change |
+| Speed claims that are not true | Nothing stated without a §20 measurement; RenderBench on every release |
 
 ## 19. Unknowns register
 | # | Unknown | How to resolve | Status |
@@ -804,6 +1346,16 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | U8 | `fbx-rs` quality | G0.8 | resolved: not yet; use ufbx |
 | U9 | Exact 5.x `.blend` mesh storage changes | G3.18 corpus | open |
 | U10 | GPUI external-texture hook on Windows | G0.1 reading | open |
+| U11 | Can a Rust kernel be compiled to PTX for CUDA at engine build time (tool state, licence, pinned compiler)? | RT0.2 | open |
+| U12 | Can the same Rust kernel be compiled to SPIR-V and run through wgpu compute? | RT0.2 | open |
+| U13 | What ray-tracing support wgpu 31 gives on DX12, Vulkan and Metal | RT0.4 | open |
+| U14 | Can OptiX traversal be used through the driver with no NVIDIA code linked or shipped, under a licence §4 allows? | RT0.4 | open |
+| U15 | GPU power reading and how well duty-cycle steering holds a watt cap | RT0.7 | open |
+| U16 | Quality of our non-neural denoiser against neural ones; owner's decision on D15 | RT0.8 | open |
+| U17 | Is there a pure-Rust VDB reader good enough, or do we write ours? | RT4.3 | open |
+| U18 | Licences of public reference scenes | RT0.9 | open |
+| U19 | Licence of the sky-model data we would use for the physical sun and sky | RT3.9 | open |
+| U20 | Deep EXR writing with the `exr` crate | RT6.9 | open |
 
 ## 20. Measurements
 | Date | Item | Value | Machine | Notes |
@@ -842,6 +1394,7 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 | 2026-12-10 | G0.6 decision: bundle the native TypeScript 7 checker (`tsc.exe`); 59 ms for 50 scripts | spike evidence |
 | 2026-12-10 | G0.4 decision: booleans use `manifold-rust` (pure Rust); zero failures in 1,000 cases | spike evidence |
 | 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
+| 2026-12-11 | **Production renderer added** (R21, D14, §13A, phases RT0–RT7): our own Rust path tracer on CPU, GPU (CUDA through the driver when present, wgpu on any GPU) and both together; caustics, volumes, hair, subsurface, AOVs, denoise, bloom; full settings reference and `render_*` tools. The path tracer left the G8+ list. D15 (non-neural denoiser) proposed, waits for the owner | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
 
 ## 22. Sources
@@ -849,4 +1402,5 @@ Real-time GI, meshlets, networking and rollback, vehicles, soft bodies, destruct
 - Formats: Alembic Ogawa spec (github.com/alembic/alembic wiki), gingerbill's Alembic reverse engineering, Blender 5.0 release notes (file header), ufbx, openusd, Khronos glTF-Sample-Assets, usd-wg/assets, Blender test data.
 - Geometry: Manifold, manifold-rust, opensubdiv-rs, meshoptimizer, uvunwrap, obvhs, curvo, truck, faer, parry; papers: LSCM, ABF++, SLIM, OptCuts, Instant Meshes, bone heat, XPBD, FABRIK.
 - Runtime: wgpu 31 docs, Rapier determinism docs, kira, rquickjs, TypeScript 7 announcements, tsrs, oxc, taffy, parley, Microsoft job-object and DXGI docs.
+- Production renderer (ideas and maths only, no code): Pharr, Jakob, Humphreys "Physically Based Rendering" 4th ed.; Veach 1997 (multiple importance sampling, bidirectional); OpenPBR Surface specification; Kulla & Conty 2017 (energy compensation); Chiang et al. 2016 (hair); random-walk subsurface (Wrenninge et al. 2017); Novák et al. 2014 and Kutz et al. 2017 (volume tracking); Kulla & Fajardo 2012 (equiangular sampling); Conty Estevez & Kulla 2018 (many lights); Müller et al. 2017 (practical path guiding); Hanika et al. 2015 and Zeltner et al. 2020 (manifold sampling for caustics); Hachisuka & Jensen 2009 (progressive photon mapping); Georgiev et al. 2012 (vertex connection and merging); Wilkie et al. 2014 (hero wavelength); Bitterli et al. 2020 (ReSTIR); Burley 2020 (Owen-scrambled Sobol); Laine et al. 2013 (wavefront path tracing); Ylitie et al. 2017 (compressed wide BVH); Dammertz et al. 2010 and Schied et al. 2017 (wavelet denoising); Bitterli et al. 2016 (regression denoising); Friedman & Jones 2015 (Cryptomatte); Arnold, Redshift and Cycles user manuals for the settings people expect. Exact citations are checked when each task starts (rule 4).
 - Earlier sources (Sculta, image-to-3D models considered and rejected, MaterialX/OpenPBR, Godot/Unreal/Unity renderer docs, Android/Web export) are kept in git history of this file.
