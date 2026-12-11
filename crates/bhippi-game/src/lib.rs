@@ -1,6 +1,7 @@
 //! The host side of Bhippi games (engine plan §5.1–5.2), with no UI: used
 //! by the app's Game pane and by agent tools alike.
 
+pub mod plan;
 pub mod player;
 pub mod tools;
 pub mod typecheck;

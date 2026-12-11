@@ -96,6 +96,7 @@ enum Run {
 /// An open panel from More.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
+    Plan,
     Console,
     Stats,
 }
@@ -124,6 +125,10 @@ pub struct GamePane {
     fps_mark: (Instant, u64),
     ticking: bool,
     awake_until: Instant,
+    /// `plan.json` as last read, and when the file was last changed.
+    plan: Option<bhippi_engine::files::kinds::PlanFile>,
+    plan_stamp: Option<std::time::SystemTime>,
+    plan_watch: bool,
 }
 
 impl GamePane {
@@ -153,6 +158,9 @@ impl GamePane {
             fps_mark: (Instant::now(), 0),
             ticking: false,
             awake_until: Instant::now(),
+            plan: None,
+            plan_stamp: None,
+            plan_watch: false,
         }
     }
 
@@ -166,6 +174,9 @@ impl GamePane {
         self.run = if self.game_root().is_some() { Run::Stopped } else { Run::NoGame };
         self.frame = None;
         self.console.clear();
+        self.plan = None;
+        self.plan_stamp = None;
+        self.reload_plan();
         cx.notify();
     }
 
@@ -388,11 +399,59 @@ impl GamePane {
         self.send(Command::Device { event }, cx);
     }
 
+    /// Reads `plan.json` again when it changed on disk; true when it did.
+    fn reload_plan(&mut self) -> bool {
+        let Some(path) = self.folder.as_ref().map(|f| f.join(bhippi_game::plan::PLAN_JSON)) else {
+            return false;
+        };
+        let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if stamp == self.plan_stamp {
+            return false;
+        }
+        self.plan_stamp = stamp;
+        self.plan = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok());
+        true
+    }
+
+    /// While the Plan panel is open, look at `plan.json` once a second (the
+    /// agent's ticks show live); closed, nothing runs.
+    fn watch_plan(&mut self, cx: &mut Context<Self>) {
+        if self.plan_watch {
+            return;
+        }
+        self.plan_watch = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let go_on = this
+                    .update(cx, |this, cx| {
+                        if this.side != Some(Side::Plan) {
+                            this.plan_watch = false;
+                            return false;
+                        }
+                        if this.reload_plan() {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !go_on {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     /// The smoke run (`pane-game-*` keys).
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
+            "plan" => {
+                self.side = Some(Side::Plan);
+                self.reload_plan();
+            }
             "console" => self.side = Some(Side::Console),
             "stats" => self.side = Some(Side::Stats),
             "play" => self.play(cx),
@@ -585,6 +644,10 @@ impl GamePane {
                     move |this, _, _, cx| {
                         this.side = if this.side == Some(side) { None } else { Some(side) };
                         this.more_menu = false;
+                        if this.side == Some(Side::Plan) {
+                            this.reload_plan();
+                            this.watch_plan(cx);
+                        }
                         cx.notify();
                     },
                 ))
@@ -596,6 +659,7 @@ impl GamePane {
                     .flex_col()
                     .p(px(SPACE_XS))
                     .min_w(px(180.))
+                    .child(row("game-plan", Icon::ListTodo, "Plan", Side::Plan, cx))
                     .child(row("game-console", Icon::Terminal, "Console", Side::Console, cx))
                     .child(row("game-stats", Icon::Gauge, "Stats", Side::Stats, cx)),
             ),
@@ -604,6 +668,7 @@ impl GamePane {
 
     fn side_panel(&self, side: Side, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, glyph) = match side {
+            Side::Plan => ("Plan", Icon::ListTodo),
             Side::Console => ("Console", Icon::Terminal),
             Side::Stats => ("Stats", Icon::Gauge),
         };
@@ -626,6 +691,7 @@ impl GamePane {
                     })),
             );
         let body = match side {
+            Side::Plan => self.plan_body(theme),
             Side::Console => {
                 let mut lines = div()
                     .id("game-console-lines")
@@ -692,6 +758,91 @@ impl GamePane {
                 .child(header)
                 .child(body),
         )
+    }
+
+    /// The Plan panel: progress, then each phase with its tasks and tests.
+    /// A filled tick means the engine's checks passed it; a dashed ring
+    /// means done but not checked yet.
+    fn plan_body(&self, theme: &Theme) -> gpui::AnyElement {
+        use bhippi_engine::files::kinds::Status;
+        let Some(plan) = &self.plan else {
+            return div()
+                .p(px(SPACE_SM))
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_XS))
+                .child(div().text_size(px(TEXT_UI)).text_color(theme.text).child("No plan yet"))
+                .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(
+                    "Describe the game in chat: the agent writes plan.json first, and its checkboxes tick here as the engine checks each part.",
+                ))
+                .into_any_element();
+        };
+        let mark = |s: Status| -> (Icon, gpui::Rgba) {
+            match s {
+                Status::Passed => (Icon::CircleCheck, theme.accent_green),
+                Status::Done => (Icon::CircleDashed, theme.accent),
+                Status::Failed | Status::Blocked => (Icon::AlertTriangle, theme.danger),
+                Status::NeedsClarification => (Icon::AlertTriangle, theme.text_muted),
+                _ => (Icon::Circle, theme.text_muted),
+            }
+        };
+        let line = |s: Status, text: String, indent: f32| {
+            let (glyph, color) = mark(s);
+            div()
+                .flex()
+                .items_start()
+                .gap(px(SPACE_XS))
+                .pl(px(indent))
+                .child(div().pt(px(1.)).child(icon(glyph).size(px(13.)).text_color(color)))
+                .child(div().flex_1().text_size(px(TEXT_META)).text_color(theme.text).child(text))
+        };
+        let (passed, total) = bhippi_game::plan::progress(plan);
+        let mut body = div()
+            .id("game-plan-list")
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(SPACE_SM))
+            .overflow_y_scroll()
+            .flex_1()
+            .child(fact("Requirements passed", format!("{passed} of {total}"), theme))
+            .child(fact(
+                "Approved",
+                if plan.approved { "Yes".into() } else { "Not yet".into() },
+                theme,
+            ))
+            .child(div().h(px(1.)).my(px(SPACE_XS)).bg(theme.border));
+        for p in &plan.phases {
+            let (glyph, color) = mark(p.status);
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .mt(px(SPACE_XS))
+                    .child(icon(glyph).size(px(14.)).text_color(color))
+                    .child(
+                        div()
+                            .text_size(px(TEXT_UI))
+                            .text_color(theme.text)
+                            .child(format!("{} · {}", p.id, p.name)),
+                    ),
+            );
+            for t in &p.tasks {
+                body = body.child(line(t.status, t.text.clone(), 18.));
+            }
+            for t in &p.tests {
+                let lock = if t.locked { " (locked)" } else { "" };
+                body = body.child(line(t.status, format!("Test {}{lock}", t.file), 18.));
+            }
+        }
+        if !plan.open_questions.is_empty() {
+            body = body.child(div().h(px(1.)).my(px(SPACE_XS)).bg(theme.border));
+            for q in &plan.open_questions {
+                body = body.child(line(Status::NeedsClarification, q.clone(), 0.));
+            }
+        }
+        body.into_any_element()
     }
 
     fn empty(&self, theme: &Theme) -> impl IntoElement {
