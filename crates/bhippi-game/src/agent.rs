@@ -28,9 +28,19 @@ pub struct GameTools {
     folder_of: Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>,
     /// How to start a headless player (the app starts itself with `--player`).
     player: Arc<dyn Fn() -> PlayerOptions + Send + Sync>,
+    /// The QA level from Settings (0–2); 1 until the app sets it.
+    qa_level: Arc<dyn Fn() -> u32 + Send + Sync>,
+    /// Starts a read-only reviewer sub-chat under a chat with a brief;
+    /// returns the reviewer's chat id (QA level 2, G2.28).
+    reviewer: Option<Reviewer>,
+    /// Reviewer chats and what they review: (project folder, phase).
+    reviewing: std::sync::Mutex<std::collections::HashMap<String, (PathBuf, String)>>,
 }
 
-const NAMES: [&str; 21] = [
+/// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
+pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
+
+const NAMES: [&str; 23] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -52,6 +62,8 @@ const NAMES: [&str; 21] = [
     "game_phase_complete",
     "game_blocker",
     "game_plan_amend",
+    "game_review",
+    "game_review_submit",
 ];
 
 fn ok(v: Value) -> ToolOutput {
@@ -96,7 +108,32 @@ impl GameTools {
         folder_of: Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>,
         player: Arc<dyn Fn() -> PlayerOptions + Send + Sync>,
     ) -> Self {
-        Self { folder_of, player }
+        Self {
+            folder_of,
+            player,
+            qa_level: Arc::new(|| 1),
+            reviewer: None,
+            reviewing: Default::default(),
+        }
+    }
+
+    /// How to start fresh-context reviewers.
+    pub fn with_reviewer(mut self, reviewer: Reviewer) -> Self {
+        self.reviewer = Some(reviewer);
+        self
+    }
+
+    /// Reads the QA level from the app's settings.
+    pub fn with_qa_level(mut self, level: Arc<dyn Fn() -> u32 + Send + Sync>) -> Self {
+        self.qa_level = level;
+        self
+    }
+
+    fn qa(&self, args: &Value) -> crate::gate::Qa {
+        crate::gate::Qa {
+            level: (self.qa_level)(),
+            review: args.get("review").and_then(Value::as_object).cloned(),
+        }
     }
 
     fn root(&self, caller: &Caller) -> Result<PathBuf, EngineError> {
@@ -213,13 +250,13 @@ impl GameTools {
             tool(
                 "game_phase_check",
                 "The phase gate, item by item: validator clean, locked tests pass with their no-input controls, every requirement of the phase has a passing test, a screenshot in docs/evidence/<phase>.png, docs pages, no plan gaps. Marks nothing.",
-                json!({ "phase": s("The phase id") }),
+                json!({ "phase": s("The phase id"), "review": { "type": "object", "description": "QA level 1+: for each requirement of the phase, how the game meets it ({ \"G-R1\": \"…\" })" } }),
                 &["phase"],
             ),
             tool(
                 "game_phase_complete",
                 "Ends a phase: runs game_phase_check and, only when every item passes, marks the phase and its requirements passed. Otherwise returns what to fix.",
-                json!({ "phase": s("The phase id") }),
+                json!({ "phase": s("The phase id"), "review": { "type": "object", "description": "QA level 1+: for each requirement of the phase, how the game meets it" } }),
                 &["phase"],
             ),
             tool(
@@ -235,6 +272,18 @@ impl GameTools {
                 &["reason", "plan"],
             ),
             tool(
+                "game_review",
+                "QA level 2: starts a fresh-context reviewer (a read-only sub-chat that sees only the plan, the code and the evidence, never your reasoning) for a phase. It signs off or lists gaps; you cannot sign off yourself.",
+                json!({ "phase": s("The phase id") }),
+                &["phase"],
+            ),
+            tool(
+                "game_review_submit",
+                "For reviewer chats only: your verdict on the phase you were asked to review. signed true only when there are no gaps.",
+                json!({ "signed": { "type": "boolean" }, "gaps": { "type": "array", "items": { "type": "string" }, "description": "Each missing or unproven requirement, as a task" } }),
+                &["signed"],
+            ),
+            tool(
                 "game_components",
                 "Every component name the engine knows, with one line each.",
                 json!({}),
@@ -244,6 +293,9 @@ impl GameTools {
     }
 
     fn run(&self, caller: &Caller, name: &str, args: &Value) -> Result<ToolOutput, EngineError> {
+        if name == "game_review_submit" {
+            return self.review_submit(caller, args);
+        }
         let root = self.root(caller)?;
         match name {
             "game_status" => Ok(ok(status(&root))),
@@ -322,11 +374,15 @@ impl GameTools {
                 Ok(ok(json!({ "passed": passed, "total": v.len(), "tests": v })))
             }
             "game_phase_check" => Ok(ok(
-                json!({ "report": crate::gate::phase_check(&(self.player)(), &root, need_str(args, "phase")?)? }),
+                json!({ "report": crate::gate::phase_check(&(self.player)(), &root, need_str(args, "phase")?, &self.qa(args))? }),
             )),
             "game_phase_complete" => {
-                let report =
-                    crate::gate::phase_complete(&(self.player)(), &root, need_str(args, "phase")?)?;
+                let report = crate::gate::phase_complete(
+                    &(self.player)(),
+                    &root,
+                    need_str(args, "phase")?,
+                    &self.qa(args),
+                )?;
                 let note = if report.passed {
                     "The phase passed and is marked passed."
                 } else {
@@ -360,6 +416,7 @@ impl GameTools {
                 };
                 Ok(ok(json!({ "state": state, "changes": changes, "note": note })))
             }
+            "game_review" => self.review(caller, &root, need_str(args, "phase")?),
             "game_replay_record" => self.replay_record(&root, args),
             "game_replay" => self.replay(&root, args),
             "game_screenshot" => self.screenshot(&root, args),
@@ -493,6 +550,89 @@ impl GameTools {
             "errors": errors,
             "watch": watched,
         })))
+    }
+
+    fn review(&self, caller: &Caller, root: &Path, phase: &str) -> Result<ToolOutput, EngineError> {
+        let ledger = Ledger::load(root)?;
+        let Some(p) = ledger.plan.phases.iter().find(|p| p.id == phase) else {
+            return Err(EngineError::new("unknown_phase", phase, "No such phase."));
+        };
+        let Some(start) = &self.reviewer else {
+            return Err(EngineError::new(
+                "no_reviewer",
+                phase,
+                "Reviewers cannot be started here.",
+            )
+            .fix("Use QA level 0 or 1, or run inside Bhippi."));
+        };
+        let reqs: Vec<String> = p
+            .requirements
+            .iter()
+            .map(|r| {
+                format!(
+                    "- {r}: {}",
+                    ledger
+                        .plan
+                        .requirements
+                        .iter()
+                        .find(|x| &x.id == r)
+                        .map_or("", |x| x.text.as_str())
+                )
+            })
+            .collect();
+        let brief = format!(
+            "You are a fresh-context reviewer for phase {phase} ({}) of the game in this folder. You have not seen how it was built, on purpose. \
+             Read plan.json, the scripts and scenes, the tests in tests/ and the evidence in docs/evidence/. Use game_run, game_test and game_screenshot to check. \
+             For each requirement below, decide whether the game really meets it and a passing test proves it:\n{}\n\n\
+             Do not edit any file. When done, call game_review_submit once: signed true only if there are no gaps; otherwise signed false and each gap as a short task.",
+            p.name,
+            reqs.join("\n")
+        );
+        let chat = caller.chat_id.clone().unwrap_or_default();
+        let reviewer =
+            start(&chat, brief).map_err(|e| EngineError::new("reviewer_failed", phase, e))?;
+        self.reviewing
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(reviewer.clone(), (root.to_path_buf(), phase.to_string()));
+        // An old sign-off no longer counts.
+        let _ = std::fs::remove_file(
+            root.join("docs").join("evidence").join(format!("{phase}.review.json")),
+        );
+        Ok(ok(
+            json!({ "reviewer": reviewer, "next": "Wait for the reviewer (subchat_wait), then fix any gaps it lists and check the phase again." }),
+        ))
+    }
+
+    fn review_submit(&self, caller: &Caller, args: &Value) -> Result<ToolOutput, EngineError> {
+        let chat = caller.chat_id.clone().unwrap_or_default();
+        let Some((root, phase)) =
+            self.reviewing.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&chat)
+        else {
+            return Err(EngineError::new(
+                "not_a_reviewer",
+                "game_review_submit",
+                "Only a reviewer started with game_review can submit a review.",
+            )
+            .fix("Ask for a review with game_review; you cannot sign off your own work."));
+        };
+        let signed = args.get("signed").and_then(Value::as_bool).unwrap_or(false);
+        let gaps: Vec<String> = args
+            .get("gaps")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|g| g.as_str().map(String::from)).collect())
+            .unwrap_or_default();
+        let signed = signed && gaps.is_empty();
+        let rel = format!("docs/evidence/{phase}.review.json");
+        let path = root.join(&rel);
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let doc =
+            json!({ "phase": phase, "reviewer": caller.name, "signed": signed, "gaps": gaps });
+        std::fs::write(&path, serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n")
+            .map_err(|e| EngineError::new("write_failed", &rel, e.to_string()))?;
+        Ok(ok(json!({ "written": rel, "signed": signed })))
     }
 
     /// The final state hash of a run (through `game_run`), and its errors.

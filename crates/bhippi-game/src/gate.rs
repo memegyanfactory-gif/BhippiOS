@@ -179,11 +179,21 @@ pub fn game_test(
     Ok(verdicts)
 }
 
+/// What the QA level adds to the gate (engine plan §7.6).
+#[derive(Clone, Debug, Default)]
+pub struct Qa {
+    /// 0 gate only, 1 standard, 2 thorough.
+    pub level: u32,
+    /// Level 1+: the agent's word on each requirement of the phase (id → how it is met).
+    pub review: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
 /// `game_phase_check`: every gate item for one phase; nothing is marked.
 pub fn phase_check(
     player: &PlayerOptions,
     root: &Path,
     phase: &str,
+    qa: &Qa,
 ) -> Result<PhaseReport, EngineError> {
     let ledger = Ledger::load(root)?;
     let Some(p) = ledger.plan.phases.iter().find(|p| p.id == phase).cloned() else {
@@ -279,6 +289,63 @@ pub fn phase_check(
         ok: gaps.is_empty(),
         problems: gaps,
     });
+    // QA level 1+: the agent checks the phase against every requirement, one by one.
+    if qa.level >= 1 {
+        let missing: Vec<String> = p
+            .requirements
+            .iter()
+            .filter(|r| {
+                qa.review
+                    .as_ref()
+                    .and_then(|m| m.get(*r))
+                    .and_then(|v| v.as_str())
+                    .is_none_or(|s| s.trim().is_empty())
+            })
+            .map(|r| {
+                let text = ledger
+                    .plan
+                    .requirements
+                    .iter()
+                    .find(|x| &x.id == r)
+                    .map_or("", |x| x.text.as_str());
+                format!("{r} not reviewed: \"{text}\" — say how the game meets it (review.{r})")
+            })
+            .collect();
+        items.push(Item {
+            check: "every requirement reviewed by the agent (QA level 1)".into(),
+            ok: missing.is_empty(),
+            problems: missing,
+        });
+    }
+    // QA level 2: a fresh-context reviewer signed off with no gaps.
+    if qa.level >= 2 {
+        let file = root.join("docs").join("evidence").join(format!("{phase}.review.json"));
+        let review: Option<serde_json::Value> =
+            std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
+        let problems = match review {
+            None => vec![format!(
+                "no reviewer sign-off yet: a fresh-context reviewer writes docs/evidence/{phase}.review.json (start one with game_review)"
+            )],
+            Some(r) => {
+                let mut p = Vec::new();
+                if r.get("signed").and_then(|v| v.as_bool()) != Some(true) {
+                    p.push("the reviewer has not signed off".to_string());
+                }
+                for g in r.get("gaps").and_then(|v| v.as_array()).into_iter().flatten() {
+                    p.push(format!(
+                        "reviewer gap: {}",
+                        g.as_str().map(String::from).unwrap_or_else(|| g.to_string())
+                    ));
+                }
+                p
+            }
+        };
+        items.push(Item {
+            check: "fresh-context reviewer signed off (QA level 2)".into(),
+            ok: problems.is_empty(),
+            problems,
+        });
+    }
     // 6. Budgets are measured with the performance work (G2.29); reported, not yet enforced.
     items.push(Item {
         check: "budgets (measured from G2.29; not enforced yet)".into(),
@@ -295,8 +362,9 @@ pub fn phase_complete(
     player: &PlayerOptions,
     root: &Path,
     phase: &str,
+    qa: &Qa,
 ) -> Result<PhaseReport, EngineError> {
-    let report = phase_check(player, root, phase)?;
+    let report = phase_check(player, root, phase, qa)?;
     let mut ledger = Ledger::load(root)?;
     for v in &report.tests {
         ledger.set_status(

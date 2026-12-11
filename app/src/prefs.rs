@@ -648,11 +648,18 @@ pub const ENGINE_LOAD_LIMIT_DEFAULT: u32 = 80;
 pub const ENGINE_LOAD_LIMIT_CHOICES: [u32; 7] = [50, 60, 70, 75, 80, 85, 90];
 pub const ENGINE_FRAME_CAP_DEFAULT: u32 = 60;
 pub const ENGINE_FRAME_CAP_CHOICES: [u32; 3] = [30, 60, 120];
+/// Settings › 3D & engine › Game QA level (engine plan §7.6): 0 gate only,
+/// 1 standard (the default), 2 thorough (a fresh-context reviewer too).
+pub const GAME_QA_LEVEL_KEY: &str = "game.qa_level";
+pub const GAME_QA_LEVEL_DEFAULT: u32 = 1;
+pub const GAME_QA_LEVEL_CHOICES: [u32; 3] = [0, 1, 2];
 
 static LOAD_LIMIT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(ENGINE_LOAD_LIMIT_DEFAULT);
 static FRAME_CAP: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(ENGINE_FRAME_CAP_DEFAULT);
+static QA_LEVEL: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(GAME_QA_LEVEL_DEFAULT);
 
 /// Reads the engine settings into the values the viewer uses (at start and
 /// after a change).
@@ -671,6 +678,15 @@ pub fn load_engine_prefs(store: &SharedStore) {
         pick(ENGINE_FRAME_CAP_KEY, &ENGINE_FRAME_CAP_CHOICES, ENGINE_FRAME_CAP_DEFAULT),
         std::sync::atomic::Ordering::Relaxed,
     );
+    QA_LEVEL.store(
+        pick(GAME_QA_LEVEL_KEY, &GAME_QA_LEVEL_CHOICES, GAME_QA_LEVEL_DEFAULT),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// The game QA level (0–2).
+pub fn game_qa_level() -> u32 {
+    QA_LEVEL.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// The load limit in percent.

@@ -125,6 +125,7 @@ fn start_mcp(
     let ops = Arc::new(CoreChatOps::new(core.hub(), orchestrator_dir(data_dir), projects_root));
     let browser_store = store.clone();
     let lead = ops.clone();
+    let review_ops = ops.clone();
     let chats_store = store.clone();
     let apps_store = store.clone();
     let hub = core.hub();
@@ -181,19 +182,40 @@ fn start_mcp(
         // The game engine's tools (G2.18), on the folder of the chat calling.
         extra: vec![{
             let game_store = store.clone();
-            Arc::new(bhippi_game::agent::GameTools::new(
-                Arc::new(move |chat: &str| crate::mobile::chat_dir(&game_store, chat)),
-                Arc::new(|| {
-                    let exe =
-                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bhippi.exe"));
-                    let mut options = bhippi_game::PlayerOptions::new(
-                        exe,
-                        bhippi_engine::control::Mode::Headless,
-                    );
-                    options.prefix = vec!["--player".into()];
-                    options
+            Arc::new(
+                bhippi_game::agent::GameTools::new(
+                    Arc::new(move |chat: &str| crate::mobile::chat_dir(&game_store, chat)),
+                    Arc::new(|| {
+                        let exe =
+                            std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bhippi.exe"));
+                        let mut options = bhippi_game::PlayerOptions::new(
+                            exe,
+                            bhippi_engine::control::Mode::Headless,
+                        );
+                        options.prefix = vec!["--player".into()];
+                        options
+                    }),
+                )
+                .with_qa_level(Arc::new(crate::prefs::game_qa_level))
+                .with_reviewer({
+                    let ops = review_ops.clone();
+                    Arc::new(move |parent: &str, brief: String| {
+                        use bhippi_mcp::ChatOps as _;
+                        ops.spawn_subchat(
+                            parent,
+                            bhippi_mcp::chats::SubChatArgs {
+                                brief,
+                                agent: None,
+                                model: None,
+                                effort: None,
+                                mode: Some(bhippi_protocol::PermissionMode::Plan),
+                                workspace: Default::default(),
+                            },
+                        )
+                        .map(|c| c.id)
+                    })
                 }),
-            )) as Arc<dyn bhippi_mcp::ToolSet>
+            ) as Arc<dyn bhippi_mcp::ToolSet>
         }],
     });
     // New sessions are told which of these tools they have, so an agent

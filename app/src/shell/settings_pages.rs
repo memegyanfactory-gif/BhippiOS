@@ -803,6 +803,34 @@ impl Shell {
                     ),
                 )],
             ))
+            .child(section(
+                "Games",
+                [setting_row(
+                    "QA level",
+                    "What runs when an agent ends a game phase. Gate only: the engine's checks. \
+                     Standard: the agent also checks every requirement. Thorough: a second, \
+                     read-only reviewer must sign off too.",
+                    choices(
+                        "game-qa",
+                        prefs::GAME_QA_LEVEL_CHOICES.map(|l| {
+                            (
+                                l,
+                                match l {
+                                    0 => "Gate only".to_string(),
+                                    1 => "Standard".to_string(),
+                                    _ => "Thorough".to_string(),
+                                },
+                            )
+                        }),
+                        prefs::game_qa_level(),
+                        cx,
+                        |this, l, _| {
+                            this.save_setting(prefs::GAME_QA_LEVEL_KEY, &l.to_string());
+                            prefs::load_engine_prefs(&this.store);
+                        },
+                    ),
+                )],
+            ))
             .into_any_element()
     }
 
