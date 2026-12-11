@@ -1,0 +1,418 @@
+//! The script host (engine plan G2.8, §5.5): gameplay scripts run in
+//! QuickJS-NG through `rquickjs` (MIT), sandboxed and deterministic.
+//!
+//! - **Scripts** are ES modules (`scripts/*.ts`, already turned into
+//!   JavaScript by G2.9) that may export `onStart(state)` and
+//!   `onUpdate(state, dt)`. Each script gets one `state` object that lives
+//!   as long as the game, so a hot reload swaps the code and keeps it.
+//! - **The `engine` global** is the API (`engine.d.ts`, see [`dts`]):
+//!   components by name as JSON values, spawning, input, time, logging.
+//! - **Sandbox:** a memory limit, a stack limit, a time budget per call (an
+//!   endless loop stops with the file and line), and no file or network
+//!   access (QuickJS's `std`/`os` modules are never loaded).
+//! - **Deterministic:** `Math.random` draws from the game's seeded
+//!   [`Rng`](crate::sim::Rng); `Date.now()`, `new Date()` and
+//!   `performance.now()` read game time; `setTimeout`/`setInterval` run on
+//!   game time, in order.
+
+pub mod dts;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use rquickjs::{Context, Ctx, Function, Module, Object, Runtime, Value};
+
+use crate::sim::Rng;
+use crate::world::{EngineError, Entity, Registry, StableId, World};
+
+/// Memory scripts may use (bytes).
+pub const MEMORY_LIMIT: usize = 64 << 20;
+/// Stack scripts may use (bytes).
+pub const STACK_LIMIT: usize = 1 << 20;
+/// Longest one script call may run.
+pub const CALL_BUDGET: Duration = Duration::from_millis(100);
+
+/// Runs before any script: seeded randomness, game-time clocks and timers.
+const PRELUDE: &str = r#"
+(() => {
+  const host = globalThis.__host;
+  Math.random = () => host.random();
+  const RealDate = Date;
+  function GameDate(...args) {
+    if (!new.target) return new RealDate(host.now()).toString();
+    return args.length ? new RealDate(...args) : new RealDate(host.now());
+  }
+  GameDate.now = () => host.now();
+  GameDate.UTC = RealDate.UTC;
+  GameDate.parse = RealDate.parse;
+  GameDate.prototype = RealDate.prototype;
+  globalThis.Date = GameDate;
+  globalThis.performance = { now: () => host.now() };
+  let nextTimer = 1;
+  const timers = new Map();
+  globalThis.setTimeout = (fn, ms = 0, ...a) => { const id = nextTimer++; timers.set(id, { fn, at: host.now() + ms, every: 0, a }); return id; };
+  globalThis.setInterval = (fn, ms = 0, ...a) => { const id = nextTimer++; timers.set(id, { fn, at: host.now() + ms, every: Math.max(1, ms), a }); return id; };
+  globalThis.clearTimeout = globalThis.clearInterval = (id) => { timers.delete(id); };
+  globalThis.__runTimers = (now) => {
+    const due = [...timers.entries()].filter(([, t]) => t.at <= now).sort((x, y) => x[1].at - y[1].at || x[0] - y[0]);
+    for (const [id, t] of due) {
+      if (!timers.has(id)) continue;
+      if (t.every) t.at += t.every; else timers.delete(id);
+      t.fn(...t.a);
+    }
+  };
+  globalThis.__scripts = {};
+  delete globalThis.__host;
+})();
+"#;
+
+/// What scripts touch during a call (set only while a call runs).
+#[derive(Default)]
+struct Frame {
+    world: Option<*mut World>,
+    registry: Option<*const Registry>,
+    inputs: HashMap<String, f32>,
+    logs: Vec<String>,
+}
+
+/// A loaded script.
+struct Loaded {
+    version: u32,
+}
+
+/// The scripts of one game.
+pub struct ScriptHost {
+    _runtime: Runtime,
+    context: Context,
+    frame: Rc<RefCell<Frame>>,
+    rng: Rc<RefCell<Rng>>,
+    /// Game time in milliseconds.
+    now_ms: Rc<Cell<f64>>,
+    frame_no: Rc<Cell<u64>>,
+    started: Rc<Cell<Option<Instant>>>,
+    scripts: HashMap<String, Loaded>,
+    order: Vec<String>,
+}
+
+/// Where a script error happened, from the QuickJS stack ("file:line[:col]").
+fn place_of(stack: &str, fallback: &str) -> String {
+    for line in stack.lines() {
+        let inner = line.rsplit('(').next().unwrap_or(line).trim_end_matches(')').trim();
+        let inner = inner.trim_start_matches("at ").trim();
+        let mut parts = inner.rsplitn(3, ':');
+        let (a, b) = (parts.next(), parts.next());
+        let rest = parts.next();
+        match (rest, b, a) {
+            (Some(file), Some(l), Some(c))
+                if l.parse::<u32>().is_ok() && c.parse::<u32>().is_ok() && file.contains('/') =>
+            {
+                return format!("{file}:{l}:{c}");
+            }
+            (_, Some(file), Some(l)) if l.parse::<u32>().is_ok() && file.contains('/') => {
+                let file = file.rsplit(' ').next().unwrap_or(file);
+                return format!("{file}:{l}");
+            }
+            _ => {}
+        }
+    }
+    fallback.to_string()
+}
+
+fn script_error(ctx: &Ctx<'_>, err: rquickjs::Error, file: &str) -> EngineError {
+    if !matches!(err, rquickjs::Error::Exception) {
+        return EngineError::new("script_error", file, err.to_string());
+    }
+    let exception: Value = ctx.catch();
+    let (message, stack) = match exception.as_object() {
+        Some(o) => (
+            o.get::<_, String>("message").unwrap_or_else(|_| "an error was thrown".into()),
+            o.get::<_, String>("stack").unwrap_or_default(),
+        ),
+        None => (format!("{exception:?}"), String::new()),
+    };
+    let location = place_of(&stack, file);
+    let interrupted = message.contains("interrupted");
+    let (message, fix) = if interrupted {
+        (
+            format!(
+                "The script ran longer than {} ms in one call (an endless loop?).",
+                CALL_BUDGET.as_millis()
+            ),
+            "Make sure every loop ends; spread long work over several frames.".to_string(),
+        )
+    } else if message.contains("out of memory") {
+        (
+            format!("The script used more than {} MB.", MEMORY_LIMIT >> 20),
+            "Keep fewer or smaller objects alive.".to_string(),
+        )
+    } else {
+        (message, "Fix the script at that line; it reloads when saved.".to_string())
+    };
+    EngineError::new("script_error", location, message).fix(fix)
+}
+
+impl ScriptHost {
+    /// A fresh host with the game's seed.
+    pub fn new(seed: u64) -> Result<Self, EngineError> {
+        let fail = |e: rquickjs::Error| EngineError::new("script_host", "QuickJS", e.to_string());
+        let runtime = Runtime::new().map_err(fail)?;
+        runtime.set_memory_limit(MEMORY_LIMIT);
+        runtime.set_max_stack_size(STACK_LIMIT);
+        let started: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+        {
+            let started = started.clone();
+            runtime.set_interrupt_handler(Some(Box::new(move || {
+                started.get().is_some_and(|t| t.elapsed() > CALL_BUDGET)
+            })));
+        }
+        let context = Context::full(&runtime).map_err(fail)?;
+        let host = Self {
+            _runtime: runtime,
+            context,
+            frame: Rc::new(RefCell::new(Frame::default())),
+            rng: Rc::new(RefCell::new(Rng::new(seed))),
+            now_ms: Rc::new(Cell::new(0.0)),
+            frame_no: Rc::new(Cell::new(0)),
+            started,
+            scripts: HashMap::new(),
+            order: Vec::new(),
+        };
+        host.install().map_err(fail)?;
+        Ok(host)
+    }
+
+    /// The `engine` API and the prelude.
+    fn install(&self) -> rquickjs::Result<()> {
+        let frame = self.frame.clone();
+        let rng = self.rng.clone();
+        let now = self.now_ms.clone();
+        let frame_no = self.frame_no.clone();
+        self.context.with(|ctx| {
+            let host = Object::new(ctx.clone())?;
+            let r = rng.clone();
+            host.set("random", Function::new(ctx.clone(), move || r.borrow_mut().next_f64())?)?;
+            let n = now.clone();
+            host.set("now", Function::new(ctx.clone(), move || n.get())?)?;
+            ctx.globals().set("__host", host)?;
+            let engine = Object::new(ctx.clone())?;
+            let f = frame.clone();
+            engine.set(
+                "get",
+                Function::new(ctx.clone(), move |id: f64, component: String| -> Option<String> {
+                    with_world(&f, |w, reg| {
+                        let e = w.entity(StableId(id as u64))?;
+                        reg.get_json(w, e, &component).map(|v| v.to_string())
+                    })
+                    .flatten()
+                })?,
+            )?;
+            let f = frame.clone();
+            engine.set(
+                "set",
+                Function::new(ctx.clone(), move |id: f64, component: String, json: String| -> bool {
+                    with_world(&f, |w, reg| {
+                        let Some(e) = w.entity(StableId(id as u64)) else { return false };
+                        let Ok(value) = serde_json::from_str(&json) else { return false };
+                        reg.set_json(w, e, &component, &value).is_ok()
+                    })
+                    .unwrap_or(false)
+                })?,
+            )?;
+            let f = frame.clone();
+            engine.set(
+                "spawn",
+                Function::new(ctx.clone(), move |name: Option<String>| -> f64 {
+                    with_world(&f, |w, _| {
+                        let e = w.spawn();
+                        if let Some(n) = name {
+                            w.insert(e, crate::world::Name(n));
+                        }
+                        w.stable_id(e).map_or(0.0, |s| s.0 as f64)
+                    })
+                    .unwrap_or(0.0)
+                })?,
+            )?;
+            let f = frame.clone();
+            engine.set(
+                "despawn",
+                Function::new(ctx.clone(), move |id: f64| -> bool {
+                    with_world(&f, |w, _| w.entity(StableId(id as u64)).is_some_and(|e| w.despawn(e))).unwrap_or(false)
+                })?,
+            )?;
+            let f = frame.clone();
+            engine.set(
+                "find",
+                Function::new(ctx.clone(), move |name: String| -> Option<f64> {
+                    with_world(&f, |w, _| {
+                        let found: Option<Entity> = w
+                            .query::<crate::world::Name>()
+                            .filter(|(_, n)| n.0 == name)
+                            .map(|(e, _)| e)
+                            .min_by_key(|e| w.stable_id(*e));
+                        found.and_then(|e| w.stable_id(e)).map(|s| s.0 as f64)
+                    })
+                    .flatten()
+                })?,
+            )?;
+            let f = frame.clone();
+            engine.set(
+                "input",
+                Function::new(ctx.clone(), move |action: String| -> f64 {
+                    f64::from(f.borrow().inputs.get(&action).copied().unwrap_or(0.0))
+                })?,
+            )?;
+            let f = frame.clone();
+            engine.set("log", Function::new(ctx.clone(), move |text: String| f.borrow_mut().logs.push(text))?)?;
+            let n = now.clone();
+            engine.set("time", Function::new(ctx.clone(), move || n.get() / 1000.0)?)?;
+            let fr = frame_no.clone();
+            engine.set("frame", Function::new(ctx.clone(), move || fr.get() as f64)?)?;
+            ctx.globals().set("engine", engine)?;
+            // Component values cross as JSON text; scripts see plain objects.
+            ctx.eval::<(), _>(
+                r#"(() => { const g = engine.get, s = engine.set;
+                     engine.get = (id, c) => { const t = g(id, c); return t === undefined ? undefined : JSON.parse(t); };
+                     engine.set = (id, c, v) => s(id, c, JSON.stringify(v)); })();"#,
+            )?;
+            ctx.eval::<(), _>(PRELUDE)?;
+            Ok(())
+        })
+    }
+
+    /// Loads (or reloads) a script from its JavaScript text. A reload
+    /// replaces the code and keeps the script's `state`.
+    pub fn load(&mut self, file: &str, source: &str) -> Result<(), EngineError> {
+        let version = self.scripts.get(file).map_or(1, |s| s.version + 1);
+        let module = format!("{file}?v={version}");
+        self.started.set(Some(Instant::now()));
+        let result = self.context.with(|ctx| -> Result<(), EngineError> {
+            let run = || -> rquickjs::Result<()> {
+                let declared = Module::declare(ctx.clone(), module.clone(), source)?;
+                let (evaluated, promise) = declared.eval()?;
+                promise.finish::<()>()?;
+                let ns = evaluated.namespace()?;
+                let scripts: Object = ctx.globals().get("__scripts")?;
+                let entry: Object = match scripts.get::<_, Option<Object>>(file)? {
+                    Some(e) => e,
+                    None => {
+                        let e = Object::new(ctx.clone())?;
+                        e.set("state", Object::new(ctx.clone())?)?;
+                        e.set("started", false)?;
+                        e
+                    }
+                };
+                entry.set("exports", ns)?;
+                scripts.set(file, entry)?;
+                Ok(())
+            };
+            run().map_err(|e| script_error(&ctx, e, file))
+        });
+        self.started.set(None);
+        result?;
+        if !self.scripts.contains_key(file) {
+            self.order.push(file.to_string());
+        }
+        self.scripts.insert(file.to_string(), Loaded { version });
+        Ok(())
+    }
+
+    /// One fixed step: runs due timers, `onStart` for scripts that have not
+    /// started, then every script's `onUpdate(state, dt)`, in load order.
+    /// Returns the log lines scripts wrote; stops at the first error.
+    pub fn update(
+        &mut self,
+        world: &mut World,
+        registry: &Registry,
+        inputs: &HashMap<String, f32>,
+        dt: f32,
+    ) -> Result<Vec<String>, EngineError> {
+        {
+            let mut f = self.frame.borrow_mut();
+            f.world = Some(world as *mut World);
+            f.registry = Some(registry as *const Registry);
+            f.inputs = inputs.clone();
+            f.logs.clear();
+        }
+        self.frame_no.set(self.frame_no.get() + 1);
+        self.now_ms.set(self.now_ms.get() + f64::from(dt) * 1000.0);
+        let order = self.order.clone();
+        let now = self.now_ms.get();
+        let result = (|| -> Result<(), EngineError> {
+            self.call_global("__runTimers", now, "(timers)")?;
+            for file in &order {
+                self.call_script(file, dt)?;
+            }
+            Ok(())
+        })();
+        let logs = {
+            let mut f = self.frame.borrow_mut();
+            f.world = None;
+            f.registry = None;
+            std::mem::take(&mut f.logs)
+        };
+        result.map(|()| logs)
+    }
+
+    fn call_global(&self, name: &str, arg: f64, file: &str) -> Result<(), EngineError> {
+        self.started.set(Some(Instant::now()));
+        let r = self.context.with(|ctx| {
+            let run = || -> rquickjs::Result<()> {
+                let f: Function = ctx.globals().get(name)?;
+                f.call::<_, ()>((arg,))
+            };
+            run().map_err(|e| script_error(&ctx, e, file))
+        });
+        self.started.set(None);
+        r
+    }
+
+    fn call_script(&self, file: &str, dt: f32) -> Result<(), EngineError> {
+        self.started.set(Some(Instant::now()));
+        let r = self.context.with(|ctx| {
+            let run = || -> rquickjs::Result<()> {
+                let scripts: Object = ctx.globals().get("__scripts")?;
+                let entry: Object = scripts.get(file)?;
+                let exports: Object = entry.get("exports")?;
+                let state: Object = entry.get("state")?;
+                if !entry.get::<_, bool>("started")? {
+                    entry.set("started", true)?;
+                    if let Some(start) = exports.get::<_, Option<Function>>("onStart")? {
+                        start.call::<_, ()>((state.clone(),))?;
+                    }
+                }
+                if let Some(update) = exports.get::<_, Option<Function>>("onUpdate")? {
+                    update.call::<_, ()>((state, f64::from(dt)))?;
+                }
+                Ok(())
+            };
+            run().map_err(|e| script_error(&ctx, e, file))
+        });
+        self.started.set(None);
+        r
+    }
+
+    /// Scripts loaded, in order.
+    pub fn files(&self) -> &[String] {
+        &self.order
+    }
+}
+
+/// Runs `f` with the world and registry of the call in progress.
+fn with_world<R>(
+    frame: &Rc<RefCell<Frame>>,
+    f: impl FnOnce(&mut World, &Registry) -> R,
+) -> Option<R> {
+    let (w, r) = {
+        let fr = frame.borrow();
+        (fr.world?, fr.registry?)
+    };
+    // SAFETY: the pointers are set only inside `ScriptHost::update`, which
+    // holds `&mut World` and `&Registry` for the whole call and clears them
+    // before returning; scripts run on this thread only, one call at a time.
+    unsafe { Some(f(&mut *w, &*r)) }
+}
+
+#[cfg(test)]
+mod tests;

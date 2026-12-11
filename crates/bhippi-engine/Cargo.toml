@@ -18,6 +18,8 @@ schemars = { version = "1.2", features = ["derive"] }
 # Physics (G2.7), Apache-2.0; the version G0.7 proved deterministic here.
 rapier3d = { version = "0.36", features = ["enhanced-determinism"] }
 rapier2d = { version = "0.36", features = ["enhanced-determinism"] }
+# Script host (G2.8), MIT: QuickJS-NG, as measured in G0.5.
+rquickjs = "0.15"
 
 [target.'cfg(windows)'.dependencies]
 # Frame transport: shared memory (G2.5).

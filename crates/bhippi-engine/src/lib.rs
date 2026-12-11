@@ -8,6 +8,7 @@ pub mod files;
 pub mod frames;
 pub mod physics;
 pub mod physics2d;
+pub mod script;
 pub mod sim;
 pub mod viewer;
 pub mod world;

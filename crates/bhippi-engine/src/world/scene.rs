@@ -109,6 +109,26 @@ impl Registry {
         self.by_name.keys().copied()
     }
 
+    /// A component of `e` as JSON, by its file name (`None` when absent).
+    pub fn get_json(&self, world: &World, e: Entity, name: &str) -> Option<Value> {
+        let entry = self.by_name.get(name)?;
+        let raw = (entry.save)(world, e)?.ok()?;
+        serde_json::from_str(raw.get()).ok()
+    }
+
+    /// Sets a component of `e` from JSON, by its file name; the value is
+    /// checked like a scene file's.
+    pub fn set_json(
+        &self,
+        world: &mut World,
+        e: Entity,
+        name: &str,
+        value: &Value,
+    ) -> Result<(), String> {
+        let entry = self.by_name.get(name).ok_or_else(|| format!("no component named '{name}'"))?;
+        (entry.load)(world, e, value)
+    }
+
     pub fn name_of<T: 'static>(&self) -> Option<&'static str> {
         self.by_type.get(&TypeId::of::<T>()).copied()
     }
