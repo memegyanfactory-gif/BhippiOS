@@ -7,6 +7,7 @@ pub mod audio;
 pub mod control;
 pub mod files;
 pub mod frames;
+pub mod hud;
 pub mod input;
 pub mod particles;
 pub mod physics;
