@@ -145,6 +145,10 @@ pub struct MessageActions {
     sent_at: HashMap<String, i64>,
     /// When each turn ended (Unix ms), by its message id.
     ended_at: HashMap<String, i64>,
+    /// When each assistant reply was written (Unix ms), by the reply's id:
+    /// a reply's footer shows its own time, not its turn's (an agent that
+    /// keeps working on its own writes many replies in one turn).
+    reply_at: HashMap<String, i64>,
     /// Notices under turns, by the turn's message id.
     notices: HashMap<String, Vec<TurnNotice>>,
     /// The message id of the turn events now belong to.
@@ -199,6 +203,16 @@ impl MessageActions {
                     self.ended_at.insert(turn.clone(), at);
                 }
                 self.busy = busy;
+            }
+            AgentEvent::MessageDelta { message_id, .. } => {
+                if let Some(at) = at_ms {
+                    self.reply_at.entry(message_id.clone()).or_insert(at);
+                }
+            }
+            AgentEvent::MessageDone { message_id, .. } => {
+                if let Some(at) = at_ms {
+                    self.reply_at.insert(message_id.clone(), at);
+                }
             }
             AgentEvent::TurnInterrupted => self.notice(TurnNotice::Interrupted),
             AgentEvent::Compacted { .. } => self.notice(TurnNotice::Compacted),
@@ -939,7 +953,14 @@ impl ChatView {
         let copied = self.actions.copied(&copy_key);
         let shown = newest || copied || self.actions.hovered.contains(&span.message_id);
         let offset = self.utc_offset;
-        let ended = self.actions.ended_at.get(&span.message_id).copied().or(span.timing.end_ms);
+        // The time of the reply this footer sits under, else the turn's end.
+        let reply_time = span.answer_ix.and_then(|ix| match items.get(ix) {
+            Some(TranscriptItem::Assistant(m)) => self.actions.reply_at.get(&m.message_id).copied(),
+            _ => None,
+        });
+        let ended = reply_time
+            .or_else(|| self.actions.ended_at.get(&span.message_id).copied())
+            .or(span.timing.end_ms);
 
         let mut actions = div().flex().items_center().gap(px(2.));
         if !reply.is_empty() {
@@ -1666,6 +1687,21 @@ mod tests {
         assert_eq!(actions.notices.get("u1"), Some(&vec![TurnNotice::Interrupted]));
         assert_eq!(actions.notices.get("u2"), Some(&vec![TurnNotice::Compacted]));
         assert_eq!(actions.ended_at.get("u1"), Some(&5));
+        // Each reply keeps the time it was written (the last part of it).
+        actions.observe(
+            &AgentEvent::MessageDelta { message_id: "a1".into(), text: "x".into() },
+            Some(10),
+        );
+        actions.observe(
+            &AgentEvent::MessageDone { message_id: "a1".into(), text: "x".into() },
+            Some(12),
+        );
+        actions.observe(
+            &AgentEvent::MessageDelta { message_id: "a2".into(), text: "y".into() },
+            Some(40),
+        );
+        assert_eq!(actions.reply_at.get("a1"), Some(&12));
+        assert_eq!(actions.reply_at.get("a2"), Some(&40));
         assert_eq!(actions.sent_at.get("mid"), Some(&3));
     }
 }

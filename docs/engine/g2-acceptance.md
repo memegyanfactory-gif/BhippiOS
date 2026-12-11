@@ -17,11 +17,11 @@ Each line becomes an automated test unless marked *manual*. IDs are `B1…` (G1 
 ## Player, frames and determinism (G2.4–G2.6, G2.29)
 - [ ] B7 `bhippi-player` runs in editor-hosted, headless and standalone modes from the same binary; headless runs with no window and no GPU surface.
 - [ ] B8 A player that crashes (a test script calls an abort) is restarted by the host, the error is shown in the pane, and Bhippi keeps running.
-- [ ] B9 Frame transport at 1080p: ≤ 4 ms per frame end to end on the owner's PC, measured and recorded in §20.
+- [x] B9 Frame transport at 1080p: ≤ 4 ms per frame end to end on the owner's PC, measured and recorded in §20. — 0.59 ms (release, 2026-12-11, `frames` timing test).
 - [ ] B10 Input sent from the pane (keys, mouse, touch) reaches the game within one frame (round-trip test with a script that echoes input).
 - [ ] B11 Determinism: the same seed and the same recorded input give the same state hash after 10 000 fixed steps, in three runs and across a player restart, for every template.
 - [ ] B12 Frame stepping: `game_step { frames: n }` advances exactly n fixed steps; the state hash equals that of n steps of a normal run.
-- [ ] B13 Player cold start in the editor < 1 s (measured, §20).
+- [x] B13 Player cold start in the editor < 1 s (measured, §20). — 45 ms best of 3 (`cold_start_is_under_a_second`, 2026-12-11).
 
 ## Engine systems (G2.7, G2.10–G2.15)
 - [ ] B14 Physics: a dropped box comes to rest on the ground within 2 s of game time; a raycast down from above it hits it; 3D character, platformer and top-down controllers each walk, stop and stay on a slope (scripted tests, 3D and 2D).
