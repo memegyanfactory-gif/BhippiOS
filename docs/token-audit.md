@@ -119,6 +119,13 @@ Other per-request text:
 - **Regression guard**: `chats::tests::token_budget_per_chat_kind` fails when a project chat's
   Bhippi tools + instructions pass `PROJECT_CHAT_BUDGET` (1,600 est. tokens; now 1,465, so about
   135 tokens of headroom for the coming `peers` tool).
+- **U12 (2026-12-11), chat awareness**: every project chat now also lists the read-only
+  `chat_list`, `chat_status`, `chat_result` and `app_state` and one awareness rule in its server
+  instructions: 1,650 → 1,858 est. tokens, so `PROJECT_CHAT_BUDGET` went from 1,700 to 1,900 on
+  purpose (`cargo test -p bhippi-mcp token_budget -- --nocapture`). The standing "what is open"
+  line goes at the end of a user message, never in system text, and only when it changed since
+  the session last heard it (`chats_suffix` in `bhippi-core`), so the prompt cache prefix stays
+  stable.
 
 Checked and already fine: the `<bhippi-context>` block is only re-sent when its content hash
 changes (`brain_prefix`); handoff briefs and the "earlier conversation" summary are one-off first

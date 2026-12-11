@@ -55,6 +55,7 @@ pub fn plan_tasks_on(store: &bhippi_store::Store) -> bool {
     store.get_setting(PLAN_TASKS_SETTING).ok().flatten().is_none_or(|v| v != "off")
 }
 pub mod app_nav;
+pub mod awareness;
 pub mod brain;
 pub mod brief;
 pub mod checkpoints;
@@ -244,6 +245,9 @@ struct Inner {
     /// What each chat is doing now (folder, files this turn, activity), for
     /// `peers` and the "also editing" notice.
     live: Mutex<peers::LiveChats>,
+    /// Project chats' messages end with the standing "what is open" line
+    /// (plan U12.5); the app turns it on.
+    awareness: std::sync::atomic::AtomicBool,
 }
 
 /// Gives the MCP servers for a chat's session, by chat id.
@@ -302,6 +306,7 @@ impl Core {
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),
             app_view: Mutex::new(app_nav::AppView::default()),
+            awareness: std::sync::atomic::AtomicBool::new(false),
             status_seq: (Mutex::new(0), Condvar::new()),
             deliveries: async_channel::unbounded(),
             checkpoints: Mutex::new(None),
@@ -364,6 +369,13 @@ impl Core {
     /// starts, so turning it off takes effect with the next session).
     pub fn set_mcp_provider(&self, provider: Option<McpProvider>) {
         *lock(&self.inner.mcp) = provider;
+    }
+
+    /// Whether project chats' messages end with the standing line saying
+    /// who the chat is and which chats are open (plan U12.5). Off until the
+    /// app turns it on, so tests see the messages as sent.
+    pub fn set_chat_awareness(&self, on: bool) {
+        self.inner.awareness.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Sets the extra standing guidance new sessions get (asked per chat
@@ -1040,6 +1052,31 @@ fn brain_prefix(
     }
     *sent = Some(version);
     Some(brain::context_block(&store, message, inner.clock.now_millis()))
+}
+
+/// The standing line a project chat's message ends with (plan U12.5): who
+/// it is and which chats are open, read now. Sent again only when it
+/// changed since this session last heard it, so a chat whose neighbours
+/// are quiet pays for it once. Not for slash commands, whose text the
+/// agent parses, nor the Orchestrator (it has `app_state`).
+fn chats_suffix(
+    inner: &Inner,
+    chat_id: &str,
+    sent: &mut Option<String>,
+    text: &str,
+) -> Option<String> {
+    if !inner.awareness.load(std::sync::atomic::Ordering::Relaxed)
+        || text.trim_start().starts_with('/')
+    {
+        return None;
+    }
+    let tools = lock(&inner.mcp).is_some();
+    let line = awareness::overview(inner, Some(chat_id)).context_line(tools)?;
+    if sent.as_deref() == Some(line.as_str()) {
+        return None;
+    }
+    *sent = Some(line.clone());
+    Some(line)
 }
 
 /// The latest non-empty finished reply in the chat.
@@ -1900,6 +1937,9 @@ struct ChatActor {
     /// The Orchestrator's live session has the brain's context of this
     /// version (see [`brain_prefix`]); `None`: not yet.
     brain_sent: Option<u64>,
+    /// The standing "what is open" line this session last heard (see
+    /// [`chats_suffix`]); `None`: not yet.
+    chats_sent: Option<String>,
     /// Commands that wait for the running turn to end (`/clear` sent mid-turn).
     deferred: Vec<bhippi_protocol::ChatAction>,
     /// Folders added with `/add-dir` the agent has not been told about yet.
@@ -2247,6 +2287,16 @@ impl ChatActor {
                 Some(context) => format!("{context}\n\n{text}"),
                 None => text,
             };
+            // A project chat: who it is and what is open, when that changed.
+            let text = match chats_suffix(
+                &self.inner,
+                &self.target.chat_id,
+                &mut self.chats_sent,
+                &text,
+            ) {
+                Some(line) => format!("{text}\n\n{line}"),
+                None => text,
+            };
             let sent = match &self.session {
                 Some(handle) => {
                     // Lines attached from the editor go into the prompt itself.
@@ -2262,6 +2312,7 @@ impl ChatActor {
             } else {
                 self.session = None;
                 self.brain_sent = None;
+                self.chats_sent = None;
                 self.turn_failed("The agent stopped before it could take the message.".into());
             }
             return;
@@ -2311,6 +2362,7 @@ impl ChatActor {
         }
         self.session_target = None;
         self.brain_sent = None;
+        self.chats_sent = None;
         self.warm = None;
     }
 
@@ -2376,6 +2428,7 @@ impl ChatActor {
                 }
                 self.account = account;
                 self.brain_sent = None;
+                self.chats_sent = None;
                 self.warm = Some(Warm { continuation, fresh });
             }
             Err(StartError { message, .. }) => {
@@ -2572,6 +2625,7 @@ impl ChatActor {
                 self.session_target = None;
                 // A new process has not heard the Orchestrator's context.
                 self.brain_sent = None;
+                self.chats_sent = None;
                 self.warm = None;
                 if self.in_turn {
                     self.turn_failed("The agent stopped unexpectedly.".into());
@@ -2616,6 +2670,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         resuming: false,
         auto_allowed: 0,
         brain_sent: None,
+        chats_sent: None,
         deferred: Vec::new(),
         dir_note: Vec::new(),
         warm: None,

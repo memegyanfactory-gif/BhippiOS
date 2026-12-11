@@ -103,7 +103,10 @@ pub fn is_settled(status: ChatStatus) -> bool {
 /// Another chat of the same project, as [`ChatHub::peers`] describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerInfo {
+    /// The planet name.
     pub name: String,
+    /// The name the user gave it, if any (the sidebar shows it).
+    pub title: Option<String>,
     pub agent: String,
     pub status: ChatStatus,
     pub branch: Option<String>,
@@ -433,11 +436,23 @@ impl ChatHub {
         }
     }
 
+    /// Every chat of the user's projects as `me` sees it, read now (plan
+    /// U12): for `chat_list`, `chat_status`, name lookups and the standing
+    /// line each turn carries.
+    pub fn overview(&self, me: Option<&str>) -> crate::awareness::Overview {
+        crate::awareness::overview(&self.inner, me)
+    }
+
     /// The other chats of `chat_id`'s project (not archived), the working
-    /// ones first, at most `limit`: where each works, what it changed this
-    /// turn and what it is doing now, and how many more there are. For the
-    /// `peers` tool.
-    pub fn peers(&self, chat_id: &str, limit: usize) -> Result<(Vec<PeerInfo>, usize), HubError> {
+    /// ones first, `limit` of them from `offset` on: where each works, what
+    /// it changed this turn and what it is doing now, and how many others
+    /// there are in all. For the `peers` tool.
+    pub fn peers(
+        &self,
+        chat_id: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(Vec<PeerInfo>, usize), HubError> {
         let me = self.chat(chat_id)?;
         let (mine, mut chats) = {
             let store = lock(&self.inner.store);
@@ -446,7 +461,7 @@ impl ChatHub {
         chats.retain(|c| c.project_id == me.project_id && c.id != me.id && !c.archived);
         chats.sort_by_key(|c| (is_settled(c.status), std::cmp::Reverse(c.updated_at)));
         let total = chats.len();
-        chats.truncate(limit);
+        let chats: Vec<Chat> = chats.into_iter().skip(offset).take(limit).collect();
         let live = lock(&self.inner.live);
         let mut out = Vec::new();
         for chat in chats {
@@ -459,6 +474,7 @@ impl ChatHub {
             let view = live.view(&chat.id).unwrap_or_default();
             out.push(PeerInfo {
                 name: chat.planet_name.clone(),
+                title: chat.title.clone().filter(|t| !t.trim().is_empty()),
                 agent: self.agent_name(&chat.agent_id),
                 status: chat.status,
                 branch: workspace.branch.clone(),
@@ -468,8 +484,7 @@ impl ChatHub {
                 activity: view.activity,
             });
         }
-        let more = total - out.len();
-        Ok((out, more))
+        Ok((out, total))
     }
 
     /// Chats that are running, queued or waiting for the user, newest first.

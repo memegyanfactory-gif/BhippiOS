@@ -192,7 +192,9 @@ impl LiveChats {
 /// another chat's work.
 pub const PEERS_GUIDANCE: &str = "Other chats may work in this project at the same time; call \
     the `peers` tool (Bhippi MCP server) before editing shared files or if a git conflict \
-    appears.";
+    appears. For any question about other chats or what Bhippi shows (how many, which are open, \
+    what one is doing), call `chat_list`, `chat_status` or `app_state` first and answer from \
+    that, not from memory; never say a chat does not exist without checking `chat_list`.";
 
 #[cfg(test)]
 mod tests {

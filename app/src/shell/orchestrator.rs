@@ -312,8 +312,14 @@ impl Shell {
             settings_section: self.settings_open.then(|| self.settings.section.label().to_string()),
             project: project.filter(|_| in_window),
             chat: focused.map(|c| c.display_name().to_string()).filter(|_| in_window),
+            chat_id: focused.map(|c| c.id.clone()).filter(|_| in_window),
             panes: if in_window {
                 panes.iter().filter_map(|id| name(id)).map(|c| c.display_name().into()).collect()
+            } else {
+                Vec::new()
+            },
+            pane_ids: if in_window {
+                panes.iter().filter(|id| name(id).is_some()).cloned().collect()
             } else {
                 Vec::new()
             },
