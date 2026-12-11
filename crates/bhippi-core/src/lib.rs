@@ -63,6 +63,7 @@ pub mod commands;
 mod rewind;
 pub use rewind::{ForkError, RewindOutcome, RewindScope};
 mod hub;
+mod lost_tasks;
 pub mod orchestrator;
 pub mod peers;
 pub mod prices;
@@ -295,6 +296,10 @@ impl Core {
         // Agents from a previous run are gone; their chats must not look busy.
         if let Err(err) = lock(&store).reset_active_statuses() {
             eprintln!("could not reset stale chat statuses: {err}");
+        }
+        // So are the background tasks they ran: none may look running.
+        if let Err(err) = lost_tasks::end_unended(&mut lock(&store)) {
+            eprintln!("could not end the last run's background tasks: {err}");
         }
 
         let (updates, updates_rx) = async_channel::unbounded();
@@ -1995,6 +2000,9 @@ struct ChatActor {
     /// The live session was started ahead of its first message (after a
     /// switch of agent): how that message must open it.
     warm: Option<Warm>,
+    /// Background tasks the live session started and has not ended; they
+    /// end as unknown when the session goes.
+    open_tasks: lost_tasks::OpenTasks,
 }
 
 /// How the first message to a session started ahead of time opens it: as
@@ -2359,6 +2367,7 @@ impl ChatActor {
                 self.in_turn = true;
             } else {
                 self.session = None;
+                self.lose_open_tasks();
                 self.brain_sent = None;
                 self.chats_sent = None;
                 self.turn_failed("The agent stopped before it could take the message.".into());
@@ -2408,10 +2417,19 @@ impl ChatActor {
         if let Some(handle) = self.session.take() {
             let _ = handle.commands.send(SessionCommand::Dispose).await;
         }
+        self.lose_open_tasks();
         self.session_target = None;
         self.brain_sent = None;
         self.chats_sent = None;
         self.warm = None;
+    }
+
+    /// The session is gone: nobody will report how its background tasks
+    /// end, so they end now, as unknown (never "Running" forever).
+    fn lose_open_tasks(&mut self) {
+        for task_id in self.open_tasks.take() {
+            self.inner.record(self.chat_id(), lost_tasks::lost(task_id, lost_tasks::SESSION_ENDED));
+        }
     }
 
     /// Nothing runs, waits or is queued: the chat can move over right now.
@@ -2665,11 +2683,13 @@ impl ChatActor {
                 self.inner.keep_usage_limits(self.chat_id(), &key, agent_id, plan, windows);
             }
             Some(event) => {
+                self.open_tasks.observe(&event);
                 self.inner.record(self.chat_id(), event);
             }
             None => {
                 // The adapter closed the stream: the CLI process is gone.
                 self.session = None;
+                self.lose_open_tasks();
                 self.session_target = None;
                 // A new process has not heard the Orchestrator's context.
                 self.brain_sent = None;
@@ -2684,10 +2704,11 @@ impl ChatActor {
         }
     }
 
-    async fn shutdown(self) {
+    async fn shutdown(mut self) {
         if let Some(handle) = &self.session {
             let _ = handle.commands.send(SessionCommand::Dispose).await;
         }
+        self.lose_open_tasks();
         lock(&self.inner.scheduler).forget(&self.target.chat_id);
     }
 }
@@ -2722,6 +2743,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         deferred: Vec::new(),
         dir_note: Vec::new(),
         warm: None,
+        open_tasks: lost_tasks::OpenTasks::default(),
     };
 
     loop {

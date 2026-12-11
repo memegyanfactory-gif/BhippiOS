@@ -26,7 +26,7 @@ use std::time::Instant;
 
 use bhippi_protocol::{
     AgentEvent, ExhaustedReason, FileChange, LimitWindow, TaskKind, TaskStatus, ToolKind,
-    claude_window_label, now_ms,
+    background, claude_window_label, now_ms,
 };
 use serde_json::Value;
 
@@ -89,6 +89,17 @@ impl TaskTrack {
 /// The tool names that run a subagent.
 fn is_agent_tool(name: &str) -> bool {
     matches!(name, "Agent" | "Task")
+}
+
+/// How a background task ended, in the CLI's words.
+struct TaskEnd<'a> {
+    /// The CLI's own task id.
+    native: Option<&'a str>,
+    /// The tool call that started it (our task id).
+    tool_use: Option<&'a str>,
+    status: Option<&'a str>,
+    summary: Option<&'a str>,
+    duration_ms: Option<u64>,
 }
 
 fn task_status(status: Option<&str>) -> TaskStatus {
@@ -263,16 +274,31 @@ impl Translator {
 
     /// `task_notification`: a background task ended.
     fn on_task_notification(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) {
-        let native = msg.get("task_id").and_then(Value::as_str);
-        let id = native
+        let text = |key: &str| msg.get(key).and_then(Value::as_str);
+        let end = TaskEnd {
+            native: text("task_id"),
+            tool_use: text("tool_use_id"),
+            status: text("status"),
+            summary: text("summary"),
+            duration_ms: msg.pointer("/usage/duration_ms").and_then(Value::as_u64),
+        };
+        self.end_task(&end, out);
+    }
+
+    /// A background task ended (a `task_notification` message, or a
+    /// `<task-notification>` block in a queued user message). Repeats of an
+    /// ended task, and tasks this translator never saw, change nothing.
+    fn end_task(&mut self, end: &TaskEnd<'_>, out: &mut Vec<AgentEvent>) {
+        let id = end
+            .native
             .and_then(|n| self.native_tasks.get(n).cloned())
-            .or_else(|| msg.get("tool_use_id").and_then(Value::as_str).map(str::to_owned));
+            .or_else(|| end.tool_use.map(str::to_owned));
         let Some(id) = id else { return };
         let Some(track) = self.bg.get_mut(&id) else {
             // A subagent's own task.
             if let Some((owner, sub)) = self.subs.iter_mut().find(|(_, s)| s.knows_task(&id)) {
                 let mut inner = Vec::new();
-                sub.on_task_notification(msg, &mut inner);
+                sub.end_task(end, &mut inner);
                 let owner = owner.clone();
                 out.extend(inner.into_iter().map(|event| AgentEvent::TaskEvent {
                     task_id: owner.clone(),
@@ -288,18 +314,61 @@ impl Translator {
         track.ended = true;
         let started = track.started;
         self.close_sub(&id, out);
-        let duration_ms = msg
-            .pointer("/usage/duration_ms")
-            .and_then(Value::as_u64)
-            .or(Some(started.elapsed().as_millis() as u64));
-        let summary =
-            msg.get("summary").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+        let duration_ms = end.duration_ms.or(Some(started.elapsed().as_millis() as u64));
+        let summary = end.summary.filter(|s| !s.trim().is_empty()).map(str::to_owned);
         out.push(AgentEvent::TaskEnded {
             task_id: id,
-            status: task_status(msg.get("status").and_then(Value::as_str)),
+            status: task_status(end.status),
             duration_ms,
             summary,
         });
+    }
+
+    /// Background tasks still running: how many. (The core ends them as
+    /// "unknown" when the session goes; this is for tests and logs.)
+    #[cfg(test)]
+    fn running_tasks(&self) -> usize {
+        self.bg.values().filter(|t| !t.ended).count()
+    }
+
+    /// A background command's tool result names the CLI's id for it (and
+    /// its output file): with it, a later notification that carries only
+    /// that id still finds the task, and the task can be stopped.
+    fn learn_background_id(
+        &mut self,
+        id: &str,
+        output: Option<&str>,
+        structured: Option<&Value>,
+        out: &mut Vec<AgentEvent>,
+    ) {
+        let Some(track) = self.bg.get_mut(id) else { return };
+        if track.kind != TaskKind::Command || track.ended || track.native.is_some() {
+            return;
+        }
+        let native = structured
+            .and_then(|s| s.get("backgroundTaskId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| output.and_then(background::background_start).map(|s| s.task_id));
+        let Some(native) = native else { return };
+        track.native = Some(native.clone());
+        self.native_tasks.insert(native, id.to_owned());
+        out.push(track.started_event(id));
+    }
+
+    /// `<task-notification>` blocks Claude Code queues as a user message when
+    /// background work ends (shown to the model; some versions echo it).
+    fn on_queued_notifications(&mut self, text: &str, out: &mut Vec<AgentEvent>) {
+        for note in background::task_notifications(text) {
+            let end = TaskEnd {
+                native: note.task_id.as_deref(),
+                tool_use: note.tool_use_id.as_deref(),
+                status: note.status.as_deref(),
+                summary: note.summary.as_deref(),
+                duration_ms: None,
+            };
+            self.end_task(&end, out);
+        }
     }
 
     /// Closes what a finished subagent left open (its unfinished tool calls).
@@ -627,11 +696,22 @@ impl Translator {
     }
 
     fn on_user(&mut self, msg: &Value, out: &mut Vec<AgentEvent>) {
-        let Some(blocks) = msg.pointer("/message/content").and_then(Value::as_array) else {
+        let content = msg.pointer("/message/content");
+        if let Some(text) = content.and_then(Value::as_str) {
+            self.on_queued_notifications(text, out);
+            return;
+        }
+        let Some(blocks) = content.and_then(Value::as_array) else {
             return;
         };
         let structured = msg.get("tool_use_result");
         for block in blocks {
+            if block.get("type").and_then(Value::as_str) == Some("text") {
+                if let Some(text) = block.get("text").and_then(Value::as_str) {
+                    self.on_queued_notifications(text, out);
+                }
+                continue;
+            }
             if block.get("type").and_then(Value::as_str) != Some("tool_result") {
                 continue;
             }
@@ -665,12 +745,28 @@ impl Translator {
                 ok,
                 output: output.clone(),
             });
+            // A command that could not even be sent to the background (denied,
+            // bad input) never gets a notification: it ends here.
+            if !ok
+                && let Some(track) = self.bg.get_mut(id)
+                && track.kind == TaskKind::Command
+                && !track.ended
+            {
+                track.ended = true;
+                out.push(AgentEvent::TaskEnded {
+                    task_id: id.to_owned(),
+                    status: TaskStatus::Failed,
+                    duration_ms: Some(track.started.elapsed().as_millis() as u64),
+                    summary: output.clone(),
+                });
+            }
             let Some(info) = self.tools.get(id).cloned() else { continue };
             if !ok {
                 continue;
             }
             // `tool_use_result` belongs to this block only when it is the sole result.
             let structured = structured.filter(|_| blocks.len() == 1);
+            self.learn_background_id(id, output.as_deref(), structured, out);
             if let Some(change) = file_change(&info, structured) {
                 out.push(change);
             }
@@ -706,6 +802,20 @@ impl Translator {
         }
         self.api_message = None;
         for tool_call_id in std::mem::take(&mut self.open_tools) {
+            // A background command whose call never returned never started.
+            if let Some(track) = self.bg.get_mut(&tool_call_id)
+                && track.kind == TaskKind::Command
+                && !track.ended
+                && track.native.is_none()
+            {
+                track.ended = true;
+                out.push(AgentEvent::TaskEnded {
+                    task_id: tool_call_id.clone(),
+                    status: TaskStatus::Failed,
+                    duration_ms: Some(track.started.elapsed().as_millis() as u64),
+                    summary: None,
+                });
+            }
             out.push(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
         }
         // A foreground subagent cannot outlive its turn; background tasks can.
@@ -1121,6 +1231,117 @@ mod tests {
             ]
         );
         assert_eq!(t.native_task_id("toolu_bg"), None, "an ended task cannot be stopped");
+    }
+
+    /// The owner's "Push to main" turn (2026-12-11): a `Bash` call sent to
+    /// the background whose result names the CLI's id, the turn's end, and
+    /// later, between turns, the end in one of the two shapes the CLI uses.
+    /// Ids and paths shortened; no `task_started` line, so only the tool
+    /// result names the CLI's id.
+    const BACKGROUND_TURN: &str = r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_ship","name":"Bash","input":{"command":"powershell.exe -NoProfile -File scripts/ship.ps1 > ship.log 2>&1; echo \"ship exit $?\"","description":"Push to main, build the release and install it","run_in_background":true}}]},"session_id":"s"}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_ship","content":"Command running in background with ID: b3en1lqit. Output is being written to: C:\\Users\\u\\AppData\\Local\\Temp\\claude\\14e4\\7512\\tasks\\b3en1lqit.output. You will be notified when it completes. To check interim output, use Read on that file path.","is_error":false}]},"tool_use_result":{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"b3en1lqit"},"session_id":"s"}
+{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","content":[{"type":"text","text":"Shipping is running in the background."}]},"session_id":"s"}
+{"type":"result","subtype":"success","is_error":false,"result":"Shipping is running in the background.","session_id":"s"}"#;
+
+    fn ended(events: &[AgentEvent]) -> Vec<(String, TaskStatus, Option<String>)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::TaskEnded { task_id, status, summary, .. } => {
+                    Some((task_id.clone(), *status, summary.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_background_command_ends_by_the_cli_id_its_result_named() {
+        let mut t = Translator::new(Some("s".into()));
+        let (events, result) = feed(&mut t, BACKGROUND_TURN);
+        assert!(result.is_some());
+        // Running past its turn, and stoppable once the id is known.
+        assert!(ended(&events).is_empty(), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e,
+            AgentEvent::TaskStarted { task_id, kind: TaskKind::Command, stoppable: true, .. }
+                if task_id == "toolu_ship")));
+        assert_eq!(t.native_task_id("toolu_ship").as_deref(), Some("b3en1lqit"));
+        assert_eq!(t.running_tasks(), 1);
+
+        // Between turns: the system message names only the CLI's id.
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"system","subtype":"task_notification","task_id":"b3en1lqit","status":"completed","summary":"Background command \"Push to main, build the release and install it\" completed (exit code 0)","output_file":"C:\\t\\b3en1lqit.output","session_id":"s"}"#,
+        );
+        assert_eq!(
+            ended(&events),
+            vec![(
+                "toolu_ship".into(),
+                TaskStatus::Completed,
+                Some(
+                    "Background command \"Push to main, build the release and install it\" completed (exit code 0)"
+                        .into()
+                )
+            )]
+        );
+        assert_eq!(t.running_tasks(), 0);
+        assert_eq!(t.native_task_id("toolu_ship"), None, "an ended task cannot be stopped");
+        // The queued copy of the same news changes nothing.
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b3en1lqit</task-id>\n<status>completed</status>\n</task-notification>"},"session_id":"s"}"#,
+        );
+        assert!(ended(&events).is_empty());
+    }
+
+    #[test]
+    fn a_queued_task_notification_ends_the_command() {
+        let mut t = Translator::new(Some("s".into()));
+        feed(&mut t, BACKGROUND_TURN);
+        // As a text block too (the shape of Claude Code's queued message).
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<task-notification>\n<task-id>b3en1lqit</task-id>\n<tool-use-id>toolu_ship</tool-use-id>\n<output-file>C:\\t\\b3en1lqit.output</output-file>\n<status>failed</status>\n<summary>Background command \"Push to main\" failed with exit code 1</summary>\n</task-notification>"}]},"session_id":"s"}"#,
+        );
+        assert_eq!(
+            ended(&events),
+            vec![(
+                "toolu_ship".into(),
+                TaskStatus::Failed,
+                Some("Background command \"Push to main\" failed with exit code 1".into())
+            )]
+        );
+        // `killed` reads as stopped.
+        let mut t = Translator::new(Some("s".into()));
+        feed(&mut t, BACKGROUND_TURN);
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b3en1lqit</task-id>\n<status>killed</status>\n</task-notification>"}}"#,
+        );
+        assert_eq!(ended(&events), vec![("toolu_ship".into(), TaskStatus::Stopped, None)]);
+    }
+
+    #[test]
+    fn a_background_command_that_never_started_ends_failed() {
+        let mut t = Translator::new(None);
+        let (events, _) = feed(
+            &mut t,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"npm run dev","run_in_background":true}}]}}
+{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"b1","content":"The user denied this action.","is_error":true}]}}"#,
+        );
+        assert_eq!(
+            ended(&events),
+            vec![("b1".into(), TaskStatus::Failed, Some("The user denied this action.".into()))]
+        );
+        // Its call never came back before the turn ended: not running either.
+        let mut t = Translator::new(None);
+        let (mut events, _) = feed(
+            &mut t,
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m","content":[{"type":"tool_use","id":"b2","name":"Bash","input":{"command":"npm run dev","run_in_background":true}}]}}"#,
+        );
+        t.flush(&mut events);
+        assert_eq!(ended(&events), vec![("b2".into(), TaskStatus::Failed, None)]);
+        assert_eq!(t.running_tasks(), 0);
     }
 
     #[test]

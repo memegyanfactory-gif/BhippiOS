@@ -3356,13 +3356,14 @@ impl ChatView {
     }
 }
 
-/// Amber while it runs, green when done, red when it failed, grey when stopped.
+/// Amber while it runs, green when done, red when it failed, grey when
+/// stopped or when how it ended is unknown.
 pub fn task_color(state: TaskState, theme: &Theme) -> gpui::Rgba {
     match state {
         TaskState::Running => theme.progress,
         TaskState::Completed => theme.success,
         TaskState::Failed => theme.danger,
-        TaskState::Stopped => theme.text_faint,
+        TaskState::Stopped | TaskState::Unknown => theme.text_faint,
     }
 }
 

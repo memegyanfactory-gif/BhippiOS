@@ -65,6 +65,22 @@ pub enum TaskState {
     Completed,
     Failed,
     Stopped,
+    /// Its session ended before it reported back: how it ended is not known.
+    Unknown,
+}
+
+impl TaskState {
+    /// The short word for how a finished task ended ("Done", "Failed",
+    /// "Stopped", "Unknown"); "Running" while it runs.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Running => "Running",
+            Self::Completed => "Done",
+            Self::Failed => "Failed",
+            Self::Stopped => "Stopped",
+            Self::Unknown => "Unknown",
+        }
+    }
 }
 
 /// A subagent or background command, with everything it did.
@@ -559,10 +575,14 @@ impl Transcript {
                     TaskStatus::Completed => TaskState::Completed,
                     TaskStatus::Failed => TaskState::Failed,
                     TaskStatus::Stopped => TaskState::Stopped,
+                    TaskStatus::Unknown => TaskState::Unknown,
                 };
                 task.stoppable = false;
                 merge(&mut task.duration_ms, *duration_ms);
+                // How long a lost task ran is not known (only when Bhippi
+                // stopped hearing of it): no made-up time.
                 if task.duration_ms.is_none()
+                    && *status != TaskStatus::Unknown
                     && let Some(start) = task.started_at_ms
                 {
                     task.duration_ms = Some((bhippi_protocol::now_ms() - start).max(0) as u64);
@@ -713,8 +733,15 @@ impl Transcript {
             AgentEvent::ConversationRewound { .. }
             | AgentEvent::TurnInterrupted
             | AgentEvent::ConversationCleared
-            | AgentEvent::CommandsAvailable { .. }
-            | AgentEvent::Compacted { .. } => None,
+            | AgentEvent::CommandsAvailable { .. } => None,
+            // The window was compacted: the last reading is far too high
+            // now. The next reply brings the new one.
+            AgentEvent::Compacted { .. } => {
+                if let Some(usage) = &mut self.usage {
+                    usage.context_used = None;
+                }
+                None
+            }
             AgentEvent::MessageDelta { message_id, text } => self.message_delta(message_id, text),
             AgentEvent::MessageDone { message_id, text } => self.message_done(message_id, text),
             AgentEvent::ThinkingDelta { message_id, text } => self.thinking_delta(message_id, text),
@@ -2131,6 +2158,54 @@ mod task_tests {
         t.apply(&started("c", TaskKind::Agent));
         let count = t.items().iter().filter(|i| matches!(i, TranscriptItem::Subagents(_))).count();
         assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn a_lost_task_stops_running_without_a_made_up_time() {
+        let mut t = Transcript::from_events(&[started("ship", TaskKind::Command)]);
+        assert_eq!(t.task("ship").unwrap().state, TaskState::Running);
+        t.apply(&AgentEvent::TaskEnded {
+            task_id: "ship".into(),
+            status: TaskStatus::Unknown,
+            duration_ms: None,
+            summary: Some("Its session ended before it reported back.".into()),
+        });
+        let ship = t.task("ship").unwrap();
+        assert_eq!(ship.state, TaskState::Unknown);
+        assert_eq!(ship.state.label(), "Unknown");
+        // No timer: neither still counting nor a guessed duration.
+        assert_eq!(ship.elapsed_ms(10_000_000), None);
+        assert!(!ship.stoppable);
+        // A real end keeps its time.
+        t.apply(&started("build", TaskKind::Command));
+        t.apply(&AgentEvent::TaskEnded {
+            task_id: "build".into(),
+            status: TaskStatus::Completed,
+            duration_ms: Some(511_000),
+            summary: Some("Background command \"Build\" completed (exit code 0)".into()),
+        });
+        let build = t.task("build").unwrap();
+        assert_eq!((build.state.label(), build.elapsed_ms(0)), ("Done", Some(511_000)));
+    }
+
+    #[test]
+    fn compacting_drops_the_old_context_reading() {
+        let usage = |used: Option<u64>| AgentEvent::Usage {
+            input_tokens: None,
+            output_tokens: None,
+            cache_tokens: None,
+            cost_usd: None,
+            context_used: used,
+            context_limit: Some(1_000_000),
+        };
+        let mut t = Transcript::from_events(&[usage(Some(633_947))]);
+        t.apply(&AgentEvent::Compacted { trigger: Some("manual".into()) });
+        // The compaction's own usage report has no reading.
+        t.apply(&usage(None));
+        let u = t.usage().unwrap();
+        assert_eq!((u.context_used, u.context_limit), (None, Some(1_000_000)));
+        t.apply(&usage(Some(57_876)));
+        assert_eq!(t.usage().unwrap().context_used, Some(57_876));
     }
 
     #[test]

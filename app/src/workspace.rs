@@ -2026,12 +2026,19 @@ impl Workspace {
         if let AgentEvent::FileChanged { path, .. } = &update.event {
             self.file_changed_on_disk(&update.chat_id, path, cx);
         }
-        // The focused chat's edits show up in the Files tab as they happen.
+        // The focused chat's edits show up in the Files tab as they happen;
+        // so does whatever a turn (ended well or not) or a background
+        // command changed without an edit tool (a build, a checkout).
         if self.focused_chat_id().as_deref() == Some(update.chat_id.as_str())
             && matches!(
                 update.event,
                 AgentEvent::FileChanged { .. }
-                    | AgentEvent::Status { status: bhippi_protocol::ChatStatus::Idle }
+                    | AgentEvent::TaskEnded { .. }
+                    | AgentEvent::Status {
+                        status: bhippi_protocol::ChatStatus::Idle
+                            | bhippi_protocol::ChatStatus::Done
+                            | bhippi_protocol::ChatStatus::Error
+                    }
             )
         {
             self.refresh_changes(cx);

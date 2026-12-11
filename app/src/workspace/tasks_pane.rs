@@ -47,6 +47,74 @@ pub(super) struct TasksState {
     pub cleared: std::collections::HashSet<String>,
     /// Redraws once a second while something runs (elapsed times, new steps).
     pub ticker: Option<Task<()>>,
+    /// The last part of each opened background command's output file, by
+    /// path, read again only when the file changed.
+    pub outputs: std::cell::RefCell<std::collections::HashMap<String, OutputTail>>,
+}
+
+/// A background command's output file as last read.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OutputTail {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    text: String,
+}
+
+/// How much of an output file's end the list shows.
+const OUTPUT_TAIL_BYTES: u64 = 16 * 1024;
+
+/// How a finished task ended, as its row shows it: an icon and a short label
+/// ("Done", "Failed · exit 1", "Stopped", "Unknown"); `None` while it runs.
+pub(super) fn end_badge(state: TaskState, summary: Option<&str>) -> Option<(Icon, String)> {
+    let code = summary.and_then(bhippi_protocol::background::exit_code);
+    let glyph = match state {
+        TaskState::Running => return None,
+        TaskState::Completed => Icon::CircleCheck,
+        TaskState::Failed => Icon::AlertCircle,
+        TaskState::Stopped => Icon::Stop,
+        TaskState::Unknown => Icon::CircleDashed,
+    };
+    let label = match (state, code) {
+        (TaskState::Failed, Some(code)) => format!("Failed · exit {code}"),
+        (TaskState::Completed, Some(code)) if code != 0 => format!("Done · exit {code}"),
+        _ => state.label().to_string(),
+    };
+    Some((glyph, label))
+}
+
+/// The badge's tooltip: the agent's own words when it gave some.
+pub(super) fn end_note(state: TaskState, summary: Option<&str>) -> String {
+    if let Some(summary) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+        return summary.to_string();
+    }
+    match state {
+        TaskState::Running => "Running",
+        TaskState::Completed => "Finished",
+        TaskState::Failed => "Failed",
+        TaskState::Stopped => "Stopped",
+        TaskState::Unknown => "Its session ended before it reported back",
+    }
+    .to_string()
+}
+
+/// The text of an output file's last `bytes` (`cut`: the read started past
+/// the file's beginning, so the first, partial line is dropped).
+fn tail_text(bytes: &[u8], cut: bool) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = if cut { text.split_once('\n').map_or("", |(_, rest)| rest) } else { &text };
+    text.trim_end().to_string()
+}
+
+/// Reads the end of a background command's output file (read only, and
+/// only a path the CLI named as its `.output` file).
+fn read_tail(path: &std::path::Path, len: u64) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let start = len.saturating_sub(OUTPUT_TAIL_BYTES);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(OUTPUT_TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    Some(tail_text(&bytes, start > 0))
 }
 
 /// "Opus 5.5" from "claude-opus-5-5" (dates and the vendor dropped);
@@ -745,6 +813,7 @@ impl Workspace {
                     .text_color(theme.text_muted)
                     .child(elapsed_label(ms / 1000))
             }))
+            .children(end_badge_element(task, theme))
             .when(agent, |r| {
                 r.child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_faint))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -806,15 +875,18 @@ impl Workspace {
                     .text_color(theme.text_muted)
                     .child(elapsed_label(ms / 1000))
             }))
+            .children(end_badge_element(task, theme))
             .children(stop)
             .on_click(cx.listener(move |this, _, _, cx| {
                 toggle(&mut this.tasks.open, &key);
                 cx.notify();
             }));
         let detail = open.then(|| {
-            let (command, output) = self.command_of(chat_id, task, cx);
+            let shown = self.command_of(chat_id, task, cx);
+            let (command, output) = (shown.command, shown.output);
             let mono = mono_font(cx);
             let copy = command.clone();
+            let facts = command_facts(task, shown.output_file.as_deref(), now, theme);
             let block = |id: String, text: String| {
                 div()
                     .id(SharedString::from(id))
@@ -829,6 +901,7 @@ impl Workspace {
                     .text_color(theme.text_muted)
                     .child(text)
             };
+            let no_output = output.trim().is_empty();
             div()
                 .flex()
                 .flex_col()
@@ -836,6 +909,7 @@ impl Workspace {
                 .ml(px(20.))
                 .mr_1()
                 .mb_2()
+                .child(facts)
                 .child(
                     div()
                         .flex()
@@ -844,18 +918,10 @@ impl Workspace {
                         .text_color(theme.text_faint)
                         .child(div().flex_1().child("Command"))
                         .child(
-                            div()
-                                .id(SharedString::from(format!("cmd-copy-{id}")))
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .px_1p5()
-                                .h(px(22.))
-                                .rounded(px(RADIUS_SM))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(hover))
-                                .text_color(theme.text_muted)
-                                .child("Copy")
+                            hover_box(SharedString::from(format!("cmd-copy-{id}")), theme)
+                                .size(px(22.))
+                                .child(icon(Icon::Copy).size(px(13.)).text_color(theme.text_muted))
+                                .tooltip(bhippi_ui::kit::tooltip("Copy command"))
                                 .on_click(move |_, _, cx| {
                                     cx.stop_propagation();
                                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -865,11 +931,24 @@ impl Workspace {
                         ),
                 )
                 .child(block(format!("cmd-text-{id}"), command))
-                .when(!output.trim().is_empty(), |d| {
-                    d.child(
-                        div().text_size(px(TEXT_META)).text_color(theme.text_faint).child("Output"),
-                    )
-                    .child(block(format!("cmd-out-{id}"), output.trim_end().to_string()))
+                .child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(if shown.from_file { "Output (end of file)" } else { "Output" }),
+                )
+                .child(if no_output {
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(if task.state == TaskState::Running {
+                            "No output yet."
+                        } else {
+                            "No output."
+                        })
+                        .into_any_element()
+                } else {
+                    block(format!("cmd-out-{id}"), output.trim_end().to_string()).into_any_element()
                 })
         });
         div().flex().flex_col().child(row).children(detail).into_any_element()
@@ -877,7 +956,9 @@ impl Workspace {
 
     /// A background command's full text and output: from its tool call in
     /// the chat (the task id is the call's id), else the task's own text.
-    fn command_of(&self, chat_id: &str, task: &TaskInfo, cx: &gpui::App) -> (String, String) {
+    /// When the call named the file its output goes to (Claude Code's
+    /// background commands), the output is that file's end.
+    fn command_of(&self, chat_id: &str, task: &TaskInfo, cx: &gpui::App) -> CommandShown {
         let call = self.task_source(chat_id).and_then(|v| {
             v.read(cx).transcript().items().iter().find_map(|item| match item {
                 TranscriptItem::Tool(tool) if tool.tool_call_id == task.task_id => {
@@ -891,7 +972,12 @@ impl Workspace {
             .and_then(|t| command_text(t.input.as_deref()))
             .unwrap_or_else(|| task.description.clone());
         let mut output = call.map(|t| t.output).unwrap_or_default();
-        if let Some(summary) = &task.summary
+        let output_file = bhippi_protocol::background::output_file(&output);
+        let tail = output_file.as_deref().and_then(|path| self.output_tail(path));
+        let from_file = tail.is_some();
+        if let Some(tail) = tail {
+            output = tail;
+        } else if let Some(summary) = &task.summary
             && !output.contains(summary.as_str())
         {
             if !output.is_empty() {
@@ -899,7 +985,25 @@ impl Workspace {
             }
             output.push_str(summary);
         }
-        (command, output)
+        CommandShown { command, output, output_file, from_file }
+    }
+
+    /// The end of a background command's output file, read again only
+    /// when its size or time changed; `None` when it cannot be read (gone
+    /// with its session's temp folder, say).
+    fn output_tail(&self, path: &str) -> Option<String> {
+        let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        let (len, modified) = (meta.len(), meta.modified().ok());
+        let mut cache = self.tasks.outputs.borrow_mut();
+        if let Some(kept) = cache.get(path)
+            && kept.len == len
+            && kept.modified == modified
+        {
+            return Some(kept.text.clone());
+        }
+        let text = read_tail(std::path::Path::new(path), len)?;
+        cache.insert(path.to_string(), OutputTail { len, modified, text: text.clone() });
+        Some(text)
     }
 
     fn render_task_detail(
@@ -1279,6 +1383,9 @@ impl Workspace {
                 summary: Some("No signature on the installer.".into()),
             },
         ]);
+        if show == "ended" {
+            events.extend(demo_ended_commands(now));
+        }
         view.update(cx, |view, cx| {
             for event in &events {
                 view.push(event, cx);
@@ -1294,6 +1401,14 @@ impl Workspace {
                 self.open_task_list(&chat_id, cx);
             }
             "detail" => self.open_task(&chat_id, "demo-a", window, cx),
+            // Finished background commands, each saying how it ended, the
+            // build opened (its facts and the end of its output file).
+            "ended" => {
+                self.show_panel(PaneTab::Session, window, cx);
+                self.tasks.open.insert("finished".into());
+                self.tasks.open.insert(command_key("demo-build"));
+                self.open_task_list(&chat_id, cx);
+            }
             // The list with the long script opened (full command, Copy, output).
             "commands" => {
                 self.show_panel(PaneTab::Session, window, cx);
@@ -1306,8 +1421,225 @@ impl Workspace {
     }
 }
 
+/// The smoke run's finished background commands, shaped like the owner's
+/// 2026-12-11 chat: a build that completed (its output file written to the
+/// temp folder, as Claude Code does), a failed test run, a stopped dev
+/// server, and a ship whose session ended before it reported back.
+fn demo_ended_commands(now: i64) -> Vec<bhippi_protocol::AgentEvent> {
+    use bhippi_protocol::{AgentEvent, TaskKind, TaskStatus, ToolKind};
+    let file = std::env::temp_dir().join("bhippi-smoke-tasks").join("b9rk2x7qa.output");
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).ok();
+    }
+    let log: String = [
+        "   Compiling ui-settings v9.0.72",
+        "   Compiling mangavox v9.0.72",
+        "    Finished `release` profile [optimized] target(s) in 6m 02s",
+        "Made the installer: dist\\MangaVox-Setup-9.0.72.exe",
+        "Made the update zip: dist\\MangaVox-9.0.72.zip",
+        "ship exit True",
+    ]
+    .join("\n");
+    std::fs::write(&file, log).ok();
+    let mut events = Vec::new();
+    let mut command = |id: &str, description: &str, cmd: &str, ago_s: i64, output: String| {
+        events.push(AgentEvent::TaskStarted {
+            task_id: id.into(),
+            kind: TaskKind::Command,
+            description: description.into(),
+            subagent_type: None,
+            model: None,
+            started_at_ms: Some(now - ago_s * 1000),
+            stoppable: true,
+        });
+        events.push(AgentEvent::ToolStart {
+            tool_call_id: id.into(),
+            kind: ToolKind::Bash,
+            title: cmd.into(),
+            input: Some(
+                serde_json::json!({ "command": cmd, "description": description, "run_in_background": true })
+                    .to_string(),
+            ),
+        });
+        events.push(AgentEvent::ToolEnd {
+            tool_call_id: id.into(),
+            ok: true,
+            output: Some(output),
+        });
+    };
+    let started = |native: &str, path: &str| {
+        format!(
+            "Command running in background with ID: {native}. Output is being written to: {path}. You will be notified when it completes."
+        )
+    };
+    command(
+        "demo-ship",
+        "Push to main, build the release and install it",
+        "powershell.exe -NoProfile -File scripts/ship.ps1 > ship.log 2>&1; echo \"ship exit $?\"",
+        4140,
+        started("b3en1lqit", "C:\\gone\\tasks\\b3en1lqit.output"),
+    );
+    command(
+        "demo-build",
+        "Build 9.0.72 without installing (app stays open)",
+        "powershell.exe -NoProfile -File scripts/ship.ps1 -NoInstall > build.log 2>&1",
+        700,
+        started("b9rk2x7qa", &file.to_string_lossy()),
+    );
+    command("demo-test", "Run the workspace tests", "cargo test --workspace", 300, String::new());
+    command(
+        "demo-dev",
+        "Start the dev server on port 5180",
+        "npm run dev -- --port 5180",
+        900,
+        String::new(),
+    );
+    events.extend([
+        AgentEvent::TaskEnded {
+            task_id: "demo-ship".into(),
+            status: TaskStatus::Unknown,
+            duration_ms: None,
+            summary: Some("Its session ended before it reported back.".into()),
+        },
+        AgentEvent::TaskEnded {
+            task_id: "demo-build".into(),
+            status: TaskStatus::Completed,
+            duration_ms: Some(682_000),
+            summary: Some(
+                "Background command \"Build 9.0.72 without installing (app stays open)\" completed (exit code 0)".into(),
+            ),
+        },
+        AgentEvent::TaskEnded {
+            task_id: "demo-test".into(),
+            status: TaskStatus::Failed,
+            duration_ms: Some(95_000),
+            summary: Some("Background command \"Run the workspace tests\" failed with exit code 101".into()),
+        },
+        AgentEvent::TaskEnded {
+            task_id: "demo-dev".into(),
+            status: TaskStatus::Stopped,
+            duration_ms: Some(600_000),
+            summary: Some(
+                "Background command \"Start the dev server on port 5180\" was stopped after reaching its background time limit".into(),
+            ),
+        },
+    ]);
+    events
+}
+
 /// The smoke run's long background script (a heredoc, as Claude writes them).
 const DEMO_SCRIPT: &str = "python - <<'EOF'\nimport csv, os, sys\nfrom pathlib import Path\n\nroot = Path('crates')\nrows = []\nfor path in root.rglob('*.rs'):\n    text = path.read_text(encoding='utf-8')\n    rows.append((str(path), text.count('\\n'), text.count('unwrap(')))\n\nrows.sort(key=lambda r: -r[2])\nwith open('report.csv', 'w', newline='') as f:\n    w = csv.writer(f)\n    w.writerow(['file', 'lines', 'unwraps'])\n    w.writerows(rows)\nprint(f'scanned {len(rows)} files')\nprint(f'wrote report.csv ({sum(1 for r in rows if r[2])} rows)')\nEOF";
+
+/// What an opened background command shows.
+struct CommandShown {
+    command: String,
+    output: String,
+    /// The file the CLI writes its output to, when it named one.
+    output_file: Option<String>,
+    /// `output` is that file's end.
+    from_file: bool,
+}
+
+/// A finished task's end, right of its time: the state's icon and short
+/// label in its colour, the agent's words on hover.
+fn end_badge_element(task: &TaskInfo, theme: &Theme) -> Option<AnyElement> {
+    let (glyph, label) = end_badge(task.state, task.summary.as_deref())?;
+    let colour = task_color(task.state, theme);
+    let text = if task.state == TaskState::Failed { theme.danger } else { theme.text_muted };
+    Some(
+        div()
+            .id(SharedString::from(format!("task-end-{}", task.task_id)))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_1p5()
+            .h(px(20.))
+            .rounded_full()
+            .border_1()
+            .border_color(theme.border)
+            .text_size(px(TEXT_META))
+            .text_color(text)
+            .child(icon(glyph).size(px(12.)).text_color(colour))
+            .child(label)
+            .tooltip(bhippi_ui::kit::tooltip(end_note(task.state, task.summary.as_deref())))
+            .into_any_element(),
+    )
+}
+
+/// An opened command's facts as label / value pairs: how it ended (or that
+/// it runs), how long, and where its output goes.
+fn command_facts(
+    task: &TaskInfo,
+    output_file: Option<&str>,
+    now: i64,
+    theme: &Theme,
+) -> AnyElement {
+    let pair = |label: &'static str, value: AnyElement| {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_h(px(22.))
+            .child(
+                div()
+                    .w(px(72.))
+                    .flex_none()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .child(label),
+            )
+            .child(div().flex_1().min_w_0().text_size(px(TEXT_META)).child(value))
+    };
+    let status = match end_badge(task.state, task.summary.as_deref()) {
+        Some((glyph, label)) => (glyph, label),
+        None => (Icon::Loader, "Running".to_string()),
+    };
+    let status = div()
+        .id(SharedString::from(format!("cmd-status-{}", task.task_id)))
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(icon(status.0).size(px(12.)).text_color(task_color(task.state, theme)))
+        .child(div().min_w_0().ellipsis().child(status.1))
+        .tooltip(bhippi_ui::kit::tooltip(end_note(task.state, task.summary.as_deref())))
+        .into_any_element();
+    let time = match task.elapsed_ms(now) {
+        Some(ms) => elapsed_label(ms / 1000),
+        None => "Not known".to_string(),
+    };
+    let mut facts = div()
+        .flex()
+        .flex_col()
+        .px_2()
+        .py_1()
+        .rounded(px(RADIUS_SM))
+        .bg(theme.bg_raised)
+        .border_1()
+        .border_color(theme.border)
+        .child(pair("Status", status))
+        .child(pair(
+            if task.state == TaskState::Running { "Running for" } else { "Took" },
+            div().text_color(theme.text).child(time).into_any_element(),
+        ));
+    if let Some(path) = output_file {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
+        facts = facts.child(pair(
+            "Output file",
+            div()
+                .id(SharedString::from(format!("cmd-file-{}", task.task_id)))
+                .min_w_0()
+                .ellipsis()
+                .text_color(theme.text)
+                .child(name)
+                .tooltip(bhippi_ui::kit::tooltip(path.to_string()))
+                .into_any_element(),
+        ));
+    }
+    facts.into_any_element()
+}
 
 fn task_kind_is_agent(this: &Workspace, chat_id: &str, task_id: &str, cx: &gpui::App) -> bool {
     this.task_source(chat_id)
@@ -1526,6 +1858,51 @@ fn summary_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finished_tasks_say_how_they_ended() {
+        let badge = |state, summary: Option<&str>| end_badge(state, summary).map(|(_, l)| l);
+        assert_eq!(badge(TaskState::Running, None), None);
+        assert_eq!(
+            badge(
+                TaskState::Completed,
+                Some("Background command \"Build\" completed (exit code 0)")
+            )
+            .as_deref(),
+            Some("Done")
+        );
+        assert_eq!(
+            badge(TaskState::Failed, Some("Background command \"x\" failed with exit code 101"))
+                .as_deref(),
+            Some("Failed · exit 101")
+        );
+        assert_eq!(badge(TaskState::Failed, None).as_deref(), Some("Failed"));
+        assert_eq!(badge(TaskState::Stopped, None).as_deref(), Some("Stopped"));
+        assert_eq!(badge(TaskState::Unknown, None).as_deref(), Some("Unknown"));
+        assert!(matches!(end_badge(TaskState::Unknown, None), Some((Icon::CircleDashed, _))));
+        // The tooltip: the agent's words, else what is known.
+        assert_eq!(end_note(TaskState::Stopped, Some(" Stopped by you ")), "Stopped by you");
+        assert_eq!(end_note(TaskState::Unknown, None), "Its session ended before it reported back");
+    }
+
+    #[test]
+    fn an_output_file_shows_its_end() {
+        assert_eq!(tail_text(b"one\ntwo\n", false), "one\ntwo");
+        // Read from the middle: the partial first line goes.
+        assert_eq!(tail_text(b"ne\ntwo\nthree\n", true), "two\nthree");
+        assert_eq!(tail_text(b"no newline at all", true), "");
+        let dir = std::env::temp_dir().join(format!("bhippi-tail-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("b3en1lqit.output");
+        let long: String = (0..4000).map(|n| format!("line {n}\n")).collect();
+        std::fs::write(&path, format!("{long}ship exit 0\n")).unwrap();
+        let len = std::fs::metadata(&path).unwrap().len();
+        let text = read_tail(&path, len).unwrap();
+        assert!(text.ends_with("ship exit 0"));
+        assert!(text.starts_with("line "), "starts at a whole line: {:?}", &text[..20]);
+        assert!(text.len() as u64 <= OUTPUT_TAIL_BYTES);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn model_labels() {

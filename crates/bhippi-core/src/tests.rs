@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use bhippi_protocol::{
-    AdapterError, Capabilities, ChatOrigin, HandoffDirection, Install, ToolKind,
+    AdapterError, Capabilities, ChatOrigin, HandoffDirection, Install, TaskStatus, ToolKind,
 };
 use bhippi_store::NewAccount;
 
@@ -274,6 +274,20 @@ impl AgentAdapter for ScriptedAdapter {
                             .await;
                     }
                     Script::Reply | Script::ReplyThenExit => {
+                        // "bg …" leaves a command running in the background.
+                        if input.text.starts_with("bg") {
+                            let _ = events
+                                .send(AgentEvent::TaskStarted {
+                                    task_id: format!("task-{}", input.text),
+                                    kind: bhippi_protocol::TaskKind::Command,
+                                    description: "Push to main".into(),
+                                    subagent_type: None,
+                                    model: None,
+                                    started_at_ms: Some(1),
+                                    stoppable: true,
+                                })
+                                .await;
+                        }
                         let id = "m".to_string();
                         for part in ["Hello, ", input.text.as_str()] {
                             let _ = events
@@ -695,6 +709,96 @@ fn after_the_agent_exits_the_next_message_resumes_its_session() {
     assert_eq!(starts[0].resume_id, None);
     assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
     assert_eq!(starts[1].cwd, PathBuf::from(r"D:\Projects\demo-app"));
+}
+
+/// The task-ended events in a list: (task id, status, summary).
+fn task_ends(events: &[AgentEvent]) -> Vec<(String, TaskStatus, Option<String>)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::TaskEnded { task_id, status, summary, .. } => {
+                Some((task_id.clone(), *status, summary.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn background_tasks_of_an_exited_session_end_as_unknown() {
+    let h = harness(ScriptedAdapter::new(Script::ReplyThenExit));
+    h.send("bg ship");
+    // The CLI exits after the turn: nobody will report the command's end.
+    let seen = h.collect_until(|e| matches!(e, AgentEvent::TaskEnded { .. }));
+    let lost = vec![(
+        "task-bg ship".to_string(),
+        TaskStatus::Unknown,
+        Some(lost_tasks::SESSION_ENDED.to_string()),
+    )];
+    assert_eq!(task_ends(&seen), lost);
+    assert_eq!(task_ends(&h.stored_events()), lost);
+    // A task that did end is not ended again by the next session's exit.
+    h.send("two");
+    h.collect_until(|e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "Hello, two"));
+    h.collect_until(is_status(ChatStatus::Idle));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(task_ends(&h.stored_events()).len(), 1);
+}
+
+#[test]
+fn closing_a_chat_ends_its_running_background_tasks_as_unknown() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    h.send("bg build");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.core.close_chat(&h.target.chat_id);
+    let seen = h.collect_until(|e| matches!(e, AgentEvent::TaskEnded { .. }));
+    assert_eq!(
+        task_ends(&seen),
+        vec![("task-bg build".into(), TaskStatus::Unknown, Some(lost_tasks::SESSION_ENDED.into()))]
+    );
+}
+
+#[test]
+fn tasks_left_running_by_the_last_run_end_when_the_core_starts() {
+    let mut store = Store::open_in_memory().unwrap();
+    let project = store.add_project(r"D:\Projects\demo-app").unwrap();
+    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let started = |id: &str| AgentEvent::TaskStarted {
+        task_id: id.into(),
+        kind: bhippi_protocol::TaskKind::Command,
+        description: "Push to main".into(),
+        subagent_type: None,
+        model: None,
+        started_at_ms: Some(1),
+        stoppable: true,
+    };
+    store.append_event(&chat.id, &started("toolu_ship")).unwrap();
+    store.append_event(&chat.id, &started("toolu_build")).unwrap();
+    store
+        .append_event(
+            &chat.id,
+            &AgentEvent::TaskEnded {
+                task_id: "toolu_build".into(),
+                status: TaskStatus::Completed,
+                duration_ms: Some(9),
+                summary: None,
+            },
+        )
+        .unwrap();
+    let store: SharedStore = Arc::new(Mutex::new(store));
+
+    let (_core, _updates) = Core::new(store.clone(), Vec::new()).unwrap();
+    let events = lock(&store).list_events(&chat.id).unwrap();
+    assert_eq!(
+        task_ends(&events),
+        vec![
+            ("toolu_build".into(), TaskStatus::Completed, None),
+            ("toolu_ship".into(), TaskStatus::Unknown, Some(lost_tasks::APP_CLOSED.into())),
+        ]
+    );
+    // A second start finds nothing left to end.
+    let (_core, _updates) = Core::new(store.clone(), Vec::new()).unwrap();
+    assert_eq!(task_ends(&lock(&store).list_events(&chat.id).unwrap()).len(), 2);
 }
 
 #[test]

@@ -4,6 +4,7 @@
 //! output into [`AgentEvent`], and the UI is a projection of that stream.
 
 mod adapter;
+pub mod background;
 mod commands;
 pub mod editor_context;
 mod events;

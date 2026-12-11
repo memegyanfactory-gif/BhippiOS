@@ -225,8 +225,11 @@ impl Workspace {
 
         // Context.
         let transcript = self.chat_view(&chat_id).map(|v| v.read(cx).transcript());
-        let reading = transcript
-            .and_then(|t| t.usage())
+        let usage = transcript.and_then(|t| t.usage());
+        // A window size but no reading: the conversation was just compacted
+        // (or the chat moved to a new session) and the old reading is gone.
+        let awaiting = usage.is_some_and(|u| u.context_used.is_none() && u.context_limit.is_some());
+        let reading = usage
             .and_then(|u| Some((u.context_used?, u.context_limit?)))
             .and_then(|(used, limit)| context_share(used, limit).map(|s| (used, limit, s)));
         // Background tasks, only while some run.
@@ -266,6 +269,7 @@ impl Workspace {
                     )
                     .into_any_element()
             }
+            None if awaiting => muted("New reading after the next reply.", theme),
             None => muted("No context reading yet.", theme),
         };
 
