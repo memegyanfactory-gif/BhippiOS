@@ -519,6 +519,8 @@ impl Shell {
             || workspace.is_missing_worktree_open()
             || workspace.is_subchat_open()
             || workspace.is_avatar_picker_open()
+            // The full-screen image viewer goes over every panel.
+            || workspace.is_image_viewer_open()
             || self.palette.open
             || self.new_project.is_some()
             // The top bar's menus open over the panels.

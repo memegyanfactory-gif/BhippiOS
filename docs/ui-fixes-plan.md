@@ -269,6 +269,13 @@ Found: the Files pane's editor showed `.md` only as code; the rendered page exis
 ### U18.6 The editor wraps long lines to the pane by default
 - [x] U18.6a Soft wrap is on by default (no sideways scrolling); it re-wraps as the pane is resized and a wrapped line keeps one line number with blank gutter rows under it (the wrap mode already drew numbers on a line's first row only). Alt+Z and the status bar's Wrap button still turn it off. Evidence: `cargo test -p bhippi-editor` 65 passed; screenshot of smoke `pane-files-md-code` looked at (README's long lines wrap in a narrow pane, continuation rows unnumbered).
 
+## U19. Codex Bypass, permission cards, New terminal, image viewer (owner, 2026-12-12)
+- [x] U19.1 Bypass permissions never asks. Found: a mode switched during a turn waited for the next message (`on_retarget` returned while busy; Codex's adapter keeps the mode for its next `turn/start`), so Codex kept asking for the rest of the turn. Now the core sends the mode at once (`mode_mid_turn`), answers the approvals already waiting, and while the live mode is Bypass answers anything the agent still asks (`BYPASS_RULE`, shown "Allowed · Bypass"); every agent, not only Codex. Codex's own modes are unchanged (Bypass = `never` + `danger-full-access`, as Full access in Codex's app). Tests: `bypass_permissions_answers_whatever_the_agent_still_asks`, `switching_to_bypass_mid_turn_answers_the_waiting_approval` (`cargo test -p bhippi-core` 198 passed).
+- [x] U19.2 Permission cards compact and clean: a waiting request is a raised card with an amber edge, "Run this command?" with the tool and the folder as a chip, the command in one code block, Deny · Always allow · Allow once small on the right (tooltips); an answered one is a single quiet line (how it was answered, the tool, the command). Evidence: screenshot of smoke `chat-permissions` looked at.
+- [x] U19.3 The project panel offers New terminal beside New chat (icon button, tooltip); the project's terminals are listed under its chats ("Terminals" with a count), each opened in the project's folder. Evidence: screenshots of smoke `chat-permissions` (the panel) and `new-terminal` looked at.
+- [x] U19.4 The full-screen image viewer goes above the Browser panel: the browser's page (a window of its own) steps aside while it is open (`Workspace::is_image_viewer_open` in `Shell::place_browser`). Evidence: code; not reproduced on screen (needs a live page).
+- [ ] U19.5 Terminals have names (so the Orchestrator and chats can address them) and tools: list, read, type into a terminal; `bhippi send <name> "text"` from inside one to a chat, terminal or the Orchestrator.
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.

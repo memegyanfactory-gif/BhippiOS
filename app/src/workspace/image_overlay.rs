@@ -52,6 +52,12 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The full-screen image viewer is open (the browser's page, a window
+    /// of its own over the app, steps aside while it is).
+    pub fn is_image_viewer_open(&self) -> bool {
+        self.image_overlay.viewer.is_some()
+    }
+
     pub fn close_images(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.image_overlay.viewer.take().is_some() {
             if let Some(focus) = self.image_overlay.restore.take() {

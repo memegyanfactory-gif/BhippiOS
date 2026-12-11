@@ -324,7 +324,8 @@ pub enum AgentEvent {
     },
     /// Written by the core: the approval was answered "allow once" by
     /// itself because a per-project allow rule (Settings › Permissions)
-    /// matched it. `rule` is the rule as the user wrote it, e.g.
+    /// matched it, or because the chat is in Bypass permissions (`rule` is
+    /// then [`BYPASS_RULE`]). `rule` is the rule as the user wrote it, e.g.
     /// `Bash(npm test)`.
     ApprovalAutoAllowed {
         approval_id: String,
@@ -576,6 +577,11 @@ impl QuestionAnswer {
 }
 
 /// File extensions sent to agents as images.
+/// The `rule` of an [`AgentEvent::ApprovalAutoAllowed`] answered because the
+/// chat is in Bypass permissions (`PermissionMode::FullAuto`): whatever the
+/// agent still asks is allowed, whenever the mode was switched on.
+pub const BYPASS_RULE: &str = "Bypass permissions";
+
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 /// Every file extension Bhippi shows as a picture (UI fixes U14): the Files

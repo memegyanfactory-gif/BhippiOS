@@ -91,7 +91,9 @@
 //!   four and three; the extra chats are made in the run's data folder) and
 //!   `multi-many-resized` (the same after dragging a column and a row
 //!   divider), `multi-16` (sixteen chats tiled to the screen) and
-//!   `multi-scroll` (24 chats: past what fits, rows that scroll). UI fixes U15: `new-menu` (a project's + menu: New chat, New
+//!   `multi-scroll` (24 chats: past what fits, rows that scroll),
+//!   `chat-permissions` (a Codex turn's permission cards: answered once,
+//!   always, by Bypass, and one waiting). UI fixes U15: `new-menu` (a project's + menu: New chat, New
 //!   terminal), `new-terminal` (a terminal made in the first project, in
 //!   the Terminal panel and under the project's row), `panels-moved` (two
 //!   chats with Background tasks and the Terminal, the Terminal dragged
@@ -489,11 +491,12 @@ pub fn run(
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
-                    | "chat-apps-headless" | "computer-stopped"
+                    | "chat-apps-headless" | "computer-stopped" | "chat-permissions"
                     | "composer-long" | "composer-long-split" | "question-long"
                     | "question-long-split" => {
                         let demo = match show.as_str() {
                             "chat-apps-headless" => bhippi_ui::ChatDemo::AppsHeadless,
+                            "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
                             "message-actions" => bhippi_ui::ChatDemo::MessageActions,
                             "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
@@ -552,6 +555,7 @@ pub fn run(
                                 | "chat-streaming-table"
                                 | "chat-wide-table"
                                 | "chat-apps-headless"
+                                | "chat-permissions"
                                 | "computer-stopped"
                                 | "composer-long"
                                 | "question-long"

@@ -262,10 +262,16 @@ impl AgentAdapter for ScriptedAdapter {
                             })
                             .await;
                         let _ = events.send(status(ChatStatus::Waiting)).await;
-                        let Ok(SessionCommand::Approve { approval_id, decision }) =
-                            commands.recv().await
-                        else {
-                            return;
+                        // Other commands while it waits (a mode switched
+                        // mid-turn) are noted; the answer goes on.
+                        let (approval_id, decision) = loop {
+                            match commands.recv().await {
+                                Ok(SessionCommand::Approve { approval_id, decision }) => {
+                                    break (approval_id, decision);
+                                }
+                                Ok(SessionCommand::Dispose) | Err(_) => return,
+                                Ok(other) => lock(&controls).push(other),
+                            }
                         };
                         let _ = events.send(status(ChatStatus::Running)).await;
                         let text = format!("{approval_id}: {decision:?}");
@@ -604,6 +610,52 @@ fn sessions_are_told_to_plan_unless_the_setting_is_off() {
     assert!(!crate::plan_tasks_on(&lock(&h.store)));
     lock(&h.store).set_setting(crate::PLAN_TASKS_SETTING, "on").unwrap();
     assert!(crate::plan_tasks_on(&lock(&h.store)));
+}
+
+#[test]
+fn bypass_permissions_answers_whatever_the_agent_still_asks() {
+    let h = harness(ScriptedAdapter::new(Script::AskFirst));
+    let mut target = h.target.clone();
+    target.settings.mode = PermissionMode::FullAuto;
+    h.core.send_message(target, "go".into());
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(seen.iter().any(|e| matches!(
+        e,
+        AgentEvent::ApprovalAutoAllowed { approval_id, rule }
+            if approval_id == "ap-1" && rule == bhippi_protocol::BYPASS_RULE
+    )));
+    assert!(
+        seen.iter().any(
+            |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "ap-1: AllowOnce")
+        )
+    );
+    // The user was never asked.
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Status { status: ChatStatus::Waiting })));
+}
+
+#[test]
+fn switching_to_bypass_mid_turn_answers_the_waiting_approval() {
+    let adapter = ScriptedAdapter::new(Script::AskFirst);
+    let controls = adapter.controls.clone();
+    let h = harness(adapter);
+    h.send("go");
+    h.collect_until(is_status(ChatStatus::Waiting));
+    let mut bypass = h.target.clone();
+    bypass.settings.mode = PermissionMode::FullAuto;
+    h.core.retarget(bypass);
+    let seen = h.collect_until(is_status(ChatStatus::Idle));
+    assert!(seen.iter().any(|e| matches!(
+        e,
+        AgentEvent::ApprovalAutoAllowed { approval_id, rule }
+            if approval_id == "ap-1" && rule == bhippi_protocol::BYPASS_RULE
+    )));
+    assert!(
+        seen.iter().any(
+            |e| matches!(e, AgentEvent::MessageDone { text, .. } if text == "ap-1: AllowOnce")
+        )
+    );
+    // The CLI heard the new mode at once, while the turn still ran.
+    assert!(lock(&controls).contains(&SessionCommand::SetMode(PermissionMode::FullAuto)));
 }
 
 #[test]

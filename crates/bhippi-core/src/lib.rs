@@ -1987,6 +1987,9 @@ struct ChatActor {
     /// Approvals answered by an allow rule whose `Waiting` status (sent by
     /// the adapter right after the request) is not passed on.
     auto_allowed: usize,
+    /// Approvals waiting for the user, so a switch to Bypass permissions
+    /// in the middle of a turn can answer them.
+    open_approvals: Vec<String>,
     /// The Orchestrator's live session has the brain's context of this
     /// version (see [`brain_prefix`]); `None`: not yet.
     brain_sent: Option<u64>,
@@ -2447,11 +2450,52 @@ impl ChatActor {
     /// moves over with its next message, as before.
     async fn on_retarget(&mut self, target: ChatTarget) {
         if !self.is_idle() {
+            self.mode_mid_turn(&target).await;
             return;
         }
         self.switch_to(&target).await;
         if self.session.is_none() {
             self.warm_up().await;
+        }
+    }
+
+    /// The permission mode the live session follows now (the chat's own
+    /// before a session starts).
+    fn live_mode(&self) -> PermissionMode {
+        self.session_target.as_ref().unwrap_or(&self.target).settings.mode
+    }
+
+    /// The user changed the mode during a turn: the session gets it now
+    /// (a CLI that can change mid-turn does; Codex takes it with its next
+    /// turn), and a switch to Bypass permissions answers the approvals
+    /// already waiting and every later one in this turn. Anything else in
+    /// the change (agent, model, folder, effort) still waits for the next
+    /// message.
+    async fn mode_mid_turn(&mut self, target: &ChatTarget) {
+        let mode = target.settings.mode;
+        let Some(handle) = &self.session else { return };
+        if self.live_mode() == mode {
+            return;
+        }
+        let _ = handle.commands.send(SessionCommand::SetMode(mode)).await;
+        if let Some(current) = self.session_target.as_mut() {
+            current.settings.mode = mode;
+        }
+        self.target.settings.mode = mode;
+        if mode != PermissionMode::FullAuto {
+            return;
+        }
+        for id in std::mem::take(&mut self.open_approvals) {
+            self.inner.record(
+                self.chat_id(),
+                AgentEvent::ApprovalAutoAllowed {
+                    approval_id: id.clone(),
+                    rule: bhippi_protocol::BYPASS_RULE.to_owned(),
+                },
+            );
+            let approve =
+                SessionCommand::Approve { approval_id: id, decision: ApprovalDecision::AllowOnce };
+            let _ = handle.commands.send(approve).await;
         }
     }
 
@@ -2641,8 +2685,19 @@ impl ChatActor {
                     detail: detail.as_deref(),
                     cwd: Some(&self.target.cwd),
                 };
-                let rule = self.inner.allowing_rule(self.chat_id(), &request);
+                // Bypass permissions allows whatever the agent still asks
+                // (a CLI that keeps its old rules until the turn ends, or one
+                // that asks anyway); else a per-project allow rule may.
+                let bypass = self.live_mode() == PermissionMode::FullAuto;
+                let rule = if bypass {
+                    Some(bhippi_protocol::BYPASS_RULE.to_owned())
+                } else {
+                    self.inner.allowing_rule(self.chat_id(), &request)
+                };
                 let id = approval_id.clone();
+                if rule.is_none() {
+                    self.open_approvals.push(id.clone());
+                }
                 self.inner.record(
                     self.chat_id(),
                     AgentEvent::ApprovalRequest { approval_id, tool_call_id, kind, title, detail },
@@ -2738,6 +2793,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         waiting_until: None,
         resuming: false,
         auto_allowed: 0,
+        open_approvals: Vec::new(),
         brain_sent: None,
         chats_sent: None,
         deferred: Vec::new(),
@@ -2792,6 +2848,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
                     }
                 }
                 Ok(ChatCommand::Approve { approval_id, decision }) => {
+                    actor.open_approvals.retain(|a| a != &approval_id);
                     if let Some(handle) = &actor.session {
                         let _ = handle.commands.send(SessionCommand::Approve { approval_id, decision }).await;
                     }

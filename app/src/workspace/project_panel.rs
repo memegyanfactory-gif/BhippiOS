@@ -79,28 +79,57 @@ impl Workspace {
         let id_for_new = project.id.clone();
         let hover = theme.bg_hover;
         let hover_text = theme.text;
+        let id_for_terminal = project.id.clone();
+        // New chat and New terminal side by side, both in this project.
+        let new_button = |id: &'static str, glyph: Icon, label: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(SPACE_SM))
+                .h(px(30.))
+                .px(px(SPACE_MD))
+                .rounded(px(RADIUS))
+                .text_size(px(TEXT_UI))
+                .text_color(theme.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover).text_color(hover_text))
+                .tooltip(kit::tooltip(tip))
+                .child(icon(glyph).flex_none().size(px(ICON_SM)).text_color(theme.text_muted))
+                .child(div().min_w_0().truncate().child(label))
+        };
         let new_chat = div()
-            .id("panel-new-chat")
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(SPACE_SM))
-            .h(px(30.))
+            .gap(px(SPACE_XS))
             .mt(px(SPACE_MD))
-            .px(px(SPACE_MD))
-            .rounded(px(RADIUS))
-            .text_size(px(TEXT_UI))
-            .text_color(theme.text_muted)
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover).text_color(hover_text))
-            .tooltip(kit::tooltip("New chat (Ctrl+click: beside)"))
-            .child(icon(Icon::Plus).size(px(ICON_SM)))
-            .child("New chat")
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                let mode = this.click_mode(event.modifiers().control);
-                this.create_chat(&id_for_new, mode, window, cx);
-                cx.notify();
-            }));
+            .child(
+                new_button(
+                    "panel-new-chat",
+                    Icon::Plus,
+                    "New chat",
+                    "New chat (Ctrl+click: beside)",
+                )
+                .on_click(cx.listener(
+                    move |this, event: &gpui::ClickEvent, window, cx| {
+                        let mode = this.click_mode(event.modifiers().control);
+                        this.create_chat(&id_for_new, mode, window, cx);
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                kit::icon_button_sm("panel-new-terminal", Icon::Terminal, theme)
+                    .flex_none()
+                    .tooltip(kit::tooltip("New terminal in this project's folder"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.new_project_terminal(&id_for_terminal, window, cx);
+                        cx.notify();
+                    })),
+            );
 
         let confirm = if self.confirm_remove.as_deref() == Some(project.id.as_str()) {
             Some(
@@ -142,6 +171,8 @@ impl Workspace {
             body =
                 body.children(self.render_chat_groups(&chats, query.is_some(), theme, window, cx));
         }
+        // The project's terminals, under its chats.
+        body = body.children(self.render_panel_terminals(&project.id, theme, cx));
         body = body.children(self.render_archived_worktrees(&project.id, theme, cx));
         // Focus one project off: every other project follows, each under a
         // header row (a click shows it on top) with its chats.

@@ -221,6 +221,10 @@ pub enum ChatDemo {
     PlanLive,
     /// The QA button's second pass running after a first that fixed something.
     Qa,
+    /// A Codex turn whose commands were asked about: answered once, always
+    /// and by Bypass permissions, and one still waiting (smoke
+    /// `chat-permissions`).
+    Permissions,
     /// A finished turn that ran Blender headless and ImageMagick (made-up
     /// output), the Blender run opened.
     AppsHeadless,
@@ -1297,6 +1301,7 @@ impl ChatView {
                 events.extend(demo::finished_turn(now));
             }
             ChatDemo::AppsHeadless => events.extend(demo::apps_turn(now)),
+            ChatDemo::Permissions => events.extend(demo::permissions_turn(now)),
             ChatDemo::ComputerStopped => events.extend(demo::computer_stopped_turn(now)),
             ChatDemo::Tasks => {
                 events.extend(earlier);
@@ -1413,6 +1418,15 @@ impl ChatView {
             self.can_steer = true;
             self.steer_demo = true;
             self.placeholder_busy = None;
+        }
+        if demo == ChatDemo::Permissions {
+            // Answered the ways a user answers (the third by Bypass).
+            self.transcript.resolve_approval("p-1", ApprovalDecision::AllowOnce);
+            self.transcript.resolve_approval("p-2", ApprovalDecision::AllowAlways);
+            self.rows.clear();
+            self.item_rows.clear();
+            self.rebuild_rows(0);
+            self.list_state.reset(self.rows.len());
         }
         if matches!(demo, ChatDemo::Steps | ChatDemo::AppsHeadless) {
             self.expanded.extend(if demo == ChatDemo::Steps {
@@ -3433,39 +3447,60 @@ fn approval_card(
     cx: &mut Context<ChatView>,
 ) -> impl IntoElement {
     let mono = mono_font(cx);
+    let (command, folder) = approval_parts(approval);
+    if approval.state != ApprovalState::Pending {
+        return approval_line(approval, &command, &mono, theme).into_any_element();
+    }
     let warn: Hsla = theme.warn.into();
+    // Header: what it asks, the tool, the folder; the answers on the right.
+    let header = div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .min_w_0()
+        .child(icon(Icon::Shield).flex_none().size(px(14.)).text_color(theme.warn))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(TEXT_UI))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text)
+                .child(approval_question(approval.kind)),
+        )
+        .child(kind_badge(approval.kind, theme))
+        .children(folder.map(|folder| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_faint)
+                .child(icon(Icon::Folder).flex_none().size(px(12.)))
+                .child(div().min_w_0().truncate().child(folder))
+        }));
+    // A raised card with a hairline, its left edge amber while it waits.
     let mut card = div()
+        .relative()
         .flex()
         .flex_col()
         .gap_2()
         .w_full()
-        .p_3()
+        .pl(px(14.))
+        .pr_3()
+        .py_2p5()
         .rounded(px(RADIUS_LG))
+        .overflow_hidden()
         .border_1()
-        .border_color(warn.opacity(0.45))
-        .bg(theme.warn_soft)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .text_size(px(TEXT_META))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.warn)
-                        .child("Permission needed"),
-                )
-                .child(kind_badge(approval.kind, theme)),
-        )
-        .child(
-            div().w_full().min_w_0().font_weight(FontWeight::MEDIUM).child(approval.title.clone()),
-        );
+        .border_color(theme.border)
+        .bg(theme.bg_raised)
+        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(warn.opacity(0.85)))
+        .child(header);
     if let Some(file) = file {
         card = card.child(file);
-    } else if let Some(detail) = approval.detail.as_ref().filter(|detail| !detail.is_empty()) {
-        let (detail, elided) = tail_lines(detail, 24);
-        card = card.child(mono_block(detail, &mono, theme)).when(elided > 0, |card| {
+    } else if !command.is_empty() {
+        let (shown, elided) = tail_lines(&command, 12);
+        card = card.child(mono_block(shown, &mono, theme)).when(elided > 0, |card| {
             card.child(
                 div()
                     .text_size(px(TEXT_META))
@@ -3474,75 +3509,113 @@ fn approval_card(
             )
         });
     }
-    match approval.state {
-        ApprovalState::Pending => {
-            let choices = [
-                ("allow-once", "Allow once", ApprovalDecision::AllowOnce),
-                ("allow-always", "Always allow", ApprovalDecision::AllowAlways),
-                ("deny", "Deny", ApprovalDecision::Deny),
-            ];
-            let mut buttons = div().flex().flex_wrap().gap_2().pt_1();
-            for (ix, (id, label, decision)) in choices.into_iter().enumerate() {
-                let approval_id = approval.approval_id.clone();
-                let button = if ix == 0 {
-                    pill_button(format!("{id}-{approval_id}"), label, theme.text, theme.bg, None)
-                } else {
-                    let text =
-                        if decision == ApprovalDecision::Deny { theme.danger } else { theme.text };
-                    pill_button(
-                        format!("{id}-{approval_id}"),
-                        label,
-                        theme.bg_raised,
-                        text,
-                        Some(theme.border),
-                    )
-                };
-                buttons = buttons.child(button.on_click(cx.listener(move |this, _, _, cx| {
-                    this.resolve_approval(&approval_id, decision, cx)
-                })));
+    let choices = [
+        ("deny", "Deny", ApprovalDecision::Deny),
+        ("allow-always", "Always allow", ApprovalDecision::AllowAlways),
+        ("allow-once", "Allow once", ApprovalDecision::AllowOnce),
+    ];
+    let mut buttons = div().flex().flex_wrap().justify_end().items_center().gap_1p5();
+    for (id, label, decision) in choices {
+        let approval_id = approval.approval_id.clone();
+        let id = format!("{id}-{approval_id}");
+        let button = match decision {
+            ApprovalDecision::AllowOnce => pill_button(id, label, theme.text, theme.bg, None),
+            ApprovalDecision::AllowAlways => {
+                pill_button(id, label, theme.bg_raised, theme.text, Some(theme.border))
             }
-            card.child(buttons)
-        }
-        ApprovalState::Decided(ApprovalDecision::AllowOnce) if approval.rule.is_some() => {
-            let rule = approval.rule.clone().unwrap_or_default();
-            card.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .w_full()
-                    .min_w_0()
-                    .gap_1p5()
-                    .text_size(px(TEXT_META))
-                    .child(div().text_color(theme.success).child("Allowed by rule"))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .max_w_full()
-                            .px_1p5()
-                            .rounded(px(4.))
-                            .bg(theme.bg_hover)
-                            .font_family(mono.family.clone())
-                            .text_color(theme.text)
-                            .child(rule),
-                    )
-                    .child(div().text_color(theme.text_faint).child("· Settings › Permissions")),
-            )
-        }
-        state => {
-            let (label, color) = match state {
-                ApprovalState::Decided(ApprovalDecision::AllowOnce) => {
-                    ("Allowed once", theme.success)
-                }
-                ApprovalState::Decided(ApprovalDecision::AllowAlways) => {
-                    ("Always allowed", theme.success)
-                }
-                ApprovalState::Decided(ApprovalDecision::Deny) => ("Denied", theme.danger),
-                _ => ("Answered", theme.text_muted),
-            };
-            card.child(div().text_size(px(TEXT_META)).text_color(color).child(label))
-        }
+            ApprovalDecision::Deny => {
+                pill_button(id, label, gpui::transparent_black().into(), theme.danger, None)
+            }
+        };
+        let tip = match decision {
+            ApprovalDecision::AllowOnce => "Allow this once",
+            ApprovalDecision::AllowAlways => {
+                "Allow this and the same kind for the rest of the session"
+            }
+            ApprovalDecision::Deny => "Don't allow it; the agent is told",
+        };
+        buttons = buttons.child(
+            button.h(px(26.)).text_size(px(TEXT_META)).tooltip(crate::kit::tooltip(tip)).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.resolve_approval(&approval_id, decision, cx)
+                }),
+            ),
+        );
     }
+    card.child(buttons).into_any_element()
+}
+
+/// "Run this command?" / "Make these edits?": the pending card's question.
+fn approval_question(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Bash => "Run this command?",
+        ToolKind::Edit => "Make this change?",
+        _ => "Allow this?",
+    }
+}
+
+/// What the card shows as the request (a command, a change's title, with
+/// any detail that is not the folder) and the folder it runs in ("in X").
+fn approval_parts(approval: &Approval) -> (String, Option<String>) {
+    let detail = approval.detail.as_deref().map(str::trim).filter(|d| !d.is_empty());
+    let folder = detail.and_then(|d| d.strip_prefix("in ")).filter(|d| !d.contains('\n'));
+    let mut text = approval.title.trim().to_string();
+    if let Some(detail) = detail.filter(|_| folder.is_none()) {
+        text = if text.is_empty() { detail.to_string() } else { format!("{text}\n{detail}") };
+    }
+    (text, folder.map(str::to_string))
+}
+
+/// An answered request: one quiet line (how it was answered, the tool and
+/// the request on one line; the whole request on hover).
+fn approval_line(approval: &Approval, command: &str, mono: &gpui::Font, theme: &Theme) -> Div {
+    let (glyph, label, color) = match approval.state {
+        ApprovalState::Decided(ApprovalDecision::AllowOnce)
+            if approval.rule.as_deref() == Some(bhippi_protocol::BYPASS_RULE) =>
+        {
+            (Icon::Zap, "Allowed · Bypass".to_string(), theme.success)
+        }
+        ApprovalState::Decided(ApprovalDecision::AllowOnce) if approval.rule.is_some() => (
+            Icon::ShieldCheck,
+            format!("Allowed by rule {}", approval.rule.clone().unwrap_or_default()),
+            theme.success,
+        ),
+        ApprovalState::Decided(ApprovalDecision::AllowOnce) => {
+            (Icon::Check, "Allowed once".to_string(), theme.success)
+        }
+        ApprovalState::Decided(ApprovalDecision::AllowAlways) => {
+            (Icon::ShieldCheck, "Always allowed".to_string(), theme.success)
+        }
+        ApprovalState::Decided(ApprovalDecision::Deny) => {
+            (Icon::Close, "Denied".to_string(), theme.danger)
+        }
+        _ => (Icon::Check, "Answered".to_string(), theme.text_muted),
+    };
+    let first = command.lines().next().unwrap_or_default().to_string();
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .w_full()
+        .min_w_0()
+        .h(px(30.))
+        .px_2p5()
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(TEXT_META))
+        .child(icon(glyph).flex_none().size(px(13.)).text_color(color))
+        .child(div().flex_none().text_color(color).child(label))
+        .child(kind_badge(approval.kind, theme))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_family(mono.family.clone())
+                .text_color(theme.text_muted)
+                .child(first),
+        )
 }
 
 /// "Stopped: you moved the mouse", with Allow again (this chat's computer

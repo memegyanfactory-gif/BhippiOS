@@ -147,6 +147,68 @@ pub fn computer_stopped_turn(now: i64) -> Timed {
     ]
 }
 
+/// A Codex turn reading a project: commands it asked about, answered in
+/// each way (once, always, by Bypass), and one still waiting.
+pub(super) fn permissions_turn(now: i64) -> Vec<(AgentEvent, i64)> {
+    let s = 1_000;
+    let t0 = now - 40 * s;
+    let ask = |id: &str, title: &str| AgentEvent::ApprovalRequest {
+        approval_id: id.into(),
+        tool_call_id: None,
+        kind: ToolKind::Bash,
+        title: title.into(),
+        detail: Some(r"in D:\Projects\OnuriManga".into()),
+    };
+    let cmd = |c: &str| serde_json::json!({ "command": c });
+    vec![
+        (user("p-u", "Make the homepage feel like a real manga site."), t0),
+        (status(ChatStatus::Running), t0),
+        (ask("p-1", "git status --short; Get-Content package.json"), t0 + s),
+        (tool("p-t1", ToolKind::Bash, "git status --short", cmd("git status --short")), t0 + 2 * s),
+        (end("p-t1", true, " M src/routes/+page.svelte"), t0 + 3 * s),
+        (
+            ask("p-2", "Get-ChildItem src,static -Recurse -File | Format-Table FullName,Length"),
+            t0 + 4 * s,
+        ),
+        (
+            tool(
+                "p-t2",
+                ToolKind::Bash,
+                "Get-ChildItem src,static -Recurse -File",
+                cmd("Get-ChildItem src,static -Recurse -File"),
+            ),
+            t0 + 5 * s,
+        ),
+        (end("p-t2", true, "src\\lib\\catalog.ts  4812"), t0 + 6 * s),
+        (
+            ask("p-3", "Get-Content src/lib/catalog.ts; Get-Content src/app.css -First 85"),
+            t0 + 7 * s,
+        ),
+        (
+            AgentEvent::ApprovalAutoAllowed {
+                approval_id: "p-3".into(),
+                rule: bhippi_protocol::BYPASS_RULE.into(),
+            },
+            t0 + 7 * s,
+        ),
+        (
+            say(
+                "p-a",
+                "The catalogue uses generated SVG covers. I'll create original artwork for the 12 sample series, then build the homepage around it.",
+            ),
+            t0 + 9 * s,
+        ),
+        (
+            ask(
+                "p-4",
+                "Get-Content C:/Users/aayus/.codex/skills/.system/imagegen/SKILL.md -First 52; Get-Command magick,python",
+            ),
+            t0 + 10 * s,
+        ),
+        (status(ChatStatus::Waiting), t0 + 10 * s),
+    ]
+}
+
 fn user(id: &str, text: &str) -> AgentEvent {
     AgentEvent::UserMessage { message_id: id.into(), text: text.into(), files: Vec::new() }
 }

@@ -14,8 +14,8 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::theme::{
-    ICON_XS, PROJECT_TILE, RADIUS, SIDEBAR_ROW_H, SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_UI,
-    Theme,
+    ICON_XS, PROJECT_TILE, RADIUS, SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
+    SPACE_XS, TEXT_META, TEXT_UI, Theme,
 };
 use gpui::{
     AnyElement, Context, Corner, FontWeight, KeyDownEvent, SharedString, Window, anchored,
@@ -237,12 +237,58 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let indent = SPACE_XS + 1. + PROJECT_TILE + SPACE_MD + SPACE_2XS - SPACE_MD;
+        self.terminal_rows(project_id, indent, theme, cx)
+    }
+
+    /// The project's terminals in the project panel: a "Terminals" heading
+    /// and a row each, under its chats.
+    pub(super) fn render_panel_terminals(
+        &self,
+        project_id: &str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let rows = self.terminal_rows(project_id, 0., theme, cx)?;
+        let count = self.terminals_of(project_id, cx).len();
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .mt(px(SPACE_LG))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_SM))
+                        .h(px(22.))
+                        .px(px(SPACE_XS))
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(icon(Icon::Terminal).size(px(ICON_XS)))
+                        .child("Terminals")
+                        .child(kit::count_pill(count, None, theme)),
+                )
+                .child(rows)
+                .into_any_element(),
+        )
+    }
+
+    /// A row per terminal of the project (icon, name, running dot), `indent`
+    /// px from the left; a click shows it in the Terminal panel.
+    fn terminal_rows(
+        &self,
+        project_id: &str,
+        indent: f32,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let ids = self.terminals_of(project_id, cx);
         if ids.is_empty() {
             return None;
         }
         let tabs = self.terminals.as_ref()?.read(cx);
-        let indent = SPACE_XS + 1. + PROJECT_TILE + SPACE_MD + SPACE_2XS - SPACE_MD;
         let hover = theme.bg_hover;
         let mut rows = div().flex().flex_col().flex_none().pl(px(indent));
         for id in ids {
