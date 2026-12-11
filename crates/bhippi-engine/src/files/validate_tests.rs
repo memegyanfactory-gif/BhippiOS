@@ -1,0 +1,165 @@
+use std::path::{Path, PathBuf};
+
+use super::validate::{Report, validate_project};
+use super::{FileKind, Migrations};
+use crate::world::Registry;
+
+/// A small valid project in a fresh temp folder.
+fn project(tag: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("bhippi-validate-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let files: [(&str, &str); 6] = [
+        (
+            "game.json",
+            r#"{ "version": 1, "name": "Coin Run", "dimension": "3d", "start_scene": "scenes/level-1.scene.json",
+                 "targets": ["windows"], "engine": "0.1.21" }"#,
+        ),
+        (
+            "scenes/level-1.scene.json",
+            r#"{ "version": 1, "entities": [ { "id": 1, "name": "Level 1",
+                 "components": { "transform": { "translation": [0, 0, 0] } } } ] }"#,
+        ),
+        (
+            "materials/gold.mat.json",
+            r#"{ "version": 1, "base_color_texture": "assets/textures/gold.png", "metallic": 1.0 }"#,
+        ),
+        (
+            "ui/hud.ui.json",
+            r#"{ "version": 1, "root": { "id": "hud", "kind": "panel", "children": [
+                 { "id": "pause", "kind": "button", "image": "assets/sprites/pause.png", "on_click": "scripts/hud.ts#pause" } ] } }"#,
+        ),
+        ("scripts/hud.ts", "export function pause() {}\n"),
+        ("docs/hud.md", "# HUD\n"),
+    ];
+    for (path, text) in files {
+        write(&root, path, text);
+    }
+    write(&root, "assets/textures/gold.png", "png");
+    write(&root, "assets/sprites/pause.png", "png");
+    root
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let p = root.join(path);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, text).unwrap();
+}
+
+fn check(root: &Path) -> Report {
+    validate_project(root, &Registry::new(), &Migrations::new())
+}
+
+fn codes(r: &Report) -> Vec<(String, String)> {
+    r.errors.iter().map(|e| (e.code.clone(), e.location.clone())).collect()
+}
+
+#[test]
+fn a_tidy_project_is_clean() {
+    let root = project("clean");
+    let r = check(&root);
+    assert!(r.is_clean(), "{:#?}", r.errors);
+    assert_eq!(r.files, 8);
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// B5: each kind of mistake gives exactly one error in the §6.2 format.
+#[test]
+fn each_mistake_gives_one_actionable_error() {
+    // A misspelled component.
+    let root = project("component");
+    write(
+        &root,
+        "scenes/level-1.scene.json",
+        r#"{ "version": 1, "entities": [ { "id": 1, "components": { "transfrom": {} } } ] }"#,
+    );
+    let r = check(&root);
+    assert_eq!(r.errors.len(), 1, "{:#?}", r.errors);
+    assert_eq!(r.errors[0].code, "unknown_component");
+    assert_eq!(r.errors[0].did_you_mean, vec!["transform"]);
+    std::fs::remove_dir_all(&root).ok();
+
+    // A dangling reference, with the near file suggested.
+    let root = project("reference");
+    write(
+        &root,
+        "materials/gold.mat.json",
+        r#"{ "version": 1, "base_color_texture": "assets/textures/gld.png" }"#,
+    );
+    let r = check(&root);
+    let missing: Vec<_> = r.errors.iter().filter(|e| e.code == "missing_file").collect();
+    assert_eq!(missing.len(), 1, "{:#?}", r.errors);
+    assert_eq!(missing[0].location, "materials/gold.mat.json:/base_color_texture");
+    assert_eq!(missing[0].did_you_mean, vec!["assets/textures/gold.png"]);
+    // gold.png is now unused: that is its own, separate error.
+    assert_eq!(codes(&r).len(), 2, "{:#?}", r.errors);
+    std::fs::remove_dir_all(&root).ok();
+
+    // A file in the wrong folder.
+    let root = project("folder");
+    std::fs::rename(root.join("materials/gold.mat.json"), root.join("scenes/gold.mat.json"))
+        .unwrap();
+    let r = check(&root);
+    assert_eq!(
+        codes(&r),
+        vec![("wrong_folder".into(), "scenes/gold.mat.json".into())],
+        "{:#?}",
+        r.errors
+    );
+    assert_eq!(r.errors[0].fix, "Move it to materials/gold.mat.json.");
+    std::fs::remove_dir_all(&root).ok();
+
+    // A wrong file name, with the fixed name.
+    let root = project("name");
+    std::fs::rename(root.join("scripts/hud.ts"), root.join("scripts/Hud_Main.ts")).unwrap();
+    write(
+        &root,
+        "ui/hud.ui.json",
+        r#"{ "version": 1, "root": { "id": "hud", "kind": "panel", "children": [
+         { "id": "pause", "kind": "button", "image": "assets/sprites/pause.png", "on_click": "scripts/Hud_Main.ts#pause" } ] } }"#,
+    );
+    let r = check(&root);
+    assert_eq!(
+        codes(&r),
+        vec![("bad_name".into(), "scripts/Hud_Main.ts".into())],
+        "{:#?}",
+        r.errors
+    );
+    assert_eq!(r.errors[0].fix, "Rename it to scripts/hud-main.ts.");
+    std::fs::remove_dir_all(&root).ok();
+
+    // An unused asset.
+    let root = project("unused");
+    write(&root, "assets/audio/coin.ogg", "ogg");
+    let r = check(&root);
+    assert_eq!(
+        codes(&r),
+        vec![("unused_asset".into(), "assets/audio/coin.ogg".into())],
+        "{:#?}",
+        r.errors
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn layout_rules() {
+    let root = project("layout");
+    std::fs::remove_file(root.join("game.json")).unwrap();
+    write(&root, "stuff/notes.txt", "x");
+    write(&root, "assets/pictures/a.png", "x");
+    write(
+        &root,
+        "ui/menu.ui.json",
+        r#"{ "version": 1, "root": { "id": "a", "kind": "panel", "children": [ { "id": "a", "kind": "text" } ] } }"#,
+    );
+    let r = check(&root);
+    let got: Vec<&str> = r.errors.iter().map(|e| e.code.as_str()).collect();
+    for want in ["no_game_file", "unexpected_path", "wrong_folder", "duplicate_id", "unused_asset"]
+    {
+        assert!(got.contains(&want), "{want} missing in {:#?}", r.errors);
+    }
+    let json = r.to_json();
+    assert_eq!(json["ok"], false);
+    assert!(json["errors"][0]["where"].is_string());
+    let _ = FileKind::Game;
+    std::fs::remove_dir_all(root).ok();
+}

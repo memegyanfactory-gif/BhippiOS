@@ -14,6 +14,7 @@
 //! | `plan.json` | [`FileKind::Plan`] |
 
 pub mod kinds;
+pub mod validate;
 
 use schemars::generate::SchemaSettings;
 use schemars::{JsonSchema, SchemaGenerator};
@@ -22,6 +23,7 @@ use serde_json::{Map, Value, json};
 use crate::world::scene::SCENE_VERSION;
 use crate::world::{EngineError, Registry, StableId, World, load_scene};
 pub use kinds::{GameFile, MaterialFile, PlanFile, UiFile};
+pub use validate::{Report, validate_project};
 
 /// A kind of project file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -326,3 +328,5 @@ pub fn check_file(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod validate_tests;

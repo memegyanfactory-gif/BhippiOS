@@ -1,0 +1,342 @@
+//! The project validator (engine plan G2.3, §5.4): checks a whole game
+//! project and reports every problem as an [`EngineError`] in the §6.2
+//! format, sorted by place, so an agent can fix them one by one.
+//!
+//! - **Structure:** `game.json` at the root; only the agreed top-level
+//!   folders and files; each project file in the folder for its kind.
+//! - **Names:** lowercase and hyphenated (`level-1.scene.json`), with the
+//!   corrected name in the fix.
+//! - **Schemas:** every project file through [`super::check_file`].
+//! - **References:** the start scene, material textures, UI images and
+//!   button scripts exist (with did-you-mean on a near miss); UI ids are
+//!   unique in their file.
+//! - **Unused assets:** a file under `assets/` that no project file or
+//!   script mentions.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::{FileKind, Migrations, check_file};
+use crate::world::{EngineError, Registry, did_you_mean};
+
+/// Top-level entries a project may have.
+const TOP_LEVEL: [&str; 13] = [
+    "game.json",
+    "plan.json",
+    "PLAN.md",
+    "README.md",
+    "docs",
+    "scenes",
+    "prefabs",
+    "scripts",
+    "ui",
+    "materials",
+    "assets",
+    "tests",
+    ".bhippi",
+];
+/// The folders under `assets/`.
+const ASSET_FOLDERS: [&str; 6] = ["models", "textures", "audio", "sprites", "tiles", "fonts"];
+
+/// What the validator found.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub errors: Vec<EngineError>,
+    /// Files looked at.
+    pub files: usize,
+}
+
+impl Report {
+    pub fn is_clean(&self) -> bool {
+        self.errors.is_empty()
+    }
+
+    /// The errors as the §6.2 JSON list: `{ "ok": …, "errors": [ … ] }`.
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({ "ok": self.is_clean(), "files": self.files, "errors": self.errors })
+    }
+}
+
+/// Every file of the project (relative paths with `/`), skipping `.bhippi/`.
+fn walk(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&rel)) else { continue };
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let child = rel.join(&name);
+            let is_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            if rel.as_os_str().is_empty() && name == ".bhippi" {
+                continue;
+            }
+            if is_dir {
+                stack.push(child);
+            } else {
+                out.push(child.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The name part to check (without the folder and the kind's suffix).
+fn stem_of(path: &str) -> (&str, &str) {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    for suffix in [".scene.json", ".prefab.json", ".ui.json", ".mat.json", ".test.ts", ".d.ts"] {
+        if let Some(stem) = file.strip_suffix(suffix) {
+            return (stem, suffix);
+        }
+    }
+    match file.rsplit_once('.') {
+        Some((stem, _)) => (stem, &file[stem.len()..]),
+        None => (file, ""),
+    }
+}
+
+/// Lowercase letters and digits in hyphen-separated words.
+fn good_name(stem: &str) -> bool {
+    !stem.is_empty()
+        && stem.split('-').all(|w| {
+            !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        })
+}
+
+/// `Big Coin_2` → `big-coin-2`.
+fn fixed_name(stem: &str) -> String {
+    let mut out = String::new();
+    let mut prev_lower = false;
+    for c in stem.chars() {
+        if c.is_ascii_uppercase() && prev_lower {
+            out.push('-');
+        }
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+            prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        } else {
+            out.push('-');
+            prev_lower = false;
+        }
+    }
+    let parts: Vec<&str> = out.split('-').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() { "unnamed".into() } else { parts.join("-") }
+}
+
+/// The folder each project file kind belongs in.
+fn folder_for(kind: FileKind) -> Option<&'static str> {
+    match kind {
+        FileKind::Game | FileKind::Plan => None,
+        FileKind::Scene => Some("scenes"),
+        FileKind::Prefab => Some("prefabs"),
+        FileKind::Ui => Some("ui"),
+        FileKind::Material => Some("materials"),
+    }
+}
+
+/// Checks the project at `root`.
+pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migrations) -> Report {
+    let files = walk(root);
+    let mut errors = Vec::new();
+    let all: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let near = |path: &str| did_you_mean(path, all.iter().copied());
+
+    if !all.contains("game.json") {
+        errors.push(
+            EngineError::new(
+                "no_game_file",
+                "game.json",
+                "The project has no game.json at its root.",
+            )
+            .fix("Create game.json (game_new makes one from a template)."),
+        );
+    }
+    // Structure and names.
+    let mut reported_top = BTreeSet::new();
+    for path in &files {
+        let top = path.split('/').next().unwrap_or(path);
+        if !TOP_LEVEL.contains(&top) {
+            if reported_top.insert(top.to_string()) {
+                errors.push(
+                    EngineError::new(
+                        "unexpected_path",
+                        top,
+                        format!("'{top}' is not part of the project layout."),
+                    )
+                    .suggest(did_you_mean(top, TOP_LEVEL))
+                    .fix("Move it into one of the project folders, or delete it."),
+                );
+            }
+            continue;
+        }
+        if top == "assets" {
+            let sub = path.split('/').nth(1).unwrap_or("");
+            if path.matches('/').count() < 2 || !ASSET_FOLDERS.contains(&sub) {
+                errors.push(
+                    EngineError::new(
+                        "wrong_folder",
+                        path.as_str(),
+                        format!("Assets go in assets/{{{}}}/.", ASSET_FOLDERS.join(",")),
+                    )
+                    .suggest(did_you_mean(sub, ASSET_FOLDERS))
+                    .fix("Move the file into the assets folder for its type."),
+                );
+            }
+        }
+        if let Some(kind) = FileKind::of(path) {
+            let expected = folder_for(kind);
+            let wrong = match expected {
+                Some(folder) => !path.starts_with(&format!("{folder}/")),
+                None => path.contains('/'),
+            };
+            if wrong {
+                let file = path.rsplit('/').next().unwrap_or(path);
+                let target = expected.map_or(file.to_string(), |f| format!("{f}/{file}"));
+                errors.push(
+                    EngineError::new(
+                        "wrong_folder",
+                        path.as_str(),
+                        format!(
+                            "A {} file belongs in {}.",
+                            kind.name(),
+                            expected.map_or("the project root".into(), |f| format!("{f}/"))
+                        ),
+                    )
+                    .fix(format!("Move it to {target}.")),
+                );
+            }
+        } else if path.ends_with(".json") && ["scenes", "prefabs", "ui", "materials"].contains(&top)
+        {
+            errors.push(
+                EngineError::new("bad_name", path.as_str(), "This JSON file has no kind suffix.")
+                    .fix("Name it *.scene.json, *.prefab.json, *.ui.json or *.mat.json for its folder."),
+            );
+        }
+        if path.ends_with(".ts") && !(top == "scripts" || top == "tests") {
+            errors.push(
+                EngineError::new(
+                    "wrong_folder",
+                    path.as_str(),
+                    "Scripts belong in scripts/ (tests in tests/).",
+                )
+                .fix(format!("Move it to scripts/{}.", path.rsplit('/').next().unwrap_or(path))),
+            );
+        }
+        let is_named_file =
+            !matches!(path.as_str(), "game.json" | "plan.json" | "PLAN.md" | "README.md");
+        let (stem, suffix) = stem_of(path);
+        if is_named_file && top != "docs" && !good_name(stem) {
+            let folder = path.rsplit_once('/').map_or("", |(f, _)| f);
+            let better = format!(
+                "{}{}{suffix}",
+                if folder.is_empty() { String::new() } else { format!("{folder}/") },
+                fixed_name(stem)
+            );
+            errors.push(
+                EngineError::new(
+                    "bad_name",
+                    path.as_str(),
+                    format!("'{stem}' is not lowercase and hyphenated."),
+                )
+                .fix(format!("Rename it to {better}.")),
+            );
+        }
+    }
+    // Schemas and references.
+    let mut mentioned = String::new();
+    for path in &files {
+        let Ok(text) = std::fs::read_to_string(root.join(path)) else { continue };
+        if path.ends_with(".json") || path.ends_with(".ts") || path.ends_with(".md") {
+            mentioned.push_str(&text);
+            mentioned.push('\n');
+        }
+        let Some(kind) = FileKind::of(path) else { continue };
+        let value = match check_file(path, &text, registry, migrations) {
+            Ok(checked) => checked.value,
+            Err(e) => {
+                errors.push(e);
+                continue;
+            }
+        };
+        // (pointer, path, what) of each file this one refers to.
+        let mut refs: Vec<(String, String, &str)> = Vec::new();
+        let mut refer = |pointer: &str, target: &str, what: &'static str| {
+            refs.push((pointer.to_string(), target.to_string(), what));
+        };
+        match kind {
+            FileKind::Game => {
+                if let Some(s) = value["start_scene"].as_str() {
+                    refer("/start_scene", s, "start scene");
+                }
+            }
+            FileKind::Material => {
+                for key in ["base_color_texture", "normal_texture"] {
+                    if let Some(t) = value[key].as_str() {
+                        refer(&format!("/{key}"), t, "texture");
+                    }
+                }
+            }
+            FileKind::Ui => {
+                let mut ids = BTreeSet::new();
+                let mut stack = vec![(value["root"].clone(), "/root".to_string())];
+                while let Some((node, pointer)) = stack.pop() {
+                    if let Some(id) = node["id"].as_str()
+                        && !ids.insert(id.to_string())
+                    {
+                        errors.push(
+                            EngineError::new(
+                                "duplicate_id",
+                                format!("{path}:{pointer}/id"),
+                                format!("Two widgets use the id '{id}'."),
+                            )
+                            .fix("Give each widget its own id."),
+                        );
+                    }
+                    if let Some(img) = node["image"].as_str() {
+                        refer(&format!("{pointer}/image"), img, "image");
+                    }
+                    if let Some(click) = node["on_click"].as_str() {
+                        refer(&format!("{pointer}/on_click"), click, "script");
+                    }
+                    if let Some(kids) = node["children"].as_array() {
+                        for (i, k) in kids.iter().enumerate() {
+                            stack.push((k.clone(), format!("{pointer}/children/{i}")));
+                        }
+                    }
+                }
+            }
+            FileKind::Scene | FileKind::Prefab | FileKind::Plan => {}
+        }
+        for (pointer, target, what) in refs {
+            let clean = target.split('#').next().unwrap_or(&target);
+            if !all.contains(clean) {
+                errors.push(
+                    EngineError::new(
+                        "missing_file",
+                        format!("{path}:{pointer}"),
+                        format!("The {what} '{clean}' does not exist."),
+                    )
+                    .suggest(near(clean))
+                    .fix("Fix the path (relative to the project root), or add the file."),
+                );
+            }
+        }
+    }
+    // Unused assets.
+    for path in files.iter().filter(|p| p.starts_with("assets/")) {
+        if !mentioned.contains(path.as_str()) {
+            errors.push(
+                EngineError::new(
+                    "unused_asset",
+                    path.as_str(),
+                    "No project file or script uses this asset.",
+                )
+                .fix("Reference it from a scene, material, UI or script, or delete it."),
+            );
+        }
+    }
+    errors.sort_by(|a, b| a.location.cmp(&b.location).then_with(|| a.code.cmp(&b.code)));
+    Report { errors, files: files.len() }
+}
