@@ -173,6 +173,7 @@ impl Dock {
     /// The automatic tiling of `uids`: one fills, two side by side, three
     /// as one tall beside two stacked, four and more in balanced rows
     /// ([`pl::balanced_rows`]: a 2 × 2 grid for four).
+    #[cfg(test)]
     pub fn auto(uids: &[u64]) -> Option<Self> {
         let leaf = |i: usize| Self::Leaf(uids[i]);
         let split = |axis, children| Self::Split { axis, children };
