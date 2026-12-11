@@ -30,6 +30,8 @@ window while the user clicked through it; not in git), overview sheet
 - A lit toggle has a rounded-square filled background.
 
 ### Sidebar: three states
+(Changed 2026-12-10, `docs/ui-fixes-plan.md` U10: the owner dropped state 2, so the
+toggle now goes Full ↔ Rail only.)
 1. **Full**: nav column with labels (logo row, Plugins, This Machine, New
    thread, divider, "Projects", One project, Add project, then one row per
    project: icon tile + name + count badge) and, beside it, the **project

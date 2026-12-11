@@ -25,6 +25,7 @@ mod overview;
 pub(crate) mod panel_layout;
 mod panels;
 mod popout;
+mod project_new;
 mod project_panel;
 pub mod pull_request;
 mod reorder;
@@ -69,8 +70,9 @@ pub const DEMO_AGENT: &str = "demo";
 const DEFAULT_AGENT_KEY: &str = "default_agent";
 const MAX_RUNNING_KEY: &str = "max_running";
 const DEFAULT_MODE_KEY: &str = "default_mode";
-/// How many chats can be open side by side.
-pub const MAX_PANES: usize = 4;
+/// How many chats the Multi-chat preset (and the benchmark) open by
+/// themselves. The user can open any number side by side (UI fixes U11).
+pub const AUTO_PANES: usize = 4;
 /// Most core updates applied in one go before the UI gets a turn.
 const MAX_UPDATE_BATCH: usize = 1024;
 
@@ -365,6 +367,13 @@ pub struct Workspace {
     diff_focus: gpui::FocusHandle,
     /// Terminal tabs, created the first time the Terminal tab is opened.
     terminals: Option<Entity<bhippi_terminal::TerminalTabs>>,
+    /// Terminals made from a project's **+**, with their project (U15.1).
+    project_terminals: Vec<(bhippi_terminal::TabId, String)>,
+    /// The project whose **+** menu is open, when it last closed, and the
+    /// focus it takes (for Esc).
+    new_menu: Option<String>,
+    new_menu_closed_at: Option<std::time::Instant>,
+    new_menu_focus: gpui::FocusHandle,
     /// The "/voice tap" hint over a terminal running Claude was closed.
     terminal_voice_hint_dismissed: bool,
     /// The built-in browser (the Browser pane).
@@ -586,6 +595,10 @@ impl Workspace {
             diff_scroll: gpui::ScrollHandle::new(),
             diff_focus: cx.focus_handle(),
             terminals: None,
+            project_terminals: Vec::new(),
+            new_menu: None,
+            new_menu_closed_at: None,
+            new_menu_focus: cx.focus_handle(),
             terminal_voice_hint_dismissed: false,
             web: None,
             mobile: None,
@@ -1000,6 +1013,8 @@ impl Workspace {
                     self.focused = ix;
                 }
             }
+            // The arrangement and sizes saved with the project (U15.5).
+            self.restore_saved_layout();
         }
         // The focused pane's chat is gone: the panel shows what is focused now.
         if self.focused_chat_id() != was_focused {
@@ -1062,12 +1077,12 @@ impl Workspace {
         Pane { uid, chat_id: chat_id.to_string(), view, loaded_seq, _subscription: subscription }
     }
 
-    /// Replaces the panes with these chats (up to four), each loaded fresh
+    /// Replaces the panes with these chats (up to [`AUTO_PANES`]), each loaded fresh
     /// from the store. The benchmark's way to lay out its chats.
     pub fn show_chats(&mut self, chat_ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
         self.panes.clear();
         self.focused = 0;
-        for id in chat_ids.iter().take(MAX_PANES) {
+        for id in chat_ids.iter().take(AUTO_PANES) {
             self.open_chat(id, OpenMode::Split, window, cx);
         }
         cx.notify();
@@ -1098,7 +1113,7 @@ impl Workspace {
         if self.panes.is_empty() {
             self.panes.push(pane);
             self.focused = 0;
-        } else if mode == OpenMode::Split && self.panes.len() < MAX_PANES {
+        } else if mode == OpenMode::Split {
             self.panes.insert(self.focused + 1, pane);
             self.focused += 1;
         } else {

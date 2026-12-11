@@ -3,7 +3,7 @@
 
 use gpui::{Context, Window};
 
-use super::{MAX_PANES, OpenMode, Workspace};
+use super::{AUTO_PANES, OpenMode, Workspace};
 
 /// Most chats remembered behind (and ahead of) the current one.
 const MAX_HISTORY: usize = 50;
@@ -109,11 +109,11 @@ impl LayoutPreset {
         }
     }
 
-    /// The most chats it shows.
+    /// The most chats it opens by itself (the user may open more).
     pub const fn panes(self) -> usize {
         match self {
             Self::Single => 1,
-            Self::Multi => MAX_PANES,
+            Self::Multi => AUTO_PANES,
         }
     }
 
@@ -125,7 +125,8 @@ impl LayoutPreset {
 
 /// The chats a preset shows: the focused one first, then the others
 /// already on screen; Multi-chat adds the `working` chats, then the most
-/// `recent` ones (newest first) until at least two show, up to four.
+/// `recent` ones (newest first) until at least two show, up to
+/// [`AUTO_PANES`] (Multi-chat never closes chats the user opened beyond it).
 pub fn layout_chats(
     preset: LayoutPreset,
     focused: Option<&str>,
@@ -134,7 +135,8 @@ pub fn layout_chats(
     recent: &[String],
 ) -> Vec<String> {
     let multi = preset == LayoutPreset::Multi;
-    let cap = preset.panes();
+    // Multi-chat keeps every chat already on screen, however many.
+    let cap = if multi { preset.panes().max(on_screen.len()) } else { preset.panes() };
     let mut chosen: Vec<String> = Vec::new();
     let take = |id: &str, chosen: &mut Vec<String>, cap: usize| {
         if chosen.len() < cap && !chosen.iter().any(|c| c == id) {
@@ -244,9 +246,6 @@ impl Workspace {
         // Open the rest beside the others, then give focus back.
         self.navigating = true;
         for id in &wanted {
-            if self.panes.len() >= MAX_PANES {
-                break;
-            }
             if !self.panes.iter().any(|p| &p.chat_id == id) {
                 self.open_chat(id, OpenMode::Split, window, cx);
             }
@@ -330,6 +329,10 @@ mod tests {
         assert_eq!(multi, ["f", "r1"]);
         let multi = layout_chats(LayoutPreset::Multi, Some("f"), &s(&["f"]), &s(&["w"]), &recent);
         assert_eq!(multi, ["f", "w"]);
+        // Seven on screen (opened by the user): Multi-chat keeps them all.
+        let seven = s(&["f", "a", "b", "c", "d", "e", "g"]);
+        let multi = layout_chats(LayoutPreset::Multi, Some("f"), &seven, &working, &recent);
+        assert_eq!(multi, seven);
         // Fewer chats than wanted: all of them.
         assert_eq!(layout_chats(LayoutPreset::Multi, None, &[], &none, &s(&["a"])), ["a"]);
         assert_eq!(LayoutPreset::of(3), LayoutPreset::Multi);

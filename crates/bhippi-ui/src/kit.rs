@@ -631,59 +631,6 @@ pub fn bracket_points(
     points
 }
 
-/// Lanes for several brackets side by side, so their vertical legs never
-/// share a column or cross: `ends` are each line's start and end heights,
-/// both rising down the list. Lane 0 is the leftmost. Of two lines whose
-/// legs overlap, the later one runs left of the earlier when they go down
-/// and right of it when they go up.
-pub fn link_lanes(ends: &[(f32, f32)]) -> Vec<usize> {
-    let span = |(a, b): (f32, f32)| (a.min(b), a.max(b));
-    let overlap = |a: (f32, f32), b: (f32, f32)| {
-        let (a, b) = (span(a), span(b));
-        a.0 < b.1 && b.0 < a.1
-    };
-    let down = |(from, to): (f32, f32)| to > from;
-    let mut lanes = vec![0usize; ends.len()];
-    // Up lines: first to last, each right of the earlier ones it overlaps.
-    for j in 0..ends.len() {
-        if !down(ends[j]) {
-            lanes[j] = (0..j)
-                .filter(|&i| !down(ends[i]) && overlap(ends[i], ends[j]))
-                .map(|i| lanes[i] + 1)
-                .max()
-                .unwrap_or(0);
-        }
-    }
-    // Down lines: last to first, each right of the later ones it overlaps.
-    for i in (0..ends.len()).rev() {
-        if down(ends[i]) {
-            lanes[i] = (i + 1..ends.len())
-                .filter(|&j| down(ends[j]) && overlap(ends[i], ends[j]))
-                .map(|j| lanes[j] + 1)
-                .max()
-                .unwrap_or(0);
-        }
-    }
-    lanes
-}
-
-/// The column of lane `lane` of `count` between `left` and `right`: the
-/// lanes sit `LANE_GAP` apart (closer when there is no room) round the middle.
-pub fn lane_x(lane: usize, count: usize, left: f32, right: f32) -> f32 {
-    let mid = (left + right) / 2.;
-    if count <= 1 {
-        return mid;
-    }
-    let room = (right - left - 2. * LANE_MARGIN).max(0.);
-    let gap = LANE_GAP.min(room / (count - 1) as f32);
-    mid + (lane as f32 - (count - 1) as f32 / 2.) * gap
-}
-
-/// Space between two lanes of side-by-side connectors.
-pub const LANE_GAP: f32 = 5.;
-/// Space kept clear at both ends of the lanes.
-pub const LANE_MARGIN: f32 = 4.;
-
 /// Strokes a connector polyline (window coordinates) up to `progress` of
 /// its length, with a small dot where it arrives.
 pub fn paint_connector(points: &[(f32, f32)], progress: f32, color: Hsla, window: &mut Window) {
@@ -1252,27 +1199,6 @@ mod tests {
         // A tile level with the card is a straight line.
         let flat = bracket_points((40., 100.), 51., (60., 100.), 8.);
         assert!(flat.iter().all(|&(_, y)| (y - 100.).abs() < 1e-3));
-    }
-
-    #[test]
-    fn side_by_side_brackets_get_their_own_lanes() {
-        // Three tiles packed at the top, their groups spread out below:
-        // every leg overlaps, the later lines run further left.
-        let down = [(100., 200.), (140., 320.), (180., 440.)];
-        assert_eq!(link_lanes(&down), vec![2, 1, 0]);
-        // Tiles low down, groups above them: the later lines run right.
-        let up = [(300., 100.), (340., 180.), (380., 260.)];
-        assert_eq!(link_lanes(&up), vec![0, 1, 2]);
-        // Legs that do not overlap share the first lane.
-        assert_eq!(link_lanes(&[(100., 120.), (200., 230.)]), vec![0, 0]);
-        assert_eq!(link_lanes(&[]), Vec::<usize>::new());
-        // Lanes spread round the middle and stay inside the gap.
-        assert_eq!(lane_x(0, 1, 44., 68.), 56.);
-        let xs: Vec<f32> = (0..3).map(|l| lane_x(l, 3, 44., 68.)).collect();
-        assert_eq!(xs, vec![51., 56., 61.]);
-        let tight: Vec<f32> = (0..9).map(|l| lane_x(l, 9, 44., 68.)).collect();
-        assert!(tight.iter().all(|x| (48.0..=64.).contains(x)));
-        assert!(tight.windows(2).all(|w| w[1] > w[0]));
     }
 
     #[test]

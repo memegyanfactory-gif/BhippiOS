@@ -58,10 +58,6 @@ impl Workspace {
             .pl(px(SIDEBAR_PANEL_PAD_L))
             .pr(px(SIDEBAR_PANEL_PAD_R))
             .child(top);
-        // Multi-chat: every working project with its chats (`multi_panel.rs`).
-        if self.multi_panel_shown(cx) {
-            return panel.child(self.render_multi_panel(theme, window, cx));
-        }
         let project = self
             .panel_project_id()
             .and_then(|id| self.projects.iter().find(|p| p.id == id).cloned());

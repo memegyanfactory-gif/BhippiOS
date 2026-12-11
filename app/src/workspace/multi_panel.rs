@@ -1,9 +1,10 @@
-//! The side panel in Multi-chat: every working project (its icon and
-//! name) with its chats underneath, scrollable. Within a project the chats
-//! on screen and the busy ones (working, waiting, finished unseen, failed)
-//! come first; idle ones fold under an "N more" row. Clicking a chat shows
-//! it as a pane (beside the others while fewer than four are open) and
-//! puts the cursor in its composer; rows drag onto panes to dock them.
+//! Multi-chat in the labelled sidebar: each working project's chats sit
+//! under its row in the Projects list. Within a project the chats on screen
+//! and the busy ones (working, waiting, finished unseen, failed) come first;
+//! idle ones fold under an "N more" row. Clicking a chat shows it as a pane
+//! beside the others and puts the cursor in its composer; rows drag onto
+//! panes to dock them. (The separate "Working projects" panel beside the
+//! icon rail was removed on 2026-12-10.)
 
 use bhippi_ui::dock_drag::{ChatDrag, DragGhost};
 use bhippi_ui::icons::{Icon, icon};
@@ -11,18 +12,15 @@ use bhippi_ui::kit;
 use bhippi_ui::kit::Ellipsis as _;
 use bhippi_ui::status::{self, Dot};
 use bhippi_ui::theme::{
-    ICON_SM, ICON_XS, PROJECT_TILE, RADIUS, SIDEBAR_ROW_H, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM,
-    SPACE_XS, TEXT_CAPS, TEXT_META, TEXT_UI, Theme, with_alpha,
+    ICON_XS, PROJECT_TILE, RADIUS, SIDEBAR_ROW_H, SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS,
+    TEXT_META, TEXT_UI, Theme, with_alpha,
 };
 use gpui::{AnyElement, Context, FontWeight, SharedString, Window, div, prelude::*, px};
 
-use super::sidebar_collapsed::{Anchor, LinkEnd, anchor_probe, link_probe};
 use super::{OpenMode, Workspace};
 
 /// Height of a chat row in the list.
 const ROW_H: f32 = SIDEBAR_ROW_H - 4.;
-/// Where the guide line runs, from the rows' left edge.
-const LINE_X: f32 = SPACE_XS + 2.;
 
 /// How a chat ranks in the list: on screen, working, waiting, needing a
 /// look (finished unseen, failed), idle.
@@ -73,7 +71,7 @@ pub fn multi_list(
 }
 
 impl Workspace {
-    /// The list for the panel now.
+    /// The list now.
     fn multi_groups(&self) -> Vec<ProjectChats> {
         let (open, _) = self.open_chats();
         let projects: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
@@ -87,22 +85,13 @@ impl Workspace {
         multi_list(&projects, &chats, self.panel_project.as_deref())
     }
 
-    /// The panel shows the Multi-chat list (not one project's chats). Only
-    /// beside the icon rail: with the labelled nav column the list sits
-    /// under each project's row instead ([`Self::multi_inline`]).
-    pub(super) fn multi_panel_shown(&self, cx: &gpui::App) -> bool {
-        self.multi_list_wanted(cx) && !self.multi_inline(cx)
-    }
-
-    /// Multi-chat with projects and no search: the working list is wanted.
-    fn multi_list_wanted(&self, cx: &gpui::App) -> bool {
-        self.multi_chat() && !self.projects.is_empty() && self.search_query(cx).is_none()
-    }
-
-    /// Multi-chat with the labelled nav column: each project's working
-    /// chats sit under its row, and no separate panel takes width.
+    /// Multi-chat with the labelled nav column, projects and no search:
+    /// each project's working chats sit under its row, and the project
+    /// panel takes no width.
     pub(super) fn multi_inline(&self, cx: &gpui::App) -> bool {
-        self.multi_list_wanted(cx)
+        self.multi_chat()
+            && !self.projects.is_empty()
+            && self.search_query(cx).is_none()
             && self.sidebar_mode == super::sidebar_collapsed::SidebarMode::Full
     }
 
@@ -192,18 +181,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The projects in the list, in order, and whether each has a chat
-    /// working: one line runs from each one's tile to its group.
-    pub(super) fn multi_links(&self) -> Vec<(String, bool)> {
-        self.multi_groups()
-            .into_iter()
-            .map(|g| {
-                let live = self.project_working(&g.project_id) > 0;
-                (g.project_id, live)
-            })
-            .collect()
-    }
-
     /// Shows a chat from the list as a pane and focuses its composer.
     fn open_from_multi(&mut self, chat_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_chat(chat_id, OpenMode::Split, window, cx);
@@ -211,144 +188,6 @@ impl Workspace {
             view.update(cx, |view, cx| view.focus_input(window, cx));
         }
         cx.notify();
-    }
-
-    /// The panel's body in Multi-chat.
-    pub(super) fn render_multi_panel(
-        &self,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let groups = self.multi_groups();
-        let mut list = div()
-            .id("multi-panel")
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .pb(px(SPACE_LG))
-            .overflow_y_scroll();
-        list = list.child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(SPACE_SM))
-                .h(px(28.))
-                .pl(px(SPACE_2XS))
-                .text_size(px(TEXT_META))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_muted)
-                .child("Working projects")
-                .child(kit::count_pill(groups.len(), None, theme))
-                .child(div().flex_1().h(px(1.)).bg(theme.border)),
-        );
-        if groups.is_empty() {
-            list = list.child(
-                div()
-                    .px(px(SPACE_MD))
-                    .py(px(SPACE_SM))
-                    .text_size(px(TEXT_UI))
-                    .text_color(theme.text_faint)
-                    .child("Nothing is working. Open chats from the project list."),
-            );
-        }
-        for group in &groups {
-            list = list.child(self.render_multi_project(group, theme, window, cx));
-        }
-        // The list's visible area: a group scrolled out of it gets no line.
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h_0()
-            .child(anchor_probe(&self.connector, Anchor::Panel))
-            .child(list)
-            .into_any_element()
-    }
-
-    fn render_multi_project(
-        &self,
-        group: &ProjectChats,
-        theme: &Theme,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(project) = self.projects.iter().find(|p| p.id == group.project_id) else {
-            return div().into_any_element();
-        };
-        let working = self.project_working(&project.id);
-        let new_id = project.id.clone();
-        let header = div()
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(SPACE_SM))
-            .h(px(SIDEBAR_ROW_H))
-            .mt(px(SPACE_SM))
-            .px(px(SPACE_XS))
-            .child(link_probe(&self.connector, LinkEnd::Head, &project.id))
-            .child(bhippi_ui::avatars::avatar(
-                &self.project_avatar(&project.id),
-                ICON_SM + SPACE_SM,
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .ellipsis()
-                    .text_size(px(TEXT_UI))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text)
-                    .child(project.name.clone()),
-            )
-            .when(working > 0, |h| {
-                h.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(TEXT_CAPS))
-                        .text_color(theme.accent_green)
-                        .child(format!("{working} working")),
-                )
-            })
-            .child(
-                kit::icon_button_sm(format!("multi-new-{}", project.id), Icon::Plus, theme)
-                    .tooltip(kit::tooltip("New chat beside the others"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.create_chat(&new_id, OpenMode::Split, window, cx);
-                        cx.notify();
-                    })),
-            );
-        let motion = status::motion(cx);
-        let mut rows =
-            div().relative().flex().flex_col().flex_none().pl(px(SPACE_LG - SPACE_2XS)).child(
-                div()
-                    .absolute()
-                    .left(px(LINE_X))
-                    .top(px(SPACE_XS))
-                    .bottom(px(SPACE_XS))
-                    .w(px(1.))
-                    .bg(with_alpha(theme.accent_green, 0.2)),
-            );
-        let line_x = LINE_X + 0.5 - (SPACE_LG - SPACE_2XS);
-        for chat_id in &group.active {
-            rows = rows.child(self.render_multi_row(chat_id, line_x, motion, theme, window, cx));
-        }
-        let open = self.dock.more_open.contains(&project.id);
-        if !group.idle.is_empty() {
-            rows =
-                rows.child(self.render_more_toggle(&project.id, group.idle.len(), open, theme, cx));
-            if open {
-                for chat_id in &group.idle {
-                    rows = rows
-                        .child(self.render_multi_row(chat_id, line_x, motion, theme, window, cx));
-                }
-            }
-        }
-        div().flex().flex_col().flex_none().child(header).child(rows).into_any_element()
     }
 
     /// One chat in a Multi-chat list. `line_x`: where the guide line runs,

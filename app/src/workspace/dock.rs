@@ -1,26 +1,34 @@
-//! Docking chat panes, Windows-snap style: drag a pane by its header, or a
-//! chat from the sidebar, onto another pane. Near an edge it docks beside,
+//! Docking panels, Windows-snap style: drag any panel (a chat or a tool:
+//! terminal, background tasks, files, diff, usage, browser, mobile, Mission
+//! Control …) by its header, or a chat from the sidebar, onto another panel
+//! (UI fixes U15.2). Near an edge it docks beside,
 //! above or below that pane; in the middle it swaps places (a chat from the
 //! sidebar takes the pane). A translucent preview shows where it will land
 //! and glides between zones (~170 ms); the panes then move to their new
-//! places with the panel system's eased re-layout. Up to four chats.
+//! places with the panel system's eased re-layout. Any number of chats.
 //!
-//! The user's arrangement is a small split tree over the panes' ids
-//! ([`Dock`]); without one the panel system tiles by count. Dividers in a
-//! docked layout drag like any other (the tree becomes the layout's
-//! [`Node`]).
+//! The user's arrangement is a small split tree over the panels' dock ids
+//! ([`Dock`]; a chat pane's id, or [`dock_uid`] for a tool); without one the panel system tiles by count in balanced
+//! rows. Dividers in a docked layout drag like any other (the tree becomes
+//! the layout's [`Node`]). Opening or closing a panel any other way than a
+//! drop goes back to the balanced tiling, with even dividers (UI fixes
+//! U11): the arrangement and dragged sizes last until then. The tree is
+//! saved with the project's panels by name ([`encode_dock`]).
 //!
 //! Also here: the two layout modes ("One chat" and "Multi-chat"), saved.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use bhippi_ui::dock_drag::ChatDrag;
+use bhippi_ui::dock_drag::{ChatDrag, DragGhost};
 use bhippi_ui::theme::{RADIUS, TEXT_META, Theme, with_alpha};
-use gpui::{AnyElement, Context, DragMoveEvent, FontWeight, Window, div, prelude::*, px, relative};
+use gpui::{
+    AnyElement, Context, DragMoveEvent, FontWeight, SharedString, Window, div, prelude::*, px,
+    relative,
+};
 
 use super::panel_layout::{self as pl, Axis, Node, Rect};
-use super::{MAX_PANES, PanelKey, Workspace};
+use super::{PaneTab, PanelKey, Workspace};
 
 /// How long the drop preview takes to glide to a new zone.
 pub const PREVIEW_MS: u64 = 170;
@@ -28,8 +36,43 @@ pub const PREVIEW_MS: u64 = 170;
 const EDGE: f32 = 0.28;
 /// Setting holding the layout mode ("one" or "multi").
 const LAYOUT_KEY: &str = "layout_mode";
-/// A docked layout with tool panels: the chats' share of the width.
-const CHATS_SHARE: f32 = 0.66;
+/// Tool panels' dock ids start here, far above any chat pane's id.
+const TOOL_UID_BASE: u64 = 1 << 62;
+
+/// A panel's id in the dock tree: a chat pane's own id, or a fixed one per
+/// tool.
+pub(super) fn dock_uid(key: &PanelKey) -> u64 {
+    match key {
+        PanelKey::Chat(uid) => *uid,
+        PanelKey::Tool(tab) => {
+            TOOL_UID_BASE + PaneTab::ALL.iter().position(|t| t == tab).unwrap_or(0) as u64
+        }
+    }
+}
+
+/// The panel a dock id stands for.
+pub(super) fn key_for_uid(uid: u64) -> PanelKey {
+    match uid.checked_sub(TOOL_UID_BASE) {
+        Some(ix) => {
+            PaneTab::ALL.get(ix as usize).map_or(PanelKey::Chat(uid), |tab| PanelKey::Tool(*tab))
+        }
+        None => PanelKey::Chat(uid),
+    }
+}
+
+/// A panel being dragged by its header (chats carry a [`ChatDrag`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelDrag {
+    pub uid: u64,
+    pub label: SharedString,
+}
+
+impl PanelDrag {
+    /// The pill that follows the pointer.
+    pub fn ghost(&self, theme: &Theme) -> DragGhost {
+        DragGhost::new(self.label.clone(), theme)
+    }
+}
 
 /// Where on a pane a drop lands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,7 +171,8 @@ impl Dock {
     }
 
     /// The automatic tiling of `uids`: one fills, two side by side, three
-    /// as one tall beside two stacked, four as a 2 × 2 grid.
+    /// as one tall beside two stacked, four and more in balanced rows
+    /// ([`pl::balanced_rows`]: a 2 × 2 grid for four).
     pub fn auto(uids: &[u64]) -> Option<Self> {
         let leaf = |i: usize| Self::Leaf(uids[i]);
         let split = |axis, children| Self::Split { axis, children };
@@ -137,13 +181,16 @@ impl Dock {
             1 => leaf(0),
             2 => split(Axis::Row, vec![leaf(0), leaf(1)]),
             3 => split(Axis::Row, vec![leaf(0), split(Axis::Column, vec![leaf(1), leaf(2)])]),
-            _ => split(
-                Axis::Column,
-                vec![
-                    split(Axis::Row, vec![leaf(0), leaf(1)]),
-                    split(Axis::Row, uids[2..].iter().map(|u| Self::Leaf(*u)).collect()),
-                ],
-            ),
+            n => {
+                let mut rows = Vec::new();
+                let mut i = 0;
+                for size in pl::balanced_rows(n) {
+                    let row: Vec<Self> = (i..i + size).map(leaf).collect();
+                    i += size;
+                    rows.push(if row.len() == 1 { row[0].clone() } else { split(Axis::Row, row) });
+                }
+                split(Axis::Column, rows)
+            }
         })
     }
 
@@ -301,6 +348,19 @@ impl Dock {
         tree
     }
 
+    /// A layout tree as a dock tree, its leaves (panel indexes) turned into
+    /// `uids[index]`.
+    pub fn from_node(node: &Node, uids: &[u64]) -> Option<Self> {
+        match node {
+            Node::Leaf(i) => uids.get(*i).map(|u| Self::Leaf(*u)),
+            Node::Split { axis, children, .. } => {
+                let children: Vec<Self> =
+                    children.iter().filter_map(|c| Self::from_node(c, uids)).collect();
+                Self::Split { axis: *axis, children }.normalize()
+            }
+        }
+    }
+
     /// The layout tree for the panel system: leaves by panel index.
     fn to_node(&self, index_of: &dyn Fn(u64) -> Option<usize>) -> Option<Node> {
         match self {
@@ -354,31 +414,97 @@ fn number(node: Node, next: &mut usize) -> Node {
     }
 }
 
-/// The whole layout: the docked chats, with the tool panels (by index)
-/// stacked in a column at the right.
-pub fn layout_node(chats: Option<Node>, tools: &[usize]) -> Option<Node> {
-    let tools_node = match tools.len() {
-        0 => None,
-        1 => Some(Node::Leaf(tools[0])),
-        _ => Some(Node::Split {
-            id: 0,
-            axis: Axis::Column,
-            children: tools.iter().map(|i| Node::Leaf(*i)).collect(),
-            weights: Vec::new(),
-        }),
-    };
-    let node = match (chats, tools_node) {
-        (Some(c), Some(t)) => Node::Split {
-            id: 0,
-            axis: Axis::Row,
-            children: vec![c, t],
-            weights: vec![CHATS_SHARE, 1. - CHATS_SHARE],
-        },
-        (Some(c), None) => c,
-        (None, Some(t)) => t,
-        (None, None) => return None,
-    };
-    Some(number(node, &mut 0))
+/// A dock tree in one line, its leaves by `name` (`R(c:id,C(t:terminal,c:id2))`:
+/// R a row, C a column). `None` when a leaf has no name or a name holds one
+/// of `(),;=` or a space.
+pub fn encode_dock(tree: &Dock, name: &dyn Fn(u64) -> Option<String>) -> Option<String> {
+    match tree {
+        Dock::Leaf(uid) => {
+            let n = name(*uid)?;
+            let clean = !n.is_empty() && !n.chars().any(|c| "(),;= ".contains(c) || c.is_control());
+            clean.then_some(n)
+        }
+        Dock::Split { axis, children } => {
+            let parts: Option<Vec<String>> =
+                children.iter().map(|c| encode_dock(c, name)).collect();
+            let tag = if *axis == Axis::Row { 'R' } else { 'C' };
+            Some(format!("{tag}({})", parts?.join(",")))
+        }
+    }
+}
+
+/// The tree [`encode_dock`] wrote, its leaves turned back into dock ids by
+/// `uid_of`. A leaf it does not know (a deleted chat, a tool not open) is
+/// dropped and the rest closes up; `None` when nothing is left or the text
+/// is not a tree.
+pub fn decode_dock(text: &str, uid_of: &dyn Fn(&str) -> Option<u64>) -> Option<Dock> {
+    fn node(s: &str, at: &mut usize, uid_of: &dyn Fn(&str) -> Option<u64>) -> Option<Option<Dock>> {
+        let rest = &s[*at..];
+        let axis = if rest.starts_with("R(") {
+            Some(Axis::Row)
+        } else if rest.starts_with("C(") {
+            Some(Axis::Column)
+        } else {
+            None
+        };
+        match axis {
+            Some(axis) => {
+                *at += 2;
+                let mut children = Vec::new();
+                loop {
+                    children.extend(node(s, at, uid_of)?);
+                    match s[*at..].chars().next()? {
+                        ',' => *at += 1,
+                        ')' => {
+                            *at += 1;
+                            break;
+                        }
+                        _ => return None,
+                    }
+                }
+                Some(Dock::Split { axis, children }.normalize())
+            }
+            None => {
+                let len = rest.find([',', ')']).unwrap_or(rest.len());
+                if len == 0 || rest[..len].contains('(') {
+                    return None;
+                }
+                *at += len;
+                Some(uid_of(&rest[..len]).map(Dock::Leaf))
+            }
+        }
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut at = 0;
+    let tree = node(text, &mut at, uid_of)?;
+    if at != text.len() {
+        return None;
+    }
+    // A leaf named twice keeps its first place.
+    let tree = tree?;
+    let mut seen = HashSet::new();
+    let dupes: Vec<u64> = tree.leaves().into_iter().filter(|u| !seen.insert(*u)).collect();
+    if dupes.is_empty() { Some(tree) } else { Dock::dedupe(tree) }
+}
+
+impl Dock {
+    /// Without second copies of a leaf.
+    fn dedupe(tree: Self) -> Option<Self> {
+        fn walk(node: Dock, seen: &mut HashSet<u64>) -> Option<Dock> {
+            match node {
+                Dock::Leaf(u) => seen.insert(u).then_some(Dock::Leaf(u)),
+                Dock::Split { axis, children } => Dock::Split {
+                    axis,
+                    children: children.into_iter().filter_map(|c| walk(c, seen)).collect(),
+                }
+                .normalize(),
+            }
+        }
+        walk(tree, &mut HashSet::new())
+    }
 }
 
 /// A drop target while dragging.
@@ -438,20 +564,45 @@ impl Workspace {
     // ------------------------------------------------------------ layout
 
     /// The docked layout for `keys` (the panel system's panels), when the
-    /// user has arranged the chats.
+    /// user has arranged them.
     pub(super) fn dock_node(&self, keys: &[PanelKey]) -> Option<Node> {
         let tree = self.dock.tree.clone()?;
-        let uids: Vec<u64> = self.panes.iter().map(|p| p.uid).collect();
+        let uids: Vec<u64> = keys.iter().map(dock_uid).collect();
         let tree = tree.reconcile(&uids)?;
-        let index_of = |uid: u64| keys.iter().position(|k| *k == PanelKey::Chat(uid));
-        let chats = tree.to_node(&index_of);
-        let tools: Vec<usize> = keys
-            .iter()
-            .enumerate()
-            .filter(|(_, k)| matches!(k, PanelKey::Tool(_)))
-            .map(|(i, _)| i)
-            .collect();
-        layout_node(chats, &tools)
+        let index_of = |uid: u64| uids.iter().position(|u| *u == uid);
+        Some(number(tree.to_node(&index_of)?, &mut 0))
+    }
+
+    /// The dock ids of the panels in the window now.
+    pub(super) fn panel_uids(&self) -> Vec<u64> {
+        self.panel_keys().iter().map(dock_uid).collect()
+    }
+
+    /// What is on screen as a dock tree (the user's, else the automatic
+    /// tiling), to change by a drop.
+    fn current_dock(&self) -> Option<Dock> {
+        let uids = self.panel_uids();
+        if let Some(tree) = self.dock.tree.clone() {
+            return tree.reconcile(&uids);
+        }
+        let node = pl::tree(uids.len(), self.panels.arrangement, self.panels.auto_fit)?;
+        Dock::from_node(&node, &uids).and_then(|t| t.reconcile(&uids))
+    }
+
+    /// A panel was opened or closed other than by a drop (the docked tree
+    /// no longer holds exactly the panels on screen): the tiling is
+    /// balanced again. Returns whether it changed.
+    pub(super) fn drop_stale_dock(&mut self) -> bool {
+        let Some(tree) = &self.dock.tree else { return false };
+        let mut leaves = tree.leaves();
+        let mut uids = self.panel_uids();
+        leaves.sort_unstable();
+        uids.sort_unstable();
+        if leaves == uids {
+            return false;
+        }
+        self.dock.tree = None;
+        true
     }
 
     /// The tiling is automatic again (the layout menu, a mode change).
@@ -461,16 +612,9 @@ impl Workspace {
         }
     }
 
-    /// The chat panes' settled rectangles.
-    fn chat_rects(&self) -> Vec<(u64, Rect)> {
-        self.target_layout()
-            .0
-            .into_iter()
-            .filter_map(|(k, r)| match k {
-                PanelKey::Chat(uid) => Some((uid, r)),
-                PanelKey::Tool(_) => None,
-            })
-            .collect()
+    /// Every panel's settled rectangle, by dock id.
+    fn panel_rects(&self) -> Vec<(u64, Rect)> {
+        self.target_layout().0.into_iter().map(|(k, r)| (dock_uid(&k), r)).collect()
     }
 
     // ------------------------------------------------------------ dragging
@@ -483,9 +627,34 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let drag = event.drag(cx).clone();
-        let b = event.bounds;
+        let own = self.panes.iter().find(|p| p.chat_id == drag.chat_id.as_ref()).map(|p| p.uid);
+        // A chat not on screen cannot take a tool's place (the middle).
+        let new_chat = own.is_none();
+        self.drag_hover(event.bounds, event.event.position, own, new_chat, cx);
+    }
+
+    /// A panel moves over the window while dragged by its header.
+    pub(super) fn on_panel_drag_move(
+        &mut self,
+        event: &DragMoveEvent<PanelDrag>,
+        cx: &mut Context<Self>,
+    ) {
+        let uid = event.drag(cx).uid;
+        self.drag_hover(event.bounds, event.event.position, Some(uid), false, cx);
+    }
+
+    /// The drop zone under `pos` while something is dragged over the
+    /// surface `b`: never the dragged panel itself (`own`); with
+    /// `new_chat`, never the middle of a tool panel.
+    fn drag_hover(
+        &mut self,
+        b: gpui::Bounds<gpui::Pixels>,
+        pos: gpui::Point<gpui::Pixels>,
+        own: Option<u64>,
+        new_chat: bool,
+        cx: &mut Context<Self>,
+    ) {
         let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-        let pos = event.event.position;
         let inside = b.contains(&pos) && w > 0. && h > 0.;
         let was = (self.dock.dragging, self.dock.hover);
         self.dock.dragging = true;
@@ -493,12 +662,14 @@ impl Workspace {
             .then(|| {
                 let ux = f32::from(pos.x - b.left()) / w;
                 let uy = f32::from(pos.y - b.top()) / h;
-                hit_test(&self.chat_rects(), ux, uy)
+                hit_test(&self.panel_rects(), ux, uy)
             })
             .flatten()
-            // Not onto its own pane.
-            .filter(|(uid, _, _)| {
-                !self.panes.iter().any(|p| p.uid == *uid && p.chat_id == drag.chat_id.as_ref())
+            .filter(|(uid, zone, _)| {
+                Some(*uid) != own
+                    && !(new_chat
+                        && *zone == Zone::Centre
+                        && matches!(key_for_uid(*uid), PanelKey::Tool(_)))
             })
             .map(|(uid, zone, r)| (Hover { target: uid, zone }, zone.preview(r)));
         let motion = bhippi_ui::status::motion(cx);
@@ -552,9 +723,52 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Puts `chat_id` at `zone` of pane `target`: a pane on screen moves
-    /// (or swaps), a chat from the sidebar gets a new pane (or takes the
-    /// target's when four are open or it is dropped in the middle).
+    /// A panel dragged by its header was dropped on the surface.
+    pub(super) fn on_panel_drop(
+        &mut self,
+        drag: &PanelDrag,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let hover = self.dock.hover;
+        self.end_drag();
+        if let Some(Hover { target, zone }) = hover {
+            self.move_panel(drag.uid, target, zone, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Moves the panel `src` to `zone` of panel `target` (the middle swaps
+    /// them); it gets the focus.
+    pub(super) fn move_panel(
+        &mut self,
+        src: u64,
+        target: u64,
+        zone: Zone,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tree) = self.current_dock() else { return };
+        if !tree.contains(src) || !tree.contains(target) {
+            return;
+        }
+        self.dock.tree = Some(move_pane(tree, src, target, zone));
+        self.panels.sizes.clear();
+        match key_for_uid(src) {
+            PanelKey::Chat(uid) => {
+                if let Some(ix) = self.panes.iter().position(|p| p.uid == uid) {
+                    self.focus_pane(ix, window, cx);
+                }
+            }
+            key => self.panels.focus = Some(key),
+        }
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
+    /// Puts `chat_id` at `zone` of panel `target`: a pane on screen moves
+    /// (or swaps), a chat from the sidebar gets a new pane beside the
+    /// target (or takes a chat pane's place when dropped in its middle).
     pub(super) fn dock_chat(
         &mut self,
         chat_id: &str,
@@ -563,23 +777,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(target_ix) = self.panes.iter().position(|p| p.uid == target) else { return };
+        let target_ix = self.panes.iter().position(|p| p.uid == target);
         if !self.chats.iter().any(|c| c.id == chat_id) {
             return;
         }
-        let uids: Vec<u64> = self.panes.iter().map(|p| p.uid).collect();
-        let Some(tree) =
-            self.dock.tree.take().and_then(|t| t.reconcile(&uids)).or_else(|| Dock::auto(&uids))
-        else {
-            return;
-        };
+        let Some(tree) = self.current_dock().filter(|t| t.contains(target)) else { return };
         let (tree, focus) = match self.panes.iter().position(|p| p.chat_id == chat_id) {
             Some(src_ix) => {
                 let src = self.panes[src_ix].uid;
                 (move_pane(tree, src, target, zone), src_ix)
             }
-            None if zone == Zone::Centre || self.panes.len() >= MAX_PANES => {
-                // Takes the target pane (its panel stays where it is).
+            None if zone == Zone::Centre => {
+                // Takes the target pane (its panel stays where it is); not a
+                // tool's.
+                let Some(target_ix) = target_ix else { return };
                 let mut pane = self.new_pane(chat_id, window, cx);
                 pane.uid = target;
                 self.panes[target_ix] = pane;
@@ -630,9 +841,17 @@ impl Workspace {
         }
         let label = self.dock.hover.map(|h| h.zone.label());
         let green = theme.accent_green;
-        let mut overlay = div().id("dock-overlay").absolute().inset_0().on_drop(
-            cx.listener(|this, drag: &ChatDrag, window, cx| this.on_chat_drop(drag, window, cx)),
-        );
+        let mut overlay =
+            div()
+                .id("dock-overlay")
+                .absolute()
+                .inset_0()
+                .on_drop(cx.listener(|this, drag: &ChatDrag, window, cx| {
+                    this.on_chat_drop(drag, window, cx)
+                }))
+                .on_drop(cx.listener(|this, drag: &PanelDrag, window, cx| {
+                    this.on_panel_drop(drag, window, cx)
+                }));
         if let Some((r, opacity)) = preview {
             overlay = overlay.child(
                 div()
@@ -695,7 +914,7 @@ impl Workspace {
                 self.dock.tree = Some(tree);
             }
             "layout-dock-preview" if uids.len() >= 2 => {
-                let rects = self.chat_rects();
+                let rects = self.panel_rects();
                 if let Some((uid, r)) = rects.first().copied() {
                     self.dock.dragging = true;
                     self.dock.demo = true;
@@ -756,7 +975,7 @@ mod tests {
     }
 
     #[test]
-    fn dock_auto_tiles_up_to_four() {
+    fn dock_auto_tiles_any_number_in_balanced_rows() {
         assert_eq!(Dock::auto(&[]), None);
         assert_eq!(Dock::auto(&[1]), Some(leaf(1)));
         assert_eq!(Dock::auto(&[1, 2]), Some(row(vec![leaf(1), leaf(2)])));
@@ -765,6 +984,16 @@ mod tests {
             Dock::auto(&[1, 2, 3, 4]),
             Some(col(vec![row(vec![leaf(1), leaf(2)]), row(vec![leaf(3), leaf(4)])]))
         );
+        // Five: three above, two below; seven: four and three.
+        assert_eq!(
+            Dock::auto(&[1, 2, 3, 4, 5]),
+            Some(col(vec![row(vec![leaf(1), leaf(2), leaf(3)]), row(vec![leaf(4), leaf(5)])]))
+        );
+        let uids: Vec<u64> = (1..=12).collect();
+        let twelve = Dock::auto(&uids).unwrap();
+        assert_eq!(twelve.leaves(), uids);
+        let Dock::Split { axis: Axis::Column, children } = &twelve else { panic!("{twelve:?}") };
+        assert_eq!(children.len(), 3, "twelve: three rows of four");
     }
 
     #[test]
@@ -808,21 +1037,63 @@ mod tests {
     }
 
     #[test]
-    fn dock_layout_node_numbers_splits_and_puts_tools_right() {
-        let chats = Some(Node::Split {
-            id: 0,
-            axis: Axis::Row,
-            children: vec![Node::Leaf(0), Node::Leaf(1)],
-            weights: Vec::new(),
-        });
-        let node = layout_node(chats, &[2, 3]).unwrap();
-        let Node::Split { id, axis, children, weights } = node else { panic!("a split") };
-        assert_eq!((id, axis, weights.len()), (0, Axis::Row, 2));
-        assert!(matches!(&children[0], Node::Split { id: 1, .. }));
-        assert!(matches!(&children[1], Node::Split { id: 2, axis: Axis::Column, .. }));
-        assert_eq!(layout_node(None, &[]), None);
-        let (rects, _) =
-            pl::layout(&layout_node(Some(Node::Leaf(0)), &[1]).unwrap(), 2, &pl::Sizes::new());
-        assert!((rects[0].w - CHATS_SHARE).abs() < 1e-4);
+    fn every_panel_kind_has_its_own_dock_id() {
+        let mut seen = HashSet::new();
+        for tab in PaneTab::ALL {
+            let uid = dock_uid(&PanelKey::Tool(tab));
+            assert!(seen.insert(uid), "{tab:?}");
+            assert_eq!(key_for_uid(uid), PanelKey::Tool(tab));
+        }
+        assert_eq!(dock_uid(&PanelKey::Chat(7)), 7);
+        assert_eq!(key_for_uid(7), PanelKey::Chat(7));
+        // A tool moves like a chat: the terminal from the right to below chat 1.
+        let t = Dock::auto(&[1, 2, TOOL_UID_BASE + 4]).unwrap();
+        let moved = move_pane(t, TOOL_UID_BASE + 4, 1, Zone::Bottom);
+        assert_eq!(moved, row(vec![col(vec![leaf(1), leaf(TOOL_UID_BASE + 4)]), leaf(2)]));
+    }
+
+    #[test]
+    fn a_layout_tree_becomes_a_dock_tree() {
+        let node = pl::tree(3, pl::Arrangement::Grid, true).unwrap();
+        // Auto-fit's three: two stacked left, the newest tall on the right.
+        let tree = Dock::from_node(&node, &[10, 20, 30]).unwrap();
+        assert_eq!(tree, row(vec![col(vec![leaf(10), leaf(20)]), leaf(30)]));
+        assert_eq!(Dock::from_node(&Node::Leaf(5), &[1]), None);
+    }
+
+    #[test]
+    fn the_dock_saves_by_name_and_drops_what_is_gone() {
+        let tree = row(vec![leaf(1), col(vec![leaf(TOOL_UID_BASE + 4), leaf(2)])]);
+        let name = |uid: u64| match key_for_uid(uid) {
+            PanelKey::Chat(1) => Some("c:chat-a".to_string()),
+            PanelKey::Chat(2) => Some("c:chat-b".to_string()),
+            PanelKey::Tool(tab) => Some(format!("t:{}", tab.key())),
+            PanelKey::Chat(_) => None,
+        };
+        let line = encode_dock(&tree, &name).unwrap();
+        assert_eq!(line, "R(c:chat-a,C(t:terminal,c:chat-b))");
+        let all = |n: &str| match n {
+            "c:chat-a" => Some(1),
+            "c:chat-b" => Some(2),
+            "t:terminal" => Some(TOOL_UID_BASE + 4),
+            _ => None,
+        };
+        assert_eq!(decode_dock(&line, &all), Some(tree.clone()));
+        // chat-b was deleted: its column closes up round the terminal.
+        let no_b = |n: &str| if n == "c:chat-b" { None } else { all(n) };
+        assert_eq!(decode_dock(&line, &no_b), Some(row(vec![leaf(1), leaf(TOOL_UID_BASE + 4)])));
+        // Nothing left, nothing saved, or not a tree.
+        assert_eq!(decode_dock(&line, &|_| None), None);
+        for bad in ["", "R(", "R(c:a", "R(c:a,)", "X(c:a)", "R(c:a))", "c:a(b"] {
+            assert_eq!(decode_dock(bad, &all), None, "{bad:?}");
+        }
+        // A name that would break the line is not saved.
+        assert_eq!(encode_dock(&leaf(1), &|_| Some("a,b".into())), None);
+        assert_eq!(encode_dock(&leaf(1), &|_| None), None);
+        // A leaf named twice keeps its first place.
+        assert_eq!(
+            decode_dock("R(c:chat-a,c:chat-b,c:chat-a)", &all),
+            Some(row(vec![leaf(1), leaf(2)]))
+        );
     }
 }
