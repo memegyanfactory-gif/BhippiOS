@@ -40,7 +40,7 @@ pub struct GameTools {
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 24] = [
+const NAMES: [&str; 25] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -65,6 +65,7 @@ const NAMES: [&str; 24] = [
     "game_review",
     "game_review_submit",
     "game_template",
+    "game_export",
 ];
 
 fn ok(v: Value) -> ToolOutput {
@@ -291,6 +292,12 @@ impl GameTools {
                 &["template"],
             ),
             tool(
+                "game_export",
+                "Exports the game for Windows: a folder with <name>.exe and the game's files (no tests, plans or docs) that runs without Bhippi. Default place: Documents\\Bhippi games. The project must validate.",
+                json!({ "out": s("Another folder to export into (optional)") }),
+                &[],
+            ),
+            tool(
                 "game_components",
                 "Every component name the engine knows, with one line each.",
                 json!({}),
@@ -355,6 +362,19 @@ impl GameTools {
                 let written = crate::templates::create(&root, need_str(args, "template")?)?;
                 Ok(ok(
                     json!({ "written": written, "next": "Read docs/README.md, run game_test, then plan your changes." }),
+                ))
+            }
+            "game_export" => {
+                let program = std::env::current_exe()
+                    .map_err(|e| EngineError::new("export_failed", "", e.to_string()))?;
+                let out = args
+                    .get("out")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from)
+                    .unwrap_or_else(crate::export::default_out);
+                let e = crate::export::windows(&root, &program, &out)?;
+                Ok(ok(
+                    json!({ "exported": e, "next": "Tell the user where it is; they can zip the folder and share it." }),
                 ))
             }
             "game_validate" => {

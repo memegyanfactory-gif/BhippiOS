@@ -3,6 +3,7 @@
 
 pub mod agent;
 pub mod docs;
+pub mod export;
 pub mod gate;
 pub mod guidance;
 pub mod plan;

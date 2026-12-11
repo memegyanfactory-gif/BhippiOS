@@ -19,6 +19,7 @@ mod shell;
 mod shortcuts;
 mod smoke;
 mod splash;
+mod standalone;
 mod terminal_launch;
 mod tray;
 mod workspace;
@@ -183,6 +184,10 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("--player") {
         bhippi_player::run(std::env::args().skip(2).collect());
         return Ok(());
+    }
+    // An exported game (game\game.json beside this program): only the game.
+    if let Some(result) = standalone::run_if_game() {
+        return result;
     }
     // A 3D file reader process (see import_worker): no window, no app.
     if let Some(code) = import_worker::run_if_asked() {

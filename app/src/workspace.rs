@@ -13,7 +13,7 @@ mod dock;
 mod file_tree;
 mod file_view;
 mod files;
-mod game_pane;
+pub(crate) mod game_pane;
 mod handoff;
 mod history;
 mod image_overlay;

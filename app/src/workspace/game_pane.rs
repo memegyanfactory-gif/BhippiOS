@@ -129,6 +129,8 @@ pub struct GamePane {
     plan: Option<bhippi_engine::files::kinds::PlanFile>,
     plan_stamp: Option<std::time::SystemTime>,
     plan_watch: bool,
+    /// An exported game: only the picture, playing from the start.
+    standalone: bool,
 }
 
 impl GamePane {
@@ -161,6 +163,7 @@ impl GamePane {
             plan: None,
             plan_stamp: None,
             plan_watch: false,
+            standalone: false,
         }
     }
 
@@ -397,6 +400,13 @@ impl GamePane {
         let key = key.to_string();
         let event = if down { DeviceEvent::KeyDown { key } } else { DeviceEvent::KeyUp { key } };
         self.send(Command::Device { event }, cx);
+    }
+
+    /// An exported game's window: plays `folder` at once, with no controls.
+    pub fn play_standalone(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        self.standalone = true;
+        self.set_folder(Some(folder), cx);
+        self.play(cx);
     }
 
     /// Reads `plan.json` again when it changed on disk; true when it did.
@@ -661,7 +671,34 @@ impl GamePane {
                     .min_w(px(180.))
                     .child(row("game-plan", Icon::ListTodo, "Plan", Side::Plan, cx))
                     .child(row("game-console", Icon::Terminal, "Console", Side::Console, cx))
-                    .child(row("game-stats", Icon::Gauge, "Stats", Side::Stats, cx)),
+                    .child(row("game-stats", Icon::Gauge, "Stats", Side::Stats, cx))
+                    .child(div().h(px(1.)).my(px(SPACE_XS)).bg(theme.border))
+                    .child(
+                        menu_row("game-export", Icon::ArrowUp, "Export for Windows", false, theme)
+                            .tooltip(bhippi_ui::kit::tooltip(
+                                "Make a folder with the game's .exe, in Documents\\Bhippi games",
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.more_menu = false;
+                                this.side = Some(Side::Console);
+                                let Some(root) = this.folder.clone() else { return };
+                                let program = std::env::current_exe().unwrap_or_default();
+                                let line = match bhippi_game::export::windows(
+                                    &root,
+                                    &program,
+                                    &bhippi_game::export::default_out(),
+                                ) {
+                                    Ok(e) => format!(
+                                        "Exported: {} ({:.0} MB)",
+                                        e.exe.display(),
+                                        e.bytes as f64 / 1e6
+                                    ),
+                                    Err(e) => format!("Export failed: {} {}", e.message, e.fix),
+                                };
+                                this.log(line);
+                                cx.notify();
+                            })),
+                    ),
             ),
         )
     }
@@ -1193,6 +1230,9 @@ impl Render for GamePane {
                         ),
                 ),
             );
+        }
+        if self.standalone {
+            return root.into_any_element();
         }
         let mut corner = div()
             .absolute()
