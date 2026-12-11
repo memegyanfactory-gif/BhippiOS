@@ -1,0 +1,154 @@
+{
+  "$defs": {
+    "Anchor": {
+      "oneOf": [
+        {
+          "enum": [
+            "top-left",
+            "top",
+            "top-right",
+            "left",
+            "center",
+            "right",
+            "bottom-left",
+            "bottom",
+            "bottom-right"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "stretch",
+          "description": "Fills the parent (offset and size then act as margins).",
+          "type": "string"
+        }
+      ]
+    },
+    "UiKind": {
+      "enum": [
+        "panel",
+        "text",
+        "image",
+        "button"
+      ],
+      "type": "string"
+    },
+    "UiNode": {
+      "additionalProperties": false,
+      "description": "One widget. Position is an offset from its anchor on the parent, in\npoints; `size` of 0 on an axis means \"fit the content\".",
+      "properties": {
+        "anchor": {
+          "$ref": "#/$defs/Anchor",
+          "default": "center"
+        },
+        "children": {
+          "items": {
+            "$ref": "#/$defs/UiNode"
+          },
+          "type": "array"
+        },
+        "color": {
+          "description": "sRGB RGBA, 0 to 1.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "font_size": {
+          "format": "float",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Lowercase, hyphenated; unique in the file (scripts find widgets by it).",
+          "type": "string"
+        },
+        "image": {
+          "description": "An image in `assets/`, relative to the project root.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/UiKind"
+        },
+        "offset": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "on_click": {
+          "description": "For buttons: the script function to call, as `file#function`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "size": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://bhippi.dev/schemas/ui.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`ui/*.ui.json`: a HUD or menu as a tree of widgets.",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "root": {
+      "$ref": "#/$defs/UiNode"
+    },
+    "version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "version",
+    "root"
+  ],
+  "title": "UiFile",
+  "type": "object"
+}

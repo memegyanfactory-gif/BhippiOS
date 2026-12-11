@@ -1,0 +1,1475 @@
+{
+  "$defs": {
+    "AudioListener": {
+      "additionalProperties": false,
+      "description": "Where the game hears from (one per scene; the first found is used).",
+      "type": "object"
+    },
+    "AudioSource": {
+      "additionalProperties": false,
+      "description": "A sound playing from an entity.",
+      "properties": {
+        "autoplay": {
+          "default": true,
+          "description": "Plays as soon as the entity exists.",
+          "type": "boolean"
+        },
+        "despawn_when_done": {
+          "default": false,
+          "description": "Remove the entity when a non-looping sound ends (one-shot effects).",
+          "type": "boolean"
+        },
+        "looped": {
+          "default": false,
+          "description": "Starts again from the beginning when it ends (music, engines, wind).",
+          "type": "boolean"
+        },
+        "max_distance": {
+          "default": 30.0,
+          "description": "Silent from this distance on.",
+          "format": "float",
+          "type": "number"
+        },
+        "min_distance": {
+          "default": 1.0,
+          "description": "Full volume up to this distance (metres).",
+          "format": "float",
+          "type": "number"
+        },
+        "sound": {
+          "default": "",
+          "description": "The sound file, relative to the project (`.ogg`, `.wav`, `.mp3`, `.flac`).",
+          "type": "string"
+        },
+        "spatial": {
+          "default": false,
+          "description": "Fades with distance from the listener and pans left/right.",
+          "type": "boolean"
+        },
+        "volume": {
+          "default": 1.0,
+          "description": "0 is silent, 1 is as recorded.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "BodyKind": {
+      "description": "How a body moves.",
+      "oneOf": [
+        {
+          "const": "dynamic",
+          "description": "Moved by forces and collisions.",
+          "type": "string"
+        },
+        {
+          "const": "fixed",
+          "description": "Never moves (floors, walls).",
+          "type": "string"
+        },
+        {
+          "const": "kinematic",
+          "description": "Moved by the game (platforms, characters); pushes dynamic bodies.",
+          "type": "string"
+        }
+      ]
+    },
+    "Camera": {
+      "additionalProperties": false,
+      "description": "The 3D view, looking along the entity's −Z.",
+      "properties": {
+        "far": {
+          "default": 500.0,
+          "format": "float",
+          "type": "number"
+        },
+        "fov": {
+          "default": 60.0,
+          "description": "Vertical field of view, degrees.",
+          "format": "float",
+          "type": "number"
+        },
+        "near": {
+          "default": 0.10000000149011612,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Camera2d": {
+      "additionalProperties": false,
+      "description": "The 2D view.",
+      "properties": {
+        "bounds": {
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "Keep the view's centre inside [min_x, min_y, max_x, max_y] (all 0 = no limit).",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "clear_color": {
+          "default": [
+            0.10000000149011612,
+            0.10000000149011612,
+            0.11999999731779099,
+            1.0
+          ],
+          "description": "Background colour, RGBA 0–1.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "follow": {
+          "default": "",
+          "description": "The entity (by name) to follow; empty = stay put.",
+          "type": "string"
+        },
+        "smoothing": {
+          "default": 0.10000000149011612,
+          "description": "0 = snap to the target, towards 1 = slower catch-up.",
+          "format": "float",
+          "type": "number"
+        },
+        "view_height": {
+          "default": 10.0,
+          "description": "World units visible from top to bottom.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Character": {
+      "additionalProperties": false,
+      "description": "A walking character (with a kinematic body and a collider): moved by\nits [`MoveIntent`], kept on the ground, climbing slopes up to a limit.",
+      "properties": {
+        "jump_speed": {
+          "default": 5.0,
+          "description": "Upward speed of a jump, metres per second.",
+          "format": "float",
+          "type": "number"
+        },
+        "max_slope_degrees": {
+          "default": 45.0,
+          "description": "Steepest slope it walks up, in degrees.",
+          "format": "float",
+          "type": "number"
+        },
+        "speed": {
+          "default": 4.0,
+          "description": "Metres per second.",
+          "format": "float",
+          "type": "number"
+        },
+        "step_height": {
+          "default": 0.30000001192092896,
+          "description": "Highest step it climbs, in metres.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Character2d": {
+      "additionalProperties": false,
+      "description": "A 2D character moved by its `move-intent-2d`: a platformer runner with\ngravity and jumps, or a top-down walker.",
+      "properties": {
+        "jump_speed": {
+          "default": 8.0,
+          "description": "Platformer: upward speed of a jump.",
+          "format": "float",
+          "type": "number"
+        },
+        "max_slope_degrees": {
+          "default": 45.0,
+          "description": "Platformer: steepest slope it walks up, in degrees.",
+          "format": "float",
+          "type": "number"
+        },
+        "mode": {
+          "$ref": "#/$defs/CharacterMode",
+          "default": "platformer"
+        },
+        "speed": {
+          "default": 5.0,
+          "description": "Units per second.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "CharacterMode": {
+      "description": "How a 2D character moves.",
+      "oneOf": [
+        {
+          "const": "platformer",
+          "description": "Side view: gravity, running left and right, jumping.",
+          "type": "string"
+        },
+        {
+          "const": "top_down",
+          "description": "Seen from above: free movement in any direction, no gravity.",
+          "type": "string"
+        }
+      ]
+    },
+    "Clip": {
+      "additionalProperties": false,
+      "description": "One named run of atlas cells.",
+      "properties": {
+        "cells": {
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "fps": {
+          "description": "Cells per second.",
+          "format": "float",
+          "type": "number"
+        },
+        "looping": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cells",
+        "fps"
+      ],
+      "type": "object"
+    },
+    "Collider": {
+      "additionalProperties": false,
+      "description": "The collision shape and surface of a body (or a fixed shape on its own).",
+      "properties": {
+        "density": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        },
+        "friction": {
+          "default": 0.5,
+          "format": "float",
+          "type": "number"
+        },
+        "restitution": {
+          "default": 0.0,
+          "description": "0 no bounce, 1 full bounce.",
+          "format": "float",
+          "type": "number"
+        },
+        "sensor": {
+          "default": false,
+          "description": "Reports overlaps but never pushes (triggers).",
+          "type": "boolean"
+        },
+        "shape": {
+          "$ref": "#/$defs/Shape"
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "type": "object"
+    },
+    "Collider2d": {
+      "additionalProperties": false,
+      "description": "The 2D collision shape and surface of a body (or a fixed shape on its own).",
+      "properties": {
+        "density": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        },
+        "friction": {
+          "default": 0.5,
+          "format": "float",
+          "type": "number"
+        },
+        "restitution": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "sensor": {
+          "default": false,
+          "type": "boolean"
+        },
+        "shape": {
+          "$ref": "#/$defs/Shape2d"
+        }
+      },
+      "required": [
+        "shape"
+      ],
+      "type": "object"
+    },
+    "Emitter": {
+      "additionalProperties": false,
+      "description": "Emits particles from its entity.",
+      "properties": {
+        "additive": {
+          "default": false,
+          "description": "Draw additively (fire, sparks, magic) instead of blended (smoke).",
+          "type": "boolean"
+        },
+        "burst": {
+          "default": 0,
+          "description": "Particles released at once when the emitter starts (explosions).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "color_end": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "color_start": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "RGBA 0–1 at birth and at death (alpha fades with it).",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "direction": {
+          "default": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "description": "Start direction (normalised by the engine) and speed range.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "drag": {
+          "default": 0.0,
+          "description": "Slowing per second (0 = none).",
+          "format": "float",
+          "type": "number"
+        },
+        "duration": {
+          "default": 1.0,
+          "format": "float",
+          "type": "number"
+        },
+        "gravity": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "Acceleration in m/s² (gravity is [0, -9.81, 0]).",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "lifetime": {
+          "default": [
+            1.0,
+            1.5
+          ],
+          "description": "Seconds each particle lives, as [shortest, longest].",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "looping": {
+          "default": true,
+          "description": "Keeps emitting; otherwise stops after `duration` seconds.",
+          "type": "boolean"
+        },
+        "max_particles": {
+          "default": 1000,
+          "description": "Most particles alive at once from this emitter.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rate": {
+          "default": 20.0,
+          "description": "Particles per second while playing.",
+          "format": "float",
+          "type": "number"
+        },
+        "shape": {
+          "$ref": "#/$defs/SpawnShape",
+          "default": {
+            "kind": "point"
+          }
+        },
+        "size": {
+          "default": [
+            0.20000000298023224,
+            0.10000000149011612
+          ],
+          "description": "Size in metres at birth and at death.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "speed": {
+          "default": [
+            1.0,
+            2.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "spread": {
+          "default": 15.0,
+          "description": "Degrees of random spread around `direction` (180 = every way).",
+          "format": "float",
+          "type": "number"
+        },
+        "world_space": {
+          "default": true,
+          "description": "Particles stay where they were born when the emitter moves.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Entity": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "additionalProperties": false,
+          "properties": {
+            "audio-listener": {
+              "$ref": "#/$defs/AudioListener"
+            },
+            "audio-source": {
+              "$ref": "#/$defs/AudioSource"
+            },
+            "camera": {
+              "$ref": "#/$defs/Camera"
+            },
+            "camera-2d": {
+              "$ref": "#/$defs/Camera2d"
+            },
+            "character": {
+              "$ref": "#/$defs/Character"
+            },
+            "character-2d": {
+              "$ref": "#/$defs/Character2d"
+            },
+            "collider": {
+              "$ref": "#/$defs/Collider"
+            },
+            "collider-2d": {
+              "$ref": "#/$defs/Collider2d"
+            },
+            "emitter": {
+              "$ref": "#/$defs/Emitter"
+            },
+            "light": {
+              "$ref": "#/$defs/Light"
+            },
+            "mesh": {
+              "$ref": "#/$defs/MeshRenderer"
+            },
+            "move-intent": {
+              "$ref": "#/$defs/MoveIntent"
+            },
+            "move-intent-2d": {
+              "$ref": "#/$defs/MoveIntent2d"
+            },
+            "rigid-body": {
+              "$ref": "#/$defs/RigidBody"
+            },
+            "sky": {
+              "$ref": "#/$defs/Sky"
+            },
+            "sprite": {
+              "$ref": "#/$defs/Sprite"
+            },
+            "sprite-animation": {
+              "$ref": "#/$defs/SpriteAnimation"
+            },
+            "tilemap": {
+              "$ref": "#/$defs/Tilemap"
+            },
+            "transform": {
+              "$ref": "#/$defs/Transform"
+            },
+            "ui-text": {
+              "$ref": "#/$defs/UiText"
+            }
+          },
+          "type": "object"
+        },
+        "id": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "parent": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Grid": {
+      "additionalProperties": false,
+      "description": "A grid atlas: an image cut into equal cells, numbered left to right,\ntop to bottom from 0.",
+      "properties": {
+        "columns": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "rows": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "columns",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "Light": {
+      "additionalProperties": false,
+      "description": "A light at the entity.",
+      "properties": {
+        "color": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "Linear RGB, 0–1.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "inner_angle": {
+          "default": 20.0,
+          "description": "Spot: full brightness inside `inner_angle`, none past `outer_angle` (degrees, half-angles).",
+          "format": "float",
+          "type": "number"
+        },
+        "intensity": {
+          "default": 5.0,
+          "description": "Directional: lux-like scale (3 is bright daylight). Point and spot:\nbrightness at 1 m.",
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/$defs/LightKind",
+          "default": "point"
+        },
+        "outer_angle": {
+          "default": 30.0,
+          "format": "float",
+          "type": "number"
+        },
+        "range": {
+          "default": 10.0,
+          "description": "Point and spot: metres to fade out.",
+          "format": "float",
+          "type": "number"
+        },
+        "shadows": {
+          "default": true,
+          "description": "Directional only in G2 (cascaded shadow maps).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "LightKind": {
+      "oneOf": [
+        {
+          "const": "directional",
+          "description": "The sun: parallel rays along the entity's −Z.",
+          "type": "string"
+        },
+        {
+          "const": "point",
+          "description": "A bulb: every way from the entity, fading to nothing at `range`.",
+          "type": "string"
+        },
+        {
+          "const": "spot",
+          "description": "A cone along the entity's −Z.",
+          "type": "string"
+        }
+      ]
+    },
+    "MeshRenderer": {
+      "additionalProperties": false,
+      "description": "Draws a model file or a built-in shape at the entity.",
+      "properties": {
+        "cast_shadows": {
+          "default": true,
+          "type": "boolean"
+        },
+        "model": {
+          "description": "A model file relative to the project (`.glb`, `.gltf`, `.fbx`, `.obj`…).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "primitive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Primitive"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "cube",
+          "description": "A built-in shape, when there is no model."
+        },
+        "surface": {
+          "$ref": "#/$defs/Surface",
+          "default": {
+            "color": [
+              0.800000011920929,
+              0.800000011920929,
+              0.800000011920929,
+              1.0
+            ],
+            "emissive": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "metallic": 0.0,
+            "roughness": 0.6000000238418579
+          },
+          "description": "For primitives; models use their own materials unless `tint` is set."
+        },
+        "tint": {
+          "description": "Multiplies a model's own colours.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "visible": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MoveIntent": {
+      "additionalProperties": false,
+      "description": "What a character wants to do this step (set by scripts or input): a\ndirection on the ground plane (x, z; length up to 1) and a jump.",
+      "properties": {
+        "direction": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "jump": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "MoveIntent2d": {
+      "additionalProperties": false,
+      "description": "What a 2D character wants this step: a direction (x, y; length up to 1;\nplatformers use only x) and a jump.",
+      "properties": {
+        "direction": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "jump": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Primitive": {
+      "description": "A built-in shape, 1 unit across before the entity's scale.",
+      "oneOf": [
+        {
+          "enum": [
+            "cube",
+            "sphere",
+            "cylinder",
+            "capsule"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "plane",
+          "description": "Flat, facing up (Y), 1 × 1.",
+          "type": "string"
+        }
+      ]
+    },
+    "RigidBody": {
+      "additionalProperties": false,
+      "description": "A body in the physics world.",
+      "properties": {
+        "angular_damping": {
+          "default": 0.05000000074505806,
+          "format": "float",
+          "type": "number"
+        },
+        "can_sleep": {
+          "default": true,
+          "description": "May rest (stop simulating) when still.",
+          "type": "boolean"
+        },
+        "ccd": {
+          "default": false,
+          "description": "Continuous collision detection, for fast small bodies.",
+          "type": "boolean"
+        },
+        "gravity_scale": {
+          "default": 1.0,
+          "description": "1 is normal gravity, 0 floats.",
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/$defs/BodyKind",
+          "default": "dynamic"
+        },
+        "linear_damping": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "lock_rotation": {
+          "default": false,
+          "description": "Never rotates (upright characters, crates that slide).",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Shape": {
+      "description": "A collision shape, in the entity's local space (before its scale).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "half_extents": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "type": {
+              "const": "box",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "half_extents"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "const": "sphere",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Along the Y axis.",
+          "properties": {
+            "half_height": {
+              "format": "float",
+              "type": "number"
+            },
+            "radius": {
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "const": "capsule",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "half_height",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Along the Y axis.",
+          "properties": {
+            "half_height": {
+              "format": "float",
+              "type": "number"
+            },
+            "radius": {
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "const": "cylinder",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "half_height",
+            "radius"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Shape2d": {
+      "description": "A 2D collision shape, in the entity's local space (before its scale).",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "half_extents": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": {
+              "const": "box",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "half_extents"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "radius": {
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "const": "circle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Along the Y axis.",
+          "properties": {
+            "half_height": {
+              "format": "float",
+              "type": "number"
+            },
+            "radius": {
+              "format": "float",
+              "type": "number"
+            },
+            "type": {
+              "const": "capsule",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "half_height",
+            "radius"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Sky": {
+      "additionalProperties": false,
+      "description": "The background and soft ambient light (a static sky, tier A).",
+      "properties": {
+        "ambient": {
+          "default": 0.6000000238418579,
+          "description": "How much the sky lights the scene (0 = black shadows).",
+          "format": "float",
+          "type": "number"
+        },
+        "ground": {
+          "default": [
+            0.30000001192092896,
+            0.2800000011920929,
+            0.25999999046325684
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "horizon": {
+          "default": [
+            0.75,
+            0.8199999928474426,
+            0.8999999761581421
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "sun_disc": {
+          "default": true,
+          "description": "Draw the sun's disc in the direction of the directional light.",
+          "type": "boolean"
+        },
+        "top": {
+          "default": [
+            0.30000001192092896,
+            0.5,
+            0.8500000238418579
+          ],
+          "description": "sRGB colours overhead, at the horizon and below it.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SpawnShape": {
+      "description": "Where new particles appear, around the emitter.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "point",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "sphere",
+              "type": "string"
+            },
+            "radius": {
+              "format": "float",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "radius"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "half_extents": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "kind": {
+              "const": "box",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "half_extents"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A flat disc facing up (Y), e.g. a campfire base.",
+          "properties": {
+            "kind": {
+              "const": "disc",
+              "type": "string"
+            },
+            "radius": {
+              "format": "float",
+              "type": "number"
+            }
+          },
+          "required": [
+            "kind",
+            "radius"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Sprite": {
+      "additionalProperties": false,
+      "description": "An image drawn at its entity.",
+      "properties": {
+        "cell": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "flip_x": {
+          "default": false,
+          "type": "boolean"
+        },
+        "flip_y": {
+          "default": false,
+          "type": "boolean"
+        },
+        "grid": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Grid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Cut the image into a grid and show one cell."
+        },
+        "image": {
+          "default": "",
+          "description": "The image, relative to the project (`assets/...png`).",
+          "type": "string"
+        },
+        "order": {
+          "default": 0,
+          "description": "Higher draws on top.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "pivot": {
+          "default": [
+            0.5,
+            0.5
+          ],
+          "description": "Which point of the sprite sits on the entity (0–1; [0.5, 0.5] = centre).",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "pixels_per_unit": {
+          "default": 100.0,
+          "format": "float",
+          "type": "number"
+        },
+        "size": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "description": "Size in world units; [0, 0] = the image (or cell) at `pixels_per_unit`.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "tint": {
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "description": "RGBA 0–1 multiplied with the image.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "SpriteAnimation": {
+      "additionalProperties": false,
+      "description": "Plays clips on the entity's sprite.",
+      "properties": {
+        "clip": {
+          "default": "",
+          "description": "The clip playing (scripts switch it: \"idle\", \"run\", \"jump\").",
+          "type": "string"
+        },
+        "clips": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Clip"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "playing": {
+          "default": false,
+          "type": "boolean"
+        },
+        "time": {
+          "default": 0.0,
+          "description": "Seconds into the clip (kept by the engine).",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Surface": {
+      "additionalProperties": false,
+      "description": "Surface look (metallic-roughness PBR).",
+      "properties": {
+        "color": {
+          "default": [
+            0.800000011920929,
+            0.800000011920929,
+            0.800000011920929,
+            1.0
+          ],
+          "description": "sRGB RGBA, 0–1.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "emissive": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "description": "Glow, linear RGB (can exceed 1).",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "metallic": {
+          "default": 0.0,
+          "format": "float",
+          "type": "number"
+        },
+        "roughness": {
+          "default": 0.6000000238418579,
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "Tilemap": {
+      "additionalProperties": false,
+      "description": "A grid of square tiles.",
+      "properties": {
+        "grid": {
+          "$ref": "#/$defs/Grid",
+          "default": {
+            "columns": 0,
+            "rows": 0
+          }
+        },
+        "height": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "solid": {
+          "default": [],
+          "description": "Tile numbers that block movement.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "tile_size": {
+          "default": 0.0,
+          "description": "Tile size in world units.",
+          "format": "float",
+          "type": "number"
+        },
+        "tiles": {
+          "default": [],
+          "description": "`width × height` tile numbers, row by row from the top; 0 = empty.",
+          "items": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
+        "tileset": {
+          "default": "",
+          "description": "The tileset image and its grid; tile n is cell n − 1 (0 = empty).",
+          "type": "string"
+        },
+        "width": {
+          "default": 0,
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Transform": {
+      "additionalProperties": false,
+      "description": "Position, rotation (quaternion x, y, z, w) and scale relative to the parent.",
+      "properties": {
+        "rotation": {
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "scale": {
+          "default": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "translation": {
+          "default": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "UiText": {
+      "additionalProperties": false,
+      "description": "A HUD widget's text set from a script: put it on any entity\n(`engine.set(id, \"ui-text\", { widget: \"score\", text: \"Score: 3\" })`);\nthe player shows it on the HUD after the step.",
+      "properties": {
+        "text": {
+          "default": "",
+          "type": "string"
+        },
+        "visible": {
+          "default": true,
+          "description": "Hide the widget (and what is inside it) when false.",
+          "type": "boolean"
+        },
+        "widget": {
+          "default": "",
+          "description": "The widget's id in `ui/hud.ui.json`.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://bhippi.dev/schemas/scene.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "entities": {
+      "items": {
+        "$ref": "#/$defs/Entity"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "version",
+    "entities"
+  ],
+  "title": "Bhippi scene",
+  "type": "object"
+}

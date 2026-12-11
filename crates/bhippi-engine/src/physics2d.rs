@@ -38,6 +38,7 @@ pub enum Shape2d {
     },
 }
 
+/// The 2D collision shape and surface of a body (or a fixed shape on its own).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Collider2d {
@@ -90,6 +91,8 @@ pub enum CharacterMode {
     TopDown,
 }
 
+/// A 2D character moved by its `move-intent-2d`: a platformer runner with
+/// gravity and jumps, or a top-down walker.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Character2d {

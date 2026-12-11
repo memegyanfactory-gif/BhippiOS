@@ -11201,6 +11201,7 @@ name = "xtask"
 version = "0.1.21"
 dependencies = [
  "bhippi-formats",
+ "bhippi-game",
  "bhippi-installer",
  "bhippi-updater",
  "getrandom 0.3.4",

@@ -17,3 +17,4 @@ hex = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # `cargo xtask hdri`: bakes the studio HDRIs the 3D viewer ships with.
 bhippi-formats.workspace = true
+bhippi-game.workspace = true

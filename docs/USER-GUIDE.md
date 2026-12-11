@@ -81,6 +81,23 @@ The title bar's icons open side panes on the right (two can stack; drag the divi
 - **Claude's own voice in the terminal**: in a terminal-mode Claude chat (or after typing `claude` in a shell tab), run `/voice tap` to dictate with Claude's own voice: tap Space to start recording and tap it again to send. Claude Code opens the microphone itself (Windows' microphone access for desktop apps must be on) and needs a claude.ai sign-in. Its default hold mode watches for key repeats while Space is held; Bhippi passes repeats through, but tap mode has no warm-up and does not depend on them. A small hint above the terminal says this while Claude runs (× hides it).
 - **Browser**: see below.
 
+## Making games (Game pane)
+
+Bhippi has its own game engine. Open the **Game** pane from the top bar (the gamepad button); it plays the game in the folder of the chat in front.
+
+- **Start a game:** describe it in chat ("a 2D platformer with coins"), or pick a template in the Game pane's empty state: Runner (3D), Topple (3D physics), Platformer (2D) or Coin Hunt (2D top-down).
+- **Play:** the card at the top right has **Play**; while the game runs it shows **Pause**, **Step** (one frame) and **Stop**. Stop puts the scene back exactly as it was before you pressed Play. Keys, the mouse and touch reach the game when the picture has focus.
+- **Device:** the device button shapes the picture like a phone (portrait or landscape) or a tablet.
+- **More:** **Plan** (the game's plan with live ticks), **Console** (what scripts log, and errors), **Stats**, and **Export for Windows**.
+
+**How agents build games.** An agent first writes a plan (`plan.json`, shown as `PLAN.md` and in More › Plan): numbered requirements, phases with tasks and tests. Bigger games wait for you to approve the plan. Each phase's tests are approved by you and then locked: the agent cannot edit them, and the engine checks they are unchanged. Only the engine's own checks tick a box; a phase ends only when its gate passes (no project errors, tests passing, each requirement covered, a screenshot and docs). When you change your mind, the agent changes the plan first; changes that touch approved work wait for your **Approve** in the Plan panel.
+
+**QA level** (Settings › 3D & engine › Games): *Gate only*, *Standard* (default: the agent also checks every requirement) or *Thorough* (a second, read-only reviewer must sign off each phase).
+
+**Export:** More › Export for Windows (or ask the agent) makes a folder in *Documents\Bhippi games* with the game's `.exe` and its files. It runs on any Windows PC without Bhippi; zip the folder to share it.
+
+The engine reference agents use is in `docs/engine/reference/` (made with `cargo xtask engine-docs`).
+
 ## Browser
 
 - The Browser pane (title bar's globe, or "Open browser" in the palette) uses WebView2 tabs with a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.

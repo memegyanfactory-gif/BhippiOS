@@ -1,0 +1,240 @@
+{
+  "$defs": {
+    "Binding": {
+      "description": "One way to trigger an action.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "A keyboard key by name: \"space\", \"a\", \"left\", \"enter\", \"shift\".",
+          "properties": {
+            "device": {
+              "const": "key",
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "device",
+            "key"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Two keys as an axis: `negative` gives −1, `positive` +1.",
+          "properties": {
+            "device": {
+              "const": "key_axis",
+              "type": "string"
+            },
+            "negative": {
+              "type": "string"
+            },
+            "positive": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "device",
+            "negative",
+            "positive"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "\"left\", \"right\" or \"middle\".",
+          "properties": {
+            "button": {
+              "type": "string"
+            },
+            "device": {
+              "const": "mouse_button",
+              "type": "string"
+            }
+          },
+          "required": [
+            "device",
+            "button"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Mouse movement since the last frame on \"x\" or \"y\", scaled.",
+          "properties": {
+            "axis": {
+              "type": "string"
+            },
+            "device": {
+              "const": "mouse_axis",
+              "type": "string"
+            },
+            "scale": {
+              "default": 1.0,
+              "format": "float",
+              "type": "number"
+            }
+          },
+          "required": [
+            "device",
+            "axis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A gamepad button by its standard name: \"south\" (A), \"east\" (B),\n\"west\", \"north\", \"left_shoulder\", \"right_shoulder\", \"start\", \"select\",\n\"dpad_up\", \"dpad_down\", \"dpad_left\", \"dpad_right\".",
+          "properties": {
+            "button": {
+              "type": "string"
+            },
+            "device": {
+              "const": "gamepad_button",
+              "type": "string"
+            }
+          },
+          "required": [
+            "device",
+            "button"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A stick or trigger: \"left_x\", \"left_y\", \"right_x\", \"right_y\",\n\"left_trigger\", \"right_trigger\".",
+          "properties": {
+            "axis": {
+              "type": "string"
+            },
+            "dead_zone": {
+              "default": 0.15000000596046448,
+              "format": "float",
+              "type": "number"
+            },
+            "device": {
+              "const": "gamepad_axis",
+              "type": "string"
+            }
+          },
+          "required": [
+            "device",
+            "axis"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A screen zone (0–1 of the screen: x, y, width, height) held by a finger.",
+          "properties": {
+            "device": {
+              "const": "touch",
+              "type": "string"
+            },
+            "zone": {
+              "items": {
+                "format": "float",
+                "type": "number"
+              },
+              "maxItems": 4,
+              "minItems": 4,
+              "type": "array"
+            }
+          },
+          "required": [
+            "device",
+            "zone"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Dimension": {
+      "enum": [
+        "2d",
+        "3d"
+      ],
+      "type": "string"
+    },
+    "Quality": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "type": "string"
+    },
+    "Target": {
+      "enum": [
+        "windows",
+        "android",
+        "web",
+        "ios",
+        "macos"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://bhippi.dev/schemas/game.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`game.json` at the project root: what the game is and where it runs.",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "actions": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/Binding"
+        },
+        "type": "array"
+      },
+      "description": "Input actions and what triggers them (keys, mouse, gamepad, touch).",
+      "type": "object"
+    },
+    "dimension": {
+      "$ref": "#/$defs/Dimension"
+    },
+    "engine": {
+      "description": "The engine version the project was made with.",
+      "type": "string"
+    },
+    "name": {
+      "description": "The game's name, shown in windows and stores.",
+      "type": "string"
+    },
+    "quality": {
+      "$ref": "#/$defs/Quality",
+      "default": "medium"
+    },
+    "start_scene": {
+      "description": "The scene the game starts in, relative to the project root.",
+      "type": "string"
+    },
+    "targets": {
+      "items": {
+        "$ref": "#/$defs/Target"
+      },
+      "type": "array"
+    },
+    "version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "version",
+    "name",
+    "dimension",
+    "start_scene",
+    "targets",
+    "engine"
+  ],
+  "title": "GameFile",
+  "type": "object"
+}

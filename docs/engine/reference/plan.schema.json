@@ -1,0 +1,407 @@
+{
+  "$defs": {
+    "Amendment": {
+      "additionalProperties": false,
+      "description": "A change to the plan with its reason; waits for the user when it\ntouches an approved plan or a locked test.",
+      "properties": {
+        "changes": {
+          "description": "One line per change (\"G-R4 added\", \"tests/jump.test.ts changed\").",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/AmendmentState"
+        }
+      },
+      "required": [
+        "reason",
+        "changes",
+        "state"
+      ],
+      "type": "object"
+    },
+    "AmendmentState": {
+      "oneOf": [
+        {
+          "enum": [
+            "approved",
+            "declined"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "applied",
+          "description": "Applied at once (nothing approved or locked was touched).",
+          "type": "string"
+        },
+        {
+          "const": "waiting",
+          "description": "Waiting for the user's OK; the new plan is in `.bhippi/plan.pending.json`.",
+          "type": "string"
+        }
+      ]
+    },
+    "Art": {
+      "additionalProperties": false,
+      "properties": {
+        "lighting": {
+          "default": "",
+          "type": "string"
+        },
+        "palette": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "style": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "style"
+      ],
+      "type": "object"
+    },
+    "Blocker": {
+      "additionalProperties": false,
+      "description": "An item the agent is stuck on.",
+      "properties": {
+        "id": {
+          "description": "The requirement, phase, task or test.",
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "resolved": {
+          "default": false,
+          "description": "Cleared when the item moves on.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "Budgets": {
+      "additionalProperties": false,
+      "properties": {
+        "fps": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "texture_mb": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "triangles": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fps",
+        "triangles",
+        "texture_mb"
+      ],
+      "type": "object"
+    },
+    "ContentItem": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ContentSource"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "source"
+      ],
+      "type": "object"
+    },
+    "ContentSource": {
+      "enum": [
+        "library",
+        "make",
+        "provided"
+      ],
+      "type": "string"
+    },
+    "Phase": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "requirements": {
+          "default": [],
+          "description": "The requirement ids this phase serves.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "default": "todo"
+        },
+        "tasks": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Task"
+          },
+          "type": "array"
+        },
+        "tests": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/TestEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "PlanSize": {
+      "enum": [
+        "S",
+        "M",
+        "L"
+      ],
+      "type": "string"
+    },
+    "Requirement": {
+      "additionalProperties": false,
+      "description": "A testable sentence, numbered `G-R1`, `G-R2`, ….",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "default": "todo"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Status": {
+      "oneOf": [
+        {
+          "enum": [
+            "todo",
+            "doing",
+            "done",
+            "failed",
+            "blocked",
+            "needs_clarification"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "passed",
+          "description": "Set only by the engine's verifier.",
+          "type": "string"
+        }
+      ]
+    },
+    "Task": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "default": "todo"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "TestEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "The test file, such as `tests/coins.test.ts`.",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "locked": {
+          "default": false,
+          "description": "Locked after the user approved it (read-only to the agent).",
+          "type": "boolean"
+        },
+        "requirements": {
+          "default": [],
+          "description": "The requirement ids it checks.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sha256": {
+          "description": "The file's SHA-256 when it was locked; the gate fails if it changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/Status",
+          "default": "todo"
+        }
+      },
+      "required": [
+        "id",
+        "file"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://bhippi.dev/schemas/plan.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "`plan.json`: the plan ledger (engine plan §7.2–§7.3). Every\nrequirement, task and test has an id and a status; only the engine's\nverifier sets `passed` (enforced by the plan tools, G2.17–G2.19).",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "amendments": {
+      "description": "Changes to the plan, newest last (`game_plan_amend`).",
+      "items": {
+        "$ref": "#/$defs/Amendment"
+      },
+      "type": "array"
+    },
+    "approved": {
+      "default": false,
+      "description": "Whether the user approved the plan (M and L wait for it).",
+      "type": "boolean"
+    },
+    "art": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Art"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "blockers": {
+      "description": "Items the agent could not finish, and why (`game_blocker`).",
+      "items": {
+        "$ref": "#/$defs/Blocker"
+      },
+      "type": "array"
+    },
+    "budgets": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Budgets"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "content": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ContentItem"
+      },
+      "type": "array"
+    },
+    "open_questions": {
+      "default": [],
+      "description": "Items still marked NEEDS CLARIFICATION.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "phases": {
+      "items": {
+        "$ref": "#/$defs/Phase"
+      },
+      "type": "array"
+    },
+    "requirements": {
+      "items": {
+        "$ref": "#/$defs/Requirement"
+      },
+      "type": "array"
+    },
+    "size": {
+      "$ref": "#/$defs/PlanSize"
+    },
+    "structure": {
+      "default": [],
+      "description": "The exact folder tree and file names, one path per entry.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "summary": {
+      "description": "Three sentences: the game, its platforms, its controls.",
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "version",
+    "summary",
+    "size",
+    "requirements",
+    "phases"
+  ],
+  "title": "PlanFile",
+  "type": "object"
+}

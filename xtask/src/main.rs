@@ -18,6 +18,8 @@
 //! - `hdri`: bakes the 3D viewer's studio HDRIs from `assets/hdri/src/*.exr`.
 //! - `codemap [--check]`: writes `docs/CODEMAP.md`, the map of every crate and
 //!   file for AI agents (see `codemap`); `--check` fails when it is stale.
+//! - `engine-docs [--check]`: writes the agents' engine reference into
+//!   `docs/engine/reference/` from the engine itself (G2.25).
 //! - `tools`: fetches the helper packages Bhippi embeds (the TypeScript 7
 //!   checker) into `target/tools/` and checks their SHA-256 (needs `npm`).
 
@@ -46,8 +48,9 @@ fn main() -> ExitCode {
         Some("codemap") => codemap::run(&root(), &args[1..]),
         Some("hdri") => bake_hdri(&root()),
         Some("tools") => fetch_tools(&root()),
+        Some("engine-docs") => engine_docs(&root(), args.iter().any(|a| a == "--check")),
         _ => Err("usage: cargo xtask dist [--sign] [--skip-build] | keygen | sign <file>... | \
-                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools"
+                  release <version> [--dry-run] [--skip-checks] | icon | codemap [--check] | tools | engine-docs [--check]"
             .into()),
     };
     match result {
@@ -60,6 +63,62 @@ fn main() -> ExitCode {
 }
 
 type Result<T = ()> = std::result::Result<T, String>;
+
+/// `cargo xtask engine-docs`: the reference agents read (the same text
+/// `engine_docs` serves), so it can be read without Bhippi running.
+fn engine_docs(root: &Path, check: bool) -> Result {
+    let dir = root.join("docs/engine/reference");
+    let topics =
+        ["index", "components", "files", "scripts", "recipes", "game", "scene", "ui", "plan"];
+    let mut files: Vec<(String, String)> = Vec::new();
+    for t in topics {
+        let ext = if matches!(t, "game" | "scene" | "ui" | "plan") {
+            "schema.json"
+        } else if t == "scripts" {
+            "d.ts"
+        } else {
+            "md"
+        };
+        let name = if t == "scripts" { "engine.d.ts".to_string() } else { format!("{t}.{ext}") };
+        files.push((name, bhippi_game::docs::topic(t)));
+    }
+    let list = bhippi_game::docs::topic("components");
+    for line in list.lines() {
+        if let Some(name) = line.strip_prefix("- ").and_then(|l| l.split(':').next()) {
+            files.push((format!("components/{name}.md"), bhippi_game::docs::topic(name)));
+        }
+    }
+    let mut stale = Vec::new();
+    for (name, text) in &files {
+        let path = dir.join(name);
+        let text = format!("{}\n", text.trim_end());
+        if check {
+            if fs::read_to_string(&path).map(|t| t.replace("\r\n", "\n")).ok().as_deref()
+                != Some(text.as_str())
+            {
+                stale.push(name.clone());
+            }
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&path, text).map_err(|e| e.to_string())?;
+    }
+    if check && !stale.is_empty() {
+        return Err(format!(
+            "docs/engine/reference is stale ({}); run cargo xtask engine-docs",
+            stale.join(", ")
+        ));
+    }
+    println!(
+        "{} {} files in {}",
+        if check { "checked" } else { "wrote" },
+        files.len(),
+        dir.display()
+    );
+    Ok(())
+}
 
 /// The TypeScript checker package `bhippi-game` embeds (see its build.rs).
 const TS_PACKAGE: &str = "@typescript/typescript-win32-x64@7.0.2";
