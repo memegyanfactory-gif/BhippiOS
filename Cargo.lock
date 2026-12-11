@@ -869,9 +869,13 @@ dependencies = [
 name = "bhippi-game"
 version = "0.1.21"
 dependencies = [
+ "base64 0.22.1",
  "bhippi-engine",
  "bhippi-governor",
+ "bhippi-mcp",
  "flate2",
+ "image",
+ "schemars",
  "serde_json",
  "sha2 0.10.9",
 ]

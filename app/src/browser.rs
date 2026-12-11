@@ -178,6 +178,23 @@ fn start_mcp(
         }),
         apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
         mobile: Some(mobile),
+        // The game engine's tools (G2.18), on the folder of the chat calling.
+        extra: vec![{
+            let game_store = store.clone();
+            Arc::new(bhippi_game::agent::GameTools::new(
+                Arc::new(move |chat: &str| crate::mobile::chat_dir(&game_store, chat)),
+                Arc::new(|| {
+                    let exe =
+                        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bhippi.exe"));
+                    let mut options = bhippi_game::PlayerOptions::new(
+                        exe,
+                        bhippi_engine::control::Mode::Headless,
+                    );
+                    options.prefix = vec!["--player".into()];
+                    options
+                }),
+            )) as Arc<dyn bhippi_mcp::ToolSet>
+        }],
     });
     // New sessions are told which of these tools they have, so an agent
     // never sends the user to another app for computer use.

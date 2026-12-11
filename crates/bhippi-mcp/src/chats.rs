@@ -925,6 +925,8 @@ pub struct AllTools {
     pub apps: Option<crate::AppTools>,
     /// The Mobile pane's phone, once the user has opened that pane.
     pub mobile: Option<crate::MobileTools>,
+    /// More tool sets every chat gets (the game engine's tools).
+    pub extra: Vec<Arc<dyn ToolSet>>,
 }
 
 impl AllTools {
@@ -942,6 +944,9 @@ impl AllTools {
         .into_iter()
         .flatten()
         .collect();
+        let mut parts: Vec<String> = parts.into_iter().map(String::from).collect();
+        let caller = Caller { chat_id: Some(chat_id.to_string()), name: String::new() };
+        parts.extend(self.extra.iter().filter_map(|t| t.instructions(&caller)));
         (!parts.is_empty()).then(|| parts.join(" "))
     }
 }
@@ -960,6 +965,9 @@ impl ToolSet for AllTools {
         }
         if let Some(mobile) = &self.mobile {
             tools.extend(mobile.list(caller));
+        }
+        for extra in &self.extra {
+            tools.extend(extra.list(caller));
         }
         tools
     }
@@ -988,6 +996,9 @@ impl ToolSet for AllTools {
             return Some(output);
         }
         if let Some(output) = self.mobile.as_ref().and_then(|m| m.call(caller, name, args)) {
+            return Some(output);
+        }
+        if let Some(output) = self.extra.iter().find_map(|t| t.call(caller, name, args)) {
             return Some(output);
         }
         let browser = self.browser.as_ref()?;
@@ -2325,6 +2336,7 @@ mod tests {
             )),
             apps: Some(crate::AppTools::new(Arc::new(IdleApps), None)),
             mobile: None,
+            extra: Vec::new(),
         };
         let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
         let user_chat = s.store.lock().unwrap().create_chat(&project, "echo").unwrap();

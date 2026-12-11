@@ -21,3 +21,16 @@ pub mod world;
 
 pub use bhippi_formats::hdri;
 pub use viewer::{Frame, GIZMO_SIZE, Overlays, View, Viewer, built_in_environment};
+
+/// Every component a game scene can hold, registered by name (the player,
+/// the validator and the agent tools all use this one list).
+pub fn registry() -> world::Registry {
+    let mut r = world::Registry::new();
+    physics::register(&mut r);
+    physics2d::register(&mut r);
+    audio::register(&mut r);
+    particles::register(&mut r);
+    twod::register(&mut r);
+    render::register(&mut r);
+    r
+}

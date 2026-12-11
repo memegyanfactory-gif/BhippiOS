@@ -237,7 +237,7 @@ fn on_path(name: &str) -> bool {
 }
 
 /// The folder a chat works in (its worktree, or the project's folder).
-fn chat_dir(store: &SharedStore, chat_id: &str) -> Option<PathBuf> {
+pub(crate) fn chat_dir(store: &SharedStore, chat_id: &str) -> Option<PathBuf> {
     let project = {
         let store = store.lock().unwrap_or_else(PoisonError::into_inner);
         let chat = store.chat(chat_id).ok()??;

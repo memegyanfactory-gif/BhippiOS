@@ -318,13 +318,7 @@ pub fn run(args: Vec<String>) {
     let value =
         |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     let mode = value("--mode").as_deref().and_then(Mode::parse).unwrap_or(Mode::Headless);
-    let mut registry = Registry::new();
-    bhippi_engine::physics::register(&mut registry);
-    bhippi_engine::physics2d::register(&mut registry);
-    bhippi_engine::audio::register(&mut registry);
-    bhippi_engine::particles::register(&mut registry);
-    bhippi_engine::twod::register(&mut registry);
-    bhippi_engine::render::register(&mut registry);
+    let registry = bhippi_engine::registry();
     let frames = value("--frames").and_then(|name| {
         bhippi_engine::frames::FrameWriter::create(&name, MAX_FRAME.0, MAX_FRAME.1).ok()
     });
