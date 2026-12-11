@@ -689,6 +689,7 @@ Exit gate: the G1 acceptance list passes; owner checks the look on their own mod
 - [ ] **G2.4** `bhippi-player` binary: editor-hosted, headless, standalone modes; control protocol; crash restart.
 - [ ] **G2.5** Frame transport (G0.1 design) and input back-channel.
 - [ ] **G2.6** Fixed timestep, seeded RNG, frame stepping, state hash.
+  Implemented (2026-12-11): `crates/bhippi-engine/src/sim.rs`: `FixedClock` (fixed steps, at most 8 per frame, long stalls dropped, blend factor), `Rng` (our xoshiro256** seeded through splitmix64; `next_f64` for scripts' `Math.random`, unbiased `below`), `state_hash` (FNV-1a over the canonical scene text), `Sim` (systems at the fixed step, exact `step(n)`, `run_for`). Tests written (same seed → same hash after 10,000 steps, stepping exact, clock, random numbers); they run in the combined pass, then this box is ticked.
 - [ ] **G2.7** Physics bridge (rapier3d + rapier2d), colliders, raycasts, character controllers (3D, platformer, top-down).
 - [ ] **G2.8** Script host: QuickJS, sandbox limits, seeded APIs, `engine.d.ts` generation, hot reload with state kept.
 - [ ] **G2.9** Type-check + transpile pipeline (G0.6 decision); errors to the agent.

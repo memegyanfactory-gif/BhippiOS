@@ -4,6 +4,7 @@
 //! scene tree, change ticks, scenes as text; project file schemas and migrations).
 
 pub mod files;
+pub mod sim;
 pub mod viewer;
 pub mod world;
 
