@@ -5,6 +5,7 @@
 
 pub mod control;
 pub mod files;
+pub mod frames;
 pub mod sim;
 pub mod viewer;
 pub mod world;

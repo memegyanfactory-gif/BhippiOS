@@ -16,6 +16,10 @@ serde_json = { workspace = true, features = ["raw_value"] }
 # File schemas (G2.2), MIT.
 schemars = { version = "1.2", features = ["derive"] }
 
+[target.'cfg(windows)'.dependencies]
+# Frame transport: shared memory (G2.5).
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory"] }
+
 [dev-dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Golden images: perceptual comparison (G1.15).
