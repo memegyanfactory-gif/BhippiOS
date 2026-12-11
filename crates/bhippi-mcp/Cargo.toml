@@ -17,6 +17,7 @@ base64 = "0.22"
 async-channel.workspace = true
 
 [dev-dependencies]
+bhippi-adapters.workspace = true
 bhippi-store.workspace = true
 async-trait.workspace = true
 tokio.workspace = true

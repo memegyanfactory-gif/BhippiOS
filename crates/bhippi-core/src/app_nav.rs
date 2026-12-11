@@ -126,8 +126,12 @@ pub struct AppView {
     /// The projects window's focused chat and its project.
     pub project: Option<String>,
     pub chat: Option<String>,
+    /// The focused chat's id.
+    pub chat_id: Option<String>,
     /// Chats side by side in the projects window, left to right.
     pub panes: Vec<String>,
+    /// The same chats' ids.
+    pub pane_ids: Vec<String>,
     /// Side panes (Session, Diff, Files, Terminal, Browser), top to bottom.
     pub side_panes: Vec<String>,
     /// The Orchestrator bubble is open.
@@ -249,6 +253,7 @@ mod tests {
             panes: vec!["Venus".into(), "Mars".into()],
             side_panes: vec!["Diff".into()],
             orchestrator_open: true,
+            ..Default::default()
         };
         assert_eq!(
             view.describe(),

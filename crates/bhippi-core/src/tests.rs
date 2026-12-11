@@ -3234,3 +3234,93 @@ fn an_added_folder_reaches_the_agent_and_the_next_message_names_it() {
     assert!(last.ends_with("two"), "{last}");
     assert_eq!(h.core.chat_dirs(&h.target.chat_id), vec![dir]);
 }
+
+/// Plan U12.5: with awareness on, a project chat's message ends with the
+/// standing line (who it is, which chats are open), sent again only when it
+/// changed, never on a slash command; a new chat shows at once.
+#[test]
+fn project_chats_hear_what_is_open_when_it_changes() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.core.set_chat_awareness(true);
+    let me = lock(&h.store).chat(&h.target.chat_id).unwrap().unwrap();
+    let reply = |text: &str| {
+        let text = text.to_string();
+        move |e: &AgentEvent| matches!(e, AgentEvent::MessageDone { text: t, .. } if t.starts_with(&format!("Hello, {text}")))
+    };
+
+    h.send("one");
+    h.collect_until(reply("one"));
+    let first = lock(&received)[0].clone();
+    assert!(first.starts_with("one\n\n[Bhippi, live: you are "), "{first}");
+    assert!(
+        first.contains(&format!("This project has 1 chat: {} (you).", me.planet_name)),
+        "{first}"
+    );
+    assert!(!first.contains("chat_list"), "no tools without Bhippi's MCP server: {first}");
+
+    // Nothing changed: the line is not sent again.
+    h.send("two");
+    h.collect_until(reply("two"));
+    assert_eq!(lock(&received)[1], "two");
+
+    // A chat opened a moment ago is in the next message.
+    let other = lock(&h.store).create_chat(&me.project_id, "scripted").unwrap();
+    h.send("three");
+    h.collect_until(reply("three"));
+    let third = lock(&received)[2].clone();
+    assert!(third.contains("This project has 2 chats: "), "{third}");
+    assert!(third.contains(&format!("{} (idle)", other.planet_name)), "{third}");
+
+    // Slash commands go as typed.
+    h.send("/frobnicate now");
+    h.collect_until(reply("/frobnicate"));
+    assert_eq!(lock(&received)[3], "/frobnicate now");
+}
+
+#[test]
+fn without_awareness_messages_go_as_typed() {
+    let adapter = ScriptedAdapter::new(Script::Reply);
+    let received = adapter.received.clone();
+    let h = harness(adapter);
+    h.send("hi");
+    h.collect_until(|e| matches!(e, AgentEvent::MessageDone { .. }));
+    assert_eq!(lock(&received)[0], "hi");
+}
+
+/// Plan U12.8: after a switch of provider the new agent's session gets
+/// Bhippi's MCP server and the PEERS guidance (with the awareness rule),
+/// and its first message carries the standing line again.
+#[test]
+fn a_provider_switch_keeps_the_chat_tools_and_the_standing_line() {
+    let (mut h, other) = two_agents();
+    h.core.set_chat_awareness(true);
+    h.core.set_mcp_provider(Some(Arc::new(|chat_id: &str| {
+        vec![bhippi_protocol::McpServerRef {
+            name: "bhippi".into(),
+            url: format!("http://127.0.0.1:9/mcp/{chat_id}"),
+            headers: Vec::new(),
+            stdio: None,
+        }]
+    })));
+    h.send("Fix the login page");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let first = lock(&h.starts)[0].clone();
+    assert_eq!(first.mcp_servers.len(), 1);
+    assert!(first.instructions.as_deref().unwrap_or_default().contains("chat_list"));
+
+    h.target.agent_id = "other".into();
+    h.core.retarget(h.target.clone());
+    wait_until("the new agent to start", || lock(&other.starts).len() == 1);
+    let switched = lock(&other.starts)[0].clone();
+    assert_eq!(switched.mcp_servers.len(), 1, "the new provider has the tools too");
+    let rules = switched.instructions.unwrap_or_default();
+    assert!(rules.contains("never say a chat does not exist"), "{rules}");
+
+    h.send("Now add tests");
+    h.collect_until(is_status(ChatStatus::Idle));
+    let message = lock(&other.received)[0].clone();
+    assert!(message.contains("[Bhippi, live: you are "), "{message}");
+    assert!(message.contains("call chat_list or app_state first"), "{message}");
+}

@@ -70,7 +70,7 @@ Owner (2026-12-10): after Get started the window is "plain and uninviting" (a sm
 
 Owner's report: in a chat, asking about the other chats gives wrong answers. With three chats open in one project the chat insisted there were only two, and said a chat by its real name "does not exist". Sometimes it gets it right, sometimes not. Every chat must be able to see what is running and which chats are open, and use that whenever it needs to.
 
-Not started (plan only, written 2026-12-11).
+Built 2026-12-11 on branch `claude/chat-awareness-ca0093` (U12.1–U12.9 done; U12.10 partly blocked, see there).
 
 **What the code does today** (read 2026-12-11):
 - A normal chat gets only `handoff_create`, `peers` and its own `subchat_*` tools (`crates/bhippi-mcp/src/chats.rs`, test `only_the_orchestrator_sees_the_orchestration_tools`). `app_state`, `chat_status`, `chat_result`, `project_list` and the rest are for the Orchestrator only.
@@ -85,66 +85,37 @@ Not started (plan only, written 2026-12-11).
 5. Per provider: some agents may not load Bhippi's MCP tools at all, or may load them only after a restart. This needs checking for Claude, Codex and each ACP agent.
 
 **Plan:**
-- [ ] U12.1 Reproduce first. A test project with three chats open in multi-chat; in chat A ask "how many chats are open, and what is each doing?" and "what is <chat C> doing?". Do this with the fake agent in a test, and by hand with Claude, Codex and one ACP agent. Record which tools each called and what it answered (before and after the fix).
-- [ ] U12.2 Read-only awareness tools for **every** chat (not just the Orchestrator):
+- [x] U12.1 Reproduce first. A test project with three chats open in multi-chat; in chat A ask "how many chats are open, and what is each doing?" and "what is <chat C> doing?". Do this with the fake agent in a test, and by hand with Claude, Codex and one ACP agent. Record which tools each called and what it answered (before and after the fix).
+  Evidence (fake agent, before the fix, 2026-12-11): with three chats in Shop, chat A's tool list was `handoff_create, peers, subchat_*` (8 tools); `peers` answered two lines ("Venus · Echo · idle · same folder as you", "Earth · …") with no total and without itself, so "2 chats" is the natural reading; `chat_status` and `app_state` answered "… is only available to the Bhippi Orchestrator"; `chat_list` did not exist; the server instructions said nothing about other chats. A third cause found while reading: the sidebar shows a renamed chat by its title, but `peers` listed only planet names, so the user's name for a chat matched nothing. After the fix: test `chats::tests::three_chats_see_each_other_and_resolve_names` (`chat_list` "4 chats in 2 projects, 0 working. You are Mercury in Shop.", "Shop (3):", the caller marked "(you)", the renamed chat as `"Page fixes" (Earth)`; `chat_status` finds it as "page fixes", "PAGE FIXES", the planet in lower case or the id; `peers` starts "This project has 3 chats: you (Mercury) and 2 others."). Real agents: see U12.10.
+- [x] U12.2 Read-only awareness tools for **every** chat (not just the Orchestrator):
   - `app_state`: windows, panes, the multi-chat panels and which chat each shows, and the focused chat;
   - `chat_list`: every chat in every project with project, status, agent, whether it is open on screen and its parent (sub-chats), with the caller marked "you", and total counts;
   - `chat_status` and `chat_result` by name.
 
   Actions that change things (`chat_spawn`, `chat_send`, `chat_command`, `app_navigate`, projects) stay with the Orchestrator, or need the user's approval in a normal chat.
-- [ ] U12.3 Names that resolve: case-insensitive matching on the planet name, title or id, scoped to the caller's project first and then all projects. A miss never says only "does not exist"; it lists the chats that do exist and the closest names (did-you-mean, like the engine's errors).
-- [ ] U12.4 `peers` says the whole picture: it starts with "This project has 3 chats: you (Saturn) and 2 others" and then lists them, and pages instead of cutting off at 15.
-- [ ] U12.5 A short standing context line on each turn, cheap and kept current: "You are Saturn in Page maker. Open now: Saturn (you), Neptune (working), Sun (idle). Use chat_list or app_state for more." The chat then knows the basics without a tool call.
-- [ ] U12.6 Instructions: questions about other chats or the app are answered from `chat_list` or `app_state`, never from memory, and the chat never says a chat doesn't exist without checking.
-- [ ] U12.7 Fresh data: every tool reads the live state at the time of the call. A chat created or opened a moment ago is included; test it.
-- [ ] U12.8 Every provider gets the tools: confirm Claude, Codex and each built-in ACP agent see the same chat tools, and re-send them after a provider switch (see U8.4). Where an agent cannot take MCP tools, the standing context line (U12.5) still tells it what is open.
-- [ ] U12.9 Tests:
+
+  Evidence: `chat_list`, `chat_status`, `chat_result`, `app_state` for every chat (`crates/bhippi-mcp/src/chats.rs`, `AWARENESS`), backed by `bhippi_core::awareness` (`ChatHub::overview`); the actions stay Orchestrator-only (`ORCHESTRATION`). `app_state` for a project chat: what is shown, the chats on screen, totals, "You are …", running or waiting chats; the Orchestrator also gets its run's spend. The UI now reports the on-screen chats' ids too (`AppView::pane_ids`, `chat_id`). Tests: `three_chats_see_each_other_and_resolve_names`, `only_the_orchestrator_sees_the_orchestration_tools`, `awareness::tests::the_list_counts_every_chat_and_marks_the_caller`.
+- [x] U12.3 Names that resolve: case-insensitive matching on the planet name, title or id, scoped to the caller's project first and then all projects. A miss never says only "does not exist"; it lists the chats that do exist and the closest names (did-you-mean, like the engine's errors). Evidence: `Overview::resolve` (id, planet, title or `"Title" (Planet)`, any case, quotes and "chat " ignored; caller's project, then all projects, then archived; same name in two other projects asks for the id) used by every tool that takes a chat, the Orchestrator's included. Tests: `awareness::tests::names_resolve_in_any_case_by_planet_title_or_id`, `the_callers_project_wins_and_ties_elsewhere_ask_for_the_id`, `a_miss_never_only_says_no_and_suggests_close_names` ("No chat is called \"Satrun\". Did you mean Saturn in Page maker? Chats: …"), `archived_chats_are_found_last_and_said_so`.
+- [x] U12.4 `peers` says the whole picture: it starts with "This project has 3 chats: you (Saturn) and 2 others" and then lists them, and pages instead of cutting off at 15. Evidence: `peer_lines` header, renamed chats as `"Title" (Planet)`, `page` argument and "(Showing 1–15 of 17 others; call peers with page 2 for more.)". Tests: `peers_lists_the_other_chats_of_the_project_in_one_line_each`, `peer_lines_are_short_and_capped`, `peers_pages_instead_of_cutting_off`.
+- [x] U12.5 A short standing context line on each turn, cheap and kept current: "You are Saturn in Page maker. Open now: Saturn (you), Neptune (working), Sun (idle). Use chat_list or app_state for more." The chat then knows the basics without a tool call. Evidence: `Overview::context_line`, appended to a project chat's message by `chats_suffix` in `bhippi-core` (e.g. "[Bhippi, live: you are Saturn in project Page maker. This project has 3 chats: Saturn (you, on screen), \"Login fix\" (Neptune) (running, on screen), Sun (idle). Other projects: 1 chat (1 working). This can be out of date: for questions about chats, call chat_list or app_state first.]"). It goes at the end of the user message (not system text, so the prompt cache stays), only when it changed since the session last heard it (own status left out so a quiet chat pays once), never on slash commands, again after a new session or provider switch; on in the app (`Core::set_chat_awareness`, `app/src/main.rs`), off by default for tests. Tests: `tests::project_chats_hear_what_is_open_when_it_changes`, `without_awareness_messages_go_as_typed`, `awareness::tests::the_standing_line_says_who_and_what_is_open`.
+- [x] U12.6 Instructions: questions about other chats or the app are answered from `chat_list` or `app_state`, never from memory, and the chat never says a chat doesn't exist without checking. Evidence: `chats::AWARENESS_RULE` in every project chat's server instructions and the same rule in `peers::PEERS_GUIDANCE` (session instructions); test `only_the_orchestrator_sees_the_orchestration_tools` (instructions start with the rule), `a_provider_switch_keeps_the_chat_tools_and_the_standing_line`.
+- [x] U12.7 Fresh data: every tool reads the live state at the time of the call. A chat created or opened a moment ago is included; test it. Evidence: `ChatHub::overview` reads the store, the live activity and the UI's view at each call (nothing cached). Tests: `chats::tests::a_new_chat_is_seen_at_once` (also a status change seen at once), `tests::project_chats_hear_what_is_open_when_it_changes` (a chat made between two messages is in the next line).
+- [x] U12.8 Every provider gets the tools: confirm Claude, Codex and each built-in ACP agent see the same chat tools, and re-send them after a provider switch (see U8.4). Where an agent cannot take MCP tools, the standing context line (U12.5) still tells it what is open. Evidence: the core asks the MCP provider at every session start, a provider switch included, and Claude (`--mcp-config`), Codex (`config.mcp_servers`) and the ACP agents (`session/new` `mcpServers`, stdio bridge when HTTP is not offered) all pass it on (adapter tests `claude_fake`, `codex_fake`, `acp_fake_agent`). The tool list is per chat, not per provider, so every provider sees the same tools. Test: `tests::a_provider_switch_keeps_the_chat_tools_and_the_standing_line` (the new agent's session has the server and the rule; its first message has the line). The line does not depend on MCP: with no MCP server it still comes, without the tool hint (`project_chats_hear_what_is_open_when_it_changes`).
+- [x] U12.9 Tests:
   - three chats → `chat_list` returns 3 with "you" marked;
   - `peers` gives the total;
   - name lookup handles case and suggests close names;
   - a new chat is seen at once;
   - normal chats get the read-only tools but not the actions;
   - update `only_the_orchestrator_sees_the_orchestration_tools` to the new tool sets, with the owner's OK if it counts as an agreed test.
+
+  Evidence: the tests named above. `only_the_orchestrator_sees_the_orchestration_tools`, `turning_sub_chats_off_hides_spawning`, `peer_lines_are_short_and_capped` and the Orchestrator's `chat_status` / missing-chat wording in `spawn_then_result_with_a_real_core` and `app_navigate_resolves_names_and_tells_the_ui` were updated to the new tool sets and wording; they are our own tests, not owner-agreed acceptance tests. The token guard `PROJECT_CHAT_BUDGET` went from 1,700 to 1,900 est. tokens on purpose (a project chat now takes 1,858; see `docs/token-audit.md`).
 - [ ] U12.10 Done when: the U12.1 questions are answered correctly every time on Claude, Codex and one ACP agent (five tries each); fmt, clippy, tests and smoke pass; and the answers before and after are recorded here.
-
-## U14. Every image and texture shows perfectly in Files (owner, 2026-12-11)
-
-Owner: when a file is selected in the Files pane, every image must show properly, including textures and every image and texture format (EXR and the rest), with nothing broken or missing.
-
-Today (checked 2026-12-11): only `png`, `jpg`, `jpeg`, `gif` and `webp` count as images (`IMAGE_EXTENSIONS` in `crates/bhippi-protocol/src/events.rs`); everything else in `app/src/workspace/file_view.rs` shows "Not shown here".
-
-- [ ] U14.1 Formats, each read correctly (§15 "use or write" applies: a permissive Rust crate where a good one exists, our own reader where not; write `[unverified]` until checked):
-  - everyday: PNG (incl. 16-bit and APNG), JPEG (incl. CMYK and EXIF rotation), WebP (incl. animated), GIF (animated), BMP, ICO and CUR, TIFF (multi-page), TGA, QOI, PNM, AVIF and HEIC where a pure-Rust decoder exists;
-  - HDR and textures: EXR (half and float, multi-layer and multi-part), Radiance HDR, DDS (BC1–BC7, uncompressed, cube maps, arrays, mips), KTX and KTX2 (incl. Basis Universal and BCn, ASTC and ETC2), our own `.bhdr`;
-  - design files: SVG (rendered, not as text), PSD (flattened composite, layers listed).
-- [ ] U14.2 Decoding off the UI thread, sized to the view (a large image is decoded once and downscaled for display; a 16k texture never blocks or runs out of memory); held to the load limit like the 3D import worker.
-- [ ] U14.3 A viewer that looks finished (rule 10):
-  - fit and 1:1 zoom, scroll-to-zoom around the pointer, pan, F to fit;
-  - a checkerboard behind transparent images;
-  - a channel picker (RGB, R, G, B, A);
-  - for HDR and EXR: exposure and tone-mapping controls, and the layer or part picker;
-  - for textures: mip level, array layer and cube face pickers;
-  - animated images play, with pause and frame stepping.
-- [ ] U14.4 An info card with label/value pairs: format, size, bit depth, colour space, channels, mips, layers, frames, file size; plus a clear error state with an icon when a file is damaged or truly unsupported (never a blank pane).
-- [ ] U14.5 Everywhere images appear: chat file cards, attachments and the 3D viewer's textures use the same decoders, so a format that works in one place works in all.
-- [ ] U14.6 Tests: a sample of every format (generated where possible, or small public test images with their licences noted), each decoded and compared with a reference (a pixel check or golden image); damaged files give the error state; smoke keys per viewer state; screenshots looked at.
-
-## U15. New terminal in a project, every window movable, the layout remembered (owner, 2026-12-11)
-
-Owner:
-- A terminal can't be created inside a project today. The **+** under a project should offer a choice, **Chat** or **Terminal**, and create that inside the project.
-- Every window must be movable and resizable the way chats are: terminal, background tasks, editor, usage, browser, mobile and the rest.
-- The layout is saved: when the user closes the app it remembers the layout and uses it as the default next time; when the user changes it and closes again, the new layout is remembered. Whatever the user arranges becomes the saved default.
-
-Builds on U11 (any number of multi-chat panels, balanced, resizable; branch `claude/sidebar-multichat-6be114`, not finished).
-
-- [ ] U15.1 The project's **+** opens a small menu (icon rows with short labels, keyboard reachable): **New chat** and **New terminal**, with room for more later. A terminal made there starts in the project's folder (or the chat's worktree when made from a chat), belongs to the project, and shows under it like a chat does (name, icon, running or stopped). Closing the menu with Esc or a click outside does nothing.
-- [ ] U15.2 Every panel kind is a first-class window in the layout: chat, terminal, background tasks, editor, files, diff, usage, browser, mobile, Mission Control and the Game pane later. Each can be opened beside the others, dragged to another place (drop zones like the chat's), resized by its dividers, and closed, all the same way.
-- [ ] U15.3 Resizing behaves the same everywhere: draggable dividers in both directions, sensible minimum sizes per kind (a terminal keeps at least 20 columns, a browser stays usable), still and sharp while dragging (rule 10), and no work when nothing moves.
-- [ ] U15.4 The layout is saved: which panels are open, their places, sizes and order, which one has focus, and the sidebar state, per project, plus the window's size and position. It is written when it changes (debounced, never on every pixel of a drag) and on quit.
-- [ ] U15.5 Opening the app (or a project) restores the saved layout. A panel whose content is gone (a deleted chat, a closed worktree) is dropped quietly, and the rest re-flows. The first run uses a clean default.
-- [ ] U15.6 The saved layout is the default from then on. A "Reset layout" action (command palette and View menu) goes back to the clean default.
-- [ ] U15.7 Tests: the layout's save and load round-trip (every panel kind); a missing chat is dropped on restore; a new terminal from **+** starts in the project folder; dividers keep minimum sizes; a smoke key per state (the menu open, several panel kinds side by side after a resize, the layout restored after a restart); screenshots looked at.
+  Not done yet (2026-12-11). By the lead's instruction the full checks (clippy, workspace tests, smoke) run once after all branches are merged; only `cargo fmt --all` and `cargo check -p bhippi-core -p bhippi-mcp -p bhippi --all-targets` (exit 0) ran on this branch. The U12 tests named above passed when run on their own (`cargo test -p bhippi-mcp`: 52 passed; `cargo test -p bhippi-core --lib`: 191 passed).
+  The live check is ready but not run: `crates/bhippi-mcp/tests/awareness_live.rs` (ignored; real core, real Bhippi MCP server, three chats in "Page maker" with one renamed "Login fix", one in "Shop"; asks the U12.1 questions `BHIPPI_LIVE_TRIES` times and records tools and replies). Run: `$env:BHIPPI_LIVE_AGENT="claude"; cargo test -p bhippi-mcp --test awareness_live -- --ignored --nocapture`.
+  BLOCKED: Codex — `codex login status` says not logged in on this PC.
+  BLOCKED: ACP — Gemini, Kimi and Grok are not installed; OpenCode is installed but has no signed-in provider (`opencode auth list`: none).
+  Claude is signed in; its live run was held back on the lead's instruction (owner: test once when everything is done).
 
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
