@@ -177,25 +177,21 @@ impl PlayerHost {
         if !self.pending.is_empty() {
             return Some(self.pending.remove(0));
         }
-        loop {
-            match self.lines.recv_timeout(timeout) {
-                Ok(Line::Event(e)) => {
-                    if matches!(e, Event::Loaded { .. } | Event::State { .. }) {
-                        self.restarts_in_a_row = 0;
-                    }
-                    return Some(e);
+        match self.lines.recv_timeout(timeout) {
+            Ok(Line::Event(e)) => {
+                if matches!(e, Event::Loaded { .. } | Event::State { .. }) {
+                    self.restarts_in_a_row = 0;
                 }
-                Ok(Line::Garbage(text)) => {
-                    return Some(Event::Log { text: format!("player: {text}") });
-                }
-                Ok(Line::Gone) | Err(RecvTimeoutError::Disconnected) => {
-                    if self.quitting {
-                        return None;
-                    }
-                    return Some(self.restart());
-                }
-                Err(RecvTimeoutError::Timeout) => return None,
+                Some(e)
             }
+            Ok(Line::Garbage(text)) => Some(Event::Log { text: format!("player: {text}") }),
+            Ok(Line::Gone) | Err(RecvTimeoutError::Disconnected) => {
+                if self.quitting {
+                    return None;
+                }
+                Some(self.restart())
+            }
+            Err(RecvTimeoutError::Timeout) => None,
         }
     }
 

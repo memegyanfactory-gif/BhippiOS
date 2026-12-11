@@ -203,7 +203,7 @@ pub(super) fn exr_decode(b: &[u8], part: u32) -> Result<Surface, PictureError> {
         }
     }
     let mut out = vec![0f32; n * 4];
-    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+    for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         for c in 0..3 {
             px[c] = slots[c].as_ref().map_or(0.0, |v| v[i]);
         }

@@ -429,7 +429,7 @@ impl ScriptHost {
                     Some(f) => f.call::<_, Value>(())?,
                     None => value,
                 };
-                Ok(ctx.json_stringify(value)?.map(|s| s.to_string()).transpose()?)
+                ctx.json_stringify(value)?.map(|s| s.to_string()).transpose()
             };
             run().map_err(|e| script_error(&ctx, e, file))
         });

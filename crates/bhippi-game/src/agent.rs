@@ -22,12 +22,17 @@ use crate::{PlayerHost, PlayerOptions};
 /// Standing guidance for chats that have the game tools (G2.22 makes it full).
 pub const GUIDANCE: &str = crate::guidance::SHORT;
 
+/// The folder a chat works in, by chat id.
+pub type FolderOf = Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>;
+/// How to start a player.
+pub type PlayerFactory = Arc<dyn Fn() -> PlayerOptions + Send + Sync>;
+
 /// What the tools need from the app.
 pub struct GameTools {
     /// The folder the chat works in.
-    folder_of: Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>,
+    folder_of: FolderOf,
     /// How to start a headless player (the app starts itself with `--player`).
-    player: Arc<dyn Fn() -> PlayerOptions + Send + Sync>,
+    player: PlayerFactory,
     /// The QA level from Settings (0–2); 1 until the app sets it.
     qa_level: Arc<dyn Fn() -> u32 + Send + Sync>,
     /// Starts a read-only reviewer sub-chat under a chat with a brief;
@@ -109,10 +114,7 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
 }
 
 impl GameTools {
-    pub fn new(
-        folder_of: Arc<dyn Fn(&str) -> Option<PathBuf> + Send + Sync>,
-        player: Arc<dyn Fn() -> PlayerOptions + Send + Sync>,
-    ) -> Self {
+    pub fn new(folder_of: FolderOf, player: PlayerFactory) -> Self {
         Self {
             folder_of,
             player,

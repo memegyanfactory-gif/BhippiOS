@@ -36,10 +36,12 @@ fn every_template_passes_its_own_tests_with_the_no_input_control() {
 }
 
 /// Steps a project `frames` with one held action; the final state hash.
-fn hash_after(dir: &PathBuf, seed: u64, frames: u64, action: Option<(&str, f32)>) -> u64 {
+fn hash_after(dir: &std::path::Path, seed: u64, frames: u64, action: Option<(&str, f32)>) -> u64 {
     let mut h = PlayerHost::spawn(player()).unwrap();
-    let _ = h
-        .request(Command::Load { project: dir.clone(), seed: Some(seed) }, Duration::from_secs(30));
+    let _ = h.request(
+        Command::Load { project: dir.to_path_buf(), seed: Some(seed) },
+        Duration::from_secs(30),
+    );
     if let Some((a, v)) = action {
         h.send(Command::Input { action: a.into(), value: v }).unwrap();
     }

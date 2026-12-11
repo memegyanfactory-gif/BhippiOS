@@ -20,9 +20,14 @@ use bhippi_engine::sim::Sim;
 use bhippi_engine::world::{EngineError, Registry, World};
 
 enum Physics {
-    Two(Physics2d),
-    Three(Physics3d),
+    Two(Box<Physics2d>),
+    Three(Box<Physics3d>),
 }
+
+/// One call to `step`: the scripts' log lines and the input seen (action, value, frame).
+pub type StepOutput = (Vec<String>, Vec<(String, f32, u64)>);
+/// A test's `frames` and `inputs` (frame, action, value).
+pub type TestSpec = (u64, Vec<(u64, String, f32)>);
 
 pub struct Runtime {
     pub sim: Sim,
@@ -99,8 +104,8 @@ impl Runtime {
             load_one(&mut scripts, project, &file)?;
         }
         let physics = match dimension {
-            Dimension::TwoD => Physics::Two(Physics2d::default()),
-            Dimension::ThreeD => Physics::Three(Physics3d::default()),
+            Dimension::TwoD => Physics::Two(Box::default()),
+            Dimension::ThreeD => Physics::Three(Box::default()),
         };
         Ok(Self {
             sim: Sim::new(world, seed, 60),
@@ -129,7 +134,7 @@ impl Runtime {
         frames: u64,
         new_input: Vec<(String, f32)>,
         device_events: Vec<DeviceEvent>,
-    ) -> Result<(Vec<String>, Vec<(String, f32, u64)>), EngineError> {
+    ) -> Result<StepOutput, EngineError> {
         let dt = self.sim.clock.step().as_secs_f32();
         let mut logs = Vec::new();
         let mut seen = Vec::new();
@@ -201,7 +206,7 @@ impl Runtime {
         &mut self,
         registry: &bhippi_engine::world::Registry,
         file: &str,
-    ) -> Result<(u64, Vec<(u64, String, f32)>), EngineError> {
+    ) -> Result<TestSpec, EngineError> {
         load_one(&mut self.scripts, &self.project, file)?;
         let frames = self
             .scripts

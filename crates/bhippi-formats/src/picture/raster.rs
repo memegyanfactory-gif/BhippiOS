@@ -162,7 +162,7 @@ pub(super) fn frames(
         };
         let (n, d) = frame.delay().numer_denom_ms();
         // Browsers show 0–10 ms frame delays at 100 ms.
-        let mut delay_ms = if d == 0 { 100 } else { n / d };
+        let mut delay_ms = n.checked_div(d).unwrap_or(100);
         if delay_ms <= 10 {
             delay_ms = 100;
         }
@@ -383,7 +383,7 @@ pub(super) fn tiff_page(b: &[u8], page: u32) -> Result<Surface, PictureError> {
     let n = (w * h) as usize;
     let per = samples.len() / n.max(1);
     let mut out = vec![0f32; n * 4];
-    for (i, px) in out.chunks_exact_mut(4).enumerate() {
+    for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let s = &samples[i * per..(i + 1) * per];
         let rgba = match (ct, per) {
             (C::CMYK(_), 4..) => {

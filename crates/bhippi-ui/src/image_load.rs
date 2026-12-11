@@ -55,7 +55,7 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Arc<RenderImage>, ImageCache
     let Pixels::Rgba8(mut rgba) = thumb.pixels else {
         return Err(ImageCacheError::Asset("unexpected pixel form".into()));
     };
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
     let pixels = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba)

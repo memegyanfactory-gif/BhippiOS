@@ -119,19 +119,19 @@ pub fn render(surface: &Surface, look: &Look) -> Vec<u8> {
     // 16-bit values only need picking, so they go straight through.
     match &surface.pixels {
         Pixels::Rgba8(p) => {
-            for (o, i) in out.chunks_exact_mut(4).zip(p.chunks_exact(4)) {
+            for (o, i) in out.as_chunks_mut::<4>().0.iter_mut().zip(p.as_chunks::<4>().0) {
                 pick(o, [i[0], i[1], i[2], i[3]], look.channel);
             }
         }
         Pixels::Rgba16(p) => {
-            for (o, i) in out.chunks_exact_mut(4).zip(p.chunks_exact(4)) {
+            for (o, i) in out.as_chunks_mut::<4>().0.iter_mut().zip(p.as_chunks::<4>().0) {
                 let v = [i[0], i[1], i[2], i[3]].map(|c| ((u32::from(c) + 128) / 257) as u8);
                 pick(o, v, look.channel);
             }
         }
         Pixels::RgbaF32(p) => {
             let gain = 2f32.powf(look.exposure);
-            for (o, i) in out.chunks_exact_mut(4).zip(p.chunks_exact(4)) {
+            for (o, i) in out.as_chunks_mut::<4>().0.iter_mut().zip(p.as_chunks::<4>().0) {
                 let map = |c: f32| {
                     let c = if c.is_finite() { c } else { 0.0 };
                     to_u8(linear_to_srgb(look.tone.apply(c * gain)))

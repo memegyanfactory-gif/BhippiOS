@@ -42,7 +42,7 @@ pub(super) fn svg_decode(b: &[u8], max_side: u32) -> Result<Surface, PictureErro
     );
     // tiny-skia keeps premultiplied alpha; ours is straight.
     let mut rgba = pixmap.take();
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a != 0 && a != 255 {
             for c in &mut px[..3] {

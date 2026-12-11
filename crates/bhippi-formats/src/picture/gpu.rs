@@ -401,7 +401,7 @@ pub(super) fn decode(
         }
         Texel::R11G11B10F | Texel::Rgb9E5 => {
             let mut out = vec![0f32; n * 4];
-            for (i, px) in out.chunks_exact_mut(4).enumerate() {
+            for (i, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let v = u32::from_le_bytes(data[i * 4..i * 4 + 4].try_into().expect("4"));
                 let rgb = if texel == Texel::R11G11B10F {
                     [
@@ -457,7 +457,7 @@ pub(super) fn decode(
             r.map_err(damaged)?;
             // The crate writes BGRA in a little-endian u32.
             let mut out = vec![0u8; n * 4];
-            for (o, v) in out.chunks_exact_mut(4).zip(&buf) {
+            for (o, v) in out.as_chunks_mut::<4>().0.iter_mut().zip(&buf) {
                 let [b, g, r, a] = v.to_le_bytes();
                 o.copy_from_slice(&[r, g, b, a]);
             }

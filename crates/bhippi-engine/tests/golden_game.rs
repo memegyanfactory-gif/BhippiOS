@@ -106,8 +106,8 @@ fn scene_2d(dir: &Path) -> World {
     for x in 0..16 {
         tiles[2 * 16 + x] = 1;
     }
-    for x in 5..9 {
-        tiles[x] = 2;
+    for t in &mut tiles[5..9] {
+        *t = 2;
     }
     let map =
         put(&mut w, "level", Transform { translation: [-8.0, -2.0, 0.0], ..Default::default() });

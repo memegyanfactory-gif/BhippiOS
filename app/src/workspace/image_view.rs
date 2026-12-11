@@ -680,6 +680,8 @@ enum Decoded {
     Frames(Vec<Frame>),
 }
 
+// One value per opened file, moved once from the worker thread: its size does not matter.
+#[allow(clippy::large_enum_variant)]
 enum Opened {
     Ready { worker: Arc<Mutex<PictureWorker>>, info: Info, picture: Result<Decoded, Problem> },
     Failed(Problem),

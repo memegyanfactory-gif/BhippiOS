@@ -520,7 +520,11 @@ fn vk_texel(f: u32) -> Option<(Texel, bool)> {
         156 => t(Texel::EacRg11 { signed: true }),
         157..=184 => {
             let (w, h) = ASTC[((f - 157) / 2) as usize];
-            if (f - 157) % 2 == 0 { t(Texel::Astc { w, h }) } else { s(Texel::Astc { w, h }) }
+            if (f - 157).is_multiple_of(2) {
+                t(Texel::Astc { w, h })
+            } else {
+                s(Texel::Astc { w, h })
+            }
         }
         _ => None,
     }
@@ -722,7 +726,9 @@ pub(super) fn basis_decode(b: &[u8], sel: Selection) -> Result<Surface, PictureE
             return Err(damaged("the Basis data is cut short"));
         }
         Pixels::RgbaF32(
-            out.chunks_exact(2)
+            out.as_chunks::<2>()
+                .0
+                .iter()
                 .take(n * 4)
                 .map(|c| half::f16::from_le_bytes([c[0], c[1]]).to_f32())
                 .collect(),

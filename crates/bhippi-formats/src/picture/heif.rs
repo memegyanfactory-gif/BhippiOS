@@ -91,7 +91,7 @@ pub(super) fn heic_decode(b: &[u8]) -> Result<Surface, PictureError> {
         return Err(damaged("the HEIC pixels are cut short"));
     }
     let mut out = vec![0u8; n * 4];
-    for (i, o) in out.chunks_exact_mut(4).enumerate() {
+    for (i, o) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let s = &px[i * per..i * per + per];
         let rgba = match cs {
             C::RGB => [s[0], s[1], s[2], 255],
