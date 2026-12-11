@@ -84,6 +84,10 @@ impl Runtime {
         actions: ActionMap,
         speakers: bool,
     ) -> Result<Self, EngineError> {
+        let mut world = world;
+        if dimension == Dimension::TwoD {
+            bhippi_engine::twod::build_tile_colliders(&mut world);
+        }
         let mut scripts = ScriptHost::new(seed)?;
         for file in script_files(project) {
             load_one(&mut scripts, project, &file)?;
@@ -134,6 +138,10 @@ impl Runtime {
             match &mut self.physics {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
                 Physics::Three(p) => p.step(&mut self.sim.world, dt),
+            }
+            if matches!(self.physics, Physics::Two(_)) {
+                bhippi_engine::twod::animate(&mut self.sim.world, dt);
+                bhippi_engine::twod::follow(&mut self.sim.world, dt);
             }
             self.particles.step(&self.sim.world, dt);
             self.sim.step(1);

@@ -234,6 +234,7 @@ fn main() {
     bhippi_engine::physics2d::register(&mut registry);
     bhippi_engine::audio::register(&mut registry);
     bhippi_engine::particles::register(&mut registry);
+    bhippi_engine::twod::register(&mut registry);
     let mut player = Player { mode, registry, game: None, out: std::io::stdout() };
     player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
     if mode == Mode::Standalone {
