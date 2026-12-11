@@ -131,6 +131,39 @@ fn a_crashed_player_is_restarted_with_its_project() {
     std::fs::remove_dir_all(root).ok();
 }
 
+/// Scripts run inside the player, and a saved change hot-reloads in under
+/// 150 ms keeping the script's state (B25, engine part).
+#[test]
+fn scripts_run_and_hot_reload_keeps_their_state() {
+    let root = project("scripts");
+    let script = |text: &str| std::fs::write(root.join("scripts/counter.ts"), text).unwrap();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    script(
+        "export function onUpdate(state: { n?: number }) { state.n = (state.n ?? 0) + 1; engine.log(`a ${state.n}`); }\n",
+    );
+    let mut h = host(&[]);
+    load(&mut h, &root);
+    h.send(Command::Step { frames: 2 }).unwrap();
+    assert_eq!(next(&mut h), Event::Log { text: "a 1".into() });
+    assert_eq!(next(&mut h), Event::Log { text: "a 2".into() });
+    assert!(matches!(next(&mut h), Event::State { frame: 2, .. }));
+    script(
+        "export function onUpdate(state: { n?: number }) { state.n = (state.n ?? 0) + 1; engine.log(`b ${state.n}`); }\n",
+    );
+    h.send(Command::ReloadScript { file: "scripts/counter.ts".into() }).unwrap();
+    match next(&mut h) {
+        Event::Reloaded { file, ms } => {
+            assert_eq!(file, "scripts/counter.ts");
+            assert!(ms < 150.0, "reloaded in {ms:.1} ms (budget 150)");
+        }
+        other => panic!("{other:?}"),
+    }
+    h.send(Command::Step { frames: 1 }).unwrap();
+    assert_eq!(next(&mut h), Event::Log { text: "b 3".into() }, "new code, kept state");
+    h.quit();
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn commands_without_a_project_say_what_to_do() {
     let mut h = host(&[]);

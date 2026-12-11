@@ -17,12 +17,17 @@ use std::time::{Duration, Instant};
 
 use bhippi_engine::control::{Command, Event, Mode, Query, to_line};
 use bhippi_engine::files::{GameFile, Migrations, validate_project};
-use bhippi_engine::sim::{Sim, state_hash};
+use bhippi_engine::sim::state_hash;
 use bhippi_engine::world::{EngineError, Registry, load_scene, save_scene};
 
-/// The open game: its simulation and the scene to restore on Stop.
+mod runtime;
+use runtime::Runtime;
+
+/// The open game: its runtime and what Stop restores.
 struct Game {
-    sim: Sim,
+    rt: Runtime,
+    project: PathBuf,
+    dimension: bhippi_engine::files::kinds::Dimension,
     pristine: String,
     seed: u64,
     playing: bool,
@@ -64,8 +69,11 @@ impl Player {
         let world = load_scene(&scene_text, &self.registry, &game.start_scene)?;
         let pristine = save_scene(&world, &self.registry)?;
         let entities = world.len();
+        let rt = Runtime::start(project, world, seed, game.dimension)?;
         self.game = Some(Game {
-            sim: Sim::new(world, seed, 60),
+            rt,
+            project: project.to_path_buf(),
+            dimension: game.dimension,
             pristine,
             seed,
             playing: false,
@@ -77,22 +85,28 @@ impl Player {
 
     fn state(&mut self) -> Result<Event, EngineError> {
         let game = self.game.as_ref().ok_or_else(no_game)?;
-        let hash = state_hash(&game.sim.world, &self.registry)?;
-        Ok(Event::State { frame: game.sim.frame, playing: game.playing, hash })
+        let hash = state_hash(&game.rt.sim.world, &self.registry)?;
+        Ok(Event::State { frame: game.rt.sim.frame, playing: game.playing, hash })
     }
 
-    /// Runs `frames` steps, delivering waiting input on the first.
+    /// Runs `frames` steps, delivering waiting input on the first. A script
+    /// error pauses the game.
     fn step(&mut self, frames: u64) -> Result<(), EngineError> {
         let game = self.game.as_mut().ok_or_else(no_game)?;
         let inputs = std::mem::take(&mut game.inputs);
-        if frames > 0 {
-            game.sim.step(1);
-            let frame = game.sim.frame;
-            for (action, value) in inputs {
-                self.emit(&Event::InputSeen { action, value, frame });
+        let result = game.rt.step(&self.registry, frames, inputs);
+        let (logs, seen) = match result {
+            Ok(r) => r,
+            Err(e) => {
+                game.playing = false;
+                return Err(e);
             }
-            let game = self.game.as_mut().expect("still open");
-            game.sim.step(frames - 1);
+        };
+        for text in logs {
+            self.emit(&Event::Log { text });
+        }
+        for (action, value, frame) in seen {
+            self.emit(&Event::InputSeen { action, value, frame });
         }
         Ok(())
     }
@@ -120,10 +134,10 @@ impl Player {
                 Command::Stop => {
                     let game = self.game.as_mut().ok_or_else(no_game)?;
                     let world = load_scene(&game.pristine, &self.registry, "(restore)")?;
-                    game.sim = Sim::new(world, game.seed, 60);
+                    game.rt = Runtime::start(&game.project, world, game.seed, game.dimension)?;
                     game.playing = false;
                     game.inputs.clear();
-                    let hash = state_hash(&game.sim.world, &self.registry)?;
+                    let hash = state_hash(&game.rt.sim.world, &self.registry)?;
                     self.emit(&Event::Stopped { frame: 0, hash });
                 }
                 Command::Query { what: Query::State } => {
@@ -132,11 +146,15 @@ impl Player {
                 }
                 Command::Query { what: Query::Scene } => {
                     let game = self.game.as_ref().ok_or_else(no_game)?;
-                    let text = save_scene(&game.sim.world, &self.registry)?;
+                    let text = save_scene(&game.rt.sim.world, &self.registry)?;
                     self.emit(&Event::Scene { text });
                 }
                 Command::Input { action, value } => {
                     self.game.as_mut().ok_or_else(no_game)?.inputs.push((action, value));
+                }
+                Command::ReloadScript { file } => {
+                    let ms = self.game.as_mut().ok_or_else(no_game)?.rt.reload(&file)?;
+                    self.emit(&Event::Reloaded { file, ms });
                 }
                 Command::Quit => return Err(EngineError::new("quit", "", "")),
                 Command::Abort => {
@@ -168,7 +186,7 @@ impl Player {
     /// Real-time stepping while playing (editor mode).
     fn tick(&mut self, real: Duration) {
         let Some(game) = self.game.as_mut().filter(|g| g.playing) else { return };
-        let steps = game.sim.clock.advance(real);
+        let steps = game.rt.sim.clock.advance(real);
         if steps > 0
             && let Err(e) = self.step(u64::from(steps))
         {
@@ -187,7 +205,10 @@ fn main() {
     let value =
         |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     let mode = value("--mode").as_deref().and_then(Mode::parse).unwrap_or(Mode::Headless);
-    let mut player = Player { mode, registry: Registry::new(), game: None, out: std::io::stdout() };
+    let mut registry = Registry::new();
+    bhippi_engine::physics::register(&mut registry);
+    bhippi_engine::physics2d::register(&mut registry);
+    let mut player = Player { mode, registry, game: None, out: std::io::stdout() };
     player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
     if mode == Mode::Standalone {
         player.emit(&Event::Log {

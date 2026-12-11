@@ -1,0 +1,122 @@
+//! A running game inside the player: the simulation, its scripts and its
+//! physics, stepped together at the fixed step (scripts first, then
+//! physics), with the input actions currently held.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use bhippi_engine::files::kinds::Dimension;
+use bhippi_engine::physics::Physics3d;
+use bhippi_engine::physics2d::Physics2d;
+use bhippi_engine::script::ScriptHost;
+use bhippi_engine::script::transpile::transpile;
+use bhippi_engine::sim::Sim;
+use bhippi_engine::world::{EngineError, Registry, World};
+
+enum Physics {
+    Two(Physics2d),
+    Three(Physics3d),
+}
+
+pub struct Runtime {
+    pub sim: Sim,
+    scripts: ScriptHost,
+    physics: Physics,
+    /// Input actions and their current values (held until changed).
+    held: HashMap<String, f32>,
+    project: PathBuf,
+}
+
+/// The project's scripts (relative paths with `/`), in name order.
+fn script_files(project: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![PathBuf::from("scripts")];
+    while let Some(rel) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(project.join(&rel)) else { continue };
+        for e in entries.flatten() {
+            let child = rel.join(e.file_name());
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                stack.push(child);
+            } else if child.extension().is_some_and(|x| x == "ts")
+                && !child.to_string_lossy().ends_with(".d.ts")
+            {
+                out.push(child.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn load_one(scripts: &mut ScriptHost, project: &Path, file: &str) -> Result<(), EngineError> {
+    let source = std::fs::read_to_string(project.join(file))
+        .map_err(|e| EngineError::new("read_failed", file, e.to_string()))?;
+    let js = transpile(file, &source)?;
+    scripts.load(file, &js)
+}
+
+impl Runtime {
+    /// Starts a game on `world`: every script loaded, physics for its dimension.
+    pub fn start(
+        project: &Path,
+        world: World,
+        seed: u64,
+        dimension: Dimension,
+    ) -> Result<Self, EngineError> {
+        let mut scripts = ScriptHost::new(seed)?;
+        for file in script_files(project) {
+            load_one(&mut scripts, project, &file)?;
+        }
+        let physics = match dimension {
+            Dimension::TwoD => Physics::Two(Physics2d::default()),
+            Dimension::ThreeD => Physics::Three(Physics3d::default()),
+        };
+        Ok(Self {
+            sim: Sim::new(world, seed, 60),
+            scripts,
+            physics,
+            held: HashMap::new(),
+            project: project.to_path_buf(),
+        })
+    }
+
+    /// Runs `frames` fixed steps. New input applies from the first step and
+    /// is reported as seen on it. Returns the scripts' log lines and the
+    /// input seen (action, value, frame).
+    pub fn step(
+        &mut self,
+        registry: &Registry,
+        frames: u64,
+        new_input: Vec<(String, f32)>,
+    ) -> Result<(Vec<String>, Vec<(String, f32, u64)>), EngineError> {
+        let dt = self.sim.clock.step().as_secs_f32();
+        let mut logs = Vec::new();
+        let mut seen = Vec::new();
+        for i in 0..frames {
+            if i == 0 {
+                for (action, value) in &new_input {
+                    self.held.insert(action.clone(), *value);
+                }
+            }
+            logs.extend(self.scripts.update(&mut self.sim.world, registry, &self.held, dt)?);
+            match &mut self.physics {
+                Physics::Two(p) => p.step(&mut self.sim.world, dt),
+                Physics::Three(p) => p.step(&mut self.sim.world, dt),
+            }
+            self.sim.step(1);
+            if i == 0 {
+                let frame = self.sim.frame;
+                seen.extend(new_input.iter().map(|(a, v)| (a.clone(), *v, frame)));
+            }
+        }
+        Ok((logs, seen))
+    }
+
+    /// Reloads one script (its state is kept); returns how long it took in ms.
+    pub fn reload(&mut self, file: &str) -> Result<f64, EngineError> {
+        let started = Instant::now();
+        load_one(&mut self.scripts, &self.project, file)?;
+        Ok(started.elapsed().as_secs_f64() * 1e3)
+    }
+}

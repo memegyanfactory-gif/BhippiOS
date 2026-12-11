@@ -2,7 +2,7 @@
 
 **Status (2026-12-11): BUILDING.** G0 done; G1 15 of 16 (exit gate waits for the owner); G2 in progress: G2.0–G2.2 ticked, G2.3–G2.6 implemented and waiting for their test pass, G2.7 (physics) being written. §17.0 is the live table.
 Written 2026-12-09, rewritten 2026-12-10 after the owner's decisions and eight research passes.
-Added 2026-12-11: the production renderer (§13A, phases RT0–RT7), hair and fur (§13B, HR1–HR4), particles and effects (§13C, VX1–VX4), physics and simulation (§13D, PX1–PX5), how the agent sees (§6.4), the coverage map (§1.3) and the speed rules (§16.5).
+Added 2026-12-11: the production renderer (§13A, phases RT0–RT7), hair and fur (§13B, HR1–HR4), particles and effects (§13C, VX1–VX4), physics and simulation (§13D, PX1–PX5), dense geometry (§13E, VG0–VG5: our Nanite-class system), how the agent sees (§6.4), the coverage map (§1.3) and the speed rules (§16.5).
 Companion plans: [`docs/mac-plan.md`](mac-plan.md) (everything about macOS and iOS), [`docs/ui-fixes-plan.md`](ui-fixes-plan.md) (app polish done before engine work).
 
 How progress is shown: every piece of work in this file is a checkbox. `- [ ]` is not done, `- [x]` is done and verified (§0.3 says what "verified" means). The phase table in §17.0 is the one-glance summary. Open this file at any time to see exactly what is finished.
@@ -86,10 +86,11 @@ Each requirement has an ID. Phases refer to these IDs; a requirement is ticked o
 | R21 | Own production renderer in Rust: path tracer on CPU, GPU (CUDA when present) or both together; film features (caustics, volumes, hair, subsurface, AOVs, denoise, bloom); every setting reachable by agents | §13A | RT0–RT7 |
 | R22 | Full hair and fur system: grooming, simulation, real-time and final rendering, levels of detail down to phones | §13B | HR1–HR4 |
 | R23 | Advanced particles and effects: node graph, CPU and GPU, millions of particles, 2D and 3D, readable by agents | §13C | G2, VX1–VX4 |
+| R25 | Dense geometry: billions of triangles in real time with automatic detail, streaming, on every device tier, for raster and rays alike | §13E | VG0–VG5 |
 | R24 | Advanced physics and simulation: joints, ragdolls, cloth, ropes, soft bodies, vehicles, destruction, liquids, smoke and fire | §13D | G2, PX1–PX5 |
 
 - [ ] R1 · - [ ] R2 · - [ ] R3 · - [ ] R4 · - [ ] R5 · - [ ] R6 · - [ ] R7 · - [ ] R8 · - [ ] R9 · - [ ] R10
-- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21 · - [ ] R22 · - [ ] R23 · - [ ] R24
+- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21 · - [ ] R22 · - [ ] R23 · - [ ] R24 · - [ ] R25
 
 ### 1.2 Honest scale
 
@@ -112,6 +113,7 @@ The aim is one program that covers what people today use several for. This table
 | Physics, cloth, soft bodies, vehicles, destruction | §13D | PX1–PX3 |
 | Liquids, smoke, fire, ocean (Houdini, Mantaflow) | §13D.3 | PX4–PX5 |
 | Final rendering (Arnold, Redshift, Cycles) | §13A | RT0–RT7 |
+| Film-detail geometry in real time (Unreal's Nanite) | §13E | VG0–VG5 |
 | Real-time rendering and a game engine (Unreal, Unity) | §13, §5 | G2–G8 |
 | 2D art, animation and 2D games (Aseprite, Spine) | §11 | G2–G5 |
 | File formats in and out | §9.3 | G1, G3 |
@@ -148,10 +150,11 @@ The aim is one program that covers what people today use several for. This table
 |---|---|
 | Pane | **Game** (`PaneTab::Game`, key `game`, icon `Gamepad`) |
 | Settings page | **Settings › Game engine** (`game.*` keys) |
-| Agent tools | `game_*`, `scene_*`, `model_*`, `paint_*`, `draw_*`, `asset_*`, `library_*`, `render_*`, `groom_*`, `vfx_*`, `physics_*`, `sim_*`, `engine_docs` (seen as `mcp__bhippi__…`) |
+| Agent tools | `game_*`, `scene_*`, `model_*`, `paint_*`, `draw_*`, `asset_*`, `library_*`, `render_*`, `groom_*`, `vfx_*`, `physics_*`, `sim_*`, `dense_*`, `engine_docs` (seen as `mcp__bhippi__…`) |
 | Viewer | `model_view.rs`, `FileKind::Model3D`, smoke keys `viewer-*` |
 | Smoke keys | `pane-game-*`, `viewer-*`, `model-*`, `paint-*`, `draw-*`, `render-*`, `groom-*`, `vfx-*` |
 | Hair, effects, simulation | files `grooms/*.groom.json`, `vfx/*.vfx.json`; crate `bhippi-sim`; viewport modes **Groom** and **Effects** |
+| Virtualized geometry | **Dense geometry** in the UI; cooked files `*.dense`; never "Nanite" |
 | Production renderer | **Bhippi Render**: crate `bhippi-render`, settings files `render/*.render.json`, viewport mode **Rendered**, panel **Render** |
 | Project marker | `game.json` at the project root |
 | Words in the UI | "game", "scene", "play", "asset", "library". Never "level editor", "Unity", "Unreal" |
@@ -284,6 +287,7 @@ Setting: **Settings › Game engine › System load limit**, default **80%**, ra
 | Hair | `groom_run`, `groom_inspect` (§13B.3) |
 | Effects | `vfx_run`, `vfx_inspect` (§13C.4) |
 | Physics and simulation | `physics_inspect`, `sim_run`, `sim_bake`, `sim_inspect` (§13D.5) |
+| Dense geometry | `dense_build`, `dense_inspect` (§13E.8) |
 | Seeing | `scene_describe` and the options of `game_screenshot` (§6.4) |
 | Render | `render_devices`, `render_preset_list`, `render_settings_get`, `render_settings_set`, `render_estimate`, `render_start`, `render_status`, `render_pause`, `render_resume`, `render_stop`, `render_result`, `render_compare` (§13A.8) |
 | Ship | `game_export { target }` |
@@ -564,7 +568,7 @@ Templates: 2D platformer, top-down adventure, endless runner, match-three, tower
 ## 13. Engine features (R14, R15)
 | Subsystem | First playable (G2) | V1 (G4–G7) | Advanced (G8+) |
 |---|---|---|---|
-| Rendering | PBR metallic-roughness, forward, sun/point/spot, cascaded shadows, sky + IBL, tonemapping, MSAA, transparency | clustered forward, shadow atlas, soft shadows, reflection probes, decals, SSAO, bloom, DoF, TAA, upscaling, fog | virtual shadow maps, meshlets, OIT, ray tracing (native only) |
+| Rendering | PBR metallic-roughness, forward, sun/point/spot, cascaded shadows, sky + IBL, tonemapping, MSAA, transparency | clustered forward, shadow atlas, soft shadows, reflection probes, decals, SSAO, bloom, DoF, TAA, upscaling, fog | dense geometry and virtual shadow maps (§13E), OIT, ray tracing (native only) |
 | GI | ambient + IBL | lightmap baker (ours), probes | SSGI, DDGI |
 | Environment | static sky | atmosphere, terrain LOD, foliage instancing, water | volumetric clouds, ocean |
 | Materials | PBR + maps | shader graph, instances, OpenPBR, MaterialX import | subsurface, hair, MaterialX export |
@@ -1142,6 +1146,134 @@ Known answers (free fall, pendulum period, bounce heights from restitution, the 
 
 ---
 
+## 13E. Dense geometry — film-detail meshes in real time (R25, owner 2026-12-11)
+
+Owner: "add a Nanite-level thing like in Unreal; understand it first, then plan it; it should be very good and even better than Unreal Engine; research in depth online."
+
+This is our own **virtualized geometry** system: meshes of millions or billions of triangles drawn at the frame cap, with detail chosen automatically per pixel, no hand-made LODs, and only the needed data in memory. In the UI it is called **Dense geometry** (never "Nanite"; §3). Phases VG0–VG5 are in §17.14. Researched online on 2026-12-11; sources in §22. Rule 6 holds: ideas from talks, docs and blogs only; no code from Unreal or Bevy.
+
+### 13E.1 How Nanite works (what we learned)
+
+| Step | What Unreal does (source) |
+|---|---|
+| Build: clusters | The mesh is cut into clusters of up to about 128 triangles (Karis 2021; course notes) |
+| Build: hierarchy | Neighbouring clusters are grouped; each group is simplified to about half the triangles **with the group's outer border locked**, then cut into new clusters; repeat until a few clusters remain. Because borders are locked at one level and free at the next, cracks never show and no border stays locked for ever. The result is a graph (DAG), not a tree |
+| Build: error | Each group stores the simplification error and a bounding sphere; errors are made to only grow towards the root, so the choice "draw this cluster" is local: draw when the parent's error is too big for the screen and its own is small enough (about one pixel) |
+| Run: culling | All on the GPU: instances, then cluster groups through a small tree, then clusters; frustum and **two-pass occlusion** (test against last frame's depth pyramid, draw, rebuild the pyramid, test what was hidden again) |
+| Run: drawing | A **visibility buffer** (depth + instance + triangle per pixel). Big triangles go to the hardware rasteriser, small ones (the majority) to a **software rasteriser in compute shaders** using 64-bit atomic writes, because GPUs are slow at pixel-sized triangles |
+| Run: shading | Materials are shaded afterwards per pixel from the visibility buffer; attributes are interpolated by hand, so shading cost follows pixels, not triangles |
+| Streaming | Clusters live in pages on disk; the GPU reports which better clusters it wanted; the CPU loads them for a later frame; a coarser level always stays in memory |
+| Compression | Positions quantised per cluster and bit-packed, compact index encoding, normals and UVs packed; tangents not stored |
+| Shadows | Virtual shadow maps (16k × 16k virtual, paged and cached) drawn with the same geometry path |
+
+### 13E.2 Where Nanite stops today (from Epic's documentation and public reports; checked 2026-12-11)
+
+| Limit | Source |
+|---|---|
+| Only opaque and masked materials; translucent falls back to a default material | Epic docs |
+| Masked materials and foliage cost a lot (overdraw through many thin layers); a separate voxel-based foliage path is still experimental | Epic docs (Nanite Foliage: experimental), forum reports |
+| No forward rendering, no MSAA, no stereo VR, no lighting channels | Epic docs |
+| Desktop and current consoles only (DirectX 12 class); not phones or the web | Epic docs, third-party guides |
+| Morph targets not supported; moved vertices (world position offset) must be clamped | Epic docs |
+| Ray tracing uses a separate simplified "fallback mesh" by default; tracing the real geometry is experimental | Epic docs |
+| Hard limit of 16 million instances | Epic docs |
+| Thin, disconnected things (leaves, wires, hair) simplify badly; far small objects switch to impostors that can pop | Karis 2021 (listed by the author as open problems) |
+| Building takes time per mesh | Epic docs |
+
+### 13E.3 What "better than Unreal" means here (goals, each measured before it is claimed)
+
+| # | Goal | How |
+|---|---|---|
+| B1 | **Runs on every tier, not only strong desktops** | Three drawing tiers from the same asset (§13E.5): full GPU-driven with software rasteriser; hardware-only clusters; and a CPU-chosen cut drawn with ordinary draws for phones, the web and weak PCs |
+| B2 | **One geometry for raster, ray tracing and final renders** | Clusters are built to be good for rays as well as raster; the real-time ray tracer and the production renderer (§13A) trace the same clusters at the level of detail they choose. No separate fallback mesh that looks different |
+| B3 | **Deforming meshes from the start of the design** | Skinned characters and **blend shapes** on dense meshes: cluster bounds grown by the worst-case motion; error measured on the rest pose |
+| B4 | **Foliage, hair and thin things handled on purpose** | Far levels of aggregate geometry become tiny voxel or point clusters that keep silhouette and coverage; hair uses §13B's chain; leaves are modelled as geometry by the importer's "cards to geometry" tool where it pays |
+| B5 | **Translucent and masked allowed** | The level-of-detail cut is independent of how it is drawn, so translucent dense meshes go through the normal sorted pass at the chosen level (tier B path) |
+| B6 | **Forward, MSAA and VR paths** | Tier B and C draw into any pass, so forward shading, MSAA and stereo are open to dense meshes |
+| B7 | **No pop on far objects** | The hierarchy continues to a handful of triangles, and far away **many instances are merged into shared scene-level clusters** (built per world cell), not impostors |
+| B8 | **Fast, restartable, low-memory builds** | Parallel under the load limit with a memory budget (streamed in parts when a mesh does not fit), deterministic output, cached by content hash; only changed clusters rebuilt after an edit |
+| B9 | **Editable** | Dense meshes are outputs of the suite's graphs (§10.1a) and can be sculpted directly; an edit rebuilds only the touched clusters and their parents |
+| B10 | **Displacement as detail** | Displacement maps baked into dense geometry at build; run-time tessellation of clusters later |
+| B11 | **Readable by agents** | Numbers and overlays for clusters, level of detail, overdraw, rasteriser choice, streaming and cost (§13E.8) |
+| B12 | **No instance cliff** | Instance storage sized by the scene and tier, streamed by world cell; no fixed ceiling in the format |
+
+Honest note: Unreal's system has years of production behind it. These are design goals; each is ticked only with a test, and "better" is written anywhere only next to a measurement on the same machine and scene.
+
+### 13E.4 Build pipeline (ours)
+
+| Stage | Design |
+|---|---|
+| Input | Any mesh from our importers or the suite; attributes kept: position, normal, UVs, colour, material per triangle, skin weights, blend-shape deltas |
+| Clusters | Up to 128 triangles and 255 vertices each. Two layouts from one build: tight for raster, and compact boxes for rays (the open-source `meshoptimizer` library offers both kinds of clusteriser; §15) |
+| Groups | Neighbouring clusters grouped by a partitioner that also joins clusters that are close but not connected (so loose parts still merge towards one root) |
+| Simplify | Per group, with only the group's shared border locked; attribute-aware error (normals, UVs, colour, weights) so seams and shading survive; when a group will not simplify ("stuck"), fall back in steps: allow seam merging, then a looser simplifier, then mark as a root |
+| Error | World-space error and bounding sphere per group, forced to grow towards the root; for skinned meshes, bounds grown by measured animation range |
+| Hierarchy | A wide tree (8 children) over groups for fast culling; a tiny root always in memory |
+| Far merge | Per world cell: instances far away are merged and simplified together into shared clusters (B7) |
+| Aggregates | Leaves, grass, wires: detected by a connectivity and thinness test; far levels built as voxel/point clusters with averaged material and coverage (B4) |
+| Pack | Positions on a per-cluster grid, bit-packed; octahedral normals; compact index strips; UVs quantised; tangents derived at shading time; pages of fixed size for streaming; general-purpose compression on disk |
+| Output | A cooked `*.dense` file in the cache (content-hashed), deterministic bytes for the same input and settings |
+| Rules | Parallel jobs sized by the governor, memory budget with out-of-core fallback, progress and pause, resumable |
+
+### 13E.5 Run time: three tiers from one asset
+
+| Tier | Needs | How it draws | For |
+|---|---|---|---|
+| **A — full** | Compute shaders, 64-bit atomic min/max on storage, indirect draws (all to be confirmed on wgpu 31 per backend: U27) | GPU culling (instances → groups → clusters, frustum + two-pass occlusion), visibility buffer, software rasteriser for small clusters and hardware for large ones, deferred material resolve | Desktop GPUs |
+| **B — hardware clusters** | Indirect draws (mesh shaders if the adapter has them: U28) | Same GPU culling and level-of-detail choice; clusters drawn by the hardware rasteriser into the normal passes (forward, MSAA, VR, translucent) | GPUs without tier A features; special passes on any GPU |
+| **C — CPU cut** | Nothing special | The level-of-detail cut and culling are chosen on CPU threads (cheap: it is a tree walk), changed clusters streamed into ordinary buffers, drawn with ordinary indexed draws | Phones, the web, integrated graphics, the 3D file viewer on any PC |
+
+The tier is picked by the hardware check (§5.6) and can be forced for tests. All three must show the same picture within the golden-image tolerance.
+
+Shared by all tiers: screen-error target in pixels (default 1.0, scaled by quality tier and by the load governor when the frame is over budget); streaming pool with a memory budget; shadow maps drawn with the same clusters at their own level of detail (virtual shadow maps with caching on tier A; cascades on B and C); per-cluster ray boxes for real-time ray tracing and for §13A.
+
+### 13E.6 Settings
+
+**Per mesh** (import settings and the mesh asset):
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `dense` | `auto` · `on` · `off` | `auto` | `auto` turns it on above 100,000 triangles |
+| `dense.keep_error` | 0–1 % of size | 0 | Simplify the finest level a little to save disk |
+| `dense.aggregate` | `auto` · `on` · `off` | `auto` | Treat as leaves/wires (voxel far levels) |
+| `dense.displacement` | texture + height | none | Bake displacement into the geometry |
+| `dense.rays` | bool | true | Keep ray boxes (needed for ray tracing and final renders) |
+| `dense.deform` | `none` · `skin` · `skin+shapes` | from the mesh | |
+
+**Per project / quality tier** (`geometry` block in `game.json`):
+
+| Key | Type / range | Default | Meaning |
+|---|---|---|---|
+| `pixel_error` | 0.25–8 | 1.0 | Allowed error on screen; higher is faster and coarser |
+| `tier` | `auto` · `a` · `b` · `c` | `auto` | Drawing tier |
+| `pool_mb` | 64–16,384 | by quality tier | Memory for streamed geometry |
+| `shadow_pixel_error` | 0.5–16 | 2.0 | Coarser geometry in shadows |
+| `far_merge` | bool | true | Merge far instances per world cell |
+| `adaptive` | bool | true | Let the governor raise `pixel_error` to hold the frame cap |
+
+### 13E.7 Where it lives
+
+| Part | Place |
+|---|---|
+| Builder | `bhippi-geom::dense` (runs in the worker process) |
+| File format, pages | `bhippi-formats::dense` |
+| Run time (culling, tiers, streaming) | `bhippi-engine::render::dense` |
+| Ray access | used by `bhippi-render` (§13A) |
+| Tools | `asset_import` / `asset_inspect` options, `dense_build`, `dense_inspect`; overlays in `game_screenshot` |
+
+### 13E.8 For the agent
+
+- The agent does nothing special to use it: big meshes become dense on import. `dense_build { asset, settings, dry_run }` exists for explicit control and returns time, sizes and warnings.
+- `dense_inspect`: source triangles, clusters, levels, root size, disk and memory size, bytes per triangle, stuck clusters, aggregate share, and at run time: triangles drawn, clusters by tier and rasteriser, overdraw, pool use, pages waiting, milliseconds per stage.
+- Overlays (§6.4): clusters, level of detail, triangle size, overdraw, rasteriser choice, streaming state.
+- Lints with fixes: surfaces stacked closer than the error (overdraw), huge masked cards (suggest cards-to-geometry), mesh too small to gain anything, dense mesh under a translucent material on a tier that cannot draw it well, pool too small for the scene.
+
+### 13E.9 Proof
+
+No cracks (every level of every test mesh is watertight where the source was); error only grows towards the root; the cut drawn at any distance covers the surface exactly once; golden images against the full-resolution mesh at fixed distances within tolerance; tiers A, B and C agree; ray hits agree with raster visibility; build is byte-identical on re-run; streaming never shows a hole (the coarse level is always there); budgets in §16.3; the same scenes compared with Unreal only on the owner's request and machine, as a dev-only reference.
+
+---
+
 ## 14. Play and export (R16, R17)
 | Target | Play inside Bhippi | Export | Phase |
 |---|---|---|---|
@@ -1190,6 +1322,7 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 | Robust predicates | USE | `robust` (MIT/Apache) |
 | Subdivision | BRIDGE | `opensubdiv-rs` (MIT + TOST) → ours |
 | Decimation, LOD, meshlets | BRIDGE | `meshopt` → pure port `meshoptimizer-rs` after validation |
+| Dense geometry: cluster hierarchy builder, format, streaming, culling, software rasteriser, tiers | **WRITE** | ours (§13E); clustering, partitioning and simplification primitives through the row above if VG0.2 confirms the binding exposes them [unverified, U29], else ours |
 | Remeshing (iso/voxel) | USE | `baby_shark` (MIT), `fast-surface-nets` |
 | Quad remesh | **WRITE** | after Instant Meshes (BSD) |
 | UV unwrap/pack | BRIDGE → WRITE | `uvunwrap` (MIT, pure) or `xatlas` binding now; ours: LSCM → ABF++ → SLIM, OptCuts seams |
@@ -1255,6 +1388,11 @@ Before a phase starts, its exit-gate tests are written and listed under the phas
 | Boolean on 100k-tri meshes | < 250 ms |
 | Auto-unwrap 100k tris | < 2 s |
 | Idle editor | 0% GPU (no redraws) |
+| Dense geometry: build speed | ≥ 5 million source triangles per second on this PC's CPU, inside the load limit |
+| Dense geometry: disk size | ≤ 16 bytes per source triangle with all attributes |
+| Dense geometry: 1 billion instanced source triangles, 1080p | geometry pass ≤ 4 ms on tier A, frame cap held on tier B (desktop GPU) |
+| Dense geometry: tier C, 50 M-triangle mesh in the viewer | 60 fps, CPU cut ≤ 2 ms |
+| Dense geometry: streaming pool | default ≤ 2 GB on the High tier; no visible holes ever |
 | Physics: 5,000 awake rigid bodies | ≤ 4 ms per step |
 | Cloth: 10,000 vertices, real time | ≤ 2 ms per step |
 | Hair: 2,000 guides × 12 points simulated | ≤ 2 ms per step |
@@ -1324,8 +1462,14 @@ Rust makes speed possible; these rules make it happen.
 | PX3 | Physics: vehicles, forces, water, destruction | XL | 0 / 9 | Not started |
 | PX4 | Physics: simulation in the suite | XL | 0 / 9 | Not started |
 | PX5 | Physics: scale | XL | 0 / 7 | Not started |
+| VG0 | Dense geometry: spikes and decisions | S | 0 / 6 | Not started |
+| VG1 | Dense geometry: the builder | L | 0 / 8 | Not started |
+| VG2 | Dense geometry: tiers C and B, streaming | L | 0 / 7 | Not started |
+| VG3 | Dense geometry: tier A (full speed) | XL | 0 / 6 | Not started |
+| VG4 | Dense geometry: shadows and rays | L | 0 / 5 | Not started |
+| VG5 | Dense geometry: beyond Nanite | XL | 0 / 11 | Not started |
 
-Update the counts whenever a task is ticked. Order: finish G2 first (the AI loop and a playable game are what everything else is tested through). The RT, HR, VX and PX tracks then run beside G3–G7 as helpers allow; the owner sets which goes first. G4–G8 tasks, and the one-line tasks in the HR, VX and PX tracks, are outlines; before starting such a phase, expand its tasks to the detail of G1–G3 and get the owner's OK (rule 9).
+Update the counts whenever a task is ticked. Order: finish G2 first (the AI loop and a playable game are what everything else is tested through). The RT, HR, VX, PX and VG tracks then run beside G3–G7 as helpers allow; the owner sets which goes first. G4–G8 tasks, and the one-line tasks in the HR, VX, PX and VG tracks, are outlines; before starting such a phase, expand its tasks to the detail of G1–G3 and get the owner's OK (rule 9).
 
 ### 17.1 G0 — Spikes and measurements
 Goal: answer the unknowns with numbers before committing to designs. Spike code lives in `spikes/` and is not shipped.
@@ -1390,6 +1534,7 @@ Exit gate: the G1 acceptance list passes; owner checks the look on their own mod
 - [ ] **G2.8** Script host: QuickJS, sandbox limits, seeded APIs, `engine.d.ts` generation, hot reload with state kept.
   Implemented (2026-12-11): `crates/bhippi-engine/src/script/` on `rquickjs` 0.15 (MIT): scripts as ES modules exporting `onStart`/`onUpdate`, one `state` object per script that survives reloads; the `engine` API (get/set components as JSON through the registry, spawn, despawn, find, input, log, time, frame); sandbox (64 MB, 1 MB stack, 100 ms per call with the file and line on an endless loop, no file or network modules); `Math.random` from the seeded `Rng`, `Date`/`performance.now` on game time, timers on game time in order; `script::dts::engine_dts` generates `engine.d.ts` from the component schemas. Tests written (moving an entity, hot reload keeps state, endless loop, error lines, determinism, input, invalid values); they run in the combined pass.
 - [ ] **G2.9** Type-check + transpile pipeline (G0.6 decision); errors to the agent.
+  Implemented (2026-12-11): transpile in `crates/bhippi-engine/src/script/transpile.rs` (`oxc` 0.162, MIT: types stripped, ES modules kept, syntax errors with line and column); type check in `crates/bhippi-game/src/typecheck.rs` (bundled `tsc.exe`, strict, against the generated `engine.d.ts`; checker lines become §6.2 errors with its did-you-mean). The player now loads every `scripts/*.ts` through the transpiler, runs scripts then physics each step (2D or 3D from `game.json`), pauses on a script error, and hot-reloads one script on `reload_script` (timed, state kept). BLOCKED for the owner: bundling `tsc.exe` needs the npm package `@typescript/typescript-win32-x64` 7.0.2 downloaded (asked 2026-12-11); until then `check` says the checker is missing. Tests written; they run in the combined pass.
 - [ ] **G2.10** Input actions (keyboard, mouse, gamepad, touch).
 - [ ] **G2.11** Audio (kira): sounds, music, 3D attenuation.
 - [ ] **G2.12** UI/HUD runtime (taffy + parley): widgets, anchors, text, images, buttons.
@@ -1469,7 +1614,7 @@ Exit gate: the G2 games run on the emulator, a real Android phone and a phone br
 - [ ] G7.1 Clustered lighting, shadow atlas · - [ ] G7.2 Probes and our lightmap baker · - [ ] G7.3 Post effects, TAA, upscaling · - [ ] G7.4 Atmosphere, terrain LOD, foliage, water · - [ ] G7.5 Shader graph, OpenPBR · - [ ] G7.6 MaterialX import (ours) · - [ ] G7.7 Sculpting · - [ ] G7.8 UV editor, UDIM · - [ ] G7.9 Full brush engine, painting, filters · - [ ] G7.10 Node materials · - [ ] G7.11 NURBS · - [ ] G7.12 Remaining modifiers · - [ ] G7.13 Golden-image suite · - [ ] G7.14 Docs · - [ ] G7.15 Object-aware materials (N3) · - [ ] G7.16 Assemblies, kits, splines (N5) · - [ ] G7.17 Graph baking and industry recipes (N7, N8)
 
 ### 17.9 G8+ — Advanced (each gets its own plan section first)
-Real-time GI, meshlets, networking and rollback, visual scripting, XR, splats and point clouds, our own texture encoders, replacing bridges with our own code; and the gaps of §1.3: node compositor, cinematics timeline, camera tracking, video editor, CAD import, add-on API. (Vehicles, soft bodies, destruction, fluids, hair and node effects moved out on 2026-12-11 to §13B–§13D and their tracks.) (The path tracer moved out of this list on 2026-12-11: it is §13A and the RT phases below.)
+Real-time GI, networking and rollback, visual scripting, XR, splats and point clouds, our own texture encoders, replacing bridges with our own code; and the gaps of §1.3: node compositor, cinematics timeline, camera tracking, video editor, CAD import, add-on API. (Vehicles, soft bodies, destruction, fluids, hair and node effects moved out on 2026-12-11 to §13B–§13D and their tracks.) (The path tracer moved out of this list on 2026-12-11: it is §13A and the RT phases below.)
 
 ### 17.10 RT0–RT7 — Production renderer (R21, §13A)
 
@@ -1699,6 +1844,48 @@ Exit gate: water poured into a glass, a campfire with smoke, and a collapsing to
 **PX5 — Scale**
 - [ ] **PX5.1** GPU solvers (cloth, liquid, gas) with CPU parity. · - [ ] **PX5.2** Sand, snow and mud. · - [ ] **PX5.3** Rollback support for networking (snapshot, re-simulate). · - [ ] **PX5.4** Crowds. · - [ ] **PX5.5** Parallel rigid-body stepping that stays deterministic (re-check of G0.7 with the parallel feature). · - [ ] **PX5.6** SimBench (speed) and AI SimBench (ten briefs, three providers). · - [ ] **PX5.7** User guide.
 
+### 17.14 VG0–VG5 — Dense geometry (R25, §13E)
+
+VG0–VG2 need only what exists (formats, viewer renderer) and pay off early: the 3D viewer can open huge files smoothly. Tier A (VG3) needs the GPU features confirmed in VG0. GPU tests on the owner's PC stay small and short (rule 10).
+
+**VG0 — Spikes and decisions** (results in §20, decisions in §21)
+- [ ] **VG0.1** What wgpu 31 really offers per backend (DX12, Vulkan, Metal, web): 64-bit atomics on buffers and textures, mesh shaders, indirect and multi-draw, buffer size limits (U27, U28).
+- [ ] **VG0.2** Clustering and simplification library: does the Rust `meshopt` binding (or the pure port) expose the clusterisers, the partitioner and attribute-aware simplification we need (U29)? Decide BRIDGE or WRITE.
+- [ ] **VG0.3** Builder prototype on three meshes (a scan, a hard-surface model, a tree): levels reached, stuck clusters, cracks, build speed and memory.
+- [ ] **VG0.4** Tier C prototype: CPU cut + ordinary draws on a 10-million-triangle mesh; frame time and CPU cost.
+- [ ] **VG0.5** Software rasteriser micro-test on tier A features (tiny, owner's OK): small-triangle speed against the hardware path.
+- [ ] **VG0.6** VG1–VG2 acceptance list written and approved by the owner.
+
+**VG1 — The builder**
+- [ ] **VG1.1** Clusters (raster and ray layouts), adjacency, groups with the partitioner.
+- [ ] **VG1.2** Group simplification with shared-border locking and attribute-aware error; stuck-cluster fallbacks.
+- [ ] **VG1.3** Errors and bounds that only grow towards the root; the wide culling tree; tiny root.
+- [ ] **VG1.4** Packing: quantised positions, octahedral normals, compact indices, UVs; pages; disk compression.
+- [ ] **VG1.5** `*.dense` format in `bhippi-formats`, versioned, fuzzed reader.
+- [ ] **VG1.6** Parallel build under the governor with a memory budget and out-of-core fallback; deterministic bytes; content-hash cache.
+- [ ] **VG1.7** `dense_build`, `dense_inspect` (build part), import `auto` rule, lints.
+- [ ] **VG1.8** Tests of §13E.9 for the builder; build budgets into §20.
+
+**VG2 — Works everywhere first (tiers C and B)**
+- [ ] **VG2.1** Level-of-detail cut and frustum culling on CPU threads; ordinary draws (tier C).
+- [ ] **VG2.2** Streaming: page requests from the cut, pool with a budget, coarse level always resident.
+- [ ] **VG2.3** The 3D file viewer uses tier C for big files (replaces the stand-in model of G1.9 where it helps).
+- [ ] **VG2.4** GPU culling with occlusion (two-pass depth pyramid) and hardware cluster drawing (tier B).
+- [ ] **VG2.5** Shadows from dense meshes (cascades) at their own level of detail.
+- [ ] **VG2.6** Overlays and `dense_inspect` run-time numbers.
+- [ ] **VG2.7** Golden-image and tier-agreement tests; budgets into §20.
+
+Exit gate: a scene of one billion instanced source triangles moves at the frame cap on tier B, and a 50-million-triangle scan turns smoothly in the viewer on tier C, with no visible pops or cracks; the owner checks it by eye.
+
+**VG3 — Full speed (tier A)**
+- [ ] **VG3.1** Visibility buffer and deferred material resolve with hand-computed derivatives. · - [ ] **VG3.2** Software rasteriser for small clusters; hardware for large; near-plane and fill-rule correctness. · - [ ] **VG3.3** GPU-driven culling through the tree in one pass set. · - [ ] **VG3.4** Material binning so many materials stay cheap. · - [ ] **VG3.5** Adaptive pixel error from the governor. · - [ ] **VG3.6** Tier A against B and C agreement tests; budgets.
+
+**VG4 — Light and rays**
+- [ ] **VG4.1** Virtual shadow maps with paging and caching (tier A). · - [ ] **VG4.2** Ray boxes per cluster; real-time ray queries against dense meshes at a chosen level. · - [ ] **VG4.3** Production renderer (§13A) traces dense meshes with per-ray level of detail. · - [ ] **VG4.4** Lightmap and probe bakers read dense meshes. · - [ ] **VG4.5** Ray-against-raster agreement tests.
+
+**VG5 — Beyond Nanite (the goals of §13E.3)**
+- [ ] **VG5.1** Skinned dense meshes (B3). · - [ ] **VG5.2** Blend shapes on dense meshes (B3). · - [ ] **VG5.3** Aggregate geometry with voxel/point far levels; cards-to-geometry tool (B4). · - [ ] **VG5.4** Translucent and masked dense meshes (B5). · - [ ] **VG5.5** Forward, MSAA and VR paths (B6). · - [ ] **VG5.6** Far merge of instances per world cell (B7). · - [ ] **VG5.7** Local rebuild after edits; sculpting on dense meshes (B9). · - [ ] **VG5.8** Displacement baked at build; run-time tessellation (B10). · - [ ] **VG5.9** Phones and the web on tier C with streaming over the network (B1). · - [ ] **VG5.10** DenseBench scenes tracked in §20; dev-only comparison on the owner's request. · - [ ] **VG5.11** User guide and `engine_docs` recipes.
+
 ---
 
 ## 18. Risks
@@ -1720,6 +1907,9 @@ Exit gate: water poured into a glass, a campfire with smoke, and a collapsing to
 | CUDA / OptiX licence or driver limits | Driver loaded at run time only; U14 checked before any OptiX work; the wgpu backend covers every GPU without them |
 | GPU rendering against the 200 W rule | Watt cap in the governor (RT0.7); CPU-only by default on the owner's PC until it is proven |
 | No neural denoiser (D9) means more samples for clean images | Adaptive sampling, guiding, our regression denoiser; D15 is the owner's to change |
+| Dense geometry needs GPU features our graphics layer may lack on some machines | Three tiers; tier C needs nothing special; VG0.1 checks every backend before tier A is built |
+| Simplification gets stuck or cracks on hard meshes | Shared-border locking, attribute-aware error, stepped fallbacks, crack and coverage tests on a mesh corpus |
+| "Better than Unreal" becomes an empty claim | Goals B1–B12 each have a test; comparisons only with measurements, dev-only |
 | Four new tracks spread the work too thin | G2 finishes first; one track at a time per helper; every track's first phase gives something usable alone |
 | Our own solvers (cloth, rods, liquids) are hard to make stable | Known-answer tests first; the instability detector; fixed sub-steps; papers in §22; Rapier stays for rigid bodies |
 | Hair and effects too heavy for phones | Level-of-detail chains to cards and CPU runner; per-tier budgets enforced by the asset gate |
@@ -1754,6 +1944,11 @@ Exit gate: water poured into a glass, a campfire with smoke, and a collapsing to
 | U23 | A scene distance field for particle collision: cost to build and update | VX2.3 | open |
 | U24 | Rapier's parallel stepping and determinism together | PX5.5 | open |
 | U25 | Liquid and gas solver choices at the quality we want on the CPU under the load limit | PX4.3, PX4.5 | open |
+| U27 | 64-bit atomic min/max on storage buffers and textures in wgpu 31, per backend (reported present natively since wgpu 22 with hardware conditions; absent on the web) | VG0.1 | open |
+| U28 | Mesh shaders in wgpu 31 (reported experimental in wgpu 30) and multi-draw indirect support | VG0.1 | open |
+| U29 | Whether the Rust `meshopt` binding exposes the meshlet clusterisers, cluster partitioner and attribute-aware simplifier of current meshoptimizer | VG0.2 | open |
+| U30 | Best far representation for leaves and thin geometry (voxels, points or merged cards) | VG5.3 | open |
+| U31 | Error bounds for skinned and blend-shape dense meshes that never show cracks | VG5.1, VG5.2 | open |
 | U26 | Units and axis convention written once in `engine_docs` and checked against the code | G2.25 | open |
 
 ## 20. Measurements
@@ -1795,6 +1990,7 @@ Exit gate: water poured into a glass, a campfire with smoke, and a collapsing to
 | 2026-12-10 | Node-based, modular, non-destructive workflow (§10.1a): geometry and material nodes, object-aware materials, assemblies | owner |
 | 2026-12-11 | **Production renderer added** (R21, D14, §13A, phases RT0–RT7): our own Rust path tracer on CPU, GPU (CUDA through the driver when present, wgpu on any GPU) and both together; caustics, volumes, hair, subsurface, AOVs, denoise, bloom; full settings reference and `render_*` tools. The path tracer left the G8+ list. D15 (non-neural denoiser) proposed, waits for the owner | owner |
 | 2026-12-11 | **Hair, effects, physics and simulation planned in full** (R22–R24; §13B, §13C, §13D; tracks HR, VX, PX; crate `bhippi-sim`); vehicles, soft bodies, destruction, fluids, hair and node effects left the G8+ list. Added §1.3 coverage map with named gaps, §6.4 how the agent sees, §6.5 agent mistakes and guards, §16.5 speed rules. Status header and G2 row brought up to date | owner |
+| 2026-12-11 | **Dense geometry added** (R25, §13E, track VG0–VG5): our own Nanite-class virtualized geometry after online research; three drawing tiers so it also runs on phones and the web; goals B1–B12 beyond Unreal's documented limits. Meshlets and virtual shadow maps left the G8+ list | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
 
 ## 22. Sources
@@ -1804,4 +2000,5 @@ Exit gate: water poured into a glass, a campfire with smoke, and a collapsing to
 - Runtime: wgpu 31 docs, Rapier determinism docs, kira, rquickjs, TypeScript 7 announcements, tsrs, oxc, taffy, parley, Microsoft job-object and DXGI docs.
 - Production renderer (ideas and maths only, no code): Pharr, Jakob, Humphreys "Physically Based Rendering" 4th ed.; Veach 1997 (multiple importance sampling, bidirectional); OpenPBR Surface specification; Kulla & Conty 2017 (energy compensation); Chiang et al. 2016 (hair); random-walk subsurface (Wrenninge et al. 2017); Novák et al. 2014 and Kutz et al. 2017 (volume tracking); Kulla & Fajardo 2012 (equiangular sampling); Conty Estevez & Kulla 2018 (many lights); Müller et al. 2017 (practical path guiding); Hanika et al. 2015 and Zeltner et al. 2020 (manifold sampling for caustics); Hachisuka & Jensen 2009 (progressive photon mapping); Georgiev et al. 2012 (vertex connection and merging); Wilkie et al. 2014 (hero wavelength); Bitterli et al. 2020 (ReSTIR); Burley 2020 (Owen-scrambled Sobol); Laine et al. 2013 (wavefront path tracing); Ylitie et al. 2017 (compressed wide BVH); Dammertz et al. 2010 and Schied et al. 2017 (wavelet denoising); Bitterli et al. 2016 (regression denoising); Friedman & Jones 2015 (Cryptomatte); Arnold, Redshift and Cycles user manuals for the settings people expect. Exact citations are checked when each task starts (rule 4).
 - Hair, effects, simulation (ideas and maths only, no code): Müller et al. 2007 and Macklin et al. 2016 (position-based dynamics, XPBD); Bouaziz et al. 2014 (projective dynamics); Bergou et al. 2008 and Kugelstadt & Schömer 2016 (elastic and position-based rods); Petrovic et al. 2005 (hair as a volume); Marschner et al. 2003 (hair shading); Yuksel & Keyser 2008 (deep opacity maps); Zhu & Bridson 2005 and Jiang et al. 2015 (FLIP, APIC liquids); Stam 1999, Fedkiw et al. 2001 (smoke); Macklin & Müller 2013 (position-based fluids); Tessendorf 2001 (ocean waves); Stomakhin et al. 2013 (material point method for snow); Bridson 2007 (curl noise); Rapier user guide. Exact citations are checked when each task starts (rule 4).
+- Dense geometry (read 2026-12-11; ideas only, no code): Karis, Stubbe, Wihlidal, "A Deep Dive into Nanite Virtualized Geometry", SIGGRAPH 2021 Advances in Real-Time Rendering (advances.realtimerendering.com/s2021), read through the University of Illinois CS 418 course text on Nanite because the slide file was too large to fetch (the slides themselves are to be read in VG0); Epic's "Nanite Virtualized Geometry" documentation (dev.epicgames.com) for supported features and limits; Epic's Nanite Foliage page and Unreal 5.7 coverage (80.lv, Tom Looman) for assemblies, skinning and voxels; Arseny Kapoulkine, "Billions of triangles in minutes" (zeux.io, 2025) and meshoptimizer's `clusterlod.h` for build pipeline and speed; JMS55's "Virtual Geometry in Bevy 0.14 / 0.15 / 0.16" posts for what a wgpu-based implementation runs into (read for lessons; Bevy code is not used, rule 6); wgpu release notes on 64-bit atomics and mesh shaders; NVIDIA RTX Mega Geometry and Microsoft's clustered-geometry preview for ray tracing of clusters; Cignoni et al. 2005 (batched multi-triangulation) as the root idea. Unreal forum threads on foliage overdraw are user reports, not measurements.
 - Earlier sources (Sculta, image-to-3D models considered and rejected, MaterialX/OpenPBR, Godot/Unreal/Unity renderer docs, Android/Web export) are kept in git history of this file.

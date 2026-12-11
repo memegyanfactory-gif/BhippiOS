@@ -16,6 +16,7 @@
 //!   game time, in order.
 
 pub mod dts;
+pub mod transpile;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

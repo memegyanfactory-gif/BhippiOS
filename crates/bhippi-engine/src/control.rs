@@ -57,6 +57,10 @@ pub enum Command {
         action: String,
         value: f32,
     },
+    /// A script changed on disk: transpile and swap it in, keeping its state.
+    ReloadScript {
+        file: String,
+    },
     Quit,
     /// Ends the process at once, as a crash would (only when the player was
     /// started with `BHIPPI_PLAYER_ALLOW_ABORT=1`, for crash tests).
@@ -107,6 +111,11 @@ pub enum Event {
         action: String,
         value: f32,
         frame: u64,
+    },
+    /// A script was reloaded in `ms` milliseconds.
+    Reloaded {
+        file: String,
+        ms: f64,
     },
     Error {
         error: EngineError,
