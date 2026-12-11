@@ -24,6 +24,8 @@ mod gpu;
 mod hdr;
 mod heif;
 mod raster;
+#[doc(hidden)]
+pub mod samples;
 mod texture;
 pub mod wire;
 

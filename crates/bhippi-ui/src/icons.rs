@@ -166,10 +166,19 @@ pub enum Icon {
     Compass,
     /// Three small sparkles: try a sample project.
     Sparkles,
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
+    FrameBack,
+    FrameForward,
+    Layers,
+    Mips,
+    Aperture,
+    ToneCurve,
 }
 
 impl Icon {
-    pub const ALL: [Self; 113] = [
+    pub const ALL: [Self; 122] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -283,6 +292,15 @@ impl Icon {
         Self::FolderOpen,
         Self::Compass,
         Self::Sparkles,
+        Self::ZoomIn,
+        Self::ZoomOut,
+        Self::ActualSize,
+        Self::FrameBack,
+        Self::FrameForward,
+        Self::Layers,
+        Self::Mips,
+        Self::Aperture,
+        Self::ToneCurve,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -401,6 +419,15 @@ impl Icon {
             Self::FolderOpen => "folder-open",
             Self::Compass => "compass",
             Self::Sparkles => "sparkles",
+            Self::ZoomIn => "zoom-in",
+            Self::ZoomOut => "zoom-out",
+            Self::ActualSize => "actual-size",
+            Self::FrameBack => "frame-back",
+            Self::FrameForward => "frame-forward",
+            Self::Layers => "layers",
+            Self::Mips => "mips",
+            Self::Aperture => "aperture",
+            Self::ToneCurve => "tone-curve",
         }
     }
 
@@ -682,6 +709,27 @@ impl Icon {
             }
             Self::Sparkles => {
                 r#"<path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.13 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>"#
+            }
+            Self::ZoomIn => {
+                r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/><path d="M11 8v6"/><path d="M8 11h6"/>"#
+            }
+            Self::ZoomOut => {
+                r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/><path d="M8 11h6"/>"#
+            }
+            Self::ActualSize => {
+                r#"<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10v5"/><path d="M7 10.5 8 10"/><path d="M16 10v5"/><path d="M15 10.5l1-.5"/><path d="M12 10.5v.01"/><path d="M12 14.5v.01"/>"#
+            }
+            Self::FrameBack => r#"<path d="M6 5v14"/><path d="M18 5.5v13L9 12z"/>"#,
+            Self::FrameForward => r#"<path d="M18 5v14"/><path d="M6 5.5v13L15 12z"/>"#,
+            Self::Layers => r#"<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>"#,
+            Self::Mips => {
+                r#"<rect x="3" y="3" width="10" height="10" rx="1"/><rect x="15" y="9" width="6" height="6" rx="1"/><rect x="15" y="17" width="4" height="4" rx="1"/><rect x="9" y="16" width="5" height="5" rx="1"/>"#
+            }
+            Self::Aperture => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="m14.3 3.3-2.6 8.8"/><path d="m20.6 9.4-8 3.3"/><path d="m17.4 19-5-6.6"/><path d="m8.5 20.3 3.2-8"/><path d="M3.3 12.6l8.6-.4"/><path d="M6.6 4.8l5.2 7.4"/>"#
+            }
+            Self::ToneCurve => {
+                r#"<path d="M4 20h16"/><path d="M4 4v16"/><path d="M4 20c6 0 6-15 16-15"/>"#
             }
         }
     }

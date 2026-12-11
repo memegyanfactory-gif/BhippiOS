@@ -26,12 +26,32 @@ const MAX_WALK: usize = 20_000;
 /// Width of the tree column.
 const TREE_WIDTH: f32 = 230.;
 
-/// A 3D file shown in the Files pane's reading area.
+/// A 3D file or a picture shown in the Files pane's reading area.
 pub struct ShownModel {
     /// The path as opened (relative to the folder for the tree's rows).
     pub path: String,
     pub abs: PathBuf,
-    pub view: Entity<super::model_view::ModelView>,
+    pub view: ShownView,
+}
+
+/// The viewer in the reading area.
+pub enum ShownView {
+    Model(Entity<super::model_view::ModelView>),
+    /// Any image or texture (UI fixes U14).
+    Picture(Entity<super::image_view::ImageView>),
+}
+
+impl ShownView {
+    fn element(&self) -> AnyElement {
+        match self {
+            Self::Model(v) => v.clone().into_any_element(),
+            Self::Picture(v) => v.clone().into_any_element(),
+        }
+    }
+
+    fn is_picture(&self) -> bool {
+        matches!(self, Self::Picture(_))
+    }
 }
 
 #[derive(Default)]
@@ -168,19 +188,34 @@ impl Workspace {
         self.browser.dir = Some(dir.clone());
         // 3D files open in the 3D viewer right here, in place of the editor
         // (engine plan G1.16a); chat file cards still use the side view.
-        if bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D {
+        // Pictures (every image and texture format, U14) open in the
+        // picture viewer the same way.
+        let model =
+            bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D;
+        let picture = bhippi_formats::picture::is_picture_file(Path::new(path));
+        if model || picture {
             for folder in ancestors(path) {
                 self.browser.open_dirs.insert(folder);
             }
             let abs = dir.join(path);
             if self.browser.model.as_ref().is_none_or(|m| m.abs != abs) {
                 let file = abs.clone();
-                let view = cx.new(|cx| super::model_view::ModelView::new(file, cx));
+                let view = if model {
+                    ShownView::Model(cx.new(|cx| super::model_view::ModelView::new(file, cx)))
+                } else {
+                    ShownView::Picture(cx.new(|cx| super::image_view::ImageView::new(file, cx)))
+                };
                 self.browser.model = Some(ShownModel { path: path.to_string(), abs, view });
             }
             cx.notify();
             return;
         }
+        self.open_in_editor(path, window, cx);
+    }
+
+    /// Opens `path` as text in the editor (an SVG's source, say).
+    pub fn open_in_editor(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(dir) = self.browser.dir.clone().or_else(|| self.focused_dir()) else { return };
         // Any other file goes to the editor; the 3D view closes.
         self.browser.model = None;
         for folder in ancestors(path) {
@@ -512,6 +547,14 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             None => (String::new(), shown.clone()),
         };
         let (copy, reveal) = (model.abs.clone(), model.abs.clone());
+        let picture = model.view.is_picture();
+        let kind = if picture {
+            bhippi_ui::file_cards::FileKind::Image
+        } else {
+            bhippi_ui::file_cards::FileKind::Model3D
+        };
+        let svg = shown.to_ascii_lowercase().ends_with(".svg");
+        let as_text = model.path.clone();
         let header = div()
             .flex()
             .flex_none()
@@ -523,7 +566,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .border_b_1()
             .border_color(theme.border)
             .child(
-                icon(bhippi_ui::chat_view::file_icon(bhippi_ui::file_cards::FileKind::Model3D))
+                icon(bhippi_ui::chat_view::file_icon(kind))
                     .flex_none()
                     .size(px(14.))
                     .text_color(theme.text_muted),
@@ -555,6 +598,16 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                             .child(folder),
                     ),
             )
+            .when(svg, |d| {
+                d.child(
+                    bhippi_ui::kit::icon_button_sm("files-model-text", Icon::Code, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Open as text"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.browser.model = None;
+                            this.open_in_editor(&as_text, window, cx);
+                        })),
+                )
+            })
             .child(
                 bhippi_ui::kit::icon_button_sm("files-model-copy", Icon::Copy, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Copy path"))
@@ -585,8 +638,12 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .min_h_0()
             .overflow_hidden()
             .child(header)
-            .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(model.view.clone()))
-            .child(super::file_view::model_hint(theme))
+            .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(model.view.element()))
+            .child(if picture {
+                super::file_view::picture_hint(theme)
+            } else {
+                super::file_view::model_hint(theme)
+            })
             .into_any_element()
     }
 

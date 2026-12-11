@@ -9,6 +9,11 @@ use super::{Frame, Info, PictureError, Pixels, Surface};
 pub enum Message {
     Info(Info),
     Surface(Surface),
+    /// A surface shrunk from a full-size image of `full` pixels.
+    Decoded {
+        full: (u32, u32),
+        surface: Surface,
+    },
     Frames(Vec<Frame>),
     Error(PictureError),
 }
@@ -93,6 +98,12 @@ pub fn encode(m: &Message) -> Vec<u8> {
         Message::Surface(s) => {
             w.u8(1);
             w.surface(s);
+        }
+        Message::Decoded { full, surface } => {
+            w.u8(4);
+            w.u32(full.0);
+            w.u32(full.1);
+            w.surface(surface);
         }
         Message::Frames(frames) => {
             w.u8(2);
@@ -209,6 +220,10 @@ pub fn decode(b: &[u8]) -> Result<Message, String> {
             Message::Info(i)
         }
         1 => Message::Surface(r.surface()?),
+        4 => {
+            let full = (r.u32()?, r.u32()?);
+            Message::Decoded { full, surface: r.surface()? }
+        }
         2 => {
             let n = r.u32()?;
             let mut frames = Vec::new();
@@ -258,6 +273,7 @@ mod tests {
             Message::Info(info),
             Message::Error(PictureError::Unsupported("x".into())),
             Message::Frames(vec![Frame { surface: surfaces[0].clone(), delay_ms: 70 }]),
+            Message::Decoded { full: (640, 480), surface: surfaces[0].clone() },
         ];
         all.extend(surfaces.into_iter().map(Message::Surface));
         for m in all {

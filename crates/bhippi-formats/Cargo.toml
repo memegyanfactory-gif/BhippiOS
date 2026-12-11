@@ -45,5 +45,7 @@ resvg = "0.45"
 exr = { version = "1.74", default-features = false }
 
 [dev-dependencies]
+# Picture tests: animated PNG samples (the version `image` uses).
+png = "0.18"
 # Test reference only: our FBX reader is checked against ufbx on the corpus.
 ufbx = "0.11"

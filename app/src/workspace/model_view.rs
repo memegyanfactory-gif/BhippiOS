@@ -640,7 +640,7 @@ const GLYPH: f32 = 15.;
 const CARD_RADIUS: f32 = 8.;
 
 /// A floating card over the picture: raised surface, hairline border.
-fn card(theme: &Theme) -> gpui::Div {
+pub(super) fn card(theme: &Theme) -> gpui::Div {
     div()
         .bg(theme.bg_raised)
         .border_1()
@@ -652,7 +652,7 @@ fn card(theme: &Theme) -> gpui::Div {
 /// Presses on a floating card stay on it: they never reach the picture
 /// below (which would close the clip list before its row is clicked, or
 /// start turning the model under a button).
-fn own_presses<E: InteractiveElement>(e: E) -> E {
+pub(super) fn own_presses<E: InteractiveElement>(e: E) -> E {
     e.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
@@ -671,7 +671,7 @@ const TOP_ROW_MIN: f32 = 480.;
 const STATS_MIN_VIEW: f32 = 280.;
 
 /// A square icon button; `on` shows it pressed in the accent colour.
-fn icon_button(
+pub(super) fn icon_button(
     id: impl Into<gpui::ElementId>,
     glyph: Icon,
     on: bool,
@@ -697,12 +697,12 @@ fn icon_button(
 }
 
 /// A thin upright line between button groups.
-fn divider(theme: &Theme) -> gpui::Div {
+pub(super) fn divider(theme: &Theme) -> gpui::Div {
     div().flex_none().w(px(1.)).h(px(16.)).mx(px(SPACE_XS)).bg(theme.border)
 }
 
 /// A rounded text button (clip name, speed).
-fn pill(id: impl Into<gpui::ElementId>, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+pub(super) fn pill(id: impl Into<gpui::ElementId>, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     let hover = theme.bg_hover;
     div()
         .id(id)

@@ -86,7 +86,13 @@ pub(super) fn exr_info(b: &[u8]) -> Result<Info, PictureError> {
     info.hdr = true;
     info.colour_space = "Linear".into();
     info.codec = Some(format!("{:?}", first.compression));
-    let types: Vec<SampleType> = header.channels.list.iter().map(|c| c.sample_type).collect();
+    let types: Vec<SampleType> = header
+        .channels
+        .list
+        .iter()
+        .filter(|c| prefix_of(&c.name.to_string()) == g.prefix)
+        .map(|c| c.sample_type)
+        .collect();
     info.bit_depth = if types.iter().all(|t| *t == SampleType::F16) {
         "16-bit half float".into()
     } else if types.iter().all(|t| *t == SampleType::F32) {
