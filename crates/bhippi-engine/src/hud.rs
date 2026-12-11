@@ -6,10 +6,13 @@
 //! sits at one of nine anchors on its parent, or stretches over it, moved
 //! by `offset` and sized by `size` (0 on an axis = fit the content). Flex
 //! and grid layout come in G3. Text is measured through [`TextMeasure`]
-//! so the layout needs no fonts; the renderer measures with real fonts.
+//! so the layout needs no fonts; the player and the renderer measure with
+//! the real font ([`crate::text::TextEngine`]), so fitted sizes match the
+//! drawn text.
 //!
-//! Scripts change widgets by id ([`Hud::set_text`], [`Hud::set_visible`]);
-//! a click on a button gives its `on_click` (`file#function`).
+//! Scripts change widgets by id (`engine.ui.setText` / `setVisible`, which
+//! reach [`Hud::set_text`], [`Hud::set_visible`]); a click on a button
+//! gives its `on_click` (`file#function`), which the player calls.
 
 use std::collections::HashMap;
 
@@ -144,6 +147,22 @@ impl Hud {
             return Some(node);
         }
         node.children.iter().find_map(|c| Self::find(c, id))
+    }
+
+    /// Every widget as (id, text now), for `engine.ui`.
+    pub fn widgets(&self) -> Vec<(String, String)> {
+        self.ids()
+            .into_iter()
+            .map(|id| {
+                let text = self
+                    .texts
+                    .get(&id)
+                    .cloned()
+                    .or_else(|| Self::find(&self.file.root, &id).and_then(|n| n.text.clone()))
+                    .unwrap_or_default();
+                (id, text)
+            })
+            .collect()
     }
 
     /// Every widget id, for did-you-mean.

@@ -15,7 +15,10 @@ fn player() -> PlayerOptions {
 }
 
 fn project(key: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("bhippi-tpl-{key}-{}", std::process::id()));
+    // Its own folder per call: tests run in parallel and several use the same template.
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("bhippi-tpl-{key}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     bhippi_game::templates::create(&d, key).unwrap();

@@ -24,6 +24,9 @@ kira = { version = "0.12", default-features = false, features = ["cpal", "ogg", 
 rquickjs = "0.15"
 # Sprite, tile and HUD images (G2.15).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# HUD text (G2.12): shaping and glyph rasterising, MIT/Apache-2.0 (parley's own
+# shaper and scaler; already in the workspace through cosmic-text).
+swash = "0.2"
 # TypeScript to JavaScript (G2.9), MIT.
 oxc_allocator = "0.162"
 oxc_parser = "0.162"

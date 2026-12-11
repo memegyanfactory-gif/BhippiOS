@@ -14,7 +14,9 @@ plan.json, PLAN.md        the plan ledger (write with game_plan_write; PLAN.md i
 scenes/*.scene.json       entities in tree order: { id, name, parent?, components { name: value } }
 prefabs/*.prefab.json     reusable entity trees
 scripts/*.ts              TypeScript behaviours: export onStart(state) / onUpdate(state, dt)
-ui/hud.ui.json            the HUD: anchored panels, text, images, buttons (a click fires action ui:<id>)
+ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; scripts use engine.ui.setText(id, text),
+                          engine.ui.setVisible(id, bool), engine.ui.clicked(id); a button's on_click
+                          \"scripts/<file>.ts#<fn>\" calls that export with the script's state
 materials/*.material.json surface looks
 assets/                   pictures, models, sounds (lowercase-hyphenated names)
 tests/*.test.ts           acceptance tests (locked once the user approves them)
@@ -31,7 +33,7 @@ Player that walks (3D): an entity with transform, mesh (capsule), rigid-body { k
 Platformer (2D): sprite + collider-2d + character-2d { mode: platformer }; a tilemap with solid tiles
   gives the level its floors (colliders are built for you).
 Coin pickup: a sensor collider (sensor: true); in a script, when the player is near, despawn the coin
-  and add to the score; show it with engine.ui text on the HUD.
+  and add to the score; show it with engine.ui.setText(\"score\", `Coins: ${n}`) on a HUD text widget.
 Sounds: spawn an entity with audio-source { sound: \"assets/coin.ogg\", despawn_when_done: true }.
 Explosion: an entity with emitter (start from the explosion preset values).
 Check behaviour: game_run with inputs at frames and watch the entities that should change; the same

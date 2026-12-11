@@ -406,16 +406,6 @@
           }
         }
       }
-    },
-    {
-      "id": 20,
-      "name": "score-text",
-      "components": {
-        "ui-text": {
-          "widget": "score",
-          "text": "Boxes down: 0 of 6"
-        }
-      }
     }
   ]
 }

@@ -161,3 +161,90 @@ fn invalid_component_values_are_refused() {
     assert_eq!(logs, vec!["false".to_string(), "false".to_string()]);
     assert_eq!(x_of(&w, id), 0.0);
 }
+
+#[test]
+fn engine_ui_sets_text_and_visibility_by_widget_id() {
+    let (mut w, _) = world_with_box();
+    let reg = Registry::new();
+    let mut host = ScriptHost::new(1).unwrap();
+    host.set_ui(vec![("score".into(), "Score: 0".into()), ("banner".into(), String::new())]);
+    host.load(
+        "scripts/hud.ts",
+        r#"
+export function onUpdate(state, dt) {
+  state.n = (state.n ?? 0) + 1;
+  engine.log("was " + engine.ui.text("score"));
+  engine.ui.setText("score", "Score: " + state.n * 10);
+  engine.ui.setVisible("banner", state.n > 1);
+}
+"#,
+    )
+    .unwrap();
+    let logs = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap();
+    assert_eq!(logs, vec!["was Score: 0".to_string()]);
+    assert_eq!(
+        host.take_ui(),
+        vec![
+            UiCommand::SetText { id: "score".into(), text: "Score: 10".into() },
+            UiCommand::SetVisible { id: "banner".into(), visible: false },
+        ]
+    );
+    let logs = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap();
+    assert_eq!(logs, vec!["was Score: 10".to_string()], "text() reads back what was set");
+    assert_eq!(host.take_ui().len(), 2);
+    assert!(host.take_ui().is_empty(), "taken once");
+}
+
+#[test]
+fn engine_ui_rejects_unknown_widgets_with_did_you_mean() {
+    let (mut w, _) = world_with_box();
+    let reg = Registry::new();
+    let mut host = ScriptHost::new(1).unwrap();
+    host.set_ui(vec![("score".into(), String::new())]);
+    host.load(
+        "scripts/hud.ts",
+        "export function onUpdate() {\n  engine.ui.setText(\"scroe\", 1);\n}\n",
+    )
+    .unwrap();
+    let err = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap_err();
+    assert!(err.message.contains("did you mean \"score\""), "{err:?}");
+    assert!(err.location.contains("scripts/hud.ts") && err.location.contains(":2"), "{err:?}");
+    // A game without a HUD says so.
+    let mut bare = ScriptHost::new(1).unwrap();
+    bare.set_ui(vec![]);
+    bare.load("scripts/a.ts", "export function onUpdate() { engine.ui.setVisible(\"x\", true); }")
+        .unwrap();
+    let err = bare.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap_err();
+    assert!(err.message.contains("no HUD"), "{err:?}");
+}
+
+#[test]
+fn button_clicks_reach_scripts_as_handlers_and_clicked() {
+    let (mut w, _) = world_with_box();
+    let reg = Registry::new();
+    let mut host = ScriptHost::new(1).unwrap();
+    host.set_ui(vec![("pause".into(), "Pause".into())]);
+    host.load(
+        "scripts/menu.ts",
+        r#"
+export function pause(state) { state.paused = !state.paused; engine.ui.setText("pause", state.paused ? "Resume" : "Pause"); }
+export function onUpdate(state) { if (engine.ui.clicked("pause")) engine.log("clicked, paused " + state.paused); }
+"#,
+    )
+    .unwrap();
+    host.queue_call("scripts/menu.ts#pause");
+    let inputs = HashMap::from([("ui:pause".to_string(), 1.0)]);
+    let logs = host.update(&mut w, &reg, &inputs, 1.0 / 60.0).unwrap();
+    assert_eq!(logs, vec!["clicked, paused true".to_string()], "handler ran before onUpdate");
+    assert_eq!(
+        host.take_ui(),
+        vec![UiCommand::SetText { id: "pause".into(), text: "Resume".into() }]
+    );
+    let logs = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap();
+    assert!(logs.is_empty(), "a click lasts one step");
+    // A handler that does not exist is an error with a fix.
+    host.queue_call("scripts/menu.ts#resume");
+    let err = host.update(&mut w, &reg, &HashMap::new(), 1.0 / 60.0).unwrap_err();
+    assert_eq!(err.code, "ui_handler");
+    assert!(err.fix.contains("export function resume"), "{err:?}");
+}

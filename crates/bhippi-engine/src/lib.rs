@@ -15,6 +15,7 @@ pub mod physics2d;
 pub mod render;
 pub mod script;
 pub mod sim;
+pub mod text;
 pub mod twod;
 pub mod viewer;
 pub mod world;

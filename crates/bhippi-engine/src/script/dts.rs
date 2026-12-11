@@ -146,6 +146,20 @@ declare const engine: {
   time(): number;
   /** Fixed steps run so far. */
   frame(): number;
+  /** The HUD (`ui/hud.ui.json`), by widget id. An unknown id throws with
+   *  a did-you-mean. */
+  ui: {
+    /** Changes a text or button widget's text (numbers are fine). */
+    setText(id: string, text: string | number): void;
+    /** Shows or hides a widget and everything inside it. */
+    setVisible(id: string, visible: boolean): void;
+    /** A widget's current text. */
+    text(id: string): string;
+    /** True on the step after the button was clicked (also the action `ui:<id>`).
+     *  A button's `on_click: "scripts/<file>.ts#<fn>"` calls that export with the
+     *  script's state instead. */
+    clicked(id: string): boolean;
+  };
 };
 
 /** What a script module may export. `state` lives as long as the game and
@@ -174,6 +188,7 @@ mod tests {
         assert!(d.contains("\"rigid-body\":"));
         assert!(d.contains("declare const engine"));
         assert!(d.contains("input(action: string): number;"));
+        assert!(d.contains("setText(id: string, text: string | number): void;"), "{d}");
         assert_eq!(type_name("rigid-body"), "RigidBody");
     }
 }

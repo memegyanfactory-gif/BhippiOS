@@ -8,15 +8,16 @@ use std::time::Instant;
 
 use bhippi_engine::audio::{AudioSystem, Backend, KiraBackend, NullBackend};
 use bhippi_engine::files::kinds::Dimension;
-use bhippi_engine::hud::{Hud, RoughMeasure};
+use bhippi_engine::hud::Hud;
 use bhippi_engine::input::{ActionMap, DeviceEvent, InputState};
 use bhippi_engine::particles::Particles;
 use bhippi_engine::physics::Physics3d;
 use bhippi_engine::physics2d::Physics2d;
 use bhippi_engine::render::GameRenderer;
-use bhippi_engine::script::ScriptHost;
 use bhippi_engine::script::transpile::transpile;
+use bhippi_engine::script::{ScriptHost, UiCommand};
 use bhippi_engine::sim::Sim;
+use bhippi_engine::text::TextEngine;
 use bhippi_engine::world::{EngineError, Registry, World};
 
 enum Physics {
@@ -46,6 +47,11 @@ pub struct Runtime {
     pub hud: Option<Hud>,
     /// Button clicks waiting for the next step (as `ui:<id>` actions).
     pub clicks: Vec<String>,
+    /// The HUD's font: lays out the same text the renderer draws.
+    text: TextEngine,
+    /// The last `ui-text` component values applied, by widget (applied
+    /// again only when they change, so `engine.ui` calls stay).
+    ui_text_seen: HashMap<String, (String, bool)>,
     project: PathBuf,
 }
 
@@ -107,6 +113,11 @@ impl Runtime {
             Dimension::TwoD => Physics::Two(Box::default()),
             Dimension::ThreeD => Physics::Three(Box::default()),
         };
+        let hud: Option<Hud> = std::fs::read_to_string(project.join("ui/hud.ui.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .map(Hud::new);
+        scripts.set_ui(hud.as_ref().map(Hud::widgets).unwrap_or_default());
         Ok(Self {
             sim: Sim::new(world, seed, 60),
             scripts,
@@ -116,11 +127,10 @@ impl Runtime {
             actions,
             audio: AudioSystem::new(backend(speakers), project),
             particles: Particles::new(seed),
-            hud: std::fs::read_to_string(project.join("ui/hud.ui.json"))
-                .ok()
-                .and_then(|t| serde_json::from_str(&t).ok())
-                .map(Hud::new),
+            hud,
             clicks: Vec::new(),
+            text: TextEngine::default(),
+            ui_text_seen: HashMap::new(),
             project: project.to_path_buf(),
         })
     }
@@ -155,6 +165,7 @@ impl Runtime {
                 }
             }
             logs.extend(self.scripts.update(&mut self.sim.world, registry, &now, dt)?);
+            self.apply_ui();
             self.devices.end_frame();
             match &mut self.physics {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
@@ -165,14 +176,6 @@ impl Runtime {
                 bhippi_engine::twod::follow(&mut self.sim.world, dt);
             }
             self.particles.step(&self.sim.world, dt);
-            if let Some(hud) = self.hud.as_mut() {
-                for (_, t) in self.sim.world.query::<bhippi_engine::hud::UiText>() {
-                    if hud.set_text(&t.widget, &t.text).is_err() {
-                        continue;
-                    }
-                    let _ = hud.set_visible(&t.widget, t.visible);
-                }
-            }
             self.sim.step(1);
             self.audio.update(&mut self.sim.world);
             logs.append(&mut self.audio.errors);
@@ -182,6 +185,40 @@ impl Runtime {
             }
         }
         Ok((logs, seen))
+    }
+
+    /// Puts what scripts changed on the HUD: `ui-text` components (when
+    /// their value changed) and `engine.ui` calls, in that order.
+    fn apply_ui(&mut self) {
+        let commands = self.scripts.take_ui();
+        let Some(hud) = self.hud.as_mut() else { return };
+        for (_, t) in self.sim.world.query::<bhippi_engine::hud::UiText>() {
+            let now = (t.text.clone(), t.visible);
+            if self.ui_text_seen.get(&t.widget) == Some(&now) {
+                continue;
+            }
+            if hud.set_text(&t.widget, &t.text).is_err() {
+                continue;
+            }
+            let _ = hud.set_visible(&t.widget, t.visible);
+            self.scripts.note_ui_text(&t.widget, &t.text);
+            self.ui_text_seen.insert(t.widget.clone(), now);
+        }
+        for c in commands {
+            // Ids were checked when the script called (it throws on unknown ones).
+            let _ = match c {
+                UiCommand::SetText { id, text } => hud.set_text(&id, &text),
+                UiCommand::SetVisible { id, visible } => hud.set_visible(&id, visible),
+            };
+        }
+    }
+
+    /// The HUD laid out on a screen of `size` pixels, measured with the real font.
+    pub fn hud_layout(&self, size: (u32, u32)) -> Vec<bhippi_engine::hud::Placed> {
+        self.hud
+            .as_ref()
+            .map(|h| h.layout([size.0 as f32, size.1 as f32], &self.text))
+            .unwrap_or_default()
     }
 
     /// Reloads one script (its state is kept); returns how long it took in ms.
@@ -254,26 +291,26 @@ impl Runtime {
         size: (u32, u32),
     ) -> Result<bhippi_engine::render::Frame, String> {
         let sprites = self.particles.draw_list(&self.sim.world);
-        let hud = self
-            .hud
-            .as_ref()
-            .map(|h| h.layout([size.0 as f32, size.1 as f32], &RoughMeasure))
-            .unwrap_or_default();
+        let hud = self.hud_layout(size);
         renderer.render(&self.sim.world, &sprites, &hud, size.0, size.1)
     }
 
     /// The pointer over the viewport: HUD buttons first; true when the HUD took it.
     pub fn pointer(&mut self, at: [f32; 2], down: Option<bool>, size: (u32, u32)) -> bool {
         let Some(hud) = self.hud.as_mut() else { return false };
+        let measure = &self.text;
         let screen = [size.0 as f32, size.1 as f32];
         hud.pointer_moved(Some(at));
         match down {
-            Some(true) => hud.pointer_down(at, screen, &RoughMeasure),
+            Some(true) => hud.pointer_down(at, screen, measure),
             Some(false) => {
                 // Pressed shows only while still over the button that was pressed.
-                let layout = hud.layout(screen, &RoughMeasure);
+                let layout = hud.layout(screen, measure);
                 let pressed = layout.iter().find(|p| p.pressed).map(|p| p.id.clone());
-                let _ = hud.pointer_up(at, screen, &RoughMeasure);
+                // The button's on_click (`file#function`) runs at the next step.
+                if let Some(handler) = hud.pointer_up(at, screen, measure) {
+                    self.scripts.queue_call(&handler);
+                }
                 let took = pressed.is_some();
                 if let Some(id) = pressed {
                     self.clicks.push(id);
