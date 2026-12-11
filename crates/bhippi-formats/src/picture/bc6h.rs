@@ -629,7 +629,8 @@ fn decode_block(data: &[u8], outbuf: &mut [[f32; 3]; 16], signed: bool) {
         }
 
         if mi.transformed {
-            let mask = (1 << mi.endpoint_bits) - 1;
+            // Up to 16 endpoint bits: built in u32 so mode 15 (16 bits) cannot overflow.
+            let mask = ((1u32 << mi.endpoint_bits) - 1) as u16;
 
             ep_r[ii] = ep_r[ii].overflowing_add(ep_r[0]).0 & mask;
             ep_g[ii] = ep_g[ii].overflowing_add(ep_g[0]).0 & mask;

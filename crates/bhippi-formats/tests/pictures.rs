@@ -419,7 +419,8 @@ fn ktx2(vk: u32, w: u32, h: u32, scheme: u32, levels: &[(Vec<u8>, usize)]) -> Ve
     for v in [vk, 1, w, h, 0, 0, 1, levels.len() as u32, scheme] {
         b.extend_from_slice(&v.to_le_bytes());
     }
-    b.extend_from_slice(&[0u8; 24]); // dfd, kvd, sgd
+    // Index: dfd and kvd offset/length (u32 each), sgd offset/length (u64 each).
+    b.extend_from_slice(&[0u8; 32]);
     let mut at = (80 + 24 * levels.len()) as u64;
     for (data, full) in levels {
         for v in [at, data.len() as u64, *full as u64] {
@@ -591,4 +592,56 @@ fn thumbnails_and_channels() {
     let only = |c| display::render(&s, &Look { channel: c, ..Look::default() });
     assert_eq!(only(Channel::Blue), [30, 30, 30, 255]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn damaged_texture_headers_give_errors_not_panics() {
+    // A KTX2 level whose uncompressed length is absurd (the old capacity
+    // overflow): the length is not trusted, the short level is reported.
+    let block = astc_solid([0xffff, 0, 0, 0xffff]).to_vec();
+    let mut b = ktx2(158, 4, 4, 2, &[(block, 16)]);
+    b[80 + 16..80 + 24].copy_from_slice(&u64::MAX.to_le_bytes());
+    let r = Picture::from_bytes(b, "ktx2").and_then(|p| p.decode(Selection::default(), 64));
+    assert!(matches!(r, Err(PictureError::Damaged(_))), "{r:?}");
+    // Zstandard data that unpacks to less than the header says.
+    let small = ruzstd::encoding::compress_to_vec(
+        &[0u8; 4][..],
+        ruzstd::encoding::CompressionLevel::Fastest,
+    );
+    let r = Picture::from_bytes(ktx2(97, 64, 64, 2, &[(small, 4)]), "ktx2")
+        .and_then(|p| p.decode(Selection::default(), 64));
+    assert!(matches!(r, Err(PictureError::Damaged(_))), "{r:?}");
+    // Sides of four billion pixels and a silly mip count.
+    let mut huge = dds_header(u32::MAX, u32::MAX, 1, b"DXT1");
+    huge.extend_from_slice(&[0; 64]);
+    assert!(matches!(Picture::from_bytes(huge, "dds"), Err(PictureError::Damaged(_))));
+    let mut mips = dds_header(4, 4, 1000, b"DXT1");
+    mips.extend_from_slice(&[0; 64]);
+    assert!(matches!(Picture::from_bytes(mips, "dds"), Err(PictureError::Damaged(_))));
+    let mut ktx = ktx2(37, u32::MAX, u32::MAX, 0, &[(vec![0; 16], 16)]);
+    ktx[40..44].copy_from_slice(&40u32.to_le_bytes());
+    assert!(
+        Picture::from_bytes(ktx, "ktx2").and_then(|p| p.decode(Selection::default(), 64)).is_err()
+    );
+}
+
+#[test]
+fn every_bc6h_mode_decodes_without_panicking() {
+    // The mode sits in the first 2 or 5 bits; mode 15 (0b01111) has
+    // 16-bit endpoints, the one that overflowed. Random-ish payloads.
+    for mode in 0u8..32 {
+        for seed in 0u8..4 {
+            let mut block = [0u8; 16];
+            for (i, v) in block.iter_mut().enumerate() {
+                *v = (i as u8).wrapping_mul(37).wrapping_add(seed.wrapping_mul(91));
+            }
+            block[0] = (block[0] & !0x1f) | mode;
+            for signed in [false, true] {
+                let mut b = dds_dx10(4, 4, if signed { 96 } else { 95 }, 1, false);
+                b.extend_from_slice(&block);
+                let s = first(&open(b, "dds"));
+                assert!(s.is_hdr());
+            }
+        }
+    }
 }

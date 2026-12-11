@@ -20,8 +20,16 @@ fn u64_at(b: &[u8], at: usize) -> Result<u64, PictureError> {
         .ok_or_else(|| damaged("the header is cut short"))
 }
 
+/// Read a mip count; more than 32 levels cannot exist (sides are u32).
+fn mip_count(v: u32) -> Result<u32, PictureError> {
+    if v > 32 {
+        return Err(damaged(format!("it claims {v} mip levels")));
+    }
+    Ok(v.max(1))
+}
+
 fn mip_side(side: u32, mip: u32) -> u32 {
-    (side >> mip).max(1)
+    side.checked_shr(mip).unwrap_or(0).max(1)
 }
 
 /// The shared shape of a texture file: what to fill in [`Info`].
@@ -146,7 +154,7 @@ fn dds_header(b: &[u8]) -> Result<Dds, PictureError> {
     let height = u32_at(b, h + 8)?;
     let width = u32_at(b, h + 12)?;
     let depth_field = u32_at(b, h + 20)?;
-    let mips = u32_at(b, h + 24)?.max(1);
+    let mips = mip_count(u32_at(b, h + 24)?)?;
     let caps2 = u32_at(b, h + 108)?;
     let mut layers = 1;
     let mut faces = if caps2 & CAPS2_CUBEMAP != 0 { 6 } else { 1 };
@@ -237,23 +245,23 @@ pub(super) fn dds_info(b: &[u8]) -> Result<Info, PictureError> {
     Ok(info)
 }
 
+/// Bytes of one mip level of one image (all its depth slices), saturating
+/// so a damaged header's sizes give "cut short", never an overflow.
+fn level_bytes(l: &Layout, m: u32, row_align: u32) -> usize {
+    l.texel
+        .image_size(mip_side(l.width, m), mip_side(l.height, m), row_align)
+        .saturating_mul(mip_side(l.depth, m) as usize)
+}
+
 /// Bytes before (layer, face, mip): DDS stores layer → face → mip chain.
 fn dds_offset(l: &Layout, layer: u32, face: u32, mip: u32) -> Result<usize, PictureError> {
-    let chain: usize = (0..l.mips)
-        .map(|m| {
-            l.texel.image_size(mip_side(l.width, m), mip_side(l.height, m), 1)
-                * mip_side(l.depth, m) as usize
-        })
-        .sum();
-    let before_mip: usize = (0..mip)
-        .map(|m| {
-            l.texel.image_size(mip_side(l.width, m), mip_side(l.height, m), 1)
-                * mip_side(l.depth, m) as usize
-        })
-        .sum();
+    let chain = (0..l.mips).fold(0usize, |sum, m| sum.saturating_add(level_bytes(l, m, 1)));
+    let before_mip = (0..mip).fold(0usize, |sum, m| sum.saturating_add(level_bytes(l, m, 1)));
     let faces = l.faces.max(1) as usize;
-    (layer as usize * faces + face as usize)
-        .checked_mul(chain)
+    (layer as usize)
+        .checked_mul(faces)
+        .and_then(|v| v.checked_add(face as usize))
+        .and_then(|v| v.checked_mul(chain))
         .and_then(|v| v.checked_add(before_mip))
         .ok_or_else(|| damaged("its sizes overflow"))
 }
@@ -384,7 +392,7 @@ fn ktx1_header(b: &[u8]) -> Result<Ktx1, PictureError> {
     let depth = u32_at(b, 44)?.max(1);
     let layers = u32_at(b, 48)?.max(1);
     let faces = u32_at(b, 52)?.max(1);
-    let mips = u32_at(b, 56)?.max(1);
+    let mips = mip_count(u32_at(b, 56)?)?;
     let kvd = u32_at(b, 60)? as usize;
     let (texel, srgb) = gl_texel(internal, gl_format, gl_type)
         .ok_or_else(|| unsupported(format!("KTX GL format 0x{internal:04x}")))?;
@@ -401,15 +409,15 @@ fn ktx1_offset(k: &Ktx1, b: &[u8], sel: Selection) -> Result<usize, PictureError
     for mip in 0..=sel.mip {
         let size = u32_at(b, at)? as usize;
         at += 4;
-        let (w, h) = (mip_side(l.width, mip), mip_side(l.height, mip));
-        let one = l.texel.image_size(w, h, 4) * mip_side(l.depth, mip) as usize;
+        let one = level_bytes(l, mip, 4);
         // Cube faces of a non-array cube map are each padded to 4 bytes.
-        let one = if l.faces == 6 && l.layers == 1 { one.div_ceil(4) * 4 } else { one };
+        let one = if l.faces == 6 && l.layers == 1 { one.saturating_add(3) / 4 * 4 } else { one };
         if mip == sel.mip {
-            return Ok(at + (sel.layer as usize * l.faces as usize + sel.face as usize) * one);
+            let index = sel.layer as usize * l.faces as usize + sel.face as usize;
+            return Ok(at.saturating_add(index.saturating_mul(one)));
         }
-        let level = if l.faces == 6 && l.layers == 1 { size * 6 } else { size };
-        at += level.div_ceil(4) * 4;
+        let level = if l.faces == 6 && l.layers == 1 { size.saturating_mul(6) } else { size };
+        at = at.saturating_add(level.saturating_add(3) / 4 * 4);
     }
     unreachable!("the loop returns at the chosen level")
 }
@@ -544,7 +552,7 @@ struct Ktx2 {
 }
 
 fn ktx2_header(b: &[u8]) -> Result<Ktx2, PictureError> {
-    let mips = u32_at(b, 40)?.max(1);
+    let mips = mip_count(u32_at(b, 40)?)?;
     let mut levels = Vec::new();
     for m in 0..mips as usize {
         let at = 80 + m * 24;
@@ -602,20 +610,36 @@ pub(super) fn ktx2_info(b: &[u8]) -> Result<Info, PictureError> {
     Ok(info)
 }
 
-fn supercompressed(k: &Ktx2, b: &[u8], mip: u32) -> Result<Vec<u8>, PictureError> {
-    let (at, len, full) = k.levels[mip as usize];
+/// The bytes of one KTX2 mip level, unpacked. `expected` is what the header
+/// says the level holds; the file's own uncompressed length is never used
+/// to size memory (a damaged one could ask for any amount), and unpacking
+/// stops just past `expected`, so a broken or hostile stream cannot grow
+/// without bound.
+fn supercompressed(k: &Ktx2, b: &[u8], mip: u32, expected: usize) -> Result<Vec<u8>, PictureError> {
+    let (at, len, _) = k.levels[mip as usize];
+    // ktx2_header checked the range lies inside the file.
     let raw = &b[at as usize..(at + len) as usize];
-    let mut out = Vec::with_capacity(full as usize);
+    let limit = expected as u64 + 1;
+    let mut out = Vec::with_capacity(expected.min(raw.len().saturating_mul(64)));
     match k.scheme {
         0 => out.extend_from_slice(raw),
         2 => {
-            let mut d = ruzstd::decoding::StreamingDecoder::new(raw).map_err(damaged)?;
-            d.read_to_end(&mut out).map_err(damaged)?;
+            let d = ruzstd::decoding::StreamingDecoder::new(raw).map_err(damaged)?;
+            d.take(limit).read_to_end(&mut out).map_err(damaged)?;
         }
         3 => {
-            flate2::read::ZlibDecoder::new(raw).read_to_end(&mut out).map_err(damaged)?;
+            flate2::read::ZlibDecoder::new(raw)
+                .take(limit)
+                .read_to_end(&mut out)
+                .map_err(damaged)?;
         }
         s => return Err(unsupported(format!("KTX2 supercompression {s}"))),
+    }
+    if out.len() < expected {
+        return Err(damaged(format!(
+            "mip level {mip} is cut short ({} of {expected} bytes)",
+            out.len()
+        )));
     }
     Ok(out)
 }
@@ -638,9 +662,17 @@ pub(super) fn ktx2_decode(b: &[u8], sel: Selection) -> Result<Surface, PictureEr
         faces: k.faces,
     };
     check_selection(&l, sel)?;
-    let level = supercompressed(&k, b, sel.mip)?;
     let (w, h) = (mip_side(l.width, sel.mip), mip_side(l.height, sel.mip));
-    let one = texel.image_size(w, h, 1) * mip_side(l.depth, sel.mip) as usize;
+    let one = texel
+        .image_size(w, h, 1)
+        .checked_mul(mip_side(l.depth, sel.mip) as usize)
+        .ok_or_else(|| damaged("its size in the header is impossible"))?;
+    let expected = one
+        .checked_mul(l.layers.max(1) as usize)
+        .and_then(|v| v.checked_mul(l.faces.max(1) as usize))
+        .filter(|v| *v as u64 <= 1 << 34)
+        .ok_or_else(|| damaged("its size in the header is impossible"))?;
+    let level = supercompressed(&k, b, sel.mip, expected)?;
     let at = (sel.layer as usize * l.faces as usize + sel.face as usize) * one;
     let data = level.get(at..).ok_or_else(|| damaged("a mip level is cut short"))?;
     gpu::decode(texel, data, w, h, 1)
