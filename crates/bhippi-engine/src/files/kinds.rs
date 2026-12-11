@@ -23,6 +23,9 @@ pub struct GameFile {
     pub quality: Quality,
     /// The engine version the project was made with.
     pub engine: String,
+    /// Input actions and what triggers them (keys, mouse, gamepad, touch).
+    #[serde(default, skip_serializing_if = "crate::input::ActionMap::is_empty")]
+    pub actions: crate::input::ActionMap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

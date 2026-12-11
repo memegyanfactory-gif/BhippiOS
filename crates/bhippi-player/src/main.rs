@@ -28,11 +28,14 @@ struct Game {
     rt: Runtime,
     project: PathBuf,
     dimension: bhippi_engine::files::kinds::Dimension,
+    actions: bhippi_engine::input::ActionMap,
     pristine: String,
     seed: u64,
     playing: bool,
     /// Input actions waiting for the next step.
     inputs: Vec<(String, f32)>,
+    /// Raw device events waiting for the next step.
+    devices: Vec<bhippi_engine::input::DeviceEvent>,
 }
 
 struct Player {
@@ -69,15 +72,17 @@ impl Player {
         let world = load_scene(&scene_text, &self.registry, &game.start_scene)?;
         let pristine = save_scene(&world, &self.registry)?;
         let entities = world.len();
-        let rt = Runtime::start(project, world, seed, game.dimension)?;
+        let rt = Runtime::start(project, world, seed, game.dimension, game.actions.clone())?;
         self.game = Some(Game {
             rt,
             project: project.to_path_buf(),
             dimension: game.dimension,
+            actions: game.actions,
             pristine,
             seed,
             playing: false,
             inputs: Vec::new(),
+            devices: Vec::new(),
         });
         self.emit(&Event::Loaded { name: game.name, scene: game.start_scene, entities });
         Ok(())
@@ -94,7 +99,8 @@ impl Player {
     fn step(&mut self, frames: u64) -> Result<(), EngineError> {
         let game = self.game.as_mut().ok_or_else(no_game)?;
         let inputs = std::mem::take(&mut game.inputs);
-        let result = game.rt.step(&self.registry, frames, inputs);
+        let devices = std::mem::take(&mut game.devices);
+        let result = game.rt.step(&self.registry, frames, inputs, devices);
         let (logs, seen) = match result {
             Ok(r) => r,
             Err(e) => {
@@ -134,9 +140,16 @@ impl Player {
                 Command::Stop => {
                     let game = self.game.as_mut().ok_or_else(no_game)?;
                     let world = load_scene(&game.pristine, &self.registry, "(restore)")?;
-                    game.rt = Runtime::start(&game.project, world, game.seed, game.dimension)?;
+                    game.rt = Runtime::start(
+                        &game.project,
+                        world,
+                        game.seed,
+                        game.dimension,
+                        game.actions.clone(),
+                    )?;
                     game.playing = false;
                     game.inputs.clear();
+                    game.devices.clear();
                     let hash = state_hash(&game.rt.sim.world, &self.registry)?;
                     self.emit(&Event::Stopped { frame: 0, hash });
                 }
@@ -151,6 +164,9 @@ impl Player {
                 }
                 Command::Input { action, value } => {
                     self.game.as_mut().ok_or_else(no_game)?.inputs.push((action, value));
+                }
+                Command::Device { event } => {
+                    self.game.as_mut().ok_or_else(no_game)?.devices.push(event);
                 }
                 Command::ReloadScript { file } => {
                     let ms = self.game.as_mut().ok_or_else(no_game)?.rt.reload(&file)?;

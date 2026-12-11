@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bhippi_engine::control::{Command, Event, Mode, Query};
+use bhippi_engine::input::DeviceEvent;
 use bhippi_game::{PlayerHost, PlayerOptions};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -37,6 +38,11 @@ fn host(env: &[(&str, &str)]) -> PlayerHost {
 }
 
 /// The next event that is not a log line.
+/// The next event, logs included.
+fn raw(h: &mut PlayerHost) -> Event {
+    h.recv(WAIT).expect("an event in time")
+}
+
 fn next(h: &mut PlayerHost) -> Event {
     loop {
         match h.recv(WAIT).expect("an event in time") {
@@ -144,9 +150,9 @@ fn scripts_run_and_hot_reload_keeps_their_state() {
     let mut h = host(&[]);
     load(&mut h, &root);
     h.send(Command::Step { frames: 2 }).unwrap();
-    assert_eq!(next(&mut h), Event::Log { text: "a 1".into() });
-    assert_eq!(next(&mut h), Event::Log { text: "a 2".into() });
-    assert!(matches!(next(&mut h), Event::State { frame: 2, .. }));
+    assert_eq!(raw(&mut h), Event::Log { text: "a 1".into() });
+    assert_eq!(raw(&mut h), Event::Log { text: "a 2".into() });
+    assert!(matches!(raw(&mut h), Event::State { frame: 2, .. }));
     script(
         "export function onUpdate(state: { n?: number }) { state.n = (state.n ?? 0) + 1; engine.log(`b ${state.n}`); }\n",
     );
@@ -159,7 +165,67 @@ fn scripts_run_and_hot_reload_keeps_their_state() {
         other => panic!("{other:?}"),
     }
     h.send(Command::Step { frames: 1 }).unwrap();
-    assert_eq!(next(&mut h), Event::Log { text: "b 3".into() }, "new code, kept state");
+    assert_eq!(raw(&mut h), Event::Log { text: "b 3".into() }, "new code, kept state");
+    h.quit();
+    std::fs::remove_dir_all(root).ok();
+}
+
+/// B15 through the player: one action fires from a key, a gamepad button
+/// and a touch zone, as bound in game.json.
+#[test]
+fn one_action_from_key_gamepad_and_touch() {
+    let root = project("actions");
+    std::fs::write(
+        root.join("game.json"),
+        r#"{ "version": 1, "name": "Box", "dimension": "3d", "start_scene": "scenes/main.scene.json",
+             "targets": ["windows"], "engine": "0.1.21",
+             "actions": { "jump": [ { "device": "key", "key": "space" },
+                                    { "device": "gamepad_button", "button": "south" },
+                                    { "device": "touch", "zone": [0.5, 0.5, 0.5, 0.5] } ] } }"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(root.join("scripts")).unwrap();
+    std::fs::write(
+        root.join("scripts/jump.ts"),
+        "export function onUpdate() { if (engine.input(\"jump\") > 0) engine.log(`jump ${engine.frame()}`); }\n",
+    )
+    .unwrap();
+    let mut h = host(&[]);
+    load(&mut h, &root);
+    let press = |h: &mut PlayerHost, down: DeviceEvent, up: DeviceEvent| {
+        h.send(Command::Device { event: down }).unwrap();
+        h.send(Command::Step { frames: 1 }).unwrap();
+        let fired = matches!(raw(h), Event::Log { text } if text.starts_with("jump"));
+        while !matches!(raw(h), Event::State { .. }) {}
+        h.send(Command::Device { event: up }).unwrap();
+        h.send(Command::Step { frames: 1 }).unwrap();
+        assert!(matches!(raw(h), Event::State { .. }), "released: no jump");
+        fired
+    };
+    assert!(
+        press(
+            &mut h,
+            DeviceEvent::KeyDown { key: "space".into() },
+            DeviceEvent::KeyUp { key: "space".into() }
+        ),
+        "keyboard"
+    );
+    assert!(
+        press(
+            &mut h,
+            DeviceEvent::GamepadButton { button: "south".into(), pressed: true },
+            DeviceEvent::GamepadButton { button: "south".into(), pressed: false }
+        ),
+        "gamepad"
+    );
+    assert!(
+        press(
+            &mut h,
+            DeviceEvent::TouchDown { id: 1, x: 0.9, y: 0.9 },
+            DeviceEvent::TouchUp { id: 1 }
+        ),
+        "touch"
+    );
     h.quit();
     std::fs::remove_dir_all(root).ok();
 }

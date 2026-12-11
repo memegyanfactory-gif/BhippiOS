@@ -57,6 +57,10 @@ pub enum Command {
         action: String,
         value: f32,
     },
+    /// A raw device event, read through the game's action map.
+    Device {
+        event: crate::input::DeviceEvent,
+    },
     /// A script changed on disk: transpile and swap it in, keeping its state.
     ReloadScript {
         file: String,

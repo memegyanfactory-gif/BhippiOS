@@ -6,6 +6,7 @@
 pub mod control;
 pub mod files;
 pub mod frames;
+pub mod input;
 pub mod physics;
 pub mod physics2d;
 pub mod script;

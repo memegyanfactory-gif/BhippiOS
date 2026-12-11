@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use bhippi_engine::files::kinds::Dimension;
+use bhippi_engine::input::{ActionMap, DeviceEvent, InputState};
 use bhippi_engine::physics::Physics3d;
 use bhippi_engine::physics2d::Physics2d;
 use bhippi_engine::script::ScriptHost;
@@ -23,8 +24,11 @@ pub struct Runtime {
     pub sim: Sim,
     scripts: ScriptHost,
     physics: Physics,
-    /// Input actions and their current values (held until changed).
+    /// Actions set directly by tools (held until changed; they win).
     held: HashMap<String, f32>,
+    /// Raw devices, read through the game's action map.
+    devices: InputState,
+    actions: ActionMap,
     project: PathBuf,
 }
 
@@ -63,6 +67,7 @@ impl Runtime {
         world: World,
         seed: u64,
         dimension: Dimension,
+        actions: ActionMap,
     ) -> Result<Self, EngineError> {
         let mut scripts = ScriptHost::new(seed)?;
         for file in script_files(project) {
@@ -77,6 +82,8 @@ impl Runtime {
             scripts,
             physics,
             held: HashMap::new(),
+            devices: InputState::default(),
+            actions,
             project: project.to_path_buf(),
         })
     }
@@ -89,6 +96,7 @@ impl Runtime {
         registry: &Registry,
         frames: u64,
         new_input: Vec<(String, f32)>,
+        device_events: Vec<DeviceEvent>,
     ) -> Result<(Vec<String>, Vec<(String, f32, u64)>), EngineError> {
         let dt = self.sim.clock.step().as_secs_f32();
         let mut logs = Vec::new();
@@ -98,8 +106,14 @@ impl Runtime {
                 for (action, value) in &new_input {
                     self.held.insert(action.clone(), *value);
                 }
+                for e in &device_events {
+                    self.devices.apply(e);
+                }
             }
-            logs.extend(self.scripts.update(&mut self.sim.world, registry, &self.held, dt)?);
+            let mut now = self.devices.actions(&self.actions);
+            now.extend(self.held.iter().map(|(k, v)| (k.clone(), *v)));
+            logs.extend(self.scripts.update(&mut self.sim.world, registry, &now, dt)?);
+            self.devices.end_frame();
             match &mut self.physics {
                 Physics::Two(p) => p.step(&mut self.sim.world, dt),
                 Physics::Three(p) => p.step(&mut self.sim.world, dt),
