@@ -18,8 +18,9 @@ use serde_json::Value;
 use crate::file_cards::{FileAction, path_key, resolve_path, tool_files};
 use crate::transcript::{ToolCall, ToolState, Transcript, TranscriptItem};
 
-/// Extensions shown as images (what the viewer can decode).
-pub const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp"];
+/// Extensions shown as images: every picture format Bhippi decodes
+/// (`bhippi_formats::picture`, UI fixes U14).
+pub const IMAGE_EXTENSIONS: &[&str] = bhippi_protocol::PICTURE_EXTENSIONS;
 
 /// The marker the adapters leave in a tool's output for an image it
 /// returned: `[image: C:\…\bhippi-images\3f2a….png]`.
@@ -360,7 +361,10 @@ mod tests {
         assert!(is_image_name("docs/x.webp"));
         assert!(is_image_name("\"a.gif\""));
         assert!(!is_image_name(".png"));
-        assert!(!is_image_name("a.svg"));
+        // Every picture format counts (U14), SVG and textures included.
+        assert!(is_image_name("a.svg"));
+        assert!(is_image_name("sky.EXR"));
+        assert!(is_image_name("t/albedo.ktx2"));
         assert!(!is_image_name("png"));
         assert!(!is_image_name("main.rs"));
     }

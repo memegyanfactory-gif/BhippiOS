@@ -16,6 +16,9 @@ unicode-segmentation = "1.12"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Chat images: decoded off the UI thread and scaled down (GPUI uses the same crate).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# Every picture format for thumbnails and the image viewer (UI fixes U14.5):
+# the same readers as the Files viewer.
+bhippi-formats.workspace = true
 # The composer's @ file picker walks the chat's folder, respecting .gitignore.
 ignore = "0.4"
 

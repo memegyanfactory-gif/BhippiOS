@@ -574,6 +574,23 @@ impl QuestionAnswer {
 /// File extensions sent to agents as images.
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
+/// Every file extension Bhippi shows as a picture (UI fixes U14): the Files
+/// viewer, chat file cards and thumbnails. Pictures outside
+/// [`IMAGE_EXTENSIONS`] are converted to PNG before an agent gets them.
+/// Keep in step with `bhippi_formats::picture::EXTENSIONS` (a test checks).
+pub const PICTURE_EXTENSIONS: &[&str] = &[
+    "png", "apng", "jpg", "jpeg", "jpe", "jfif", "gif", "webp", "bmp", "dib", "ico", "cur", "tif",
+    "tiff", "tga", "qoi", "pbm", "pgm", "ppm", "pnm", "pam", "avif", "heic", "heif", "exr", "hdr",
+    "dds", "ktx", "ktx2", "basis", "bhdr", "svg", "psd",
+];
+
+/// Whether Bhippi shows the file as a picture (by its extension).
+pub fn is_picture_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| PICTURE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// Whether a file is sent as an image (by its extension).
 pub fn is_image_path(path: &std::path::Path) -> bool {
     image_media_type(path).is_some()

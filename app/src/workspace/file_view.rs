@@ -24,8 +24,7 @@ use bhippi_ui::theme::{
 };
 use gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FontWeight,
-    MouseButton, ObjectFit, SharedString, Subscription, Window, actions, div, font, img,
-    prelude::*, px, relative,
+    MouseButton, SharedString, Subscription, Window, actions, div, font, prelude::*, px, relative,
 };
 
 use super::Workspace;
@@ -120,7 +119,8 @@ enum Content {
         lines: usize,
         _subscription: Subscription,
     },
-    Image,
+    /// A picture (any image or texture format) in the picture viewer.
+    Picture(Entity<super::image_view::ImageView>),
     /// A 3D model in the 3D viewer.
     Model(Entity<super::model_view::ModelView>),
 }
@@ -374,7 +374,10 @@ impl Workspace {
                         let path = abs.clone();
                         Content::Model(cx.new(|cx| super::model_view::ModelView::new(path, cx)))
                     }
-                    Ok(None) => Content::Image,
+                    Ok(None) => {
+                        let path = abs.clone();
+                        Content::Picture(cx.new(|cx| super::image_view::ImageView::new(path, cx)))
+                    }
                     Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
                 };
                 let view = &mut this.file_views.views[ix];
@@ -1023,20 +1026,9 @@ impl Workspace {
                 Content::Unshown(message) => {
                     bhippi_ui::empty::empty_state(Icon::File, "Not shown here", message, theme)
                 }
-                Content::Image => div()
-                    .flex()
-                    .flex_1()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .p(px(16.))
-                    .child(
-                        img(view.abs.clone())
-                            .max_w_full()
-                            .max_h_full()
-                            .object_fit(ObjectFit::Contain),
-                    )
-                    .into_any_element(),
+                Content::Picture(viewer) => {
+                    div().flex().flex_1().size_full().child(viewer.clone()).into_any_element()
+                }
                 Content::Model(viewer) => {
                     div().flex().flex_1().size_full().child(viewer.clone()).into_any_element()
                 }
@@ -1251,9 +1243,22 @@ impl Workspace {
 /// The line under a 3D view: how to move around it.
 const MODEL_HINT: &str = "3D model \u{b7} drag to turn \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} F to frame";
 
+/// The line under a picture: how to move around it.
+const PICTURE_HINT: &str =
+    "Picture \u{b7} scroll to zoom \u{b7} drag to move \u{b7} F to fit \u{b7} 1 for actual size";
+
+/// The hint line under a picture in the Files pane.
+pub(super) fn picture_hint(theme: &Theme) -> AnyElement {
+    hint_line(PICTURE_HINT, theme)
+}
+
 /// The hint line under a 3D view shown outside the side view (the Files
 /// pane), drawn like the side view's footer.
 pub(super) fn model_hint(theme: &Theme) -> AnyElement {
+    hint_line(MODEL_HINT, theme)
+}
+
+fn hint_line(text: &'static str, theme: &Theme) -> AnyElement {
     div()
         .flex()
         .flex_none()
@@ -1265,7 +1270,7 @@ pub(super) fn model_hint(theme: &Theme) -> AnyElement {
         .border_color(theme.border)
         .text_size(px(TEXT_META))
         .text_color(theme.text_faint)
-        .child(div().min_w_0().ellipsis().child(MODEL_HINT))
+        .child(div().min_w_0().ellipsis().child(text))
         .into_any_element()
 }
 
@@ -1285,7 +1290,7 @@ fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>
                 encoding.label()
             )
         }
-        Content::Image => "Image".to_string(),
+        Content::Picture(_) => PICTURE_HINT.to_string(),
         Content::Model(_) => MODEL_HINT.to_string(),
         Content::Missing => "Not on disk".to_string(),
         _ => String::new(),

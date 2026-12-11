@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bhippi_protocol::is_image_path;
+use bhippi_protocol::is_picture_path as is_image_path;
 use gpui::{AnyElement, Div, ObjectFit, SharedString, StyledImage as _, div, img, prelude::*, px};
 
 use super::{ChatView, ChatViewEvent};

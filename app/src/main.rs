@@ -13,6 +13,7 @@ mod mobile_preview;
 mod notify;
 mod perf;
 mod pets;
+mod picture_worker;
 mod prefs;
 mod private_browser;
 mod shell;
@@ -206,6 +207,10 @@ fn main() -> Result<()> {
     }
     // A 3D file reader process (see import_worker): no window, no app.
     if let Some(code) = import_worker::run_if_asked() {
+        std::process::exit(code);
+    }
+    // A picture decoder process (see picture_worker): no window, no app.
+    if let Some(code) = picture_worker::run_if_asked() {
         std::process::exit(code);
     }
     quiet_launch_errors();

@@ -67,6 +67,11 @@
 //!   `pane-terminal-missing` (a shell that does not exist),
 //!   `pane-browser-offline` (a page nothing answers on, 127.0.0.1:9),
 //!   `sidebar-empty` (the first-start look, in memory only).
+//!   Pictures (U14): `picture-png`, `picture-zoom`, `picture-alpha`,
+//!   `picture-gif`, `picture-exr`, `picture-exr-layers`, `picture-dds`,
+//!   `picture-svg`, `picture-damaged`, `picture-unsupported`,
+//!   `picture-side` (the Files pane's picture viewer on samples made in
+//!   code; see `workspace/picture_demo.rs`).
 //!   First run (U9.7): `first-run` (no project: the start screen and the
 //!   sidebar's empty state), `first-run-open` (the same with the folders
 //!   shown open, as when pointed at), `first-run-panels` (a project with
@@ -630,6 +635,16 @@ pub fn run(
                         if let Ok(path) = std::env::var("BHIPPI_SMOKE_MODEL") {
                             workspace.smoke_open_in_editor(&path, window, cx);
                         }
+                    }
+                    // The picture viewer (UI fixes U14) on samples made
+                    // in code, in the Files pane (or the side view).
+                    "picture-png" | "picture-zoom" | "picture-alpha" | "picture-gif"
+                    | "picture-exr" | "picture-exr-layers" | "picture-dds" | "picture-svg"
+                    | "picture-damaged" | "picture-unsupported" | "picture-side" => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        workspace.demo_pictures(&show, window, cx);
                     }
                     "chat-image-thumbs" | "image-viewer" => {
                         if let Some(id) = workspace.open_chats().1 {

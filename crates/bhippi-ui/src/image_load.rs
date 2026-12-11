@@ -40,23 +40,26 @@ impl Asset for ScaledImage {
 }
 
 /// Reads and decodes `path`, scaled to fit `max_side` (never enlarged),
-/// in GPUI's BGRA order. Runs on a background thread.
+/// in GPUI's BGRA order. Runs on a background thread. Every picture format
+/// goes through `bhippi_formats::picture`, the readers the Files viewer
+/// uses (UI fixes U14.5): EXR, textures and SVG work here too, photos are
+/// turned upright by their EXIF tag and HDR files are tone-mapped.
 pub fn decode(path: &Path, max_side: u32) -> Result<Arc<RenderImage>, ImageCacheError> {
-    let io = |e: std::io::Error| ImageCacheError::Io(Arc::new(e));
-    let reader = image::ImageReader::open(path).map_err(io)?.with_guessed_format().map_err(io)?;
-    let decoded = reader.decode().map_err(|e| ImageCacheError::Asset(e.to_string().into()))?;
-    let max_side = max_side.max(1);
-    let scaled = if decoded.width().max(decoded.height()) <= max_side {
-        decoded
-    } else if max_side <= 512 {
-        decoded.thumbnail(max_side, max_side)
-    } else {
-        decoded.resize(max_side, max_side, image::imageops::FilterType::Triangle)
+    use bhippi_formats::picture::{self, PictureError, Pixels};
+    let thumb = picture::thumbnail(path, max_side.max(1)).map_err(|e| match e {
+        PictureError::Unreadable(m) => {
+            ImageCacheError::Io(Arc::new(std::io::Error::new(std::io::ErrorKind::NotFound, m)))
+        }
+        other => ImageCacheError::Asset(other.message().to_string().into()),
+    })?;
+    let Pixels::Rgba8(mut rgba) = thumb.pixels else {
+        return Err(ImageCacheError::Asset("unexpected pixel form".into()));
     };
-    let mut pixels = scaled.into_rgba8();
-    for px in pixels.pixels_mut() {
-        px.0.swap(0, 2);
+    for px in rgba.chunks_exact_mut(4) {
+        px.swap(0, 2);
     }
+    let pixels = image::RgbaImage::from_raw(thumb.width, thumb.height, rgba)
+        .ok_or_else(|| ImageCacheError::Asset("bad image size".into()))?;
     Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
 }
 
@@ -114,6 +117,28 @@ mod tests {
         assert!(matches!(decode(&dir.join("nope.png"), 100), Err(ImageCacheError::Io(_))));
         std::fs::write(dir.join("bad.png"), b"not an image").unwrap();
         assert!(decode(&dir.join("bad.png"), 100).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_picture_format_is_known_here() {
+        // The extension list the chat uses is the readers' list (U14.5).
+        assert_eq!(bhippi_protocol::PICTURE_EXTENSIONS, bhippi_formats::picture::EXTENSIONS);
+    }
+
+    #[test]
+    fn textures_and_hdr_files_get_thumbnails() {
+        let dir = std::env::temp_dir().join(format!("bhippi-load-tex-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, bytes) in bhippi_formats::picture::samples::all() {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        for name in ["studio.exr", "skybox.dds", "badge.svg", "spinner.gif"] {
+            let thumb =
+                decode(&dir.join(name), THUMB_SIDE).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert!(i32::from(thumb.size(0).width) <= THUMB_SIDE as i32, "{name}");
+        }
+        assert!(decode(&dir.join("broken.png"), THUMB_SIDE).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -542,15 +542,23 @@ pub fn mul(a: &[[f32; 4]; 4], b: &[[f32; 4]; 4]) -> [[f32; 4]; 4] {
 pub const IDENTITY: [[f32; 4]; 4] =
     [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-/// Decodes one texture source to RGBA.
+/// Decodes one texture source to RGBA, with the same picture readers as
+/// the Files viewer (UI fixes U14.5): PNG and JPEG, and DDS, KTX2 (Basis
+/// Universal included), EXR and the rest.
 fn decode_source(source: &TextureSource) -> Result<Texture, String> {
-    let decoded = match source {
-        TextureSource::Bytes(b) => image::load_from_memory(b).map_err(|e| e.to_string())?,
+    let (width, height, rgba) = match source {
+        TextureSource::Bytes(b) => {
+            crate::picture::decode_rgba8(b.clone(), "").map_err(|e| e.to_string())?
+        }
         TextureSource::Files(files) => {
             let mut last = "no file".to_string();
             let mut found = None;
             for f in files {
-                match image::open(f) {
+                let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                match std::fs::read(f)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| crate::picture::decode_rgba8(b, &ext).map_err(|e| e.to_string()))
+                {
                     Ok(img) => {
                         found = Some(img);
                         break;
@@ -561,8 +569,7 @@ fn decode_source(source: &TextureSource) -> Result<Texture, String> {
             found.ok_or(last)?
         }
     };
-    let img = decoded.to_rgba8();
-    Ok(Texture { width: img.width(), height: img.height(), rgba: img.into_raw() })
+    Ok(Texture { width, height, rgba })
 }
 
 #[cfg(test)]

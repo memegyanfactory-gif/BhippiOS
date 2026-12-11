@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use bhippi_protocol::is_image_path;
+use bhippi_protocol::is_picture_path;
 use gpui::{Context, Div, ExternalPaths, ImageFormat, PathPromptOptions, div, prelude::*, px};
 
 use super::{COLUMN_WIDTH, ChatView};
@@ -158,7 +158,9 @@ impl ChatView {
             return None;
         }
         let chips = self.attachments.iter().enumerate().map(|(ix, path)| {
-            let image = is_image_path(path);
+            // Any picture (an EXR, a texture) shows as its thumbnail, decoded
+            // by the same readers as the Files viewer.
+            let image = is_picture_path(path);
             // An image is its thumbnail only (name in the tooltip, × on hover).
             if image {
                 return self.attachment_thumb(ix, path, theme, cx);
@@ -239,7 +241,7 @@ mod tests {
         let path = save_pasted(ImageFormat::Png, b"not really a png").unwrap();
         assert!(path.starts_with(paste_dir()));
         assert_eq!(path.extension().and_then(|e| e.to_str()), Some("png"));
-        assert!(is_image_path(&path));
+        assert!(bhippi_protocol::is_image_path(&path));
         assert_eq!(std::fs::read(&path).unwrap(), b"not really a png");
         let _ = std::fs::remove_file(path);
     }

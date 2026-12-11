@@ -8,6 +8,7 @@ mod gltf_reader;
 pub mod hdri;
 mod model;
 mod obj;
+pub mod picture;
 mod ply;
 pub mod pose;
 mod stl;
@@ -23,7 +24,8 @@ pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
 /// Names the readers' current behaviour. Change it whenever a reader's
 /// output for the same file changes (a fix or a new feature), so caches of
 /// read models (the app's model cache) never serve an older result.
-pub const READERS_TAG: &str = "usd-primitives-and-own-transform-2026-12-10";
+pub const READERS_TAG: &str =
+    "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11";
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] =

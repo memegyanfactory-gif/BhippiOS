@@ -185,6 +185,42 @@ Builds on U11 (any number of multi-chat panels, balanced, resizable; branch `cla
   - Tests written (above) and smoke keys added: `new-menu`, `new-terminal`, `panels-moved`, `layout-restored` (saved, thrown away and put back the way a restart does). Not run and no screenshots: the owner's process of 2026-12-11 leaves them to the lead's pass.
 
 
+## U14. Every image and texture shows perfectly in Files (owner, 2026-12-11)
+
+Owner: when a file is selected in the Files pane, every image must show properly, including textures and every image and texture format (EXR and the rest), with nothing broken or missing.
+
+Today (checked 2026-12-11): only `png`, `jpg`, `jpeg`, `gif` and `webp` count as images (`IMAGE_EXTENSIONS` in `crates/bhippi-protocol/src/events.rs`); everything else in `app/src/workspace/file_view.rs` shows "Not shown here".
+
+- [ ] U14.1 Formats, each read correctly (§15 "use or write" applies: a permissive Rust crate where a good one exists, our own reader where not; write `[unverified]` until checked):
+  - everyday: PNG (incl. 16-bit and APNG), JPEG (incl. CMYK and EXIF rotation), WebP (incl. animated), GIF (animated), BMP, ICO and CUR, TIFF (multi-page), TGA, QOI, PNM, AVIF and HEIC where a pure-Rust decoder exists;
+  - HDR and textures: EXR (half and float, multi-layer and multi-part), Radiance HDR, DDS (BC1–BC7, uncompressed, cube maps, arrays, mips), KTX and KTX2 (incl. Basis Universal and BCn, ASTC and ETC2), our own `.bhdr`;
+  - design files: SVG (rendered, not as text), PSD (flattened composite, layers listed).
+- [ ] U14.2 Decoding off the UI thread, sized to the view (a large image is decoded once and downscaled for display; a 16k texture never blocks or runs out of memory); held to the load limit like the 3D import worker.
+- [ ] U14.3 A viewer that looks finished (rule 10):
+  - fit and 1:1 zoom, scroll-to-zoom around the pointer, pan, F to fit;
+  - a checkerboard behind transparent images;
+  - a channel picker (RGB, R, G, B, A);
+  - for HDR and EXR: exposure and tone-mapping controls, and the layer or part picker;
+  - for textures: mip level, array layer and cube face pickers;
+  - animated images play, with pause and frame stepping.
+- [ ] U14.4 An info card with label/value pairs: format, size, bit depth, colour space, channels, mips, layers, frames, file size; plus a clear error state with an icon when a file is damaged or truly unsupported (never a blank pane).
+- [ ] U14.5 Everywhere images appear: chat file cards, attachments and the 3D viewer's textures use the same decoders, so a format that works in one place works in all.
+- [ ] U14.6 Tests: a sample of every format (generated where possible, or small public test images with their licences noted), each decoded and compared with a reference (a pixel check or golden image); damaged files give the error state; smoke keys per viewer state; screenshots looked at.
+
+### U14 progress (branch `claude/image-viewer-201298`, 2026-12-11)
+
+Built, not ticked: the owner asked for one combined test pass by the lead after merging, so nothing here has been run yet (only `cargo check` and `cargo fmt`). Tick each box when its tests pass and the screens are looked at.
+
+- U14.1 readers: `crates/bhippi-formats/src/picture/` (`raster.rs` everyday formats, `hdr.rs` EXR/Radiance/`.bhdr`, `texture.rs` + `gpu.rs` + `bc6h.rs` DDS/KTX/KTX2/Basis and every texel format, `heif.rs` AVIF/HEIC, `design.rs` SVG/PSD). Tests: `tests/pictures.rs` (`lossless_everyday_formats`, `sixteen_bit_png_keeps_its_depth`, `jpeg_is_turned_upright_by_exif`, `gif_and_apng_animate`, `icons_offer_every_size_and_cursors_read`, `tiff_pages_are_parts`, `hdr_formats_keep_values_above_one`, `exr_layers_and_parts`, `dds_textures`, `ktx2_textures`, `ktx1_with_mips`, `svg_is_drawn_at_the_size_shown`, `psd_composite_and_layers`, `avif_decodes_in_pure_rust`, `damaged_files_say_so`), plus unit tests in each module.
+  - New crates, all permissive: `tiff` (MIT), `texture2ddecoder` (MIT OR Apache-2.0), `basisu` (Apache-2.0, pure-Rust Basis transcoder), `ruzstd` (MIT), `half` (MIT OR Apache-2.0), `avif-rust` (MIT, pure-Rust AV1), `zune-heic` (MIT OR Apache-2.0 OR Zlib, pure-Rust HEVC), `psd` (MIT OR Apache-2.0), `resvg` 0.45 (Apache-2.0 OR MIT, already in the tree through GPUI); `png` 0.18 as a test-only dependency. BC6H is our own copy of `texture2ddecoder`'s decoder changed to keep half floats (credited in `bc6h.rs`).
+  - Not covered yet [unverified]: CMYK JPEG and animated WebP have no sample (no encoder here makes one); HEIC and Basis Universal have no sample file on this PC (`heic_and_basis_samples_when_given` runs when `BHIPPI_PICTURE_SAMPLES` points at a folder with `sample.heic` and `sample.ktx2`); pixels are shown as sRGB without applying an embedded ICC profile (the info card says when one is there); not read: deep EXR, ASTC HDR, signed EAC RG11, PVRTC, depth formats; volume textures show slice 0, EXR mip levels the full size only, a Basis video its first frame.
+- U14.2 worker: `app/src/picture_worker.rs` (`--picture-worker <file>`, a job object at the load limit like the 3D import worker, one worker per open picture, keeps the full-size image for close-ups). The viewer holds at most a 2048-side overview; zoomed past it, the visible part comes again at full resolution, enlarged crisply when magnified. Tests: `picture_worker::tests::requests_read_back`, `wire::tests::messages_round_trip`.
+- U14.3 viewer: `app/src/workspace/image_view.rs`, in the Files pane (`files.rs`, `ShownView::Picture`; SVG has an "Open as text" button) and the side view (`file_view.rs`, `Content::Picture`). Icons added: ZoomIn, ZoomOut, ActualSize, FrameBack, FrameForward, Layers, Mips, Aperture, ToneCurve.
+- U14.4 info card and error states: `Info::rows`; damaged, not supported, unreadable and out-of-memory each have their own icon, title and message.
+- U14.5 everywhere: chat thumbnails, the full-screen image viewer and attachment chips decode through `bhippi_formats::picture` (`bhippi-ui/src/image_load.rs`), file cards and chat image detection use `bhippi_protocol::PICTURE_EXTENSIONS`, 3D textures decode through the same readers (`model.rs`, `READERS_TAG` bumped). Agents still receive only PNG/JPEG/GIF/WebP as images (`IMAGE_EXTENSIONS` unchanged); converting other pictures to PNG for them is a follow-up (`bhippi-adapters/src/attach.rs`). Changed unit tests: `images::tests` now expects `.svg` to count as an image (behaviour change, not an agreed acceptance test).
+- U14.6 smoke keys (`BHIPPI_SMOKE_SHOW`): `picture-png`, `picture-zoom`, `picture-alpha`, `picture-gif`, `picture-exr`, `picture-exr-layers`, `picture-dds`, `picture-svg`, `picture-damaged`, `picture-unsupported`, `picture-side` (samples made by `bhippi_formats::picture::samples`). Screenshots still to take.
+
+
 ## U6. Ship
 - [x] U6.1 fmt, clippy, tests, smoke pass.
 - [x] U6.2 Commit and push.

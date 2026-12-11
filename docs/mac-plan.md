@@ -39,6 +39,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 | First run: start screen, animated folder, intro tour (UI fixes U9) | Works | Not built (plain GPUI drawing, no Windows code; the sample project goes to the Projects folder, whose default `D:\Projects` is Windows-only) |
 | Chat awareness (UI fixes U12): every chat's read-only `chat_list`, `chat_status`, `chat_result`, `app_state`; names in any case with did-you-mean; the standing "what is open" line | Works (fake agents and tests) | Not built (pure Rust in `bhippi-core` and `bhippi-mcp`, no Windows code) |
 | Sidebar: two states, Full and Rail (UI fixes U10); any number of chat panels in balanced rows (U11); every panel movable, layout saved, New terminal in a project (U15) | Works | Not built (plain GPUI drawing, no Windows code) |
+| Picture viewer: every image and texture format in Files (UI fixes U14) | Built 2026-12-11, not yet tested (lead's combined pass): PNG/APNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, AVIF, HEIC, EXR, Radiance HDR, DDS, KTX/KTX2, Basis, `.bhdr`, SVG, PSD; decoded in a worker process in a job object (memory budget) | Not tried: the readers (`bhippi-formats::picture`) are pure Rust; the picture worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
 | Game engine | G1 nearly done: 3D viewer in the Files pane and the side view (glTF, OBJ, FBX, STL, PLY, 3MF, VOX, USD; skins, blend shapes and animation; overlays; playback), import worker in a job object (memory budget), Settings › 3D & engine | Not tried: `bhippi-formats` and `bhippi-engine` are pure Rust + wgpu (Metal); the import worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
 
 ---
@@ -260,6 +261,8 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `app/src/shell/tour.rs`, `app/src/workspace/start.rs`, `crates/bhippi-ui/src/folder_art.rs` (first run, 2026-12-10) | none | should build as is [unverified] |
 | `crates/bhippi-core/src/awareness.rs` (chat awareness, U12, 2026-12-11) | none | should build as is [unverified] |
 | `app/src/import_worker.rs` | job object memory limit, GlobalMemoryStatusEx | Mac: no limit yet (needs setrlimit / a memory watchdog) |
+| `app/src/picture_worker.rs` (U14, 2026-12-11) | job object memory limit (through `bhippi-governor`), `CREATE_NO_WINDOW` | Mac: no limit yet (same as the import worker) |
+| `crates/bhippi-formats/src/picture/`, `app/src/workspace/image_view.rs` (U14) | none (pure Rust; SVG text uses the system's fonts) | should build as is [unverified] |
 | `crates/bhippi-ui` (`file_cards.rs`, `image_viewer.rs`) | paths/open | not started |
 | `crates/bhippi-updater/src/apply.rs` | exe replace | not started |
 | `crates/bhippi-voice` (`hotkey.rs`, `tts.rs`, `stt.rs`, `typing.rs`, `windows_stt.rs`, `service.rs`) | speech, hooks | not started |
@@ -275,6 +278,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | 2026-12-10 | First run (UI fixes U9): start screen, drawn folder, intro tour; no new Windows-only code |
 | 2026-12-11 | Chat awareness (UI fixes U12): read-only chat tools for every chat, name lookup, standing line; no new Windows-only code |
 | 2026-12-11 | Sidebar back to two states (UI fixes U10); any number of chat panels (U11); movable panels, saved layout, project terminals (U15); no new Windows-only code |
+| 2026-12-11 | Picture viewer (UI fixes U14): pure-Rust readers for every image and texture format; a picture worker process with the same Windows-only memory limit as the import worker |
 
 ## 12. Unknowns to measure on a real Mac
 

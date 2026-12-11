@@ -53,7 +53,8 @@ impl FileKind {
         let ext = extension(path);
         match ext.as_str() {
             "md" | "markdown" | "mdx" => Self::Markdown,
-            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "ico" | "svg" => Self::Image,
+            // Every picture format the viewer decodes (U14).
+            e if bhippi_protocol::PICTURE_EXTENSIONS.contains(&e) => Self::Image,
             // Keep in step with `bhippi_formats::EXTENSIONS`.
             "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply" | "3mf" | "vox" | "usd" | "usda"
             | "usdc" | "usdz" => Self::Model3D,
@@ -929,6 +930,8 @@ mod tests {
     fn kinds_by_extension() {
         assert_eq!(FileKind::of("a/README.MD"), FileKind::Markdown);
         assert_eq!(FileKind::of("shot.PNG"), FileKind::Image);
+        assert_eq!(FileKind::of("sky.exr"), FileKind::Image);
+        assert_eq!(FileKind::of("albedo.dds"), FileKind::Image);
         assert_eq!(FileKind::of("notes.txt"), FileKind::Text);
         assert_eq!(FileKind::of("Makefile"), FileKind::Text);
         assert_eq!(FileKind::of(".gitignore"), FileKind::Text);
