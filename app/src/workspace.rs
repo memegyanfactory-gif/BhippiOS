@@ -304,6 +304,18 @@ pub struct Workspace {
     last_detect: std::time::Instant,
     /// How many looks in a row found a once-installed agent's CLI missing.
     detect_misses: HashMap<String, u8>,
+    /// Agents installed on this PC this run or the last: looked for again
+    /// while they are missing ([`agents::agents_to_watch`]).
+    known_installed: HashSet<String>,
+    /// When each installed agent's program file was last written, as of the
+    /// last detection: a change means it was updated.
+    stamps: HashMap<String, Option<std::time::SystemTime>>,
+    /// A quick look ([`Workspace::recheck_agents`]) is running.
+    rechecking: bool,
+    /// When the last quick look started.
+    last_recheck: std::time::Instant,
+    /// The slow look for unavailable agents is running.
+    watching: bool,
     /// A detection has finished since the app started: until then nothing
     /// is known to be missing.
     agents_detected: bool,
@@ -514,8 +526,10 @@ impl Workspace {
         let mut agents = core.agents();
         let installs_saved = crate::prefs::get(&store, agents::INSTALLS_KEY);
         if let Some(saved) = &installs_saved {
-            agents::restore_installs(&mut agents, saved, &|path: &Path| path.is_file());
+            agents::restore_installs(&mut agents, saved);
         }
+        let known_installed: HashSet<String> =
+            agents.iter().filter(|a| a.install.is_some()).map(|a| a.id.clone()).collect();
         // Settings › Providers: program paths the user chose are tried first.
         crate::prefs::apply_agent_programs(&store, agents.iter().map(|a| a.id.as_str()));
         let diff_on = |key| crate::prefs::get(&store, key).as_deref() == Some("on");
@@ -540,6 +554,11 @@ impl Workspace {
             agents,
             last_detect: std::time::Instant::now(),
             detect_misses: HashMap::new(),
+            known_installed,
+            stamps: HashMap::new(),
+            rechecking: false,
+            last_recheck: std::time::Instant::now(),
+            watching: false,
             agents_detected: false,
             installs_saved,
             background_working: std::collections::HashSet::new(),
@@ -651,8 +670,8 @@ impl Workspace {
         // A CLI may have been installed, moved or updated while Bhippi was in
         // the background: look again when its window comes back after a while.
         cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() && this.last_detect.elapsed() >= agents::REDETECT_AFTER {
-                this.redetect_agents(cx);
+            if window.is_window_active() {
+                this.recheck_on_focus(cx);
             }
         })
         .detach();
@@ -749,6 +768,16 @@ impl Workspace {
         );
         self.agents = agents;
         self.agents_detected = true;
+        // What is installed now, and when each program was written (an
+        // update rewrites it: the next quick look then reads the version).
+        self.stamps = self
+            .agents
+            .iter()
+            .filter_map(|a| Some((a.id.clone(), agents::modified(&a.install.as_ref()?.path))))
+            .collect();
+        self.known_installed
+            .extend(self.agents.iter().filter(|a| a.install.is_some()).map(|a| a.id.clone()));
+        self.watch_unavailable(cx);
         // Remembered for the next launch, and written to the log when it
         // changes (so a wrong "not installed" can be traced).
         let installs = agents::installs_text(&self.agents);
@@ -1807,6 +1836,9 @@ impl Workspace {
             }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 self.open_provider_setup(agent_id, cx);
+            }
+            ChatViewEvent::CheckProviderAgain { agent_id } => {
+                self.check_agent_again(agent_id, cx);
             }
             // A click inside a chat moves the focus only: the layout, the
             // tool panels and the sidebar's project stay as they are.

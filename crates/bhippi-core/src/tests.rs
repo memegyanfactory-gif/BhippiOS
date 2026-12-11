@@ -328,6 +328,8 @@ fn harness(adapter: ScriptedAdapter) -> Harness {
     let store: SharedStore = Arc::new(Mutex::new(store));
     let starts = adapter.starts.clone();
     let (core, updates) = Core::new(store.clone(), vec![Arc::new(adapter)]).unwrap();
+    // A start that finds no CLI looks again for this long (not 15 s).
+    core.set_missing_cli_wait(Duration::from_millis(400));
     let target = ChatTarget {
         chat_id: chat.id,
         agent_id: "scripted".into(),
@@ -611,6 +613,17 @@ fn a_failed_start_is_shown_as_an_error_and_the_message_is_kept() {
     h.send("hi");
     let seen = h.collect_until(is_status(ChatStatus::Error));
 
+    // Meanwhile a live line says it waits for the CLI, cleared before the error.
+    let waiting: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Activity { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waiting, [Some(crate::waiting_for_cli_text("Scripted")), None]);
+    let seen: Vec<_> =
+        seen.into_iter().filter(|e| !matches!(e, AgentEvent::Activity { .. })).collect();
     assert_eq!(type_names(&seen), ["user-message", "status", "error", "status"]);
     // The message says where Bhippi looked and what to do.
     assert!(matches!(
@@ -626,11 +639,12 @@ fn a_failed_start_is_shown_as_an_error_and_the_message_is_kept() {
 }
 
 #[test]
-fn a_start_that_finds_no_cli_is_retried_once() {
+fn a_start_that_finds_no_cli_keeps_looking_for_it() {
     let adapter = ScriptedAdapter::new(Script::Reply);
-    // The CLI is missing for one start (an updater is swapping it), then back.
-    adapter.fail_starts.store(1, std::sync::atomic::Ordering::SeqCst);
+    // The CLI is missing for a few looks (an updater is swapping it), then back.
+    adapter.fail_starts.store(3, std::sync::atomic::Ordering::SeqCst);
     let h = harness(adapter);
+    h.core.set_missing_cli_wait(Duration::from_secs(4));
     h.send("hi");
     let seen = h.collect_until(is_status(ChatStatus::Idle));
     assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Error { .. })), "{seen:?}");

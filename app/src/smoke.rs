@@ -123,6 +123,8 @@
 //!   changed), `env-worktrees` (the Environment card listing the user's own
 //!   worktree `feature/x`, made in the run's throwaway repository),
 //!   `peer-notice` ("Sun is also editing src/app.rs" in Mercury's transcript).
+//!   `provider-missing`: Mercury's agent as when its program went missing
+//!   mid-update (the notice above the composer with Check again and Settings).
 //!   Phase 6 second half: `budget-reached` (the bubble after the run's
 //!   chats spent its budget, made small for the run), `handoff-existing`
 //!   (the dialog handing Sun to the existing chat Mercury), `handoff-report`
@@ -688,6 +690,12 @@ pub fn run(
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "", window, cx);
                             workspace.demo_user_worktree(id, data_dir.join("X-feature"), cx);
+                        }
+                    }
+                    "provider-missing" => {
+                        if let Some(id) = &mercury {
+                            workspace.show_alone_with_tab(id, "", window, cx);
+                            workspace.demo_provider_missing(id, cx);
                         }
                     }
                     "peer-notice" => {

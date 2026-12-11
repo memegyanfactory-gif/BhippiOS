@@ -689,6 +689,9 @@ fn subscribe(
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 eprintln!("open provider setup: {agent_id}");
             }
+            ChatViewEvent::CheckProviderAgain { agent_id } => {
+                eprintln!("check provider again: {agent_id}");
+            }
             ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
             ChatViewEvent::OpenFile(card) => eprintln!("open file: {}", card.path),

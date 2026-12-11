@@ -305,6 +305,11 @@ pub enum ChatViewEvent {
     OpenProviderSetup {
         agent_id: String,
     },
+    /// Look for this provider's CLI again now (the notice's "Check again"):
+    /// the notice goes when the host finds it and sends new providers.
+    CheckProviderAgain {
+        agent_id: String,
+    },
     /// A handoff card was clicked: show the other chat.
     OpenChat {
         chat_id: String,
@@ -604,6 +609,8 @@ pub struct ChatView {
     actions: message_actions::MessageActions,
     /// The composer's `/` menu and `@` picker.
     menus: composer_menu::ComposerMenus,
+    /// "Check again" was pressed and the host has not answered yet.
+    provider_checking: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -736,6 +743,7 @@ impl ChatView {
             turn_files: HashMap::new(),
             actions: message_actions::MessageActions::default(),
             menus: composer_menu::ComposerMenus::default(),
+            provider_checking: false,
             _subscriptions: subscriptions,
         }
     }
@@ -743,6 +751,8 @@ impl ChatView {
     /// The agent CLIs the composer's model picker offers.
     pub fn set_providers(&mut self, providers: Vec<ProviderOption>, cx: &mut Context<Self>) {
         self.picker.set_providers(providers);
+        // The host looked again (it sends the providers after every look).
+        self.provider_checking = false;
         cx.notify();
     }
 
@@ -2624,6 +2634,9 @@ impl ChatView {
             }
         };
         let hover = theme.bg_hover;
+        let check = setup.clone().map(|agent_id| {
+            self.render_check_again(agent_id, provider.map(|p| p.name.clone()), theme, cx)
+        });
         Some(
             div()
                 .flex()
@@ -2652,6 +2665,7 @@ impl ChatView {
                         .text_size(px(TEXT_UI))
                         .child(icon(Icon::Info).flex_none().size(px(16.)).text_color(theme.warn))
                         .child(div().flex_1().min_w(px(140.)).child(message))
+                        .children(check)
                         .child(
                             div()
                                 .id("provider-notice-action")
@@ -2676,6 +2690,55 @@ impl ChatView {
                 )
                 .into_any_element(),
         )
+    }
+}
+
+impl ChatView {
+    /// The notice's "Check again": looks for the agent's CLI at once. While
+    /// the host looks it shows as pressed, with "Checking…".
+    fn render_check_again(
+        &self,
+        agent_id: String,
+        name: Option<SharedString>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let checking = self.provider_checking;
+        let hover = theme.bg_hover;
+        let tip = match name {
+            Some(name) => format!("Look for {name} again now"),
+            None => "Look for this agent again now".to_string(),
+        };
+        div()
+            .id("provider-notice-check")
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .px_3()
+            .py_1()
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(theme.border)
+            .font_weight(FontWeight::MEDIUM)
+            .when(checking, |b| b.bg(hover).text_color(theme.text_muted))
+            .when(!checking, |b| {
+                b.bg(theme.bg_raised).cursor_pointer().hover(move |s| s.bg(hover)).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.provider_checking = true;
+                        cx.emit(ChatViewEvent::CheckProviderAgain { agent_id: agent_id.clone() });
+                        cx.notify();
+                    }),
+                )
+            })
+            .tooltip(crate::kit::tooltip(tip))
+            .child(
+                icon(if checking { Icon::Loader } else { Icon::Refresh })
+                    .size(px(14.))
+                    .text_color(theme.text_muted),
+            )
+            .child(if checking { "Checking…" } else { "Check again" })
+            .into_any_element()
     }
 }
 

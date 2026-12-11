@@ -819,6 +819,10 @@ impl Shell {
                 }
                 self.push_orchestrator_choice(cx);
             }
+            ChatViewEvent::CheckProviderAgain { agent_id } => {
+                let agent = agent_id.clone();
+                self.workspace.update(cx, |w, cx| w.check_agent_again(&agent, cx));
+            }
             ChatViewEvent::OpenProviderSetup { agent_id } => {
                 // Sign-in (or why it is not working) is on the agent's
                 // Settings page in the app window: bring that window up.

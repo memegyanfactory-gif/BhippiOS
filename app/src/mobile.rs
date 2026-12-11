@@ -520,7 +520,7 @@ impl Inner {
     pub fn claim(&mut self, who: &str) -> Result<(), String> {
         if who != USER {
             if self.taken {
-                return Err("The user took over the phone. Do not retry: wait until they hand                             it back, or ask them in your reply."
+                return Err("The user took over the phone. Do not retry: wait until they hand it back, or ask them in your reply."
                     .into());
             }
             if let Some((other, at)) = &self.agent
@@ -827,7 +827,7 @@ impl Mobile {
     /// about its screen takes a moment, so call this off the UI thread.
     pub fn select_phone(&self, phone: &bhippi_mobile::Phone) -> Result<(), String> {
         if !phone.allowed {
-            return Err("The phone has not allowed this PC yet. Unlock it and answer \"Allow                         USB debugging\" on its screen."
+            return Err("The phone has not allowed this PC yet. Unlock it and answer \"Allow USB debugging\" on its screen."
                 .into());
         }
         let exe = self.lock().adb_exe().ok_or("Android is not set up on this PC yet.")?;
@@ -860,7 +860,7 @@ impl Mobile {
             // Android one.
             if kind != bhippi_mobile::ProjectKind::Web {
                 return Err(format!(
-                    "The Mobile pane is showing a layout preview, which runs web apps only.                      To run this {} project, pick an Android model and switch the pane to                      Android.",
+                    "The Mobile pane is showing a layout preview, which runs web apps only. To run this {} project, pick an Android model and switch the pane to Android.",
                     kind.label()
                 ));
             }
@@ -878,7 +878,7 @@ impl Mobile {
             let sdk = inner.sdk.clone().ok_or("Android is not set up on this PC.")?;
             let java_home = sdk.java_home();
             if kind.needs_flutter() && sdk.flutter_bin().is_none() && !on_path("flutter") {
-                return Err("Flutter projects need Flutter, which is not installed yet: install                             it in the Mobile pane's setup (mobile_setup install flutter)."
+                return Err("Flutter projects need Flutter, which is not installed yet: install it in the Mobile pane's setup (mobile_setup install flutter)."
                     .into());
             }
             if kind.needs_java() && java_home.is_none() && !on_path("java") {
@@ -1063,7 +1063,7 @@ impl Mobile {
                 == Some(toolchain::ANDROID_LICENSE);
             if !accepted {
                 return Err(format!(
-                    "The project needs more of Android's tools ({}). They come under Google's                      Android licence, which only the user can accept: in the Mobile pane's                      setup, press Install and Accept, then run again.",
+                    "The project needs more of Android's tools ({}). They come under Google's Android licence, which only the user can accept: in the Mobile pane's setup, press Install and Accept, then run again.",
                     names.join(", ")
                 ));
             }
@@ -1224,7 +1224,7 @@ impl MobileOps for Mobile {
         let scale = inner.agent_scale();
         let engine = match inner.engine() {
             Engine::Android => "real Android in the emulator".to_string(),
-            Engine::Usb => "the user's own Android phone, connected to this PC (it holds                             their real accounts and data: be careful)"
+            Engine::Usb => "the user's own Android phone, connected to this PC (it holds their real accounts and data: be careful)"
                 .to_string(),
             Engine::Preview => {
                 let at = inner.host.url().filter(|u| !u.starts_with("data:")).unwrap_or_default();
@@ -1239,7 +1239,7 @@ impl MobileOps for Mobile {
                     if at.is_empty() { String::new() } else { format!(", showing {at}") }
                 )
             }
-            Engine::Test if spec.preview_only() => "Bhippi's drawn test screen at this model's                                                     size (an Apple device cannot run on this PC)"
+            Engine::Test if spec.preview_only() => "Bhippi's drawn test screen at this model's size (an Apple device cannot run on this PC)"
                 .to_string(),
             Engine::Test => "Bhippi's drawn test screen".to_string(),
         };
@@ -1285,7 +1285,7 @@ impl MobileOps for Mobile {
                 .collect();
             if !names.is_empty() {
                 said.push_str(&format!(
-                    " The user's own phone is attached: {}. mobile_device select with model                      \"phone\" switches to it; it holds their real data, so every action there                      asks them.",
+                    " The user's own phone is attached: {}. mobile_device select with model \"phone\" switches to it; it holds their real data, so every action there asks them.",
                     names.join(", ")
                 ));
             }
@@ -1345,12 +1345,12 @@ impl MobileOps for Mobile {
                         self.lock().claim(who)?;
                         self.select_phone(phone)?;
                         return Ok(format!(
-                            "The pane now shows the user's own phone, {}. It holds their real                              accounts and data: every action on it asks them first.",
+                            "The pane now shows the user's own phone, {}. It holds their real accounts and data: every action on it asks them first.",
                             phone.model
                         ));
                     }
                     if id.eq_ignore_ascii_case("phone") || id.eq_ignore_ascii_case("usb") {
-                        return Err("No phone is attached. The user plugs one in with USB                                     debugging on and allows this PC on its screen."
+                        return Err("No phone is attached. The user plugs one in with USB debugging on and allows this PC on its screen."
                             .into());
                     }
                 }

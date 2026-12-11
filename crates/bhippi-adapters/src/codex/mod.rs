@@ -189,6 +189,10 @@ impl AgentAdapter for CodexAdapter {
         }
     }
 
+    fn program_path(&self) -> Option<std::path::PathBuf> {
+        self.program().map(|launch| launch.shown())
+    }
+
     async fn detect(&self) -> Option<Install> {
         let launch = self.program()?;
         let mut args = self.leading_args.clone();
