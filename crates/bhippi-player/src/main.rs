@@ -1,0 +1,260 @@
+//! `bhippi-player`: runs a Bhippi game (engine plan G2.4, §5.2).
+//!
+//! ```text
+//! bhippi-player --mode editor|headless|standalone [--project <dir>] [--seed <n>]
+//! ```
+//!
+//! Commands come as JSON lines on stdin, events go out as JSON lines on
+//! stdout (`bhippi_engine::control`). Editor mode plays in real time at the
+//! fixed step while playing; headless mode moves only on `step`. Standalone
+//! mode (an exported game with its own window) comes with the Windows
+//! export (G2.24); until then it runs like headless and says so.
+
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use bhippi_engine::control::{Command, Event, Mode, Query, to_line};
+use bhippi_engine::files::{GameFile, Migrations, validate_project};
+use bhippi_engine::sim::{Sim, state_hash};
+use bhippi_engine::world::{EngineError, Registry, load_scene, save_scene};
+
+/// The open game: its simulation and the scene to restore on Stop.
+struct Game {
+    sim: Sim,
+    pristine: String,
+    seed: u64,
+    playing: bool,
+    /// Input actions waiting for the next step.
+    inputs: Vec<(String, f32)>,
+}
+
+struct Player {
+    mode: Mode,
+    registry: Registry,
+    game: Option<Game>,
+    out: std::io::Stdout,
+}
+
+impl Player {
+    fn emit(&mut self, event: &Event) {
+        let mut out = self.out.lock();
+        // A host that went away ends the player on the next read.
+        let _ = out.write_all(to_line(event).as_bytes());
+        let _ = out.flush();
+    }
+
+    fn error(&mut self, error: EngineError) {
+        self.emit(&Event::Error { error });
+    }
+
+    fn load(&mut self, project: &Path, seed: u64) -> Result<(), EngineError> {
+        let report = validate_project(project, &self.registry, &Migrations::new());
+        if let Some(first) = report.errors.into_iter().next() {
+            return Err(first);
+        }
+        let game_text = std::fs::read_to_string(project.join("game.json"))
+            .map_err(|e| EngineError::new("read_failed", "game.json", e.to_string()))?;
+        let game: GameFile = serde_json::from_str(&game_text)
+            .map_err(|e| EngineError::new("bad_value", "game.json", e.to_string()))?;
+        let scene_text = std::fs::read_to_string(project.join(&game.start_scene)).map_err(|e| {
+            EngineError::new("read_failed", game.start_scene.clone(), e.to_string())
+        })?;
+        let world = load_scene(&scene_text, &self.registry, &game.start_scene)?;
+        let pristine = save_scene(&world, &self.registry)?;
+        let entities = world.len();
+        self.game = Some(Game {
+            sim: Sim::new(world, seed, 60),
+            pristine,
+            seed,
+            playing: false,
+            inputs: Vec::new(),
+        });
+        self.emit(&Event::Loaded { name: game.name, scene: game.start_scene, entities });
+        Ok(())
+    }
+
+    fn state(&mut self) -> Result<Event, EngineError> {
+        let game = self.game.as_ref().ok_or_else(no_game)?;
+        let hash = state_hash(&game.sim.world, &self.registry)?;
+        Ok(Event::State { frame: game.sim.frame, playing: game.playing, hash })
+    }
+
+    /// Runs `frames` steps, delivering waiting input on the first.
+    fn step(&mut self, frames: u64) -> Result<(), EngineError> {
+        let game = self.game.as_mut().ok_or_else(no_game)?;
+        let inputs = std::mem::take(&mut game.inputs);
+        if frames > 0 {
+            game.sim.step(1);
+            let frame = game.sim.frame;
+            for (action, value) in inputs {
+                self.emit(&Event::InputSeen { action, value, frame });
+            }
+            let game = self.game.as_mut().expect("still open");
+            game.sim.step(frames - 1);
+        }
+        Ok(())
+    }
+
+    /// Handles one command; `false` means quit.
+    fn handle(&mut self, command: Command) -> bool {
+        let result: Result<(), EngineError> = (|| {
+            match command {
+                Command::Load { project, seed } => self.load(&project, seed.unwrap_or(0))?,
+                Command::Play => {
+                    self.game.as_mut().ok_or_else(no_game)?.playing = true;
+                    let s = self.state()?;
+                    self.emit(&s);
+                }
+                Command::Pause => {
+                    self.game.as_mut().ok_or_else(no_game)?.playing = false;
+                    let s = self.state()?;
+                    self.emit(&s);
+                }
+                Command::Step { frames } => {
+                    self.step(frames)?;
+                    let s = self.state()?;
+                    self.emit(&s);
+                }
+                Command::Stop => {
+                    let game = self.game.as_mut().ok_or_else(no_game)?;
+                    let world = load_scene(&game.pristine, &self.registry, "(restore)")?;
+                    game.sim = Sim::new(world, game.seed, 60);
+                    game.playing = false;
+                    game.inputs.clear();
+                    let hash = state_hash(&game.sim.world, &self.registry)?;
+                    self.emit(&Event::Stopped { frame: 0, hash });
+                }
+                Command::Query { what: Query::State } => {
+                    let s = self.state()?;
+                    self.emit(&s);
+                }
+                Command::Query { what: Query::Scene } => {
+                    let game = self.game.as_ref().ok_or_else(no_game)?;
+                    let text = save_scene(&game.sim.world, &self.registry)?;
+                    self.emit(&Event::Scene { text });
+                }
+                Command::Input { action, value } => {
+                    self.game.as_mut().ok_or_else(no_game)?.inputs.push((action, value));
+                }
+                Command::Quit => return Err(EngineError::new("quit", "", "")),
+                Command::Abort => {
+                    if std::env::var_os("BHIPPI_PLAYER_ALLOW_ABORT").is_some_and(|v| v == "1") {
+                        std::process::abort();
+                    }
+                    return Err(EngineError::new(
+                        "not_allowed",
+                        "abort",
+                        "Abort is only for crash tests.",
+                    ));
+                }
+            }
+            Ok(())
+        })();
+        match result {
+            Err(e) if e.code == "quit" => {
+                self.emit(&Event::Bye);
+                false
+            }
+            Err(e) => {
+                self.error(e);
+                true
+            }
+            Ok(()) => true,
+        }
+    }
+
+    /// Real-time stepping while playing (editor mode).
+    fn tick(&mut self, real: Duration) {
+        let Some(game) = self.game.as_mut().filter(|g| g.playing) else { return };
+        let steps = game.sim.clock.advance(real);
+        if steps > 0
+            && let Err(e) = self.step(u64::from(steps))
+        {
+            self.error(e);
+        }
+    }
+}
+
+fn no_game() -> EngineError {
+    EngineError::new("no_game", "", "No project is open.")
+        .fix("Send a load command with the project folder first.")
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let value =
+        |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    let mode = value("--mode").as_deref().and_then(Mode::parse).unwrap_or(Mode::Headless);
+    let mut player = Player { mode, registry: Registry::new(), game: None, out: std::io::stdout() };
+    player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
+    if mode == Mode::Standalone {
+        player.emit(&Event::Log {
+            text:
+                "Standalone windows come with the Windows export (G2.24); running without a window."
+                    .into(),
+        });
+    }
+    if let Some(project) = value("--project") {
+        let seed = value("--seed").and_then(|s| s.parse().ok());
+        player.handle(Command::Load { project: PathBuf::from(project), seed });
+    }
+
+    // Commands arrive on a reader thread, so playing can keep time.
+    let (tx, rx) = mpsc::channel::<Option<String>>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        for line in stdin.lock().lines() {
+            match line {
+                Ok(l) => {
+                    if tx.send(Some(l)).is_err() {
+                        return;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(None);
+    });
+    let mut last = Instant::now();
+    loop {
+        let playing =
+            player.mode != Mode::Headless && player.game.as_ref().is_some_and(|g| g.playing);
+        let next = if playing {
+            match rx.recv_timeout(Duration::from_millis(4)) {
+                Ok(v) => Some(v),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match rx.recv() {
+                Ok(v) => Some(v),
+                Err(_) => return,
+            }
+        };
+        let now = Instant::now();
+        if playing {
+            player.tick(now - last);
+        }
+        last = now;
+        match next {
+            Some(Some(line)) if line.trim().is_empty() => {}
+            Some(Some(line)) => match serde_json::from_str::<Command>(&line) {
+                Ok(command) => {
+                    if !player.handle(command) {
+                        return;
+                    }
+                }
+                Err(e) => player.error(
+                    EngineError::new("bad_command", "stdin", format!("Not a player command: {e}."))
+                        .fix("Send one JSON command per line, such as {\"cmd\":\"step\",\"frames\":1}."),
+                ),
+            },
+            // The host closed the pipe: quit.
+            Some(None) => return,
+            // Nothing arrived while playing: time moved on, keep going.
+            None => {}
+        }
+    }
+}

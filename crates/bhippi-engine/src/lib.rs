@@ -3,6 +3,7 @@
 //! and read back as BGRA frames) and its world (G2: entities, components,
 //! scene tree, change ticks, scenes as text; project file schemas and migrations).
 
+pub mod control;
 pub mod files;
 pub mod sim;
 pub mod viewer;

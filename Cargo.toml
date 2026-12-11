@@ -24,6 +24,8 @@ members = [
     "crates/bhippi-formats",
     "crates/bhippi-engine",
     "crates/bhippi-governor",
+    "crates/bhippi-game",
+    "crates/bhippi-player",
     "xtask",
     "app",
 ]
@@ -56,6 +58,7 @@ bhippi-mobile = { path = "crates/bhippi-mobile" }
 bhippi-formats = { path = "crates/bhippi-formats" }
 bhippi-engine = { path = "crates/bhippi-engine" }
 bhippi-governor = { path = "crates/bhippi-governor" }
+bhippi-game = { path = "crates/bhippi-game" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

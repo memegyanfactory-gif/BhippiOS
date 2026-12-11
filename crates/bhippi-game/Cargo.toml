@@ -1,0 +1,12 @@
+[package]
+name = "bhippi-game"
+description = "The host side of Bhippi games, with no UI: starts and talks to bhippi-player (restarting it after a crash, inside the load limit). Later also the plan ledger, frame transport, library and export."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-engine.workspace = true
+bhippi-governor.workspace = true
+serde_json.workspace = true

@@ -828,6 +828,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "bhippi-game"
+version = "0.1.21"
+dependencies = [
+ "bhippi-engine",
+ "bhippi-governor",
+ "serde_json",
+]
+
+[[package]]
 name = "bhippi-git"
 version = "0.1.21"
 dependencies = [
@@ -933,6 +942,15 @@ dependencies = [
  "tokio",
  "tungstenite",
  "uuid",
+]
+
+[[package]]
+name = "bhippi-player"
+version = "0.1.21"
+dependencies = [
+ "bhippi-engine",
+ "bhippi-game",
+ "serde_json",
 ]
 
 [[package]]

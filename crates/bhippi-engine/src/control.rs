@@ -1,0 +1,126 @@
+//! The player's control protocol (engine plan G2.4, §5.2): the host (the
+//! Bhippi app, or a test) and `bhippi-player` talk in JSON lines over the
+//! player's stdin and stdout, one [`Command`] or [`Event`] per line.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::world::EngineError;
+
+/// How the player runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mode {
+    /// Inside Bhippi: plays in real time at the fixed step; frames go to the Game pane.
+    Editor,
+    /// For tests and agents: no window, time moves only on `step`.
+    Headless,
+    /// An exported game on its own.
+    Standalone,
+}
+
+impl Mode {
+    pub fn parse(s: &str) -> Option<Mode> {
+        match s {
+            "editor" => Some(Mode::Editor),
+            "headless" => Some(Mode::Headless),
+            "standalone" => Some(Mode::Standalone),
+            _ => None,
+        }
+    }
+}
+
+/// What the host asks the player to do.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    /// Validate and open a project; `seed` fixes its randomness (default 0).
+    Load {
+        project: PathBuf,
+        seed: Option<u64>,
+    },
+    /// Run in real time (editor mode).
+    Play,
+    Pause,
+    /// Run exactly `frames` fixed steps (paused or headless).
+    Step {
+        frames: u64,
+    },
+    /// Back to the scene exactly as it was before the first Play or Step.
+    Stop,
+    Query {
+        what: Query,
+    },
+    /// A semantic input action ("jump", "move_x") with its value.
+    Input {
+        action: String,
+        value: f32,
+    },
+    Quit,
+    /// Ends the process at once, as a crash would (only when the player was
+    /// started with `BHIPPI_PLAYER_ALLOW_ABORT=1`, for crash tests).
+    Abort,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Query {
+    /// Frame, playing and the state hash.
+    State,
+    /// The current scene as JSON text.
+    Scene,
+}
+
+/// What the player tells the host.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum Event {
+    /// Started and listening.
+    Ready {
+        version: String,
+        mode: Mode,
+    },
+    /// A project is open.
+    Loaded {
+        name: String,
+        scene: String,
+        entities: usize,
+    },
+    /// The simulation's state now.
+    State {
+        frame: u64,
+        playing: bool,
+        hash: u64,
+    },
+    /// Stopped and restored.
+    Stopped {
+        frame: u64,
+        hash: u64,
+    },
+    /// The scene as text (for `Query::Scene`).
+    Scene {
+        text: String,
+    },
+    /// An input action reached the game on this frame.
+    InputSeen {
+        action: String,
+        value: f32,
+        frame: u64,
+    },
+    Error {
+        error: EngineError,
+    },
+    Log {
+        text: String,
+    },
+    /// Quitting.
+    Bye,
+}
+
+/// One message as a line of JSON (no newline inside).
+pub fn to_line<T: Serialize>(message: &T) -> String {
+    let mut s = serde_json::to_string(message).expect("protocol messages serialize");
+    s.push('\n');
+    s
+}

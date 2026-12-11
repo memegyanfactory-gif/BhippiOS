@@ -1,10 +1,10 @@
 //! The engine's error shape (engine plan §6.2): every tool and file error
 //! says what is wrong, where, what was probably meant and how to fix it.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// An error an agent (or a person) can act on.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EngineError {
     /// A stable machine name, such as `unknown_component`.
     pub code: String,
@@ -13,6 +13,7 @@ pub struct EngineError {
     pub location: String,
     pub message: String,
     /// Close names the caller may have meant (empty when none is close).
+    #[serde(default)]
     pub did_you_mean: Vec<String>,
     /// One sentence saying how to fix it.
     pub fix: String,
