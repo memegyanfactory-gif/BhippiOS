@@ -168,6 +168,10 @@ pub enum TaskStatus {
     Failed,
     /// Stopped by the user or the agent.
     Stopped,
+    /// The session that ran it ended (the CLI exited, the chat moved to
+    /// another session, Bhippi closed) before it reported back: whether it
+    /// finished, and how, is not known.
+    Unknown,
 }
 
 /// Why an account can no longer serve a chat.
@@ -740,6 +744,12 @@ mod tests {
                 status: TaskStatus::Failed,
                 duration_ms: Some(1200),
                 summary: None,
+            },
+            AgentEvent::TaskEnded {
+                task_id: "toolu_2".into(),
+                status: TaskStatus::Unknown,
+                duration_ms: None,
+                summary: Some("Its session ended before it reported back.".into()),
             },
             AgentEvent::SubChatReport {
                 chat_id: "c".into(),

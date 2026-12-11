@@ -99,6 +99,9 @@
 //!   layout saved, scrambled, and put back the way a restart does).
 //!   `subagents-commands`: the Session pane's task list with a long
 //!   background script opened (its full command, Copy and output).
+//!   `subagents-ended`: finished background commands saying how each ended
+//!   (done, failed with its exit code, stopped, unknown after its session
+//!   ended), the build opened with its facts and the end of its output file.
 //!   `home-draft`: the home screen with a three-line draft in the composer
 //!   (the quick chips stay under it).
 //!   Keyboard focus rings as Tab leaves them: `focus-settings`,
@@ -346,7 +349,8 @@ pub fn run(
                     }
                     // Made-up subagents (nothing runs them): the transcript's
                     // list and the Session pane, the task list, a subagent's steps.
-                    "subagents" | "subagents-tasks" | "subagents-commands" | "subagent-detail" => {
+                    "subagents" | "subagents-tasks" | "subagents-commands" | "subagents-ended"
+                    | "subagent-detail" => {
                         if let Some(id) = &mercury {
                             workspace.show_alone_with_tab(id, "session", window, cx);
                         }
