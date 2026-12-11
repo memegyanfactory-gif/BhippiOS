@@ -68,8 +68,9 @@ pub const DEMO_AGENT: &str = "demo";
 const DEFAULT_AGENT_KEY: &str = "default_agent";
 const MAX_RUNNING_KEY: &str = "max_running";
 const DEFAULT_MODE_KEY: &str = "default_mode";
-/// How many chats can be open side by side.
-pub const MAX_PANES: usize = 4;
+/// How many chats the Multi-chat preset (and the benchmark) open by
+/// themselves. The user can open any number side by side (UI fixes U11).
+pub const AUTO_PANES: usize = 4;
 /// Most core updates applied in one go before the UI gets a turn.
 const MAX_UPDATE_BATCH: usize = 1024;
 
@@ -1024,12 +1025,12 @@ impl Workspace {
         Pane { uid, chat_id: chat_id.to_string(), view, loaded_seq, _subscription: subscription }
     }
 
-    /// Replaces the panes with these chats (up to four), each loaded fresh
+    /// Replaces the panes with these chats (up to [`AUTO_PANES`]), each loaded fresh
     /// from the store. The benchmark's way to lay out its chats.
     pub fn show_chats(&mut self, chat_ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
         self.panes.clear();
         self.focused = 0;
-        for id in chat_ids.iter().take(MAX_PANES) {
+        for id in chat_ids.iter().take(AUTO_PANES) {
             self.open_chat(id, OpenMode::Split, window, cx);
         }
         cx.notify();
@@ -1060,7 +1061,7 @@ impl Workspace {
         if self.panes.is_empty() {
             self.panes.push(pane);
             self.focused = 0;
-        } else if mode == OpenMode::Split && self.panes.len() < MAX_PANES {
+        } else if mode == OpenMode::Split {
             self.panes.insert(self.focused + 1, pane);
             self.focused += 1;
         } else {

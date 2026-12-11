@@ -3,12 +3,14 @@
 //! above or below that pane; in the middle it swaps places (a chat from the
 //! sidebar takes the pane). A translucent preview shows where it will land
 //! and glides between zones (~170 ms); the panes then move to their new
-//! places with the panel system's eased re-layout. Up to four chats.
+//! places with the panel system's eased re-layout. Any number of chats.
 //!
 //! The user's arrangement is a small split tree over the panes' ids
-//! ([`Dock`]); without one the panel system tiles by count. Dividers in a
-//! docked layout drag like any other (the tree becomes the layout's
-//! [`Node`]).
+//! ([`Dock`]); without one the panel system tiles by count in balanced
+//! rows. Dividers in a docked layout drag like any other (the tree becomes
+//! the layout's [`Node`]). Opening or closing a chat pane any other way
+//! than a drop goes back to the balanced tiling, with even dividers (UI
+//! fixes U11): the arrangement and dragged sizes last until then.
 //!
 //! Also here: the two layout modes ("One chat" and "Multi-chat"), saved.
 
@@ -20,7 +22,7 @@ use bhippi_ui::theme::{RADIUS, TEXT_META, Theme, with_alpha};
 use gpui::{AnyElement, Context, DragMoveEvent, FontWeight, Window, div, prelude::*, px, relative};
 
 use super::panel_layout::{self as pl, Axis, Node, Rect};
-use super::{MAX_PANES, PanelKey, Workspace};
+use super::{PanelKey, Workspace};
 
 /// How long the drop preview takes to glide to a new zone.
 pub const PREVIEW_MS: u64 = 170;
@@ -128,7 +130,8 @@ impl Dock {
     }
 
     /// The automatic tiling of `uids`: one fills, two side by side, three
-    /// as one tall beside two stacked, four as a 2 × 2 grid.
+    /// as one tall beside two stacked, four and more in balanced rows
+    /// ([`pl::balanced_rows`]: a 2 × 2 grid for four).
     pub fn auto(uids: &[u64]) -> Option<Self> {
         let leaf = |i: usize| Self::Leaf(uids[i]);
         let split = |axis, children| Self::Split { axis, children };
@@ -137,13 +140,16 @@ impl Dock {
             1 => leaf(0),
             2 => split(Axis::Row, vec![leaf(0), leaf(1)]),
             3 => split(Axis::Row, vec![leaf(0), split(Axis::Column, vec![leaf(1), leaf(2)])]),
-            _ => split(
-                Axis::Column,
-                vec![
-                    split(Axis::Row, vec![leaf(0), leaf(1)]),
-                    split(Axis::Row, uids[2..].iter().map(|u| Self::Leaf(*u)).collect()),
-                ],
-            ),
+            n => {
+                let mut rows = Vec::new();
+                let mut i = 0;
+                for size in pl::balanced_rows(n) {
+                    let row: Vec<Self> = (i..i + size).map(leaf).collect();
+                    i += size;
+                    rows.push(if row.len() == 1 { row[0].clone() } else { split(Axis::Row, row) });
+                }
+                split(Axis::Column, rows)
+            }
         })
     }
 
@@ -454,6 +460,22 @@ impl Workspace {
         layout_node(chats, &tools)
     }
 
+    /// A chat pane was opened or closed other than by a drop (the docked
+    /// tree no longer holds exactly the panes on screen): the tiling is
+    /// balanced again. Returns whether it changed.
+    pub(super) fn drop_stale_dock(&mut self) -> bool {
+        let Some(tree) = &self.dock.tree else { return false };
+        let mut leaves = tree.leaves();
+        let mut uids: Vec<u64> = self.panes.iter().map(|p| p.uid).collect();
+        leaves.sort_unstable();
+        uids.sort_unstable();
+        if leaves == uids {
+            return false;
+        }
+        self.dock.tree = None;
+        true
+    }
+
     /// The tiling is automatic again (the layout menu, a mode change).
     pub(super) fn clear_dock(&mut self) {
         if self.dock.tree.take().is_some() {
@@ -554,7 +576,7 @@ impl Workspace {
 
     /// Puts `chat_id` at `zone` of pane `target`: a pane on screen moves
     /// (or swaps), a chat from the sidebar gets a new pane (or takes the
-    /// target's when four are open or it is dropped in the middle).
+    /// target's when it is dropped in the middle).
     pub(super) fn dock_chat(
         &mut self,
         chat_id: &str,
@@ -578,7 +600,7 @@ impl Workspace {
                 let src = self.panes[src_ix].uid;
                 (move_pane(tree, src, target, zone), src_ix)
             }
-            None if zone == Zone::Centre || self.panes.len() >= MAX_PANES => {
+            None if zone == Zone::Centre => {
                 // Takes the target pane (its panel stays where it is).
                 let mut pane = self.new_pane(chat_id, window, cx);
                 pane.uid = target;
@@ -756,7 +778,7 @@ mod tests {
     }
 
     #[test]
-    fn dock_auto_tiles_up_to_four() {
+    fn dock_auto_tiles_any_number_in_balanced_rows() {
         assert_eq!(Dock::auto(&[]), None);
         assert_eq!(Dock::auto(&[1]), Some(leaf(1)));
         assert_eq!(Dock::auto(&[1, 2]), Some(row(vec![leaf(1), leaf(2)])));
@@ -765,6 +787,16 @@ mod tests {
             Dock::auto(&[1, 2, 3, 4]),
             Some(col(vec![row(vec![leaf(1), leaf(2)]), row(vec![leaf(3), leaf(4)])]))
         );
+        // Five: three above, two below; seven: four and three.
+        assert_eq!(
+            Dock::auto(&[1, 2, 3, 4, 5]),
+            Some(col(vec![row(vec![leaf(1), leaf(2), leaf(3)]), row(vec![leaf(4), leaf(5)])]))
+        );
+        let uids: Vec<u64> = (1..=12).collect();
+        let twelve = Dock::auto(&uids).unwrap();
+        assert_eq!(twelve.leaves(), uids);
+        let Dock::Split { axis: Axis::Column, children } = &twelve else { panic!("{twelve:?}") };
+        assert_eq!(children.len(), 3, "twelve: three rows of four");
     }
 
     #[test]

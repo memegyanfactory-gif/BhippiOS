@@ -209,10 +209,21 @@ impl Builder {
 
     /// `rows` of the panels from `start`, `per_row` to a row.
     fn rows(&mut self, start: usize, n: usize, per_row: usize) -> Node {
-        let mut rows = Vec::new();
+        let mut sizes = Vec::new();
         let mut i = start;
         while i < n {
-            let end = (i + per_row).min(n);
+            sizes.push(per_row.min(n - i));
+            i += per_row;
+        }
+        self.rows_sized(start, &sizes)
+    }
+
+    /// Rows of the panels from `start`, `sizes[r]` in row `r`.
+    fn rows_sized(&mut self, start: usize, sizes: &[usize]) -> Node {
+        let mut rows = Vec::new();
+        let mut i = start;
+        for size in sizes {
+            let end = i + size;
             rows.push(Node::Split {
                 id: 0,
                 axis: Axis::Row,
@@ -233,6 +244,26 @@ impl Builder {
     }
 }
 
+/// How many panels go in each row when `n` panels tile by count (four and
+/// more): two, three or four columns up to eight panels, then about as
+/// many columns as rows; the rows differ by at most one panel, the fuller
+/// ones on top. Any `n` fits: there is no cap on panels.
+pub fn balanced_rows(n: usize) -> Vec<usize> {
+    if n == 0 {
+        return Vec::new();
+    }
+    let cols = match n {
+        1 => 1,
+        2..=4 => 2,
+        5 | 6 => 3,
+        7 | 8 => 4,
+        _ => (n as f32).sqrt().ceil() as usize,
+    };
+    let rows = n.div_ceil(cols);
+    let (base, extra) = (n / rows, n % rows);
+    (0..rows).map(|r| base + usize::from(r < extra)).collect()
+}
+
 /// The tree for `n` panels: auto-fit (`auto`) by count, else `arrangement`.
 /// Panel 0 is the main one (the chat). Full focus shows one panel; the
 /// caller passes only that one.
@@ -246,9 +277,7 @@ pub fn tree(n: usize, arrangement: Arrangement, auto: bool) -> Option<Node> {
             1 => Node::Leaf(0),
             2 => b.row(0..2),
             3 => b.stack_newest(3),
-            4 => b.rows(0, 4, 2),
-            5 | 6 => b.rows(0, n, 3),
-            _ => b.rows(0, n, 4),
+            _ => b.rows_sized(0, &balanced_rows(n)),
         }
     } else {
         match arrangement {
@@ -683,6 +712,26 @@ mod tests {
             assert!(tiles(&rects(n)), "{n} panels do not tile the surface");
         }
         assert!(tree(0, Arrangement::Grid, true).is_none());
+    }
+
+    #[test]
+    fn any_number_of_panels_tiles_in_balanced_rows() {
+        assert_eq!(balanced_rows(0), Vec::<usize>::new());
+        assert_eq!(balanced_rows(4), [2, 2]);
+        assert_eq!(balanced_rows(5), [3, 2]);
+        assert_eq!(balanced_rows(7), [4, 3]);
+        assert_eq!(balanced_rows(9), [3, 3, 3]);
+        assert_eq!(balanced_rows(10), [4, 3, 3]);
+        assert_eq!(balanced_rows(13), [4, 3, 3, 3]);
+        for n in 1..=40 {
+            let rows = balanced_rows(n);
+            assert_eq!(rows.iter().sum::<usize>(), n, "{n}");
+            let (lo, hi) = (rows.iter().min().unwrap(), rows.iter().max().unwrap());
+            assert!(hi - lo <= 1, "{n}: {rows:?}");
+            // About square: never far more rows than columns or the reverse.
+            assert!(rows.len() <= *hi + 1 && *hi <= rows.len() + 3, "{n}: {rows:?}");
+            assert!(tiles(&rects(n)), "{n} panels do not tile the surface");
+        }
     }
 
     #[test]

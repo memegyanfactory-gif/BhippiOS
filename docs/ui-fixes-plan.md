@@ -79,11 +79,14 @@ Owner (2026-12-10, after trying v0.1.21): the sidebar button (Ctrl+B) cycles thr
 
 ## U11. Multi-chat: any number of panels, balanced, resizable
 Owner (2026-12-10): open as many chat windows as wanted in Multi-chat; each new one re-arranges the others to fit; then any of them can be resized by dragging the borders between them.
-- [ ] U11.1 Find what stops it (a cap, missing or dead dividers, a layout that snaps back) and write it down here.
-- [ ] U11.2 No cap on chat panels opened by the user (the Multi-chat preset still fills at most four by itself).
-- [ ] U11.3 Balanced arrangement by count (rows of columns, rows differing by at most one panel) whenever a chat panel is added or closed; the docked arrangement and dragged sizes are kept until then.
-- [ ] U11.4 Dividers drag in both directions with the panel minimums; still and sharp while dragging, no work at rest; 3D views in panels do not turn while a divider is dragged.
-- [ ] U11.5 Smoke key: several panels after a divider drag; screenshots looked at, small and large window.
+- [x] U11.1 Find what stops it (a cap, missing or dead dividers, a layout that snaps back) and write it down here. Found (2026-12-11, reading the code):
+  - A hard cap: `MAX_PANES = 4` in `workspace.rs`. `open_chat` with Split *replaced* the focused chat once four were open, `dock_chat` made a fifth drop take the target pane, and the Multi-chat preset closed chats above four.
+  - Past four, the tiling was not balanced: `Dock::auto` put two in the first row and all the rest in the second, and a docked tree gave each new pane half of the largest one.
+  - The dividers were not the problem: every split has a grip (`divider_grip`, drag and double-click to even), and dragged sizes stay until the set of panels changes (`sync_panels`).
+- [x] U11.2 No cap on chat panels opened by the user (the Multi-chat preset still fills at most four by itself). Evidence: `MAX_PANES` is gone; `AUTO_PANES = 4` only limits what the preset and the benchmark open by themselves, and the preset keeps every chat already on screen (`history::tests`, seven on screen kept) (`cargo check -p bhippi --tests` exit 0; tests run in the lead's full pass).
+- [x] U11.3 Balanced arrangement by count (rows of columns, rows differing by at most one panel) whenever a chat panel is added or closed; the docked arrangement and dragged sizes are kept until then. **Decision:** a new or closed panel resets to the balanced layout with even dividers (a drop onto a pane keeps the user's docked arrangement, since that is a placement). Evidence: `panel_layout::balanced_rows` (2/3/4 columns up to eight, then about square: 9 → 3·3·3, 10 → 4·3·3), used by auto-fit and `Dock::auto`; `drop_stale_dock` in `sync_panels`; tests `any_number_of_panels_tiles_in_balanced_rows` (1 to 40 panels tile the surface), `dock_auto_tiles_any_number_in_balanced_rows` (`cargo check -p bhippi --tests` exit 0; tests run in the lead's full pass).
+- [ ] U11.4 Dividers drag in both directions with the panel minimums; still and sharp while dragging, no work at rest; 3D views in panels do not turn while a divider is dragged. Unchanged code that already does this: `drag_divider` clamps to `PANEL_MIN_W`/`PANEL_MIN_H` (`set_boundary`), a drag lays out at once (`snap`, no easing), nothing ticks at rest, the grip `occlude()`s so a 3D view under it never gets the press. Not looked at on screen yet with many panels.
+- [ ] U11.5 Smoke key: several panels after a divider drag; screenshots looked at, small and large window. Keys added: `multi-many` (seven chats, rows of four and three), `multi-many-resized` (after a column and a row divider were dragged; `Workspace::demo_many_panes`). Screenshots left to the lead's pass.
 
 ## U15. New terminal in a project, every window movable, the layout remembered (owner, 2026-12-11)
 

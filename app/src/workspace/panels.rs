@@ -357,6 +357,49 @@ impl Workspace {
         self.panels.snap = true;
     }
 
+    /// The smoke run (UI fixes U11): `count` chat panes in Multi-chat (new
+    /// chats made in the projects in turn, as "New chat beside" would),
+    /// tiled in balanced rows; with `resize`, the first divider of each
+    /// direction then dragged as a user would (the first column wider, the
+    /// top row taller).
+    pub fn demo_many_panes(
+        &mut self,
+        count: usize,
+        resize: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_layout_mode(true);
+        self.clear_dock();
+        let projects: Vec<String> = self.projects.iter().map(|p| p.id.clone()).collect();
+        let mut turn = 0;
+        while self.panes.len() < count && !projects.is_empty() && turn < count * 2 {
+            let project = projects[turn % projects.len()].clone();
+            self.create_chat(&project, super::OpenMode::Split, window, cx);
+            turn += 1;
+        }
+        self.drop_stale_dock();
+        self.panels.sizes.clear();
+        self.panels.sizes_for = self.panel_keys();
+        if resize {
+            let (w, h) = self.panels.surface.get();
+            let (w, h) = (w.max(800.), h.max(500.));
+            let (_, dividers) = self.target_layout();
+            for axis in [Axis::Row, Axis::Column] {
+                let Some(d) = dividers.iter().find(|d| d.axis == axis).cloned() else { continue };
+                // The boundary moved a fifth of the split towards the far side.
+                let (ux, uy) = match axis {
+                    Axis::Row => (d.at + d.area.w * 0.2, 0.),
+                    Axis::Column => (0., d.at + d.area.h * 0.2),
+                };
+                self.drag_divider(DividerDrag { split: d.split, index: d.index }, ux, uy, w, h);
+            }
+        }
+        self.panels.snap = true;
+        self.refresh_pane_headers(cx);
+        cx.notify();
+    }
+
     /// Double-click on a divider: its split back to even shares.
     fn reset_divider(&mut self, split: usize, cx: &mut Context<Self>) {
         self.panels.sizes.remove(&split);
@@ -547,6 +590,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A chat pane opened or closed (not dropped into place): balanced
+        // again, then even dividers below (the set changed).
+        self.drop_stale_dock();
         let keys = self.panel_keys();
         if keys != self.panels.sizes_for {
             self.panels.sizes.clear();

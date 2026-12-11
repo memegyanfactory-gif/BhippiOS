@@ -81,6 +81,10 @@
 //!   `sidebar-aurora` and `layout-multi-aurora` (the soft aurora working
 //!   indicator on the nav column, the project panel and the Multi-chat list),
 //!   `layout-multi-rail` (Multi-chat with the icon rail alone).
+//!   UI fixes U11: `multi-many` (seven chats in Multi-chat, balanced rows of
+//!   four and three; the extra chats are made in the run's data folder) and
+//!   `multi-many-resized` (the same after dragging a column and a row
+//!   divider).
 //!   `subagents-commands`: the Session pane's task list with a long
 //!   background script opened (its full command, Copy and output).
 //!   `home-draft`: the home screen with a three-line draft in the composer
@@ -253,7 +257,7 @@ use gpui::{App, AppContext as _, AsyncApp, Context, Window, WindowHandle};
 
 use crate::shell::Shell;
 use crate::shell::settings::Section;
-use crate::workspace::{DEMO_AGENT, MAX_PANES, OpenMode, Workspace};
+use crate::workspace::{DEMO_AGENT, OpenMode, Workspace};
 
 /// The smoke run's result, read by `main` after the app quits. 2 means it never finished.
 pub static EXIT_CODE: AtomicI32 = AtomicI32::new(2);
@@ -358,6 +362,12 @@ pub fn run(
                         workspace.demo_sidebar_mode(crate::workspace::SidebarMode::Rail, cx);
                         workspace.show_panel(crate::workspace::PaneTab::Tasks, window, cx);
                         workspace.show_panel(crate::workspace::PaneTab::Terminal, window, cx);
+                    }
+                    // UI fixes U11: seven chats in Multi-chat, tiled in
+                    // balanced rows (four above, three below); `-resized`
+                    // after a column divider and a row divider were dragged.
+                    "multi-many" | "multi-many-resized" => {
+                        workspace.demo_many_panes(7, show.ends_with("-resized"), window, cx);
                     }
                     "tasks-all" => workspace.demo_tasks_all(window, cx),
                     "sidebar-aurora" => {
@@ -1271,7 +1281,7 @@ async fn check(
 
     let panes = ws(window, cx, |workspace, _, _| workspace.open_chats()).ok();
     let (open, focused) = panes.unwrap_or_default();
-    if open.len() != MAX_PANES.min(chat_ids.len()) || open.iter().any(|id| !chat_ids.contains(id)) {
+    if open.len() != chat_ids.len() || open.iter().any(|id| !chat_ids.contains(id)) {
         failures.push(format!("expected all four chats on screen, got {} panes", open.len()));
     }
     if focused.as_ref() != chat_ids.last() {
