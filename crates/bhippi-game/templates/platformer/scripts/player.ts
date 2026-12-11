@@ -15,6 +15,5 @@ export function onUpdate(state: State, _dt: number) {
     engine.set(p, "transform", { translation: [-2, -2, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] });
   }
   state.best = Math.max(state.best, Math.floor(t.translation[0] + 2));
-  const hud = engine.find("score-text");
-  if (hud !== undefined) engine.set(hud, "ui-text", { widget: "score", text: `Distance: ${state.best}`, visible: true });
+  engine.ui.setText("score", `Distance: ${state.best}`);
 }

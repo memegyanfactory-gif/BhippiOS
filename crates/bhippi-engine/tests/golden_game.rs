@@ -192,3 +192,39 @@ fn the_game_renderer_matches_its_references() {
     assert!(r.errors.is_empty(), "{:?}", r.errors);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// G2.12: the HUD over the 2D scene: a see-through score card with text,
+/// a centred message, and a hovered button with its label.
+#[test]
+fn the_hud_matches_its_reference() {
+    use bhippi_engine::hud::Hud;
+    use bhippi_engine::text::TextEngine;
+    let dir = std::env::temp_dir().join(format!("bhippi-golden-hud-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut r = match GameRenderer::new(&dir) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("no graphics adapter ({e}): skipped");
+            return;
+        }
+    };
+    let file = serde_json::from_str(
+        r#"{ "version": 1, "root": { "id": "root", "kind": "panel", "anchor": "stretch", "children": [
+            { "id": "card", "kind": "panel", "anchor": "top-left", "offset": [12, 12], "size": [170, 44],
+              "color": [0.05, 0.06, 0.08, 0.75], "children": [
+                { "id": "score", "kind": "text", "anchor": "left", "offset": [12, 0], "text": "Score: 0", "font_size": 22 } ] },
+            { "id": "message", "kind": "text", "anchor": "center", "text": "", "font_size": 32,
+              "color": [1.0, 0.86, 0.2, 1.0] },
+            { "id": "pause", "kind": "button", "anchor": "top-right", "offset": [12, 12], "size": [96, 36],
+              "text": "Pause" } ] } }"#,
+    )
+    .unwrap();
+    let mut hud = Hud::new(file);
+    hud.set_text("score", "Score: 1250").unwrap();
+    hud.set_text("message", "Level complete!").unwrap();
+    hud.pointer_moved(Some([420.0, 30.0]));
+    let placed = hud.layout([480.0, 270.0], &TextEngine::default());
+    check("game-hud", r.render(&scene_2d(&dir), &[], &placed, 480, 270).unwrap());
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    std::fs::remove_dir_all(&dir).ok();
+}

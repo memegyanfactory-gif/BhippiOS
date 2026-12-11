@@ -8,7 +8,8 @@
 //! to [`MAX_LIGHTS`] point and spot lights; filmic tone mapping; 4×
 //! multisampling; opaque first, then transparent back to front.
 //! 2D (a `camera-2d` in the scene): sprites and tilemaps in draw order.
-//! Both: particles as camera-facing quads, then the HUD on top.
+//! Both: particles as camera-facing quads, then the HUD on top (panels,
+//! images, buttons with hover/pressed, and text from [`crate::text`]).
 //!
 //! Missing files are reported once each in [`GameRenderer::errors`].
 
@@ -27,6 +28,7 @@ use math::{M4, V3};
 use crate::files::kinds::UiKind;
 use crate::hud::Placed;
 use crate::particles;
+use crate::text::{GlyphAtlas, TextEngine};
 use crate::twod::{Camera2d, Sprite, Tilemap};
 use crate::world::{Entity, World};
 
@@ -37,6 +39,8 @@ pub const SHADOW_SIZE: u32 = 2048;
 /// Shadows reach this far from the camera (metres).
 pub const SHADOW_DISTANCE: f32 = 80.0;
 const SAMPLES: u32 = 4;
+/// The HUD glyph atlas, in texels a side.
+const ATLAS_SIZE: u32 = 1024;
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -173,6 +177,10 @@ pub struct GameRenderer {
     images: HashMap<String, Option<Image>>,
     project: PathBuf,
     targets: Option<Targets>,
+    /// HUD text: the font, its glyph atlas and the atlas on the GPU.
+    text: TextEngine,
+    atlas: GlyphAtlas,
+    atlas_group: Option<wgpu::BindGroup>,
     /// Problems (missing or unreadable files), each once.
     pub errors: Vec<String>,
 }
@@ -603,6 +611,9 @@ impl GameRenderer {
             images: HashMap::new(),
             project: project.to_path_buf(),
             targets: None,
+            text: TextEngine::default(),
+            atlas: GlyphAtlas::new(ATLAS_SIZE),
+            atlas_group: None,
             errors: Vec::new(),
         };
         for p in [
@@ -1152,6 +1163,7 @@ impl GameRenderer {
             White,
             Dot,
             Image(String),
+            Glyphs,
         }
         let mut batches: Vec<(u32, u32, Tex, Kind)> = Vec::new();
         let push_quad =
@@ -1228,7 +1240,41 @@ impl GameRenderer {
         // The HUD, in screen points (one point per pixel here).
         let hud_first = quads.len() as u32;
         let mut hud_batches = Vec::new();
-        for p in hud {
+        // Every glyph the HUD needs goes into the atlas first; when it is
+        // full, start it again with only this frame's glyphs.
+        let laid: Vec<Option<crate::text::Laid>> = hud
+            .iter()
+            .map(|p| match (p.kind, p.text.as_deref()) {
+                (UiKind::Text | UiKind::Button, Some(t)) if !t.is_empty() => {
+                    Some(self.text.lay_out(t, p.font_size))
+                }
+                _ => None,
+            })
+            .collect();
+        for attempt in 0..2 {
+            let mut full = false;
+            for (p, l) in hud.iter().zip(&laid) {
+                for g in l.iter().flat_map(|l| &l.glyphs) {
+                    full |= self.atlas.get(&self.text, g.glyph, p.font_size).is_err();
+                }
+            }
+            if !full || attempt == 1 {
+                break;
+            }
+            self.atlas.clear();
+        }
+        if self.atlas.take_dirty() || self.atlas_group.is_none() {
+            self.atlas_group = Some(Self::texture_group(
+                &self.device,
+                &self.queue,
+                &self.tex_layout,
+                &self.pixel,
+                self.atlas.size(),
+                self.atlas.size(),
+                &self.atlas.rgba(),
+            ));
+        }
+        for (p, laid) in hud.iter().zip(&laid) {
             let [x, y, pw, ph] = p.rect;
             let mut color = math::linear4(p.color);
             if p.kind == UiKind::Button {
@@ -1246,20 +1292,58 @@ impl GameRenderer {
                 (UiKind::Image, Some(img)) if self.load_image(img).is_some() => {
                     Tex::Image(img.clone())
                 }
-                (UiKind::Text, _) => continue, // Text drawing comes with parley (see the plan).
+                (UiKind::Text, _) => Tex::Glyphs,
                 _ => Tex::White,
             };
-            if color[3] <= 0.0 && matches!(tex, Tex::White) {
-                continue;
+            if !matches!(tex, Tex::Glyphs) && !(color[3] <= 0.0 && matches!(tex, Tex::White)) {
+                let first = quads.len() as u32;
+                push_quad(
+                    &mut quads,
+                    [[x, y + ph, 0.0], [x + pw, y + ph, 0.0], [x + pw, y, 0.0], [x, y, 0.0]],
+                    [0.0, 0.0, 1.0, 1.0],
+                    color,
+                );
+                hud_batches.push((first, 6, tex, Kind::Overlay));
             }
+            // Text: a text widget's own colour from its top-left; a
+            // button's label centred, light or dark against its fill.
+            let Some(laid) = laid else { continue };
+            let (ox, oy, ink) = if p.kind == UiKind::Button {
+                let lum = 0.2126 * p.color[0] + 0.7152 * p.color[1] + 0.0722 * p.color[2];
+                let ink = if lum > 0.6 { [0.06, 0.06, 0.07, 1.0] } else { [1.0; 4] };
+                (
+                    (x + (pw - laid.size[0]) / 2.0).round(),
+                    (y + (ph - laid.size[1]) / 2.0).round(),
+                    math::linear4(ink),
+                )
+            } else {
+                (x.round(), y.round(), math::linear4(p.color))
+            };
             let first = quads.len() as u32;
-            push_quad(
-                &mut quads,
-                [[x, y + ph, 0.0], [x + pw, y + ph, 0.0], [x + pw, y, 0.0], [x, y, 0.0]],
-                [0.0, 0.0, 1.0, 1.0],
-                color,
-            );
-            hud_batches.push((first, 6, tex, Kind::Overlay));
+            let inv = 1.0 / self.atlas.size() as f32;
+            for g in &laid.glyphs {
+                let Ok(Some(a)) = self.atlas.get(&self.text, g.glyph, p.font_size) else {
+                    continue;
+                };
+                let [ax, ay, aw, ah] = a.rect.map(|v| v as f32);
+                let gx = ox + (g.x + a.offset[0]) as f32;
+                let gy = oy + (g.baseline - a.offset[1]) as f32;
+                push_quad(
+                    &mut quads,
+                    [
+                        [gx, gy + ah, 0.0],
+                        [gx + aw, gy + ah, 0.0],
+                        [gx + aw, gy, 0.0],
+                        [gx, gy, 0.0],
+                    ],
+                    [ax * inv, ay * inv, aw * inv, ah * inv],
+                    ink,
+                );
+            }
+            let n = quads.len() as u32 - first;
+            if n > 0 {
+                hud_batches.push((first, n, Tex::Glyphs, Kind::Overlay));
+            }
         }
         let quad_vb = (!quads.is_empty()).then(|| {
             self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1380,6 +1464,7 @@ impl GameRenderer {
                     match tex {
                         Tex::White => &self.white,
                         Tex::Dot => &self.dot,
+                        Tex::Glyphs => self.atlas_group.as_ref().unwrap_or(&self.white),
                         Tex::Image(f) => self
                             .images
                             .get(f)

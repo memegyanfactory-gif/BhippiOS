@@ -24,8 +24,5 @@ export function onUpdate(state: State, _dt: number) {
       state.got++;
     }
   }
-  const hud = engine.find("score-text");
-  if (hud !== undefined) {
-    engine.set(hud, "ui-text", { widget: "score", text: state.got === 5 ? "All coins found!" : `Coins: ${state.got} of 5`, visible: true });
-  }
+  engine.ui.setText("score", state.got === 5 ? "All coins found!" : `Coins: ${state.got} of 5`);
 }

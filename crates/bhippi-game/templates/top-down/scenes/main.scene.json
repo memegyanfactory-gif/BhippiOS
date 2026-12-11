@@ -181,16 +181,6 @@
           ]
         }
       }
-    },
-    {
-      "id": 3,
-      "name": "score-text",
-      "components": {
-        "ui-text": {
-          "widget": "score",
-          "text": "Coins: 0 of 5"
-        }
-      }
     }
   ]
 }

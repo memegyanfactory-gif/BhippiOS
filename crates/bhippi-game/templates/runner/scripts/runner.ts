@@ -14,7 +14,6 @@ export function onStart(state: State) {
 export function onUpdate(state: State, dt: number) {
   const player = engine.find("player");
   const camera = engine.find("camera");
-  const hud = engine.find("score-text");
   if (player === undefined) return;
   const t = engine.get(player, "transform");
   if (!t) return;
@@ -46,13 +45,12 @@ export function onUpdate(state: State, dt: number) {
       return false;
     }
     const hit = Math.abs(LANES[b.lane] - t.translation[0]) < 0.8 && Math.abs(b.z - z) < 0.8 && t.translation[1] < 1.3;
+    if (hit && !state.over) engine.ui.setText("message", "Game over");
     if (hit) state.over = true;
     return true;
   });
   if (camera !== undefined) {
     engine.set(camera, "transform", { translation: [t.translation[0] * 0.5, 4, t.translation[2] + 6], rotation: [-0.1736, 0, 0, 0.9848], scale: [1, 1, 1] });
   }
-  if (hud !== undefined) {
-    engine.set(hud, "ui-text", { widget: "score", text: `Score: ${Math.floor(z)}`, visible: true });
-  }
+  engine.ui.setText("score", `Score: ${Math.floor(z)}`);
 }

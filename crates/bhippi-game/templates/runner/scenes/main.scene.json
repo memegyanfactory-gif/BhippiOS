@@ -121,16 +121,6 @@
         },
         "move-intent": {}
       }
-    },
-    {
-      "id": 5,
-      "name": "score-text",
-      "components": {
-        "ui-text": {
-          "widget": "score",
-          "text": "Score: 0"
-        }
-      }
     }
   ]
 }

@@ -15,8 +15,5 @@ export function onUpdate(state: State, dt: number) {
     const t = engine.get(id, "transform");
     if (t && t.translation[1] < 0.5) down++;
   }
-  const hud = engine.find("score-text");
-  if (hud !== undefined) {
-    engine.set(hud, "ui-text", { widget: "score", text: down === 6 ? "All down — well done!" : `Boxes down: ${down} of 6`, visible: true });
-  }
+  engine.ui.setText("score", down === 6 ? "All down — well done!" : `Boxes down: ${down} of 6`);
 }

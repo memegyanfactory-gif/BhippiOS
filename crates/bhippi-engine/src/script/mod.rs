@@ -6,7 +6,8 @@
 //!   `onUpdate(state, dt)`. Each script gets one `state` object that lives
 //!   as long as the game, so a hot reload swaps the code and keeps it.
 //! - **The `engine` global** is the API (`engine.d.ts`, see [`dts`]):
-//!   components by name as JSON values, spawning, input, time, logging.
+//!   components by name as JSON values, spawning, input, time, logging,
+//!   and `engine.ui` for the HUD (text, visibility, clicks; see [`UiCommand`]).
 //! - **Sandbox:** a memory limit, a stack limit, a time budget per call (an
 //!   endless loop stops with the file and line), and no file or network
 //!   access (QuickJS's `std`/`os` modules are never loaded).
@@ -78,6 +79,62 @@ struct Frame {
     logs: Vec<String>,
 }
 
+/// A change scripts made to the HUD (`engine.ui.*`), applied by the
+/// player after the step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UiCommand {
+    SetText { id: String, text: String },
+    SetVisible { id: String, visible: bool },
+}
+
+/// What `engine.ui` knows about the HUD.
+#[derive(Default)]
+struct UiState {
+    /// Widget ids; `None` = not told (any id is taken).
+    ids: Option<Vec<String>>,
+    texts: HashMap<String, String>,
+    commands: Vec<UiCommand>,
+    /// Button handlers (`file#function`) to call at the next step.
+    calls: Vec<String>,
+}
+
+impl UiState {
+    /// An error message when `id` is not a widget.
+    fn check(&self, id: &str) -> Option<String> {
+        let ids = self.ids.as_ref()?;
+        if ids.iter().any(|i| i == id) {
+            return None;
+        }
+        if ids.is_empty() {
+            return Some(format!(
+                "engine.ui: no widget \"{id}\": this game has no HUD (add ui/hud.ui.json)"
+            ));
+        }
+        let near = crate::world::did_you_mean(id, ids.iter().map(String::as_str));
+        Some(match near.first() {
+            Some(n) => format!("engine.ui: no widget \"{id}\" in the HUD; did you mean \"{n}\"?"),
+            None => {
+                format!("engine.ui: no widget \"{id}\" in the HUD; widgets: {}", ids.join(", "))
+            }
+        })
+    }
+}
+
+/// `engine.ui` on top of the native calls.
+const UI_API: &str = r#"
+(() => {
+  const n = globalThis.__ui;
+  delete globalThis.__ui;
+  const known = (id) => { const e = n.check(String(id)); if (e !== undefined) throw new Error(e); return String(id); };
+  engine.ui = {
+    setText: (id, text) => { n.setText(known(id), String(text)); },
+    setVisible: (id, visible) => { n.setVisible(known(id), !!visible); },
+    text: (id) => n.text(known(id)),
+    clicked: (id) => engine.input("ui:" + known(id)) > 0,
+  };
+})();
+"#;
+
 /// A loaded script.
 struct Loaded {
     version: u32,
@@ -95,6 +152,7 @@ pub struct ScriptHost {
     started: Rc<Cell<Option<Instant>>>,
     scripts: HashMap<String, Loaded>,
     order: Vec<String>,
+    ui: Rc<RefCell<UiState>>,
 }
 
 /// Where a script error happened, from the QuickJS stack ("file:line[:col]").
@@ -179,6 +237,7 @@ impl ScriptHost {
             started,
             scripts: HashMap::new(),
             order: Vec::new(),
+            ui: Rc::new(RefCell::new(UiState::default())),
         };
         host.install().map_err(fail)?;
         Ok(host)
@@ -190,6 +249,7 @@ impl ScriptHost {
         let rng = self.rng.clone();
         let now = self.now_ms.clone();
         let frame_no = self.frame_no.clone();
+        let ui = self.ui.clone();
         self.context.with(|ctx| {
             let host = Object::new(ctx.clone())?;
             let r = rng.clone();
@@ -277,6 +337,34 @@ impl ScriptHost {
                      engine.get = (id, c) => { const t = g(id, c); return t === undefined ? undefined : JSON.parse(t); };
                      engine.set = (id, c, v) => s(id, c, JSON.stringify(v)); })();"#,
             )?;
+            let native = Object::new(ctx.clone())?;
+            let u = ui.clone();
+            native.set("check", Function::new(ctx.clone(), move |id: String| u.borrow().check(&id))?)?;
+            let u = ui.clone();
+            native.set(
+                "setText",
+                Function::new(ctx.clone(), move |id: String, text: String| {
+                    let mut u = u.borrow_mut();
+                    u.texts.insert(id.clone(), text.clone());
+                    u.commands.push(UiCommand::SetText { id, text });
+                })?,
+            )?;
+            let u = ui.clone();
+            native.set(
+                "setVisible",
+                Function::new(ctx.clone(), move |id: String, visible: bool| {
+                    u.borrow_mut().commands.push(UiCommand::SetVisible { id, visible });
+                })?,
+            )?;
+            let u = ui.clone();
+            native.set(
+                "text",
+                Function::new(ctx.clone(), move |id: String| -> String {
+                    u.borrow().texts.get(&id).cloned().unwrap_or_default()
+                })?,
+            )?;
+            ctx.globals().set("__ui", native)?;
+            ctx.eval::<(), _>(UI_API)?;
             ctx.eval::<(), _>(PRELUDE)?;
             Ok(())
         })
@@ -342,6 +430,10 @@ impl ScriptHost {
         let now = self.now_ms.get();
         let result = (|| -> Result<(), EngineError> {
             self.call_global("__runTimers", now, "(timers)")?;
+            let calls = std::mem::take(&mut self.ui.borrow_mut().calls);
+            for target in &calls {
+                self.call_handler(target)?;
+            }
             for file in &order {
                 self.call_script(file, dt)?;
             }
@@ -392,6 +484,71 @@ impl ScriptHost {
         });
         self.started.set(None);
         r
+    }
+
+    /// Tells `engine.ui` the HUD's widgets as (id, text); scripts may then
+    /// use only these ids. Without a HUD, pass none: every `engine.ui`
+    /// call then explains that the game has no HUD.
+    pub fn set_ui(&mut self, widgets: Vec<(String, String)>) {
+        let mut u = self.ui.borrow_mut();
+        u.ids = Some(widgets.iter().map(|(id, _)| id.clone()).collect());
+        u.texts = widgets.into_iter().collect();
+    }
+
+    /// A widget's text changed outside `engine.ui` (the `ui-text` component).
+    pub fn note_ui_text(&mut self, id: &str, text: &str) {
+        self.ui.borrow_mut().texts.insert(id.to_string(), text.to_string());
+    }
+
+    /// The HUD changes scripts made since the last call, in order.
+    pub fn take_ui(&mut self) -> Vec<UiCommand> {
+        std::mem::take(&mut self.ui.borrow_mut().commands)
+    }
+
+    /// A button's `on_click` (`scripts/file.ts#function`) to call at the
+    /// start of the next step, with the script's `state`.
+    pub fn queue_call(&mut self, target: &str) {
+        self.ui.borrow_mut().calls.push(target.to_string());
+    }
+
+    fn call_handler(&self, target: &str) -> Result<(), EngineError> {
+        let (file, name) = target.split_once('#').unwrap_or((target, ""));
+        if !self.scripts.contains_key(file) {
+            let near = crate::world::did_you_mean(file, self.order.iter().map(String::as_str));
+            let fix = match near.first() {
+                Some(n) => format!("Did you mean {n}#{name}?"),
+                None => "Point on_click at a loaded script as scripts/<file>.ts#<function>.".into(),
+            };
+            return Err(EngineError::new(
+                "ui_handler",
+                target,
+                format!("The button's on_click names {file}, which is not a loaded script."),
+            )
+            .fix(fix));
+        }
+        self.started.set(Some(Instant::now()));
+        let r = self.context.with(|ctx| {
+            let run = || -> rquickjs::Result<bool> {
+                let scripts: Object = ctx.globals().get("__scripts")?;
+                let entry: Object = scripts.get(file)?;
+                let exports: Object = entry.get("exports")?;
+                let state: Object = entry.get("state")?;
+                let Some(f) = exports.get::<_, Option<Function>>(name)? else { return Ok(false) };
+                f.call::<_, ()>((state,))?;
+                Ok(true)
+            };
+            run().map_err(|e| script_error(&ctx, e, file))
+        });
+        self.started.set(None);
+        if !r? {
+            return Err(EngineError::new(
+                "ui_handler",
+                target,
+                format!("{file} does not export a function \"{name}\" for the button's on_click."),
+            )
+            .fix(format!("Add `export function {name}(state) {{ … }}` to {file}.")));
+        }
+        Ok(())
     }
 
     /// Scripts loaded, in order.

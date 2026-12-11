@@ -277,3 +277,107 @@ fn model_files_draw_with_their_materials() {
     let mid = px(&f, 32, 34);
     assert!(mid[1] > mid[0] + 30 && mid[1] > mid[2] + 30, "green from the .mtl: {mid:?}");
 }
+
+/// A HUD widget for the tests.
+fn widget(id: &str, kind: UiKind, rect: [f32; 4], text: Option<&str>, color: [f32; 4]) -> Placed {
+    Placed {
+        id: id.into(),
+        kind,
+        rect,
+        text: text.map(str::to_string),
+        image: None,
+        font_size: 24.0,
+        color,
+        on_click: None,
+        hovered: false,
+        pressed: false,
+    }
+}
+
+/// Pixels brighter than `min` luma in x, y, w, h.
+fn bright(f: &Frame, r: [u32; 4], min: f32) -> usize {
+    (r[1]..r[1] + r[3])
+        .flat_map(|y| (r[0]..r[0] + r[2]).map(move |x| (x, y)))
+        .filter(|(x, y)| luma(px(f, *x, *y)) > min)
+        .count()
+}
+
+#[test]
+fn hud_text_draws_where_it_is_measured_in_its_colour() {
+    let dir = project("hud-text");
+    let Some(mut r) = renderer(&dir) else { return };
+    let w = World::new(); // 3D, default sky: draw on a black panel to see the ink.
+    let measure = crate::text::TextEngine::default();
+    let size = crate::hud::TextMeasure::measure(&measure, "Score: 120", 24.0);
+    let back = widget("back", UiKind::Panel, [0.0, 0.0, 160.0, 60.0], None, [0.0, 0.0, 0.0, 1.0]);
+    let text = widget(
+        "score",
+        UiKind::Text,
+        [10.0, 10.0, size[0], size[1]],
+        Some("Score: 120"),
+        [1.0, 0.85, 0.0, 1.0],
+    );
+    let f = r.render(&w, &[], &[back.clone(), text.clone()], 160, 60).unwrap();
+    let inside = [10, 10, size[0] as u32, size[1] as u32];
+    let ink = bright(&f, inside, 60.0);
+    assert!(ink > 80, "the text has ink: {ink}");
+    let total = bright(&f, [0, 0, 160, 60], 60.0);
+    assert_eq!(total, ink, "every inked pixel lies in the measured box");
+    // In its colour: the brightest pixel is yellow (red and green, little blue).
+    let mut best = [0u8; 3];
+    for y in 0..60 {
+        for x in 0..160 {
+            let c = px(&f, x, y);
+            if luma(c) > luma(best) {
+                best = c;
+            }
+        }
+    }
+    assert!(best[0] > 200 && best[1] > 170 && best[2] < 60, "yellow ink: {best:?}");
+    // Different text, different pixels; the same text, the same pixels.
+    let other = Placed { text: Some("Score: 999".into()), ..text.clone() };
+    let g = r.render(&w, &[], &[back.clone(), other], 160, 60).unwrap();
+    assert_ne!(f.bgra, g.bgra);
+    let again = r.render(&w, &[], &[back, text], 160, 60).unwrap();
+    assert_eq!(f.bgra, again.bgra);
+}
+
+#[test]
+fn button_labels_are_centred_and_readable_on_their_fill() {
+    let dir = project("hud-button");
+    let Some(mut r) = renderer(&dir) else { return };
+    let w = World::new();
+    let dark =
+        widget("go", UiKind::Button, [20.0, 10.0, 120.0, 40.0], Some("Go"), [0.1, 0.1, 0.1, 1.0]);
+    let f = r.render(&w, &[], std::slice::from_ref(&dark), 160, 60).unwrap();
+    // Ink only in the middle third of the button.
+    assert!(bright(&f, [60, 15, 40, 30], 150.0) > 20, "a light label on a dark button");
+    assert_eq!(bright(&f, [22, 12, 30, 36], 150.0), 0, "the left of the button is plain fill");
+    assert_eq!(bright(&f, [108, 12, 30, 36], 150.0), 0, "and the right");
+    // A light button gets a dark label.
+    let light = Placed { color: [0.95, 0.95, 0.95, 1.0], ..dark };
+    let g = r.render(&w, &[], &[light], 160, 60).unwrap();
+    let darkish = (15..45)
+        .flat_map(|y| (60..100).map(move |x| (x, y)))
+        .filter(|(x, y)| luma(px(&g, *x, *y)) < 80.0)
+        .count();
+    assert!(darkish > 20, "a dark label on a light button: {darkish}");
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+}
+
+#[test]
+fn a_full_glyph_atlas_starts_again_without_losing_this_frames_text() {
+    let dir = project("hud-atlas");
+    let Some(mut r) = renderer(&dir) else { return };
+    let w = World::new();
+    r.atlas = GlyphAtlas::new(64);
+    // Earlier frames fill the small atlas with other glyphs.
+    for t in ["ABCDEFG", "HIJKLMN", "OPQRSTU"] {
+        let p = widget("t", UiKind::Text, [0.0, 0.0, 160.0, 40.0], Some(t), [1.0; 4]);
+        r.render(&w, &[], &[p], 160, 40).unwrap();
+    }
+    let back = widget("b", UiKind::Panel, [0.0, 0.0, 160.0, 40.0], None, [0.0, 0.0, 0.0, 1.0]);
+    let p = widget("t", UiKind::Text, [4.0, 4.0, 150.0, 32.0], Some("Wxyz"), [1.0; 4]);
+    let f = r.render(&w, &[], &[back, p], 160, 40).unwrap();
+    assert!(bright(&f, [0, 0, 160, 40], 100.0) > 40, "the new text still draws");
+}

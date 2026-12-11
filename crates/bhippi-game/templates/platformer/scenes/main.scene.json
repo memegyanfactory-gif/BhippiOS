@@ -417,16 +417,6 @@
         },
         "move-intent-2d": {}
       }
-    },
-    {
-      "id": 4,
-      "name": "score-text",
-      "components": {
-        "ui-text": {
-          "widget": "score",
-          "text": "Distance: 0"
-        }
-      }
     }
   ]
 }
