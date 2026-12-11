@@ -1,0 +1,201 @@
+// The game renderer (engine plan G2.15): sky, lit meshes with a cascaded
+// sun shadow and up to 16 point/spot lights, and textured quads (sprites,
+// tiles, particles, HUD).
+
+const MAX_LIGHTS: u32 = 16u;
+const CASCADES: u32 = 3u;
+const PI: f32 = 3.14159265;
+
+struct GpuLight {
+    pos_range: vec4<f32>,  // xyz position, w range
+    color: vec4<f32>,      // rgb × intensity, w kind (0 point, 1 spot)
+    dir_outer: vec4<f32>,  // xyz direction the spot points, w cos(outer)
+    inner: vec4<f32>,      // x cos(inner)
+}
+
+struct Frame {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    view: mat4x4<f32>,
+    camera_pos: vec4<f32>,
+    sun_dir: vec4<f32>,     // xyz towards the sun, w 1 when there is a sun
+    sun_color: vec4<f32>,   // rgb × intensity, w 1 when it casts shadows
+    sky_top: vec4<f32>,     // rgb linear, w ambient strength
+    sky_horizon: vec4<f32>, // rgb linear, w sun disc on/off
+    sky_ground: vec4<f32>,
+    splits: vec4<f32>,      // view-space distances where cascades end
+    cascades: array<mat4x4<f32>, 3>,
+    light_count: vec4<u32>,
+    lights: array<GpuLight, 16>,
+}
+
+struct Object {
+    model: mat4x4<f32>,
+    normal: mat4x4<f32>,
+    color: vec4<f32>,       // linear RGBA
+    material: vec4<f32>,    // x metallic, y roughness, z has texture
+    emissive: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> frame: Frame;
+@group(0) @binding(1) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(2) var shadow_sampler: sampler_comparison;
+@group(1) @binding(0) var<uniform> object: Object;
+@group(2) @binding(0) var base_tex: texture_2d<f32>;
+@group(2) @binding(1) var base_sampler: sampler;
+
+// ---- sky ----------------------------------------------------------------
+
+struct SkyOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) ndc: vec2<f32>,
+}
+
+@vertex
+fn vs_sky(@builtin(vertex_index) i: u32) -> SkyOut {
+    let xy = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    var o: SkyOut;
+    o.pos = vec4<f32>(xy, 0.0, 1.0);
+    o.ndc = xy;
+    return o;
+}
+
+fn sky_color(dir: vec3<f32>) -> vec3<f32> {
+    let y = dir.y;
+    var c: vec3<f32>;
+    if y >= 0.0 {
+        c = mix(frame.sky_horizon.rgb, frame.sky_top.rgb, smoothstep(0.0, 0.6, y));
+    } else {
+        c = mix(frame.sky_horizon.rgb, frame.sky_ground.rgb, smoothstep(0.0, 0.25, -y));
+    }
+    return c;
+}
+
+@fragment
+fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    let far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let dir = normalize(far.xyz / far.w - frame.camera_pos.xyz);
+    var c = sky_color(dir);
+    if frame.sun_dir.w > 0.5 && frame.sky_horizon.w > 0.5 {
+        let d = dot(dir, frame.sun_dir.xyz);
+        c += frame.sun_color.rgb * (smoothstep(0.9995, 0.9998, d) * 4.0 + pow(max(d, 0.0), 300.0) * 0.4);
+    }
+    return vec4<f32>(c, 1.0);
+}
+
+// ---- meshes -------------------------------------------------------------
+
+struct MeshIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+}
+
+struct MeshOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+}
+
+@vertex
+fn vs_mesh(v: MeshIn) -> MeshOut {
+    let world = object.model * vec4<f32>(v.pos, 1.0);
+    var o: MeshOut;
+    o.pos = frame.view_proj * world;
+    o.world = world.xyz;
+    o.normal = (object.normal * vec4<f32>(v.normal, 0.0)).xyz;
+    o.uv = v.uv;
+    return o;
+}
+
+// The sun's shadow: 1 lit, 0 in shadow (3×3 PCF in the right cascade).
+fn sun_shadow(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    if frame.sun_color.w < 0.5 {
+        return 1.0;
+    }
+    let depth = -(frame.view * vec4<f32>(world, 1.0)).z;
+    var c = 0u;
+    if depth > frame.splits.x { c = 1u; }
+    if depth > frame.splits.y { c = 2u; }
+    if depth > frame.splits.z { return 1.0; }
+    // Push along the normal by about a texel of this cascade.
+    let bias = 0.02 * f32(c + 1u);
+    let p = frame.cascades[c] * vec4<f32>(world + n * bias, 1.0);
+    let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
+        return 1.0;
+    }
+    let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map).xy);
+    var lit = 0.0;
+    for (var x = -1; x <= 1; x++) {
+        for (var y = -1; y <= 1; y++) {
+            lit += textureSampleCompareLevel(shadow_map, shadow_sampler, uv + vec2<f32>(f32(x), f32(y)) * texel, i32(c), p.z - 0.001);
+        }
+    }
+    return lit / 9.0;
+}
+
+fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
+    let h = normalize(v + l);
+    let a = max(rough * rough, 0.002);
+    let nh = max(dot(n, h), 0.0);
+    let nv = max(dot(n, v), 1e-4);
+    let nl = max(dot(n, l), 1e-4);
+    let d = a * a / (PI * pow(nh * nh * (a * a - 1.0) + 1.0, 2.0));
+    let k = a / 2.0;
+    let g = (nv / (nv * (1.0 - k) + k)) * (nl / (nl * (1.0 - k) + k));
+    let f = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    return d * g * f / (4.0 * nv * nl);
+}
+
+fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>, albedo: vec3<f32>, metallic: f32, rough: f32) -> vec3<f32> {
+    let nl = max(dot(n, l), 0.0);
+    if nl <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let diffuse = albedo * (1.0 - metallic) / PI;
+    return (diffuse + ggx(n, v, l, rough, f0)) * radiance * nl;
+}
+
+@fragment
+fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    var n = normalize(in.normal);
+    if !front { n = -n; }
+    let v = normalize(frame.camera_pos.xyz - in.world);
+    var base = object.color;
+    if object.material.z > 0.5 {
+        base *= textureSample(base_tex, base_sampler, in.uv);
+    }
+    let albedo = base.rgb;
+    let metallic = object.material.x;
+    let rough = clamp(object.material.y, 0.04, 1.0);
+    // Ambient from the sky colours, by which way the surface faces.
+    let ambient = mix(frame.sky_ground.rgb, frame.sky_top.rgb, n.y * 0.5 + 0.5) * frame.sky_top.w;
+    var c = albedo * ambient * (1.0 - metallic * 0.5);
+    if frame.sun_dir.w > 0.5 {
+        let l = normalize(frame.sun_dir.xyz);
+        c += shade(n, v, l, frame.sun_color.rgb, albedo, metallic, rough) * sun_shadow(in.world, n);
+    }
+    for (var i = 0u; i < min(frame.light_count.x, MAX_LIGHTS); i++) {
+        let li = frame.lights[i];
+        let to = li.pos_range.xyz - in.world;
+        let dist = length(to);
+        let l = to / max(dist, 1e-4);
+        // Inverse square, windowed to reach zero at the range.
+        let w = clamp(1.0 - pow(dist / li.pos_range.w, 4.0), 0.0, 1.0);
+        var att = w * w / max(dist * dist, 0.01);
+        if li.color.w > 0.5 {
+            let cd = dot(-l, normalize(li.dir_outer.xyz));
+            att *= smoothstep(li.dir_outer.w, li.inner.x, cd);
+        }
+        c += shade(n, v, l, li.color.rgb * att, albedo, metallic, rough);
+    }
+    c += object.emissive.rgb;
+    // ACES-like filmic curve (the frame is sRGB).
+    let x = c;
+    let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+    return vec4<f32>(mapped, base.a);
+}
+

@@ -1,7 +1,7 @@
 //! `bhippi-player`: runs a Bhippi game (engine plan G2.4, §5.2).
 //!
 //! ```text
-//! bhippi-player --mode editor|headless|standalone [--project <dir>] [--seed <n>]
+//! bhippi-player --mode editor|headless|standalone [--project <dir>] [--seed <n>] [--frames <name>]
 //! ```
 //!
 //! Commands come as JSON lines on stdin, events go out as JSON lines on
@@ -9,6 +9,10 @@
 //! fixed step while playing; headless mode moves only on `step`. Standalone
 //! mode (an exported game with its own window) comes with the Windows
 //! export (G2.24); until then it runs like headless and says so.
+//!
+//! With `--frames <name>` the player draws the game (G2.15) whenever it
+//! changes and publishes each frame to that shared-memory region (G2.5),
+//! at the size the host sends with `resize`. Nothing changes, nothing is drawn.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use bhippi_engine::control::{Command, Event, Mode, Query, to_line};
 use bhippi_engine::files::{GameFile, Migrations, validate_project};
+use bhippi_engine::input::DeviceEvent;
 use bhippi_engine::sim::state_hash;
 use bhippi_engine::world::{EngineError, Registry, load_scene, save_scene};
 
@@ -36,6 +41,8 @@ struct Game {
     inputs: Vec<(String, f32)>,
     /// Raw device events waiting for the next step.
     devices: Vec<bhippi_engine::input::DeviceEvent>,
+    /// The pointer's last position, for mouse movement.
+    pointer: Option<[f32; 2]>,
 }
 
 struct Player {
@@ -43,6 +50,12 @@ struct Player {
     registry: Registry,
     game: Option<Game>,
     out: std::io::Stdout,
+    /// Where frames go (`--frames`), the viewport size, and whether the
+    /// picture is out of date.
+    frames: Option<bhippi_engine::frames::FrameWriter>,
+    renderer: Option<bhippi_engine::render::GameRenderer>,
+    size: (u32, u32),
+    dirty: bool,
 }
 
 impl Player {
@@ -90,7 +103,10 @@ impl Player {
             playing: false,
             inputs: Vec::new(),
             devices: Vec::new(),
+            pointer: None,
         });
+        self.renderer = None; // a new project: its files load afresh
+        self.dirty = true;
         self.emit(&Event::Loaded { name: game.name, scene: game.start_scene, entities });
         Ok(())
     }
@@ -121,6 +137,7 @@ impl Player {
         for (action, value, frame) in seen {
             self.emit(&Event::InputSeen { action, value, frame });
         }
+        self.dirty = true;
         Ok(())
     }
 
@@ -158,6 +175,7 @@ impl Player {
                     game.playing = false;
                     game.inputs.clear();
                     game.devices.clear();
+                    self.dirty = true;
                     let hash = state_hash(&game.rt.sim.world, &self.registry)?;
                     self.emit(&Event::Stopped { frame: 0, hash });
                 }
@@ -175,6 +193,34 @@ impl Player {
                 }
                 Command::Device { event } => {
                     self.game.as_mut().ok_or_else(no_game)?.devices.push(event);
+                }
+                Command::Resize { width, height } => {
+                    let size = (width.clamp(1, MAX_FRAME.0), height.clamp(1, MAX_FRAME.1));
+                    if size != self.size {
+                        self.size = size;
+                        self.dirty = true;
+                    }
+                }
+                Command::Pointer { x, y, down } => {
+                    let size = self.size;
+                    let game = self.game.as_mut().ok_or_else(no_game)?;
+                    let took = game.rt.pointer([x, y], down, size);
+                    if took {
+                        self.dirty = true;
+                    }
+                    if let Some(last) = game.pointer {
+                        game.devices
+                            .push(DeviceEvent::MouseMove { dx: x - last[0], dy: y - last[1] });
+                    }
+                    game.pointer = Some([x, y]);
+                    if !took && let Some(d) = down {
+                        let button = "left".to_string();
+                        game.devices.push(if d {
+                            DeviceEvent::MouseDown { button }
+                        } else {
+                            DeviceEvent::MouseUp { button }
+                        });
+                    }
                 }
                 Command::ReloadScript { file } => {
                     let ms = self.game.as_mut().ok_or_else(no_game)?.rt.reload(&file)?;
@@ -219,6 +265,45 @@ impl Player {
     }
 }
 
+/// The largest frame the Game pane gets (4K).
+const MAX_FRAME: (u32, u32) = (3840, 2160);
+
+impl Player {
+    /// Draws and publishes a frame when the picture is out of date.
+    fn draw(&mut self) {
+        if !self.dirty || self.frames.is_none() {
+            return;
+        }
+        let Some(game) = self.game.as_ref() else { return };
+        self.dirty = false;
+        if self.renderer.is_none() {
+            match bhippi_engine::render::GameRenderer::new(&game.project) {
+                Ok(r) => self.renderer = Some(r),
+                Err(e) => {
+                    self.frames = None; // no GPU: stop trying
+                    let err = EngineError::new("no_renderer", "", e)
+                        .fix("The game keeps running without a picture.");
+                    self.error(err);
+                    return;
+                }
+            }
+        }
+        let renderer = self.renderer.as_mut().expect("made above");
+        match game.rt.draw(renderer, self.size) {
+            Ok(f) => {
+                if let Some(w) = self.frames.as_mut() {
+                    let _ = w.write(f.width, f.height, &f.bgra);
+                }
+            }
+            Err(e) => self.error(EngineError::new("render_failed", "", e)),
+        }
+        let problems = std::mem::take(&mut self.renderer.as_mut().expect("made above").errors);
+        for text in problems {
+            self.emit(&Event::Log { text });
+        }
+    }
+}
+
 fn no_game() -> EngineError {
     EngineError::new("no_game", "", "No project is open.")
         .fix("Send a load command with the project folder first.")
@@ -235,7 +320,20 @@ fn main() {
     bhippi_engine::audio::register(&mut registry);
     bhippi_engine::particles::register(&mut registry);
     bhippi_engine::twod::register(&mut registry);
-    let mut player = Player { mode, registry, game: None, out: std::io::stdout() };
+    bhippi_engine::render::register(&mut registry);
+    let frames = value("--frames").and_then(|name| {
+        bhippi_engine::frames::FrameWriter::create(&name, MAX_FRAME.0, MAX_FRAME.1).ok()
+    });
+    let mut player = Player {
+        mode,
+        registry,
+        game: None,
+        out: std::io::stdout(),
+        frames,
+        renderer: None,
+        size: (1280, 720),
+        dirty: false,
+    };
     player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
     if mode == Mode::Standalone {
         player.emit(&Event::Log {
@@ -286,6 +384,7 @@ fn main() {
             player.tick(now - last);
         }
         last = now;
+        player.draw();
         match next {
             Some(Some(line)) if line.trim().is_empty() => {}
             Some(Some(line)) => match serde_json::from_str::<Command>(&line) {

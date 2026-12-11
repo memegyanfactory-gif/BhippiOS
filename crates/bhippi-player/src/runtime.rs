@@ -8,10 +8,12 @@ use std::time::Instant;
 
 use bhippi_engine::audio::{AudioSystem, Backend, KiraBackend, NullBackend};
 use bhippi_engine::files::kinds::Dimension;
+use bhippi_engine::hud::{Hud, RoughMeasure};
 use bhippi_engine::input::{ActionMap, DeviceEvent, InputState};
 use bhippi_engine::particles::Particles;
 use bhippi_engine::physics::Physics3d;
 use bhippi_engine::physics2d::Physics2d;
+use bhippi_engine::render::GameRenderer;
 use bhippi_engine::script::ScriptHost;
 use bhippi_engine::script::transpile::transpile;
 use bhippi_engine::sim::Sim;
@@ -35,6 +37,10 @@ pub struct Runtime {
     pub audio: AudioSystem<Box<dyn Backend>>,
     /// CPU particles, seeded from the game's seed.
     pub particles: Particles,
+    /// `ui/hud.ui.json`, when the project has one.
+    pub hud: Option<Hud>,
+    /// Button clicks waiting for the next step (as `ui:<id>` actions).
+    pub clicks: Vec<String>,
     project: PathBuf,
 }
 
@@ -105,6 +111,11 @@ impl Runtime {
             actions,
             audio: AudioSystem::new(backend(speakers), project),
             particles: Particles::new(seed),
+            hud: std::fs::read_to_string(project.join("ui/hud.ui.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .map(Hud::new),
+            clicks: Vec::new(),
             project: project.to_path_buf(),
         })
     }
@@ -133,6 +144,11 @@ impl Runtime {
             }
             let mut now = self.devices.actions(&self.actions);
             now.extend(self.held.iter().map(|(k, v)| (k.clone(), *v)));
+            if i == 0 {
+                for id in self.clicks.drain(..) {
+                    now.insert(format!("ui:{id}"), 1.0);
+                }
+            }
             logs.extend(self.scripts.update(&mut self.sim.world, registry, &now, dt)?);
             self.devices.end_frame();
             match &mut self.physics {
@@ -167,5 +183,44 @@ impl Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.audio.stop_all();
+    }
+}
+
+impl Runtime {
+    /// Draws the game as it is now at `size` pixels.
+    pub fn draw(
+        &self,
+        renderer: &mut GameRenderer,
+        size: (u32, u32),
+    ) -> Result<bhippi_engine::render::Frame, String> {
+        let sprites = self.particles.draw_list(&self.sim.world);
+        let hud = self
+            .hud
+            .as_ref()
+            .map(|h| h.layout([size.0 as f32, size.1 as f32], &RoughMeasure))
+            .unwrap_or_default();
+        renderer.render(&self.sim.world, &sprites, &hud, size.0, size.1)
+    }
+
+    /// The pointer over the viewport: HUD buttons first; true when the HUD took it.
+    pub fn pointer(&mut self, at: [f32; 2], down: Option<bool>, size: (u32, u32)) -> bool {
+        let Some(hud) = self.hud.as_mut() else { return false };
+        let screen = [size.0 as f32, size.1 as f32];
+        hud.pointer_moved(Some(at));
+        match down {
+            Some(true) => hud.pointer_down(at, screen, &RoughMeasure),
+            Some(false) => {
+                // Pressed shows only while still over the button that was pressed.
+                let layout = hud.layout(screen, &RoughMeasure);
+                let pressed = layout.iter().find(|p| p.pressed).map(|p| p.id.clone());
+                let _ = hud.pointer_up(at, screen, &RoughMeasure);
+                let took = pressed.is_some();
+                if let Some(id) = pressed {
+                    self.clicks.push(id);
+                }
+                took
+            }
+            None => false,
+        }
     }
 }

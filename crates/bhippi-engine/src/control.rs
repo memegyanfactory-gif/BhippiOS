@@ -61,6 +61,21 @@ pub enum Command {
     Device {
         event: crate::input::DeviceEvent,
     },
+    /// The Game pane's viewport size in pixels (frames are drawn at it).
+    Resize {
+        width: u32,
+        height: u32,
+    },
+    /// The pointer over the viewport, in pixels from its top-left; `down`
+    /// set when a button changed. HUD buttons take clicks first (a click
+    /// fires the action `ui:<button id>` for one step); the rest reach the
+    /// game as the mouse.
+    Pointer {
+        x: f32,
+        y: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        down: Option<bool>,
+    },
     /// A script changed on disk: transpile and swap it in, keeping its state.
     ReloadScript {
         file: String,

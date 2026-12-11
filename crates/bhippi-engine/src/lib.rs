@@ -12,6 +12,7 @@ pub mod input;
 pub mod particles;
 pub mod physics;
 pub mod physics2d;
+pub mod render;
 pub mod script;
 pub mod sim;
 pub mod twod;

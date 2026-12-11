@@ -1,0 +1,210 @@
+//! Scene components the game renderer draws (engine plan G2.15).
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::world::{Registry, SceneComponent};
+
+/// A built-in shape, 1 unit across before the entity's scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Primitive {
+    Cube,
+    Sphere,
+    /// Flat, facing up (Y), 1 × 1.
+    Plane,
+    Cylinder,
+    Capsule,
+}
+
+/// Surface look (metallic-roughness PBR).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Surface {
+    /// sRGB RGBA, 0–1.
+    pub color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    /// Glow, linear RGB (can exceed 1).
+    pub emissive: [f32; 3],
+}
+
+impl Default for Surface {
+    fn default() -> Self {
+        Self { color: [0.8, 0.8, 0.8, 1.0], metallic: 0.0, roughness: 0.6, emissive: [0.0; 3] }
+    }
+}
+
+/// Draws a model file or a built-in shape at the entity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct MeshRenderer {
+    /// A model file relative to the project (`.glb`, `.gltf`, `.fbx`, `.obj`…).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// A built-in shape, when there is no model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primitive: Option<Primitive>,
+    /// For primitives; models use their own materials unless `tint` is set.
+    pub surface: Surface,
+    /// Multiplies a model's own colours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tint: Option<[f32; 4]>,
+    pub cast_shadows: bool,
+    pub visible: bool,
+}
+
+impl Default for MeshRenderer {
+    fn default() -> Self {
+        Self {
+            model: None,
+            primitive: Some(Primitive::Cube),
+            surface: Surface::default(),
+            tint: None,
+            cast_shadows: true,
+            visible: true,
+        }
+    }
+}
+
+impl SceneComponent for MeshRenderer {
+    fn check(&self) -> Result<(), String> {
+        if self.model.is_none() && self.primitive.is_none() {
+            return Err(
+                "give a model file (\"model\") or a built-in shape (\"primitive\": \"cube\")"
+                    .into(),
+            );
+        }
+        let s = &self.surface;
+        if !(0.0..=1.0).contains(&s.metallic) || !(0.0..=1.0).contains(&s.roughness) {
+            return Err("metallic and roughness are 0 to 1".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LightKind {
+    /// The sun: parallel rays along the entity's −Z.
+    Directional,
+    /// A bulb: every way from the entity, fading to nothing at `range`.
+    Point,
+    /// A cone along the entity's −Z.
+    Spot,
+}
+
+/// A light at the entity.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Light {
+    pub kind: LightKind,
+    /// Linear RGB, 0–1.
+    pub color: [f32; 3],
+    /// Directional: lux-like scale (3 is bright daylight). Point and spot:
+    /// brightness at 1 m.
+    pub intensity: f32,
+    /// Point and spot: metres to fade out.
+    pub range: f32,
+    /// Spot: full brightness inside `inner_angle`, none past `outer_angle` (degrees, half-angles).
+    pub inner_angle: f32,
+    pub outer_angle: f32,
+    /// Directional only in G2 (cascaded shadow maps).
+    pub shadows: bool,
+}
+
+impl Default for Light {
+    fn default() -> Self {
+        Self {
+            kind: LightKind::Point,
+            color: [1.0, 1.0, 1.0],
+            intensity: 5.0,
+            range: 10.0,
+            inner_angle: 20.0,
+            outer_angle: 30.0,
+            shadows: true,
+        }
+    }
+}
+
+impl SceneComponent for Light {
+    fn check(&self) -> Result<(), String> {
+        if !(self.intensity.is_finite() && self.intensity >= 0.0) {
+            return Err("intensity must be 0 or more".into());
+        }
+        if self.kind != LightKind::Directional && !(self.range.is_finite() && self.range > 0.0) {
+            return Err("range must be above 0 metres".into());
+        }
+        if self.kind == LightKind::Spot
+            && !(0.0 < self.inner_angle
+                && self.inner_angle <= self.outer_angle
+                && self.outer_angle < 90.0)
+        {
+            return Err("spot angles: 0 < inner_angle ≤ outer_angle < 90 degrees".into());
+        }
+        Ok(())
+    }
+}
+
+/// The 3D view, looking along the entity's −Z.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Camera {
+    /// Vertical field of view, degrees.
+    pub fov: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { fov: 60.0, near: 0.1, far: 500.0 }
+    }
+}
+
+impl SceneComponent for Camera {
+    fn check(&self) -> Result<(), String> {
+        if !(1.0..=170.0).contains(&self.fov) {
+            return Err("fov is 1 to 170 degrees".into());
+        }
+        if !(self.near > 0.0 && self.far > self.near) {
+            return Err("near must be above 0 and far above near".into());
+        }
+        Ok(())
+    }
+}
+
+/// The background and soft ambient light (a static sky, tier A).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sky {
+    /// sRGB colours overhead, at the horizon and below it.
+    pub top: [f32; 3],
+    pub horizon: [f32; 3],
+    pub ground: [f32; 3],
+    /// How much the sky lights the scene (0 = black shadows).
+    pub ambient: f32,
+    /// Draw the sun's disc in the direction of the directional light.
+    pub sun_disc: bool,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            top: [0.30, 0.50, 0.85],
+            horizon: [0.75, 0.82, 0.90],
+            ground: [0.30, 0.28, 0.26],
+            ambient: 0.6,
+            sun_disc: true,
+        }
+    }
+}
+
+impl SceneComponent for Sky {}
+
+pub fn register(registry: &mut Registry) {
+    registry.register::<MeshRenderer>("mesh");
+    registry.register::<Light>("light");
+    registry.register::<Camera>("camera");
+    registry.register::<Sky>("sky");
+}
