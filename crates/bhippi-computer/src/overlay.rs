@@ -20,10 +20,10 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, S
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION,
     CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateCompatibleDC, CreateDIBSection, CreateFontW,
-    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_LEFT, DT_SINGLELINE, DT_VCENTER,
-    DeleteDC, DeleteObject, DrawTextW, FW_MEDIUM, FW_SEMIBOLD, GdiFlush, GetDC, GetDeviceCaps,
-    HBITMAP, HDC, HGDIOBJ, LOGPIXELSX, OUT_DEFAULT_PRECIS, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    DEFAULT_CHARSET, DIB_RGB_COLORS, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS, DT_LEFT,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_MEDIUM, FW_SEMIBOLD, GdiFlush,
+    GetDC, GetDeviceCaps, HBITMAP, HDC, HGDIOBJ, LOGPIXELSX, OUT_DEFAULT_PRECIS, ReleaseDC,
+    SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -265,6 +265,8 @@ struct State {
     badge: Option<Layer>,
     action: Option<(glow::Action, Instant)>,
     drawn: Option<glow::Action>,
+    /// The drawn badge pill's size (the layer also holds its shadow).
+    badge_size: (i32, i32),
     scale: f32,
     visible: bool,
     edges: Vec<Layer>,
@@ -342,14 +344,8 @@ fn run(tx: &mpsc::Sender<Result<isize, String>>, on_stop: OnStop) {
         let _ = tx.send(Err("the overlay window could not be made".into()));
         return;
     };
-    let badge = Layer::new(
-        glow_class,
-        WS_EX_TRANSPARENT,
-        0,
-        0,
-        (126. * scale).round() as i32,
-        (26. * scale).round() as i32,
-    );
+    let (bw, bh) = badge_layer_size(scale);
+    let badge = Layer::new(glow_class, WS_EX_TRANSPARENT, 0, 0, bw, bh);
     let stop = draw_pill(&mut pill.dib, scale);
     pill.present();
     let hwnd = pill.hwnd;
@@ -359,6 +355,7 @@ fn run(tx: &mpsc::Sender<Result<isize, String>>, on_stop: OnStop) {
             badge,
             action: None,
             drawn: None,
+            badge_size: (0, 0),
             scale,
             visible: false,
             edges,
@@ -537,15 +534,17 @@ fn frame(s: &mut State) {
         };
         if s.drawn != Some(action) || s.halo_at != Some(pointer) {
             if s.drawn != Some(action) {
-                draw_badge(&mut badge.dib, s.scale, action.phrase());
+                s.badge_size = draw_badge(&mut badge.dib, s.scale, action.phrase());
             }
-            (badge.x, badge.y) = glow::badge_origin(
+            let margin = badge_margin(s.scale);
+            let (x, y) = glow::badge_origin(
                 pointer,
-                (badge.dib.w, badge.dib.h),
+                s.badge_size,
                 (s.screen.0 as i32, s.screen.1 as i32),
-                (20. * s.scale) as i32,
+                (BADGE_GAP * s.scale) as i32,
                 s.pill.y + s.pill.dib.h + 4,
             );
+            (badge.x, badge.y) = (x - margin, y - margin);
             badge.present();
             if s.drawn.is_none() {
                 badge.show(true);
@@ -588,16 +587,14 @@ fn frame(s: &mut State) {
 /// The pointer halo's size, in pixels at 100 % scale.
 const HALO_PX: f32 = 64.;
 
-/// The halo's alpha at distance `r` (0 centre, 1 edge): a soft green glow
-/// that fades to nothing, with a faint brighter ring so it reads on light
-/// and dark backgrounds alike.
+/// The halo's alpha at distance `r` (0 centre, 1 edge): a flat thin green
+/// ring around the pointer with a clear centre and no glow, so the pointer
+/// itself stays sharp.
 pub fn halo_alpha(r: f32) -> f32 {
     if r >= 1. {
         return 0.;
     }
-    let glow = (1. - r).powi(2) * 0.42;
-    let ring = (1. - ((r - 0.42) / 0.07).powi(2)).max(0.) * 0.35;
-    (glow + ring).min(0.75)
+    (1. - ((r - 0.42) / 0.045).abs()).clamp(0., 1.) * 0.9
 }
 
 /// Draws the halo once into its window's pixels.
@@ -611,19 +608,43 @@ fn draw_halo(dib: &mut Dib) {
     }
 }
 
-/// Compact action badge beside the pointer. Only local phrases are used.
-fn draw_badge(dib: &mut Dib, scale: f32, label: &str) {
-    let (w, h) = (dib.w, dib.h);
-    let (r, g, b) = glow::GREEN;
+/// The badge, in pixels at 100 % scale: height, widest pill, gap from the
+/// pointer tip, and a one-pixel clear margin round it.
+const BADGE_H: f32 = 26.;
+const BADGE_MAX_W: f32 = 196.;
+const BADGE_GAP: f32 = 14.;
+const BADGE_SHADOW: f32 = 1.;
+/// The pill's flat gradient, left to right (deep emerald to forest green), so
+/// the white words keep about 5:1 contrast. Flat: no shadow, rim or shading.
+const BADGE_LEFT: [u8; 3] = [0x14, 0x90, 0x4A];
+const BADGE_RIGHT: [u8; 3] = [0x0B, 0x66, 0x34];
+
+fn badge_margin(scale: f32) -> i32 {
+    (BADGE_SHADOW * scale).round() as i32
+}
+
+/// The badge layer: the widest pill plus its margin on every side.
+fn badge_layer_size(scale: f32) -> (i32, i32) {
+    let m = badge_margin(scale);
+    ((BADGE_MAX_W * scale).round() as i32 + 2 * m, (BADGE_H * scale).round() as i32 + 2 * m)
+}
+
+/// The action badge beside the pointer: a flat rounded pill with a left-to-
+/// right green gradient, a small white status dot and white words. Only local
+/// phrases are used. Returns the pill's size (it sits `badge_margin` in).
+fn draw_badge(dib: &mut Dib, scale: f32, label: &str) -> (i32, i32) {
+    let m = badge_margin(scale) as f32;
+    let h = (BADGE_H * scale).round();
+    let (pad_l, dot, gap, pad_r) = (10. * scale, 6. * scale, 7. * scale, 12. * scale);
     for pixel in dib.bytes().as_chunks_mut::<4>().0 {
-        pixel.copy_from_slice(&[b, g, r, 255]);
+        *pixel = [0, 0, 0, 0];
     }
+    let mut text: Vec<u16> = label.encode_utf16().collect();
     // SAFETY: the overlay thread owns this DC. Restore its font before deletion.
-    unsafe {
+    let (text_w, w) = unsafe {
         let dc = dib.dc;
-        SetBkMode(dc, TRANSPARENT);
         let font = CreateFontW(
-            -(13. * scale).round() as i32,
+            -(12.5 * scale).round() as i32,
             0,
             0,
             0,
@@ -639,24 +660,73 @@ fn draw_badge(dib: &mut Dib, scale: f32, label: &str) {
             w!("Segoe UI"),
         );
         let old = SelectObject(dc, HGDIOBJ(font.0));
-        SetTextColor(dc, COLORREF(0x00101A07));
-        let mut text: Vec<u16> = label.encode_utf16().collect();
-        let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
-        DrawTextW(dc, &mut text, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        let mut measure = RECT::default();
+        DrawTextW(dc, &mut text, &mut measure, DT_CALCRECT | DT_SINGLELINE);
+        let max_w = BADGE_MAX_W * scale;
+        let text_w = (measure.right as f32).min(max_w - pad_l - dot - gap - pad_r);
+        let w = (pad_l + dot + gap + text_w + pad_r).round();
+        // The pill's gradient first, opaque, so the words are drawn onto it.
+        let (dw, dh) = (dib.w, dib.h);
+        for (i, px) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let (x, y) = ((i as i32 % dw) as f32 + 0.5, (i as i32 / dw) as f32 + 0.5);
+            if x >= m && x < m + w && y >= m && y < m + h {
+                let c = badge_gradient((x - m) / w);
+                *px = [c[2], c[1], c[0], 255];
+            }
+        }
+        let _ = dh;
+        SetBkMode(dc, TRANSPARENT);
+        let left = (m + pad_l + dot + gap) as i32;
+        let mut rect = RECT {
+            left,
+            top: m as i32,
+            right: left + text_w.ceil() as i32 + 1,
+            bottom: (m + h) as i32,
+        };
+        let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS;
+        SetTextColor(dc, COLORREF(0x00FFFFFF));
+        DrawTextW(dc, &mut text, &mut rect, flags);
         SelectObject(dc, old);
         let _ = DeleteObject(HGDIOBJ(font.0));
         let _ = GdiFlush();
-    }
-    for (i, pixel) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let x = (i as i32 % w) as f32 + 0.5;
-        let y = (i as i32 / w) as f32 + 0.5;
-        let a = rounded_coverage(x, y, 0., 0., w as f32, h as f32, 8. * scale);
-        let inner = rounded_coverage(x, y, 1., 1., w as f32 - 1., h as f32 - 1., 8. * scale - 1.);
-        for channel in &mut pixel[..3] {
-            *channel = (f32::from(*channel) * inner * a).round() as u8;
+        (text_w, w)
+    };
+    let _ = text_w;
+    let (l, t, r, b) = (m, m, m + w, m + h);
+    let radius = h / 2.;
+    let (dot_x, dot_y) = (m + pad_l + dot / 2., m + h / 2.);
+    let dw = dib.w;
+    for (i, px) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as i32 % dw) as f32 + 0.5, (i as i32 / dw) as f32 + 0.5);
+        let a = rounded_coverage(x, y, l, t, r, b, radius);
+        if a <= 0. {
+            *px = [0, 0, 0, 0];
+            continue;
         }
-        pixel[3] = (255. * a).round() as u8;
+        let mut c = [f32::from(px[2]), f32::from(px[1]), f32::from(px[0])];
+        // The flat white status dot.
+        let dd = ((x - dot_x).powi(2) + (y - dot_y).powi(2)).sqrt();
+        let core = (dot / 2. + 0.5 - dd).clamp(0., 1.);
+        for v in &mut c {
+            *v += (255. - *v) * core;
+        }
+        *px = [
+            (c[2] * a).round() as u8,
+            (c[1] * a).round() as u8,
+            (c[0] * a).round() as u8,
+            (255. * a).round() as u8,
+        ];
     }
+    (w as i32, h as i32)
+}
+
+/// The pill's colour `k` (0 left, 1 right) of the way across.
+fn badge_gradient(k: f32) -> [u8; 3] {
+    let k = k.clamp(0., 1.);
+    std::array::from_fn(|i| {
+        (f32::from(BADGE_LEFT[i]) + (f32::from(BADGE_RIGHT[i]) - f32::from(BADGE_LEFT[i])) * k)
+            .round() as u8
+    })
 }
 
 /// Draw the top control and return the Stop hit rectangle.
@@ -755,16 +825,40 @@ fn draw_pill(dib: &mut Dib, scale: f32) -> RECT {
 }
 
 #[test]
-fn native_badge_uses_green_and_dark_ink() {
+fn native_badge_is_a_flat_green_gradient_with_white_words() {
     for scale in [1., 1.25, 1.5, 1.75, 2.] {
-        let mut dib = Dib::new((126. * scale) as i32, (26. * scale) as i32).unwrap();
+        let (lw, lh) = badge_layer_size(scale);
+        let mut dib = Dib::new(lw, lh).unwrap();
+        let mut widths = Vec::new();
         for action in glow::Action::ALL {
-            draw_badge(&mut dib, scale, action.phrase());
+            let (w, h) = draw_badge(&mut dib, scale, action.phrase());
+            assert!(w <= (BADGE_MAX_W * scale).round() as i32 && w + 2 * badge_margin(scale) <= lw);
+            assert_eq!(h, (BADGE_H * scale).round() as i32);
+            widths.push(w);
             let pixels = dib.bytes().as_chunks::<4>().0;
-            assert_eq!(pixels[0][3], 0);
-            assert!(pixels.contains(&[122, 228, 59, 255]));
-            assert!(pixels.contains(&[16, 26, 7, 255]));
+            assert_eq!(pixels[0][3], 0, "the corner is clear");
+            let m = badge_margin(scale);
+            let row = |y: i32| &pixels[(y * lw) as usize..((y + 1) * lw) as usize];
+            // Straight colour of an opaque pixel (BGRA premultiplied with a = 255).
+            let mid = row(m + h / 2);
+            let white =
+                mid.iter().filter(|p| p[3] == 255 && p[0] > 235 && p[1] > 235 && p[2] > 235);
+            assert!(white.count() >= 3, "white words and dot");
+            let left = mid[(m + h / 2 + 2) as usize];
+            let right = mid[(m + w - h / 2) as usize];
+            assert!(left[1] > right[1], "lighter green on the left: {left:?} {right:?}");
+            let column = |x: i32| -> Vec<[u8; 4]> {
+                (m + 2..m + h - 2).map(|y| row(y)[(m + x) as usize]).collect()
+            };
+            // Between the dot and the words: only the pill's colour there.
+            let edge = column((19.5 * scale) as i32);
+            assert!(edge.windows(2).all(|p| p[0] == p[1]), "flat: no shading top to bottom");
+            assert!(pixels.iter().all(|p| !(p[2] > 200 && p[1] > 200 && p[0] < 120)), "no yellow");
+            assert!(row(m + h).iter().all(|p| p[3] == 0), "flat: no shadow below");
         }
+        let short = widths[glow::Action::Wait as usize];
+        let long = widths[glow::Action::Double as usize];
+        assert!(short < long, "the pill fits its words");
     }
 }
 

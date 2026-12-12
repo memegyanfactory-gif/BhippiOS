@@ -20,23 +20,23 @@
 fn main() {
     use std::time::{Duration, Instant};
 
-    use bhippi_computer::{ComputerConfig, Controller, control, glow};
+    use bhippi_computer::{ComputerConfig, Controller, control};
 
     let out = std::path::PathBuf::from(std::env::args().nth(1).unwrap_or_else(|| "badge".into()));
     std::fs::create_dir_all(&out).expect("output folder");
     let size = control::primary_size();
     let (sw, sh) = (size.0 as i32, size.1 as i32);
 
-    // Badge-green pixels within 220 px of the pointer, ignoring the edge glow.
+    // Badge pixels within 220 px of the pointer, ignoring the edge glow: the
+    // pill's emerald-to-forest gradient (#14904A to #0B6634), within a margin.
     let green_near_pointer = |rgba: &[u8]| -> usize {
         let Some((px, py)) = control::cursor_pos() else { return 0 };
-        let (g0, g1, g2) = glow::GREEN;
         let mut count = 0;
         for y in (py - 220).max(40)..(py + 220).min(sh - 40) {
             for x in (px - 220).max(40)..(px + 220).min(sw - 40) {
                 let i = ((y * sw + x) * 4) as usize;
-                let near = |a: u8, b: u8| a.abs_diff(b) <= 14;
-                if near(rgba[i], g0) && near(rgba[i + 1], g1) && near(rgba[i + 2], g2) {
+                let (r, g, b) = (rgba[i], rgba[i + 1], rgba[i + 2]);
+                if r <= 0x1C && (0x60..=0x98).contains(&g) && (0x30..=0x52).contains(&b) {
                     count += 1;
                 }
             }
