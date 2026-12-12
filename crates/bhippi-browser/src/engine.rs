@@ -39,7 +39,7 @@ use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, IsChild, MSG, PM_NOREMOVE, PeekMessageW, PostThreadMessageW,
-    SetTimer, TranslateMessage, WM_APP,
+    SetTimer, TranslateMessage, WM_APP, WM_TIMER,
 };
 use windows_core::{HSTRING, Interface, PWSTR};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -91,6 +91,7 @@ pub(crate) fn spawn(
                 parked: HashMap::new(),
                 regions: HashMap::new(),
                 downloads: Rc::new(RefCell::new(HashMap::new())),
+                marker: None,
             };
             engine.run(rx);
         })
@@ -150,6 +151,8 @@ struct Engine {
     regions: HashMap<TabId, (i32, i32, i32, i32)>,
     /// Downloads waiting for the user's answer or saving, by id.
     downloads: Rc<RefCell<HashMap<DownloadId, PendingDownload>>>,
+    /// The agent marker's window (made the first time an agent acts).
+    marker: Option<crate::marker::Marker>,
 }
 
 /// A download WebView2 holds until the deferral completes.
@@ -180,6 +183,13 @@ impl Engine {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
+            if msg.message == WM_TIMER
+                && msg.wParam.0 == crate::marker::HIDE_TIMER
+                && let Some(marker) = &mut self.marker
+                && msg.hwnd == marker.hwnd()
+            {
+                marker.clear();
+            }
         }
     }
 
@@ -188,6 +198,9 @@ impl Engine {
             Command::Create { id, url, profile } => self.create(id, &url, profile),
             Command::Close(id) => {
                 self.views.remove(&id);
+                if let Some(marker) = &mut self.marker {
+                    marker.set(self.parent, self.shown, id, None);
+                }
                 self.parked.remove(&id);
                 self.regions.remove(&id);
                 self.separate.remove(&id);
@@ -209,7 +222,20 @@ impl Engine {
                     let _ = unsafe { view.webview().Stop() };
                 }
             }
-            Command::Place(placement) => self.place(placement),
+            Command::Place(placement) => {
+                self.place(placement);
+                if let Some(marker) = &mut self.marker {
+                    marker.redraw(self.parent, self.shown);
+                }
+            }
+            Command::Mark(id, mark) => {
+                if self.marker.is_none() && mark.is_some() {
+                    self.marker = crate::marker::Marker::new(self.parent);
+                }
+                if let Some(marker) = &mut self.marker {
+                    marker.set(self.parent, self.shown, id, mark);
+                }
+            }
             Command::Park(id, size) => self.park(id, size),
             Command::Focus(id) => self.with(id, |v| v.focus()),
             Command::Eval { id, script, reply } => match self.views.get(&id) {

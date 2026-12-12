@@ -145,7 +145,8 @@ pub const LOCATE: &str = r#"(() => {
     const top = document.elementFromPoint(x, y);
     const hit = !!top && (top === el || el.contains(top) || top.contains(el));
     const name = (el.getAttribute('aria-label') || el.innerText || el.value || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 60);
-    return { x, y, hit, name };
+    const dpr = window.devicePixelRatio || 1;
+    return { x, y, hit, name, left: r.left, top: r.top, width: r.width, height: r.height, dpr };
   } catch (e) {
     return { error: String(e) };
   }
@@ -176,7 +177,9 @@ pub const FOCUS: &str = r#"(() => {
       else if (el.isContentEditable) document.execCommand('selectAll');
     }
     const active = document.activeElement;
-    return { ok: active === el || el.contains(active) };
+    const r = el.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    return { ok: active === el || el.contains(active), left: r.left, top: r.top, width: r.width, height: r.height, dpr };
   } catch (e) {
     return { error: String(e) };
   }

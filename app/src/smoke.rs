@@ -110,6 +110,8 @@
 //!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
 //!   Rust file (syntax colours); `pane-code-agents`: the same with three
 //!   chats on its files (gutter badges and bars, tree chips; plan SW16).
+//!   `pane-browser-marker`: the Browser pane with Mercury's marker (ring and
+//!   label) on the demo page's Search button (plan SW15).
 //!   The code editor (2026-11-27): `pane-editor`
 //!   (two tabs, an unsaved edit with its dirty dot and three carets),
 //!   `pane-editor-find` (the find bar with "word" and its matches),
@@ -832,6 +834,7 @@ pub fn run(
                                 || show.starts_with("pane-editor");
                             let tabs = match show.as_str() {
                                 "pane-code" | "pane-code-agents" => "files".to_string(),
+                                "pane-browser-marker" => "browser".to_string(),
                                 editor if editor.starts_with("pane-editor") => "files".to_string(),
                                 "pane-diff-split" | "pane-diff-search" | "pane-diff-hscroll"
                                 | "pane-diff-split-hscroll" | "pane-diff-wrap"
@@ -919,7 +922,16 @@ pub fn run(
                                     name: "Mercury".into(),
                                 };
                                 let page = bhippi_browser::data_url(DEMO_PAGE);
-                                let _ = web.read(cx).host().open_tab(Some(&page), owner);
+                                let host = web.read(cx).host().clone();
+                                let opened = host.open_tab(Some(&page), owner);
+                                // `pane-browser-marker`: Mercury's marker on the
+                                // page's Search button (plan SW15), measured on the
+                                // real page once it has loaded.
+                                if show == "pane-browser-marker"
+                                    && let Ok(tab) = opened
+                                {
+                                    std::thread::spawn(move || demo_page_marker(&host, tab));
+                                }
                             }
                         }
                     }
@@ -2480,6 +2492,30 @@ fn main() {
     println!("hello {top:?} after {} words", 5);
 }
 "#;
+
+/// Rings the demo page's Search button as Mercury clicking it, using the
+/// button's real box on the page (for screenshots of plan SW15).
+fn demo_page_marker(host: &bhippi_browser::BrowserHost, tab: bhippi_browser::TabId) {
+    let _ = host.wait_loaded(tab, 0, std::time::Duration::from_secs(10));
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    let script = "(() => { const r = document.querySelector('button').getBoundingClientRect(); \
+        return { left: r.left, top: r.top, width: r.width, height: r.height, dpr: window.devicePixelRatio || 1 }; })()";
+    let Ok(raw) = host.eval(tab, script, std::time::Duration::from_secs(5)) else { return };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) else { return };
+    let n = |k: &str| v[k].as_f64().unwrap_or(0.);
+    host.mark(
+        tab,
+        Some(bhippi_browser::mark::PageMark {
+            left: n("left"),
+            top: n("top"),
+            width: n("width"),
+            height: n("height"),
+            dpr: n("dpr").max(1.),
+            label: "Mercury · Clicking".into(),
+            hold_ms: 60_000,
+        }),
+    );
+}
 
 /// The page the browser screenshots show: local, so no network is needed.
 const DEMO_PAGE: &str = "<!doctype html><html><head><title>Bhippi local page</title><style>\

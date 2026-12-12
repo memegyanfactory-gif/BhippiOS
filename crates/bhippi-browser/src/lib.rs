@@ -16,6 +16,9 @@
 
 pub mod downloads;
 pub mod error_page;
+pub mod mark;
+#[cfg(windows)]
+mod marker;
 pub mod network;
 pub mod region;
 pub mod site;
@@ -125,6 +128,8 @@ pub(crate) enum Command {
     Forward(TabId),
     Reload(TabId),
     Stop(TabId),
+    /// An agent's marker on a tab's page (plan SW15), or none.
+    Mark(TabId, Option<mark::PageMark>),
     /// Shows one tab at a rectangle and hides the rest; `None` hides all.
     Place(Option<(TabId, PhysRect)>),
     /// Keeps a hidden tab painting, out of sight, at this size (or stops).
@@ -555,6 +560,13 @@ impl BrowserHost {
     /// every other tab. Repeated identical calls cost nothing.
     pub fn show(&self, id: TabId, rect: PhysRect) {
         self.place(Some((id, rect)));
+    }
+
+    /// Shows where an agent is acting on a tab's page: a ring round the
+    /// element and a label, in a host window above the page (never in its
+    /// DOM). It hides itself after `hold_ms`; `None` clears it now.
+    pub fn mark(&self, id: TabId, mark: Option<mark::PageMark>) {
+        self.shared.send(Command::Mark(id, mark));
     }
 
     /// Hides every tab (the pane is off screen or something covers it).
