@@ -15,8 +15,9 @@ use super::{COLUMN_WIDTH, ChatRequest, ChatView, ChatViewEvent, Stop};
 use crate::icons::{Icon, icon};
 use crate::kit::{menu_row, popover, tooltip};
 use crate::theme::{
-    CHIP_H, FONT_UI, ICON_SM, ICON_XS, PANE_HEADER_H, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_XL,
-    SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATUS_DOT, TEXT_META, TEXT_UI, Theme,
+    CHIP_H, FONT_UI, ICON_SM, ICON_XS, PANE_HEADER_H, RADIUS, RADIUS_LG, RADIUS_SM, RADIUS_SURFACE,
+    RADIUS_XL, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATUS_DOT, TEXT_META, TEXT_UI,
+    Theme,
 };
 
 /// Width of the composer on the home screen.
@@ -272,10 +273,19 @@ impl ChatView {
             .h(px(PANE_HEADER_H))
             .pl(px(SPACE_XL))
             .pr(px(SPACE_MD))
-            // The focused split pane: a 2 px accent line along the top.
+            // The focused split pane: a 2 px accent line along the top. It
+            // stops short of both ends by the surface's corner radius, so it
+            // never pokes out past a rounded corner of the working surface.
             .when(self.highlighted, |header| {
                 header.child(
-                    div().absolute().top_0().left_0().right_0().h(px(2.)).bg(theme.accent_green),
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(RADIUS_SURFACE))
+                        .right(px(RADIUS_SURFACE))
+                        .h(px(2.))
+                        .rounded_b(px(2.))
+                        .bg(theme.accent_green),
                 )
             })
             .child(

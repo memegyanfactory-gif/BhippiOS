@@ -3616,7 +3616,9 @@ fn approval_card(
                 .child(icon(Icon::Folder).flex_none().size(px(12.)))
                 .child(div().min_w_0().truncate().child(folder))
         }));
-    // A raised card with a hairline, its left edge amber while it waits.
+    // A raised card with a hairline and an amber bar inside its left edge
+    // while it waits: a rounded pill clear of the card's corners (a bar on the
+    // edge itself sticks out past them, since corners do not clip children).
     let mut card = div()
         .relative()
         .flex()
@@ -3631,7 +3633,16 @@ fn approval_card(
         .border_1()
         .border_color(theme.border)
         .bg(theme.bg_raised)
-        .child(div().absolute().left_0().top_0().bottom_0().w(px(3.)).bg(warn.opacity(0.85)))
+        .child(
+            div()
+                .absolute()
+                .left(px(5.))
+                .top(px(8.))
+                .bottom(px(8.))
+                .w(px(3.))
+                .rounded_full()
+                .bg(warn.opacity(0.85)),
+        )
         .child(header);
     if let Some(file) = file {
         card = card.child(file);
