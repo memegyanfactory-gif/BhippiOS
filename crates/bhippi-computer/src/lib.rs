@@ -14,6 +14,7 @@
 //! - [`top_windows`]: the windows open now (computer use's allow-list suggestions).
 
 pub mod apps;
+pub mod choice;
 pub mod glow;
 pub mod guard;
 pub mod keys;

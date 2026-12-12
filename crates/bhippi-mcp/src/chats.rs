@@ -157,6 +157,10 @@ pub trait ChatOps: Send + Sync {
     fn subchat_settings(&self) -> SubChatSettings;
     /// Starts a sub-chat under `parent_chat_id` (its agent asked for it).
     fn spawn_subchat(&self, parent_chat_id: &str, args: SubChatArgs) -> Result<ChatInfo, String>;
+    fn set_team_role(&self, _chat: &str, _role: &'static str) {}
+    fn team_role(&self, _chat: &str) -> Option<&'static str> {
+        None
+    }
     /// A chat below `ancestor` (by id or planet name), else why not.
     fn own_chat(&self, ancestor: &str, chat: &str) -> Result<ChatInfo, String>;
     /// Every chat below `chat_id`, parents before their sub-chats.
@@ -318,6 +322,21 @@ pub struct ChatTools {
     ops: Arc<dyn ChatOps>,
 }
 
+const TEAM_ROLES: [&str; 12] = [
+    "Coordinator",
+    "Research",
+    "Design",
+    "UI",
+    "Data",
+    "Code",
+    "Mobile",
+    "Game",
+    "Browser",
+    "Integration",
+    "Review",
+    "Delivery",
+];
+
 const SUBCHAT_TOOLS: [&str; 6] = [
     "subchat_spawn",
     "subchat_send",
@@ -344,7 +363,7 @@ const ORCHESTRATION: [&str; 9] = [
 const AWARENESS: [&str; 4] = ["chat_list", "chat_status", "chat_result", "app_state"];
 
 /// The short rule every chat's server instructions carry (plan U12.6).
-pub const AWARENESS_RULE: &str = "About other chats or the app, answer from chat_list, \
+pub const AWARENESS_RULE: &str = "About chats, terminal tabs or the app, answer from chat_list, \
     chat_status or app_state called now, not memory; check chat_list before saying a chat does \
     not exist.";
 
@@ -423,7 +442,7 @@ impl ChatTools {
         vec![
             tool(
                 "chat_list",
-                "Every chat in every project, live; you marked.",
+                "Live chats and terminal tabs per project, with states; you marked.",
                 json!({ "project": { "type": "string" } }),
                 &[],
             ),
@@ -467,6 +486,7 @@ impl ChatTools {
                 "Start a parallel sub-chat in this project on one independent part; it reports \
                  back. Returns its id.",
                 json!({
+                    "role": { "type": "string", "description": "Roster label: Code, Review, Design…" },
                     "brief": { "type": "string", "description": "Standalone brief: goal, context, constraints, how to verify." },
                     "agent": { "type": "string", "description": "Default: yours." },
                     "model": { "type": "string", "description": "Default: yours." },
@@ -510,8 +530,8 @@ impl ChatTools {
         }
         tools.push(tool(
             "subchat_list",
-            "Chats you started, nested, with status, limits and spend.",
-            json!({}),
+            "Chats you started: roles, status, spend. website_plan: preview only.",
+            json!({"website_plan": {"type":"boolean"}}),
             &[],
         ));
         tools
@@ -536,8 +556,21 @@ impl ChatTools {
                 let (agent, note) = self.screen_agent(text_arg(args, "agent"));
                 // A model belongs to the agent asked for, not to the fallback.
                 let model = if note.is_some() { None } else { text_arg(args, "model") };
+                let role = text_arg(args, "role")
+                    .map(|role| {
+                        TEAM_ROLES.into_iter().find(|r| r.eq_ignore_ascii_case(&role)).ok_or_else(
+                            || format!("Unknown team role. Use one of: {}.", TEAM_ROLES.join(", ")),
+                        )
+                    })
+                    .transpose()?;
+                let mut brief = required(args, "brief", name)?;
+                if let Some(label) = role {
+                    brief = format!(
+                        "Team role: {label}. Report your result to the parent chat.\n{brief}"
+                    );
+                }
                 let spawn = SubChatArgs {
-                    brief: required(args, "brief", name)?,
+                    brief,
                     agent,
                     model,
                     effort: text_arg(args, "effort"),
@@ -545,6 +578,9 @@ impl ChatTools {
                     workspace,
                 };
                 let chat = self.ops.spawn_subchat(me, spawn)?;
+                if let Some(label) = role {
+                    self.ops.set_team_role(&chat.id, label);
+                }
                 let open = self.ops.subchats(me).iter().filter(|e| e.depth == 1).count();
                 let max = self.ops.subchat_settings().max_children;
                 let note = note.map(|n| format!("{n}\n")).unwrap_or_default();
@@ -583,10 +619,62 @@ impl ChatTools {
                 }
                 Ok(reply_block(&chat, reply))
             }
-            "subchat_list" => self.subchat_list(me, true),
+            "subchat_list" => {
+                let mut report = self.subchat_list(me, true)?;
+                if args.get("website_plan").and_then(Value::as_bool) == Some(true) {
+                    report.push_str(&self.website_plan(me)?);
+                }
+                Ok(report)
+            }
             "subchat_wait" => self.subchat_wait(me, args),
             _ => Err(format!("unknown tool {name}")),
         }
+    }
+
+    fn website_plan(&self, me: &str) -> Result<String, String> {
+        use bhippi_core::swarm::{Budget, MAX_LOCAL, Swarm};
+        let overview = self.ops.overview(Some(me));
+        let project =
+            overview.my_project.as_deref().ok_or("Choose a project chat to plan its website.")?;
+        let settings = self.ops.subchat_settings();
+        let children = self.ops.subchats(me);
+        let open = children.iter().filter(|entry| entry.depth == 1).count();
+        let busy = children
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.chat.status,
+                    ChatStatus::Running | ChatStatus::Waiting | ChatStatus::Queued
+                )
+            })
+            .count();
+        let free = if settings.enabled && !self.ops.tree_budget(me).is_reached() {
+            settings.max_children.saturating_sub(open).min(MAX_LOCAL.saturating_sub(busy))
+        } else {
+            0
+        };
+        let mut plan = Swarm::website(project, me, Budget::default())
+            .map_err(|_| "The dashboard task graph is unavailable.".to_string())?;
+        plan.set_capacity(free, 0);
+        let first = plan.dispatch(0);
+        let snapshot = plan.snapshot();
+        let mut out = format!(
+            "\nWebsite preview only. No agents started. {} tasks, at most {free} new local helpers. Respect existing permissions and owner constraints.",
+            snapshot.tasks.len()
+        );
+        for task in snapshot.tasks {
+            let ready =
+                if first.iter().any(|lease| lease.task == task.id) { " [first wave]" } else { "" };
+            out.push_str(&format!(
+                "\n#{} {:?} - {}{ready}. Depends on {:?}. Evidence: {}",
+                task.id,
+                task.spec.need.role,
+                task.spec.output,
+                task.spec.dependencies,
+                task.spec.need.verification
+            ));
+        }
+        Ok(out)
     }
 
     fn subchat_list(&self, me: &str, with_limits: bool) -> Result<String, String> {
@@ -596,7 +684,14 @@ impl ChatTools {
         } else {
             entries
                 .iter()
-                .map(|e| format!("{}- {}", "  ".repeat(e.depth.saturating_sub(1)), e.chat.line()))
+                .map(|e| {
+                    let role = self
+                        .ops
+                        .team_role(&e.chat.id)
+                        .map(|r| format!(" [{r}]"))
+                        .unwrap_or_default();
+                    format!("{}- {}{role}", "  ".repeat(e.depth.saturating_sub(1)), e.chat.line())
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
@@ -791,7 +886,9 @@ impl ChatTools {
             format!("{name} works only from a chat (its MCP path names the chat).")
         })?;
         match name {
-            "chat_list" => self.ops.overview(Some(me)).list(text_arg(args, "project").as_deref()),
+            "chat_list" => {
+                self.ops.overview(Some(me)).inventory(text_arg(args, "project").as_deref())
+            }
             "chat_status" => {
                 Ok(awareness::status_line(&self.lookup(me, &required(args, "chat", name)?)?))
             }
@@ -1523,6 +1620,14 @@ impl ChatOps for CoreChatOps {
         Ok(self.info(&chat))
     }
 
+    fn set_team_role(&self, chat: &str, role: &'static str) {
+        self.hub.set_team_role(chat, role);
+    }
+
+    fn team_role(&self, chat: &str) -> Option<&'static str> {
+        self.hub.team_role(chat)
+    }
+
     fn own_chat(&self, ancestor: &str, chat: &str) -> Result<ChatInfo, String> {
         // Among chats with the same planet name (archived ones keep theirs),
         // the caller's own comes first.
@@ -2092,6 +2197,41 @@ mod tests {
         assert!(text.contains("Claude Code · Work (Max)"), "{text}");
         assert!(text.contains("5-hour limit: 71% used, resets in 1h 30m"), "{text}");
         assert!(super::usage_lines(&[], now).contains("No usage-limit readings yet"));
+    }
+
+    #[test]
+    fn terminal_inventory_tracks_hidden_tabs_and_close_for_both_roles() {
+        let s = setup();
+        let chat = user_chat(&s);
+        let project = s.hub.with_store(|st| st.list_projects()).unwrap()[0].id.clone();
+        s.hub.set_app_view(&AppView {
+            screen: "settings".into(),
+            terminals: vec![bhippi_core::app_nav::TerminalInfo {
+                id: 42,
+                project_id: Some(project),
+                project: Some("Shop".into()),
+                selected: true,
+                kind: "shell".into(),
+                state: "exited (1)".into(),
+            }],
+            ..Default::default()
+        });
+        for caller in [&s.lead, &chat] {
+            for (tool, args) in [("app_state", json!({})), ("chat_list", json!({"project":"Shop"}))]
+            {
+                let (error, text) = call(&s.tools, caller, tool, args);
+                assert!(
+                    !error && text.contains("Terminal #42 in Shop") && text.contains("exited (1)"),
+                    "{text}"
+                );
+            }
+        }
+        s.hub.set_app_view(&AppView::default());
+        let (error, text) = call(&s.tools, &s.lead, "chat_list", json!({}));
+        assert!(
+            !error && text.contains("Open terminal tabs: 0") && !text.contains("#42"),
+            "{text}"
+        );
     }
 
     #[test]

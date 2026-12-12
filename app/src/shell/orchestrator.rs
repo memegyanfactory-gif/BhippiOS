@@ -307,6 +307,7 @@ impl Shell {
         };
         let in_window = screen == "projects window";
         let view = AppView {
+            terminals: workspace.terminal_inventory(cx),
             active: self.app_active,
             screen: screen.into(),
             settings_section: self.settings_open.then(|| self.settings.section.label().to_string()),

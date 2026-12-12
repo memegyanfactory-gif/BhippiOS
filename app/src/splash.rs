@@ -487,7 +487,8 @@ impl Render for SplashView {
         div().size_full().relative().bg(art::BG_ART).font_family(FONT_UI).child(painting).when(
             info > 0.01,
             |root| {
-                root.child(self.info_column(t, info, frame.card)).child(self.status(elapsed, info))
+                root.child(self.info_column(t, info, frame.card))
+                    .child(self.status(elapsed, info, frame.card))
             },
         )
     }
@@ -598,20 +599,39 @@ impl SplashView {
             )
     }
 
-    /// The start-up step under way, bottom right.
-    fn status(&self, elapsed: f32, info: f32) -> impl IntoElement {
+    /// Show real boot events only. Compact cards keep the single-line readout.
+    fn status(&self, elapsed: f32, info: f32, card: Rect) -> impl IntoElement {
         let (line, age) = self.lines.current(elapsed).unwrap_or(("", 0.));
         let s = ease_out(age / 0.2);
+        let large = card.h >= 480.;
         div()
             .absolute()
-            .right(px(18.))
-            .bottom(px(15. - 3. * (1. - s)))
             .font_family(FONT_MONO)
-            .text_size(px(10.5))
-            .line_height(px(12.))
-            .text_color(art::ink(0.55))
-            .opacity(s * info)
-            .child(line.to_string())
+            .text_size(px(11.))
+            .line_height(px(19.))
+            .opacity(info)
+            .when(large, |d| {
+                d.left(px(card.x + 32.))
+                    .top(px(card.y + card.h * 0.43))
+                    .w(px(card.w * art::SPLIT - 64.))
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .h(px(60.))
+                    .children(self.lines.history().iter().map(|event| {
+                        div().truncate().text_color(art::ink(0.48)).child(format!("  {event}"))
+                    }))
+            })
+            .when(!large, |d| d.right(px(18.)).bottom(px(15.)))
+            .child(
+                div()
+                    .relative()
+                    .top(px(3. * (1. - s)))
+                    .opacity(0.6 + 0.4 * s)
+                    .truncate()
+                    .text_color(art::green(0.98))
+                    .child(format!("> {line}")),
+            )
     }
 }
 

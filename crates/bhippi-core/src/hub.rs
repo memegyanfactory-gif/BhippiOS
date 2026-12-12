@@ -539,6 +539,15 @@ impl ChatHub {
         SubChatSettings::load(&lock(&self.inner.store))
     }
 
+    /// Labels are presentation only. They never confer authority.
+    pub fn set_team_role(&self, chat_id: &str, role: &'static str) {
+        lock(&self.inner.team_roles).insert(chat_id.to_owned(), role);
+    }
+
+    pub fn team_role(&self, chat_id: &str) -> Option<&'static str> {
+        lock(&self.inner.team_roles).get(chat_id).copied()
+    }
+
     /// Whether `chat_id` is below `ancestor` in the chat tree.
     pub fn is_below(&self, ancestor: &str, chat_id: &str) -> bool {
         let links = lock(&self.inner.store).chat_links().unwrap_or_default();

@@ -7,7 +7,7 @@
 use bhippi_ui::kit::Ellipsis as _;
 use std::time::Duration;
 
-use bhippi_protocol::TaskKind;
+use bhippi_protocol::{ChatStatus, TaskKind};
 use bhippi_terminal::TabId;
 use bhippi_ui::chat_view::{elapsed_label, task_color};
 use bhippi_ui::icons::{Icon, icon};
@@ -424,7 +424,25 @@ impl Workspace {
                 .into_any_element()
         };
 
+        let team = self.render_chat_team(chat_id, true, theme, cx);
         if running.is_empty() && finished.is_empty() {
+            if let Some(team) = team {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("tasks-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(div().p_3().child(team)),
+                    )
+                    .into_any_element();
+            }
             // ACP agents never report tasks: say so rather than "nothing".
             let detail = self.chats.iter().find(|c| c.id == chat_id).and_then(|chat| {
                 crate::empty_states::tasks_detail(&chat.agent_id, &self.agent_name(&chat.agent_id))
@@ -445,11 +463,14 @@ impl Workspace {
                 ))
                 .into_any_element();
         }
-        let mut body = div().flex().flex_col().gap_3().p_3();
+        let mut body = div().flex().flex_col().gap_3().p_3().children(team);
         body = body.child(section_label("Running", running.len(), theme));
         if running.is_empty() {
             body = body.child(
-                div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child("Nothing running."),
+                div()
+                    .text_size(px(TEXT_UI))
+                    .text_color(theme.text_muted)
+                    .child("No running tasks."),
             );
         }
         for task in &running {
@@ -1215,7 +1236,9 @@ impl Workspace {
                 }
             }
         }
-        if running == 0 && finished + failed == 0 {
+        if let Some(team) = self.render_chat_team(chat_id, false, theme, cx) {
+            col = col.child(team);
+        } else if running == 0 && finished + failed == 0 {
             col = col.child(
                 div().text_size(px(TEXT_UI)).text_color(theme.text_muted).child("Nothing running."),
             );
@@ -1246,6 +1269,140 @@ impl Workspace {
             );
         }
         col.into_any_element()
+    }
+
+    /// Direct sub-chats only. Handoffs also have a parent but are independent sessions.
+    pub(super) fn render_chat_team(
+        &self,
+        chat_id: &str,
+        full: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let parent = self.chats.iter().find(|c| c.id == chat_id)?;
+        let members: Vec<_> = self
+            .chats
+            .iter()
+            .filter(|c| {
+                !c.archived
+                    && c.project_id == parent.project_id
+                    && c.parent_chat_id.as_deref() == Some(chat_id)
+                    && c.origin.is_subchat()
+            })
+            .collect();
+        if members.is_empty() {
+            return None;
+        }
+
+        // Start folded in the overview and expanded in the full task list.
+        let key = format!("team-{full}-{chat_id}");
+        let expanded = full != self.tasks.open.contains(&key);
+        let mut counts = div().flex().flex_wrap().gap_2().px_1().text_size(px(TEXT_META));
+        for status in [
+            ChatStatus::Running,
+            ChatStatus::Waiting,
+            ChatStatus::Idle,
+            ChatStatus::Queued,
+            ChatStatus::Done,
+            ChatStatus::Error,
+        ] {
+            let count = members.iter().filter(|c| c.status == status).count();
+            if count == 0
+                && matches!(status, ChatStatus::Queued | ChatStatus::Done | ChatStatus::Error)
+            {
+                continue;
+            }
+            counts = counts.child(
+                div()
+                    .flex()
+                    .gap_1()
+                    .text_color(theme.text_muted)
+                    .child(status.as_str())
+                    .child(div().text_color(theme.text).child(count.to_string())),
+            );
+        }
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .min_w_0()
+            .p_2()
+            .gap_1()
+            .bg(theme.bg_raised)
+            .border_1()
+            .border_color(theme.border)
+            .rounded(px(RADIUS))
+            .child(
+                disclosure_row(key.clone(), expanded, theme)
+                    .child(small_icon(Icon::Agent, theme))
+                    .text_size(px(TEXT_UI))
+                    .child("Team")
+                    .child(div().text_color(theme.text_muted).child(members.len().to_string()))
+                    .tooltip(bhippi_ui::kit::tooltip(if expanded {
+                        "Hide team"
+                    } else {
+                        "Show team"
+                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        toggle(&mut this.tasks.open, &key);
+                        cx.notify();
+                    })),
+            )
+            .child(counts);
+        if expanded {
+            let mut rows = div().flex().flex_col().border_t_1().border_color(theme.border);
+            for member in members {
+                let id = member.id.clone();
+                let name = member.display_name();
+                let agent = self.agent_name(&member.agent_id);
+                let role = if member.origin == bhippi_protocol::ChatOrigin::SubChat {
+                    self.hub().team_role(&member.id).unwrap_or("Helper")
+                } else {
+                    "Manual sub-chat"
+                };
+                let state = member.status.as_str();
+                let color = match member.status {
+                    ChatStatus::Waiting => theme.warn,
+                    ChatStatus::Error => theme.danger,
+                    ChatStatus::Running => theme.accent_green,
+                    _ => theme.text_muted,
+                };
+                rows = rows.child(
+                    summary_row(
+                        format!("team-member-{id}"),
+                        Icon::Agent,
+                        name.to_string(),
+                        None,
+                        theme,
+                    )
+                    .tooltip(bhippi_ui::kit::tooltip(format!(
+                        "Open {name} · {role} · {agent} · {state}"
+                    )))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .ellipsis()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child(role),
+                    )
+                    .child(
+                        div().flex_none().text_size(px(TEXT_META)).text_color(color).child(state),
+                    )
+                    .child(small_icon(Icon::ChevronRight, theme))
+                    .on_click(cx.listener(
+                        move |this, event: &gpui::ClickEvent, window, cx| {
+                            let mode = this.click_mode(event.modifiers().control);
+                            this.tasks.view = SessionView::Overview;
+                            this.open_chat(&id, mode, window, cx);
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+            card = card.child(rows);
+        }
+        Some(card.into_any_element())
     }
 }
 

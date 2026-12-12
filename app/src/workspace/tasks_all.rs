@@ -110,6 +110,11 @@ impl Workspace {
 
         let now = bhippi_protocol::now_ms();
         let mut body = div().flex().flex_col().gap_3().p_3();
+        if let Some(team) =
+            self.focused_chat_id().and_then(|id| self.render_chat_team(&id, true, theme, cx))
+        {
+            body = body.child(team);
+        }
         for group in &groups {
             if project_headings {
                 body = body.child(self.task_project_heading(&group.project_id, theme));

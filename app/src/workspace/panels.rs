@@ -1089,6 +1089,105 @@ impl Workspace {
         }
     }
 
+    /// A tool event identifies a surface, not necessarily a point on it.
+    /// Keep it in the header until a trusted adapter supplies a real target.
+    pub(super) fn observe_surface_work(&mut self, chat: &str, event: &bhippi_protocol::AgentEvent) {
+        use bhippi_core::presence::{State, protocol_state};
+        use bhippi_protocol::{AgentEvent, ToolKind};
+        match event {
+            AgentEvent::ToolEnd { tool_call_id, .. } => {
+                self.surface_work.retain(|(id, call, ..)| id != chat || call != tool_call_id);
+            }
+            AgentEvent::ToolStart { tool_call_id, kind, title, .. } => {
+                let name = title
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .rsplit([':', '/'])
+                    .next()
+                    .unwrap_or_default()
+                    .trim_start_matches("mcp__bhippi__");
+                let (tab, label) = match name {
+                    "mobile_tap" => (PaneTab::Mobile, "Tapping"),
+                    "mobile_swipe" => (PaneTab::Mobile, "Swiping"),
+                    "mobile_type" => (PaneTab::Mobile, "Typing text"),
+                    "mobile_ui" | "mobile_screenshot" => (PaneTab::Mobile, "Reading screen"),
+                    "mobile_logs" => (PaneTab::Mobile, "Reading logs"),
+                    "game_play" => (PaneTab::Game, "Playing"),
+                    "game_export" => (PaneTab::Game, "Exporting"),
+                    "game_status" | "game_plan_read" => (PaneTab::Game, "Reading plan"),
+                    "game_plan_write" | "game_plan_set" => (PaneTab::Game, "Updating plan"),
+                    n if n.starts_with("mobile_") => (PaneTab::Mobile, "Mobile tool"),
+                    n if n.starts_with("game_") => (PaneTab::Game, "Game tool"),
+                    _ => match kind {
+                        ToolKind::Edit => (PaneTab::Files, "Editing"),
+                        ToolKind::Read => (PaneTab::Files, "Reading"),
+                        ToolKind::Search => (PaneTab::Files, "Searching"),
+                        ToolKind::Bash => (PaneTab::Terminal, "Shell task"),
+                        _ => return,
+                    },
+                };
+                self.surface_work.retain(|(id, call, ..)| id != chat || call != tool_call_id);
+                if self.surface_work.len() >= bhippi_core::presence::MAX_AGENTS * 4 {
+                    self.surface_work.remove(0);
+                }
+                self.surface_work.push((chat.into(), tool_call_id.clone(), tab, label));
+            }
+            AgentEvent::Status { .. }
+            | AgentEvent::ComputerStopped { .. }
+            | AgentEvent::TurnInterrupted
+            | AgentEvent::ApprovalRequest { .. }
+            | AgentEvent::Question { .. }
+                if !matches!(protocol_state(event), Some(State::Working)) =>
+            {
+                self.surface_work.retain(|(id, ..)| id != chat);
+            }
+            _ => {}
+        }
+    }
+
+    fn surface_badge(&self, tab: PaneTab) -> Option<AnyElement> {
+        use bhippi_ui::kit::Ellipsis as _;
+        if self.surface_work.is_empty() {
+            return None;
+        }
+        let focus = self.focused_chat_id()?;
+        let project = &self.chats.iter().find(|c| c.id == focus)?.project_id;
+        let mut team = Vec::new();
+        for (id, _, surface, label) in self.surface_work.iter().rev() {
+            if *surface != tab || team.iter().any(|(known, _)| known == &id) {
+                continue;
+            }
+            if let Some(chat) =
+                self.chats.iter().find(|c| c.id == *id && &c.project_id == project && !c.archived)
+            {
+                team.push((id, format!("{} - {label}", chat.planet_name)));
+            }
+        }
+        let mut title = team.first()?.1.clone();
+        if team.len() > 1 {
+            title.push_str(&format!(" +{}", team.len() - 1));
+        }
+        let detail = team.into_iter().map(|(_, label)| label).collect::<Vec<_>>().join("\n");
+        Some(
+            div()
+                .id(SharedString::from(format!("agent-work-{}", tab.key())))
+                .px_2()
+                .py_0p5()
+                .rounded(px(RADIUS))
+                .min_w_0()
+                .flex_shrink()
+                .bg(gpui::rgba(0x3be47aff))
+                .text_color(gpui::rgba(0x071a10ff))
+                .text_size(px(bhippi_ui::theme::TEXT_META))
+                .font_weight(FontWeight::SEMIBOLD)
+                .ellipsis()
+                .child(title)
+                .tooltip(bhippi_ui::kit::tooltip(detail))
+                .into_any_element(),
+        )
+    }
+
     /// A tool panel: its small header (icon, title, its buttons, pop out,
     /// close) over its content.
     fn render_tool_panel(
@@ -1105,6 +1204,7 @@ impl Workspace {
         let key = tab.key();
         let header = header_strip(glyph, title, theme)
             .when(!focused, |h| h.text_color(theme.text_muted))
+            .children(self.surface_badge(tab))
             .children(actions)
             .when(Self::can_pop_out(tab), |h| {
                 h.child(

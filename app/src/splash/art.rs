@@ -640,6 +640,9 @@ impl Art {
                 ink(0.06 * (1. - merge)),
             );
         }
+        if card.h >= 480. && !finale {
+            Self::signals(&mut pen, card, frame.t);
+        }
         if let Some(edges) = frame.edges {
             let border = 1. - ph.grow;
             if border > 0. {
@@ -707,6 +710,41 @@ impl Art {
             }
             self.paint_ribbons(&mut pen, frame);
             self.paint_sparks(&mut pen, frame);
+        }
+    }
+
+    /// A branching trace in the quiet space below the wordmark.
+    fn signals(pen: &mut Pen, card: Rect, t: f32) {
+        let x = card.x + 34.;
+        let y = card.y + card.h * 0.30;
+        let w = card.w * SPLIT - 68.;
+        let a = ease_out(clamp01((t - 0.12) / 0.55));
+        if a <= 0. {
+            return;
+        }
+        for tick in 0..=32 {
+            let u = x + w * tick as f32 / 32.;
+            let h = if tick % 8 == 0 { 6. } else { 2. };
+            pen.line(&[(u, y + 46.), (u, y + 46. + h)], 1., ink(0.19 * a));
+        }
+        for branch in -2..=2 {
+            let b = branch as f32;
+            let phase = (t * 0.59 + 0.12 * b).rem_euclid(1.);
+            let point = |u: f32| {
+                let envelope = (u * std::f32::consts::PI).sin().powi(2);
+                let drift = (u * 7. + t * 2.2 + b * 0.6).sin();
+                (x + w * u, y + envelope * (b * 15. + drift * 8.))
+            };
+            let path: [P; 49] = std::array::from_fn(|i| point(i as f32 / 48.));
+            pen.line(&path, 1., green(a * (0.52 - 0.14 * b.abs())));
+            let tail: [P; 9] =
+                std::array::from_fn(|i| point((phase - 0.012 * (8 - i) as f32).max(0.)));
+            pen.line(&tail, 1.4, green(0.8 * a));
+            pen.disc(point(phase), 5., green(0.13 * a));
+            pen.disc(point(phase), 2., ink(0.94 * a));
+        }
+        for end in [x, x + w] {
+            pen.ring((end, y), 4., 1., green(a), Some(BG_LEFT));
         }
     }
 

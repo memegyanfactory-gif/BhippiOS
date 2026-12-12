@@ -114,6 +114,54 @@ pub fn parse_nav_target(target: &str) -> Result<NavTarget, String> {
 const NAV_HELP: &str = "Targets: \"home\", \"mission control\", \"settings\", \"settings \
 <page>\", \"project <name>\", \"chat <name>\".";
 
+/// Read-only terminal metadata. Never include shell output or command lines.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalInfo {
+    pub id: u64,
+    pub project_id: Option<String>,
+    pub project: Option<String>,
+    pub selected: bool,
+    pub kind: String,
+    pub state: String,
+}
+
+/// Resolve a launch folder without filesystem access or relying on current focus.
+/// Worktrees can live outside the repository. A nested project wins over its parent.
+pub fn terminal_owner<'a>(
+    dir: &std::path::Path,
+    roots: impl Iterator<Item = (&'a std::path::Path, &'a str)>,
+) -> Option<&'a str> {
+    roots
+        .filter(|(root, _)| root.is_absolute() && dir.starts_with(root))
+        .max_by_key(|(root, _)| root.components().count())
+        .map(|(_, id)| id)
+}
+
+#[test]
+fn terminal_ownership_uses_project_and_worktree_boundaries() {
+    let base = std::env::temp_dir();
+    let repo = base.join("repo");
+    let nested = repo.join("nested");
+    let tree = base.join("worktrees").join("europa");
+    let roots = [(repo.as_path(), "main"), (nested.as_path(), "inner"), (tree.as_path(), "main")];
+    assert_eq!(terminal_owner(&nested.join("src"), roots.into_iter()), Some("inner"));
+    assert_eq!(terminal_owner(&tree.join("src"), roots.into_iter()), Some("main"));
+    assert_eq!(terminal_owner(&base.join("repo-other"), roots.into_iter()), None);
+}
+
+impl TerminalInfo {
+    pub fn line(&self) -> String {
+        format!(
+            "Terminal #{} in {} \u{b7} {} \u{b7} {}{}",
+            self.id,
+            self.project.as_deref().unwrap_or("unassigned"),
+            self.kind,
+            self.state,
+            if self.selected { " \u{b7} selected" } else { "" }
+        )
+    }
+}
+
 /// What the user is looking at, as the UI last reported it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AppView {
@@ -134,6 +182,7 @@ pub struct AppView {
     pub pane_ids: Vec<String>,
     /// Side panes (Session, Diff, Files, Terminal, Browser), top to bottom.
     pub side_panes: Vec<String>,
+    pub terminals: Vec<TerminalInfo>,
     /// The Orchestrator bubble is open.
     pub orchestrator_open: bool,
 }
@@ -158,6 +207,10 @@ impl AppView {
         if !self.panes.is_empty() {
             lines.push(format!("Chats on screen: {}", self.panes.join(", ")));
         }
+        if !self.terminals.is_empty() {
+            lines.push(format!("Open terminal tabs: {}", self.terminals.len()));
+        }
+        lines.extend(self.terminals.iter().map(TerminalInfo::line));
         if !self.side_panes.is_empty() {
             lines.push(format!("Side panes: {}", self.side_panes.join(", ")));
         }

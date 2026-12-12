@@ -85,6 +85,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let owner = controller.clone();
+        self.workspace.read(cx).core().set_control_end(Arc::new(move |run| {
+            owner.release(run);
+        }));
         let events = controller.events();
         self.computer.controller = Some(controller);
         cx.spawn_in(window, async move |this, cx| {
@@ -101,6 +105,9 @@ impl Shell {
                             this.computer.last_stop = Some(reason.clone());
                             // "Stopped: you moved the mouse" in that chat.
                             let hub = this.workspace.read(cx).core().hub();
+                            if !takeover {
+                                hub.interrupt(&run);
+                            }
                             hub.record_event(
                                 &run,
                                 AgentEvent::ComputerStopped { reason: reason.clone() },
@@ -120,7 +127,16 @@ impl Shell {
                                 .into(),
                             );
                         }
-                        ComputerEvent::Allowed { .. } => {}
+                        ComputerEvent::Allowed { .. } => {
+                            if this
+                                .computer
+                                .controller
+                                .as_ref()
+                                .is_some_and(|c| c.stopped().is_empty())
+                            {
+                                this.computer.last_stop = None;
+                            }
+                        }
                     }
                     cx.notify();
                 });
@@ -440,6 +456,30 @@ impl Shell {
                         .bg(green(alpha * 0.9)),
                 );
         }
+        let pointer = ((w * 0.58) as i32, (h * 0.52) as i32);
+        let (left, top) = glow::badge_origin(pointer, (126, 26), (w as i32, h as i32), 20, 90);
+        let action =
+            [glow::Action::Read, glow::Action::Move, glow::Action::Click, glow::Action::Type]
+                [(t / 1.4) as usize % 4];
+        layer = layer.child(
+            div()
+                .absolute()
+                .left(px(left as f32))
+                .top(px(top as f32))
+                .w(px(126.))
+                .h(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(rgba(0x071a10ff))
+                .bg(green(1.))
+                .text_color(rgba(0x071a10ff))
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(action.phrase()),
+        );
         let pill = div()
             .absolute()
             .top(px(super::TITLE_BAR_HEIGHT + 8.))

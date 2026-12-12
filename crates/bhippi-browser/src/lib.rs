@@ -178,6 +178,7 @@ pub(crate) struct Table {
     pub tabs: Vec<TabInfo>,
     pub active: Option<TabId>,
     pub console: HashMap<TabId, VecDeque<ConsoleEntry>>,
+    activity: HashMap<TabId, (u64, BrowserAction)>,
     pub network: HashMap<TabId, NetworkLog>,
     /// Downloads asked about or saved this run, oldest first.
     pub downloads: Vec<DownloadInfo>,
@@ -245,6 +246,47 @@ impl Shared {
     }
 }
 
+/// Labels are fixed by the host. A page cannot supply status text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserAction {
+    Navigate,
+    Read,
+    Inspect,
+    Click,
+    Type,
+    Capture,
+    Console,
+    Network,
+}
+
+impl BrowserAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Navigate => "Opening a page",
+            Self::Read => "Reading page",
+            Self::Inspect => "Finding controls",
+            Self::Click => "Clicking",
+            Self::Type => "Typing text",
+            Self::Capture => "Capturing page",
+            Self::Console => "Reading console",
+            Self::Network => "Checking requests",
+        }
+    }
+}
+
+/// One reservation per tab. Drop clears the indicator on success, error or unwind.
+pub struct BrowserActivity {
+    host: BrowserHost,
+    tab: TabId,
+}
+
+impl Drop for BrowserActivity {
+    fn drop(&mut self) {
+        lock(&self.host.shared.table).activity.remove(&self.tab);
+        self.host.shared.notify();
+    }
+}
+
 /// The handle to the browser. Clone it freely.
 #[derive(Clone)]
 pub struct BrowserHost {
@@ -286,6 +328,32 @@ impl BrowserHost {
             let _ = (rx, profile_dir, parent);
             Err("The built-in browser needs Windows (WebView2).".into())
         }
+    }
+
+    pub fn begin_activity(
+        &self,
+        tab: TabId,
+        action: BrowserAction,
+    ) -> Result<BrowserActivity, String> {
+        let mut table = lock(&self.shared.table);
+        let loads = table
+            .tabs
+            .iter()
+            .find(|t| t.id == tab && !t.hidden)
+            .ok_or_else(|| "The browser tab closed.".to_string())?
+            .loads;
+        if table.activity.contains_key(&tab) {
+            return Err("Another action is using this tab. Wait for it to finish.".into());
+        }
+        table.activity.insert(tab, (loads, action));
+        drop(table);
+        self.shared.notify();
+        Ok(BrowserActivity { host: self.clone(), tab })
+    }
+
+    pub fn activity(&self, tab: &TabInfo) -> Option<BrowserAction> {
+        let (loads, action) = *lock(&self.shared.table).activity.get(&tab.id)?;
+        (loads == tab.loads || action == BrowserAction::Navigate).then_some(action)
     }
 
     /// Fires (coalesced) whenever any tab changes.

@@ -233,6 +233,11 @@ impl StatusLines {
         self.lines.get(self.shown).map(|line| (line.as_str(), (now - self.since).max(0.)))
     }
 
+    /// The two reports before the current one, never the queued ones.
+    pub fn history(&self) -> &[String] {
+        &self.lines[self.shown.saturating_sub(2)..self.shown]
+    }
+
     /// Every line has been on screen, the last one for at least [`LINE`].
     pub fn caught_up(&self, now: f32) -> bool {
         !self.lines.is_empty() && self.shown + 1 >= self.lines.len() && now - self.since >= LINE
@@ -340,6 +345,20 @@ mod tests {
         assert_eq!(fade(0.), 1.);
         assert!(fade(0.15) > 0. && fade(0.15) < 1.);
         assert_eq!(fade(FADE), 0.);
+    }
+
+    #[test]
+    fn history_never_previews_queued_steps() {
+        let mut lines = StatusLines::default();
+        for step in ["A", "B", "C", "D", "E"] {
+            lines.push(step, 0.);
+        }
+        assert!(lines.history().is_empty());
+        for t in 1..=3 {
+            assert!(lines.tick(t as f32));
+        }
+        assert_eq!(lines.history(), ["B", "C"]);
+        assert_eq!(lines.current(3.).unwrap().0, "D");
     }
 
     #[test]

@@ -6,6 +6,103 @@
 
 /// Bhippi's toxic green, #3BE47A.
 pub const GREEN: (u8, u8, u8) = (0x3B, 0xE4, 0x7A);
+/// Only these local labels may reach the overlay. No arguments or window text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Action {
+    Read,
+    Move,
+    Click,
+    Double,
+    Type,
+    Key,
+    Up,
+    Down,
+    Left,
+    Right,
+    Approval,
+    Wait,
+}
+
+impl Action {
+    pub const ALL: [Self; 12] = [
+        Self::Read,
+        Self::Move,
+        Self::Click,
+        Self::Double,
+        Self::Type,
+        Self::Key,
+        Self::Up,
+        Self::Down,
+        Self::Left,
+        Self::Right,
+        Self::Approval,
+        Self::Wait,
+    ];
+    pub fn phrase(self) -> &'static str {
+        match self {
+            Self::Read => "Reading screen",
+            Self::Move => "Moving pointer",
+            Self::Click => "Clicking",
+            Self::Double => "Double-clicking",
+            Self::Type => "Typing text",
+            Self::Key => "Pressing keys",
+            Self::Up => "Scrolling up",
+            Self::Down => "Scrolling down",
+            Self::Left => "Scrolling left",
+            Self::Right => "Scrolling right",
+            Self::Approval => "Needs approval",
+            Self::Wait => "Waiting",
+        }
+    }
+    pub fn scroll(dx: i32, dy: i32) -> Self {
+        if dy > 0 {
+            Self::Down
+        } else if dy < 0 {
+            Self::Up
+        } else if dx > 0 {
+            Self::Right
+        } else if dx < 0 {
+            Self::Left
+        } else {
+            Self::Move
+        }
+    }
+}
+
+/// Use the other side at screen edges. Never cover the top Stop pill.
+pub fn badge_origin(
+    pointer: (i32, i32),
+    size: (i32, i32),
+    screen: (i32, i32),
+    gap: i32,
+    stop_bottom: i32,
+) -> (i32, i32) {
+    let (x, y) = pointer;
+    let (w, h) = size;
+    let left = if x + gap + w <= screen.0 { x + gap } else { x - gap - w };
+    let top = if y + gap + h <= screen.1 { y + gap } else { y - gap - h };
+    (
+        left.clamp(0, (screen.0 - w).max(0)),
+        top.clamp(stop_bottom.min((screen.1 - h).max(0)), (screen.1 - h).max(0)),
+    )
+}
+
+#[test]
+fn badge_stays_inside_screen_and_uses_only_known_phrases() {
+    for action in Action::ALL {
+        assert_eq!(Action::ALL[action as usize], action);
+        assert!(action.phrase().len() <= 16);
+    }
+    assert_eq!(Action::scroll(0, 1), Action::Down);
+    assert_eq!(Action::scroll(-1, 0), Action::Left);
+    for (x, y) in [(0, 0), (799, 0), (799, 599), (0, 599), (400, 300)] {
+        let (l, t) = badge_origin((x, y), (132, 24), (800, 600), 20, 60);
+        assert!(l >= 0 && t >= 60 && l + 132 <= 800 && t + 24 <= 600);
+        assert!(x < l || x >= l + 132);
+    }
+}
+
 /// One lap of the travelling comets, in seconds.
 pub const LAP_S: f32 = 6.;
 /// How far the glow reaches in from the edge, in pixels.

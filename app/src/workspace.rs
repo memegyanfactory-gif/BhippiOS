@@ -296,6 +296,8 @@ pub struct Workspace {
     worktrees_root: PathBuf,
     /// Folder each chat's agent works in, once known.
     cwds: HashMap<String, PathBuf>,
+    /// Only opaque chat/call IDs and fixed, local action labels. Never retain tool input.
+    surface_work: Vec<(String, String, PaneTab, &'static str)>,
     /// Chats whose worktree is being created, with the messages sent meanwhile.
     preparing: HashMap<String, Vec<(String, Vec<PathBuf>)>>,
     /// Agent given to new chats.
@@ -561,6 +563,7 @@ impl Workspace {
             core,
             worktrees_root,
             cwds: HashMap::new(),
+            surface_work: Vec::new(),
             preparing: HashMap::new(),
             default_agent,
             agent_chosen: false,
@@ -1974,6 +1977,7 @@ impl Workspace {
     /// Applies one update; true when the workspace itself (not just a chat
     /// view) shows something new.
     fn on_core_update(&mut self, update: CoreUpdate, cx: &mut Context<Self>) -> bool {
+        self.observe_surface_work(&update.chat_id, &update.event);
         // Anything but streamed text or tool output may show outside the
         // chat view (status dots, context meter, Mission Control).
         let mut changed = !matches!(

@@ -704,13 +704,26 @@ impl BrowserView {
             );
         }
         let name = tab.owner.agent_name()?.to_string();
+        let activity = self
+            .host
+            .activity(tab)
+            .or_else(|| tab.loading.then_some(bhippi_browser::BrowserAction::Navigate));
         Some(
             row()
                 .bg(theme.bg_raised)
-                .child(div().size(px(7.)).rounded_full().bg(theme.accent))
-                .child(
-                    div().flex_1().min_w_0().ellipsis().child(format!("{name} is using this tab")),
-                )
+                .child(icon(Icon::Agent).size(px(14.)).text_color(theme.accent))
+                .child(div().flex_1().min_w_0().ellipsis().child(name))
+                .children(activity.map(|action| {
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py_0p5()
+                        .rounded(px(RADIUS_SM))
+                        .bg(gpui::rgba(0x3be47aff))
+                        .text_color(gpui::rgba(0x071a10ff))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(action.label())
+                }))
                 .child(
                     div()
                         .id("browser-take-over")

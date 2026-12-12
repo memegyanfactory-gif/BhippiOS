@@ -336,6 +336,25 @@ impl TerminalTabs {
         self.active
     }
 
+    /// Only launch metadata. Shell-controlled titles and arguments stay local.
+    pub fn inventory(&self) -> impl Iterator<Item = (TabId, Option<&Path>, &str, String)> {
+        self.tabs.iter().map(|tab| {
+            let state = if tab.failure.is_some() {
+                "start failed".into()
+            } else if let Some(exit) = tab.exit {
+                exit.code.map_or_else(|| "exited".into(), |code| format!("exited ({code})"))
+            } else {
+                "open".into()
+            };
+            (
+                tab.id,
+                tab.cwd.as_deref(),
+                tab.fixed_title.as_ref().map_or("shell", SharedString::as_str),
+                state,
+            )
+        })
+    }
+
     pub fn tab_ids(&self) -> Vec<TabId> {
         self.tabs.iter().map(|tab| tab.id).collect()
     }

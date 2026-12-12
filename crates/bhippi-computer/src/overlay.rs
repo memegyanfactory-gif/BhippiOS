@@ -48,6 +48,7 @@ const SHOW: u32 = WM_APP + 1;
 const HIDE: u32 = WM_APP + 2;
 /// A click landed: wparam x, lparam y (screen pixels).
 const RIPPLE: u32 = WM_APP + 3;
+const ACTION: u32 = WM_APP + 4;
 const TIMER: usize = 1;
 const FRAME_MS: u32 = 33;
 
@@ -79,6 +80,10 @@ impl Overlay {
             .map_err(|e| e.to_string())?;
         let hwnd = rx.recv().map_err(|_| "the overlay thread ended".to_string())??;
         Ok(Self { hwnd })
+    }
+
+    pub fn indicate(&self, action: glow::Action) {
+        self.post(ACTION, action as usize, 0);
     }
 
     pub fn show(&self) {
@@ -251,6 +256,11 @@ impl Layer {
 
 struct State {
     pill: Layer,
+    badge: Option<Layer>,
+    action: Option<(glow::Action, Instant)>,
+    drawn: Option<glow::Action>,
+    scale: f32,
+    visible: bool,
     edges: Vec<Layer>,
     ripple: Option<Layer>,
     /// A soft green glow under the pointer while the agent is in control,
@@ -326,12 +336,25 @@ fn run(tx: &mpsc::Sender<Result<isize, String>>, on_stop: OnStop) {
         let _ = tx.send(Err("the overlay window could not be made".into()));
         return;
     };
+    let badge = Layer::new(
+        glow_class,
+        WS_EX_TRANSPARENT,
+        0,
+        0,
+        (126. * scale).round() as i32,
+        (26. * scale).round() as i32,
+    );
     let stop = draw_pill(&mut pill.dib, scale);
     pill.present();
     let hwnd = pill.hwnd;
     STATE.with_borrow_mut(|s| {
         *s = Some(State {
             pill,
+            badge,
+            action: None,
+            drawn: None,
+            scale,
+            visible: false,
             edges,
             ripple,
             halo,
@@ -369,6 +392,7 @@ unsafe extern "system" fn pill_proc(
         SHOW => {
             STATE.with_borrow_mut(|s| {
                 if let Some(s) = s {
+                    s.visible = true;
                     s.since = Instant::now();
                     frame(s);
                     for edge in &s.edges {
@@ -399,9 +423,26 @@ unsafe extern "system" fn pill_proc(
                     if let Some(halo) = &s.halo {
                         halo.show(false);
                     }
+                    s.visible = false;
+                    s.action = None;
+                    s.drawn = None;
+                    if let Some(layer) = &s.badge {
+                        layer.show(false);
+                    }
                     s.halo_at = None;
                     s.click = None;
                     s.pill.show(false);
+                }
+            });
+            LRESULT(0)
+        }
+        ACTION => {
+            STATE.with_borrow_mut(|state| {
+                if let Some(s) = state
+                    && s.visible
+                    && let Some(action) = glow::Action::ALL.get(wparam.0)
+                {
+                    s.action = Some((*action, Instant::now()));
                 }
             });
             LRESULT(0)
@@ -465,6 +506,9 @@ fn over_stop(s: &State, window: HWND) -> bool {
 
 /// One animation frame: the edges' glow and the latest click's ripple.
 fn frame(s: &mut State) {
+    if !s.visible {
+        return;
+    }
     let t = s.since.elapsed().as_secs_f32();
     let (sw, sh) = s.screen;
     for edge in &mut s.edges {
@@ -477,8 +521,34 @@ fn frame(s: &mut State) {
         }
         edge.present();
     }
+    let cursor = crate::control::cursor_pos();
+    if let (Some(badge), Some(pointer), Some((action, started))) = (&mut s.badge, cursor, s.action)
+    {
+        let action = if started.elapsed().as_millis() > 1300 && action != glow::Action::Approval {
+            glow::Action::Wait
+        } else {
+            action
+        };
+        if s.drawn != Some(action) || s.halo_at != Some(pointer) {
+            if s.drawn != Some(action) {
+                draw_badge(&mut badge.dib, s.scale, action.phrase());
+            }
+            (badge.x, badge.y) = glow::badge_origin(
+                pointer,
+                (badge.dib.w, badge.dib.h),
+                (s.screen.0 as i32, s.screen.1 as i32),
+                (20. * s.scale) as i32,
+                s.pill.y + s.pill.dib.h + 4,
+            );
+            badge.present();
+            if s.drawn.is_none() {
+                badge.show(true);
+            }
+            s.drawn = Some(action);
+        }
+    }
     // The halo follows the pointer (the agent's, while it is in control).
-    if let (Some(halo), Some((px, py))) = (&mut s.halo, crate::control::cursor_pos())
+    if let (Some(halo), Some((px, py))) = (&mut s.halo, cursor)
         && s.halo_at != Some((px, py))
     {
         halo.x = px - halo.dib.w / 2;
@@ -535,8 +605,55 @@ fn draw_halo(dib: &mut Dib) {
     }
 }
 
-/// The pill: a dark capsule with a green dot, the words and a Stop button.
-/// Returns the button's rectangle.
+/// Compact action badge beside the pointer. Only local phrases are used.
+fn draw_badge(dib: &mut Dib, scale: f32, label: &str) {
+    let (w, h) = (dib.w, dib.h);
+    let (r, g, b) = glow::GREEN;
+    for pixel in dib.bytes().as_chunks_mut::<4>().0 {
+        pixel.copy_from_slice(&[b, g, r, 255]);
+    }
+    // SAFETY: the overlay thread owns this DC. Restore its font before deletion.
+    unsafe {
+        let dc = dib.dc;
+        SetBkMode(dc, TRANSPARENT);
+        let font = CreateFontW(
+            -(13. * scale).round() as i32,
+            0,
+            0,
+            0,
+            FW_SEMIBOLD.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            CLEARTYPE_QUALITY,
+            0,
+            w!("Segoe UI"),
+        );
+        let old = SelectObject(dc, HGDIOBJ(font.0));
+        SetTextColor(dc, COLORREF(0x00101A07));
+        let mut text: Vec<u16> = label.encode_utf16().collect();
+        let mut rect = RECT { left: 0, top: 0, right: w, bottom: h };
+        DrawTextW(dc, &mut text, &mut rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(font.0));
+        let _ = GdiFlush();
+    }
+    for (i, pixel) in dib.bytes().as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let x = (i as i32 % w) as f32 + 0.5;
+        let y = (i as i32 / w) as f32 + 0.5;
+        let a = rounded_coverage(x, y, 0., 0., w as f32, h as f32, 8. * scale);
+        let inner = rounded_coverage(x, y, 1., 1., w as f32 - 1., h as f32 - 1., 8. * scale - 1.);
+        for channel in &mut pixel[..3] {
+            *channel = (f32::from(*channel) * inner * a).round() as u8;
+        }
+        pixel[3] = (255. * a).round() as u8;
+    }
+}
+
+/// Draw the top control and return the Stop hit rectangle.
 fn draw_pill(dib: &mut Dib, scale: f32) -> RECT {
     let (w, h) = (dib.w, dib.h);
     let (wf, hf) = (w as f32, h as f32);
@@ -629,6 +746,20 @@ fn draw_pill(dib: &mut Dib, scale: f32) -> RECT {
         px[3] = (a * 255.).round() as u8;
     }
     stop
+}
+
+#[test]
+fn native_badge_uses_green_and_dark_ink() {
+    for scale in [1., 1.25, 1.5, 1.75, 2.] {
+        let mut dib = Dib::new((126. * scale) as i32, (26. * scale) as i32).unwrap();
+        for action in glow::Action::ALL {
+            draw_badge(&mut dib, scale, action.phrase());
+            let pixels = dib.bytes().as_chunks::<4>().0;
+            assert_eq!(pixels[0][3], 0);
+            assert!(pixels.contains(&[122, 228, 59, 255]));
+            assert!(pixels.contains(&[16, 26, 7, 255]));
+        }
+    }
 }
 
 /// How much of the pixel centred at `(x, y)` a rounded rectangle covers

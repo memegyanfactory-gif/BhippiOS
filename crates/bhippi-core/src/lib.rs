@@ -66,12 +66,14 @@ mod hub;
 mod lost_tasks;
 pub mod orchestrator;
 pub mod peers;
+pub mod presence;
 pub mod prices;
 pub mod projects;
 pub mod providers;
 pub mod redact;
 mod scheduler;
 pub mod subchats;
+pub mod swarm;
 pub mod vision;
 mod worktree;
 
@@ -240,6 +242,10 @@ struct Inner {
     mcp: Mutex<Option<McpProvider>>,
     /// More standing guidance per chat (e.g. "you have Bhippi's computer-use tools").
     guidance: Mutex<Option<GuidanceProvider>>,
+    /// Desktop control must end with its owning turn, including hidden lead chats.
+    on_control_end: Mutex<Option<ControlEnd>>,
+    /// Run-local role labels, independent of user-edited chat titles.
+    team_roles: Mutex<HashMap<String, &'static str>>,
     /// What chats and projects the hub changed, for the UI.
     notices: (Sender<HubNotice>, Receiver<HubNotice>),
     /// Where per-chat worktrees go, for chats the hub creates.
@@ -266,6 +272,8 @@ struct Inner {
 pub type McpProvider = Arc<dyn Fn(&str) -> Vec<McpServerRef> + Send + Sync>;
 /// Extra standing guidance for a chat's new session (asked per chat at start).
 pub type GuidanceProvider = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+pub type ControlEnd = Arc<dyn Fn(&str) + Send + Sync>;
 
 pub struct Core {
     runtime: tokio::runtime::Runtime,
@@ -319,6 +327,8 @@ impl Core {
             accounts_changed: tokio::sync::Notify::new(),
             mcp: Mutex::new(None),
             guidance: Mutex::new(None),
+            on_control_end: Mutex::new(None),
+            team_roles: Mutex::new(HashMap::new()),
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),
             app_view: Mutex::new(app_nav::AppView::default()),
@@ -420,6 +430,11 @@ impl Core {
     /// when a session starts), after the plan guidance.
     pub fn set_guidance_provider(&self, provider: Option<GuidanceProvider>) {
         *lock(&self.inner.guidance) = provider;
+    }
+
+    /// Called after persisting a settled status, outside the store lock.
+    pub fn set_control_end(&self, callback: ControlEnd) {
+        *lock(&self.inner.on_control_end) = Some(callback);
     }
 
     /// How many turns may run at once.
@@ -1330,6 +1345,10 @@ impl Inner {
             self.name_branch_when_understood(chat_id);
         }
         if let Some(ok) = turn_ended {
+            let release = lock(&self.on_control_end).clone();
+            if let Some(release) = release {
+                release(chat_id);
+            }
             let handed_from = reports.iter().find_map(|(source, report)| {
                 matches!(report, AgentEvent::HandoffReport { .. }).then(|| source.clone())
             });

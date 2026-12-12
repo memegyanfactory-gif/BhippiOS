@@ -372,7 +372,10 @@ pub fn glide_path(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
 }
 
 /// Like [`glide_to`], checking `go_on` before each step.
-fn glide_while(x: i32, y: i32, go_on: &dyn Fn() -> bool) -> Result<(), String> {
+pub(crate) fn glide_while(x: i32, y: i32, go_on: &dyn Fn() -> bool) -> Result<(), String> {
+    if !go_on() {
+        return Err("Control ended before pointer movement.".into());
+    }
     let Some(start) = cursor_pos() else { return jump_to(x, y) };
     let path = glide_path(start, (x, y));
     let last = path.len() - 1;
@@ -521,8 +524,19 @@ pub fn click_with(
     count: u32,
     modifiers: &[u16],
 ) -> Result<(), String> {
+    click_while(x, y, button, count, modifiers, &|| true)
+}
+
+pub(crate) fn click_while(
+    x: i32,
+    y: i32,
+    button: Button,
+    count: u32,
+    modifiers: &[u16],
+    go_on: &dyn Fn() -> bool,
+) -> Result<(), String> {
     let (down, up) = button_flags(button);
-    glide_to(x, y)?;
+    glide_while(x, y, go_on)?;
     // A short settle so hover effects and tooltips catch up, then each
     // click with a human gap (well inside the double-click time).
     std::thread::sleep(std::time::Duration::from_millis(40));
@@ -530,6 +544,9 @@ pub fn click_with(
         for n in 0..count.clamp(1, 3) {
             if n > 0 {
                 std::thread::sleep(std::time::Duration::from_millis(45));
+            }
+            if !go_on() {
+                return Err("Control ended or the target changed before the click.".into());
             }
             send(&[mouse(down, 0, 0, 0)])?;
             std::thread::sleep(std::time::Duration::from_millis(15));
@@ -551,7 +568,21 @@ pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
 
 /// Like [`scroll`], holding `modifiers` (virtual keys) for the wheel only.
 pub fn scroll_with(x: i32, y: i32, dx: i32, dy: i32, modifiers: &[u16]) -> Result<(), String> {
-    glide_to(x, y)?;
+    scroll_while(x, y, dx, dy, modifiers, &|| true)
+}
+
+pub(crate) fn scroll_while(
+    x: i32,
+    y: i32,
+    dx: i32,
+    dy: i32,
+    modifiers: &[u16],
+    go_on: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    glide_while(x, y, go_on)?;
+    if !go_on() {
+        return Err("Control ended or the target changed before scrolling.".into());
+    }
     let mut inputs = Vec::new();
     if dy != 0 {
         inputs.push(mouse(MOUSEEVENTF_WHEEL, 0, 0, -dy.clamp(-50, 50) * 120));

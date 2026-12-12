@@ -66,6 +66,7 @@ impl OpenChat {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Overview {
     pub chats: Vec<OpenChat>,
+    pub terminals: Vec<crate::app_nav::TerminalInfo>,
     /// The caller's project, when the caller is a project chat.
     pub my_project: Option<String>,
 }
@@ -100,10 +101,30 @@ impl Overview {
     /// project, the caller marked "you". `project` keeps one project (by
     /// name, any case).
     pub fn list(&self, project: Option<&str>) -> Result<String, String> {
+        self.format_list(project, false)
+    }
+
+    pub fn inventory(&self, project: Option<&str>) -> Result<String, String> {
+        self.format_list(project, true)
+    }
+
+    fn format_list(&self, project: Option<&str>, detailed: bool) -> Result<String, String> {
         let mut chats = self.sorted();
-        if let Some(wanted) = project.map(str::trim).filter(|p| !p.is_empty()) {
+        let wanted_project = project.map(str::trim).filter(|p| !p.is_empty());
+        let terminals: Vec<_> = self
+            .terminals
+            .iter()
+            .filter(|t| {
+                wanted_project.is_none_or(|name| {
+                    t.project.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(name))
+                })
+            })
+            .collect();
+        if let Some(wanted) = wanted_project {
             let known = |c: &&OpenChat| c.project.eq_ignore_ascii_case(wanted);
-            if !self.chats.iter().any(|c| c.project.eq_ignore_ascii_case(wanted)) {
+            if terminals.is_empty()
+                && !self.chats.iter().any(|c| c.project.eq_ignore_ascii_case(wanted))
+            {
                 let mut names: Vec<&str> = self.chats.iter().map(|c| c.project.as_str()).collect();
                 names.sort_unstable();
                 names.dedup();
@@ -126,6 +147,25 @@ impl Overview {
                 out.push_str(&format!("\n{} ({count}):", chat.project));
             }
             out.push_str(&format!("\n- {}", line(chat)));
+        }
+        if detailed {
+            for chat in self
+                .open()
+                .filter(|c| wanted_project.is_none_or(|p| c.project.eq_ignore_ascii_case(p)))
+            {
+                out.push_str(&format!(
+                    "\n{} in {} [chat id {}]",
+                    chat.label(),
+                    chat.project,
+                    chat.id
+                ));
+            }
+        }
+        if detailed || !terminals.is_empty() {
+            out.push_str(&format!("\nOpen terminal tabs: {}", terminals.len()));
+        }
+        for terminal in terminals {
+            out.push_str(&format!("\n- {}", terminal.line()));
         }
         let archived = self.chats.iter().filter(|c| c.archived).count();
         if archived > 0 {
@@ -294,6 +334,11 @@ impl Overview {
                  app_state first.",
             );
         }
+        let tabs =
+            self.terminals.iter().filter(|t| t.project_id.as_ref() == Some(&me.project_id)).count();
+        if tabs > 0 {
+            out.push_str(&format!(" Project terminal tabs: {tabs}."));
+        }
         out.push(']');
         Some(out)
     }
@@ -419,7 +464,7 @@ pub(crate) fn overview(inner: &Inner, me: Option<&str>) -> Overview {
             updated_at: c.updated_at,
         })
         .collect();
-    Overview { chats: listed, my_project }
+    Overview { chats: listed, my_project, terminals: view.terminals }
 }
 
 #[cfg(test)]
@@ -460,6 +505,7 @@ mod tests {
         Overview {
             chats: vec![saturn, neptune, sun, mercury],
             my_project: Some("p-Page maker".into()),
+            terminals: vec![],
         }
     }
 
@@ -544,6 +590,29 @@ mod tests {
         let mut nobody = three();
         nobody.chats.iter_mut().for_each(|c| c.me = false);
         assert_eq!(nobody.context_line(true), None);
+    }
+
+    #[test]
+    fn project_terminals_are_independent_of_chat_counts_and_focus() {
+        let mut snapshot = three();
+        for (id, name) in [(1, "Page maker"), (2, "Terminal only")] {
+            snapshot.terminals.push(crate::app_nav::TerminalInfo {
+                id,
+                project_id: Some(format!("p-{name}")),
+                project: Some(name.into()),
+                selected: id == 2,
+                kind: "shell".into(),
+                state: "open".into(),
+            });
+        }
+        let list = snapshot.inventory(Some("page MAKER")).unwrap();
+        assert!(list.contains("Terminal #1") && !list.contains("Terminal #2"));
+        assert!(list.contains("[chat id "));
+        assert!(snapshot.context_line(true).unwrap().contains("Project terminal tabs: 1"));
+        let only = snapshot.list(Some("Terminal only")).unwrap();
+        assert!(only.contains("Terminal #2 in Terminal only") && only.contains("selected"));
+        snapshot.terminals.clear();
+        assert!(snapshot.list(Some("Terminal only")).is_err());
     }
 
     #[test]

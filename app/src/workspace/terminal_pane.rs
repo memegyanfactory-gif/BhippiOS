@@ -11,6 +11,42 @@ use super::Workspace;
 use super::agents::{cli_command, resume_args};
 
 impl Workspace {
+    pub(crate) fn terminal_inventory(
+        &self,
+        cx: &gpui::App,
+    ) -> Vec<bhippi_core::app_nav::TerminalInfo> {
+        let Some(tabs) = &self.terminals else { return vec![] };
+        let tabs = tabs.read(cx);
+        tabs.inventory()
+            .map(|(id, cwd, kind, state)| {
+                let explicit = self
+                    .project_terminals
+                    .iter()
+                    .find(|(tab, _)| *tab == id)
+                    .map(|(_, p)| p.as_str());
+                let owner = explicit.or_else(|| {
+                    let roots = self
+                        .projects
+                        .iter()
+                        .map(|p| (std::path::Path::new(&p.path), p.id.as_str()));
+                    let worktrees = self.chats.iter().filter_map(|c| {
+                        Some((self.cwds.get(&c.id)?.as_path(), c.project_id.as_str()))
+                    });
+                    bhippi_core::app_nav::terminal_owner(cwd?, roots.chain(worktrees))
+                });
+                let project = owner.and_then(|id| self.projects.iter().find(|p| p.id == id));
+                bhippi_core::app_nav::TerminalInfo {
+                    id: id.0,
+                    project_id: project.map(|p| p.id.clone()),
+                    project: project.map(|p| p.name.clone()),
+                    selected: tabs.active_tab() == Some(id),
+                    kind: kind.to_owned(),
+                    state,
+                }
+            })
+            .collect()
+    }
+
     /// The terminal tabs, created the first time the Terminal tab is shown.
     pub(super) fn ensure_terminals(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminals.is_some() {

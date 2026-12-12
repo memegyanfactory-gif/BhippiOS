@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::control::{self, Button};
+use crate::glow::Action;
 use crate::guard::{self, Act, ActionError, AllowList, EscStop, Policy, Refusal, Risky, Target};
 use crate::overlay::Overlay;
 use crate::stop::{JITTER_PX, RawKind, StopCause, StopDetector};
@@ -33,7 +34,7 @@ const IDLE: Duration = Duration::from_secs(12);
 /// (only used when the hooks could not be installed).
 const QUIET: Duration = Duration::from_millis(200);
 
-/// Settings › Computer use, read before every action.
+/// Settings â€º Computer use, read before every action.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComputerConfig {
     pub enabled: bool,
@@ -110,10 +111,20 @@ struct State {
     watching: bool,
     /// The run in control has acted (not just looked): mouse use stops it.
     armed: bool,
-    /// One-time approvals for a download or a program run.
-    grants: HashSet<(String, Risky)>,
+    /// The next approval belongs only to the action and window that requested it.
+    approval: Option<PendingApproval>,
     /// When the user last used the mouse while the agent only looked.
     user_active_at: Option<Instant>,
+}
+
+struct PendingApproval {
+    owner: String,
+    risky: Risky,
+    window: isize,
+    process: u32,
+    fingerprint: u64,
+    asked: Instant,
+    granted: bool,
 }
 
 impl State {
@@ -134,6 +145,8 @@ const USER_SETTLE: Duration = Duration::from_millis(1500);
 struct Inner {
     config: Box<dyn Fn() -> ComputerConfig + Send + Sync>,
     state: Mutex<State>,
+    /// One physical action at a time across all chats. Never queue an old click.
+    input: Mutex<()>,
     overlay: Mutex<Option<Overlay>>,
     events: async_channel::Sender<ComputerEvent>,
     receiver: async_channel::Receiver<ComputerEvent>,
@@ -149,7 +162,7 @@ fn clip(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         text.to_string()
     } else {
-        format!("{}…", text.chars().take(max).collect::<String>())
+        format!("{}â€¦", text.chars().take(max).collect::<String>())
     }
 }
 
@@ -160,6 +173,7 @@ impl Controller {
             inner: Arc::new(Inner {
                 config: Box::new(config),
                 state: Mutex::new(State::default()),
+                input: Mutex::new(()),
                 overlay: Mutex::new(None),
                 events,
                 receiver,
@@ -173,6 +187,10 @@ impl Controller {
 
     pub fn enabled(&self) -> bool {
         (self.inner.config)().enabled
+    }
+
+    fn input(&self) -> Result<std::sync::MutexGuard<'_, ()>, Refusal> {
+        self.inner.input.try_lock().map_err(|_| Refusal::Busy)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -211,7 +229,21 @@ impl Controller {
 
     /// One download or program run the user allowed on an approval card.
     pub fn grant_once(&self, run: &str, risky: Risky) {
-        self.state().grants.insert((run.to_string(), risky));
+        self.grant_pending(run, risky);
+    }
+
+    pub fn grant_pending(&self, run: &str, risky: Risky) -> bool {
+        let mut state = self.state();
+        if state.active.as_deref() == Some(run)
+            && let Some(approval) = &mut state.approval
+            && approval.owner == run
+            && approval.risky == risky
+            && approval.asked.elapsed() < IDLE
+        {
+            approval.granted = true;
+            return true;
+        }
+        false
     }
 
     /// Stops whatever run is in control and revokes it. False when nothing
@@ -236,7 +268,8 @@ impl Controller {
             } else {
                 state.takeovers.remove(&run);
             }
-            state.grants.retain(|(r, _)| *r != run);
+            state.approval = None;
+            state.shot = None;
             state.armed = false;
             run
         };
@@ -256,6 +289,8 @@ impl Controller {
                 return false;
             }
             state.active = None;
+            state.approval = None;
+            state.shot = None;
             state.armed = false;
         }
         control::release_held();
@@ -279,6 +314,18 @@ impl Controller {
         }
         if let Some(overlay) = overlay.as_ref() {
             if show { overlay.show() } else { overlay.hide() }
+        }
+    }
+
+    fn indicate(&self, run: &str, action: Action) {
+        let state = self.state();
+        if state.active.as_deref() != Some(run) {
+            return;
+        }
+        if let Some(overlay) =
+            self.inner.overlay.lock().unwrap_or_else(PoisonError::into_inner).as_ref()
+        {
+            overlay.indicate(action);
         }
     }
 
@@ -319,6 +366,8 @@ impl Controller {
             }
             let newly = state.active.as_deref() != Some(run);
             if newly {
+                state.approval = None;
+                state.shot = None;
                 state.armed = false;
             }
             state.armed |= acting;
@@ -385,12 +434,15 @@ impl Controller {
                 )
             };
             if idle {
-                let mut state = self.state();
-                state.active = None;
-                state.armed = false;
-                drop(state);
-                self.overlay(false);
-                let _ = self.inner.events.try_send(ComputerEvent::Released);
+                // A new command may have arrived since the watchdog sampled the clock.
+                if let Ok(_input) = self.input()
+                    && let Some(run) = active.as_deref()
+                {
+                    let still_idle = self.state().last_action.is_none_or(|t| t.elapsed() > IDLE);
+                    if still_idle {
+                        self.release(run);
+                    }
+                }
                 continue;
             }
             if active != watched {
@@ -502,14 +554,52 @@ impl Controller {
         config: &ComputerConfig,
         act: Act<'_>,
         target: &Target,
+        window: Option<isize>,
+        pointer: Option<(i32, i32, Button)>,
     ) -> Result<(), ActionError> {
-        let Some(risky) = guard::risky(act, target.exe.as_deref(), &target.title) else {
-            return Ok(());
-        };
-        if config.risky_allowed() || self.state().grants.remove(&(run.to_string(), risky)) {
+        use std::hash::{Hash, Hasher};
+        let window = window.ok_or(Refusal::NoWindow)?;
+        let process = crate::win::pid_of(crate::win::hwnd(window));
+        let mut digest = std::collections::hash_map::DefaultHasher::new();
+        target.exe.hash(&mut digest);
+        target.title.hash(&mut digest);
+        pointer.hash(&mut digest);
+        std::mem::discriminant(&act).hash(&mut digest);
+        match act {
+            Act::Click { count } => count.hash(&mut digest),
+            Act::Type(value) | Act::Keys(value) => value.hash(&mut digest),
+        }
+        let fingerprint = digest.finish();
+        let risk = guard::risky(act, target.exe.as_deref(), &target.title);
+        let last = self.state().approval.take();
+        if let Some(approved) = last.filter(|request| request.granted) {
+            if approved.owner != run
+                || Some(approved.risky) != risk
+                || approved.window != window
+                || approved.process != process
+                || process == 0
+                || approved.fingerprint != fingerprint
+                || approved.asked.elapsed() >= IDLE
+            {
+                return Err("Approval expired or target changed. Inspect the screen again.".into());
+            }
             return Ok(());
         }
+        let Some(risky) = risk else { return Ok(()) };
+        if config.risky_allowed() {
+            return Ok(());
+        }
+        self.state().approval = Some(PendingApproval {
+            owner: run.to_owned(),
+            risky,
+            window,
+            process,
+            fingerprint,
+            asked: Instant::now(),
+            granted: false,
+        });
         let exe = target.exe.as_deref().and_then(guard::exe_key).unwrap_or_else(|| "?".into());
+        self.indicate(run, Action::Approval);
         let doing = match act {
             Act::Click { count } if count >= 2 => "double-clicking".to_string(),
             Act::Click { .. } => "clicking".to_string(),
@@ -523,11 +613,19 @@ impl Controller {
     }
 
     pub fn screenshot(&self, run: &str) -> Result<Screenshot, String> {
+        let _input = self.input().map_err(|err| err.to_string())?;
         let config = self.begin(run, false).map_err(|r| r.to_string())?;
         let size = guard::shot_size(control::primary_size(), SHOT_EDGE);
+        self.indicate(run, Action::Read);
         let rgba = control::capture_primary(size)?;
         let png = control::encode_png(rgba, size)?;
-        self.state().shot = Some((run.to_string(), size));
+        {
+            let mut state = self.state();
+            if state.active.as_deref() != Some(run) {
+                return Err("Control ended during screen capture.".into());
+            }
+            state.shot = Some((run.to_string(), size));
+        }
         let front = match control::foreground().map(control::target) {
             Some(t) => {
                 let exe =
@@ -555,26 +653,49 @@ impl Controller {
         button: Button,
         count: u32,
     ) -> Result<String, ActionError> {
+        let _input = self.input()?;
         let config = self.begin(run, true)?;
         let (sx, sy) = self.point(run, x, y)?;
-        let target = self.target(control::window_at(sx, sy), &config)?;
-        self.check_risky(run, &config, Act::Click { count }, &target)?;
+        let window = control::window_at(sx, sy);
+        let target = self.target(window, &config)?;
+        self.check_risky(
+            run,
+            &config,
+            Act::Click { count },
+            &target,
+            window,
+            Some((sx, sy, button)),
+        )?;
+        if control::window_at(sx, sy) != window {
+            return Err("The click target changed. Inspect the screen again.".into());
+        }
         if !(self.go_on(run))() {
             return Err(self.stopped_refusal(run).into());
         }
         self.quiet();
-        self.ripple(sx, sy);
-        let result = control::click(sx, sy, button, count);
+        self.indicate(run, if count >= 2 { Action::Double } else { Action::Click });
+        let go_on = self.go_on(run);
+        let result = control::click_while(sx, sy, button, count, &[], &|| {
+            go_on() && control::window_at(sx, sy) == window
+        });
+        if result.is_ok() && go_on() {
+            self.ripple(sx, sy);
+        }
         self.done();
         result.map(|_| format!("Clicked ({x}, {y}) in \"{}\".", target.title)).map_err(Into::into)
     }
 
     pub fn move_to(&self, run: &str, x: f64, y: f64) -> Result<String, ActionError> {
+        let _input = self.input()?;
         let config = self.begin(run, true)?;
         let (sx, sy) = self.point(run, x, y)?;
         let target = self.target(control::window_at(sx, sy), &config)?;
         self.quiet();
-        let result = control::move_to(sx, sy);
+        self.indicate(run, Action::Move);
+        if !(self.go_on(run))() {
+            return Err(self.stopped_refusal(run).into());
+        }
+        let result = control::glide_while(sx, sy, &self.go_on(run));
         self.done();
         result
             .map(|_| format!("Moved the pointer to ({x}, {y}) over \"{}\".", target.title))
@@ -589,29 +710,41 @@ impl Controller {
         dx: i32,
         dy: i32,
     ) -> Result<String, ActionError> {
+        let _input = self.input()?;
         let config = self.begin(run, true)?;
         let (sx, sy) = self.point(run, x, y)?;
-        let target = self.target(control::window_at(sx, sy), &config)?;
+        let window = control::window_at(sx, sy);
+        let target = self.target(window, &config)?;
         self.quiet();
-        let result = control::scroll(sx, sy, dx, dy);
+        self.indicate(run, Action::scroll(dx, dy));
+        if !(self.go_on(run))() {
+            return Err(self.stopped_refusal(run).into());
+        }
+        let go_on = self.go_on(run);
+        let result = control::scroll_while(sx, sy, dx, dy, &[], &|| {
+            go_on() && control::window_at(sx, sy) == window
+        });
         self.done();
         result.map(|_| format!("Scrolled in \"{}\".", target.title)).map_err(Into::into)
     }
 
     pub fn type_text(&self, run: &str, text: &str) -> Result<String, ActionError> {
+        let _input = self.input()?;
         let config = self.begin(run, true)?;
         if config.refuse_sensitive && guard::looks_like_card_number(text) {
             return Err(Refusal::Sensitive.into());
         }
-        let target = self.target(control::foreground(), &config)?;
+        let window = control::foreground();
+        let target = self.target(window, &config)?;
         if config.refuse_sensitive && control::focused_is_password() == Some(true) {
             return Err(Refusal::Password.into());
         }
-        self.check_risky(run, &config, Act::Type(text), &target)?;
+        self.check_risky(run, &config, Act::Type(text), &target, window, None)?;
         self.quiet();
         let go_on = self.go_on(run);
+        self.indicate(run, Action::Type);
         let result = control::type_text_while(text, &|| {
-            let ok = go_on();
+            let ok = go_on() && control::foreground() == window;
             if ok {
                 self.quiet();
             }
@@ -629,12 +762,15 @@ impl Controller {
 
     pub fn key(&self, run: &str, keys: &str) -> Result<String, ActionError> {
         let combos = crate::keys::parse(keys)?;
+        let _input = self.input()?;
         let config = self.begin(run, true)?;
-        let target = self.target(control::foreground(), &config)?;
-        self.check_risky(run, &config, Act::Keys(keys), &target)?;
+        let window = control::foreground();
+        let target = self.target(window, &config)?;
+        self.check_risky(run, &config, Act::Keys(keys), &target, window, None)?;
         self.quiet();
         let go_on = self.go_on(run);
-        let result = control::press_while(&combos, &go_on);
+        self.indicate(run, Action::Key);
+        let result = control::press_while(&combos, &|| go_on() && control::foreground() == window);
         self.done();
         match result {
             Ok(()) => Ok(format!("Pressed {keys} in \"{}\".", target.title)),

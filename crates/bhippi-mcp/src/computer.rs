@@ -43,6 +43,10 @@ pub trait ComputerOps: Send + Sync {
     fn key(&self, run: &str, keys: &str) -> Result<String, ActionError>;
     /// The user allowed one download or program run on an approval card.
     fn grant_once(&self, run: &str, risky: Risky);
+    fn grant_pending(&self, run: &str, risky: Risky) -> bool {
+        self.grant_once(run, risky);
+        true
+    }
 }
 
 #[cfg(windows)]
@@ -81,6 +85,9 @@ impl ComputerOps for bhippi_computer::Controller {
     fn grant_once(&self, run: &str, risky: Risky) {
         bhippi_computer::Controller::grant_once(self, run, risky)
     }
+    fn grant_pending(&self, run: &str, risky: Risky) -> bool {
+        bhippi_computer::Controller::grant_pending(self, run, risky)
+    }
 }
 
 /// The computer-use rules, in the server instructions (once, not per tool).
@@ -110,6 +117,8 @@ const NAMES: [&str; 6] = [
 /// The computer tools.
 pub struct ComputerTools {
     ops: Arc<dyn ComputerOps>,
+    /// Never let another caller consume a pending decision or queue stale input.
+    dispatch: std::sync::Mutex<()>,
     is_orchestrator: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     /// "Chats can use computer use" (read per call).
     chats_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -137,7 +146,14 @@ impl ComputerTools {
         chats_allowed: Arc<dyn Fn() -> bool + Send + Sync>,
         approvals: Option<Arc<Approvals>>,
     ) -> Self {
-        Self { ops, is_orchestrator, chats_allowed, approvals, sees: Arc::new(|_| true) }
+        Self {
+            ops,
+            dispatch: std::sync::Mutex::new(()),
+            is_orchestrator,
+            chats_allowed,
+            approvals,
+            sees: Arc::new(|_| true),
+        }
     }
 
     /// Only chats whose model can see images get the tools.
@@ -289,7 +305,9 @@ impl ComputerTools {
                  in your reply."
             ));
         }
-        self.ops.grant_once(run, risky);
+        if !self.attached(run) || !self.ops.grant_pending(run, risky) {
+            return ToolOutput::error("The approval expired or control ended. No action was sent.");
+        }
         match self.run(run, name, args) {
             Ok(output) => output,
             Err(err) => ToolOutput::error(err.to_string()),
@@ -326,6 +344,11 @@ impl ToolSet for ComputerTools {
                 bhippi_core::vision::NO_VISION
             )));
         }
+        let Ok(_dispatch) = self.dispatch.try_lock() else {
+            return Some(ToolOutput::error(
+                "A desktop action is already in progress. Wait for it to finish.",
+            ));
+        };
         let mut output = self.run_approved(caller, run, name, args);
         if !output.is_error
             && name != "computer_screenshot"
