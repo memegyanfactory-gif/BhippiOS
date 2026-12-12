@@ -1297,7 +1297,14 @@ impl Workspace {
         // Start folded in the overview and expanded in the full task list.
         let key = format!("team-{full}-{chat_id}");
         let expanded = full != self.tasks.open.contains(&key);
-        let mut counts = div().flex().flex_wrap().gap_2().px_1().text_size(px(TEXT_META));
+        let busy = |status: ChatStatus| {
+            matches!(status, ChatStatus::Running | ChatStatus::Waiting | ChatStatus::Queued)
+        };
+        let busy_ids: Vec<String> =
+            members.iter().filter(|c| busy(c.status)).map(|c| c.id.clone()).collect();
+
+        // Counts as small label / value pills.
+        let mut counts = div().flex().flex_wrap().gap_1p5().px_1();
         for status in [
             ChatStatus::Running,
             ChatStatus::Waiting,
@@ -1307,18 +1314,54 @@ impl Workspace {
             ChatStatus::Error,
         ] {
             let count = members.iter().filter(|c| c.status == status).count();
-            if count == 0
-                && matches!(status, ChatStatus::Queued | ChatStatus::Done | ChatStatus::Error)
-            {
+            if count == 0 {
                 continue;
             }
             counts = counts.child(
                 div()
                     .flex()
+                    .items_center()
                     .gap_1()
-                    .text_color(theme.text_muted)
-                    .child(status.as_str())
+                    .h(px(20.))
+                    .px_2()
+                    .rounded_full()
+                    .bg(theme.bg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(TEXT_META))
+                    .child(div().size(px(6.)).rounded_full().bg(team_state_color(status, theme)))
+                    .child(div().text_color(theme.text_muted).child(status.as_str()))
                     .child(div().text_color(theme.text).child(count.to_string())),
+            );
+        }
+
+        let mut header = disclosure_row(key.clone(), expanded, theme)
+            .child(small_icon(Icon::Agent, theme))
+            .text_size(px(TEXT_UI))
+            .child("Team")
+            .child(div().text_color(theme.text_muted).child(members.len().to_string()))
+            .child(div().flex_1())
+            .tooltip(bhippi_ui::kit::tooltip(if expanded { "Hide team" } else { "Show team" }))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                toggle(&mut this.tasks.open, &key);
+                cx.notify();
+            }));
+        // Pinned global Stop: ends every working member's turn.
+        if !busy_ids.is_empty() {
+            let ids = busy_ids.clone();
+            header = header.child(
+                stop_button(SharedString::from(format!("team-stop-all-{chat_id}")), theme)
+                    .tooltip(bhippi_ui::kit::tooltip(format!(
+                        "Stop the team ({} working)",
+                        ids.len()
+                    )))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        for id in &ids {
+                            this.core.interrupt(id);
+                        }
+                        cx.notify();
+                    })),
             );
         }
         let mut card = div()
@@ -1327,82 +1370,221 @@ impl Workspace {
             .flex_none()
             .min_w_0()
             .p_2()
-            .gap_1()
+            .gap_1p5()
             .bg(theme.bg_raised)
             .border_1()
             .border_color(theme.border)
             .rounded(px(RADIUS))
-            .child(
-                disclosure_row(key.clone(), expanded, theme)
-                    .child(small_icon(Icon::Agent, theme))
-                    .text_size(px(TEXT_UI))
-                    .child("Team")
-                    .child(div().text_color(theme.text_muted).child(members.len().to_string()))
-                    .tooltip(bhippi_ui::kit::tooltip(if expanded {
-                        "Hide team"
-                    } else {
-                        "Show team"
-                    }))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        toggle(&mut this.tasks.open, &key);
-                        cx.notify();
-                    })),
-            )
+            .child(header)
             .child(counts);
         if expanded {
-            let mut rows = div().flex().flex_col().border_t_1().border_color(theme.border);
-            for member in members {
-                let id = member.id.clone();
-                let name = member.display_name();
-                let agent = self.agent_name(&member.agent_id);
-                let role = if member.origin == bhippi_protocol::ChatOrigin::SubChat {
+            // Grouped by workstream (the member's team role).
+            let role_of = |member: &bhippi_protocol::Chat| {
+                if member.origin == bhippi_protocol::ChatOrigin::SubChat {
                     self.hub().team_role(&member.id).unwrap_or("Helper")
                 } else {
                     "Manual sub-chat"
-                };
-                let state = member.status.as_str();
-                let color = match member.status {
-                    ChatStatus::Waiting => theme.warn,
-                    ChatStatus::Error => theme.danger,
-                    ChatStatus::Running => theme.accent_green,
-                    _ => theme.text_muted,
-                };
-                rows = rows.child(
-                    summary_row(
-                        format!("team-member-{id}"),
-                        Icon::Agent,
-                        name.to_string(),
-                        None,
-                        theme,
+                }
+            };
+            let mut groups: Vec<(&'static str, Vec<&bhippi_protocol::Chat>)> = Vec::new();
+            for member in &members {
+                let role = role_of(member);
+                match groups.iter_mut().find(|(r, _)| *r == role) {
+                    Some((_, list)) => list.push(member),
+                    None => groups.push((role, vec![member])),
+                }
+            }
+            groups.sort_by_key(|(role, _)| *role);
+            let mut list =
+                div().flex().flex_col().gap_1().pt_1().border_t_1().border_color(theme.border);
+            for (role, group) in groups {
+                list = list.child(
+                    div()
+                        .px_1()
+                        .pt_1()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_faint)
+                        .child(format!("{role} · {}", group.len())),
+                );
+                for member in group {
+                    list = list.child(self.render_team_member(member, role, theme, cx));
+                }
+            }
+            card = card.child(list);
+        }
+        Some(card.into_any_element())
+    }
+
+    /// One team member: its two letters, name, what it is doing now (from
+    /// its live tool calls) and state, with Open and Stop icon buttons.
+    fn render_team_member(
+        &self,
+        member: &bhippi_protocol::Chat,
+        role: &'static str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = member.id.clone();
+        let name = member.display_name().to_string();
+        let agent = self.agent_name(&member.agent_id);
+        let working =
+            matches!(member.status, ChatStatus::Running | ChatStatus::Waiting | ChatStatus::Queued);
+        let doing = self
+            .surface_work
+            .iter()
+            .rev()
+            .find(|(chat, ..)| *chat == member.id)
+            .map(|(_, _, tab, label, _)| format!("{label} · {}", pane_name(*tab)));
+        // The group heading names the role; the row says what it does now.
+        let detail = doing.clone().unwrap_or_else(|| agent.to_string());
+        let state_color = team_state_color(member.status, theme);
+        let green = gpui::rgba(0x3be47aff);
+        let badge = div()
+            .flex_none()
+            .size(px(24.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(10.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(bhippi_core::presence::badge(&member.planet_name));
+        let badge = if working {
+            badge
+                .bg(gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(gpui::rgba(0x14904aff), 0.),
+                    gpui::linear_color_stop(gpui::rgba(0x0b6634ff), 1.),
+                ))
+                .text_color(gpui::rgba(0xffffffff))
+        } else {
+            badge.border_1().border_color(theme.border).text_color(theme.text_muted)
+        };
+        let open_id = id.clone();
+        let mut row = div()
+            .id(SharedString::from(format!("team-member-{id}")))
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .px_1()
+            .py_1()
+            .rounded(px(RADIUS_SM))
+            .hover(|s| s.bg(theme.bg_hover))
+            .child(badge)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .ellipsis()
+                            .text_size(px(TEXT_UI))
+                            .text_color(theme.text)
+                            .child(name.clone()),
                     )
-                    .tooltip(bhippi_ui::kit::tooltip(format!(
-                        "Open {name} · {role} · {agent} · {state}"
-                    )))
                     .child(
                         div()
                             .min_w_0()
                             .ellipsis()
                             .text_size(px(TEXT_META))
-                            .text_color(theme.text_muted)
-                            .child(role),
-                    )
-                    .child(
-                        div().flex_none().text_size(px(TEXT_META)).text_color(color).child(state),
-                    )
-                    .child(small_icon(Icon::ChevronRight, theme))
-                    .on_click(cx.listener(
-                        move |this, event: &gpui::ClickEvent, window, cx| {
-                            let mode = this.click_mode(event.modifiers().control);
-                            this.tasks.view = SessionView::Overview;
-                            this.open_chat(&id, mode, window, cx);
-                            cx.notify();
-                        },
-                    )),
-                );
-            }
-            card = card.child(rows);
+                            .text_color(if doing.is_some() { green } else { theme.text_muted })
+                            .child(detail),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(px(20.))
+                    .px_2()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(TEXT_META))
+                    .text_color(state_color)
+                    .child(div().size(px(6.)).rounded_full().bg(state_color))
+                    .child(member.status.as_str()),
+            )
+            .child(
+                bhippi_ui::kit::icon_button_sm(
+                    SharedString::from(format!("team-open-{id}")),
+                    Icon::Eye,
+                    theme,
+                )
+                .tooltip(bhippi_ui::kit::tooltip(format!("Follow {name}: open its chat")))
+                .on_click(cx.listener(
+                    move |this, event: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        let mode = this.click_mode(event.modifiers().control);
+                        this.tasks.view = SessionView::Overview;
+                        this.open_chat(&open_id, mode, window, cx);
+                        cx.notify();
+                    },
+                )),
+            );
+        if working {
+            let stop_id = id.clone();
+            row = row.child(
+                stop_button(SharedString::from(format!("team-stop-{id}")), theme)
+                    .tooltip(bhippi_ui::kit::tooltip(format!("Stop {name}'s turn")))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.core.interrupt(&stop_id);
+                        cx.notify();
+                    })),
+            );
         }
-        Some(card.into_any_element())
+        row.tooltip(bhippi_ui::kit::tooltip(format!(
+            "{name} · {role} · {agent} · {}",
+            member.status.as_str()
+        )))
+        .into_any_element()
+    }
+}
+
+/// A small Stop button: a red square, apart from the neutral Follow button.
+fn stop_button(id: SharedString, theme: &Theme) -> gpui::Stateful<gpui::Div> {
+    let hover = theme.danger_soft;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(24.))
+        .rounded(px(RADIUS_SM))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover))
+        .child(icon(Icon::Square).size(px(12.)).text_color(theme.danger))
+}
+
+/// A team member's state colour: green working, amber waiting on the user,
+/// red failed, muted otherwise.
+fn team_state_color(status: ChatStatus, theme: &Theme) -> gpui::Rgba {
+    match status {
+        ChatStatus::Running => theme.accent_green,
+        ChatStatus::Waiting => theme.warn,
+        ChatStatus::Error => theme.danger,
+        _ => theme.text_muted,
+    }
+}
+
+/// The pane a tool call shows in, by name.
+fn pane_name(tab: PaneTab) -> &'static str {
+    match tab {
+        PaneTab::Files => "Files",
+        PaneTab::Browser => "Browser",
+        PaneTab::Terminal => "Terminal",
+        PaneTab::Mobile => "Mobile",
+        PaneTab::Game => "Game",
+        PaneTab::Diff => "Diff",
+        _ => "Bhippi",
     }
 }
 

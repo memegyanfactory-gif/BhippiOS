@@ -278,6 +278,64 @@ impl Workspace {
         cx.notify();
     }
 
+    /// For screenshots (plan SW12): a made-up team of five sub-chats under
+    /// `planet` with roles and states, two of them mid tool call (editing a
+    /// file, opening a page), and the full task list with the roster open.
+    pub fn demo_team_roster(&mut self, planet: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use bhippi_protocol::{AgentEvent, ChatOrigin, ChatStatus, ToolKind};
+        let Some(parent) = self.chats.iter().find(|c| c.planet_name == planet).cloned() else {
+            return;
+        };
+        let agent = parent.agent_id.clone();
+        let plan = [
+            ("Code", ChatStatus::Running),
+            ("Code", ChatStatus::Idle),
+            ("Browser", ChatStatus::Running),
+            ("Review", ChatStatus::Waiting),
+            ("Design", ChatStatus::Error),
+        ];
+        let made = self.with_store(|store| {
+            let mut ids = Vec::new();
+            for (_, status) in plan {
+                let chat = store.create_chat(&parent.project_id, &agent)?;
+                store.set_chat_origin(&chat.id, ChatOrigin::SubChat, Some(&parent.id))?;
+                store.set_chat_status(&chat.id, status)?;
+                ids.push(chat.id);
+            }
+            Ok::<_, bhippi_store::StoreError>(ids)
+        });
+        let Some(ids) = made else { return };
+        for (id, (role, _)) in ids.iter().zip(plan) {
+            self.hub().set_team_role(id, role);
+        }
+        self.reload(window, cx);
+        let dir = self.chat_folder(&parent.id).unwrap_or_default();
+        let calls = [
+            (
+                &ids[0],
+                ToolKind::Edit,
+                "Edit",
+                serde_json::json!({ "file_path": dir.join("src").join("main.rs"), "old_string": "fn main" }),
+            ),
+            (
+                &ids[2],
+                ToolKind::Other,
+                "mcp__bhippi__browser_navigate",
+                serde_json::json!({ "url": "https://example.com" }),
+            ),
+        ];
+        for (n, (chat, kind, title, input)) in calls.into_iter().enumerate() {
+            let event = AgentEvent::ToolStart {
+                tool_call_id: format!("team-demo-{n}"),
+                kind,
+                title: title.into(),
+                input: Some(input.to_string()),
+            };
+            self.observe_surface_work(chat, &event, cx);
+        }
+        self.open_task_list(&parent.id, cx);
+    }
+
     /// The smoke run: every dot state on the existing chats (in memory only).
     /// The smoke run: shows one chat as working in the sidebar (its dot,
     /// the row's moving dash and the connector's flowing dots), in memory.

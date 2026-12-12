@@ -110,6 +110,7 @@
 //!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
 //!   Rust file (syntax colours); `pane-code-agents`: the same with three
 //!   chats on its files (gutter badges and bars, tree chips; plan SW16).
+//!   `tasks-team`: Sun's task list with a five-member team roster (plan SW12).
 //!   `pane-browser-marker`: the Browser pane with Mercury's marker (ring and
 //!   label) on the demo page's Search button (plan SW15).
 //!   The code editor (2026-11-27): `pane-editor`
@@ -435,6 +436,15 @@ pub fn run(
                     // Sub-chats and the graph: a made-up tree under Sun (nothing
                     // runs in it), every dot state, the sidebar's two widths, the
                     // avatar picker.
+                    // The Tasks pane's team roster (plan SW12).
+                    "tasks-team" => {
+                        if let Some(id) =
+                            workspace.chats().iter().find(|c| c.planet_name == "Sun").map(|c| c.id.clone())
+                        {
+                            workspace.show_alone_with_tab(&id, "session", window, cx);
+                            workspace.demo_team_roster("Sun", window, cx);
+                        }
+                    }
                     "subchat-tree" => {
                         workspace.demo_subchat_tree("Sun", window, cx);
                         workspace.set_overview(false, cx);
