@@ -340,6 +340,49 @@ fn active_binding(event: &Event) -> Option<Binding> {
     }
 }
 
+/// The file (and lines) a tool call works on, read from its input JSON:
+/// `file_path`/`path`/`notebook_path`, Read's 1-based `offset` and `limit`,
+/// and the text an Edit (or a MultiEdit's first edit) replaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileAnchor {
+    pub path: String,
+    /// 0-based lines, end exclusive.
+    pub lines: Option<Range<usize>>,
+    pub find: Option<String>,
+}
+
+/// The longest edit text kept for finding its lines.
+const FIND_MAX: usize = 4_000;
+
+pub fn file_anchor(input: &str) -> Option<FileAnchor> {
+    let v: serde_json::Value = serde_json::from_str(input).ok()?;
+    let path = ["file_path", "path", "notebook_path", "filePath"]
+        .iter()
+        .find_map(|k| v.get(*k).and_then(serde_json::Value::as_str))
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && !p.contains('*'))?
+        .to_string();
+    let number = |k: &str| v.get(k).and_then(serde_json::Value::as_u64);
+    let lines = number("offset").map(|offset| {
+        let start = usize::try_from(offset.saturating_sub(1)).unwrap_or(0);
+        let len = number("limit").and_then(|l| usize::try_from(l).ok()).unwrap_or(1).max(1);
+        start..start.saturating_add(len)
+    });
+    let find = v
+        .get("old_string")
+        .or_else(|| v.get("edits")?.get(0)?.get("old_string"))
+        .and_then(serde_json::Value::as_str)
+        .filter(|t| !t.trim().is_empty() && t.len() <= FIND_MAX)
+        .map(str::to_string);
+    Some(FileAnchor { path, lines, find })
+}
+
+/// A chat's two-character badge from its name ("Mercury" → "ME").
+pub fn badge(name: &str) -> String {
+    let mut chars = name.chars().filter(|c| c.is_alphanumeric());
+    chars.by_ref().take(2).collect::<String>().to_uppercase()
+}
+
 pub type Point = [f32; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -990,6 +1033,32 @@ mod tests {
         assert_eq!(pane.mobile_point([100, 100], [0, 0]), Some([50.0, 0.0]));
         assert_eq!(pane.mobile_point([100, 100], [99, 99]), Some([149.0, 99.0]));
         assert_eq!(pane.mobile_point([100, 100], [100, 0]), None);
+    }
+
+    #[test]
+    fn tool_inputs_name_their_file_and_lines() {
+        let edit = r#"{"file_path":"C:/w/src/a.rs","old_string":"fn a() {}","new_string":"x"}"#;
+        assert_eq!(
+            file_anchor(edit),
+            Some(FileAnchor {
+                path: "C:/w/src/a.rs".into(),
+                lines: None,
+                find: Some("fn a() {}".into())
+            })
+        );
+        let read = r#"{"file_path":"src/b.rs","offset":10,"limit":5}"#;
+        assert_eq!(file_anchor(read).unwrap().lines, Some(9..14));
+        let multi = r#"{"file_path":"c.rs","edits":[{"old_string":"one","new_string":"two"}]}"#;
+        assert_eq!(file_anchor(multi).unwrap().find.as_deref(), Some("one"));
+        assert_eq!(
+            file_anchor(r#"{"pattern":"*.rs","path":"src/**/*.rs"}"#),
+            None,
+            "globs are not files"
+        );
+        assert_eq!(file_anchor(r#"{"command":"ls"}"#), None);
+        assert_eq!(file_anchor("not json"), None);
+        assert_eq!(badge("Mercury"), "ME");
+        assert_eq!(badge("io"), "IO");
     }
 
     #[test]

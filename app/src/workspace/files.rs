@@ -233,6 +233,8 @@ impl Workspace {
         })
         .detach();
         self.browser.editor = Some(editor.clone());
+        // Files other chats are working on show in its gutters at once.
+        self.sync_agent_work(cx);
         editor
     }
 
@@ -368,6 +370,48 @@ impl Workspace {
     /// "changed on disk" bar), `pane-editor-quickopen` (Ctrl+P with the
     /// second row selected). Nothing is saved, built or run.
     /// The smoke run: the Markdown tab in front as Preview or as Code.
+    /// For screenshots: three chats' tool calls on the shown folder, as
+    /// their agents would send them: one editing `src/main.rs` (the loop),
+    /// one reading its top, one reading README.md.
+    pub fn demo_agents_on_files(&mut self, folder_of: &str, cx: &mut Context<Self>) {
+        use bhippi_protocol::{AgentEvent, ToolKind};
+        let Some(dir) = self.chat_folder(folder_of) else { return };
+        let ids: Vec<(String, String)> =
+            self.chats().iter().map(|c| (c.planet_name.clone(), c.id.clone())).collect();
+        let id = |name: &str| ids.iter().find(|(n, _)| n == name).map(|(_, id)| id.clone());
+        let main = dir.join("src").join("main.rs").to_string_lossy().replace('\\', "/");
+        let readme = dir.join("README.md").to_string_lossy().replace('\\', "/");
+        let calls = [
+            (
+                "Mercury",
+                ToolKind::Edit,
+                serde_json::json!({
+                    "file_path": main,
+                    "old_string": "    for word in \"the agent reads the code\".split(' ') {\n        *counter.words.entry(word.to_string()).or_insert(0) += 1;\n    }",
+                    "new_string": "x"
+                }),
+            ),
+            (
+                "Sun",
+                ToolKind::Read,
+                serde_json::json!({ "file_path": main, "offset": 1, "limit": 4 }),
+            ),
+            ("Mars", ToolKind::Read, serde_json::json!({ "file_path": readme })),
+        ];
+        for (n, (name, kind, input)) in calls.into_iter().enumerate() {
+            let Some(chat) = id(name) else { continue };
+            let event = AgentEvent::ToolStart {
+                tool_call_id: format!("demo-{n}"),
+                kind,
+                title: if kind == ToolKind::Edit { "Edit".into() } else { "Read".into() },
+                input: Some(input.to_string()),
+            };
+            self.observe_surface_work(&chat, &event, cx);
+        }
+        self.browser.open_dirs.insert("src".into());
+        cx.notify();
+    }
+
     pub fn demo_markdown_mode(&mut self, preview: bool, cx: &mut Context<Self>) {
         if let Some(panel) = self.browser.editor.clone() {
             panel.update(cx, |p, cx| p.set_preview(preview, cx));
@@ -832,6 +876,24 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             None => self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path()),
         };
         let active = active_path.as_deref();
+        // Other chats on these files (plan SW16): path relative to the tree.
+        let root = self.browser.dir.clone().or_else(|| self.focused_dir());
+        let agents: Vec<AgentOnFile> = root
+            .map(|root| {
+                self.agent_file_work()
+                    .into_iter()
+                    .filter_map(|(_, name, label, file)| {
+                        let rel = file.path.strip_prefix(&root).ok()?;
+                        Some(AgentOnFile {
+                            path: rel.to_string_lossy().replace('\\', "/"),
+                            badge: bhippi_core::presence::badge(&name),
+                            tip: format!("{name} · {label}"),
+                            editing: label == "Editing",
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         range
             .filter_map(|ix| rows.get(ix).map(|row| (ix, row.clone())))
             .map(|(ix, row)| {
@@ -841,19 +903,28 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 } else {
                     changed.iter().find(|(p, _)| *p == row.path).map(|(_, c)| Some(*c))
                 };
-                self.render_tree_row(ix, row, change, active, theme, cx).into_any_element()
+                let prefix = format!("{}/", row.path);
+                let here: Vec<&AgentOnFile> = agents
+                    .iter()
+                    .filter(|a| {
+                        if row.is_dir { a.path.starts_with(&prefix) } else { a.path == row.path }
+                    })
+                    .collect();
+                self.render_tree_row(ix, row, change, active, &here, theme, cx).into_any_element()
             })
             .collect()
     }
 
     /// One tree row. `change` is `Some(None)` for a folder holding changes,
     /// `Some(Some(c))` for a changed file.
+    #[allow(clippy::too_many_arguments)]
     fn render_tree_row(
         &self,
         ix: usize,
         row: TreeRow,
         change: Option<Option<Change>>,
         active: Option<&str>,
+        agents: &[&AgentOnFile],
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -920,7 +991,70 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                 Some(None) => r.child(div().flex_none().size(px(6.)).rounded_full().bg(theme.warn)),
                 None => r,
             })
+            .children(agent_markers(ix, is_dir, agents))
     }
+}
+
+/// A chat working on a file shown in the tree.
+pub(super) struct AgentOnFile {
+    /// Relative to the tree's folder, `/` separators.
+    pub path: String,
+    pub badge: String,
+    pub tip: String,
+    pub editing: bool,
+}
+
+/// A file row's agents as two-letter markers (a flat green gradient while
+/// editing, a green outline while reading), at most two and "+n"; a folder
+/// holding them gets one hollow green dot. The names show on hover.
+fn agent_markers(ix: usize, is_dir: bool, agents: &[&AgentOnFile]) -> Option<AnyElement> {
+    if agents.is_empty() {
+        return None;
+    }
+    let green = gpui::rgba(0x3be47aff);
+    let tip = agents.iter().map(|a| a.tip.as_str()).collect::<Vec<_>>().join("\n");
+    if is_dir {
+        return Some(
+            div()
+                .id(("tree-agents-dir", ix))
+                .flex_none()
+                .size(px(7.))
+                .rounded_full()
+                .border_1()
+                .border_color(green)
+                .tooltip(bhippi_ui::kit::tooltip(tip))
+                .into_any_element(),
+        );
+    }
+    let mut row = div().id(("tree-agents", ix)).flex().flex_none().items_center().gap_0p5();
+    for agent in agents.iter().take(2) {
+        let chip = div()
+            .flex_none()
+            .h(px(16.))
+            .px(px(5.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .text_size(px(10.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .child(agent.badge.clone());
+        row = row.child(if agent.editing {
+            chip.bg(gpui::linear_gradient(
+                90.,
+                gpui::linear_color_stop(gpui::rgba(0x14904aff), 0.),
+                gpui::linear_color_stop(gpui::rgba(0x0b6634ff), 1.),
+            ))
+            .text_color(gpui::rgba(0xffffffff))
+        } else {
+            chip.border_1().border_color(green).text_color(green)
+        });
+    }
+    if agents.len() > 2 {
+        row = row.child(
+            div().text_size(px(10.)).text_color(green).child(format!("+{}", agents.len() - 2)),
+        );
+    }
+    Some(row.tooltip(bhippi_ui::kit::tooltip(tip)).into_any_element())
 }
 
 fn tree_note(text: &str, theme: &Theme) -> AnyElement {

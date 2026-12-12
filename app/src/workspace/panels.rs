@@ -1091,14 +1091,29 @@ impl Workspace {
 
     /// A tool event identifies a surface, not necessarily a point on it.
     /// Keep it in the header until a trusted adapter supplies a real target.
-    pub(super) fn observe_surface_work(&mut self, chat: &str, event: &bhippi_protocol::AgentEvent) {
+    pub(super) fn observe_surface_work(
+        &mut self,
+        chat: &str,
+        event: &bhippi_protocol::AgentEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let before = self.surface_work.len();
+        let changed = self.record_surface_work(chat, event);
+        if changed || before != self.surface_work.len() {
+            self.sync_agent_work(cx);
+        }
+    }
+
+    /// Applies one event to `surface_work`; true when an entry was added.
+    fn record_surface_work(&mut self, chat: &str, event: &bhippi_protocol::AgentEvent) -> bool {
         use bhippi_core::presence::{State, protocol_state};
         use bhippi_protocol::{AgentEvent, ToolKind};
         match event {
             AgentEvent::ToolEnd { tool_call_id, .. } => {
                 self.surface_work.retain(|(id, call, ..)| id != chat || call != tool_call_id);
+                false
             }
-            AgentEvent::ToolStart { tool_call_id, kind, title, .. } => {
+            AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
                 let name = title
                     .split_whitespace()
                     .next()
@@ -1117,6 +1132,14 @@ impl Workspace {
                     "game_export" => (PaneTab::Game, "Exporting"),
                     "game_status" | "game_plan_read" => (PaneTab::Game, "Reading plan"),
                     "game_plan_write" | "game_plan_set" => (PaneTab::Game, "Updating plan"),
+                    "browser_navigate" => (PaneTab::Browser, "Opening a page"),
+                    "browser_click" => (PaneTab::Browser, "Clicking"),
+                    "browser_type" => (PaneTab::Browser, "Typing text"),
+                    "browser_read_text" | "browser_snapshot" => (PaneTab::Browser, "Reading page"),
+                    "browser_screenshot" => (PaneTab::Browser, "Capturing page"),
+                    "browser_console" => (PaneTab::Browser, "Reading console"),
+                    "browser_network" => (PaneTab::Browser, "Reading network"),
+                    n if n.starts_with("browser_") => (PaneTab::Browser, "Browser tool"),
                     n if n.starts_with("mobile_") => (PaneTab::Mobile, "Mobile tool"),
                     n if n.starts_with("game_") => (PaneTab::Game, "Game tool"),
                     _ => match kind {
@@ -1124,14 +1147,24 @@ impl Workspace {
                         ToolKind::Read => (PaneTab::Files, "Reading"),
                         ToolKind::Search => (PaneTab::Files, "Searching"),
                         ToolKind::Bash => (PaneTab::Terminal, "Shell task"),
-                        _ => return,
+                        _ => return false,
                     },
                 };
+                let file = (tab == PaneTab::Files)
+                    .then(|| input.as_deref().and_then(bhippi_core::presence::file_anchor))
+                    .flatten()
+                    .and_then(|anchor| {
+                        let path = std::path::PathBuf::from(&anchor.path);
+                        let path =
+                            if path.is_absolute() { path } else { self.chat_dir(chat)?.join(path) };
+                        Some(super::SurfaceFile { path, lines: anchor.lines, find: anchor.find })
+                    });
                 self.surface_work.retain(|(id, call, ..)| id != chat || call != tool_call_id);
                 if self.surface_work.len() >= bhippi_core::presence::MAX_AGENTS * 4 {
                     self.surface_work.remove(0);
                 }
-                self.surface_work.push((chat.into(), tool_call_id.clone(), tab, label));
+                self.surface_work.push((chat.into(), tool_call_id.clone(), tab, label, file));
+                true
             }
             AgentEvent::Status { .. }
             | AgentEvent::ComputerStopped { .. }
@@ -1141,9 +1174,57 @@ impl Workspace {
                 if !matches!(protocol_state(event), Some(State::Working)) =>
             {
                 self.surface_work.retain(|(id, ..)| id != chat);
+                false
             }
-            _ => {}
+            _ => false,
         }
+    }
+
+    /// A chat's folder (its worktree or its project's).
+    fn chat_dir(&self, chat: &str) -> Option<std::path::PathBuf> {
+        if let Some(dir) = self.cwds.get(chat) {
+            return Some(dir.clone());
+        }
+        let (_, project) = self.chat_and_project(chat)?;
+        Some(std::path::PathBuf::from(&project.path))
+    }
+
+    /// The focused project's chats' file work, as the code editor shows it.
+    pub(super) fn agent_file_work(
+        &self,
+    ) -> Vec<(String, String, &'static str, &super::SurfaceFile)> {
+        let Some(focus) = self.focused_chat_id() else { return Vec::new() };
+        let Some(project) = self.chats.iter().find(|c| c.id == focus).map(|c| &c.project_id) else {
+            return Vec::new();
+        };
+        self.surface_work
+            .iter()
+            .filter_map(|(id, _, _, label, file)| {
+                let chat = self
+                    .chats
+                    .iter()
+                    .find(|c| c.id == *id && &c.project_id == project && !c.archived)?;
+                Some((id.clone(), chat.planet_name.clone(), *label, file.as_ref()?))
+            })
+            .collect()
+    }
+
+    /// Hands the file work to the code editor's open files.
+    pub(super) fn sync_agent_work(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.browser.editor.clone() else { return };
+        let work: Vec<bhippi_editor::AgentWork> = self
+            .agent_file_work()
+            .into_iter()
+            .map(|(_, name, label, file)| bhippi_editor::AgentWork {
+                path: file.path.to_string_lossy().into_owned(),
+                label: format!("{name} · {label}").into(),
+                badge: bhippi_core::presence::badge(&name).into(),
+                editing: label == "Editing",
+                lines: file.lines.clone(),
+                find: file.find.clone(),
+            })
+            .collect();
+        editor.update(cx, |panel, cx| panel.set_agent_work(work, cx));
     }
 
     fn surface_badge(&self, tab: PaneTab) -> Option<AnyElement> {
@@ -1154,14 +1235,14 @@ impl Workspace {
         let focus = self.focused_chat_id()?;
         let project = &self.chats.iter().find(|c| c.id == focus)?.project_id;
         let mut team = Vec::new();
-        for (id, _, surface, label) in self.surface_work.iter().rev() {
+        for (id, _, surface, label, _) in self.surface_work.iter().rev() {
             if *surface != tab || team.iter().any(|(known, _)| known == &id) {
                 continue;
             }
             if let Some(chat) =
                 self.chats.iter().find(|c| c.id == *id && &c.project_id == project && !c.archived)
             {
-                team.push((id, format!("{} - {label}", chat.planet_name)));
+                team.push((id, format!("{} · {label}", chat.planet_name)));
             }
         }
         let mut title = team.first()?.1.clone();
@@ -1177,8 +1258,12 @@ impl Workspace {
                 .rounded(px(RADIUS))
                 .min_w_0()
                 .flex_shrink()
-                .bg(gpui::rgba(0x3be47aff))
-                .text_color(gpui::rgba(0x071a10ff))
+                .bg(gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(gpui::rgba(0x14904aff), 0.),
+                    gpui::linear_color_stop(gpui::rgba(0x0b6634ff), 1.),
+                ))
+                .text_color(gpui::rgba(0xffffffff))
                 .text_size(px(bhippi_ui::theme::TEXT_META))
                 .font_weight(FontWeight::SEMIBOLD)
                 .ellipsis()

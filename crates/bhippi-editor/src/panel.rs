@@ -72,6 +72,38 @@ enum TabState {
     Open(Entity<CodeEditor>),
 }
 
+/// Another chat working on a file (plan SW16), as the workspace read it from
+/// that chat's tool call: the file, and the lines when the call names them
+/// (`lines`) or the text an edit replaces (`find`, located in the open file).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentWork {
+    /// Absolute, or relative to the panel's root.
+    pub path: String,
+    /// e.g. "Mercury · Editing".
+    pub label: SharedString,
+    /// The chat's two letters, e.g. "ME".
+    pub badge: SharedString,
+    pub editing: bool,
+    pub lines: Option<Range<usize>>,
+    pub find: Option<String>,
+}
+
+/// The lines (0-based, end exclusive) of the one place `needle` occurs in
+/// `text`; `None` when it is missing, empty or occurs more than once.
+pub fn find_lines(text: &str, needle: &str) -> Option<Range<usize>> {
+    let needle = needle.replace('\r', "");
+    if needle.trim().is_empty() {
+        return None;
+    }
+    let start = text.find(&needle)?;
+    if text[start + 1..].contains(&needle) {
+        return None;
+    }
+    let first = text[..start].matches('\n').count();
+    let span = needle.trim_end_matches('\n').matches('\n').count();
+    Some(first..first + span + 1)
+}
+
 struct Tab {
     /// Stays the same across renames (async results find their tab by it).
     id: u64,
@@ -152,6 +184,7 @@ pub struct EditorPanel {
     files: Vec<String>,
     files_generation: u64,
     problems: Vec<Problem>,
+    agent_work: Vec<AgentWork>,
     show_problems: bool,
     run: Option<RunState>,
     /// A message for the status bar (save errors, replace counts).
@@ -230,6 +263,7 @@ impl EditorPanel {
             files: Vec::new(),
             files_generation: 0,
             problems: Vec::new(),
+            agent_work: Vec::new(),
             show_problems: false,
             run: None,
             notice: None,
@@ -463,6 +497,7 @@ impl EditorPanel {
                 tab.state = TabState::Open(editor);
                 tab._subscription = Some(subscription);
                 self.apply_marks(ix, cx);
+                self.apply_agent_marks(ix, cx);
                 if ix == self.active && self.find.is_some() {
                     self.update_matches(false, cx);
                 }
@@ -1208,6 +1243,51 @@ impl EditorPanel {
     pub fn show_problems(&mut self, show: bool, cx: &mut Context<Self>) {
         self.show_problems = show;
         cx.notify();
+    }
+
+    /// What other chats are working on (replaces the previous set); open
+    /// files show it in their gutter.
+    pub fn set_agent_work(&mut self, work: Vec<AgentWork>, cx: &mut Context<Self>) {
+        if self.agent_work == work {
+            return;
+        }
+        self.agent_work = work;
+        for ix in 0..self.tabs.len() {
+            self.apply_agent_marks(ix, cx);
+        }
+    }
+
+    fn apply_agent_marks(&self, ix: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(ix) else { return };
+        let TabState::Open(editor) = &tab.state else { return };
+        let mine: Vec<&AgentWork> = self
+            .agent_work
+            .iter()
+            .filter(|w| self.absolute(&w.path).is_some_and(|a| same_path(&a, &tab.abs)))
+            .collect();
+        let text = if mine.iter().any(|w| w.lines.is_none() && w.find.is_some()) {
+            editor.read(cx).buffer.text()
+        } else {
+            String::new()
+        };
+        let marks: Vec<crate::view::AgentMark> = mine
+            .into_iter()
+            .filter_map(|w| {
+                let lines = match (&w.lines, &w.find) {
+                    (Some(lines), _) => Some(lines.clone()),
+                    (None, Some(find)) => find_lines(&text, find),
+                    // The whole file: label its first line.
+                    (None, None) => Some(0..1),
+                }?;
+                Some(crate::view::AgentMark {
+                    lines,
+                    label: w.label.clone(),
+                    badge: w.badge.clone(),
+                    editing: w.editing,
+                })
+            })
+            .collect();
+        editor.update(cx, |e, cx| e.set_agent_marks(marks, cx));
     }
 
     fn apply_marks(&self, ix: usize, cx: &mut Context<Self>) {
@@ -2629,6 +2709,17 @@ pub fn list_files(root: &Path) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_edits_are_found_by_the_text_they_replace() {
+        let text = "fn a() {}\nfn b() {\n    1\n}\nfn c() {}\n";
+        assert_eq!(find_lines(text, "fn b() {\n    1\n}"), Some(1..4));
+        assert_eq!(find_lines(text, "fn c() {}\n"), Some(4..5), "a trailing newline is not a line");
+        assert_eq!(find_lines(text, "fn b() {\r\n    1"), Some(1..3), "CRLF in the edit");
+        assert_eq!(find_lines(text, "fn"), None, "more than one place");
+        assert_eq!(find_lines(text, "missing"), None);
+        assert_eq!(find_lines(text, "  "), None);
+    }
 
     #[test]
     fn paths_compare_loosely() {

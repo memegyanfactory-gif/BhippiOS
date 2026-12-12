@@ -108,7 +108,9 @@
 //!   (the quick chips stay under it).
 //!   Keyboard focus rings as Tab leaves them: `focus-settings`,
 //!   `focus-composer`, `focus-sidebar`. `pane-code`: the Files pane on a
-//!   Rust file (syntax colours). The code editor (2026-11-27): `pane-editor`
+//!   Rust file (syntax colours); `pane-code-agents`: the same with three
+//!   chats on its files (gutter badges and bars, tree chips; plan SW16).
+//!   The code editor (2026-11-27): `pane-editor`
 //!   (two tabs, an unsaved edit with its dirty dot and three carets),
 //!   `pane-editor-find` (the find bar with "word" and its matches),
 //!   `pane-editor-problems` (made-up cargo output in the Problems list and
@@ -825,9 +827,11 @@ pub fn run(
                                 }
                             }
                             // `pane-code`: the Files pane on a Rust file, for syntax colours.
-                            let code = show == "pane-code" || show.starts_with("pane-editor");
+                            let code = show == "pane-code"
+                                || show == "pane-code-agents"
+                                || show.starts_with("pane-editor");
                             let tabs = match show.as_str() {
-                                "pane-code" => "files".to_string(),
+                                "pane-code" | "pane-code-agents" => "files".to_string(),
                                 editor if editor.starts_with("pane-editor") => "files".to_string(),
                                 "pane-diff-split" | "pane-diff-search" | "pane-diff-hscroll"
                                 | "pane-diff-split-hscroll" | "pane-diff-wrap"
@@ -894,6 +898,11 @@ pub fn run(
                                 );
                                 if show.starts_with("pane-editor") {
                                     workspace.demo_editor(&show, window, cx);
+                                }
+                                // `pane-code-agents`: other chats on these files
+                                // (plan SW16), fed through the real event path.
+                                if show == "pane-code-agents" {
+                                    workspace.demo_agents_on_files(&id, cx);
                                 }
                                 // README.md as code (Preview · Code switched;
                                 // its long line 24 wraps to the pane).

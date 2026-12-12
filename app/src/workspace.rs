@@ -127,6 +127,15 @@ pub use panel_layout::Arrangement;
 pub use panels::PanelKey;
 pub use sidebar_collapsed::SidebarMode;
 
+/// The file a chat's tool call works on, made absolute against that chat's
+/// folder, with the lines or edited text the call names (plan SW16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SurfaceFile {
+    pub path: std::path::PathBuf,
+    pub lines: Option<std::ops::Range<usize>>,
+    pub find: Option<String>,
+}
+
 /// The tool panels (besides the chats) the working surface can show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PaneTab {
@@ -297,7 +306,9 @@ pub struct Workspace {
     /// Folder each chat's agent works in, once known.
     cwds: HashMap<String, PathBuf>,
     /// Only opaque chat/call IDs and fixed, local action labels. Never retain tool input.
-    surface_work: Vec<(String, String, PaneTab, &'static str)>,
+    /// Other chats' tool calls in flight: chat, call id, the pane it shows
+    /// in, a short label, and the file (absolute) it works on when it names one.
+    surface_work: Vec<(String, String, PaneTab, &'static str, Option<SurfaceFile>)>,
     /// Chats whose worktree is being created, with the messages sent meanwhile.
     preparing: HashMap<String, Vec<(String, Vec<PathBuf>)>>,
     /// Agent given to new chats.
@@ -1977,7 +1988,7 @@ impl Workspace {
     /// Applies one update; true when the workspace itself (not just a chat
     /// view) shows something new.
     fn on_core_update(&mut self, update: CoreUpdate, cx: &mut Context<Self>) -> bool {
-        self.observe_surface_work(&update.chat_id, &update.event);
+        self.observe_surface_work(&update.chat_id, &update.event, cx);
         // Anything but streamed text or tool output may show outside the
         // chat view (status dots, context meter, Mission Control).
         let mut changed = !matches!(

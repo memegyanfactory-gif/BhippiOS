@@ -137,6 +137,27 @@ pub struct LineMark {
     pub severity: Severity,
 }
 
+/// Another chat working on lines of this file (plan SW16): a green bar in
+/// the gutter beside `lines` and a small label on the first of them. Display
+/// only; the user's caret, selection, undo and scroll are untouched.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentMark {
+    /// 0-based, end exclusive.
+    pub lines: Range<usize>,
+    /// e.g. "Mercury · Editing" (for the reader; the gutter shows `badge`).
+    pub label: SharedString,
+    /// Two letters shown in place of the first line's number, e.g. "ME".
+    pub badge: SharedString,
+    /// Editing (solid bar) rather than reading (faint bar).
+    pub editing: bool,
+}
+
+/// The agent mark's green, flat: Bhippi green for the bar, the badge's
+/// emerald-to-forest gradient for the label pill.
+const AGENT_GREEN: u32 = 0x3be47aff;
+const AGENT_PILL_LEFT: u32 = 0x14904aff;
+const AGENT_PILL_RIGHT: u32 = 0x0b6634ff;
+
 pub struct CodeEditor {
     pub buffer: Buffer,
     syntax: Syntax,
@@ -158,6 +179,7 @@ pub struct CodeEditor {
     matches: Vec<Range<usize>>,
     current_match: Option<usize>,
     marks: Vec<LineMark>,
+    agents: Vec<AgentMark>,
     /// Widest line in display columns (only grows until the next reload).
     widest: usize,
     /// Soft wrap (Alt+Z), and the rows it makes for the current width.
@@ -203,6 +225,7 @@ impl CodeEditor {
             matches: Vec::new(),
             current_match: None,
             marks: Vec::new(),
+            agents: Vec::new(),
             widest,
             // Long lines wrap to the pane's width (no sideways scrolling);
             // a wrapped line keeps one number. Alt+Z turns it off.
@@ -292,6 +315,18 @@ impl CodeEditor {
         self.matches = matches;
         self.current_match = current;
         cx.notify();
+    }
+
+    /// Lines other chats are working on (replaces the previous set).
+    pub fn set_agent_marks(&mut self, marks: Vec<AgentMark>, cx: &mut Context<Self>) {
+        if self.agents != marks {
+            self.agents = marks;
+            cx.notify();
+        }
+    }
+
+    pub fn agent_marks(&self) -> &[AgentMark] {
+        &self.agents
     }
 
     pub fn set_marks(&mut self, marks: Vec<LineMark>, cx: &mut Context<Self>) {
@@ -1420,6 +1455,60 @@ impl CodeEditor {
             }
         }
 
+        // Other chats' lines: a bar between the numbers and the text, and the
+        // chat's two-letter badge in place of the first row's number, so the
+        // code itself is never covered.
+        let mut agent_pills: Vec<(PaintQuad, Point<Pixels>, ShapedLine)> = Vec::new();
+        for mark in &self.agents {
+            let green: Hsla = gpui::rgba(AGENT_GREEN).into();
+            let bar = if mark.editing { green } else { green.opacity(0.45) };
+            let mut labelled = false;
+            for (row, line, _, _) in &rows {
+                if !mark.lines.contains(line) {
+                    continue;
+                }
+                gutter_quads.push(fill(
+                    Bounds::new(
+                        point(px(origin_x + gutter_w - 8.), px(row_top(*row))),
+                        size(px(3.), px(line_h)),
+                    ),
+                    bar,
+                ));
+                if labelled {
+                    continue;
+                }
+                labelled = true;
+                let top = row_top(*row);
+                gutter.retain(|(origin, _)| f32::from(origin.y) != top);
+                let text = mark.badge.clone();
+                let len = text.len();
+                let ink: Hsla = if mark.editing { gpui::rgba(0xffffffff).into() } else { green };
+                let small = font_size * 0.78;
+                let shaped = text_system.shape_line(text, small, &[run(len, ink)], None);
+                let pill_h = (line_h - 4.).clamp(12., 18.);
+                let pill_w = f32::from(shaped.width) + 8.;
+                let right = origin_x + gutter_w - 12.;
+                let x = (right - pill_w).max(origin_x + 2.);
+                let y = top + (line_h - pill_h) / 2.;
+                let bounds = Bounds::new(point(px(x), px(y)), size(px(pill_w), px(pill_h)));
+                let pill = if mark.editing {
+                    fill(
+                        bounds,
+                        gpui::linear_gradient(
+                            90.,
+                            gpui::linear_color_stop(gpui::rgba(AGENT_PILL_LEFT), 0.),
+                            gpui::linear_color_stop(gpui::rgba(AGENT_PILL_RIGHT), 1.),
+                        ),
+                    )
+                } else {
+                    fill(bounds, green.opacity(0.16))
+                }
+                .corner_radii(px(pill_h / 2.));
+                let text_y = top + (line_h - f32::from(small) * 1.3) / 2.;
+                agent_pills.push((pill, point(px(x + 4.), px(text_y)), shaped));
+            }
+        }
+
         // Carets.
         if focused && self.caret_on {
             for s in self.buffer.selections() {
@@ -1464,6 +1553,15 @@ impl CodeEditor {
                 )
                 .corner_radii(px(4.)),
             );
+            // Other chats' lines on the track.
+            for mark in &self.agents {
+                let row = self.line_first_row(mark.lines.start);
+                let y = origin_y + height * (row as f32 / row_count.max(1) as f32);
+                bars.push(fill(
+                    Bounds::new(point(px(origin_x + width - 6.), px(y)), size(px(6.), px(3.))),
+                    gpui::rgba(AGENT_GREEN),
+                ));
+            }
             // Problems on the track.
             for m in &self.marks {
                 let row = self.line_first_row(m.line);
@@ -1512,6 +1610,7 @@ impl CodeEditor {
             gutter,
             gutter_quads,
             bars,
+            agent_pills,
             focus: self.focus.clone(),
         }
     }
@@ -1696,6 +1795,7 @@ struct Frame {
     gutter: Vec<(Point<Pixels>, ShapedLine)>,
     gutter_quads: Vec<PaintQuad>,
     bars: Vec<PaintQuad>,
+    agent_pills: Vec<(PaintQuad, Point<Pixels>, ShapedLine)>,
     focus: FocusHandle,
 }
 
@@ -1818,6 +1918,10 @@ impl Render for CodeEditor {
                             }
                             for quad in frame.bars {
                                 window.paint_quad(quad);
+                            }
+                            for (pill, origin, text) in &frame.agent_pills {
+                                window.paint_quad(pill.clone());
+                                text.paint(*origin, line_h, window, cx).ok();
                             }
                         });
                     },

@@ -22,6 +22,6 @@ pub mod view;
 pub use buffer::{Buffer, Selection, Snippet};
 pub use lang::Lang;
 pub use more_menu::MoreMenu;
-pub use panel::{EditorPanel, PanelEvent};
+pub use panel::{AgentWork, EditorPanel, PanelEvent, find_lines};
 pub use settings::EditorSettings;
-pub use view::{CodeEditor, EditorEvent};
+pub use view::{AgentMark, CodeEditor, EditorEvent};
