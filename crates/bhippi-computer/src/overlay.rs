@@ -198,9 +198,15 @@ impl Layer {
             )
         }
         .ok()?;
-        // SAFETY: keeps this thread's own window out of screenshots.
-        unsafe {
-            let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        // SAFETY: keeps this thread's own window out of screenshots. Debug
+        // builds may lift it so the `pointer_badge` example can photograph
+        // the badge; release builds always exclude it.
+        let visible_in_capture = cfg!(debug_assertions)
+            && std::env::var_os("BHIPPI_OVERLAY_VISIBLE_IN_CAPTURE").is_some();
+        if !visible_in_capture {
+            unsafe {
+                let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+            }
         }
         Some(Self { hwnd, dib, x, y })
     }
