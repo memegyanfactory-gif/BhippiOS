@@ -1020,3 +1020,256 @@ pub fn website_tasks() -> Vec<Task> {
     );
     tasks
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tasks(n: usize) -> Vec<Task> {
+        (0..n).map(|i| Task::new(format!("output {i}"), Role::Component, "tests pass")).collect()
+    }
+
+    fn swarm(tasks: Vec<Task>) -> Swarm {
+        Swarm::new("project", "run", tasks, Budget::default()).unwrap()
+    }
+
+    #[test]
+    fn plans_are_validated_before_any_work_starts() {
+        assert!(matches!(Swarm::new("p", "r", vec![], Budget::default()), Err(Error::InvalidPlan)));
+        assert!(matches!(
+            Swarm::new(" ", "r", tasks(1), Budget::default()),
+            Err(Error::InvalidPlan)
+        ));
+        let mut forward = tasks(2);
+        forward[0].dependencies = vec![1];
+        assert!(matches!(
+            Swarm::new("p", "r", forward, Budget::default()),
+            Err(Error::InvalidTask(0))
+        ));
+        let mut dup = tasks(2);
+        dup[1].output = " output 0 ".into();
+        assert!(matches!(
+            Swarm::new("p", "r", dup, Budget::default()),
+            Err(Error::DuplicateOutput(1))
+        ));
+        let mut bad_region = tasks(1);
+        bad_region[0].resources = vec![Resource::Region("f".into(), 5, 5)];
+        assert!(matches!(
+            Swarm::new("p", "r", bad_region, Budget::default()),
+            Err(Error::InvalidTask(0))
+        ));
+    }
+
+    #[test]
+    fn resources_overlap_by_file_and_byte_range() {
+        let file = Resource::File("a.rs".into());
+        let low = Resource::Region("a.rs".into(), 0, 10);
+        let high = Resource::Region("a.rs".into(), 10, 20);
+        let mid = Resource::Region("a.rs".into(), 5, 15);
+        assert!(file.overlaps(&low) && low.overlaps(&file));
+        assert!(!low.overlaps(&high), "half-open ranges that touch do not overlap");
+        assert!(low.overlaps(&mid) && mid.overlaps(&high));
+        assert!(!file.overlaps(&Resource::File("b.rs".into())));
+        assert!(!Resource::Region("b.rs".into(), 0, 10).overlaps(&low));
+    }
+
+    #[test]
+    fn never_runs_more_than_five_local_helpers() {
+        let mut s = swarm(tasks(12));
+        assert_eq!(s.snapshot().assigned, 12);
+        let leases = s.dispatch(0);
+        assert_eq!(leases.len(), MAX_LOCAL);
+        assert!(s.dispatch(1).is_empty(), "no slot is free while five run");
+        let snap = s.snapshot();
+        assert_eq!((snap.working, snap.peak, snap.limit), (MAX_LOCAL, MAX_LOCAL, MAX_LOCAL));
+        s.set_capacity(50, 2);
+        assert_eq!(s.snapshot().limit, MAX_LOCAL, "capacity is clamped to the local limit");
+    }
+
+    #[test]
+    fn shrinking_capacity_revokes_extra_leases_and_rejects_their_results() {
+        let mut s = swarm(tasks(6));
+        let leases = s.dispatch(0);
+        assert_eq!(leases.len(), 5);
+        s.set_capacity(2, 10);
+        assert_eq!(s.snapshot().working, 2);
+        assert!(!leases[0].cancelled() && !leases[1].cancelled());
+        assert!(leases[2..].iter().all(Lease::cancelled));
+        assert_eq!(s.snapshot().tasks[2].status, Status::Waiting, "safe work is retried");
+        assert_eq!(s.submit(&leases[2], "late", "readback", 11), Err(Error::Stale));
+        assert!(s.submit(&leases[0], "done", "readback", 11).is_ok());
+    }
+
+    #[test]
+    fn dependencies_wait_for_verified_results() {
+        let mut t = tasks(3);
+        t[1].dependencies = vec![0];
+        t[2].dependencies = vec![1];
+        let mut s = swarm(t);
+        let first = s.dispatch(0);
+        assert_eq!(first.iter().map(|l| l.task).collect::<Vec<_>>(), vec![0]);
+        assert_eq!(s.snapshot().tasks[0].critical_ms, 30_000, "longest chain is measured");
+        assert_eq!(s.submit(&first[0], "x", " ", 1), Err(Error::MissingEvidence));
+        s.submit(&first[0], "x", "readback ok", 1).unwrap();
+        let second = s.dispatch(2);
+        assert_eq!(second.iter().map(|l| l.task).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn one_writer_per_resource() {
+        let mut t = tasks(3);
+        t[0].resources = vec![Resource::File("shared.rs".into())];
+        t[1].resources = vec![Resource::Region("shared.rs".into(), 0, 4)];
+        t[2].resources = vec![Resource::File("other.rs".into())];
+        let mut s = swarm(t);
+        let leases = s.dispatch(0);
+        assert_eq!(leases.iter().map(|l| l.task).collect::<Vec<_>>(), vec![0, 2]);
+        assert_eq!(
+            s.snapshot().tasks[1].reason.as_deref(),
+            Some("Waiting for an exclusive resource.")
+        );
+        s.submit(&leases[0], "x", "readback", 1).unwrap();
+        assert_eq!(s.dispatch(2).iter().map(|l| l.task).collect::<Vec<_>>(), vec![1]);
+    }
+
+    #[test]
+    fn consequential_work_needs_a_different_reviewer() {
+        let mut t = tasks(1);
+        t[0].consequential = true;
+        let mut s = swarm(t);
+        assert_eq!(s.snapshot().assigned, 2, "a reviewer slot is reserved");
+        let work = s.dispatch(0).remove(0);
+        s.submit(&work, "merged", "", 1).unwrap();
+        assert_eq!(s.snapshot().tasks[0].status, Status::AwaitingReview);
+        let review = s.dispatch(2).remove(0);
+        assert_ne!(review.agent, work.agent);
+        assert_eq!(review.capability.role, Role::Verifier);
+        assert_eq!(review.candidate.as_deref(), Some("merged"));
+        assert_eq!(s.verify(&review, "", 3), Err(Error::MissingEvidence));
+        s.verify(&review, "readback matches", 3).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.tasks[0].status, Status::Verified);
+        assert_eq!(snap.verified, 1);
+    }
+
+    #[test]
+    fn a_failed_prerequisite_cancels_dependents() {
+        let mut t = tasks(2);
+        t[0].retries = 0;
+        t[1].dependencies = vec![0];
+        let mut s = swarm(t);
+        let l = s.dispatch(0).remove(0);
+        s.fail(&l, "broke", 1).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.tasks[0].status, Status::Failed);
+        assert_eq!(snap.tasks[1].status, Status::Cancelled);
+        assert_eq!(snap.tasks[1].reason.as_deref(), Some("A prerequisite did not verify."));
+    }
+
+    #[test]
+    fn physical_input_is_never_retried_and_has_one_owner() {
+        let mut t = tasks(2);
+        t[0].resources = vec![Resource::Physical];
+        t[1].resources = vec![Resource::Physical];
+        let mut s = swarm(t);
+        let leases = s.dispatch(0);
+        assert_eq!(leases.len(), 1, "one physical owner at a time");
+        assert_eq!(s.snapshot().physical_owner, Some(leases[0].agent));
+        s.fail(&leases[0], "unknown outcome", 1).unwrap();
+        assert_eq!(s.snapshot().tasks[0].status, Status::Failed, "uncertain input is not repeated");
+        assert_eq!(s.snapshot().physical_owner, None);
+    }
+
+    #[test]
+    fn expired_leases_are_revoked_and_late_results_rejected() {
+        let mut s = swarm(tasks(1));
+        let l = s.dispatch(0).remove(0);
+        s.tick(l.expires_ms);
+        assert!(l.cancelled());
+        assert_eq!(s.snapshot().tasks[0].status, Status::Waiting);
+        assert_eq!(s.submit(&l, "late", "readback", l.expires_ms), Err(Error::Stale));
+        let again = s.dispatch(l.expires_ms + 1).remove(0);
+        assert!(again.generation > l.generation);
+    }
+
+    #[test]
+    fn checkpoints_survive_a_retry() {
+        let mut s = swarm(tasks(1));
+        let l = s.dispatch(0).remove(0);
+        assert_eq!(s.checkpoint(&l, " ", 1), Err(Error::MissingEvidence));
+        s.checkpoint(&l, "commit abc", 1).unwrap();
+        s.disconnect(&l, 2).unwrap();
+        let retry = s.dispatch(3).remove(0);
+        assert_eq!(retry.checkpoint.as_deref(), Some("commit abc"));
+    }
+
+    #[test]
+    fn ambiguous_targets_abstain_until_resolved() {
+        let mut t = tasks(1);
+        t[0].unique_target = false;
+        let mut s = swarm(t);
+        assert!(s.dispatch(0).is_empty());
+        assert_eq!(s.snapshot().tasks[0].reason.as_deref(), Some("Target is ambiguous."));
+        s.resolve_target(0, 1).unwrap();
+        assert_eq!(s.dispatch(2).len(), 1);
+        assert_eq!(s.resolve_target(0, 3), Err(Error::Stale), "in-flight targets cannot change");
+    }
+
+    #[test]
+    fn stop_cancels_everything_and_dispatches_nothing() {
+        let mut s = swarm(tasks(3));
+        let leases = s.dispatch(0);
+        s.cancel("Stop pressed", 1);
+        assert!(leases.iter().all(Lease::cancelled));
+        assert!(s.dispatch(2).is_empty());
+        let snap = s.snapshot();
+        assert_eq!(snap.stopped.as_deref(), Some("Stop pressed"));
+        assert!(snap.tasks.iter().all(|t| t.status == Status::Cancelled));
+        assert_eq!(snap.waves_reason, WAVES_REASON);
+    }
+
+    #[test]
+    fn an_empty_budget_stops_the_run() {
+        let mut s = Swarm::new("p", "r", tasks(2), Budget { calls: 0, micros: 0 }).unwrap();
+        assert!(s.dispatch(0).is_empty());
+        assert_eq!(
+            s.snapshot().stopped.as_deref(),
+            Some("Shared budget cannot fund pending work.")
+        );
+        let mut s = swarm(tasks(1));
+        s.restrict_budget(Budget { calls: 0, micros: 0 }, 1);
+        assert_eq!(s.snapshot().stopped.as_deref(), Some("Shared budget exhausted."));
+    }
+
+    #[test]
+    fn dropping_the_swarm_cancels_live_leases() {
+        let mut s = swarm(tasks(2));
+        let leases = s.dispatch(0);
+        drop(s);
+        assert!(leases.iter().all(Lease::cancelled));
+    }
+
+    #[test]
+    fn assign_prefers_exact_matches_and_abstains_on_ambiguity() {
+        let need = Task::new("x", Role::Data, "proof").need;
+        let exact = Profile { skills: vec![need.clone()], performance: 0 };
+        let wild = Profile {
+            skills: vec![Capability { provider: "*".into(), ..need.clone() }],
+            performance: 9,
+        };
+        assert_eq!(assign(&need, true, [(0, &wild), (1, &exact)]), Match::Exact(1));
+        assert_eq!(assign(&need, true, [(0, &wild)]), Match::Scored(0));
+        assert_eq!(assign(&need, false, [(1, &exact)]), Match::Abstain);
+        assert_eq!(assign(&need, true, std::iter::empty()), Match::NeedsPlanner);
+    }
+
+    #[test]
+    fn the_website_plan_has_32_tasks_and_starts_with_one() {
+        let mut s = Swarm::website("p", "r", Budget::default()).unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap.tasks.len(), 32);
+        assert!(snap.assigned <= MAX_AGENTS);
+        let first = s.dispatch(0);
+        assert_eq!(first.iter().map(|l| l.task).collect::<Vec<_>>(), vec![0]);
+    }
+}

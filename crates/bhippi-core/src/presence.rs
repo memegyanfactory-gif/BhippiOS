@@ -687,3 +687,317 @@ fn place(options: &Layout<'_>, point: Point, tips: &[Rect], placed: &[Marker]) -
     }
     best
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCOPE: Scope = Scope { project: 1, run: 1 };
+    const BROWSER: Surface = Surface::Browser { session: 1, tab: 1 };
+
+    fn binding(surface: Surface) -> Binding {
+        Binding { scope: SCOPE, surface, revision: 1 }
+    }
+
+    fn target(surface: Surface) -> Target {
+        let anchor = match surface {
+            Surface::Desktop { .. } => Anchor::Desktop { window: 1, screen_px: [10, 10] },
+            _ => Anchor::Browser { frame: 1, element: 1 },
+        };
+        Target { binding: binding(surface), anchor }
+    }
+
+    fn agent(id: Id) -> Agent {
+        Agent {
+            id,
+            name: format!("Agent {id}"),
+            role: "Code".into(),
+            workstream: "ui".into(),
+            job: "cards".into(),
+        }
+    }
+
+    fn event(agent: Id, sequence: u64, at_ms: u64, state: State, action: Action) -> Event {
+        Event {
+            scope: SCOPE,
+            agent,
+            sequence,
+            at_ms,
+            change: 1,
+            action,
+            state,
+            target: Some(target(BROWSER)),
+        }
+    }
+
+    fn presence(agents: &[Id]) -> Presence {
+        let mut p = Presence::new(SCOPE, NonZeroU64::new(1_000).unwrap());
+        for &id in agents {
+            p.register(agent(id)).unwrap();
+        }
+        p
+    }
+
+    fn feed(p: &mut Presence, e: Event, now: u64) -> Result<(), Reject> {
+        p.ingest(e, now, |_| true, |_| {})
+    }
+
+    fn options(view: View, surface: Surface) -> Layout<'static> {
+        Layout {
+            binding: binding(surface),
+            view,
+            viewport: Rect { origin: [0.0, 0.0], size: [800.0, 600.0] },
+            cell: [60.0, 20.0],
+            reserved: &[],
+            reduced_motion: false,
+            owner: None,
+            projection_epoch: 0,
+        }
+    }
+
+    #[test]
+    fn registration_caps_at_fifty_and_keeps_badges() {
+        let mut p = presence(&[]);
+        for id in 0..MAX_AGENTS as Id {
+            p.register(agent(id)).unwrap();
+        }
+        assert_eq!(p.register(agent(999)), Err(Reject::Capacity));
+        let mut renamed = agent(0);
+        renamed.job = "table".into();
+        assert!(p.register(renamed).is_ok(), "reassignment is not a new slot");
+        feed(&mut p, event(0, 1, 0, State::Working, Action::Edit), 0).unwrap();
+        let frame =
+            p.layout(&options(View::Team, BROWSER), None, |_| Some([100.0, 100.0])).unwrap();
+        assert_eq!(frame.roster[0].badge, "01");
+        assert_eq!(frame.roster[0].agent.job, "table");
+    }
+
+    #[test]
+    fn ingest_rejects_foreign_unknown_stale_and_invalid_events() {
+        let mut p = presence(&[1]);
+        let mut foreign = event(1, 1, 0, State::Working, Action::Observe);
+        foreign.scope.project = 2;
+        assert_eq!(feed(&mut p, foreign, 0), Err(Reject::Scope));
+        let mut foreign_target = event(1, 1, 0, State::Working, Action::Observe);
+        foreign_target.target.as_mut().unwrap().binding.scope.run = 9;
+        assert_eq!(feed(&mut p, foreign_target, 0), Err(Reject::Scope));
+        assert_eq!(
+            feed(&mut p, event(7, 1, 0, State::Working, Action::Observe), 0),
+            Err(Reject::UnknownAgent)
+        );
+        assert_eq!(
+            feed(&mut p, event(1, 1, 50, State::Working, Action::Observe), 10),
+            Err(Reject::Stale),
+            "events from the future are rejected"
+        );
+        let mut wrong_anchor = event(1, 1, 0, State::Working, Action::Observe);
+        wrong_anchor.target.as_mut().unwrap().anchor = Anchor::Editor { bytes: 0..4 };
+        assert_eq!(feed(&mut p, wrong_anchor, 0), Err(Reject::InvalidTarget));
+        feed(&mut p, event(1, 5, 10, State::Working, Action::Observe), 10).unwrap();
+        assert_eq!(
+            feed(&mut p, event(1, 5, 11, State::Working, Action::Observe), 11),
+            Err(Reject::Stale),
+            "a repeated sequence is dropped"
+        );
+        assert_eq!(
+            feed(&mut p, event(1, 6, 9, State::Working, Action::Observe), 11),
+            Err(Reject::Stale),
+            "time cannot go backwards"
+        );
+    }
+
+    #[test]
+    fn mobile_anchors_must_fit_the_frame() {
+        let mut p = presence(&[1]);
+        let mobile = Surface::Mobile { session: 1, app: 1, preview: false };
+        let mut e = event(1, 1, 0, State::Working, Action::Observe);
+        e.target = Some(Target {
+            binding: binding(mobile),
+            anchor: Anchor::Mobile {
+                size: [100, 200],
+                scale_milli: 1000,
+                quarter_turns: 0,
+                insets: [0, 10, 0, 10],
+                start: [50, 50],
+                gesture: Gesture::Swipe { end: [50, 250] },
+            },
+        });
+        assert_eq!(feed(&mut p, e.clone(), 0), Err(Reject::InvalidTarget));
+        if let Some(Target { anchor: Anchor::Mobile { gesture, .. }, .. }) = e.target.as_mut() {
+            *gesture = Gesture::Swipe { end: [50, 150] };
+        }
+        assert_eq!(feed(&mut p, e, 0), Ok(()));
+    }
+
+    #[test]
+    fn a_stale_target_is_parked_but_its_state_is_kept() {
+        let mut p = presence(&[1]);
+        let mut delivered = None;
+        p.ingest(
+            event(1, 1, 0, State::Verified, Action::Verify),
+            0,
+            |_| false,
+            |e| delivered = Some(e.clone()),
+        )
+        .unwrap();
+        let delivered = delivered.expect("accepted events are delivered");
+        assert!(delivered.target.is_none());
+        let frame =
+            p.layout(&options(View::Team, BROWSER), None, |_| Some([100.0, 100.0])).unwrap();
+        assert!(frame.batch.markers.is_empty());
+        assert_eq!(frame.roster.len(), 1);
+        assert_eq!(frame.roster[0].marker, None);
+        assert_eq!(frame.roster[0].last_verified, Some(1));
+        assert!(frame.roster[0].accessible_label.contains("No current target"));
+    }
+
+    #[test]
+    fn events_expire_and_idle_frames_do_no_work() {
+        let mut p = presence(&[1]);
+        assert!(!p.begin_frame(0), "nothing to draw yet");
+        feed(&mut p, event(1, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        assert_eq!(p.next_expiry_ms(), Some(1_000));
+        assert!(p.begin_frame(500));
+        assert!(!p.begin_frame(600), "no change means no redraw");
+        assert!(p.begin_frame(1_000), "expiry redraws once");
+        assert_eq!(p.next_expiry_ms(), None);
+        let frame = p.layout(&options(View::Team, BROWSER), None, |_| Some([1.0, 1.0])).unwrap();
+        assert!(frame.roster.is_empty());
+        p.remove(1);
+        assert!(p.begin_frame(1_001));
+    }
+
+    #[test]
+    fn team_view_groups_nearby_agents_and_keeps_every_row() {
+        let mut p = presence(&[1, 2]);
+        feed(&mut p, event(1, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        feed(&mut p, event(2, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        let frame =
+            p.layout(&options(View::Team, BROWSER), None, |_| Some([200.0, 200.0])).unwrap();
+        assert_eq!(frame.batch.markers.len(), 1);
+        assert_eq!(frame.batch.markers[0].grouped, vec![2]);
+        assert!(frame.batch.markers[0].label.ends_with(" +1"));
+        assert_eq!(frame.roster.len(), 2);
+        assert!(frame.roster.iter().all(|r| r.marker == Some(0)));
+    }
+
+    #[test]
+    fn swarm_view_places_callouts_without_collisions() {
+        let ids: Vec<Id> = (1..=20).collect();
+        let mut p = presence(&ids);
+        for &id in &ids {
+            feed(&mut p, event(id, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        }
+        let stop = [Rect { origin: [380.0, 0.0], size: [40.0, 40.0] }];
+        let mut opts = options(View::Swarm, BROWSER);
+        opts.reserved = &stop;
+        let frame = p.layout(&opts, None, |_| Some([400.0, 60.0])).unwrap();
+        let markers = &frame.batch.markers;
+        assert_eq!(markers.len(), 20, "no agent is silently hidden");
+        for (i, a) in markers.iter().enumerate() {
+            assert!(!a.callout.overlaps(stop[0]), "the Stop control stays clear");
+            assert!(markers[i + 1..].iter().all(|b| !a.callout.overlaps(b.callout)));
+            assert_eq!(a.label.len(), 2, "swarm labels are two-character badges");
+        }
+    }
+
+    #[test]
+    fn owner_editor_and_verified_markers_look_different() {
+        let mut p = presence(&[1, 2, 3]);
+        feed(&mut p, event(1, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        feed(&mut p, event(2, 1, 0, State::Working, Action::Edit), 0).unwrap();
+        feed(&mut p, event(3, 1, 0, State::Verified, Action::Verify), 0).unwrap();
+        let mut opts = options(View::Swarm, BROWSER);
+        opts.owner = Some(1);
+        let mut n: f32 = 0.0;
+        let frame = p
+            .layout(&opts, None, |_| {
+                n += 200.0;
+                Some([n, 300.0])
+            })
+            .unwrap();
+        let by = |id| frame.batch.markers.iter().find(|m| m.agent == id).unwrap();
+        assert_eq!((by(1).shape, by(1).tone), (Shape::Hollow, Tone::SolidGreen));
+        assert_eq!((by(2).shape, by(2).tone), (Shape::Brackets, Tone::Mint));
+        assert!(by(2).pulse);
+        assert_eq!((by(3).shape, by(3).tone), (Shape::Check, Tone::Mint));
+        assert!(by(3).success);
+        opts.reduced_motion = true;
+        let calm = p.layout(&opts, None, |_| Some([300.0, 300.0])).unwrap();
+        assert!(calm.batch.markers.iter().all(|m| !m.pulse && !m.success));
+    }
+
+    #[test]
+    fn the_desktop_owner_accents_the_real_cursor() {
+        let desktop = Surface::Desktop { desktop: 1 };
+        let mut p = presence(&[1]);
+        let mut e = event(1, 1, 0, State::Working, Action::Select);
+        e.target = Some(target(desktop));
+        feed(&mut p, e, 0).unwrap();
+        let mut opts = options(View::Focus(1), desktop);
+        opts.owner = Some(1);
+        let frame = p.layout(&opts, None, |_| Some([100.0, 100.0])).unwrap();
+        assert_eq!(frame.batch.markers[0].shape, Shape::SystemAccent);
+    }
+
+    #[test]
+    fn focus_view_draws_one_agent_and_lists_all() {
+        let mut p = presence(&[1, 2]);
+        feed(&mut p, event(1, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        feed(&mut p, event(2, 1, 0, State::Blocked, Action::Observe), 0).unwrap();
+        let frame =
+            p.layout(&options(View::Focus(1), BROWSER), None, |_| Some([100.0, 100.0])).unwrap();
+        assert_eq!(frame.batch.markers.len(), 1);
+        assert_eq!(frame.batch.markers[0].agent, 1);
+        assert_eq!(frame.roster.len(), 2, "a blocked agent stays in the roster");
+        assert!(State::Blocked.needs_attention());
+    }
+
+    #[test]
+    fn points_outside_the_viewport_and_other_surfaces_are_not_drawn() {
+        let mut p = presence(&[1]);
+        feed(&mut p, event(1, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        let off = p.layout(&options(View::Team, BROWSER), None, |_| Some([900.0, 10.0])).unwrap();
+        assert!(off.batch.markers.is_empty());
+        let other = Surface::Browser { session: 1, tab: 2 };
+        let elsewhere =
+            p.layout(&options(View::Team, other), None, |_| Some([10.0, 10.0])).unwrap();
+        assert!(elsewhere.batch.markers.is_empty());
+        let mut foreign = options(View::Team, BROWSER);
+        foreign.binding.scope.project = 5;
+        assert!(matches!(p.layout(&foreign, None, |_| None), Err(Reject::Scope)));
+    }
+
+    #[test]
+    fn unchanged_frames_have_no_dirty_rects() {
+        let mut p = presence(&[1]);
+        feed(&mut p, event(1, 1, 0, State::Working, Action::Observe), 0).unwrap();
+        let opts = options(View::Team, BROWSER);
+        let first = p.layout(&opts, None, |_| Some([100.0, 100.0])).unwrap();
+        assert!(!first.batch.dirty.is_empty());
+        let batch = first.batch;
+        let second = p.layout(&opts, Some(&batch), |_| Some([100.0, 100.0])).unwrap();
+        assert!(second.batch.dirty.is_empty());
+        let batch = second.batch;
+        p.remove(1);
+        let third = p.layout(&opts, Some(&batch), |_| Some([100.0, 100.0])).unwrap();
+        assert_eq!(third.batch.dirty.len(), 1, "the removed marker's area is repainted");
+    }
+
+    #[test]
+    fn mobile_frames_are_letterboxed_not_stretched() {
+        let pane = Rect { origin: [0.0, 0.0], size: [200.0, 100.0] };
+        assert_eq!(pane.mobile_point([100, 100], [0, 0]), Some([50.0, 0.0]));
+        assert_eq!(pane.mobile_point([100, 100], [99, 99]), Some([149.0, 99.0]));
+        assert_eq!(pane.mobile_point([100, 100], [100, 0]), None);
+    }
+
+    #[test]
+    fn protocol_events_map_to_states() {
+        let running = AgentEvent::Status { status: ChatStatus::Running };
+        assert_eq!(protocol_state(&running), Some(State::Working));
+        assert_eq!(protocol_state(&AgentEvent::TurnInterrupted), Some(State::Cancelled));
+        let error = AgentEvent::Status { status: ChatStatus::Error };
+        assert_eq!(protocol_state(&error), Some(State::Failed));
+    }
+}
