@@ -22,6 +22,7 @@ pub mod http;
 pub mod mobile;
 pub mod rpc;
 mod scripts;
+pub mod team;
 pub mod tools;
 
 pub use approvals::{ApprovalAnswer, ApprovalPrompt, Approvals};

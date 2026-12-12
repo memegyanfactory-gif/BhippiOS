@@ -18,6 +18,7 @@ use crate::orchestrator::Budget;
 pub const ENABLED_KEY: &str = "subchats.enabled";
 pub const MAX_CHILDREN_KEY: &str = "subchats.max_children";
 pub const MAX_DEPTH_KEY: &str = "subchats.max_depth";
+pub const TEAM_KEY: &str = "subchats.team_runs";
 /// Sub-chats one chat may have open at once unless the user changes it.
 pub const DEFAULT_MAX_CHILDREN: usize = 4;
 /// How deep sub-chats may nest (a sub-chat's sub-chat is depth 2).
@@ -32,11 +33,19 @@ pub struct SubChatSettings {
     pub enabled: bool,
     pub max_children: usize,
     pub max_depth: usize,
+    /// "Team runs": agents get `subchat_team`, which runs a task graph on
+    /// sub-chats through [`crate::swarm`]. Off unless the user turns it on.
+    pub team: bool,
 }
 
 impl Default for SubChatSettings {
     fn default() -> Self {
-        Self { enabled: true, max_children: DEFAULT_MAX_CHILDREN, max_depth: DEFAULT_MAX_DEPTH }
+        Self {
+            enabled: true,
+            max_children: DEFAULT_MAX_CHILDREN,
+            max_depth: DEFAULT_MAX_DEPTH,
+            team: false,
+        }
     }
 }
 
@@ -53,13 +62,15 @@ impl SubChatSettings {
             enabled: get(ENABLED_KEY).is_none_or(|v| v != "off"),
             max_children: limit(MAX_CHILDREN_KEY, DEFAULT_MAX_CHILDREN),
             max_depth: limit(MAX_DEPTH_KEY, DEFAULT_MAX_DEPTH),
+            team: get(TEAM_KEY).is_some_and(|v| v == "on"),
         }
     }
 
     pub fn save(&self, store: &Store) -> bhippi_store::Result<()> {
         store.set_setting(ENABLED_KEY, if self.enabled { "on" } else { "off" })?;
         store.set_setting(MAX_CHILDREN_KEY, &self.max_children.to_string())?;
-        store.set_setting(MAX_DEPTH_KEY, &self.max_depth.to_string())
+        store.set_setting(MAX_DEPTH_KEY, &self.max_depth.to_string())?;
+        store.set_setting(TEAM_KEY, if self.team { "on" } else { "off" })
     }
 }
 
@@ -482,7 +493,7 @@ mod tests {
     fn settings_round_trip_and_clamp() {
         let store = Store::open_in_memory().unwrap();
         assert_eq!(SubChatSettings::load(&store), SubChatSettings::default());
-        let chosen = SubChatSettings { enabled: false, max_children: 7, max_depth: 1 };
+        let chosen = SubChatSettings { enabled: false, max_children: 7, max_depth: 1, team: true };
         chosen.save(&store).unwrap();
         assert_eq!(SubChatSettings::load(&store), chosen);
         store.set_setting(MAX_CHILDREN_KEY, "0").unwrap();
@@ -543,7 +554,8 @@ mod tests {
 
     #[test]
     fn the_guide_names_the_tools_and_limits() {
-        let text = guide(&SubChatSettings { enabled: true, max_children: 3, max_depth: 1 });
+        let text =
+            guide(&SubChatSettings { enabled: true, max_children: 3, max_depth: 1, team: false });
         for needle in
             ["subchat_spawn", "subchat_wait", "subchat_send", "worktree", "3 open", "1 deep"]
         {

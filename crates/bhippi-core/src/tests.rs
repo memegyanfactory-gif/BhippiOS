@@ -2764,7 +2764,7 @@ fn spawning_stops_at_the_switch_depth_count_and_tree_budget() {
         other => panic!("expected a refusal with {words:?}, got {other:?}"),
     };
 
-    save(subchats::SubChatSettings { enabled: true, max_children: 2, max_depth: 2 });
+    save(subchats::SubChatSettings { enabled: true, max_children: 2, max_depth: 2, team: false });
     let a = hub.spawn_subchat(subchat(&root, "a", true)).unwrap();
     hub.spawn_subchat(subchat(&root, "b", true)).unwrap();
     refused(hub.spawn_subchat(subchat(&root, "c", true)), "the limit (2)");

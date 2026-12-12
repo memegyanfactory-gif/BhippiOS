@@ -158,6 +158,8 @@ pub trait ChatOps: Send + Sync {
     /// Starts a sub-chat under `parent_chat_id` (its agent asked for it).
     fn spawn_subchat(&self, parent_chat_id: &str, args: SubChatArgs) -> Result<ChatInfo, String>;
     fn set_team_role(&self, _chat: &str, _role: &'static str) {}
+    /// Stops the chat's current turn (a team run was stopped).
+    fn interrupt(&self, _chat: &str) {}
     fn team_role(&self, _chat: &str) -> Option<&'static str> {
         None
     }
@@ -320,9 +322,10 @@ pub fn peer_lines(me: &str, peers: &[PeerInfo], others: usize, page: usize) -> S
 /// The chat tools over any [`ChatOps`].
 pub struct ChatTools {
     ops: Arc<dyn ChatOps>,
+    teams: crate::team::Teams,
 }
 
-const TEAM_ROLES: [&str; 12] = [
+pub(crate) const TEAM_ROLES: [&str; 12] = [
     "Coordinator",
     "Research",
     "Design",
@@ -424,7 +427,7 @@ impl ChatTools {
         (fallback, Some(note))
     }
     pub fn new(ops: Arc<dyn ChatOps>) -> Self {
-        Self { ops }
+        Self { ops, teams: crate::team::Teams::default() }
     }
 
     fn peers_tool() -> Value {
@@ -629,6 +632,18 @@ impl ChatTools {
             "subchat_wait" => self.subchat_wait(me, args),
             _ => Err(format!("unknown tool {name}")),
         }
+    }
+
+    fn team(&self, caller: &Caller, args: &Value) -> Result<String, String> {
+        let me = caller.chat_id.as_deref().ok_or("subchat_team works only from a chat.")?;
+        if self.ops.is_orchestrator(me) {
+            return Err("The Orchestrator starts chats in projects with chat_spawn.".into());
+        }
+        let settings = self.ops.subchat_settings();
+        if !settings.enabled || !settings.team {
+            return Err("Team runs are off (Settings › Sub-chats › Team runs).".into());
+        }
+        self.teams.call(self.ops.as_ref(), me, args)
     }
 
     fn website_plan(&self, me: &str) -> Result<String, String> {
@@ -1094,9 +1109,14 @@ impl ToolSet for ChatTools {
         tools.extend(Self::awareness_tools());
         // Sub-chats while the user allows them; with them off, the reading
         // tools only for a chat that still has sub-chats.
-        let spawn = self.ops.subchat_settings().enabled;
+        let settings = self.ops.subchat_settings();
+        let spawn = settings.enabled;
         if spawn || !self.ops.subchats(chat).is_empty() {
             tools.extend(Self::subchat_tools(spawn, true));
+        }
+        // Team runs only when the user turned them on (Settings › Sub-chats).
+        if spawn && settings.team {
+            tools.push(crate::team::tool());
         }
         tools
     }
@@ -1122,6 +1142,7 @@ impl ToolSet for ChatTools {
             },
             _ if AWARENESS.contains(&name) => self.aware(caller, name, args),
             _ if SUBCHAT_TOOLS.contains(&name) => self.subchat(caller, name, args),
+            "subchat_team" => self.team(caller, args),
             _ if ORCHESTRATION.contains(&name) => self.orchestrate(caller, name, args),
             _ => return None,
         };
@@ -1622,6 +1643,10 @@ impl ChatOps for CoreChatOps {
 
     fn set_team_role(&self, chat: &str, role: &'static str) {
         self.hub.set_team_role(chat, role);
+    }
+
+    fn interrupt(&self, chat: &str) {
+        self.hub.interrupt(chat);
     }
 
     fn team_role(&self, chat: &str) -> Option<&'static str> {
@@ -2535,6 +2560,102 @@ mod tests {
         assert_eq!(second.lines().count(), 3, "{second}");
         let (_, third) = call(&s.tools, &me, "peers", json!({ "page": 3 }));
         assert!(third.ends_with("There is no page 3; pages 1 to 2."), "{third}");
+    }
+
+    /// Plan SW01–SW08: a chat hands Bhippi a task list; the scheduler runs it on
+    /// real (echo) sub-chats in dependency order, one writer per file, with the
+    /// lead's evidence or an independent reviewer before a task counts as done.
+    #[test]
+    fn a_team_run_drives_sub_chats_through_the_scheduler() {
+        let s = setup();
+        let me = user_chat(&s);
+        let me_id = me.chat_id.clone().unwrap();
+        s.store.lock().unwrap().set_chat_status(&me_id, ChatStatus::Running).unwrap();
+        let listed = s.tools.list(&me);
+        assert!(!names(&listed).contains(&"subchat_team"), "off by default");
+        let (error, text) = call(&s.tools, &me, "subchat_team", json!({ "action": "status" }));
+        assert!(error && text.contains("Team runs are off"), "{text}");
+        s.store.lock().unwrap().set_setting(bhippi_core::subchats::TEAM_KEY, "on").unwrap();
+        assert!(names(&s.tools.list(&me)).contains(&"subchat_team"));
+
+        let (error, text) = call(
+            &s.tools,
+            &me,
+            "subchat_team",
+            json!({ "action": "start", "tasks": [{ "title": "B", "brief": "x", "after": [0] }] }),
+        );
+        assert!(error && text.contains("after may only name earlier tasks"), "{text}");
+
+        let tasks = json!([
+            { "title": "Write A", "brief": "Do A", "files": ["src/a.rs"] },
+            { "title": "Write B", "brief": "Do B", "after": [0], "files": ["src\\a.rs"] },
+            { "title": "Write C", "brief": "Do C", "review": true, "role": "Integration" },
+        ]);
+        let (error, text) =
+            call(&s.tools, &me, "subchat_team", json!({ "action": "start", "tasks": tasks }));
+        assert!(!error, "{text}");
+        assert!(text.contains("#0 Write A — working in"), "{text}");
+        assert!(text.contains("#1 Write B — waiting"), "{text}");
+        assert!(text.contains("#2 Write C — working in"), "{text}");
+        let (error, text) =
+            call(&s.tools, &me, "subchat_team", json!({ "action": "start", "tasks": tasks }));
+        assert!(error && text.contains("already going"), "{text}");
+
+        let wait = |s: &Setup| {
+            let (error, text) = call(&s.tools, &me, "subchat_wait", json!({ "timeout_s": 5 }));
+            assert!(!error, "{text}");
+        };
+        wait(&s);
+        let (_, text) = call(&s.tools, &me, "subchat_team", json!({ "action": "status" }));
+        assert!(text.contains("#0 Write A — waiting for your check"), "{text}");
+        assert!(text.contains("#2 Write C — being reviewed by"), "{text}");
+        assert!(text.contains("#1 Write B — waiting"), "B waits for A: {text}");
+
+        let (error, text) = call(
+            &s.tools,
+            &me,
+            "subchat_team",
+            json!({ "action": "check", "task": 0, "ok": true, "evidence": " " }),
+        );
+        assert!(error && text.contains("needs evidence"), "{text}");
+        let (error, text) = call(
+            &s.tools,
+            &me,
+            "subchat_team",
+            json!({ "action": "check", "task": 0, "ok": true, "evidence": "cargo test: 3 passed" }),
+        );
+        assert!(!error, "{text}");
+        assert!(text.contains("#0 Write A — verified"), "{text}");
+        assert!(text.contains("#1 Write B — working in"), "B starts once A is verified: {text}");
+
+        wait(&s);
+        let (_, text) = call(&s.tools, &me, "subchat_team", json!({ "action": "status" }));
+        assert!(text.contains("#1 Write B — waiting for your check"), "{text}");
+        // The echo reviewer never says VERIFIED, so the review fails the task.
+        assert!(text.contains("#2 Write C — failed — Review:"), "{text}");
+
+        let (_, text) = call(
+            &s.tools,
+            &me,
+            "subchat_team",
+            json!({ "action": "check", "task": 1, "ok": false, "evidence": "B is empty" }),
+        );
+        assert!(text.contains("#1 Write B — working in"), "one retry: {text}");
+        let (_, text) = call(&s.tools, &me, "subchat_team", json!({ "action": "stop" }));
+        assert!(text.contains("Stopped: Stopped by the lead."), "{text}");
+        assert!(text.contains("#1 Write B — cancelled"), "{text}");
+        assert!(text.contains("(peak 2)"), "{text}");
+
+        let open = s.tools.ops.subchats(&me_id).iter().filter(|e| e.depth == 1).count();
+        assert!(open <= 3, "idle sub-chats are reused, not respawned: {open}");
+        let roles: Vec<_> = s
+            .tools
+            .ops
+            .subchats(&me_id)
+            .iter()
+            .filter_map(|e| s.tools.ops.team_role(&e.chat.id))
+            .collect();
+        assert!(roles.contains(&"Review"), "{roles:?}");
     }
 
     #[test]

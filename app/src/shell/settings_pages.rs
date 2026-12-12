@@ -412,6 +412,7 @@ impl Shell {
             }
         };
         let enabled = settings.enabled;
+        let team = settings.team;
         section(
             "Sub-chats",
             [
@@ -447,6 +448,15 @@ impl Shell {
                         cx,
                         move |this, n, cx| save(|s, v| s.max_depth = v, n)(this, cx),
                     ),
+                ),
+                setting_row(
+                    "Team runs",
+                    "Agents may hand Bhippi a task list (subchat_team). Bhippi runs it on \
+                     sub-chats, at most five at once, in dependency order, one writer per \
+                     file, and waits for a check before a task counts as done.",
+                    toggle("subchats-team", team).on_click(cx.listener(move |this, _, _, cx| {
+                        save(|s, v| s.team = v == 1, usize::from(!team))(this, cx);
+                    })),
                 ),
             ],
         )
