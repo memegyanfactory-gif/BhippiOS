@@ -546,8 +546,16 @@ impl Workspace {
                     .gap_1()
                     .cursor_pointer()
                     .text_size(px(TEXT_UI))
-                    .child(div().min_w_0().ellipsis().child(task_label(&task.description)))
-                    .child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_faint))
+                    // The name takes the row's free width (`flex_1`): a name
+                    // sized by its own text kept a narrow, cut-off width
+                    // after the panel was made wider again.
+                    .child(div().flex_1().min_w_0().ellipsis().child(task_label(&task.description)))
+                    .child(
+                        icon(Icon::ChevronRight)
+                            .flex_none()
+                            .size(px(13.))
+                            .text_color(theme.text_faint),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if task_kind_is_agent(this, &open_chat, &open_id, cx) {
                             this.open_task(&open_chat, &open_id, window, cx);
@@ -709,9 +717,10 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .text_size(px(TEXT_UI))
-                .child(div().min_w_0().ellipsis().child(step.label.clone()))
-                .child(icon(Icon::ChevronRight).size(px(13.)).text_color(theme.text_faint))
-                .child(div().flex_1())
+                .child(div().flex_1().min_w_0().ellipsis().child(step.label.clone()))
+                .child(
+                    icon(Icon::ChevronRight).flex_none().size(px(13.)).text_color(theme.text_faint),
+                )
                 .child(time)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_task(&chat, &parent, window, cx);

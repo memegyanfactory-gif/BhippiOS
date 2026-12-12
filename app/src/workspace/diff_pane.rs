@@ -281,8 +281,10 @@ impl Workspace {
             }));
         body.style().restrict_scroll_to_axis = Some(true);
         let mut budget = MAX_ROWS;
+        let shown = self.diff_window(files.len(), &geo, window);
         for (ix, file) in files.iter().enumerate() {
-            body = body.child(self.render_file_diff(ix, file, &mut budget, &geo, theme, cx));
+            let cull = shown.as_ref().and_then(|w| w.get(ix).copied().flatten());
+            body = body.child(self.render_file_diff(ix, file, &mut budget, cull, &geo, theme, cx));
         }
         let vbar = bhippi_ui::scrollbar::for_handle(
             "diff-vbar",
@@ -581,11 +583,48 @@ impl Workspace {
     }
 
     /// A file's header row and, unless collapsed, its lines.
+    /// The part of each file's rows worth building now: from the files'
+    /// places in the last layout and the scroll, the band (in px from the
+    /// top of the file's block) around what is on screen. Rows outside it
+    /// become one empty spacer of the same height, so a long diff costs
+    /// a screenful per redraw. `None`: build everything (wrapped lines have
+    /// no fixed height; the first layout is not known yet).
+    fn diff_window(
+        &self,
+        files: usize,
+        geo: &Geometry,
+        window: &mut Window,
+    ) -> Option<Vec<Option<(f32, f32)>>> {
+        if geo.wrap {
+            return None;
+        }
+        let pane = self.diff_scroll.bounds();
+        let height = f32::from(pane.size.height);
+        if height <= 0. {
+            return None;
+        }
+        let top = -f32::from(self.diff_scroll.offset().y);
+        let tops: Vec<Option<f32>> = (0..files)
+            .map(|ix| self.diff_scroll.bounds_for_item(ix).map(|b| f32::from(b.top() - pane.top())))
+            .collect();
+        // Files moved since the last frame (a fold opened, a file collapsed):
+        // draw once more so the band matches where they are now.
+        if *self.changes.cull_tops.borrow() != tops {
+            self.changes.cull_tops.replace(tops.clone());
+            window.request_animation_frame();
+        }
+        // A screen above and below, so fast scrolling never shows a gap.
+        let (from, to) = (top - height, top + 2. * height);
+        Some(tops.into_iter().map(|t| t.map(|t| (from - t, to - t))).collect())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_file_diff(
         &self,
         ix: usize,
         file: &FileChange,
         budget: &mut usize,
+        cull: Option<(f32, f32)>,
         geo: &Geometry,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -670,8 +709,11 @@ impl Workspace {
             );
 
         let mut block = div().flex().flex_col().flex_none().w_full().child(header);
+        // The rows start under the header (the band is from the block's top).
+        let mut cull = cull.map(|(a, b)| (a - FILE_HEADER_H, b - FILE_HEADER_H));
         if self.changes.confirm_revert.as_ref().is_some_and(|f| f.path == file.path) {
             block = block.child(self.render_revert_confirm(file.clone(), theme, cx));
+            cull = None;
         }
         if collapsed {
             return block.into_any_element();
@@ -691,14 +733,18 @@ impl Workspace {
             }
             Some(Ok(diff)) => diff,
         };
-        block.child(self.render_lines(&file.path, lines, budget, geo, theme, cx)).into_any_element()
+        block
+            .child(self.render_lines(&file.path, lines, budget, cull, geo, theme, cx))
+            .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_lines(
         &self,
         path: &str,
         diff: &FileDiff,
         budget: &mut usize,
+        cull: Option<(f32, f32)>,
         geo: &Geometry,
         theme: &Theme,
         cx: &mut Context<Self>,
@@ -724,16 +770,34 @@ impl Workspace {
             .font_family(geo.mono.clone())
             .text_size(px(CODE_TEXT))
             .line_height(px(ROW_H));
+        // Rows outside the band are skipped (one spacer per run of them);
+        // their syntax state still carries on.
+        let mut band = Band { cull, y: 0., gap: 0. };
+        let skip = |ix: Option<usize>, state: &mut bhippi_ui::syntax::LineState| {
+            if let (Some(ix), Some(lang)) = (ix, language) {
+                bhippi_ui::syntax::highlight_line(&expand_tabs(&diff.lines[ix].text), lang, state);
+            }
+        };
         if self.changes.split {
             let split = split_rows(&diff.lines, &rows);
             let (mut left_state, mut right_state) = Default::default();
             for (shown, row) in split.iter().enumerate() {
                 if *budget == 0 {
+                    column = band.flush(column);
                     let rest = split.len() - shown;
                     column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
                     break;
                 }
                 *budget -= 1;
+                let h = if matches!(row, SplitRow::Fold { .. }) { FOLD_H } else { ROW_H };
+                if band.skip(h) {
+                    if let SplitRow::Pair { left, right } = *row {
+                        skip(left, &mut left_state);
+                        skip(right, &mut right_state);
+                    }
+                    continue;
+                }
+                column = band.flush(column);
                 column = column.child(match *row {
                     SplitRow::Pair { left, right } => {
                         paint.split_row(diff, left, right, &mut left_state, &mut right_state)
@@ -743,24 +807,33 @@ impl Workspace {
                     }
                 });
             }
-            return column.into_any_element();
+            return band.flush(column).into_any_element();
         }
 
         // Comments and strings that span lines carry on across shown rows.
         let mut syntax_state = bhippi_ui::syntax::LineState::default();
         for (shown, row) in rows.iter().enumerate() {
             if *budget == 0 {
+                column = band.flush(column);
                 let rest = rows.len() - shown;
                 column = column.child(note_row(&format!("{rest} more rows not shown"), theme));
                 break;
             }
             *budget -= 1;
+            let h = if matches!(row, Row::Fold { .. }) { FOLD_H } else { ROW_H };
+            if band.skip(h) {
+                if let Row::Line(ix) = *row {
+                    skip(Some(ix), &mut syntax_state);
+                }
+                continue;
+            }
+            column = band.flush(column);
             column = column.child(match *row {
                 Row::Line(ix) => paint.unified_row(diff, ix, &mut syntax_state),
                 Row::Fold { start, len } => self.fold_row(path, start, len, geo, theme, cx),
             });
         }
-        column.into_any_element()
+        band.flush(column).into_any_element()
     }
 
     /// The rows a file's diff shows now (folds the user opened stay open).
@@ -897,6 +970,38 @@ impl Geometry {
     /// (before sideways scrolling).
     pub fn column_x(&self, col: usize) -> f32 {
         TEXT_PAD_L + col as f32 * self.char_w
+    }
+}
+
+/// Which rows of a file are built: those inside `cull` (px from the top
+/// of the rows); the rest add up into spacers of the same height.
+struct Band {
+    cull: Option<(f32, f32)>,
+    /// Top of the next row.
+    y: f32,
+    /// Height of the skipped rows not yet put in as a spacer.
+    gap: f32,
+}
+
+impl Band {
+    /// Moves past a row `h` tall; true when it is outside the band.
+    fn skip(&mut self, h: f32) -> bool {
+        let top = self.y;
+        self.y += h;
+        let out = self.cull.is_some_and(|(from, to)| top + h < from || top > to);
+        if out {
+            self.gap += h;
+        }
+        out
+    }
+
+    /// Puts in the spacer for the rows skipped so far.
+    fn flush(&mut self, column: gpui::Div) -> gpui::Div {
+        if self.gap <= 0. {
+            return column;
+        }
+        let gap = std::mem::take(&mut self.gap);
+        column.child(div().flex_none().w_full().h(px(gap)))
     }
 }
 

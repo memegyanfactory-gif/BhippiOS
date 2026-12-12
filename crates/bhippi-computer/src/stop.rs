@@ -91,6 +91,13 @@ impl StopCause {
             Self::Other(why) => why.clone(),
         }
     }
+
+    /// The user only took the mouse back (moved it, clicked, used the
+    /// wheel): computer use pauses for the chat, its turn goes on. Every
+    /// other cause is a hard stop that also ends the chat's turn.
+    pub fn is_takeover(&self) -> bool {
+        matches!(self, Self::MovedMouse | Self::Clicked | Self::Scrolled)
+    }
 }
 
 /// Watches input while an agent is in control and says when the user takes over.
@@ -313,5 +320,23 @@ mod tests {
         assert_eq!(StopCause::MovedMouse.reason(), "you moved the mouse");
         assert_eq!(StopCause::EscTwice.reason(), "you pressed Esc twice");
         assert_eq!(StopCause::Other("x".into()).reason(), "x");
+    }
+
+    #[test]
+    fn mouse_use_is_a_takeover_and_the_rest_are_hard_stops() {
+        for cause in [StopCause::MovedMouse, StopCause::Clicked, StopCause::Scrolled] {
+            assert!(cause.is_takeover(), "{cause:?}");
+            // Reads naturally after "Paused: ".
+            assert!(cause.reason().starts_with("you "), "{cause:?}");
+        }
+        for cause in [
+            StopCause::EscTwice,
+            StopCause::StopButton,
+            StopCause::StopPhrase,
+            StopCause::TurnedOff,
+            StopCause::Other("the stop watch could not start".into()),
+        ] {
+            assert!(!cause.is_takeover(), "{cause:?}");
+        }
     }
 }

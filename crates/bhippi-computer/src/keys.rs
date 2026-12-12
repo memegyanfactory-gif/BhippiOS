@@ -112,6 +112,39 @@ pub fn parse(keys: &str) -> Result<Vec<Combo>, String> {
     Ok(combos)
 }
 
+/// Parses modifiers held during a click or scroll ("ctrl+shift"; shift,
+/// ctrl, alt, win). Empty text is no modifiers.
+pub fn parse_modifiers(text: &str) -> Result<Vec<u16>, String> {
+    let mut held = Vec::new();
+    for name in text.split('+').map(|n| n.trim().to_ascii_lowercase()) {
+        if name.is_empty() {
+            continue;
+        }
+        match modifier(&name) {
+            Some(code) if !held.contains(&code) => held.push(code),
+            Some(_) => {}
+            None => {
+                return Err(format!(
+                    "Unknown modifier \"{name}\" in \"{text}\": use shift, ctrl, alt or win."
+                ));
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// "Ctrl+Shift+" for the replies ("" for none).
+pub fn modifiers_label(held: &[u16]) -> String {
+    held.iter()
+        .map(|code| match *code {
+            SHIFT => "Shift+",
+            CONTROL => "Ctrl+",
+            ALT => "Alt+",
+            _ => "Win+",
+        })
+        .collect()
+}
+
 /// Combos Windows reserves or that lock the user out.
 fn is_blocked(combo: &Combo) -> bool {
     let has = |k: u16| combo.keys.contains(&k);
@@ -148,5 +181,18 @@ mod tests {
         assert!(parse("ctrl+alt+delete").is_err());
         assert!(parse("win+l").is_err());
         assert!(parse(&"a ".repeat(21)).is_err());
+    }
+
+    #[test]
+    fn click_modifiers_parse() {
+        assert_eq!(parse_modifiers(""), Ok(vec![]));
+        assert_eq!(parse_modifiers("ctrl"), Ok(vec![CONTROL]));
+        assert_eq!(parse_modifiers("Ctrl+Shift"), Ok(vec![CONTROL, SHIFT]));
+        assert_eq!(parse_modifiers(" alt + win "), Ok(vec![ALT, WIN]));
+        assert_eq!(parse_modifiers("shift+shift"), Ok(vec![SHIFT]));
+        assert!(parse_modifiers("ctrl+a").unwrap_err().contains("\"a\""));
+        assert!(parse_modifiers("hyper").is_err());
+        assert_eq!(modifiers_label(&[CONTROL, SHIFT]), "Ctrl+Shift+");
+        assert_eq!(modifiers_label(&[]), "");
     }
 }

@@ -2,7 +2,8 @@
 //!
 //! - [`guard`] and [`keys`]: computer use's pure rules (Esc Esc, the
 //!   allow-list or any app, target checks, downloads and program runs,
-//!   coordinate scaling, key combos).
+//!   coordinate scaling, key combos); [`look`]: what the agent sees (zoom
+//!   regions, the pointer marker, waiting for the screen to settle).
 //! - [`stop`]: when the user takes the PC back (real input versus Bhippi's own).
 //! - [`Controller`]: agents' computer use (screenshots, mouse, keyboard)
 //!   behind those rules, with an "in control" overlay (a green glow round
@@ -16,6 +17,7 @@ pub mod apps;
 pub mod glow;
 pub mod guard;
 pub mod keys;
+pub mod look;
 pub mod stop;
 
 #[cfg(windows)]

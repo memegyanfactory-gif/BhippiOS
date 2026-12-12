@@ -22,10 +22,13 @@ use crate::guard::{self, Act, ActionError, AllowList, EscStop, Policy, Refusal, 
 use crate::overlay::Overlay;
 use crate::stop::{JITTER_PX, RawKind, StopCause, StopDetector};
 
-/// Longest screenshot edge sent to the agent.
-pub const SHOT_EDGE: u32 = 1280;
-/// The overlay goes away after this long without an action.
-const IDLE: Duration = Duration::from_secs(45);
+/// Longest screenshot edge sent to the agent (safe for every vision model
+/// Bhippi runs); smaller screens are never upscaled.
+pub const SHOT_EDGE: u32 = 1568;
+/// The overlay goes away after this long without an action (an agent that
+/// went quiet mid-turn; a finished turn hands control back at once, see
+/// [`Controller::release`]).
+const IDLE: Duration = Duration::from_secs(12);
 /// Esc presses this soon after our own input are ours, not the user's
 /// (only used when the hooks could not be installed).
 const QUIET: Duration = Duration::from_millis(200);
@@ -71,11 +74,14 @@ impl ComputerConfig {
 pub enum ComputerEvent {
     /// An agent took control (the overlay is up).
     Controlling { run: String },
-    /// Control ended on its own (no actions for a while).
+    /// Control ended without a stop: no actions for a while, or the run
+    /// handed it back ([`Controller::release`]).
     Released,
     /// The user stopped it ("you moved the mouse"); that chat may not use
-    /// the computer again until the user allows it.
-    Stopped { run: String, reason: String },
+    /// the computer again until the user allows it. `takeover`: the user
+    /// only took the mouse (a pause, see [`StopCause::is_takeover`]); else a
+    /// hard stop (Stop, Esc twice, the stop phrase) that also ends the turn.
+    Stopped { run: String, reason: String, takeover: bool },
     /// The user allowed a stopped chat again.
     Allowed { run: String },
 }
@@ -94,6 +100,8 @@ pub struct Screenshot {
 struct State {
     /// Stopped chats and why.
     revoked: HashMap<String, String>,
+    /// The stopped chats of `revoked` whose stop was a takeover (paused).
+    takeovers: HashSet<String>,
     active: Option<String>,
     last_action: Option<Instant>,
     /// The latest screenshot's size, per run.
@@ -106,6 +114,18 @@ struct State {
     grants: HashSet<(String, Risky)>,
     /// When the user last used the mouse while the agent only looked.
     user_active_at: Option<Instant>,
+}
+
+impl State {
+    /// Why `run` may not act: it was stopped, or the user took over.
+    fn refusal(&self, run: &str) -> Option<Refusal> {
+        let why = self.revoked.get(run)?.clone();
+        Some(if self.takeovers.contains(run) {
+            Refusal::TookOver(why)
+        } else {
+            Refusal::Stopped(why)
+        })
+    }
 }
 
 /// After the user's own mouse use, the agent waits this long before acting.
@@ -178,7 +198,11 @@ impl Controller {
 
     /// Lets a stopped chat use the computer again. False when it was not stopped.
     pub fn reallow(&self, run: &str) -> bool {
-        let was = self.state().revoked.remove(run).is_some();
+        let was = {
+            let mut state = self.state();
+            state.takeovers.remove(run);
+            state.revoked.remove(run).is_some()
+        };
         if was {
             let _ = self.inner.events.try_send(ComputerEvent::Allowed { run: run.into() });
         }
@@ -198,19 +222,45 @@ impl Controller {
 
     /// Stops the run in control: lets go of held keys and buttons, hides
     /// the overlay and refuses that chat until the user allows it again.
+    /// A takeover ([`StopCause::is_takeover`]) pauses it the same way; the
+    /// event says which kind it was.
     pub fn stop_cause(&self, cause: StopCause) -> bool {
         let reason = cause.reason();
+        let takeover = cause.is_takeover();
         let run = {
             let mut state = self.state();
             let Some(run) = state.active.take() else { return false };
             state.revoked.insert(run.clone(), reason.clone());
+            if takeover {
+                state.takeovers.insert(run.clone());
+            } else {
+                state.takeovers.remove(&run);
+            }
             state.grants.retain(|(r, _)| *r != run);
             state.armed = false;
             run
         };
         control::release_held();
         self.overlay(false);
-        let _ = self.inner.events.try_send(ComputerEvent::Stopped { run, reason });
+        let _ = self.inner.events.try_send(ComputerEvent::Stopped { run, reason, takeover });
+        true
+    }
+
+    /// The run hands control back (its turn ended): the overlay goes away
+    /// at once and anything held is let go, without blocking the chat.
+    /// False when `run` was not in control.
+    pub fn release(&self, run: &str) -> bool {
+        {
+            let mut state = self.state();
+            if state.active.as_deref() != Some(run) {
+                return false;
+            }
+            state.active = None;
+            state.armed = false;
+        }
+        control::release_held();
+        self.overlay(false);
+        let _ = self.inner.events.try_send(ComputerEvent::Released);
         true
     }
 
@@ -250,8 +300,8 @@ impl Controller {
         let now = Instant::now();
         let (newly, watch) = {
             let mut state = self.state();
-            if let Some(why) = state.revoked.get(run) {
-                return Err(Refusal::Stopped(why.clone()));
+            if let Some(refusal) = state.refusal(run) {
+                return Err(refusal);
             }
             let busy = state.active.as_deref().is_some_and(|other| other != run)
                 && state.last_action.is_some_and(|t| now.saturating_duration_since(t) < IDLE);
@@ -431,7 +481,8 @@ impl Controller {
             Some((r, size)) if r == run => *size,
             _ => return Err(Refusal::NeedScreenshot),
         };
-        guard::to_screen((x, y), shot, (0, 0), control::primary_size()).ok_or(Refusal::OffScreen)
+        guard::to_screen((x, y), shot, (0, 0), control::primary_size())
+            .ok_or(Refusal::OffScreen(shot.0, shot.1))
     }
 
     /// The window an action lands in, checked against the policy.
@@ -593,7 +644,86 @@ impl Controller {
     }
 
     fn stopped_refusal(&self, run: &str) -> Refusal {
-        let why = self.state().revoked.get(run).cloned();
-        Refusal::Stopped(why.unwrap_or_else(|| "the user took over".into()))
+        let refusal = self.state().refusal(run);
+        refusal.unwrap_or_else(|| Refusal::Stopped("the user took over".into()))
+    }
+}
+
+#[cfg(test)]
+mod stop_release_tests {
+    use super::*;
+
+    /// A controller with computer use on and `run` in control (no overlay,
+    /// no watch thread, no input sent).
+    fn in_control(run: &str) -> Controller {
+        let controller = Controller::new(|| ComputerConfig { enabled: true, ..Default::default() });
+        {
+            let mut state = controller.state();
+            state.active = Some(run.into());
+            state.armed = true;
+            state.last_action = Some(Instant::now());
+        }
+        controller
+    }
+
+    #[test]
+    fn release_ends_control_without_blocking() {
+        let controller = in_control("a");
+        let events = controller.events();
+        assert!(!controller.release("b"), "another run is not in control");
+        assert_eq!(controller.controlling().as_deref(), Some("a"));
+        assert!(controller.release("a"));
+        assert_eq!(controller.controlling(), None);
+        assert!(!controller.state().armed);
+        assert!(!controller.is_revoked("a"), "a release never blocks the chat");
+        assert_eq!(controller.state().refusal("a"), None);
+        assert_eq!(events.try_recv(), Ok(ComputerEvent::Released));
+        // Nothing left to release.
+        assert!(!controller.release("a"));
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_takeover_pauses_and_a_hard_stop_stops() {
+        let controller = in_control("a");
+        let events = controller.events();
+        assert!(controller.stop_cause(StopCause::MovedMouse));
+        assert_eq!(
+            events.try_recv(),
+            Ok(ComputerEvent::Stopped {
+                run: "a".into(),
+                reason: "you moved the mouse".into(),
+                takeover: true,
+            })
+        );
+        assert!(controller.is_revoked("a"), "a takeover blocks until resumed");
+        assert_eq!(
+            controller.stopped_refusal("a"),
+            Refusal::TookOver("you moved the mouse".into())
+        );
+        assert!(controller.stopped_refusal("a").to_string().contains("Ask the user"));
+        assert!(controller.reallow("a"));
+        assert_eq!(events.try_recv(), Ok(ComputerEvent::Allowed { run: "a".into() }));
+        assert_eq!(controller.state().refusal("a"), None);
+
+        controller.state().active = Some("a".into());
+        assert!(controller.stop_cause(StopCause::StopButton));
+        assert_eq!(
+            events.try_recv(),
+            Ok(ComputerEvent::Stopped {
+                run: "a".into(),
+                reason: "you pressed Stop".into(),
+                takeover: false,
+            })
+        );
+        assert_eq!(controller.stopped_refusal("a"), Refusal::Stopped("you pressed Stop".into()));
+        // A release after the stop changes nothing: the chat stays blocked.
+        assert!(!controller.release("a"));
+        assert!(controller.is_revoked("a"));
+    }
+
+    #[test]
+    fn control_ends_after_twelve_quiet_seconds() {
+        assert_eq!(IDLE, Duration::from_secs(12));
     }
 }

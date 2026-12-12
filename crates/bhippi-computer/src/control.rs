@@ -41,6 +41,12 @@ pub fn primary_size() -> (u32, u32) {
 /// A screenshot of the primary monitor scaled to `size`, as RGBA.
 pub fn capture_primary(size: (u32, u32)) -> Result<Vec<u8>, String> {
     let (sw, sh) = primary_size();
+    capture_rect(crate::look::Rect { x: 0, y: 0, width: sw, height: sh }, size)
+}
+
+/// A rectangle of the screen (screen pixels) scaled to `size`, as RGBA.
+pub fn capture_rect(rect: crate::look::Rect, size: (u32, u32)) -> Result<Vec<u8>, String> {
+    let (sx, sy, sw, sh) = (rect.x, rect.y, rect.width.max(1), rect.height.max(1));
     let (w, h) = (size.0.max(1) as i32, size.1.max(1) as i32);
     // SAFETY: GDI objects created here are released on every path below.
     unsafe {
@@ -74,8 +80,8 @@ pub fn capture_primary(size: (u32, u32)) -> Result<Vec<u8>, String> {
                     w,
                     h,
                     Some(screen),
-                    0,
-                    0,
+                    sx,
+                    sy,
                     sw as i32,
                     sh as i32,
                     SRCCOPY | CAPTUREBLT,
@@ -221,21 +227,51 @@ fn track(sent: &[INPUT]) {
 /// holds are left alone.
 pub fn release_held() -> usize {
     let held: Vec<Held> = std::mem::take(&mut *HELD.lock().unwrap_or_else(PoisonError::into_inner));
-    let ups: Vec<INPUT> = held
-        .iter()
-        .map(|h| match *h {
-            Held::Key(vk) => {
-                let flags = if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
-                key(vk, 0, flags | KEYEVENTF_KEYUP)
-            }
-            Held::Mouse(b) => mouse(button_flags(b).1, 0, 0, 0),
-        })
-        .collect();
+    let ups: Vec<INPUT> = held.iter().map(|h| up_input(*h)).collect();
     if !ups.is_empty() {
         // SAFETY: a slice of fully initialised inputs.
         unsafe { SendInput(&ups, std::mem::size_of::<INPUT>() as i32) };
     }
     held.len()
+}
+
+/// The input that lets go of a held key or button.
+fn up_input(held: Held) -> INPUT {
+    match held {
+        Held::Key(vk) => {
+            let flags = if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+            key(vk, 0, flags | KEYEVENTF_KEYUP)
+        }
+        Held::Mouse(b) => mouse(button_flags(b).1, 0, 0, 0),
+    }
+}
+
+/// Lets go of these keys and buttons, last first, if Bhippi still holds
+/// them (a stop may have let go of them already).
+fn let_go(items: &[Held]) -> Result<(), String> {
+    let ups: Vec<INPUT> = {
+        let held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+        items.iter().rev().filter(|h| held.contains(h)).map(|h| up_input(*h)).collect()
+    };
+    send(&ups)
+}
+
+/// Holds `modifiers` (virtual keys) down while `act` runs, then lets go of
+/// them on every path (an error, a stop, success).
+fn with_modifiers<T>(
+    modifiers: &[u16],
+    act: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    if modifiers.is_empty() {
+        return act();
+    }
+    let flag = |vk: u16| if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    let downs: Vec<INPUT> = modifiers.iter().map(|vk| key(*vk, 0, flag(*vk))).collect();
+    let held: Vec<Held> = modifiers.iter().map(|vk| Held::Key(*vk)).collect();
+    let result = send(&downs).and_then(|()| act());
+    let released = let_go(&held);
+    let value = result?;
+    released.map(|()| value)
 }
 
 /// Where the pointer is now.
@@ -316,16 +352,137 @@ pub fn ease_in_out(t: f32) -> f32 {
 /// Glides the pointer to a point (eased, a few hundred milliseconds at
 /// most) so the person watching can follow where the agent goes.
 fn glide_to(x: i32, y: i32) -> Result<(), String> {
-    let Some((sx, sy)) = cursor_pos() else { return jump_to(x, y) };
-    let (dx, dy) = ((x - sx) as f32, (y - sy) as f32);
+    glide_while(x, y, &|| true)
+}
+
+/// The points a glide from `from` to `to` passes, one per [`GLIDE_STEP`],
+/// ending exactly at `to`.
+pub fn glide_path(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let (dx, dy) = ((to.0 - from.0) as f32, (to.1 - from.1) as f32);
     let ms = glide_ms((dx * dx + dy * dy).sqrt());
     let steps = (ms / GLIDE_STEP.as_millis() as f32).ceil() as u32;
-    for i in 1..steps {
-        let e = ease_in_out(i as f32 / steps as f32);
-        jump_to(sx + (dx * e).round() as i32, sy + (dy * e).round() as i32)?;
-        std::thread::sleep(GLIDE_STEP);
+    let mut path: Vec<(i32, i32)> = (1..steps)
+        .map(|i| {
+            let e = ease_in_out(i as f32 / steps as f32);
+            (from.0 + (dx * e).round() as i32, from.1 + (dy * e).round() as i32)
+        })
+        .collect();
+    path.push(to);
+    path
+}
+
+/// Like [`glide_to`], checking `go_on` before each step.
+fn glide_while(x: i32, y: i32, go_on: &dyn Fn() -> bool) -> Result<(), String> {
+    let Some(start) = cursor_pos() else { return jump_to(x, y) };
+    let path = glide_path(start, (x, y));
+    let last = path.len() - 1;
+    for (i, (px, py)) in path.into_iter().enumerate() {
+        if !go_on() {
+            return Err("Stopped by the user.".into());
+        }
+        jump_to(px, py)?;
+        if i < last {
+            std::thread::sleep(GLIDE_STEP);
+        }
     }
-    jump_to(x, y)
+    Ok(())
+}
+
+/// One step of a drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stroke {
+    /// Move the pointer here.
+    To(i32, i32),
+    /// Press the button.
+    Down,
+    /// Let go of the button.
+    Up,
+}
+
+/// A drag as strokes: glide from the pointer (`start`) to `from`, press,
+/// glide to `to`, let go.
+pub fn drag_strokes(start: (i32, i32), from: (i32, i32), to: (i32, i32)) -> Vec<Stroke> {
+    let mut strokes: Vec<Stroke> =
+        glide_path(start, from).into_iter().map(|(x, y)| Stroke::To(x, y)).collect();
+    strokes.push(Stroke::Down);
+    strokes.extend(glide_path(from, to).into_iter().map(|(x, y)| Stroke::To(x, y)));
+    strokes.push(Stroke::Up);
+    strokes
+}
+
+/// Drags with `button` from one screen point to another. Checks `go_on`
+/// before every step; the button is let go of on every path (it is in
+/// [`HELD`] while down, so a stop lets go too).
+pub fn drag(
+    from: (i32, i32),
+    to: (i32, i32),
+    button: Button,
+    go_on: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let start = cursor_pos().unwrap_or(from);
+    let (press, _) = button_flags(button);
+    let mut down = false;
+    let mut result = Ok(());
+    for stroke in drag_strokes(start, from, to) {
+        if !go_on() {
+            result = Err("Stopped by the user.".to_string());
+            break;
+        }
+        let step = match stroke {
+            Stroke::To(x, y) => jump_to(x, y).map(|()| GLIDE_STEP),
+            Stroke::Down => {
+                // Hover first, so the app sees a press on what is under it.
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                down = true;
+                send(&[mouse(press, 0, 0, 0)]).map(|()| std::time::Duration::from_millis(80))
+            }
+            Stroke::Up => {
+                // Rest at the drop point so it registers before the release.
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                let released = let_go(&[Held::Mouse(button)]);
+                down &= released.is_err();
+                released.map(|()| std::time::Duration::ZERO)
+            }
+        };
+        match step {
+            Ok(pause) => std::thread::sleep(pause),
+            Err(err) => {
+                result = Err(err);
+                break;
+            }
+        }
+    }
+    if down {
+        let _ = let_go(&[Held::Mouse(button)]);
+    }
+    result
+}
+
+/// Holds a combo down for `hold` (checking `go_on` every few
+/// milliseconds), then lets go. The keys are in [`HELD`] while down.
+pub fn hold_while(
+    combo: &crate::keys::Combo,
+    hold: std::time::Duration,
+    go_on: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if !go_on() {
+        return Err("Stopped by the user.".into());
+    }
+    let flag = |vk: u16| if extended(vk) { KEYEVENTF_EXTENDEDKEY } else { KEYBD_EVENT_FLAGS(0) };
+    let downs: Vec<INPUT> = combo.keys.iter().map(|vk| key(*vk, 0, flag(*vk))).collect();
+    let held: Vec<Held> = combo.keys.iter().map(|vk| Held::Key(*vk)).collect();
+    let mut result = send(&downs);
+    let until = std::time::Instant::now() + hold;
+    while result.is_ok() && std::time::Instant::now() < until {
+        if !go_on() {
+            result = Err("Stopped by the user.".into());
+            break;
+        }
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        std::thread::sleep(left.min(std::time::Duration::from_millis(20)));
+    }
+    let released = let_go(&held);
+    result.and(released)
 }
 
 /// Moves the pointer to a point on the primary monitor (gliding there).
@@ -353,28 +510,47 @@ impl Button {
 
 /// Moves to a point and clicks `count` times.
 pub fn click(x: i32, y: i32, button: Button, count: u32) -> Result<(), String> {
-    let (down, up) = match button {
-        Button::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
-        Button::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
-        Button::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
-    };
+    click_with(x, y, button, count, &[])
+}
+
+/// Like [`click`], holding `modifiers` (virtual keys) for the clicks only.
+pub fn click_with(
+    x: i32,
+    y: i32,
+    button: Button,
+    count: u32,
+    modifiers: &[u16],
+) -> Result<(), String> {
+    let (down, up) = button_flags(button);
     glide_to(x, y)?;
     // A short settle so hover effects and tooltips catch up, then each
     // click with a human gap (well inside the double-click time).
     std::thread::sleep(std::time::Duration::from_millis(40));
-    for n in 0..count.clamp(1, 3) {
-        if n > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(45));
+    let result = with_modifiers(modifiers, || {
+        for n in 0..count.clamp(1, 3) {
+            if n > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(45));
+            }
+            send(&[mouse(down, 0, 0, 0)])?;
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            send(&[mouse(up, 0, 0, 0)])?;
         }
-        send(&[mouse(down, 0, 0, 0)])?;
-        std::thread::sleep(std::time::Duration::from_millis(15));
-        send(&[mouse(up, 0, 0, 0)])?;
+        Ok(())
+    });
+    if result.is_err() {
+        // Never leave the button down after a failed click.
+        let _ = let_go(&[Held::Mouse(button)]);
     }
-    Ok(())
+    result
 }
 
 /// Scrolls at a point: `dy` notches down (negative: up), `dx` right.
 pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
+    scroll_with(x, y, dx, dy, &[])
+}
+
+/// Like [`scroll`], holding `modifiers` (virtual keys) for the wheel only.
+pub fn scroll_with(x: i32, y: i32, dx: i32, dy: i32, modifiers: &[u16]) -> Result<(), String> {
     glide_to(x, y)?;
     let mut inputs = Vec::new();
     if dy != 0 {
@@ -383,7 +559,7 @@ pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
     if dx != 0 {
         inputs.push(mouse(MOUSEEVENTF_HWHEEL, 0, 0, dx.clamp(-50, 50) * 120));
     }
-    send(&inputs)
+    with_modifiers(modifiers, || send(&inputs))
 }
 
 /// Types text as Unicode key presses (Enter for line breaks).
@@ -530,7 +706,33 @@ pub fn press_while(combos: &[crate::keys::Combo], go_on: &dyn Fn() -> bool) -> R
 
 #[cfg(test)]
 mod glide_tests {
-    use super::{ease_in_out, glide_ms};
+    use super::{Stroke, drag_strokes, ease_in_out, glide_ms, glide_path};
+
+    #[test]
+    fn a_drag_presses_glides_and_lets_go() {
+        let strokes = drag_strokes((0, 0), (100, 100), (400, 100));
+        let down = strokes.iter().position(|s| *s == Stroke::Down).unwrap();
+        // Glides to the start, presses there, glides to the end, lets go last.
+        assert_eq!(strokes[down - 1], Stroke::To(100, 100));
+        assert_eq!(strokes[strokes.len() - 2], Stroke::To(400, 100));
+        assert_eq!(strokes.last(), Some(&Stroke::Up));
+        assert_eq!(strokes.iter().filter(|s| **s == Stroke::Down).count(), 1);
+        assert_eq!(strokes.iter().filter(|s| **s == Stroke::Up).count(), 1);
+        // Several moves while held, each one further along.
+        let held: Vec<i32> = strokes[down + 1..strokes.len() - 1]
+            .iter()
+            .map(|s| match s {
+                Stroke::To(x, _) => *x,
+                other => panic!("{other:?} while held"),
+            })
+            .collect();
+        assert!(held.len() >= 5, "{held:?}");
+        assert!(held.windows(2).all(|w| w[0] <= w[1]), "{held:?}");
+        // Already at the start: no glide there, a press straight away.
+        let strokes = drag_strokes((100, 100), (100, 100), (102, 100));
+        assert_eq!(strokes, [Stroke::To(100, 100), Stroke::Down, Stroke::To(102, 100), Stroke::Up]);
+        assert_eq!(glide_path((5, 5), (5, 5)), [(5, 5)]);
+    }
 
     #[test]
     fn glides_are_short_and_eased() {

@@ -137,6 +137,9 @@ pub enum Refusal {
     Disabled,
     /// The user stopped computer use for this chat (why, e.g. "you moved the mouse").
     Stopped(String),
+    /// The user took the mouse back while this chat acted (why, e.g. "you
+    /// moved the mouse"): paused until they resume it.
+    TookOver(String),
     /// Another chat is in control right now.
     Busy,
     /// The user is using the mouse right now (before the agent acted).
@@ -147,7 +150,8 @@ pub enum Refusal {
     Password,
     Sensitive,
     NeedScreenshot,
-    OffScreen,
+    /// The point is outside the latest screenshot (its width and height).
+    OffScreen(u32, u32),
     /// A UAC prompt, Ctrl+Alt+Del or the lock screen is up.
     SecureDesktop,
 }
@@ -164,6 +168,12 @@ impl std::fmt::Display for Refusal {
                 f,
                 "The user stopped computer use ({why}). It stays off for this chat until they \
                  allow it again; do not retry. Tell the user what is left."
+            ),
+            Self::TookOver(why) => write!(
+                f,
+                "The user took the mouse ({why}). Computer use is paused for this chat until they \
+                 press Resume; do not retry. Ask the user before going on, and tell them what is \
+                 left."
             ),
             Self::Busy => write!(
                 f,
@@ -200,7 +210,13 @@ impl std::fmt::Display for Refusal {
                 f,
                 "Take computer_screenshot first: coordinates are pixels of the latest screenshot."
             ),
-            Self::OffScreen => write!(f, "That point is outside the latest screenshot."),
+            Self::OffScreen(w, h) => write!(
+                f,
+                "That point is outside the latest screenshot ({w}x{h}): x must be 0 to {}, y 0 \
+                 to {}.",
+                w.saturating_sub(1),
+                h.saturating_sub(1)
+            ),
             Self::SecureDesktop => write!(
                 f,
                 "A UAC prompt, Ctrl+Alt+Del or the lock screen is up. Windows lets no app act \
@@ -638,6 +654,14 @@ mod tests {
         assert_eq!(shot_size((3840, 2160), 1280), (1280, 720));
         assert_eq!(shot_size((1080, 1920), 1280), (720, 1280));
         assert_eq!(shot_size((1024, 768), 1280), (1024, 768), "never upscaled");
+        // The agent's edge (`SHOT_EDGE`, 1,568 px).
+        assert_eq!(shot_size((3840, 2160), 1568), (1568, 882));
+        assert_eq!(shot_size((2560, 1440), 1568), (1568, 882));
+        assert_eq!(shot_size((1920, 1080), 1568), (1568, 882));
+        assert_eq!(shot_size((1080, 1920), 1568), (882, 1568));
+        assert_eq!(shot_size((3440, 1440), 1568), (1568, 656));
+        assert_eq!(shot_size((1366, 768), 1568), (1366, 768), "never upscaled");
+        assert_eq!(shot_size((1568, 1000), 1568), (1568, 1000), "exactly the edge");
         let shot = (1280, 720);
         let screen = (3840, 2160);
         assert_eq!(to_screen((0., 0.), shot, (0, 0), screen), Some((1, 1)));
@@ -646,6 +670,8 @@ mod tests {
         assert_eq!(to_screen((1280., 10.), shot, (0, 0), screen), None);
         assert_eq!(to_screen((-1., 10.), shot, (0, 0), screen), None);
         assert_eq!(to_screen((f64::NAN, 10.), shot, (0, 0), screen), None);
+        let off = Refusal::OffScreen(1568, 882).to_string();
+        assert!(off.contains("1568x882") && off.contains("0 to 1567"), "{off}");
         assert_eq!(to_screen((10., 10.), (100, 100), (-1920, 0), (100, 100)), Some((-1910, 10)));
         assert_eq!(to_absolute((0, 0), (1920, 1080)), (0, 0));
         assert_eq!(to_absolute((1919, 1079), (1920, 1080)), (65535, 65535));

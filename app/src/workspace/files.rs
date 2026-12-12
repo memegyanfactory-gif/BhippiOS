@@ -3,8 +3,12 @@
 //! the folders holding them are marked in amber.
 
 use bhippi_ui::kit::Ellipsis as _;
+use std::cell::RefCell;
 use std::collections::HashSet;
+use std::hash::{BuildHasher as _, RandomState};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bhippi_editor::tasks::Task;
 use bhippi_editor::{EditorPanel, PanelEvent};
@@ -13,12 +17,15 @@ use bhippi_terminal::TabId;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::theme::{
     BUTTON_H, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, TOOLBAR_H, Theme,
-    mono_family,
+    active_theme, mono_family,
 };
 use bhippi_ui::{TextInput, TextInputEvent};
-use gpui::{AnyElement, AppContext as _, Context, Entity, Focusable, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, AppContext as _, Context, Entity, Focusable, UniformListScrollHandle, Window, div,
+    prelude::*, px, uniform_list,
+};
 
-use super::file_tree::{Tree, ancestors};
+use super::file_tree::{Tree, TreeRow, ancestors};
 use super::{PaneTab, Workspace};
 
 /// Files listed when walking a folder that is not a git repository.
@@ -72,6 +79,54 @@ pub struct BrowserState {
     /// path as opened, its full path and the viewer.
     pub model: Option<ShownModel>,
     generation: u64,
+    /// The rows last shown and what they were built from, so a redraw does
+    /// not walk the tree again.
+    rows: RefCell<Option<(RowsKey, Rc<Vec<TreeRow>>)>>,
+    /// The tree list's scroll (only the rows on screen are built).
+    list: UniformListScrollHandle,
+}
+
+/// What the tree's rows depend on: the listing, the open folders, the filter.
+#[derive(PartialEq, Eq)]
+struct RowsKey {
+    generation: u64,
+    listed: bool,
+    open: (usize, u64),
+    filter: String,
+}
+
+impl BrowserState {
+    /// The rows to draw, worked out again only when something they depend on changed.
+    fn tree_rows(&self, tree: &Tree, filter: &str) -> Rc<Vec<TreeRow>> {
+        // Order-independent fingerprint of the open folders.
+        let hasher = RandomStateOnce::get();
+        let open = self.open_dirs.iter().fold(0u64, |acc, d| acc ^ hasher.hash_one(d));
+        let key = RowsKey {
+            generation: self.generation,
+            listed: self.tree.is_some(),
+            open: (self.open_dirs.len(), open),
+            filter: filter.to_string(),
+        };
+        let mut cached = self.rows.borrow_mut();
+        if let Some((k, rows)) = cached.as_ref()
+            && *k == key
+        {
+            return rows.clone();
+        }
+        let rows = Rc::new(tree.rows(&self.open_dirs, filter));
+        *cached = Some((key, rows.clone()));
+        rows
+    }
+}
+
+/// One hasher for the whole run, so fingerprints compare across frames.
+struct RandomStateOnce;
+
+impl RandomStateOnce {
+    fn get() -> &'static RandomState {
+        static STATE: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
+        STATE.get_or_init(RandomState::new)
+    }
 }
 
 impl Workspace {
@@ -704,32 +759,42 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             None => tree_note("Listing files…", theme),
             Some(Err(message)) => tree_note(message, theme),
             Some(Ok(tree)) => {
-                let rows = tree.rows(&self.browser.open_dirs, &filter_text);
+                let rows = self.browser.tree_rows(tree, &filter_text);
                 if rows.is_empty() {
                     tree_note(
                         if filter_text.trim().is_empty() { "No files." } else { "No matches." },
                         theme,
                     )
                 } else {
-                    let changed: Vec<(&str, Change)> =
-                        self.changes.files().iter().map(|f| (f.path.as_str(), f.change)).collect();
-                    let active_path = match &self.browser.model {
-                        Some(m) => Some(m.path.clone()),
-                        None => self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path()),
-                    };
-                    let active = active_path.as_deref();
-                    let mut list = div().flex().flex_col().pb_2();
-                    for (ix, row) in rows.into_iter().enumerate() {
-                        let change = if row.is_dir {
-                            let prefix = format!("{}/", row.path);
-                            changed.iter().any(|(p, _)| p.starts_with(&prefix)).then_some(None)
-                        } else {
-                            changed.iter().find(|(p, _)| *p == row.path).map(|(_, c)| Some(*c))
-                        };
-                        list = list.child(self.render_tree_row(ix, row, change, active, theme, cx));
-                    }
-                    let tree = div().id("file-tree").size_full().overflow_y_scroll().child(list);
-                    super::panels::pane_scroll("file-tree", tree, theme, window, cx)
+                    let count = rows.len();
+                    let list = uniform_list(
+                        "file-tree",
+                        count,
+                        cx.processor(move |this, range: Range<usize>, window, cx| {
+                            let theme = active_theme(window, cx);
+                            this.render_file_tree_rows(&rows, range, &theme, cx)
+                        }),
+                    )
+                    .track_scroll(self.browser.list.clone())
+                    .size_full()
+                    .pb_2();
+                    let handle = self.browser.list.0.borrow().base_handle.clone();
+                    let bar = bhippi_ui::scrollbar::for_handle(
+                        "file-tree-vbar",
+                        bhippi_ui::scrollbar::Axis::Vertical,
+                        &handle,
+                        theme,
+                        window,
+                        cx,
+                    );
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .min_h_0()
+                        .child(list)
+                        .children(bar)
+                        .into_any_element()
                 }
             }
         };
@@ -752,12 +817,41 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .into_any_element()
     }
 
+    /// The tree rows in `range` (the ones on screen).
+    fn render_file_tree_rows(
+        &self,
+        rows: &[TreeRow],
+        range: Range<usize>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let changed: Vec<(&str, Change)> =
+            self.changes.files().iter().map(|f| (f.path.as_str(), f.change)).collect();
+        let active_path = match &self.browser.model {
+            Some(m) => Some(m.path.clone()),
+            None => self.browser.editor.as_ref().and_then(|e| e.read(cx).active_path()),
+        };
+        let active = active_path.as_deref();
+        range
+            .filter_map(|ix| rows.get(ix).map(|row| (ix, row.clone())))
+            .map(|(ix, row)| {
+                let change = if row.is_dir {
+                    let prefix = format!("{}/", row.path);
+                    changed.iter().any(|(p, _)| p.starts_with(&prefix)).then_some(None)
+                } else {
+                    changed.iter().find(|(p, _)| *p == row.path).map(|(_, c)| Some(*c))
+                };
+                self.render_tree_row(ix, row, change, active, theme, cx).into_any_element()
+            })
+            .collect()
+    }
+
     /// One tree row. `change` is `Some(None)` for a folder holding changes,
     /// `Some(Some(c))` for a changed file.
     fn render_tree_row(
         &self,
         ix: usize,
-        row: super::file_tree::TreeRow,
+        row: TreeRow,
         change: Option<Option<Change>>,
         active: Option<&str>,
         theme: &Theme,

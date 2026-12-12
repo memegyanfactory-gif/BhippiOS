@@ -96,7 +96,7 @@ impl Shell {
                             this.computer.since = Some(Instant::now());
                         }
                         ComputerEvent::Released => this.computer.controlling = None,
-                        ComputerEvent::Stopped { run, reason } => {
+                        ComputerEvent::Stopped { run, reason, takeover } => {
                             this.computer.controlling = None;
                             this.computer.last_stop = Some(reason.clone());
                             // "Stopped: you moved the mouse" in that chat.
@@ -106,10 +106,17 @@ impl Shell {
                                 AgentEvent::ComputerStopped { reason: reason.clone() },
                             );
                             this.error = Some(
-                                format!(
-                                    "Stopped: {reason}. Computer use stays off for that chat \
-                                     until you allow it again."
-                                )
+                                if takeover {
+                                    format!(
+                                        "Paused: {reason}. That chat waits until you allow \
+                                         computer use again."
+                                    )
+                                } else {
+                                    format!(
+                                        "Stopped: {reason}. Computer use stays off for that chat \
+                                         until you allow it again."
+                                    )
+                                }
                                 .into(),
                             );
                         }

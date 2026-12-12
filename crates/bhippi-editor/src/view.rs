@@ -168,6 +168,8 @@ pub struct CodeEditor {
     caret_on: bool,
     blink: Option<Task<()>>,
     blink_key: (u64, usize),
+    /// The blink stopped while the window was in the background.
+    blink_paused: bool,
     popup: Option<Popup>,
     /// Auto save's wait after the last edit (dropping it cancels it).
     auto_save: Option<Task<()>>,
@@ -210,6 +212,7 @@ impl CodeEditor {
             caret_on: true,
             blink: None,
             blink_key: (0, 0),
+            blink_paused: false,
             popup: None,
             auto_save: None,
         }
@@ -1110,19 +1113,28 @@ impl CodeEditor {
             return;
         }
         let key = (self.buffer.version(), self.buffer.primary().head);
-        if self.blink.is_some() && key == self.blink_key {
+        if self.blink.is_some() && key == self.blink_key && !self.blink_paused {
             return;
         }
         self.blink_key = key;
+        self.blink_paused = false;
         self.caret_on = true;
         self.blink = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(CARET_BLINK).await;
-                let alive = this.update(cx, |this, cx| {
-                    this.caret_on = !this.caret_on;
+                // Each blink redraws the window: none while Bhippi is in the
+                // background (the caret stays shown; it starts again on return).
+                let go_on = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.caret_on = !this.caret_on;
+                    } else {
+                        this.caret_on = true;
+                        this.blink_paused = true;
+                    }
                     cx.notify();
+                    !this.blink_paused
                 });
-                if alive.is_err() {
+                if !matches!(go_on, Ok(true)) {
                     break;
                 }
             }

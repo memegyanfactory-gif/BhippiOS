@@ -9,7 +9,10 @@
 //! "File not found" there. Opening the same file again shows it again; the
 //! column's width (drag its left edge) is remembered.
 
+use std::cell::RefCell;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use bhippi_editor::textfile::{self, Encoding, LineEnding};
 use bhippi_editor::{CodeEditor, EditorEvent, Lang, MoreMenu, Snippet};
@@ -18,13 +21,15 @@ use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::{self, Ellipsis as _, Segment};
 use bhippi_ui::markdown::{self, Block, MarkdownStyle};
 use bhippi_ui::steps::DetailLine;
+use bhippi_ui::syntax::{Language, LineState, Token, highlight_line};
 use bhippi_ui::theme::{
-    FONT_UI, ICON_SM, PANE_HEADER_H, PANEL_HEADER_PAD, RADIUS_SM, SPACE_SM, TEXT_META, TEXT_UI,
-    Theme, mono_family, mono_font,
+    FONT_UI, ICON_SM, PANE_HEADER_H, PANEL_HEADER_PAD, SPACE_SM, TEXT_META, TEXT_UI, Theme,
+    active_theme, mono_family, mono_font,
 };
 use gpui::{
     AnyElement, AppContext as _, ClipboardItem, Context, DragMoveEvent, Entity, FontWeight,
-    MouseButton, SharedString, Subscription, Window, actions, div, font, prelude::*, px, relative,
+    ListHorizontalSizingBehavior, MouseButton, SharedString, Subscription, UniformListScrollHandle,
+    Window, actions, div, font, prelude::*, px, relative, uniform_list,
 };
 
 use super::Workspace;
@@ -52,8 +57,6 @@ const ROW_H: f32 = 20.;
 /// Unchanged lines kept beside a change; longer runs fold.
 const CONTEXT: usize = 3;
 const MIN_FOLD: usize = 8;
-/// Diff rows drawn at most (the rest is counted).
-const MAX_ROWS: usize = 4000;
 /// Files kept open (unsaved ones are never dropped).
 const MAX_VIEWS: usize = 8;
 /// Bigger files are not loaded into the view (Open in editor instead).
@@ -144,6 +147,83 @@ pub struct FileView {
     unfolded: std::collections::HashSet<usize>,
     generation: u64,
     scroll: gpui::ScrollHandle,
+    /// Bumped whenever `diff` changes, so the cached rows are rebuilt.
+    diff_rev: u64,
+    /// The diff's rows and colours, worked out once per diff (and fold
+    /// change) instead of on every redraw.
+    diff_cache: RefCell<Option<Rc<DiffCache>>>,
+    /// The diff list's scroll (only the rows on screen are built).
+    diff_list: UniformListScrollHandle,
+}
+
+/// One diff line ready to draw: its text (tabs as spaces), syntax tokens,
+/// kind and line numbers.
+struct ShownLine {
+    text: SharedString,
+    tokens: Vec<(Range<usize>, Token)>,
+    kind: LineKind,
+    old: Option<u32>,
+    new: Option<u32>,
+}
+
+/// What the diff view draws, top to bottom, worked out once.
+struct DiffCache {
+    /// `(diff_rev, whole, folds opened)` it was built for.
+    key: (u64, bool, usize),
+    rows: Vec<Row>,
+    lines: Rc<Vec<ShownLine>>,
+    /// The row with the widest line: it sets the sideways scroll width.
+    widest_row: usize,
+    /// Whether the lines carry line numbers (a git diff) or not (the turn's).
+    numbered: bool,
+}
+
+impl DiffCache {
+    fn build(view: &FileView, diff: &FileDiff, old: Option<&DiffCache>) -> Self {
+        let key = (view.diff_rev, view.whole, view.unfolded.len());
+        // Colours only depend on the diff, not on the folds.
+        let lines = match old {
+            Some(old) if old.key.0 == view.diff_rev => old.lines.clone(),
+            _ => {
+                let language = Language::from_path(&view.abs.to_string_lossy());
+                let mut state = LineState::default();
+                Rc::new(
+                    diff.lines
+                        .iter()
+                        .map(|line| {
+                            let text = line.text.replace('\t', "    ");
+                            let tokens = match language {
+                                Some(lang) => highlight_line(&text, lang, &mut state),
+                                None => Vec::new(),
+                            };
+                            ShownLine {
+                                text: SharedString::from(text),
+                                tokens,
+                                kind: line.kind,
+                                old: line.old,
+                                new: line.new,
+                            }
+                        })
+                        .collect(),
+                )
+            }
+        };
+        let rows = if view.whole {
+            (0..diff.lines.len()).map(Row::Line).collect()
+        } else {
+            fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &view.unfolded)
+        };
+        let widest_row = rows
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, row)| match row {
+                Row::Line(ix) => lines[*ix].text.len(),
+                Row::Fold { .. } => 0,
+            })
+            .map_or(0, |(i, _)| i);
+        let numbered = diff.lines.iter().any(|l| l.old.is_some() || l.new.is_some());
+        Self { key, rows, lines, widest_row, numbered }
+    }
 }
 
 impl FileView {
@@ -164,7 +244,28 @@ impl FileView {
             unfolded: Default::default(),
             generation: 0,
             scroll: gpui::ScrollHandle::new(),
+            diff_rev: 0,
+            diff_cache: RefCell::new(None),
+            diff_list: UniformListScrollHandle::new(),
         }
+    }
+
+    fn set_diff(&mut self, diff: Result<FileDiff, String>, from_git: bool) {
+        self.diff = Some(diff);
+        self.diff_from_git = from_git;
+        self.diff_rev += 1;
+    }
+
+    /// The diff's rows, rebuilt only when the diff or its folds changed.
+    fn diff_rows(&self, diff: &FileDiff) -> Rc<DiffCache> {
+        let key = (self.diff_rev, self.whole, self.unfolded.len());
+        let mut cache = self.diff_cache.borrow_mut();
+        if let Some(c) = cache.as_ref().filter(|c| c.key == key) {
+            return c.clone();
+        }
+        let fresh = Rc::new(DiffCache::build(self, diff, cache.as_deref()));
+        *cache = Some(fresh.clone());
+        fresh
     }
 
     fn key(&self) -> String {
@@ -371,9 +472,7 @@ impl Workspace {
                 // change on disk asks nothing; the edits win until saved).
                 if this.file_views.views[ix].is_dirty(cx) {
                     if let Some((diff, from_git)) = diff {
-                        let view = &mut this.file_views.views[ix];
-                        view.diff = Some(diff);
-                        view.diff_from_git = from_git;
+                        this.file_views.views[ix].set_diff(diff, from_git);
                     }
                     cx.notify();
                     return;
@@ -394,8 +493,7 @@ impl Workspace {
                 let view = &mut this.file_views.views[ix];
                 view.content = content;
                 if let Some((diff, from_git)) = diff {
-                    view.diff = Some(diff);
-                    view.diff_from_git = from_git;
+                    view.set_diff(diff, from_git);
                 }
                 cx.notify();
             })
@@ -527,8 +625,7 @@ impl Workspace {
                 if let (Some(Ok(diff)), Some(view)) =
                     (diff, this.file_views.views.iter_mut().find(|v| v.key() == key))
                 {
-                    view.diff = Some(Ok(diff));
-                    view.diff_from_git = true;
+                    view.set_diff(Ok(diff), true);
                     cx.notify();
                 }
             })
@@ -1104,6 +1201,8 @@ impl Workspace {
 
     /// The diff: old and new line numbers, the line in its colours, long
     /// unchanged runs folded (a click opens one) unless the whole file is shown.
+    /// Only the rows on screen are built, from colours worked out once, so a
+    /// long file costs no more per redraw than a short one.
     fn render_file_diff_rows(
         &self,
         view: &FileView,
@@ -1111,117 +1210,7 @@ impl Workspace {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let rows: Vec<Row> = if view.whole {
-            (0..diff.lines.len()).map(Row::Line).collect()
-        } else {
-            fold_rows(&diff.lines, CONTEXT, MIN_FOLD, &view.unfolded)
-        };
-        let numbered = diff.lines.iter().any(|l| l.old.is_some() || l.new.is_some());
-        let language = bhippi_ui::syntax::Language::from_path(&view.abs.to_string_lossy());
-        let mut state = bhippi_ui::syntax::LineState::default();
-        let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { a, ..c };
-        let (add_bg, del_bg) = (tint(theme.diff_add, 0.11), tint(theme.diff_del, 0.11));
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .min_w_full()
-            .py(px(6.))
-            .font_family(mono_family(cx))
-            .text_size(px(12.));
-        for (shown, row) in rows.iter().enumerate() {
-            if shown >= MAX_ROWS {
-                column = column.child(fold_note(
-                    &format!("{} more lines not shown", rows.len() - shown),
-                    theme,
-                ));
-                break;
-            }
-            match *row {
-                Row::Line(ix) => {
-                    let line = &diff.lines[ix];
-                    let (bg, bar, sign) = match line.kind {
-                        LineKind::Added => (Some(add_bg), Some(theme.diff_add), "+"),
-                        LineKind::Removed => (Some(del_bg), Some(theme.diff_del), "\u{2212}"),
-                        LineKind::Context => (None, None, " "),
-                    };
-                    let text = line.text.replace('\t', "    ");
-                    let highlights =
-                        bhippi_ui::syntax::highlights(&text, language, &mut state, theme);
-                    let number = |n: Option<u32>| {
-                        div()
-                            .flex_none()
-                            .w(px(38.))
-                            .pr(px(6.))
-                            .text_right()
-                            .text_color(theme.text_faint)
-                            .child(n.map(|n| n.to_string()).unwrap_or_default())
-                    };
-                    let row = div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .h(px(ROW_H))
-                        .when_some(bg, |d, bg| d.bg(bg))
-                        .child(div().flex_none().w(px(3.)).h_full().when_some(bar, |d, c| d.bg(c)))
-                        .when(numbered, |d| d.child(number(line.old)).child(number(line.new)))
-                        .child(
-                            div()
-                                .flex_none()
-                                .w(px(16.))
-                                .pl(px(4.))
-                                .text_color(bar.unwrap_or(theme.text_faint))
-                                .child(sign),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .pr(px(16.))
-                                .whitespace_nowrap()
-                                .text_color(theme.text)
-                                .child(gpui::StyledText::new(text).with_highlights(highlights)),
-                        );
-                    column = column.child(row);
-                }
-                Row::Fold { start, len } => {
-                    let hover = theme.bg_active;
-                    column = column.child(
-                        div()
-                            .id(("file-view-fold", start))
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(8.))
-                            .h(px(26.))
-                            .pl(px(if numbered { 3. + 76. - 14. } else { 12. }))
-                            .bg(tint(theme.bg_raised, 0.55))
-                            .border_y_1()
-                            .border_color(theme.border)
-                            .font_family(FONT_UI)
-                            .text_size(px(TEXT_META))
-                            .text_color(theme.text_muted)
-                            .whitespace_nowrap()
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(
-                                icon(Icon::UnfoldVertical)
-                                    .size(px(13.))
-                                    .text_color(theme.text_faint),
-                            )
-                            .child(format!(
-                                "{len} unmodified line{}",
-                                if len == 1 { "" } else { "s" }
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(view) = this.file_views.active_mut() {
-                                    view.unfolded.insert(start);
-                                    cx.notify();
-                                }
-                            })),
-                    );
-                }
-            }
-        }
+        let cache = view.diff_rows(diff);
         let source = if view.card.proposed {
             "Proposed by the agent: not written yet"
         } else if view.diff_from_git {
@@ -1229,14 +1218,27 @@ impl Workspace {
         } else {
             "Changes made in this turn"
         };
+        let rows = cache.clone();
+        let list = uniform_list(
+            "file-view-diff",
+            cache.rows.len(),
+            cx.processor(move |_, range: Range<usize>, window, cx| {
+                let theme = active_theme(window, cx);
+                range.map(|ix| diff_row(&rows, ix, &theme, cx)).collect::<Vec<_>>()
+            }),
+        )
+        .with_width_from_item(Some(cache.widest_row))
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .track_scroll(view.diff_list.clone())
+        .flex_1()
+        .min_h_0()
+        .pt(px(6.));
         div()
-            .id("file-view-diff")
             .flex()
             .flex_col()
             .flex_1()
             .size_full()
-            .overflow_scroll()
-            .track_scroll(&view.scroll)
+            .min_h_0()
             .child(
                 div()
                     .flex_none()
@@ -1246,8 +1248,93 @@ impl Workspace {
                     .text_color(theme.text_faint)
                     .child(source),
             )
-            .child(column)
+            .child(list)
             .into_any_element()
+    }
+}
+
+/// One row of the side view's diff: a line, or a fold that opens on click.
+fn diff_row(
+    cache: &DiffCache,
+    ix: usize,
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    let tint = |c: gpui::Rgba, a: f32| gpui::Rgba { a, ..c };
+    let row = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .min_w_full()
+        .h(px(ROW_H))
+        .font_family(mono_family(cx))
+        .text_size(px(12.))
+        .whitespace_nowrap();
+    match cache.rows[ix] {
+        Row::Line(line_ix) => {
+            let line = &cache.lines[line_ix];
+            let (bg, bar, sign) = match line.kind {
+                LineKind::Added => (Some(tint(theme.diff_add, 0.11)), Some(theme.diff_add), "+"),
+                LineKind::Removed => {
+                    (Some(tint(theme.diff_del, 0.11)), Some(theme.diff_del), "\u{2212}")
+                }
+                LineKind::Context => (None, None, " "),
+            };
+            let number = |n: Option<u32>| {
+                div()
+                    .flex_none()
+                    .w(px(38.))
+                    .pr(px(6.))
+                    .text_right()
+                    .text_color(theme.text_faint)
+                    .child(n.map(|n| n.to_string()).unwrap_or_default())
+            };
+            let highlights: Vec<_> = line
+                .tokens
+                .iter()
+                .map(|(range, token)| (range.clone(), bhippi_ui::syntax::style(*token, theme)))
+                .collect();
+            row.when_some(bg, |d, bg| d.bg(bg))
+                .child(div().flex_none().w(px(3.)).h_full().when_some(bar, |d, c| d.bg(c)))
+                .when(cache.numbered, |d| d.child(number(line.old)).child(number(line.new)))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(16.))
+                        .pl(px(4.))
+                        .text_color(bar.unwrap_or(theme.text_faint))
+                        .child(sign),
+                )
+                .child(
+                    div().flex_none().pr(px(16.)).text_color(theme.text).child(
+                        gpui::StyledText::new(line.text.clone()).with_highlights(highlights),
+                    ),
+                )
+                .into_any_element()
+        }
+        Row::Fold { start, len } => {
+            let hover = theme.bg_active;
+            row.id(("file-view-fold", start))
+                .gap(px(8.))
+                .pl(px(if cache.numbered { 3. + 76. - 14. } else { 12. }))
+                .bg(tint(theme.bg_raised, 0.55))
+                .border_y_1()
+                .border_color(theme.border)
+                .font_family(FONT_UI)
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_muted)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon(Icon::UnfoldVertical).size(px(13.)).text_color(theme.text_faint))
+                .child(format!("{len} unmodified line{}", if len == 1 { "" } else { "s" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(view) = this.file_views.active_mut() {
+                        view.unfolded.insert(start);
+                        cx.notify();
+                    }
+                }))
+                .into_any_element()
+        }
     }
 }
 
@@ -1329,18 +1416,6 @@ fn note(text: &str, theme: &Theme) -> AnyElement {
         .text_size(px(TEXT_UI))
         .text_color(theme.text_muted)
         .child(text.to_string())
-        .into_any_element()
-}
-
-fn fold_note(text: &str, theme: &Theme) -> AnyElement {
-    div()
-        .px(px(12.))
-        .py(px(6.))
-        .rounded(px(RADIUS_SM))
-        .font_family(FONT_UI)
-        .text_size(px(TEXT_META))
-        .text_color(theme.text_faint)
-        .child(SharedString::from(text.to_string()))
         .into_any_element()
 }
 

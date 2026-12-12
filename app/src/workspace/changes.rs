@@ -42,6 +42,9 @@ pub struct ChangesState {
     /// How far the lines are scrolled sideways, in pixels (both halves of
     /// the side-by-side view together; line numbers stay put).
     pub hx: f32,
+    /// Where each file's block sat (px from the content's top) when the Diff
+    /// pane last built only the rows near the screen.
+    pub cull_tops: std::cell::RefCell<Vec<Option<f32>>>,
     /// Bumped per refresh, so a slow, older answer is ignored.
     generation: u64,
 }
