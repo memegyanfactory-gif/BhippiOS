@@ -253,6 +253,17 @@ pub fn turn_diff(lines: &[DetailLine]) -> FileDiff {
 }
 
 impl Workspace {
+    pub fn reveal_chat_file(&mut self, chat_id: &str, path: &str, cx: &mut Context<Self>) {
+        let dir = self.chat_folder(chat_id).unwrap_or_else(|| self.orchestrator_dir.clone());
+        let target = bhippi_ui::file_cards::resolve_path(path, Some(&dir));
+        if target.exists() {
+            crate::diagnostics::reveal(&target);
+        } else {
+            self.error = Some("This file could not be found.".into());
+            cx.notify();
+        }
+    }
+
     /// Opens a chat's file card in the side view: its path is resolved in
     /// the chat's working folder (the Orchestrator's folder for its chat).
     pub fn open_chat_file(&mut self, chat_id: &str, card: FileCard, cx: &mut Context<Self>) {

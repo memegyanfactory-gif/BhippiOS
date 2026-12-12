@@ -328,6 +328,7 @@ pub enum ChatViewEvent {
     /// A file card (or an edit step) was clicked: show the file in the
     /// side view (its changes, for an edit).
     OpenFile(crate::file_cards::FileCard),
+    RevealFile(String),
     /// A thumbnail was clicked: the full-screen viewer over the app window
     /// on every image of the chat, at `index`.
     OpenImage {
@@ -553,6 +554,7 @@ pub struct ChatView {
     /// Shows made-up limits (the smoke run): `set_limits` leaves them.
     limits_demo: bool,
     limits_focus: FocusHandle,
+    file_menu: Option<(String, gpui::Point<gpui::Pixels>)>,
     title_menu_open: bool,
     attach_menu_open: bool,
     /// The title's rename box while renaming.
@@ -717,6 +719,7 @@ impl ChatView {
             limits_open: false,
             limits_demo: false,
             limits_focus: cx.focus_handle(),
+            file_menu: None,
             title_menu_open: false,
             attach_menu_open: false,
             rename: None,
@@ -777,16 +780,98 @@ impl ChatView {
     /// Opens a local file link of a reply in the side view (like a file card).
     fn local_link_opener(cx: &mut Context<Self>) -> crate::markdown::LocalLinkFn {
         let view = cx.entity().downgrade();
-        std::rc::Rc::new(move |url: String, cx: &mut App| {
-            let card = crate::file_cards::FileCard {
-                path: url,
-                action: crate::file_cards::FileAction::Created,
-                counts: None,
-                lines: Vec::new(),
-                proposed: false,
-            };
-            let _ = view.update(cx, |_, cx| cx.emit(ChatViewEvent::OpenFile(card)));
+        std::rc::Rc::new(move |url: String, position, cx: &mut App| {
+            if let Some(position) = position {
+                let _ = view.update(cx, |this, cx| {
+                    this.file_menu = Some((url, position));
+                    cx.notify();
+                });
+                return;
+            }
+            let card = Self::link_card(url);
+            let _ = view.update(cx, |this, cx| {
+                // InteractiveText also receives mouse-up on a context click.
+                if this.file_menu.is_none() {
+                    cx.emit(ChatViewEvent::OpenFile(card));
+                }
+            });
         })
+    }
+
+    fn link_card(url: String) -> crate::file_cards::FileCard {
+        crate::file_cards::FileCard {
+            path: url,
+            action: crate::file_cards::FileAction::Created,
+            counts: None,
+            lines: Vec::new(),
+            proposed: false,
+        }
+    }
+
+    fn file_link_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (path, position) = self.file_menu.as_ref()?;
+        let hover = theme.bg_hover;
+        let menu = div()
+            .id("chat-file-menu")
+            .flex()
+            .flex_col()
+            .w(px(180.))
+            .p_1()
+            .bg(theme.panel)
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .shadow_md()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.file_menu = None;
+                cx.notify();
+            }))
+            .children(
+                [(Icon::FileText, "Open", false), (Icon::FolderOpen, "Show in Folder", true)]
+                    .into_iter()
+                    .map(|(symbol, label, reveal)| {
+                        let path = path.clone();
+                        div()
+                            .id(label)
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .h(px(30.))
+                            .rounded(px(RADIUS_SM))
+                            .cursor_pointer()
+                            .text_size(px(TEXT_UI))
+                            .text_color(theme.text)
+                            .hover(move |s| s.bg(hover))
+                            .child(icon(symbol).size(px(15.)).text_color(theme.text_muted))
+                            .child(label)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.file_menu = None;
+                                if reveal {
+                                    cx.emit(ChatViewEvent::RevealFile(path.clone()));
+                                } else {
+                                    cx.emit(ChatViewEvent::OpenFile(Self::link_card(path.clone())));
+                                }
+                                cx.notify();
+                            }))
+                    }),
+            );
+        Some(
+            div()
+                .absolute()
+                .size_0()
+                .child(
+                    gpui::deferred(
+                        gpui::anchored()
+                            .position(*position)
+                            .snap_to_window_with_margin(px(8.))
+                            .child(menu),
+                    )
+                    .with_priority(4),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The user's favourite models (keys from [`crate::favorite_key`]),
@@ -1857,6 +1942,8 @@ impl ChatView {
         {
             // Esc on a question or plan card goes back to the composer.
             self.focus_input(window, cx);
+        } else if self.file_menu.take().is_some() {
+            cx.notify();
         } else if self.menus.kind.is_some() {
             self.close_composer_menu(cx);
         } else if self.title_menu_open || self.attach_menu_open {
@@ -2099,9 +2186,20 @@ impl ChatView {
             Some(TranscriptItem::Subagents(group)) => {
                 group.task_ids.iter().any(|id| self.transcript.task(id).is_some())
             }
-            Some(TranscriptItem::Tool(_) | TranscriptItem::Thinking(_)) => {
-                activity::group_at(items, ix)
-                    .is_some_and(|group| group.start == ix && self.group_visible(group))
+            Some(item) if activity::is_step(item) => activity::group_at(items, ix)
+                .is_some_and(|group| group.start == ix && self.group_visible(group)),
+            Some(TranscriptItem::Approval(a))
+                if self
+                    .picker
+                    .choice()
+                    .is_some_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto) =>
+            {
+                !matches!(
+                    a.state,
+                    ApprovalState::Decided(
+                        ApprovalDecision::AllowOnce | ApprovalDecision::AllowAlways
+                    )
+                )
             }
             Some(_) => true,
             None => false,
@@ -2597,6 +2695,7 @@ impl Render for ChatView {
                 view.child(self.render_composer(&theme, window, cx))
             })
             .children(self.render_rewind_confirm(&theme, cx))
+            .children(self.file_link_menu(&theme, cx))
     }
 }
 
@@ -2970,6 +3069,30 @@ impl ChatView {
                 if message.text.trim().is_empty() {
                     return div().into_any_element();
                 }
+                let progress = message.message_id.starts_with("codex-progress:")
+                    && !message.text.contains('?')
+                    && !message.text.contains("](");
+                let summary = progress.then(|| {
+                    let key = message.message_id.clone();
+                    let open = self.expanded.contains(&key);
+                    let preview: String =
+                        message.text.lines().next().unwrap_or_default().chars().take(120).collect();
+                    let row = steps_view::activity_line(
+                        &key,
+                        div()
+                            .child(if open { "Progress".to_string() } else { preview })
+                            .into_any_element(),
+                        false,
+                        open,
+                        None,
+                        &theme,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, ix, cx)));
+                    (open, row)
+                });
+                if let Some((false, row)) = summary {
+                    return self.column_row(row.into_any_element(), top, last_row);
+                }
                 let id = format!("md-{}-{}", cx.entity_id(), message.message_id);
                 if !self.markdown.contains_key(&message.message_id) {
                     self.markdown.insert(message.message_id.clone(), StreamingMarkdown::default());
@@ -2990,7 +3113,12 @@ impl ChatView {
                     streaming: !message.done,
                     on_local_link: Some(Self::local_link_opener(cx)),
                 };
-                render_markdown(&id, parsed.blocks(), &style).into_any_element()
+                let body = render_markdown(&id, parsed.blocks(), &style).into_any_element();
+                if let Some((_, row)) = summary {
+                    div().flex().flex_col().gap_1().child(row).child(body).into_any_element()
+                } else {
+                    body
+                }
             }
             // A run of steps: one activity line (opening into its steps),
             // drawn at the run's first item.
@@ -3004,6 +3132,15 @@ impl ChatView {
                     Some(line) => line,
                     None => return div().into_any_element(),
                 }
+            }
+            TranscriptItem::Approval(_) if activity::is_step(item) => {
+                let Some(line) = activity::group_at(self.transcript.items(), ix)
+                    .filter(|group| group.start == ix)
+                    .and_then(|group| self.render_step_group(group, &theme, cx))
+                else {
+                    return div().into_any_element();
+                };
+                line
             }
             TranscriptItem::Approval(approval) => {
                 // A file edit shows the file's card, never its text.

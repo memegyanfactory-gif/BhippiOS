@@ -52,6 +52,10 @@ const BLIND: [&str; 12] = [
 
 /// Whether `agent_id`'s `model` (the CLI's default when `None`) takes images.
 pub fn has_vision(agent_id: &str, model: Option<&str>) -> bool {
+    with_image_support(agent_id, model, false)
+}
+
+pub(crate) fn with_image_support(agent_id: &str, model: Option<&str>, images: bool) -> bool {
     let agent = agent_id.to_lowercase();
     // Every Claude and Codex model takes images.
     if agent.starts_with("claude") || agent.starts_with("codex") || agent == "demo" {
@@ -61,6 +65,14 @@ pub fn has_vision(agent_id: &str, model: Option<&str>) -> bool {
         // The agent's own default model.
         return !matches!(agent.as_str(), "kimi" | "deepseek");
     };
+    // Prefer the model variant to a family name in the provider namespace.
+    let model = model.rsplit('/').next().unwrap_or(&model);
+    if ["-vision", "-vl", "multimodal", "glm-4.5v", "glm-4.6v"]
+        .iter()
+        .any(|tag| model.contains(tag))
+    {
+        return true;
+    }
     let bare = format!("{model}-");
     if model == "kimi-k2" || BLIND.iter().any(|b| bare.contains(b)) {
         return false;
@@ -69,7 +81,7 @@ pub fn has_vision(agent_id: &str, model: Option<&str>) -> bool {
         return true;
     }
     // Unknown models: the family's usual answer.
-    matches!(agent.as_str(), "gemini" | "grok" | "antigravity" | "opencode" | "fake")
+    images || matches!(agent.as_str(), "gemini" | "grok" | "antigravity" | "opencode" | "fake")
 }
 
 #[cfg(test)]
@@ -97,6 +109,14 @@ mod tests {
         assert!(!has_vision("opencode", Some("deepseek/deepseek-chat")));
         assert!(has_vision("opencode", Some("qwen/qwen2.5-vl-72b")));
         assert!(!has_vision("opencode", Some("qwen/qwen3-coder")));
+    }
+
+    #[test]
+    fn image_adapters_support_custom_models_but_not_known_text_models() {
+        assert!(with_image_support("custom", Some("vendor/custom-id"), true));
+        assert!(has_vision("custom", Some("vendor/glm-4.6v")));
+        assert!(!with_image_support("custom", Some("vendor/gpt-oss"), true));
+        assert!(!with_image_support("custom", Some("vendor/custom-id"), false));
     }
 
     #[test]

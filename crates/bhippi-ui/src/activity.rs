@@ -31,7 +31,11 @@ impl ToolGroup {
 /// Whether an item is a step of the agent's work that folds into one
 /// activity line with its neighbours: a tool call or a thinking block.
 pub fn is_step(item: &TranscriptItem) -> bool {
+    // Bypass receipts remain in history but must not split a run of commands.
     matches!(item, TranscriptItem::Tool(_) | TranscriptItem::Thinking(_))
+        || matches!(item, TranscriptItem::Approval(a)
+            if a.rule.as_deref() == Some(bhippi_protocol::BYPASS_RULE)
+                && a.state == crate::transcript::ApprovalState::Decided(bhippi_protocol::ApprovalDecision::AllowOnce))
 }
 
 /// The group the item at `ix` belongs to, if it is a step (a tool call or a
@@ -361,6 +365,36 @@ mod tests {
 
     const DIFF: &str =
         "--- a/tests.rs\n+++ b/tests.rs\n@@ -1,3 +1,5 @@\n fn a() {}\n-old\n+new\n+more\n+again\n";
+
+    #[test]
+    fn bypass_receipts_do_not_split_commands_or_hide_pending_requests() {
+        let start = |id: &str| AgentEvent::ToolStart {
+            tool_call_id: id.into(),
+            kind: ToolKind::Bash,
+            title: id.into(),
+            input: None,
+        };
+        let ask = |id: &str| AgentEvent::ApprovalRequest {
+            approval_id: id.into(),
+            tool_call_id: None,
+            kind: ToolKind::Bash,
+            title: "Run".into(),
+            detail: None,
+        };
+        let t = Transcript::from_events(&[
+            start("a"),
+            ask("1"),
+            AgentEvent::ApprovalAutoAllowed {
+                approval_id: "1".into(),
+                rule: bhippi_protocol::BYPASS_RULE.into(),
+            },
+            start("b"),
+            ask("2"),
+        ]);
+        assert_eq!(tool_groups(t.items()), [ToolGroup { start: 0, end: 3 }]);
+        assert!(matches!(t.items()[1], TranscriptItem::Approval(_)));
+        assert!(!is_step(&t.items()[3]));
+    }
 
     #[test]
     fn groups_cover_consecutive_tools_only() {

@@ -26,6 +26,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 | Area | Windows | macOS |
 |---|---|---|
+| Project CLI launcher, compact activity and selected rail tile | Offline smoke inspected 2026-12-12 | [unverified] |
 | App window, chat, agents, panes (GPUI) | Works | Not built (GPUI 0.2.2 has a macOS back end; port needed) |
 | Terminal (`portable-pty`) | Works | Not built (crate is cross-platform; shell detection is Windows-only) |
 | Browser pane (WebView2, DevTools automation) | Works | Not built — **biggest risk** (§3.2) |
@@ -239,6 +240,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | File / crate | Windows feature | macOS status |
 |---|---|---|
+| `app/src/workspace/terminal_pane.rs`, `file_view.rs` | Uses existing CLI resolution and file reveal helpers | Check executable discovery and Finder reveal [unverified] |
 | `app/src/instance.rs` | mutex, named pipe | not started |
 | `app/src/notify.rs` | WinRT toasts | not started |
 | `app/src/shell.rs`, `app/src/splash/overlay.rs`, `app/src/splash/win.rs` | HWND, DWM | not started |

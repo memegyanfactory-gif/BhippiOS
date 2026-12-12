@@ -344,7 +344,8 @@ struct Harness {
 fn harness(adapter: ScriptedAdapter) -> Harness {
     let mut store = Store::open_in_memory().unwrap();
     let project = store.add_project(r"D:\Projects\demo-app").unwrap();
-    let chat = store.create_chat(&project.id, "scripted").unwrap();
+    let agent = adapter.id;
+    let chat = store.create_chat(&project.id, agent).unwrap();
     let store: SharedStore = Arc::new(Mutex::new(store));
     let starts = adapter.starts.clone();
     let (core, updates) = Core::new(store.clone(), vec![Arc::new(adapter)]).unwrap();
@@ -352,7 +353,7 @@ fn harness(adapter: ScriptedAdapter) -> Harness {
     core.set_missing_cli_wait(Duration::from_millis(400));
     let target = ChatTarget {
         chat_id: chat.id,
-        agent_id: "scripted".into(),
+        agent_id: agent.into(),
         cwd: project.path.into(),
         settings: ChatSettings::default(),
     };
@@ -453,6 +454,29 @@ fn a_turn_reaches_the_ui_in_order_and_is_persisted_without_deltas() {
         lock(&h.store).native_session_id(&h.target.chat_id).unwrap().as_deref(),
         Some("native-1")
     );
+}
+
+#[test]
+fn codex_refreshes_changed_tools_between_turns() {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.id = "codex";
+    let h = harness(adapter);
+    let send = || {
+        h.send("hello");
+        h.collect_until(is_status(ChatStatus::Idle));
+    };
+    send();
+    h.core.set_guidance_provider(Some(Arc::new(|_| Some("computer_screenshot".into()))));
+    send();
+    send();
+    assert_eq!(lock(&h.starts).len(), 2);
+    h.core.set_guidance_provider(None);
+    send();
+    let starts = lock(&h.starts);
+    assert_eq!(starts.len(), 3);
+    assert_eq!(starts[1].resume_id.as_deref(), Some("native-1"));
+    assert!(starts[1].instructions.as_deref().unwrap().contains("computer_screenshot"));
+    assert_eq!(starts[2].instructions, starts[0].instructions);
 }
 
 #[test]
@@ -605,7 +629,12 @@ fn sessions_are_told_to_plan_unless_the_setting_is_off() {
     let h = harness(ScriptedAdapter::new(Script::Reply));
     h.send("go");
     h.collect_until(is_status(ChatStatus::Idle));
-    assert_eq!(lock(&h.starts)[0].instructions.as_deref(), Some(bhippi_protocol::PLAN_GUIDANCE));
+    // The plan line first (Codex looks for it there), then the standing
+    // "do what the user asked, the way they asked" line.
+    let expected =
+        format!("{}\n\n{}", bhippi_protocol::PLAN_GUIDANCE, bhippi_protocol::INTENT_GUIDANCE);
+    assert_eq!(lock(&h.starts)[0].instructions.as_deref(), Some(expected.as_str()));
+    assert!(expected.contains("change code only when they ask"));
     lock(&h.store).set_setting(crate::PLAN_TASKS_SETTING, "off").unwrap();
     assert!(!crate::plan_tasks_on(&lock(&h.store)));
     lock(&h.store).set_setting(crate::PLAN_TASKS_SETTING, "on").unwrap();

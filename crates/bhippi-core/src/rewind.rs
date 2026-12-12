@@ -293,7 +293,8 @@ impl ChatActor {
             },
         };
         match self.inner.start_session(&self.target, env).await {
-            Ok(handle) => {
+            Ok((handle, guidance)) => {
+                self.session_guidance = guidance;
                 self.session = Some(handle);
                 self.session_target = Some(self.target.clone());
                 self.account = account;

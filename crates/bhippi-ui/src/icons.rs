@@ -467,9 +467,11 @@ impl Icon {
             Self::Mic => {
                 r#"<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>"#
             }
-            Self::Terminal => r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#,
+            Self::Terminal => {
+                r#"<path d="M6 9l3 3-3 3m6 0h5"/><rect x="2" y="4" width="20" height="16" rx="3"/>"#
+            }
             Self::Folder => {
-                r#"<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
+                r#"<path d="M2.5 7V6a2 2 0 0 1 2-2H9l3 3h7.5a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2Z"/><path d="M3 10h18"/>"#
             }
             Self::FolderPlus => {
                 r#"<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>"#
@@ -536,7 +538,7 @@ impl Icon {
             Self::FoldVertical => r#"<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>"#,
             Self::UnfoldVertical => r#"<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>"#,
             Self::Laptop => {
-                r#"<rect width="16" height="11" x="4" y="5" rx="1.5"/><path d="M2 19h20"/>"#
+                r#"<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 18.5h20l-1.5 1.5h-17Z"/>"#
             }
             // A diamond, as Claude marks its subagents.
             Self::Agent => {
@@ -556,7 +558,7 @@ impl Icon {
                 r#"<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>"#
             }
             Self::Settings => {
-                r#"<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="6.5"/><path d="M12 3v2.5"/><path d="M12 18.5V21"/><path d="M3 12h2.5"/><path d="M18.5 12H21"/><path d="m5.6 5.6 1.8 1.8"/><path d="m16.6 16.6 1.8 1.8"/><path d="m5.6 18.4 1.8-1.8"/><path d="m16.6 7.4 1.8-1.8"/>"#
+                r#"<path d="M10 2.5h4l.6 2.4 2 .9 2.2-1.2 2.7 3-1.3 2 .6 2.4 1.2 1.2-1.6 3.7-2.5-.1-1.7 1.6-.3 2.4-4 .8-1.3-2-2.2-.7-2.2 1-2.8-3 1.2-2.2-.6-2.2L2 11l1.4-3.8 2.5.1L8 5.6Z"/><circle cx="12" cy="12" r="3.2"/>"#
             }
             Self::Palette => {
                 r##"<path d="M12 3a9 9 0 0 0 0 18c1 0 1.7-.7 1.7-1.6 0-.5-.2-.9-.5-1.2a1.7 1.7 0 0 1 1.3-2.9H17a4 4 0 0 0 4-4c0-4.6-4-8.3-9-8.3Z"/><circle cx="7.5" cy="11" r="1.2" fill="#000" stroke="none"/><circle cx="10" cy="7" r="1.2" fill="#000" stroke="none"/><circle cx="14.5" cy="7" r="1.2" fill="#000" stroke="none"/>"##
@@ -583,7 +585,7 @@ impl Icon {
                 r#"<path d="M10.3 3.9 2.4 17.6A2 2 0 0 0 4.1 20.6h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9.5v4"/><path d="M12 17h.01"/>"#
             }
             Self::Upload => {
-                r#"<path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/>"#
+                r#"<path d="M12 15V3.5M7 8.5l5-5 5 5M3 15v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3"/>"#
             }
             Self::Tiles => {
                 r#"<rect width="8" height="18" x="3" y="3" rx="1.5"/><rect width="8" height="7.5" x="13" y="3" rx="1.5"/><rect width="8" height="7.5" x="13" y="13.5" rx="1.5"/>"#
@@ -754,7 +756,7 @@ impl Icon {
 
 fn wrap(body: &str) -> String {
     format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"##
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"##
     )
 }
 

@@ -150,15 +150,16 @@ fn start_mcp(
         .with_bypass(Arc::new(move |chat: &str| {
             bypass_hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
         }))
-        .with_vision(Arc::new(move |chat: &str| {
-            sees_hub
-                .chat(chat)
-                .is_ok_and(|c| bhippi_core::vision::has_vision(&c.agent_id, c.model.as_deref()))
-        }))
+        .with_vision(Arc::new(move |chat: &str| sees_hub.chat_has_vision(chat)))
     };
     let tools = Arc::new(AllTools {
         chats: ChatTools::new(ops),
-        browser: host.map(|host| BrowserTools::new(Arc::new(host))),
+        browser: host.map(|host| {
+            let hub = core.hub();
+            BrowserTools::new(Arc::new(host)).with_bypass(Arc::new(move |chat| {
+                hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
+            }))
+        }),
         browser_enabled: Arc::new(move || agent_tools_enabled(&browser_store)),
         computer: computer.map(|controller| {
             let lead: Arc<dyn Fn(&str) -> bool + Send + Sync> =
@@ -171,11 +172,7 @@ fn start_mcp(
             )
             // Only models that can see the screen get computer use, on
             // every agent, provider and account alike.
-            .with_vision(Arc::new(move |chat: &str| {
-                vision_hub
-                    .chat(chat)
-                    .is_ok_and(|c| bhippi_core::vision::has_vision(&c.agent_id, c.model.as_deref()))
-            }))
+            .with_vision(Arc::new(move |chat: &str| vision_hub.chat_has_vision(chat)))
         }),
         apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
         mobile: Some(mobile),

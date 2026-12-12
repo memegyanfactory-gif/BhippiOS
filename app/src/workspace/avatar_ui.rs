@@ -2,7 +2,7 @@
 //! icon picker opened by clicking a project's icon, shown beside whichever
 //! icon is on screen (the panel's header card, the labelled row or the rail
 //! tile) ("Icon for <project>":
-//! the 50 pixel icons in a scrolling 5-wide grid, "Upload image", and "More icons" for
+//! the 50 pixel icons in a scrolling 7-wide grid, "Upload image", and "More icons" for
 //! the 50 vector tiles), saving a user's picture cropped to a square, and
 //! focusing one project.
 
@@ -14,7 +14,7 @@ use bhippi_ui::avatars::{self, Avatar};
 use bhippi_ui::icons::Icon;
 use bhippi_ui::kit;
 use bhippi_ui::status::Dot;
-use bhippi_ui::theme::{SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, TILE, Theme};
+use bhippi_ui::theme::{SPACE_LG, SPACE_MD, SPACE_SM, TEXT_META, TEXT_UI, TILE, Theme};
 use gpui::{
     AnyElement, Context, Corner, FontWeight, SharedString, Window, anchored, deferred, div, point,
     prelude::*, px,
@@ -26,14 +26,15 @@ use super::sidebar_collapsed::MENU_REOPEN_GUARD;
 /// Side of a saved picture, in pixels.
 const PICTURE_SIDE: u32 = 256;
 /// Tiles per row in the picker.
-const PICKER_COLUMNS: usize = 5;
+const PICKER_COLUMNS: usize = 7;
 /// Side of the drawing inside a picker tile (the pixel icons' 16 px grid
 /// twice over, so they stay crisp).
 const PICKER_ART: f32 = 32.;
 /// Gap between the picker's tiles.
 const PICKER_GAP: f32 = SPACE_SM;
-/// The picker's width: five tiles, their gaps, its padding and hairline.
-const PICKER_W: f32 = PICKER_COLUMNS as f32 * TILE + 4. * PICKER_GAP + 2. * SPACE_LG + 2.;
+/// The picker's width: seven tiles, their gaps, its padding and hairline.
+const PICKER_W: f32 =
+    PICKER_COLUMNS as f32 * TILE + (PICKER_COLUMNS - 1) as f32 * PICKER_GAP + 2. * SPACE_LG + 2.;
 
 /// Where a project's popovers (its ⋯ menu and the icon picker) show: next
 /// to whichever of its icons is on screen.
@@ -367,7 +368,11 @@ impl Workspace {
         let choices: Vec<Avatar> = if picker.more {
             (1..=avatars::COUNT).map(Avatar::Builtin).collect()
         } else {
-            (1..=avatars::PIXEL_COUNT).map(Avatar::Pixel).collect()
+            (1..=7)
+                .chain(avatars::PORTRAITS)
+                .chain(8..=avatars::PIXEL_COUNT)
+                .map(Avatar::Pixel)
+                .collect()
         };
         let mut grid = div().flex().flex_wrap().gap(px(PICKER_GAP));
         for choice in choices {
@@ -379,9 +384,19 @@ impl Workspace {
                 }
                 other => avatars::avatar(other, PICKER_ART),
             };
+            let hint = match &choice {
+                Avatar::Pixel(n) if avatars::PORTRAITS.contains(n) => [
+                    "Luna", "Ember", "Reef", "Sora", "Sol", "Echo", "Frost", "Clover", "Maple",
+                    "Indigo", "Bloom", "Tide", "Hazel", "Dusk",
+                ][usize::from(*n - 101)]
+                .to_owned(),
+                Avatar::Pixel(n) => format!("Pixel {n}"),
+                _ => format!("Vector {}", choice.to_value().trim_start_matches("builtin:")),
+            };
             let id = SharedString::from(format!("icon-{}", choice.to_value()));
             grid = grid.child(
                 kit::option_tile(id, chosen, theme)
+                    .tooltip(kit::tooltip(hint))
                     .p(px((TILE - PICKER_ART) / 2. - 2.))
                     .child(art)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -392,7 +407,7 @@ impl Workspace {
                     })),
             );
         }
-        // Both sets (50 pixel icons, 50 vector tiles) scroll; five rows show.
+        // Each collection scrolls independently with five rows visible.
         let rows_shown = 5.;
         let grid = div()
             .id("icon-grid")
@@ -403,16 +418,6 @@ impl Workspace {
         let more = picker.more;
         let remove_id = project.id.clone();
         let has_own = current != default;
-        let link = |id: &'static str, text: &'static str| {
-            let hover = theme.text;
-            div()
-                .id(id)
-                .text_size(px(TEXT_META))
-                .text_color(theme.text_muted)
-                .cursor_pointer()
-                .hover(move |s| s.text_color(hover))
-                .child(text)
-        };
         let body = kit::popover("icon-picker", theme)
             .w(px(PICKER_W))
             .p(px(SPACE_LG))
@@ -426,6 +431,18 @@ impl Workspace {
                     .truncate()
                     .child(format!("Icon for {}", project.name)),
             )
+            .child(kit::segmented(
+                "icon-collection",
+                ["Pixel art (64)", "Vector (50)"].map(kit::Segment::label),
+                usize::from(more),
+                theme,
+                cx.listener(|this, index: &usize, _, cx| {
+                    if let Some(picker) = this.avatar_picker.as_mut() {
+                        picker.more = *index == 1;
+                    }
+                    cx.notify();
+                }),
+            ))
             .child(grid)
             .children(
                 picker
@@ -443,32 +460,24 @@ impl Workspace {
                 .w_full()
                 .on_click(cx.listener(|this, _, window, cx| this.upload_avatar(window, cx))),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(SPACE_XS))
-                    .child(
-                        link("icon-more", if more { "Pixel icons" } else { "More icons" })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(picker) = this.avatar_picker.as_mut() {
-                                    picker.more = !more;
-                                }
-                                cx.notify();
-                            })),
+            .when(has_own, |body| {
+                body.child(
+                    kit::menu_row(
+                        "icon-reset",
+                        Some(Icon::Refresh),
+                        "Use default",
+                        None,
+                        false,
+                        theme,
                     )
-                    .when(has_own, |row| {
-                        row.child(link("icon-reset", "Use default").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                let old = this.project_avatar(&remove_id);
-                                this.set_project_avatar(&remove_id, None, cx);
-                                remove_old_picture(&old, &this.data_dir);
-                                this.avatar_picker = None;
-                            },
-                        )))
-                    }),
-            );
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let old = this.project_avatar(&remove_id);
+                        this.set_project_avatar(&remove_id, None, cx);
+                        remove_old_picture(&old, &this.data_dir);
+                        this.avatar_picker = None;
+                    })),
+                )
+            });
         div()
             .absolute()
             .top(px(top))

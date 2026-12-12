@@ -217,7 +217,24 @@ impl ChatView {
     ) {
         if let Some(ix) = self.transcript.answer_question(question_id, answers.clone()) {
             self.remeasure_from(ix, 0);
+            let reply = if question_id.starts_with("codex-async:") {
+                answers.as_deref().and_then(|answers| {
+                    let lines: Vec<_> = answers
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| !a.is_empty())
+                        .map(|(i, a)| format!("{}. {}", i + 1, a.values().join(", ")))
+                        .collect();
+                    (!lines.is_empty())
+                        .then(|| format!("Answers to your questions:\n{}", lines.join("\n")))
+                })
+            } else {
+                None
+            };
             cx.emit(super::ChatViewEvent::Answer { question_id: question_id.to_string(), answers });
+            if let Some(text) = reply {
+                cx.emit(super::ChatViewEvent::SendNow { text, files: Vec::new(), now: true });
+            }
             self.sync_question(cx);
             self.sync_live(cx);
         }

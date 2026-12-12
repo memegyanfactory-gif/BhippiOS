@@ -694,7 +694,11 @@ impl Workspace {
             .child(div().flex_none().w(px(24.)).h(px(1.)).my(px(SPACE_MD)).bg(theme.border))
             .child(add);
 
-        let selected = self.panel_project_id();
+        let selected = if self.sidebar_mode.panel_shown() {
+            self.panel_project_id()
+        } else {
+            self.focused_project_id().or_else(|| self.panel_project_id())
+        };
         let mut projects = div()
             .id("rail-projects")
             .relative()
@@ -713,8 +717,7 @@ impl Workspace {
         for project in &self.projects {
             let id = project.id.clone();
             let menu_id = project.id.clone();
-            let is_selected =
-                selected.as_deref() == Some(project.id.as_str()) && self.sidebar_mode.panel_shown();
+            let is_selected = selected.as_deref() == Some(project.id.as_str());
             let avatar = self.project_avatar(&project.id);
             let (count, dot) = self.project_attention(&project.id);
             let hover = theme.bg_hover;
@@ -924,7 +927,7 @@ impl Workspace {
         }
     }
 
-    /// "Run agents on": this computer, the only machine Bhippi runs on.
+    /// Local chat status and separate interactive OpenSSH tabs.
     fn render_machine_menu(
         &self,
         running: usize,
@@ -987,7 +990,38 @@ impl Workspace {
                         .child(
                             icon(Icon::Check).size(px(ICON - 2.)).text_color(theme.accent_green),
                         ),
-                ),
+                )
+                .child(kit::menu_separator(theme))
+                .child(kit::popover_title("Remote terminal", theme))
+                .child(div().p(px(SPACE_SM)).rounded(px(RADIUS_SM)).bg(theme.bg).child(self.ssh_target.clone()))
+                .child(div().py(px(SPACE_SM)).child(kit::segmented(
+                    "ssh-program",
+                    ["Shell", "Codex", "Claude"].map(kit::Segment::label),
+                    self.ssh_program,
+                    theme,
+                    cx.listener(|this, ix: &usize, _, cx| {
+                        this.ssh_program = *ix;
+                        cx.notify();
+                    }),
+                )))
+                .child(kit::menu_row("ssh-connect", Some(Icon::Terminal), "Connect via SSH", None, false, theme)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let input = this.ssh_target.read(cx).text().to_string();
+                        this.bottom_menu = None;
+                        let Some(args) = ssh_launch(&input, this.ssh_program) else {
+                            this.error = Some("Enter an SSH alias or user@host with an optional port from 1 to 65535.".into());
+                            cx.notify();
+                            return;
+                        };
+                        if this.terminals.is_none() { this.make_terminals(cx); }
+                        this.show_panel(super::PaneTab::Terminal,window,cx);
+                        if let Some(tabs) = this.terminals.clone() {
+                            let result = tabs.update(cx, |tabs,cx| tabs.new_program("SSH", "ssh", args, None, Vec::new(), window,cx));
+                            if result.is_err() { this.error = Some("Could not launch OpenSSH. Check that ssh is installed.".into()); }
+                        }
+                        cx.notify();
+                    })))
+                .child(div().p(px(SPACE_SM)).text_size(px(TEXT_META)).text_color(theme.text_muted).child("Agent CLIs must be installed on the host. Chats stay local.")),
         )
     }
 
@@ -1149,6 +1183,64 @@ pub(super) fn connector_light(live: bool, motion: bool, t: f32) -> (f32, Option<
     let phase = t.rem_euclid(GLOW_CYCLE);
     let head = (phase < GLOW_TRAVEL).then(|| phase / GLOW_TRAVEL * (1. + GLOW_LEN));
     (0.85, head)
+}
+
+fn ssh_launch(input: &str, choice: usize) -> Option<Vec<String>> {
+    let mut args = ssh_args(input)?;
+    let program = match choice {
+        0 => return Some(args),
+        1 => "codex",
+        2 => "claude",
+        _ => return None,
+    };
+    args.insert(0, "-t".into());
+    args.push(program.into());
+    Some(args)
+}
+
+fn ssh_args(input: &str) -> Option<Vec<String>> {
+    let raw = input.trim();
+    let (user, addr) = raw.split_once('@').map_or((None, raw), |(u, a)| (Some(u), a));
+    let valid = |v: &str| {
+        !v.is_empty()
+            && !v.starts_with('-')
+            && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    if user.is_some_and(|u| !valid(u)) {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = addr.strip_prefix('[') {
+        let (ip, suffix) = rest.split_once(']')?;
+        ip.parse::<std::net::Ipv6Addr>().ok()?;
+        (ip, if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':')?) })
+    } else if addr.parse::<std::net::Ipv6Addr>().is_ok() {
+        (addr, None)
+    } else {
+        let (h, p) = addr.split_once(':').map_or((addr, None), |(h, p)| (h, Some(p)));
+        if !valid(h) {
+            return None;
+        }
+        (h, p)
+    };
+    let mut args = Vec::new();
+    if let Some(p) = port {
+        let p = p.parse::<std::num::NonZeroU16>().ok()?;
+        args.extend(["-p".into(), p.to_string()]);
+    }
+    args.push(user.map_or_else(|| host.to_owned(), |u| format!("{u}@{host}")));
+    Some(args)
+}
+
+#[test]
+fn ssh_destinations_are_single_arguments() {
+    assert_eq!(ssh_args("dev@[::1]:2022").unwrap(), ["-p", "2022", "dev@::1"]);
+    assert_eq!(ssh_launch("dev@office:22", 1).unwrap(), ["-t", "-p", "22", "dev@office", "codex"]);
+    assert_eq!(ssh_launch("office", 2).unwrap(), ["-t", "office", "claude"]);
+    assert!(ssh_launch("office", 3).is_none());
+    assert_eq!(ssh_args("office").unwrap(), ["office"]);
+    for bad in ["", "-V", "user@-v", "a:0", "a:65536", "a b", "x@y@z"] {
+        assert!(ssh_args(bad).is_none());
+    }
 }
 
 #[cfg(test)]

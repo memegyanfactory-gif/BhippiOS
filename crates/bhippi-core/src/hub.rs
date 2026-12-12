@@ -201,6 +201,13 @@ impl ChatHub {
         f(&mut lock(&self.inner.store))
     }
 
+    pub fn chat_has_vision(&self, chat_id: &str) -> bool {
+        let Ok(chat) = self.chat(chat_id) else { return false };
+        let images =
+            self.inner.adapters.get(&chat.agent_id).is_some_and(|a| a.capabilities().images);
+        crate::vision::with_image_support(&chat.agent_id, chat.model.as_deref(), images)
+    }
+
     pub fn chat(&self, chat_id: &str) -> Result<Chat, HubError> {
         lock(&self.inner.store).chat(chat_id)?.ok_or_else(|| HubError::UnknownChat(chat_id.into()))
     }

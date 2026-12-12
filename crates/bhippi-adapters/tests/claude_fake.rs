@@ -220,6 +220,26 @@ async fn happy_path_streams_thinking_and_text() {
     .await;
 }
 
+/// Claude ends a turn while background work runs, then goes on by itself
+/// when that ends: the chat is working again until that turn's end.
+#[tokio::test]
+async fn a_turn_claude_starts_by_itself_shows_as_working() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        let first = turn(&handle, "wakeup").await;
+        assert_eq!(done_texts(&first), ["Waiting for the build."]);
+        let woke = until(&handle, is_turn_end).await;
+        assert_eq!(woke.first(), Some(&status(ChatStatus::Running)), "{woke:?}");
+        assert_eq!(done_texts(&woke), ["The build passed."]);
+        assert_eq!(woke.last(), Some(&status(ChatStatus::Idle)));
+        // The session takes the next message as usual.
+        let next = turn(&handle, "hello").await;
+        assert_eq!(next.last(), Some(&status(ChatStatus::Idle)));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn two_turns_and_queued_sends() {
     let adapter = adapter();

@@ -788,7 +788,8 @@ impl Shell {
                     .max_h(px(SHEET_MAX_H))
                     .rounded(px(RADIUS_XL))
                     .overflow_hidden()
-                    .bg(theme.bg)
+                    // Keep the underlying chat from showing through the settings sheet.
+                    .bg(bhippi_ui::theme::with_alpha(theme.bg, 1.))
                     .border_1()
                     .border_color(theme.border)
                     .shadow_lg()
@@ -1255,6 +1256,57 @@ impl Shell {
         self.settings.confirm = Some(Confirm::ResetAll);
     }
 
+    fn import_wallpaper(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Choose wallpaper".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(source) = paths.into_iter().next() else { return };
+            let Some(dir) = crate::diagnostics::data_dir() else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.settings.notice = Some((Section::General, "Preparing wallpaper…".into()));
+                cx.notify();
+            });
+            let result = cx
+                .background_spawn(async move {
+                    let mut reader = image::ImageReader::open(source)?.with_guessed_format()?;
+                    let mut limits = image::Limits::default();
+                    limits.max_alloc = Some(256 * 1024 * 1024);
+                    limits.max_image_width = Some(16384);
+                    limits.max_image_height = Some(16384);
+                    reader.limits(limits);
+                    let image = reader.decode()?.thumbnail(1280, 800).blur(10.);
+                    let stamp = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)?
+                        .as_nanos();
+                    let folder = dir.join("wallpapers");
+                    std::fs::create_dir_all(&folder)?;
+                    let path = folder.join(format!("glass-{stamp}.png"));
+                    image.save(&path)?;
+                    Ok::<_, anyhow::Error>(path)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let message = match result {
+                    Ok(path) => {
+                        this.save_setting(crate::prefs::WALLPAPER, &path.to_string_lossy());
+                        this.save_setting(crate::prefs::THEME_KEY, "custom");
+                        crate::prefs::apply_ui(&this.store, cx);
+                        "Glass wallpaper applied."
+                    }
+                    Err(_) => "Could not import wallpaper. Try a PNG, JPEG or WebP image.",
+                };
+                this.settings.notice = Some((Section::General, message.into()));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn render_general(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::prefs::{ACCENT_KEY, CHAT_TEXT_SIZE_KEY, SEND_KEY_KEY, THEME_KEY, ThemePref};
         use bhippi_ui::theme::Accent;
@@ -1282,6 +1334,30 @@ impl Shell {
                             },
                         ),
                     ),
+                    setting_row("Glass tint","Picking a tint activates Glass.",choices("glass-tint",
+                        [("sky","Sky"),("mint","Mint"),("rose","Rose"),("gold","Gold")].map(|(k,v)|(k,v.to_owned())),
+                        match crate::prefs::get(&self.store,crate::prefs::GLASS_TINT).as_deref(){Some("mint")=>"mint",Some("rose")=>"rose",Some("gold")=>"gold",_=>"sky"},
+                        cx,|this,value,cx|{
+                            this.save_setting(crate::prefs::GLASS_TINT,value);
+                            this.save_setting(THEME_KEY,"custom");
+                            crate::prefs::apply_ui(&this.store,cx);
+                        })),
+                    setting_row("Glass opacity","Adjust how much wallpaper shows through.",choices("glass-depth",
+                        [("clear","Clear"),("soft","Soft"),("dense","Dense")].map(|(k,v)|(k,v.to_owned())),
+                        match crate::prefs::get(&self.store,crate::prefs::GLASS_DEPTH).as_deref(){Some("clear")=>"clear",Some("dense")=>"dense",_=>"soft"},
+                        cx,|this,value,cx|{
+                            this.save_setting(crate::prefs::GLASS_DEPTH,value);
+                            this.save_setting(THEME_KEY,"custom");
+                            crate::prefs::apply_ui(&this.store,cx);
+                        })),
+                    setting_row("Glass wallpaper","Frost a local PNG, JPEG or WebP image.",div().flex().gap(px(6.))
+                        .child(icon_button("glass-import",Icon::Upload,"Choose image").on_click(cx.listener(|this,_,_,cx|this.import_wallpaper(cx))))
+                        .child(icon_button("glass-clear",Icon::Trash,"Clear").on_click(cx.listener(|this,_,_,cx|{
+                            this.save_setting(crate::prefs::WALLPAPER,"");
+                            this.settings.notice=None;
+                            crate::prefs::apply_ui(&this.store,cx);
+                            cx.notify();
+                        })))),
                     setting_row(
                         "Accent",
                         "Toxic green in small touches (lines, markers, meters, the send \

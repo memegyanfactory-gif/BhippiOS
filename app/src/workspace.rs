@@ -410,6 +410,8 @@ pub struct Workspace {
     /// The panel shows only this group of chats.
     panel_filter: Option<tree::ChatGroup>,
     /// The sidebar bottom bar's open popover.
+    ssh_program: usize,
+    ssh_target: gpui::Entity<bhippi_ui::text_input::TextInput>,
     bottom_menu: Option<sidebar_collapsed::BottomMenu>,
     /// When a click outside last closed it (so that click on its button
     /// does not open it again).
@@ -617,6 +619,13 @@ impl Workspace {
             panel_flat: false,
             focus_project: true,
             panel_filter: None,
+            ssh_program: 0,
+            ssh_target: cx.new(|cx| {
+                let mut field = bhippi_ui::text_input::TextInput::new(cx);
+                field.set_placeholder("user@host:port or SSH alias", cx);
+                field.set_max_lines(1, cx);
+                field
+            }),
             bottom_menu: None,
             bottom_menu_closed_at: None,
             branches: HashMap::new(),
@@ -1826,6 +1835,7 @@ impl Workspace {
             ChatViewEvent::OpenTask { task_id } => {
                 self.open_task(chat_id, task_id, window, cx);
             }
+            ChatViewEvent::RevealFile(path) => self.reveal_chat_file(chat_id, path, cx),
             ChatViewEvent::OpenFile(card) => self.open_chat_file(chat_id, card.clone(), cx),
             ChatViewEvent::OpenImage { images, index } => {
                 self.open_images(images.clone(), *index, window, cx);

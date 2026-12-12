@@ -149,6 +149,9 @@ pub(crate) fn thread_config(servers: &[McpServerRef]) -> Option<Value> {
     Some(json!({ "mcp_servers": servers }))
 }
 
+/// One instruction per thread, never a separate planning request.
+const CODEX_PLAN: &str = "Answer simple requests directly. For multi-step work, inspect relevant context first, then use update_plan with short steps. Keep one step active, update on progress, and verify results before marking done. Report blockers briefly.";
+
 /// Params of `thread/start`, or of `thread/resume` when `resume_id` is set.
 pub(crate) fn thread_params(
     cwd: &str,
@@ -156,6 +159,7 @@ pub(crate) fn thread_params(
     mode: PermissionMode,
     servers: &[McpServerRef],
     resume_id: Option<&str>,
+    instructions: Option<&str>,
 ) -> Value {
     let (approval, sandbox) = approval_and_sandbox(mode);
     let mut params = json!({ "cwd": cwd, "approvalPolicy": approval, "sandbox": sandbox });
@@ -164,6 +168,13 @@ pub(crate) fn thread_params(
     }
     if let Some(config) = thread_config(servers) {
         params["config"] = config;
+    }
+    // Core prepends Claude's task-tool instructions. Codex plans natively.
+    let guidance = instructions.unwrap_or_default();
+    if let Some(extra) = guidance.strip_prefix(bhippi_protocol::PLAN_GUIDANCE) {
+        params["developerInstructions"] = json!(format!("{CODEX_PLAN}{extra}"));
+    } else if !guidance.trim().is_empty() {
+        params["developerInstructions"] = json!(guidance);
     }
     match resume_id {
         Some(id) => {
@@ -411,6 +422,75 @@ pub(crate) fn one_line(text: &str) -> String {
         out.push('…');
     }
     out
+}
+
+/// One shell word from the start of `text` (quotes removed) and what follows.
+fn shell_word(text: &str) -> (String, &str) {
+    let text = text.trim_start();
+    let mut chars = text.char_indices();
+    let Some((_, first)) = chars.next() else {
+        return (String::new(), "");
+    };
+    let mut word = String::new();
+    match first {
+        '"' => {
+            while let Some((i, c)) = chars.next() {
+                match c {
+                    '"' => return (word, &text[i + 1..]),
+                    // Codex doubles backslashes and escapes quotes inside "…".
+                    '\\' => match chars.clone().next() {
+                        Some((_, next @ ('"' | '\\'))) => {
+                            word.push(next);
+                            chars.next();
+                        }
+                        _ => word.push('\\'),
+                    },
+                    _ => word.push(c),
+                }
+            }
+            (word, "")
+        }
+        '\'' => match text[1..].find('\'') {
+            Some(end) => (text[1..=end].to_owned(), &text[end + 2..]),
+            None => (text[1..].to_owned(), ""),
+        },
+        _ => {
+            let end = text.find(char::is_whitespace).unwrap_or(text.len());
+            (text[..end].to_owned(), &text[end..])
+        }
+    }
+}
+
+/// What a command does, for a row label: the script without the shell that
+/// runs it. Codex reports `"C:\\…\\powershell.exe" -Command "cargo test"`;
+/// the label is `cargo test`. Other commands are returned on one line as is.
+pub(crate) fn command_label(command: &str) -> String {
+    const SHELLS: [&str; 7] = ["powershell", "pwsh", "cmd", "bash", "sh", "zsh", "fish"];
+    const RUN: [&str; 6] = ["-command", "-c", "/c", "-lc", "-ic", "/d/c"];
+    let (program, mut rest) = shell_word(command);
+    let name = program.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    if SHELLS.contains(&name) {
+        // Flags before the script (-NoProfile, -ExecutionPolicy Bypass, /d …).
+        for _ in 0..8 {
+            let (flag, after) = shell_word(rest);
+            if flag.is_empty() {
+                break;
+            }
+            rest = after;
+            if RUN.contains(&flag.to_ascii_lowercase().as_str()) {
+                let script = rest.trim();
+                let (word, tail) = shell_word(script);
+                // One quoted argument is the whole script; otherwise keep it raw.
+                let script = if tail.trim().is_empty() { word.trim() } else { script };
+                if !script.is_empty() {
+                    return one_line(script);
+                }
+                break;
+            }
+        }
+    }
+    one_line(command)
 }
 
 /// Title of a `webSearch` item from its `query` and `action`.
@@ -682,6 +762,23 @@ mod tests {
     }
 
     #[test]
+    fn computer_guidance_reaches_new_and_resumed_threads() {
+        let plan = bhippi_protocol::PLAN_GUIDANCE;
+        let extra = "Use computer_screenshot when available.";
+        let combined = format!("{plan}\n\n{extra}");
+        for id in [None, Some("existing")] {
+            let params = |text| thread_params(".", None, PermissionMode::Ask, &[], id, Some(text));
+            assert_eq!(
+                params(&combined)["developerInstructions"],
+                format!("{CODEX_PLAN}\n\n{extra}")
+            );
+            assert_eq!(params(extra)["developerInstructions"], extra);
+            assert_eq!(params(plan)["developerInstructions"], CODEX_PLAN);
+            assert!(params("").get("developerInstructions").is_none());
+        }
+    }
+
+    #[test]
     fn thread_and_turn_params() {
         let servers = [McpServerRef {
             name: "bhippi".into(),
@@ -689,7 +786,8 @@ mod tests {
             headers: vec![("Authorization".into(), "Bearer x".into())],
             stdio: None,
         }];
-        let start = thread_params("C:\\p", Some("gpt-5"), PermissionMode::Ask, &servers, None);
+        let start =
+            thread_params("C:\\p", Some("gpt-5"), PermissionMode::Ask, &servers, None, None);
         assert_eq!(
             start,
             json!({
@@ -700,7 +798,7 @@ mod tests {
                 }}}
             })
         );
-        let resume = thread_params("C:\\p", None, PermissionMode::Plan, &[], Some("t-1"));
+        let resume = thread_params("C:\\p", None, PermissionMode::Plan, &[], Some("t-1"), None);
         assert_eq!(
             resume,
             json!({
@@ -851,6 +949,25 @@ mod tests {
     #[test]
     fn titles_and_results() {
         assert_eq!(one_line("cargo test\n--all"), "cargo test…");
+        // The shell that runs a command is not what the command does.
+        for (command, label) in [
+            (
+                r#""C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "cargo test -p bhippi-ui""#,
+                "cargo test -p bhippi-ui",
+            ),
+            (
+                r#""C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command "Get-Content \"a b.txt\"""#,
+                r#"Get-Content "a b.txt""#,
+            ),
+            (r"powershell.exe -NoLogo -Command git status --short", "git status --short"),
+            ("/bin/bash -lc 'rg -n \"fn main\" src'", "rg -n \"fn main\" src"),
+            (r"C:\WINDOWS\system32\cmd.exe /c dir", "dir"),
+            ("cargo build -p bhippi", "cargo build -p bhippi"),
+            ("bash script.sh", "bash script.sh"),
+            (r#""C:\\x\\powershell.exe" -Command """#, r#""C:\\x\\powershell.exe" -Command """#),
+        ] {
+            assert_eq!(command_label(command), label, "{command}");
+        }
         assert_eq!(
             web_search_title(
                 &json!({ "query": "rust async", "action": { "type": "search", "query": "rust async", "queries": null } })

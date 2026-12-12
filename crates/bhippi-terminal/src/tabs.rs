@@ -63,6 +63,7 @@ impl Default for TerminalPrefs {
 }
 
 struct Tab {
+    cwd: Option<PathBuf>,
     id: TabId,
     /// `None` when the program could not start: the tab shows `failure`.
     view: Option<Entity<TerminalView>>,
@@ -206,6 +207,7 @@ impl TerminalTabs {
             cursor: self.prefs.cursor,
             ..options
         };
+        let cwd = options.cwd.clone();
         let program = options.program.clone();
         let tried = match &program {
             Some(program) => command_line(program, &options.args),
@@ -232,6 +234,7 @@ impl TerminalTabs {
             this.on_view_event(id, event, cx);
         });
         self.tabs.push(Tab {
+            cwd,
             id,
             view: Some(view),
             failure: None,
@@ -386,8 +389,17 @@ impl TerminalTabs {
         self.tabs.iter().find(|tab| tab.id == id).and_then(|tab| tab.exit)
     }
 
+    /// Starting directory of the selected tab, independent of the last shell opened.
+    pub fn active_cwd(&self) -> Option<&Path> {
+        let id = self.active?;
+        self.tabs.iter().find(|tab| tab.id == id)?.cwd.as_deref()
+    }
+
     fn new_default_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (cwd, env) = (self.default_cwd.clone(), self.default_env.clone());
+        let (cwd, env) = (
+            self.active_cwd().map(Path::to_path_buf).or_else(|| self.default_cwd.clone()),
+            self.default_env.clone(),
+        );
         if let Err(err) = self.new_shell(cwd, env, window, cx) {
             cx.emit(TerminalTabsEvent::SpawnFailed(format!("{err:#}")));
         }
@@ -472,7 +484,14 @@ impl Render for TerminalTabs {
                 .pl_2p5()
                 .pr_1()
                 .rounded(px(RADIUS_SM))
-                .when(is_active, |this| this.bg(theme.bg_active).text_color(theme.text))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .when(is_active, |this| {
+                    this.bg(theme.bg_active)
+                        .border_color(theme.window_border)
+                        .text_color(theme.text)
+                })
+                .tooltip(bhippi_ui::kit::tooltip(tab.title.clone()))
                 .when(!is_active, |this| {
                     this.text_color(theme.text_muted).hover(|style| style.bg(theme.bg_hover))
                 })
@@ -497,6 +516,7 @@ impl Render for TerminalTabs {
                 .child(
                     div()
                         .id(("terminal-tab-close", id.0))
+                        .tooltip(bhippi_ui::kit::tooltip("Close terminal"))
                         .flex_none()
                         .flex()
                         .items_center()
@@ -527,6 +547,7 @@ impl Render for TerminalTabs {
             .child(
                 div()
                     .id("terminal-new-tab")
+                    .tooltip(bhippi_ui::kit::tooltip("New shell in this project"))
                     .flex()
                     .flex_none()
                     .items_center()

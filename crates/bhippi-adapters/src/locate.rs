@@ -299,6 +299,12 @@ pub(crate) fn resolve(agent_id: &str, command: &str, install_dirs: &[PathBuf]) -
 /// install folders. An npm `.cmd` shim that runs a native `.exe` is swapped
 /// for that exe. `None` when nothing is found.
 pub fn terminal_program(program: &str) -> Option<PathBuf> {
+    // Settings and detection already supply resolved paths. Skip registry
+    // and installation directory searches on the terminal UI thread.
+    let path = Path::new(program);
+    if path.is_absolute() && path.extension().is_some() && path.is_file() {
+        return Some(native_target(path.to_owned()));
+    }
     let process_path = std::env::var_os("PATH");
     let pathext = std::env::var_os("PATHEXT");
     let registry = registry_path();

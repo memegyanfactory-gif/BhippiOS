@@ -50,8 +50,17 @@ pub(crate) struct ToolInfo {
 
 #[derive(Default)]
 struct Message {
+    commentary: bool,
     text: String,
     done: bool,
+}
+
+impl Message {
+    // Keep progress in history as ordinary assistant text so copying,
+    // search and replay work even when the UI collapses it.
+    fn display_id(&self, id: &str) -> String {
+        if self.commentary { format!("codex-progress:{id}") } else { id.to_owned() }
+    }
 }
 
 /// `TokenUsageBreakdown` fields we use.
@@ -184,7 +193,7 @@ impl Translator {
                 }
                 message.text.push_str(delta);
                 out.push(AgentEvent::MessageDelta {
-                    message_id: id.to_owned(),
+                    message_id: message.display_id(id),
                     text: delta.to_owned(),
                 });
             }
@@ -322,16 +331,72 @@ impl Translator {
             output: String::new(),
         };
         match text("type").unwrap_or_default() {
+            "agentMessage" if !completed && text("phase") == Some("commentary") => {
+                let message = self.message(id);
+                if message.text.is_empty() {
+                    message.commentary = true;
+                }
+            }
             "agentMessage" if completed => {
                 let full = text("text").unwrap_or_default().to_owned();
                 let message = self.message(id);
                 if message.done {
                     return;
                 }
+                if message.text.is_empty() && text("phase") == Some("commentary") {
+                    message.commentary = true;
+                }
                 message.done = true;
                 let full = if full.is_empty() { message.text.clone() } else { full };
                 if !full.is_empty() {
-                    out.push(AgentEvent::MessageDone { message_id: id.to_owned(), text: full });
+                    out.push(AgentEvent::MessageDone {
+                        message_id: message.display_id(id),
+                        text: full,
+                    });
+                }
+                // Async questions arrive on a message, without a JSON-RPC
+                // request to answer. Only the owning thread may ask the user.
+                if !self.nested
+                    && let Some(rows) = item.get("questions").and_then(Value::as_array)
+                {
+                    let questions: Vec<_> = rows
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, row)| {
+                            let title = row.get("title")?.as_str()?.trim();
+                            if title.is_empty() {
+                                return None;
+                            }
+                            let options = row
+                                .get("options")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(|label| bhippi_protocol::QuestionOption {
+                                    label: label.into(),
+                                    description: String::new(),
+                                })
+                                .collect();
+                            Some(bhippi_protocol::Question {
+                                id: index.to_string(),
+                                header: String::new(),
+                                question: title.into(),
+                                options,
+                                allow_other: true,
+                                multi_select: false,
+                            })
+                        })
+                        .collect();
+                    if !questions.is_empty() {
+                        out.push(AgentEvent::Question {
+                            question_id: format!("codex-async:{id}"),
+                            tool_call_id: None,
+                            questions,
+                        });
+                    }
                 }
             }
             "reasoning" if completed => {
@@ -353,7 +418,24 @@ impl Translator {
             }
             "commandExecution" => {
                 let command = text("command").unwrap_or_default();
-                let info = tool(ToolKind::Bash, map::one_line(command));
+                // Use Codex's parsed action instead of guessing from shell syntax.
+                // Compound and unclassified commands retain the full command.
+                let action = item
+                    .get("commandActions")
+                    .and_then(Value::as_array)
+                    .filter(|items| items.len() == 1)
+                    .and_then(|items| items.first());
+                let parsed = action.and_then(|a| match a.get("type")?.as_str()? {
+                    "read" => Some((ToolKind::Read, a.get("path")?.as_str()?.to_owned())),
+                    "search" => Some((
+                        ToolKind::Search,
+                        format!("Search for {}", a.get("query")?.as_str()?),
+                    )),
+                    _ => None,
+                });
+                let (kind, label) =
+                    parsed.unwrap_or_else(|| (ToolKind::Bash, map::command_label(command)));
+                let info = tool(kind, label);
                 self.start_tool(id, info, Some(command.to_owned()).filter(|c| !c.is_empty()), out);
                 if !completed
                     && !self.nested
@@ -365,7 +447,7 @@ impl Translator {
                     out.push(AgentEvent::TaskStarted {
                         task_id: format!("cmd-{id}"),
                         kind: TaskKind::Command,
-                        description: map::one_line(command),
+                        description: map::command_label(command),
                         subagent_type: None,
                         model: None,
                         started_at_ms: Some(started),
@@ -414,10 +496,20 @@ impl Translator {
                 let server = text("server").unwrap_or("mcp");
                 let name = text("tool").unwrap_or("tool");
                 let info = tool(ToolKind::Mcp, format!("{server}: {name}"));
-                self.start_tool(id, info, map::compact_json(item.get("arguments")), out);
+                // Keep keystrokes out of the persisted activity transcript.
+                let input = match name {
+                    "computer_type" | "computer_key" => None,
+                    _ => map::compact_json(item.get("arguments")),
+                };
+                self.start_tool(id, info, input, out);
                 if completed {
-                    let error = item.pointer("/error/message").and_then(Value::as_str);
-                    let ok = status == Some("completed") && error.is_none();
+                    let error = item
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .or_else(|| text("error"));
+                    let failed = item.get("error").is_some_and(|e| !e.is_null())
+                        || item.pointer("/result/isError").and_then(Value::as_bool) == Some(true);
+                    let ok = status == Some("completed") && !failed;
                     let output = error
                         .map(str::to_owned)
                         .or_else(|| item.get("result").and_then(map::mcp_result_text));
@@ -753,7 +845,10 @@ impl Translator {
     pub(crate) fn flush(&mut self, out: &mut Vec<AgentEvent>) {
         for (id, message) in std::mem::take(&mut self.messages) {
             if !message.done && !message.text.is_empty() {
-                out.push(AgentEvent::MessageDone { message_id: id, text: message.text });
+                out.push(AgentEvent::MessageDone {
+                    message_id: message.display_id(&id),
+                    text: message.text,
+                });
             }
         }
         for tool_call_id in std::mem::take(&mut self.open_tools) {
@@ -1119,6 +1214,54 @@ mod tests {
             r#"{"method":"turn/completed","params":{"threadId":"th","turn":{"id":"u","items":[],"status":"interrupted","error":null}}}"#,
         );
         assert_eq!(end.map(|e| (e.interrupted, e.error)), Some((true, None)));
+    }
+
+    #[test]
+    fn async_questions_open_a_single_card_even_without_message_text() {
+        let mut t = translator();
+        let line = r#"{"method":"item/completed","params":{"threadId":"th","item":{"type":"agentMessage","id":"a","text":"","questions":[{"title":"Publish?","options":["Yes","No"]},{"title":"Which branch?"}]}}}"#;
+        let (events, _) = feed(&mut t, line);
+        let [AgentEvent::Question { questions, question_id, .. }] = events.as_slice() else {
+            panic!("{events:?}")
+        };
+        assert_eq!(question_id, "codex-async:a");
+        assert_eq!(questions[0].options[1].label, "No");
+        assert!(questions[1].options.is_empty() && questions[1].allow_other);
+        assert!(feed(&mut t, line).0.is_empty());
+    }
+
+    #[test]
+    fn codex_progress_and_reads_use_compact_rows() {
+        let (events, _) = feed(
+            &mut translator(),
+            r#"{"method":"item/started","params":{"threadId":"th","item":{"type":"agentMessage","id":"a","phase":"commentary"}}}
+{"method":"item/agentMessage/delta","params":{"threadId":"th","itemId":"a","delta":"Checking"}}
+{"method":"item/completed","params":{"threadId":"th","item":{"type":"agentMessage","id":"a","text":"Checking"}}}
+{"method":"item/started","params":{"threadId":"th","item":{"type":"commandExecution","id":"b","command":"cat x","commandActions":[{"type":"read","path":"x"}]}}}
+{"method":"item/completed","params":{"threadId":"th","item":{"type":"agentMessage","id":"c","phase":"final_answer","text":"Done"}}}"#,
+        );
+        assert!(
+            matches!(&events[0], AgentEvent::MessageDelta { message_id, .. } if message_id == "codex-progress:a")
+        );
+        assert!(
+            matches!(&events[1], AgentEvent::MessageDone { message_id, .. } if message_id == "codex-progress:a")
+        );
+        assert!(matches!(&events[2], AgentEvent::ToolStart { kind: ToolKind::Read, .. }));
+        assert!(
+            matches!(&events[3], AgentEvent::MessageDone { message_id, .. } if message_id == "c")
+        );
+    }
+
+    #[test]
+    fn computer_input_stays_private_and_tool_errors_are_visible() {
+        let (events, _) = feed(
+            &mut translator(),
+            r#"{"method":"item/completed","params":{"threadId":"th","turnId":"t","item":{"type":"mcpToolCall","id":"m","server":"bhippi","tool":"computer_type","arguments":{"text":"private sample"},"status":"completed","result":{"isError":true,"content":[{"type":"text","text":"Access denied"}]}}}}"#,
+        );
+        assert!(matches!(events.first(), Some(AgentEvent::ToolStart { input: None, .. })));
+        assert!(
+            matches!(events.last(), Some(AgentEvent::ToolEnd { ok: false, output: Some(message), .. }) if message == "Access denied")
+        );
     }
 
     #[test]

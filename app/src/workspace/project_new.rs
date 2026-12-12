@@ -132,7 +132,7 @@ impl Workspace {
         }
         let tabs = self.terminals.clone()?;
         let made = tabs.update(cx, |tabs, cx| {
-            tabs.new_shell(Some(terminal_dir(&path)), Vec::new(), window, cx)
+            tabs.new_shell(Some(terminal_dir(&path)), self.project_shell_env(), window, cx)
         });
         let id = match made {
             Ok(id) => id,

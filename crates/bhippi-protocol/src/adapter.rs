@@ -102,8 +102,8 @@ pub struct StartOptions {
     /// Standing guidance for the agent from the app (Settings › Projects ›
     /// "Agents plan multi-step work as a task list": [`PLAN_GUIDANCE`]).
     /// Claude gets it with `--append-system-prompt`; ACP agents get it once,
-    /// ahead of a new session's first prompt; Codex plans by itself (its
-    /// native plan tool) and ignores it.
+    /// ahead of a new session's first prompt; Codex adapts PLAN_GUIDANCE and forwards
+    /// the rest on thread start and resume.
     pub instructions: Option<String>,
     /// Start as a copy of this native session (a forked chat's first start;
     /// only for agents with [`Capabilities::fork`]). `resume_id` is `None`
@@ -123,6 +123,17 @@ pub const PLAN_GUIDANCE: &str = "For requests with more than one step, start by 
     as it is. The list is a live plan the user watches: whenever the plan changes (a step turns \
     out to be unnecessary, new steps appear, or the user redirects you), rewrite the list at once \
     so it always matches what you will actually do.";
+
+/// What every agent started by the app is told, whatever the settings: the
+/// user's request and the limits they set decide the work, not the tools the
+/// app happens to offer. Sent after [`PLAN_GUIDANCE`] (Codex looks for that
+/// one at the start).
+pub const INTENT_GUIDANCE: &str = "Do what the user asked, the way they asked. When they ask you \
+    to run, use or produce something, do it with what already exists; change code only when they \
+    ask for that or when the result cannot be produced otherwise, and say why before you do. A \
+    limit they set (\"do not open the app\", \"do not code\", \"just run it\") holds for the rest \
+    of the chat until they lift it. A message sent while you work is a change of direction: \
+    follow it at once, and make your plan match what they want, not what you were doing.";
 
 impl StartOptions {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {

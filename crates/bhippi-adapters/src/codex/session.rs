@@ -405,7 +405,7 @@ impl Session {
         let (title, detail) = match kind {
             ToolKind::Bash => {
                 let title = text("command")
-                    .map(map::one_line)
+                    .map(map::command_label)
                     .or_else(|| known.map(|t| t.title.clone()))
                     .unwrap_or_else(|| "Run a command".to_owned());
                 let detail = reason.or_else(|| text("cwd").map(|cwd| format!("in {cwd}")));

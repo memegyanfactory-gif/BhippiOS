@@ -49,12 +49,112 @@ impl Workspace {
     pub fn new_shell(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dir = self.focused_dir();
         let Some(tabs) = self.terminals.clone() else { return };
-        let result = tabs.update(cx, |tabs, cx| tabs.new_shell(dir, Vec::new(), window, cx));
+        let result =
+            tabs.update(cx, |tabs, cx| tabs.new_shell(dir, self.project_shell_env(), window, cx));
         if let Err(err) = result {
             // The tab shows it; the log keeps it.
             crate::diagnostics::log(&format!("terminal: could not start a shell: {err:#}"));
         }
         cx.notify();
+    }
+
+    // Use the same cached detection and overrides as Settings. No CLI probes on paint.
+    fn terminal_agents(&self) -> impl Iterator<Item = (&str, std::path::PathBuf)> {
+        self.agents.iter().filter_map(|agent| {
+            cli_command(&agent.id)?;
+            let path = bhippi_adapters::locate::program_override(&agent.id)
+                .or_else(|| agent.install.as_ref().map(|install| install.path.clone()))?;
+            Some((agent.id.as_str(), path))
+        })
+    }
+
+    pub(super) fn project_shell_env(&self) -> Vec<(String, String)> {
+        let dirs = self.terminal_agents().filter_map(|(_, path)| {
+            path.parent().filter(|dir| dir.is_absolute()).map(std::path::Path::to_path_buf)
+        });
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let current: Vec<_> = std::env::split_paths(&path).collect();
+        let merged = bhippi_adapters::locate::merge_paths(&current, dirs);
+        if merged == current {
+            return Vec::new();
+        }
+        std::env::join_paths(merged)
+            .ok()
+            .and_then(|p| p.into_string().ok())
+            .map(|path| vec![("PATH".into(), path)])
+            .unwrap_or_default()
+    }
+
+    fn launch_terminal_agent(&mut self, agent: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tabs) = self.terminals.clone() else { return };
+        let Some(program) = self.agent_cli_program(agent) else { return };
+        let dir = tabs
+            .read(cx)
+            .active_cwd()
+            .map(std::path::Path::to_path_buf)
+            .or_else(|| self.focused_dir());
+        let project = self
+            .projects
+            .iter()
+            .find(|p| dir.as_deref() == Some(std::path::Path::new(&p.path)))
+            .map(|p| p.id.clone());
+        let launch = crate::terminal_launch::launch(&program, Vec::new(), false);
+        let title = self.agent_name(agent);
+        let result = tabs.update(cx, |tabs, cx| {
+            tabs.new_program(title, launch.program, launch.args, dir, Vec::new(), window, cx)
+        });
+        if let (Ok(id), Some(project)) = (result, project) {
+            self.project_terminals.push((id, project));
+        }
+        cx.notify();
+    }
+
+    fn terminal_launchers(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let mut agents = self.terminal_agents().peekable();
+        agents.peek()?;
+        let hover = theme.bg_active;
+        let group = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .border_1()
+            .border_color(theme.border)
+            .rounded(px(RADIUS_SM))
+            .bg(theme.panel)
+            .children(agents.enumerate().map(|(i, (id, _))| {
+                let agent = id.to_string();
+                let label = format!("New {} terminal in this project", self.agent_name(id));
+                div()
+                    .id(("terminal-provider", i))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(26.))
+                    .rounded(px(RADIUS_SM))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .tooltip(bhippi_ui::kit::tooltip(label))
+                    .child(bhippi_ui::chat_view::provider_mark(id, 16., theme))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.launch_terminal_agent(&agent, window, cx)
+                    }))
+            }));
+        Some(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child("Launch"))
+                .child(group)
+                .into_any_element(),
+        )
     }
 
     /// The focused chat's agent CLI in its own tab, in the chat's folder and
@@ -160,7 +260,11 @@ impl Workspace {
                     .text_color(theme.text_muted)
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover))
-                    .child(format!("{} CLI", self.agent_name(&agent)))
+                    .tooltip(bhippi_ui::kit::tooltip(format!(
+                        "Open focused chat in {} CLI",
+                        self.agent_name(&agent)
+                    )))
+                    .child(icon(Icon::Terminal).size(px(15.)))
                     .on_click(cx.listener(|this, _, window, cx| this.open_agent_cli(window, cx)))
             }))
             .into_any_element()
@@ -285,6 +389,7 @@ impl Workspace {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .children(self.terminal_launchers(theme, cx))
                     .children(hint)
                     .child(div().flex_1().min_h_0().child(tabs.clone()))
                     .into_any_element()

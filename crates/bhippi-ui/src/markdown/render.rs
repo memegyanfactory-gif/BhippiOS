@@ -15,7 +15,7 @@ use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
 use crate::theme::{RADIUS, RADIUS_SM, TEXT_META, Theme};
 
 /// Opens a local file link inside Bhippi (see [`MarkdownStyle::on_local_link`]).
-pub type LocalLinkFn = std::rc::Rc<dyn Fn(String, &mut App)>;
+pub type LocalLinkFn = std::rc::Rc<dyn Fn(String, Option<gpui::Point<Pixels>>, &mut App)>;
 
 /// Fonts, sizes and colors for rendered markdown.
 #[derive(Clone)]
@@ -486,16 +486,38 @@ impl Ctx<'_> {
         let ranges = text.links.iter().map(|link| link.range.clone()).collect();
         let urls: Vec<String> = text.links.iter().map(|link| link.url.clone()).collect();
         let local = self.style.on_local_link.clone();
-        InteractiveText::new(SharedString::from(format!("{id}-text")), styled)
+        let layout = styled.layout().clone();
+        let context = local.clone();
+        let files: Vec<_> = text
+            .links
+            .iter()
+            .filter(|link| is_local_link(&link.url))
+            .map(|link| (link.range.clone(), link.url.clone()))
+            .collect();
+        let interactive = InteractiveText::new(SharedString::from(format!("{id}-text")), styled)
             .on_click(ranges, move |ix, _, cx: &mut App| {
                 let Some(url) = urls.get(ix) else { return };
                 if is_openable(url) {
                     cx.open_url(url);
                 } else if is_local_link(url) {
                     match &local {
-                        Some(open) => open(url.clone(), cx),
+                        Some(open) => open(url.clone(), None, cx),
                         None => cx.open_url(url),
                     }
+                }
+            });
+        let Some(context) = context.filter(|_| !files.is_empty()) else {
+            return interactive.into_any_element();
+        };
+        div()
+            .min_w_0()
+            .child(interactive)
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| {
+                if let Ok(index) = layout.index_for_position(event.position)
+                    && let Some((_, url)) = files.iter().find(|(range, _)| range.contains(&index))
+                {
+                    cx.stop_propagation();
+                    context(url.clone(), Some(event.position), cx);
                 }
             })
             .into_any_element()

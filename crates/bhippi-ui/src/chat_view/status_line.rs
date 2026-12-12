@@ -1,9 +1,9 @@
 //! The live line under the transcript while a turn runs, the way Claude's
-//! app shows it: a branch of three commits with a light travelling along it, what the agent is doing right now (the
+//! app shows it: a compact animated action icon, what the agent is doing right now (the
 //! current step's own words: "Finding newest log file", "Editing hook.rs",
 //! "Thinking deeply") with a soft shimmer sweeping across them, a chevron
 //! that opens the running steps, and the turn's elapsed time at the right.
-//! Waiting for you shows an amber dot breathing instead of the branch.
+//! Waiting for you shows an amber dot breathing instead of the action icon.
 //!
 //! It is its own small view: its ticks (≈30 a second, or once a second with
 //! Windows' animation effects off, just for the clock) redraw only it and
@@ -239,9 +239,6 @@ fn branch_mark(t: f32, motion: bool, lit: Rgba, theme: &Theme) -> gpui::Div {
     mark
 }
 
-/// The small picture at the start of the line: the branch mark while the
-/// agent works (violet-tinted while it thinks), an amber dot breathing
-/// while it waits for you.
 fn glyph(kind: LiveKind, t: f32, motion: bool, theme: &Theme) -> impl IntoElement {
     let boxed = div().relative().flex().flex_none().items_center().justify_center().size(px(16.));
     match kind {
@@ -253,8 +250,33 @@ fn glyph(kind: LiveKind, t: f32, motion: bool, theme: &Theme) -> impl IntoElemen
         LiveKind::Queued => {
             boxed.child(icon(Icon::Loader).size(px(ICON_SM)).text_color(theme.text_faint))
         }
-        LiveKind::Thinking => branch_mark(t, motion, theme.thinking, theme),
-        _ => branch_mark(t, motion, theme.accent_green, theme),
+        LiveKind::Running => branch_mark(t, motion, theme.accent_green, theme),
+        LiveKind::Thinking => {
+            let ink: Hsla = theme.thinking.into();
+            boxed.gap(px(2.)).children((0..3).map(|i| {
+                let wave =
+                    if motion { (t * 4.8 - i as f32 * 0.95).sin().max(0.).powi(2) } else { 1. };
+                div().size(px(3.)).rounded_full().bg(ink.opacity(0.45 + 0.55 * wave))
+            }))
+        }
+        action => {
+            let phase = if motion { t * 4. } else { 0. };
+            let (symbol, x, y) = match action {
+                LiveKind::Searching => (Icon::Search, phase.sin(), (phase * 2.).sin() * 0.6),
+                LiveKind::Editing => (Icon::Pencil, phase.sin(), (phase * 3.).sin() * 0.65),
+                LiveKind::Screen => (Icon::Monitor, 0., 0.),
+                LiveKind::Keyboard => (Icon::Keyboard, 0., (phase * 2.).sin().max(0.)),
+                _ => (Icon::FileText, 0., phase.sin()),
+            };
+            boxed.child(
+                div()
+                    .absolute()
+                    .left(px(1. + x))
+                    .top(px(1. + y))
+                    .flex()
+                    .child(icon(symbol).size(px(14.)).text_color(theme.accent_green)),
+            )
+        }
     }
 }
 

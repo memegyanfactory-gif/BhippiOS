@@ -606,7 +606,17 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .bg(theme.bg_sidebar)
+            .bg(gpui::rgb(0x090f1b))
+            .when_some(
+                cx.try_global::<crate::prefs::Backdrop>().and_then(|b| b.0.clone()),
+                |root, path| {
+                    use gpui::StyledImage;
+                    root.child(
+                        gpui::img(path).absolute().size_full().object_fit(gpui::ObjectFit::Cover),
+                    )
+                },
+            )
+            .child(div().absolute().size_full().bg(theme.bg_sidebar))
             .font_family(FONT_UI)
             .text_size(px(14.))
             .text_color(theme.text)

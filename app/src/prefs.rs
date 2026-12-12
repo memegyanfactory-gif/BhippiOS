@@ -224,15 +224,22 @@ pub enum ThemePref {
     System,
     Light,
     Dark,
+    Lagoon,
+    Iris,
+    Custom,
 }
 
 impl ThemePref {
-    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+    pub const ALL: [Self; 6] =
+        [Self::System, Self::Light, Self::Dark, Self::Lagoon, Self::Iris, Self::Custom];
 
     pub fn parse(value: &str) -> Self {
         match value {
             "light" => Self::Light,
             "dark" => Self::Dark,
+            "lagoon" => Self::Lagoon,
+            "iris" => Self::Iris,
+            "custom" => Self::Custom,
             _ => Self::System,
         }
     }
@@ -242,6 +249,9 @@ impl ThemePref {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
+            Self::Lagoon => "lagoon",
+            Self::Iris => "iris",
+            Self::Custom => "custom",
         }
     }
 
@@ -250,6 +260,9 @@ impl ThemePref {
             Self::System => "System",
             Self::Light => "Light",
             Self::Dark => "Dark",
+            Self::Lagoon => "Lagoon",
+            Self::Iris => "Iris",
+            Self::Custom => "Glass",
         }
     }
 
@@ -258,7 +271,9 @@ impl ThemePref {
         match self {
             Self::System => Self::Light,
             Self::Light => Self::Dark,
-            Self::Dark => Self::System,
+            Self::Dark | Self::Custom => Self::System,
+            Self::Lagoon => Self::Iris,
+            Self::Iris => Self::Custom,
         }
     }
 
@@ -267,8 +282,44 @@ impl ThemePref {
             Self::System => None,
             Self::Light => Some(Theme::light()),
             Self::Dark => Some(Theme::dark()),
+            Self::Lagoon => Some(glass_theme(0x51e2cd, 0.76)),
+            Self::Iris => Some(glass_theme(0xc3a0ff, 0.76)),
+            Self::Custom => Some(glass_theme(0x86bdff, 0.68)),
         }
     }
+}
+
+pub const WALLPAPER: &str = "ui.wallpaper";
+pub const GLASS_TINT: &str = "ui.glass_tint";
+pub const GLASS_DEPTH: &str = "ui.glass_depth";
+
+pub struct Backdrop(pub Option<std::path::PathBuf>);
+impl gpui::Global for Backdrop {}
+
+fn glass_theme(tint: u32, opacity: f32) -> Theme {
+    use bhippi_ui::theme::{mix, with_alpha};
+    let mut t = Theme::dark();
+    let color = gpui::rgb(tint);
+    let surface = |amount| mix(gpui::rgb(0x080d18), color, amount);
+    t.bg = with_alpha(surface(0.075), opacity);
+    t.bg_sidebar = with_alpha(surface(0.045), opacity);
+    t.bg_raised = with_alpha(surface(0.14), 0.94);
+    t.panel = with_alpha(surface(0.095), opacity);
+    t.popover = with_alpha(surface(0.12), 0.97);
+    t.window_border = with_alpha(color, 0.32);
+    t.focus_ring = color;
+    t.selection = with_alpha(color, 0.26);
+    t.link = color;
+    t.progress = color;
+    t.bg_hover = surface(0.19);
+    t.bg_active = surface(0.25);
+    t.border = with_alpha(color, 0.23);
+    t.text_muted = gpui::rgb(0xc2ccdf);
+    t.user_bubble = surface(0.16);
+    t.code_bg = surface(0.055);
+    t.accent = color;
+    t.accent_green = color;
+    t
 }
 
 pub fn theme_pref(store: &SharedStore) -> ThemePref {
@@ -298,7 +349,29 @@ pub fn qa_passes(value: Option<&str>) -> u8 {
 
 /// Applies the theme and UI preferences to every window.
 pub fn apply_ui(store: &SharedStore, cx: &mut gpui::App) {
-    set_theme_override(theme_pref(store).theme(), cx);
+    let pref = theme_pref(store);
+    let mut theme = pref.theme();
+    let mut file = None;
+    if pref == ThemePref::Custom {
+        let tint = match get(store, GLASS_TINT).as_deref() {
+            Some("rose") => 0xff99ba,
+            Some("mint") => 0x7ce7ba,
+            Some("gold") => 0xffce85,
+            _ => 0x86bdff,
+        };
+        let opacity = match get(store, GLASS_DEPTH).as_deref() {
+            Some("clear") => 0.48,
+            Some("dense") => 0.86,
+            _ => 0.65,
+        };
+        theme = Some(glass_theme(tint, opacity));
+        file = get(store, WALLPAPER)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_file());
+    }
+    cx.set_global(Backdrop(file));
+    set_theme_override(theme, cx);
     set_ui_prefs(ui_prefs_from(store), cx);
 }
 
@@ -881,6 +954,19 @@ mod tests {
         let json = serde_json::to_string(&[server.clone(), web.clone()]).unwrap();
         let back: Vec<ExtraMcpServer> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, [server, web]);
+    }
+
+    #[test]
+    fn glass_presets_round_trip() {
+        for pref in ThemePref::ALL {
+            assert_eq!(ThemePref::parse(pref.as_str()), pref);
+        }
+        for pref in [ThemePref::Lagoon, ThemePref::Iris, ThemePref::Custom] {
+            let theme = pref.theme().unwrap();
+            assert!(theme.is_dark());
+            assert!(theme.bg.a < theme.popover.a);
+            assert!(theme.panel.a < theme.bg_raised.a);
+        }
     }
 
     #[test]

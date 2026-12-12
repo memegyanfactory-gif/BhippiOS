@@ -161,7 +161,7 @@ impl ComputerTools {
     /// The computer tool definitions (`tools/list` entries).
     pub fn definitions() -> Vec<Value> {
         let (x, y) = xy();
-        vec![
+        let mut definitions = vec![
             tool(
                 "computer_screenshot",
                 "Screenshot of the primary monitor; the other computer_* tools take its pixels. \
@@ -207,7 +207,12 @@ impl ComputerTools {
                 json!({ "keys": { "type": "string" } }),
                 &["keys"],
             ),
-        ]
+        ];
+        for action in &mut definitions[1..] {
+            action["inputSchema"]["properties"]["screenshot_after"] =
+                json!({"type":"boolean","description":"Include the resulting screen when needed."});
+        }
+        definitions
     }
 
     fn run(&self, run: &str, name: &str, args: &Value) -> Result<ToolOutput, ActionError> {
@@ -321,7 +326,22 @@ impl ToolSet for ComputerTools {
                 bhippi_core::vision::NO_VISION
             )));
         }
-        Some(self.run_approved(caller, run, name, args))
+        let mut output = self.run_approved(caller, run, name, args);
+        if !output.is_error
+            && name != "computer_screenshot"
+            && args.get("screenshot_after").and_then(Value::as_bool) == Some(true)
+        {
+            // Allow the window to paint. Never repeat an input if capture fails.
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            if self.attached(run)
+                && let Ok(shot) = self.run(run, "computer_screenshot", &json!({}))
+            {
+                output.content.extend(shot.content);
+            } else {
+                output.content.push(json!({"type":"text","text":"Action completed. Screenshot unavailable. Do not repeat the action."}));
+            }
+        }
+        Some(output)
     }
 
     fn instructions(&self, caller: &Caller) -> Option<String> {
@@ -531,6 +551,24 @@ mod tests {
             alone.call(&caller("lead"), "computer_type", &json!({ "text": "run: x" })).unwrap();
         assert!(refused.is_error);
         assert!(refused.content[0]["text"].as_str().unwrap().contains("run a program"));
+    }
+
+    #[test]
+    fn optional_capture_follows_one_successful_action_only() {
+        let fake = Arc::new(Fake::default());
+        fake.on.store(true, Ordering::SeqCst);
+        let tools = tools(fake.clone());
+        let lead = caller("lead");
+        let output = tools
+            .call(&lead, "computer_type", &json!({"text":"abc","screenshot_after":true}))
+            .unwrap();
+        assert_eq!(*fake.calls.lock().unwrap(), ["type abc", "shot lead"]);
+        assert_eq!(output.content[1]["type"], "image");
+        let denied = tools
+            .call(&lead, "computer_type", &json!({"text":"","screenshot_after":true}))
+            .unwrap();
+        assert!(denied.is_error);
+        assert_eq!(fake.calls.lock().unwrap().len(), 2);
     }
 
     #[test]

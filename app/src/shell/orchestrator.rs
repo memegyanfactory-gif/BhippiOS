@@ -863,6 +863,10 @@ impl Shell {
                 });
             }
             // A file card: the file in the app window's side view.
+            ChatViewEvent::RevealFile(path) => {
+                let (chat, path) = (chat_id.to_string(), path.clone());
+                self.in_main_window(window, cx, move |w, _, cx| w.reveal_chat_file(&chat, &path, cx));
+            }
             ChatViewEvent::OpenFile(card) => {
                 let (chat, card) = (chat_id.to_string(), card.clone());
                 self.in_main_window(window, cx, move |w, _, cx| w.open_chat_file(&chat, card, cx));

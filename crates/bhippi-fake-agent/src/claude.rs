@@ -488,6 +488,14 @@ impl Claude {
                 "usage": { "input_tokens": 100, "output_tokens": 50, "cache_read_input_tokens": 20, "cache_creation_input_tokens": 5 },
                 "modelUsage": { "fake-claude": { "inputTokens": 100, "outputTokens": 50, "costUSD": 0.25, "contextWindow": 200000 } }
             })));
+        } else if text.contains("wakeup") {
+            // The turn ends while background work runs; when that finishes
+            // the CLI starts a turn by itself (nobody sent a message).
+            self.stream_text(&format!("msg-{turn}"), 0, &["Waiting for the build."]);
+            self.result_ok(None);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            self.stream_text(&format!("msg-{turn}-woke"), 0, &["The build passed."]);
+            self.result_ok(None);
         } else if text.contains("history") {
             let prompts: Vec<&str> = self.history.iter().map(|(_, t)| t.as_str()).collect();
             let reply = format!("history={}", prompts.join("|"));

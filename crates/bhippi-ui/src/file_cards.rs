@@ -447,6 +447,17 @@ fn clean_path(path: &str) -> (String, Option<usize>) {
             _ => break,
         }
     }
+    // Codex links may end in #L12 or #L12-L18. Parse before decoding literal %23.
+    let mut line = None;
+    if let Some((file, fragment)) = p.rsplit_once("#L")
+        && let Some(start) = fragment.split("-L").next()
+        && let Ok(n) = start.parse::<usize>()
+        && n > 0
+        && !file.is_empty()
+    {
+        line = Some(n);
+        p.truncate(file.len());
+    }
     // file: URLs, with %-escapes.
     let lower = p.to_ascii_lowercase();
     if lower.starts_with("file:") {
@@ -466,7 +477,7 @@ fn clean_path(path: &str) -> (String, Option<usize>) {
             None => rest.to_string(),
         };
         p = percent_decode(&rest);
-    } else if p.contains('%') && !p.contains('\\') && p.contains('/') && looks_escaped(&p) {
+    } else if p.contains('%') && !p.contains('\\') && looks_escaped(&p) {
         p = percent_decode(&p);
     }
     // %VAR% (Windows) and ~ (home).
@@ -477,7 +488,6 @@ fn clean_path(path: &str) -> (String, Option<usize>) {
         p = format!("{}/{rest}", home.to_string_lossy());
     }
     // A trailing :line or :line:col (not the drive's colon).
-    let mut line = None;
     for _ in 0..2 {
         if let Some(at) = p.rfind(':')
             && at > 2
@@ -607,6 +617,12 @@ mod tests {
     use bhippi_protocol::AgentEvent;
 
     #[cfg(windows)]
+    #[test]
+    fn codex_file_links_preserve_line_and_decode_spaces() {
+        assert_eq!(clean_path("a%20note.md#L12-L18"), ("a note.md".into(), Some(12)));
+        assert_eq!(clean_path("notes.md#L9"), ("notes.md".into(), Some(9)));
+    }
+
     #[test]
     fn every_form_of_a_path_resolves() {
         let dir = Path::new(r"D:\Projects\Bhippi OS");

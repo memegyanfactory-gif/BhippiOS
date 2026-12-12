@@ -324,6 +324,8 @@ pub fn clock_label(ms: i64, offset_secs: i64) -> String {
 /// What the live line is showing; each has its own small animation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveKind {
+    Screen,
+    Keyboard,
     Thinking,
     Editing,
     Running,
@@ -428,6 +430,25 @@ pub fn with_agent_words(
 /// The live line for a running tool: its step label in the present tense
 /// ("Reading hook.rs", "Finding newest log file").
 fn tool_status(tool: &ToolCall) -> LiveStatus {
+    if tool.kind == ToolKind::Mcp {
+        let name = tool
+            .title
+            .strip_prefix("mcp__bhippi__")
+            .or_else(|| tool.title.strip_prefix("bhippi: "))
+            .unwrap_or(&tool.title);
+        let action = match name {
+            "computer_screenshot" => Some((LiveKind::Screen, "Reading the screen")),
+            "computer_move" => Some((LiveKind::Screen, "Moving the pointer")),
+            "computer_click" => Some((LiveKind::Screen, "Clicking")),
+            "computer_scroll" => Some((LiveKind::Screen, "Scrolling")),
+            "computer_type" => Some((LiveKind::Keyboard, "Typing text")),
+            "computer_key" => Some((LiveKind::Keyboard, "Pressing keys")),
+            _ => None,
+        };
+        if let Some((kind, label)) = action {
+            return LiveStatus::new(kind, label);
+        }
+    }
     let kind = match tool.kind {
         ToolKind::Edit => LiveKind::Editing,
         ToolKind::Read => LiveKind::Reading,
@@ -707,6 +728,18 @@ mod tests {
             tasks_live([("t", "", None)]).unwrap().0.text,
             "Working in the background · in the background"
         );
+    }
+
+    #[test]
+    fn computer_activity_describes_the_action() {
+        for (name, kind, label) in [
+            ("bhippi: computer_screenshot", LiveKind::Screen, "Reading the screen"),
+            ("mcp__bhippi__computer_type", LiveKind::Keyboard, "Typing text"),
+        ] {
+            let t = Transcript::from_events(&[user("u"), tool("m", ToolKind::Mcp, name)]);
+            let status = live_status(t.items(), ChatStatus::Running).unwrap();
+            assert_eq!((status.kind, status.text.as_str()), (kind, label));
+        }
     }
 
     #[test]

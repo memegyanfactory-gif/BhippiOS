@@ -1,4 +1,4 @@
-//! Project icons: 50 pixel-art icons drawn for Bhippi
+//! Project icons: 14 original pixel portraits, 50 pixel-art icons drawn for Bhippi
 //! (`assets/avatars/pixel/01.svg` … `50.svg`, made by `make_pixel.py`: a
 //! rocket, a cat, a robot, …), 50 vector tiles (`assets/avatars/01.svg` …
 //! `50.svg`: planets, critters, bauhaus shapes, gems and glyph badges), or a
@@ -21,6 +21,8 @@ use gpui::{
 pub const COUNT: u8 = 50;
 /// How many pixel icons there are.
 pub const PIXEL_COUNT: u8 = 50;
+/// Separate IDs preserve the original pixel pack and stored selections.
+pub const PORTRAITS: std::ops::RangeInclusive<u8> = 101..=114;
 /// Defaults come from the first set of pixel icons only, so a project that
 /// never had one picked keeps the same icon when more icons are added.
 pub const PIXEL_DEFAULT_POOL: u8 = 25;
@@ -28,7 +30,7 @@ pub const PIXEL_DEFAULT_POOL: u8 = 25;
 /// What a project shows.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Avatar {
-    /// One of the pixel icons, 1 to [`PIXEL_COUNT`].
+    /// A classic pixel icon or one of the original portraits.
     Pixel(u8),
     /// One of the vector tiles, 1 to [`COUNT`].
     Builtin(u8),
@@ -41,7 +43,8 @@ impl Avatar {
     pub fn parse(value: &str) -> Option<Self> {
         if let Some(n) = value.strip_prefix("pixel:") {
             let n: u8 = n.trim().parse().ok()?;
-            return (1..=PIXEL_COUNT).contains(&n).then_some(Self::Pixel(n));
+            return ((1..=PIXEL_COUNT).contains(&n) || PORTRAITS.contains(&n))
+                .then_some(Self::Pixel(n));
         }
         if let Some(n) = value.strip_prefix("builtin:") {
             let n: u8 = n.trim().parse().ok()?;
@@ -96,7 +99,10 @@ pub fn builtin_source(n: u8) -> ImageSource {
 
 /// The asset path of a pixel icon ("avatars/pixel/07.svg").
 pub fn pixel_path(n: u8) -> String {
-    format!("avatars/pixel/{:02}.svg", n.clamp(1, PIXEL_COUNT))
+    format!(
+        "avatars/pixel/{:02}.svg",
+        if PORTRAITS.contains(&n) { n } else { n.clamp(1, PIXEL_COUNT) }
+    )
 }
 
 pub fn pixel_source(n: u8) -> ImageSource {
@@ -133,6 +139,9 @@ pub fn builtin_svg(n: u8) -> Option<&'static [u8]> {
 
 /// The artwork of a pixel icon.
 pub fn pixel_svg(n: u8) -> Option<&'static [u8]> {
+    if PORTRAITS.contains(&n) {
+        return Some(portrait(n));
+    }
     let ix = usize::from(n).checked_sub(1)?;
     PIXEL_SVGS.get(ix).copied()
 }
@@ -227,8 +236,80 @@ static SVGS: [&[u8]; COUNT as usize] = avatars![
     "49", "50",
 ];
 
+// Each row is one pixel high. Cache the full-colour SVG once per character.
+fn portrait(n: u8) -> &'static [u8] {
+    use std::{fmt::Write, sync::OnceLock};
+    static CACHE: [OnceLock<Vec<u8>>; 14] = [const { OnceLock::new() }; 14];
+    let i = usize::from(n - 101);
+    CACHE[i].get_or_init(|| {
+        let (hair,shine) = [
+            ("6550bc","c8afff"),("df5267","ffb994"),("188690","76ffe0"),
+            ("4972bf","a7ddff"),("c27729","ffe779"),("994997","ff99de"),
+            ("657598","f2f6ff"),("26805b","a1f489"),("854432","ff9460"),
+            ("5261cb","9caaff"),("b23d77","ffacc2"),("287baa","6df4ff"),
+            ("8b604d","ffd499"),("624394","ec96ff")
+        ][i];
+        let skin = ["ffd6b2","e5a276","ad6a50"][i%3];
+        let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" shape-rendering="crispEdges">"#);
+        for (y,row) in [
+            "......####......",
+            "....##hhhh##....",
+            "...#hhllhhhh#...",
+            "..#hllllhhhlh#..",
+            "..#hlhhhlhhhh#..",
+            "..#hhhhhhhhhh#..",
+            "..#hhhshhhshh#..",
+            "..#hhssshsssh#..",
+            "..#hs##sss##h#..",
+            "..#hs#lsss#lh#..",
+            "..#hsllsssllh#..",
+            "..#hppsssspph#..",
+            "...#hss##ssh#...",
+            "....##ssss##....",
+            "...#hl####lh#...",
+            "..#hhhlsslhhh#.."
+        ].iter().enumerate(){
+            for (x,&base) in row.as_bytes().iter().enumerate(){
+                let dx=x.min(15-x);
+                let c=match i%7 {
+                    0 if (1..=4).contains(&y) && (2..=y+1).contains(&dx)=>if dx==2 {b'#'}else{b'l'},
+                    1 if (6..=13).contains(&y) && dx==2=>b'h',
+                    1 if (7..=14).contains(&y) && dx==1=>if y==8 {b'l'}else{b'h'},
+                    1 if y==6 && dx==1=>b'l',
+                    2 if y==5 && dx>=3=>if dx>=7 {b'l'}else{b'#'},
+                    3 if (1..=5).contains(&y) && (1..=3).contains(&dx) && !(dx==1 && (y==1 || y==5))=>if y==2 {b'l'}else{b'h'},
+                    4 if y>0 && y<7 && x+y==10=>b'l',
+                    5 if (7..=11).contains(&y) && dx==2=>b'h',
+                    5 if (8..=10).contains(&y) && dx==1=>b'l',
+                    5 if (4..=7).contains(&y) && dx==2=>b'l',
+                    6 if y==11 && dx>=4=>b'#',
+                    6 if y==12 && dx>=5=>b'h',
+                    6 if y==13 && dx>=6=>b'#',
+                    _ if y==9 && (x==6 || x==11)=>b'w',
+                    _=>base
+                };
+                let color=match c { b'#'=>"201b37",b'h'=>hair,b'l'=>shine,b's'=>skin,b'w'=>"ffffff",b'p'=>"ff8889",_=>continue };
+                let x=if i>=7 {15-x}else{x};
+                write!(svg,r##"<rect x="{x}" y="{y}" width="1" height="1" fill="#{color}"/>"##).unwrap();
+            }
+        }
+        svg.push_str("</svg>");
+        svg.into_bytes()
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn portraits_round_trip_and_render() {
+        for n in super::PORTRAITS {
+            let avatar = super::Avatar::Pixel(n);
+            assert_eq!(super::Avatar::parse(&format!("pixel:{n}")), Some(avatar));
+            resvg::usvg::Tree::from_data(super::pixel_svg(n).unwrap(), &Default::default())
+                .unwrap();
+        }
+    }
+
     use super::*;
 
     #[test]

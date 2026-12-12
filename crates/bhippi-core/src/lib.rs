@@ -530,6 +530,12 @@ impl Core {
         question_id: String,
         answers: Option<Vec<bhippi_protocol::QuestionAnswer>>,
     ) {
+        if question_id.starts_with("codex-async:") {
+            // No outstanding RPC. The card sends the reply as normal user
+            // input, and this receipt also works after a process restart.
+            self.inner.record(chat_id, AgentEvent::QuestionAnswered { question_id, answers });
+            return;
+        }
         self.command_existing(chat_id, ChatCommand::Answer { question_id, answers });
     }
 
@@ -1623,13 +1629,18 @@ impl Inner {
         self.status(chat_id, ChatStatus::Error);
     }
 
+    fn extra_guidance(&self, chat_id: &str) -> Option<String> {
+        let provider = lock(&self.guidance).clone();
+        provider.and_then(|get| get(chat_id))
+    }
+
     /// Starts a session with `env` added to the CLI's environment. A missing
     /// sign-in is reported as `auth`, for account switching.
     async fn start_session(
         &self,
         target: &ChatTarget,
         env: Vec<(String, String)>,
-    ) -> Result<SessionHandle, StartError> {
+    ) -> Result<(SessionHandle, Option<String>), StartError> {
         let adapter = self.adapters.get(&target.agent_id).ok_or_else(|| StartError {
             message: format!("No agent named \"{}\" is set up.", target.agent_id),
             auth: false,
@@ -1658,10 +1669,10 @@ impl Inner {
         if plan_tasks_on(&lock(&self.store)) {
             guidance.push(bhippi_protocol::PLAN_GUIDANCE);
         }
+        guidance.push(bhippi_protocol::INTENT_GUIDANCE);
         opts.add_dirs = self.chat_dirs(&target.chat_id);
         // The app's own extras (computer use, other apps), when attached.
-        let extra_provider = lock(&self.guidance).clone();
-        let extra = extra_provider.and_then(|provider| provider(&target.chat_id));
+        let extra = self.extra_guidance(&target.chat_id);
         let mcp = lock(&self.mcp).clone();
         if let Some(provider) = mcp {
             opts.mcp_servers = provider(&target.chat_id);
@@ -1702,7 +1713,7 @@ impl Inner {
             }
             self.live_activity(&target.chat_id, None);
         }
-        started.map_err(|err| StartError {
+        started.map(|handle| (handle, extra)).map_err(|err| StartError {
             auth: matches!(err, AdapterError::AuthRequired(_)),
             message: err.to_string(),
         })
@@ -1968,6 +1979,7 @@ struct ChatActor {
     session: Option<SessionHandle>,
     /// What the live session was started with or last switched to.
     session_target: Option<ChatTarget>,
+    session_guidance: Option<String>,
     /// The account the live session runs on; `None` for an agent without accounts.
     account: Option<Account>,
     /// Messages already recorded but not yet handed to the agent, oldest first.
@@ -2192,6 +2204,21 @@ impl ChatActor {
                 self.end_session().await;
             }
 
+            // Codex and Claude discover MCP tools at startup. Refresh only between
+            // turns, keeping the saved thread ID and the current account.
+            if self.session.is_some()
+                && (self.target.agent_id.starts_with("codex")
+                    || self.target.agent_id.starts_with("claude"))
+                && self.session_guidance != self.inner.extra_guidance(self.chat_id())
+                && lock(&self.inner.store)
+                    .native_session_id(self.chat_id())
+                    .ok()
+                    .flatten()
+                    .is_some()
+            {
+                self.end_session().await;
+            }
+
             let mut continuation = false;
             // A fresh session (nothing to resume) in a chat with an earlier
             // conversation: its first message carries a summary of it.
@@ -2241,7 +2268,8 @@ impl ChatActor {
                     Err(err) => Err(err),
                 };
                 match started {
-                    Ok(handle) => {
+                    Ok((handle, guidance)) => {
+                        self.session_guidance = guidance;
                         self.session = Some(handle);
                         self.session_target = Some(self.target.clone());
                         if let Some(account) = &account {
@@ -2530,7 +2558,8 @@ impl ChatActor {
         let fresh = !continuation
             && lock(&self.inner.store).native_session_id(self.chat_id()).ok().flatten().is_none();
         match self.inner.start_session(&self.target, env).await {
-            Ok(handle) => {
+            Ok((handle, guidance)) => {
+                self.session_guidance = guidance;
                 self.session = Some(handle);
                 self.session_target = Some(self.target.clone());
                 if let Some(account) = &account {
@@ -2784,6 +2813,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         target,
         session: None,
         session_target: None,
+        session_guidance: None,
         account: None,
         pending: VecDeque::new(),
         turn: None,

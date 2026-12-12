@@ -42,6 +42,9 @@ fn visible_step(item: &TranscriptItem) -> bool {
 /// The key that opens the step group starting at `start`.
 pub(super) fn group_key(items: &[TranscriptItem], start: usize) -> Option<String> {
     match items.get(start) {
+        Some(TranscriptItem::Approval(a)) if activity::is_step(&items[start]) => {
+            Some(format!("group:approval:{}", a.approval_id))
+        }
         Some(TranscriptItem::Tool(tool)) => Some(format!("group:{}", tool.tool_call_id)),
         Some(TranscriptItem::Thinking(block)) => Some(format!("group:think:{}", block.message_id)),
         _ => None,

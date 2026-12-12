@@ -165,6 +165,9 @@ pub(crate) struct Session {
     rewinds: HashMap<String, String>,
     /// The id of our `interrupt` request while its answer is due.
     interrupt_call: Option<String>,
+    /// The last turn ended on an interrupt the CLI never confirmed: output
+    /// until its `result` (or our next message) belongs to that turn.
+    abandoned: bool,
 }
 
 impl Session {
@@ -191,6 +194,7 @@ impl Session {
             calls: HashMap::new(),
             rewinds: HashMap::new(),
             interrupt_call: None,
+            abandoned: false,
         }
     }
 
@@ -306,7 +310,29 @@ impl Session {
                 // Claude goes on with messages sent before an interrupt (or
                 // at the very end of a turn): their turn runs as ours. Its
                 // echo of one of them, or any work, says it started.
-                if result.is_none() && self.turn.is_none() && (took || expecting && !out.is_empty())
+                //
+                // Claude also starts a turn by itself when background work
+                // it waited for ends (a finished command or subagent wakes
+                // it): its own thinking, text or tool call with no turn of
+                // ours says so. Without this the chat looked stopped while
+                // Claude worked on. Not after an interrupt it never
+                // confirmed: that output is the stopped turn trailing off.
+                let woke = !self.abandoned
+                    && out.iter().any(|event| {
+                        matches!(
+                            event,
+                            AgentEvent::MessageDelta { .. }
+                                | AgentEvent::MessageDone { .. }
+                                | AgentEvent::ThinkingDelta { .. }
+                                | AgentEvent::ToolStart { .. }
+                        )
+                    });
+                if result.is_some() {
+                    self.abandoned = false;
+                }
+                if result.is_none()
+                    && self.turn.is_none()
+                    && (took || expecting && !out.is_empty() || woke)
                 {
                     self.turn = Some(Turn { cancel_deadline: None, settle: None });
                     self.status(ChatStatus::Running);
@@ -610,6 +636,7 @@ impl Session {
             None => self.t.send(&map::user_message(input, &session_id)),
         }
         self.turn = Some(Turn { cancel_deadline: None, settle: None });
+        self.abandoned = false;
         self.status(ChatStatus::Running);
     }
 
@@ -636,6 +663,7 @@ impl Session {
     fn end_turn(&mut self, out: Vec<AgentEvent>, result: Option<TurnResult>) {
         let Some(turn) = self.turn.take() else { return };
         let cancelled = turn.cancel_deadline.is_some();
+        self.abandoned = cancelled && result.is_none();
         for approval in std::mem::take(&mut self.approvals) {
             self.t.send(&map::deny(&approval.request_id, "The turn ended.", true));
         }

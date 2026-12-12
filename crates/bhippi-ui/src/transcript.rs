@@ -1208,7 +1208,8 @@ impl Transcript {
     /// Marks pending approvals that match, and every pending question and
     /// plan, as resolved (the agent moved on).
     fn resolve_pending_where(&mut self, matches: impl Fn(&Approval) -> bool) -> Option<usize> {
-        self.resolve_where(matches, |_| true, |_| true)
+        // Non-blocking questions remain answerable when the agent moves on.
+        self.resolve_where(matches, |q| !q.question_id.starts_with("codex-async:"), |_| true)
     }
 
     fn resolve_where(
@@ -1389,6 +1390,18 @@ mod tests {
             TranscriptItem::Tool(t) if t.tool_call_id == id => Some(t),
             _ => None,
         })
+    }
+
+    #[test]
+    fn async_question_survives_turn_end_until_answered() {
+        let id = "codex-async:42".to_owned();
+        let mut t = Transcript::from_events(&[
+            AgentEvent::Question { question_id: id.clone(), tool_call_id: None, questions: vec![] },
+            AgentEvent::Status { status: ChatStatus::Idle },
+        ]);
+        assert!(t.pending_question().is_some());
+        t.apply(&AgentEvent::QuestionAnswered { question_id: id, answers: None });
+        assert!(t.pending_question().is_none());
     }
 
     #[test]

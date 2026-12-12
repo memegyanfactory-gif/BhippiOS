@@ -299,6 +299,12 @@ pub fn run(
             std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if hold > 0 {
             let show = std::env::var("BHIPPI_SMOKE_SHOW").unwrap_or_default();
+            if show == "glass-settings" {
+                // Only the temporary smoke profile is changed.
+                let _ = crate::prefs::set(&store, crate::prefs::THEME_KEY, "custom");
+                let _ = crate::prefs::set(&store, crate::prefs::GLASS_TINT, "mint");
+                let _ = window.update(cx, |_, _, cx| crate::prefs::apply_ui(&store, cx));
+            }
             let _ = ws(window, cx, |workspace, window, cx| {
                 let mercury = workspace
                     .chats()
@@ -1059,7 +1065,7 @@ pub fn run(
                 }
                 "organize" => shell.demo_organize(cx),
                 "new-project" => shell.start_new_project(window, cx),
-                "settings-general" => shell.open_settings(Section::General, cx),
+                "settings-general" | "glass-settings" => shell.open_settings(Section::General, cx),
                 "settings-mobile" => shell.open_settings(Section::Mobile, cx),
                 "settings-chats" => shell.open_settings(Section::Projects, cx),
                 "settings-subchats" => {

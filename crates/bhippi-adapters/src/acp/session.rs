@@ -530,8 +530,9 @@ impl Session {
         if opts.mode != PermissionMode::Ask {
             self.set_mode(opts.mode);
         }
-        // A resumed session already had it with its first prompt.
-        if opts.resume_id.is_none() {
+        // An unsupported or failed resume falls back to session/new. Only
+        // a session we actually resumed already received the instructions.
+        if opts.resume_id.as_deref() != Some(self.session_id.as_str()) {
             self.instructions = opts.instructions.clone().filter(|text| !text.trim().is_empty());
         }
     }

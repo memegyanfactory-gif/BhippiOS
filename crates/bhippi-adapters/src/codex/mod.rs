@@ -215,6 +215,7 @@ impl AgentAdapter for CodexAdapter {
             opts.mode,
             &opts.mcp_servers,
             opts.resume_id.as_deref(),
+            opts.instructions.as_deref(),
         );
         let result = startup(&mut transport, params, opts.resume_id.is_some(), deadline).await;
         let thread_id = match result {

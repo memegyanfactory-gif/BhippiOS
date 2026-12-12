@@ -364,6 +364,7 @@ impl Shell {
                 ThemePref::System => Icon::Monitor,
                 ThemePref::Light => Icon::Sun,
                 ThemePref::Dark => Icon::Moon,
+                ThemePref::Lagoon | ThemePref::Iris | ThemePref::Custom => Icon::Palette,
             };
             rows = rows.child(
                 kit::menu_row(

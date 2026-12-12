@@ -293,3 +293,48 @@ Found: the Files pane's editor showed `.md` only as code; the rendered page exis
 - [ ] UI Automation element tree and click-by-name tools; drag, hold-key, region zoom tools.
 - [ ] Antigravity quota: read real plan quota if the CLI exposes it (`agy` `/usage`, `/credits`) [unverified].
 - [ ] Idle cost of the window at rest (2026-12-11, U10.4: the sidebar connector no longer breathes and its timer runs only while a drawn connector's project works; before-numbers there, after-numbers still to measure; the driver-thread spin below is not looked at.) (found 2026-12-10 while measuring engine A18). With nothing moving the window still draws 5 to 7 frames a second: the sidebar connector's idle breathing pulse (`PULSE_TICK` 200 ms, `sidebar_collapsed.rs`) repaints the whole window, about 2 to 4% of a core and 10% of the GPU's 3D engine in a release build. In about one run in three (with or without a 3D model open) a worker thread inside NVIDIA's Direct3D driver (`nvwgf2umx.dll`) then spins at 20 to 30% of a core for the rest of the run; the window renderer (GPUI, Direct3D 11) owns it, not the 3D viewer (Vulkan). To do: draw only the connector's own area, or pause the pulse when the window is not focused, and find what wakes the driver thread (measure with `hot_threads`-style thread sampling: thread start address in `nvwgf2umx.dll`).
+
+## Titan · 2026-12-12
+- [x] Widen project gallery, add original pixel portraits and refine shared icon strokes. Inspected `target/titan-icon-picker-row.png` after offline smoke exit 0. The picker shows 64 pixel icons and 50 vector tiles.
+- [x] Offer interactive SSH from the machine menu with remote Shell, Codex and Claude terminal launches. Inspected `target/titan-machine-menu.png` after offline smoke exit 0. Standalone `ssh_destinations_are_single_arguments` passed.
+- [ ] Verify end-to-end SSH login and remote CLI execution. BLOCKED: no remote test host supplied. Integrated chat sessions remain local.
+- [ ] Add tinted glass palettes, custom tint and frosted wallpaper import. Glass settings smoke exit 0. Verify wallpaper import and persistence with a local image.
+
+## Titan activity and Codex (2026-12-12)
+- [x] Differentiate live chat actions with compact motion and static reduced-motion icons. Inspected target/titan-chat-activity.png with the live command indicator. Other variants need motion review.
+- [x] Forward Bhippi session guidance to Codex on start and resume, preserving computer-use permissions. computer_guidance_reaches_new_and_resumed_threads passed. Installed Codex reached ready and requested tools/list against an inert loopback server.
+- [x] Refresh Codex tools between turns when standing guidance changes. Report failed MCP calls accurately. codex_refreshes_changed_tools_between_turns and computer_input_stays_private_and_tool_errors_are_visible passed.
+- [ ] Show computer action labels with monitor and keyboard icons. Omit computer typing and key arguments from Codex tool history. computer_activity_describes_the_action passed. Live screenshot and typing icon review [unverified].
+
+## Project terminal and collapsed sidebar (2026-12-12)
+- [ ] Launch installed and configured provider CLIs in fresh tabs in the active terminal project. Preserve chat resume and add provider folders to project shell PATH. Inspected target/titan-pane-terminal.png with four provider buttons and PowerShell ready in the Mercury worktree. Individual provider launches [unverified].
+- [ ] Keep + in the active tab folder. Avoid redundant executable discovery and improve tab styling and tooltips. 38 terminal tests passed. Inspected target/titan-pane-terminal.png. Cross-project + interaction [unverified].
+- [x] Show the focused project in rail-only mode with a persistent accent marker. Offline sidebar-rail smoke exit 0. Inspected target/titan-sidebar-rail.png with duplicate avatars and one selected marker.
+- [x] Verify with targeted tests, offline smoke and inspected screenshots. Windows cargo build -p bhippi passed. 750 tests passed across core (200), UI (253), MCP (54), adapters (102), terminal (38), simulated ACP (34), Claude (38) and Codex (31). Normal offline smoke exited 0 in pane-terminal, sidebar-rail and chat-activity. Hidden launch failed the focus check.
+- [x] Use compact session-level guidance for Codex native planning when the existing project planning setting is enabled. Keep simple tasks direct, verify results, and avoid extra model calls. computer_guidance_reaches_new_and_resumed_threads and streamed_turn_maps_items_deltas_plan_and_usage passed.
+
+## Browser and chat links (2026-12-12)
+- [x] Honor existing browser grants and chat permission mode without redundant prompts while preserving restrictions. browser_bypass_follows_the_calling_chat_without_saving_grants passed. FullAuto skips new site prompts for the identified chat only.
+- [ ] Open local chat file links and offer Open and Show in Folder on right click. codex_file_links_preserve_line_and_decode_spaces passed. Right-click menu interaction [unverified].
+- [x] Use adapter image support for unfamiliar providers, recognize explicit visual variants, and keep known text-only models excluded. image_adapters_support_custom_models_but_not_known_text_models passed. Model-level vision for custom names remains inferred.
+- [x] Offer an optional post-action screenshot with the same authorization checks, without repeating actions on capture failure. optional_capture_follows_one_successful_action_only passed.
+- [ ] Match the compact chat reference for Codex. Group routine work in expandable summaries and retain final replies, failures, questions and the live plan. codex_progress_and_reads_use_compact_rows passed. Inspected target/titan-chat-activity.png with demo data. Live Codex commentary [unverified].
+- [x] Verify the shared MCP transport across Codex, Claude and ACP. Restore guidance on ACP fallback to a new session. Preserve active ACP chats when resume is unsupported. Simulated ACP, Claude and Codex suites passed (103 tests). Live provider accounts [unverified].
+
+## Quiet Bypass (2026-12-12)
+- [ ] Fold auto-approved Bypass records into adjacent activity and suppress successful approval cards while in Bypass. Keep pending requests, denials and failures visible and retain audit events.
+
+## Codex asynchronous questions (2026-12-12)
+- [x] Handle agentMessage.questions with string choices, typed answers and the existing question card. Send an answer to the running turn or the next turn without answering a nonexistent RPC. `async_questions_open_a_single_card_even_without_message_text` and `async_question_survives_turn_end_until_answered` passed. Live Codex question [unverified].
+
+## Command rows say what runs (2026-12-12)
+Found: Codex on Windows reports a command as `"C:\\WINDOWS\\System32\\…\\powershell.exe" -Command "…"`, so the Tasks panel, chat rows and approval cards showed the shell's path instead of the command.
+- [x] Label a Codex command by its script, without the shell that runs it (PowerShell, pwsh, cmd, bash, sh, zsh; flags before the script skipped). The full command stays in the row's detail. `codex::map::tests::helpers` passed (8 command shapes). Rows recorded before this keep their old label.
+
+## A chat that goes on by itself shows as working (2026-12-12)
+Found: Claude ended its turn while a background command ran; when the command finished Claude started a turn by itself, but the Claude adapter only took unprompted output as a turn when a message sent mid-turn was waiting. The chat stayed "idle" and looked stopped while Claude worked.
+- [x] Claude's own thinking, text or tool call with no turn of ours starts a turn (Running until its result), except after an interrupt the CLI never confirmed. `a_turn_claude_starts_by_itself_shows_as_working` passed (fake agent's new `wakeup` turn); 39 Claude fake-agent tests passed. Live chat [unverified].
+
+## Agents follow the request, not the tools (2026-12-12)
+Found: the same request ("just run it, do not open the app") was followed in Claude's own app, but in Bhippi the agent went on to change code. Bhippi's standing guidance only spoke of task lists and of the tools it offers; nothing said the user's wording and limits decide the work.
+- [x] Every agent Bhippi starts (Claude, Codex, ACP) is told: do what was asked the way it was asked, change code only when asked or unavoidable (and say why first), keep limits the user set, treat a message sent mid-work as a change of direction and make the plan match. `INTENT_GUIDANCE`, sent after the plan line. Core test `sessions_are_told_to_plan_unless_the_setting_is_off` updated and passed. Effect on a live chat [unverified].
