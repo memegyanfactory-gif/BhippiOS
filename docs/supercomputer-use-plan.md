@@ -4,13 +4,14 @@
 
 ## Progress at a glance
 
-**2 of 51 checks complete, 49 open**. Placement and rendering tests passed. The live desktop checks and 20 to 50 agent swarm remain open. Last reviewed 2026-12-13.
+**2 of 58 checks complete, 56 open**. Placement and rendering tests passed. The live desktop checks, the 20 to 50 agent swarm and pause/resume remain open. Many open items carry WIP notes with the evidence so far. Last reviewed 2026-12-13.
 
 | Area | Complete | Open | Where to look |
 |---|---:|---:|---|
 | Pointer implementation | 2 | 2 | UI01 to UI04, section 8 |
 | Release and quality gates | 0 | 14 | SC0 to SC12, sections 1 and 8, plus FINAL |
 | Agent swarm | 0 | 33 | SW01 to SW33, section 9 |
+| Pause and resume | 0 | 7 | P01 to P07, section 9 (design agreed with the owner first) |
 
 ### Instructions for every AI working on this plan
 
@@ -299,6 +300,42 @@ The bar above the workspace might read **32 assigned / 5 working / 12 waiting / 
 - [ ] **SW12** Add a compact activity strip and an expandable roster grouped by workstream. Each row shows agent, job, surface and current state. Use icon buttons with tooltips for follow, inspect, pause, resume and stop. Provide a pinned global Stop, visible permission requests and a keyboard-accessible list. Keep dangerous actions separate from navigation. WIP 2026-12-13: spawned team chats carry their role (`set_team_role`). The Tasks pane roster is rebuilt to the UI rules. State counts are label/value pills. Members are grouped by workstream (role). Each row shows the chat's two-letter badge (gradient while working), its name, what it is doing now from its live tool calls ("Editing · Files", "Opening a page · Browser") and a state pill. Each row has icon buttons with tooltips: Follow (eye, opens the chat) and Stop (a red square that ends the member's turn, shown while it works). A pinned Stop in the header ends every working member's turn. Smoke screen `tasks-team`. Screenshot: [team-roster.png](screenshots/team-roster.png). Still open: pause and resume (no agent CLI here can pause a turn, so this needs a design), inspect, a separate compact activity strip and a keyboard walkthrough.
 - [ ] **SW13** Animate only between real anchors on the same revision. Use a short green trail for a verified transition, a single pulse on edit and a brief check on success. Do not invent travel paths across hidden panes. Park offscreen work in the tab rail and use reduced-motion equivalents. Respect screen-reader focus.
 - [ ] **SW14** Use one batched overlay per surface, shared text and cursor caches, bounded event queues and dirty rectangles. Coalesce movement at frame boundaries. Never drop approval, cancellation, error, ownership or completion events. Sleep when nothing changes. Keep cursor drawings out of agent input, hit-testing, exports and game captures. WIP 2026-12-13: `unchanged_frames_have_no_dirty_rects` and `events_expire_and_idle_frames_do_no_work` cover dirty rects and idle sleep. No overlay renderer exists yet.
+
+### Pause and resume (design, owner request 2026-12-13)
+
+**What pause means.** Pause stops the next change without destroying the work in progress. The agent's conversation, context, files and terminals stay as they are. Resume continues from the same point, with no "continue" message and no lost reasoning. Stop remains the hard brake that ends the turn. Freezing the agent's process is rejected. It would leave half-written files and held locks, kill the model's network stream after a few minutes, and freeze build and terminal child processes.
+
+**Two levels, chosen per agent by what it can really do.**
+
+| Level | Takes effect | How | Agents |
+|---|---|---|---|
+| **At the next change** | Before the agent's next edit, command or other write. Reads and thinking finish. | Bhippi switches the live session to ask-first (Claude `set_permission_mode` to `default`). It then **holds** every permission request instead of showing a card. Nothing is approved while paused. | Claude Code (Bhippi answers its `can_use_tool` requests) |
+| **At the end of this turn** | When the current turn ends | The chat starts no new turn. Messages, sub-chat results and team tasks wait in its queue. | Every agent, including Codex and ACP agents (Gemini, Grok, Kimi) |
+
+**Resume.** Bhippi restores the chat's real permission mode. Each held request is then answered as that mode would have answered it: allowed if the mode allows it without asking, otherwise shown as the normal approval card. Queued messages then start in order, within the "Chats running at once" limit. Bhippi never auto-approves something the user's own mode would have asked about.
+
+**What the user sees.**
+- A **Pause** icon button (two bars) beside Stop on each team roster row and in the chat header, and **Pause team** beside Stop team. While paused it becomes **Resume** (play icon).
+- A neutral **paused** state pill with a pause glyph, not amber, which stays reserved for "waiting on you". The detail line says which kind applies: "Paused · before its next change" or "Paused · after this turn". While a turn finishes it reads "Pausing…".
+- The tooltip states the level in advance, so the button never promises more than the agent can do. For example, a Codex row reads "Pause after this turn (Codex cannot stop mid-step)".
+
+**Rules and edge cases.**
+- Stop while paused denies the held requests and interrupts the turn. Pause never overrides Stop, Esc×2, the stop phrase or a mouse takeover.
+- Pausing a chat that controls the desktop or a browser tab releases that control first (plan SW20). Resume takes a fresh observation before any input.
+- An approval card already on screen stays. Pause only holds new requests.
+- The pause is saved with the chat, so queued messages do not start after an app restart. Requests held inside a process that has since closed are gone. On resume the session continues with `--resume`, and the agent asks again.
+- Team runs: a paused member gets no new task, and its live lease keeps its slot. "Pause team" pauses every member and stops the scheduler handing out tasks. Its five-helper count does not change, so resume cannot overshoot.
+- No spending happens while paused, except a turn that is finishing.
+
+**Build checklist.**
+
+- [ ] **P01** Protocol: `SessionCommand::Pause` and `Resume`, plus `Capabilities::pause_at_step`. Adapters without it ignore both. A test checks that unsupported adapters keep running.
+- [ ] **P02** Claude adapter: Pause switches to `default` and holds `can_use_tool`. Resume restores the mode and answers the held requests by that mode's rules. Fake-CLI tests: a held edit, an allowed read, resume allowing and resume asking, and Stop denying the held request.
+- [ ] **P03** Core: a saved per-chat pause flag. The scheduler starts no turn for a paused chat and queues its messages, sub-chat results and team tasks. The flag survives restart. Resume drains the queue in order within the running limit. Core tests.
+- [ ] **P04** Team runs: `subchat_team` skips paused members, and Pause team pauses the scheduler. A test checks that the slot count does not change and that nothing is dispatched while paused.
+- [ ] **P05** Control handback: pausing releases the desktop controller and browser tab leases. Resume re-observes first. Tests.
+- [ ] **P06** UI: Pause and Resume icon buttons with level-specific tooltips (roster rows, Pause team, chat header), the neutral paused pill and the "Pausing…" state. Inspect the screenshots and keyboard operation.
+- [ ] **P07** Live check with a real Claude chat. Pause it mid-edit, confirm no file change while paused, resume, and confirm it carries on without a new message. Repeat with a Codex chat and confirm it pauses after the turn.
 
 ### Adapters for the places people work
 
