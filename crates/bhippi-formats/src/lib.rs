@@ -3,6 +3,7 @@
 //! decoded textures, and stats). The 3D file viewer and the engine read only
 //! this form, so what the viewer shows is what a game gets.
 
+pub mod alembic;
 pub mod fbx;
 mod gltf_reader;
 pub mod hdri;
@@ -28,8 +29,9 @@ pub const READERS_TAG: &str =
     "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11";
 
 /// File extensions the viewer opens (lower case, without the dot).
-pub const EXTENSIONS: &[&str] =
-    &["glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "vox", "usd", "usda", "usdc", "usdz"];
+pub const EXTENSIONS: &[&str] = &[
+    "glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "vox", "usd", "usda", "usdc", "usdz", "abc",
+];
 
 /// Whether `path` names a 3D file this crate reads.
 pub fn is_model_file(path: &Path) -> bool {
@@ -83,6 +85,7 @@ pub fn read_parts(path: &Path) -> Result<Model, ReadError> {
         "vox" => vox::read(&path),
         "usd" | "usda" | "usdc" | "usdz" => usd::read(&path),
         "stl" => stl::read(&path),
+        "abc" => alembic::read(&path),
         "ply" => ply::read(&path),
         other => Err(ReadError(format!("Bhippi cannot read .{other} files yet."))),
     });
