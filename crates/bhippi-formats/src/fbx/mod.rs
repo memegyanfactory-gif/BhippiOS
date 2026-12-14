@@ -2,14 +2,30 @@
 //! Geometry, node transforms, axes and units (converted to right-handed
 //! Y-up metres), materials and textures (beside the file or embedded).
 //! Checked against ufbx on its public test corpus (`tests/fbx_corpus.rs`).
+//!
+//! And our own writer: a scene ([`FbxScene`]) or the viewer's model to
+//! binary FBX 7.4 / 7.5 ([`write_scene`], [`write_model`]); `write.rs`,
+//! `export.rs` and `encode.rs`.
 
 mod anim;
 mod ascii;
 mod binary;
 mod blend;
 mod curve;
+mod encode;
+mod export;
 mod node;
 mod scene;
+mod write;
+#[cfg(test)]
+mod write_tests;
+
+pub use export::{Written, scene_from_model, write_model};
+pub use write::{
+    FbxChannel, FbxClip, FbxCluster, FbxColorSet, FbxInherit, FbxLayer, FbxMapping, FbxMaterial,
+    FbxMesh, FbxNode, FbxNodeKind, FbxProperty, FbxScene, FbxSkin, FbxTexture, FbxTextureSlot,
+    FbxUvSet, FbxVersion, WriteError, node_matrix, node_world, write_scene,
+};
 
 use std::path::Path;
 
