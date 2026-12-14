@@ -678,13 +678,80 @@ pub struct OtherWorktree {
     /// Chats (id, planet name) already working there.
     pub used_by: Vec<(String, String)>,
     pub locked: bool,
+    /// The newest commit there: (Unix seconds, subject line).
+    pub last_commit: Option<(i64, String)>,
+    /// Files changed there and not committed yet.
+    pub uncommitted: usize,
 }
 
 impl OtherWorktree {
+    /// Made by an agent tool rather than by hand: Claude Code's
+    /// `.claude/worktrees/…` folders and `worktree-agent-…` branches.
+    pub fn is_agent(&self) -> bool {
+        let path = self.path.to_string_lossy().replace('\\', "/").to_lowercase();
+        path.contains("/.claude/worktrees/")
+            || self.branch.as_deref().is_some_and(|b| b.starts_with("worktree-agent-"))
+    }
+
+    /// A name a person reads: the branch or folder in words
+    /// ("feat/chat-media-controls" → "Chat media controls"), or, when both
+    /// are machine ids (`agent-a1b2c3…`), the newest commit's subject.
+    pub fn display_name(&self) -> String {
+        let folder = self.path.file_name().map(|f| f.to_string_lossy().into_owned());
+        let from_branch = self.branch.as_deref().and_then(readable_name);
+        let from_folder = folder.as_deref().and_then(readable_name);
+        from_branch
+            .or(from_folder)
+            .or_else(|| self.last_commit.as_ref().map(|(_, s)| s.clone()))
+            .or(folder)
+            .unwrap_or_else(|| self.path.display().to_string())
+    }
+
+    /// The branch's kind prefix ("feat", "fix", "docs"), if it has one.
+    pub fn branch_kind(&self) -> Option<&str> {
+        let (kind, rest) = self.branch.as_deref()?.split_once('/')?;
+        (!kind.is_empty() && !rest.is_empty() && kind.len() <= 12).then_some(kind)
+    }
+
     /// "feature/x (D:\Projects\X-feature)".
     pub fn label(&self) -> String {
         format!("{} ({})", self.branch.as_deref().unwrap_or("detached HEAD"), self.path.display())
     }
+}
+
+/// `name` in words, or `None` when it is a machine id: the last path part,
+/// without a kind prefix or a trailing hash, dashes and underscores as
+/// spaces, first letter capitalised.
+fn readable_name(name: &str) -> Option<String> {
+    let last = name.rsplit('/').next().unwrap_or(name);
+    let mut words: Vec<&str> = last.split(['-', '_', ' ']).filter(|w| !w.is_empty()).collect();
+    let hashy = |w: &str| {
+        w.len() >= 6
+            && w.chars().all(|c| c.is_ascii_hexdigit())
+            && w.chars().any(|c| c.is_ascii_digit())
+            || w.len() >= 12
+                && w.chars().all(|c| c.is_ascii_alphanumeric())
+                && w.chars().filter(char::is_ascii_digit).count() >= 4
+    };
+    while words.last().is_some_and(|w| hashy(w)) {
+        words.pop();
+    }
+    while words
+        .first()
+        .is_some_and(|w| matches!(w.to_ascii_lowercase().as_str(), "worktree" | "wt"))
+    {
+        words.remove(0);
+    }
+    // What is left of `agent-a1b2…` or `new-chat-9aee…` says nothing.
+    let generic = ["agent", "new", "chat", "tmp", "temp", "wip"];
+    if words.is_empty() || words.iter().all(|w| generic.contains(&w.to_ascii_lowercase().as_str()))
+    {
+        return None;
+    }
+    let text = words.join(" ");
+    let mut chars = text.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().chain(chars).collect())
 }
 
 /// The repository's other worktrees: every linked worktree except the ones
@@ -723,12 +790,16 @@ pub fn other_worktrees(
             .filter(|c| !c.archived)
             .map(|c| (c.id, c.planet_name))
             .collect();
+        let last_commit = bhippi_git::last_commit(&entry.path).ok().flatten();
+        let uncommitted = bhippi_git::uncommitted_count(&entry.path).unwrap_or(0);
         out.push(OtherWorktree {
             cwd: entry.path.join(&inside),
             path: entry.path,
             branch: entry.branch,
             used_by,
             locked: entry.locked.is_some(),
+            last_commit,
+            uncommitted,
         });
     }
     Ok(out)
@@ -870,6 +941,33 @@ mod tests {
     use bhippi_store::Store;
 
     use super::*;
+
+    #[test]
+    fn worktrees_get_names_a_person_reads() {
+        let wt = |path: &str, branch: Option<&str>| OtherWorktree {
+            path: PathBuf::from(path),
+            branch: branch.map(str::to_owned),
+            cwd: PathBuf::from(path),
+            used_by: Vec::new(),
+            locked: false,
+            last_commit: Some((0, "Add the FBX writer".into())),
+            uncommitted: 0,
+        };
+        let feat = wt("C:/w/europa-media", Some("feat/chat-media-controls"));
+        assert_eq!(feat.display_name(), "Chat media controls");
+        assert_eq!(feat.branch_kind(), Some("feat"));
+        assert!(!feat.is_agent());
+        let agent = wt(
+            "D:/P/.claude/worktrees/agent-a027fa6c396881869",
+            Some("worktree-agent-a027fa6c396881869"),
+        );
+        assert_eq!(agent.display_name(), "Add the FBX writer");
+        assert!(agent.is_agent());
+        assert_eq!(agent.branch_kind(), None);
+        let detached = wt("D:/P/.claude/worktrees/change-cards-once-9399f8", None);
+        assert_eq!(detached.display_name(), "Change cards once");
+        assert_eq!(wt("C:/w/uranus", Some("new-chat-9aeecc61")).display_name(), "Uranus");
+    }
 
     struct TempDir(PathBuf);
 

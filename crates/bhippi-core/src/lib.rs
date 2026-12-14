@@ -306,6 +306,11 @@ impl Core {
         if let Err(err) = lock(&store).reset_active_statuses() {
             eprintln!("could not reset stale chat statuses: {err}");
         }
+        // Their chats' logs must not end mid-turn either, or a reopened chat
+        // looks busy and its next message waits on a turn that is gone.
+        if let Err(err) = lock(&store).end_stale_turns() {
+            eprintln!("could not end the last run's turns: {err}");
+        }
         // So are the background tasks they ran: none may look running.
         if let Err(err) = lost_tasks::end_unended(&mut lock(&store)) {
             eprintln!("could not end the last run's background tasks: {err}");

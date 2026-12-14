@@ -422,3 +422,18 @@ Owner: opening a chat's media in File Explorer said the file was not there.
 ## U14. The pinned task list scrolls (owner, 2026-12-14)
 Owner: with "4 of 7" tasks the list could not be scrolled to see them all; for every provider.
 - [ ] U14.1 The pinned list (one card for every provider's task list) holds every task and scrolls inside about six rows, following the current task when it changes. Evidence so far: `a_long_list_scrolls_to_the_current_task`; a live scroll is [unverified].
+
+## U15. Codex plans show as a task list (owner, 2026-12-14)
+Owner: Codex printed "Plan: [>] Inspect … [ ] Finish …" as plain text instead of a task list.
+- [x] U15.1 A Codex progress message with an intro before its `Plan:` line, or with the steps run together on that line, becomes a task list. Evidence: `codex::stream::tests::codex_progress_and_reads_use_compact_rows` (the new cases there).
+
+## U16. Claude messages no longer need sending twice (owner, 2026-12-14)
+Owner: with Claude a message sometimes had to be sent twice, at the start or in between. The saved history showed why: a chat closed mid-turn still ended its log on "running", so after a restart it looked busy. The next message showed as "will read this next", and Esc, Tab or "Send now" then stopped the turn that message had just started.
+- [x] U16.1 At start, every chat whose log ends with a turn still in progress gets an "idle" status, so it opens idle. Evidence: `bhippi-store` `a_turn_left_running_by_the_last_run_ends_in_the_log`; called from `Core::new`.
+
+## U17. A worktree list people can read (owner, 2026-12-14)
+Owner: the Environment card listed 30 "worktree-agent-…" rows with "Work here" buttons; it should look like an IDE's list (T3 Code, Antigravity).
+- [x] U17.1 Readable names: the branch in words ("Chat media controls" plus a `feat` chip), or, for machine ids, the newest commit's subject. Evidence: `worktree::tests::worktrees_get_names_a_person_reads`.
+- [x] U17.2 Each row shows when it was last worked on, its uncommitted changes and who works there, newest first. The full branch, path and last commit go in a tooltip. "Work here" is an arrow icon button with a tooltip; the current worktree shows a green check.
+- [x] U17.3 Agent-made worktrees (`.claude/worktrees`, `worktree-agent-…`) fold into an "Agent worktrees" group, closed by default, with a count. Each section shows 5 rows, then "Show all N".
+- [ ] U17.4 Screenshot of `BHIPPI_SMOKE_SHOW=env-worktrees` looked at. [unverified]: computer use was stopped before the screenshot.

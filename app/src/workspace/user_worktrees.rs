@@ -22,7 +22,9 @@ use bhippi_protocol::WorkspaceMode;
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit;
 use bhippi_ui::kit::Ellipsis as _;
-use bhippi_ui::theme::{ICON_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme};
+use bhippi_ui::theme::{
+    ICON_SM, ICON_XS, RADIUS_SM, SPACE_2XS, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme,
+};
 use gpui::{AnyElement, Context, SharedString, Window, div, prelude::*, px};
 
 use super::Workspace;
@@ -37,6 +39,83 @@ pub struct UserWorktrees {
     /// Chats to move into a worktree once their own is ready (the first
     /// message named it while the chat's worktree was still being made).
     attach_after_prepare: HashMap<String, PathBuf>,
+    /// Opened parts of the Environment card's list ([`AGENTS`], [`ALL_PEOPLE`], [`ALL_AGENTS`]).
+    open: HashSet<&'static str>,
+}
+
+/// Rows a section shows before "Show all".
+const SHOWN: usize = 5;
+/// The agent worktrees group is open.
+const AGENTS: &str = "agents";
+/// Every one of the user's worktrees shows.
+const ALL_PEOPLE: &str = "all-people";
+/// Every agent worktree shows.
+const ALL_AGENTS: &str = "all-agents";
+
+fn toggle(open: &mut HashSet<&'static str>, key: &'static str) {
+    if !open.remove(key) {
+        open.insert(key);
+    }
+}
+
+/// "just now", "5 min ago", "3 h ago", "2 d ago", "6 wk ago".
+fn ago(secs: i64) -> String {
+    match secs.max(0) {
+        0..60 => "just now".into(),
+        s @ 60..3600 => format!("{} min ago", s / 60),
+        s @ 3600..86_400 => format!("{} h ago", s / 3600),
+        s @ 86_400..1_209_600 => format!("{} d ago", s / 86_400),
+        s => format!("{} wk ago", s / 604_800),
+    }
+}
+
+/// A section's muted label with its count.
+fn section_header(label: &str, count: usize, theme: &Theme) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(SPACE_SM))
+        .h(px(22.))
+        .px(px(SPACE_XS))
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(TEXT_META))
+                .text_color(theme.text_faint)
+                .child(label.to_string()),
+        )
+        .child(kit::count_pill(count, None, theme))
+}
+
+/// "Show all 21" / "Show fewer" under a long section.
+fn more_toggle(
+    id: &'static str,
+    all: bool,
+    count: usize,
+    key: &'static str,
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(SPACE_XS))
+        .h(px(24.))
+        .px(px(SPACE_XS))
+        .rounded(px(RADIUS_SM))
+        .cursor_pointer()
+        .text_size(px(TEXT_META))
+        .text_color(theme.text_muted)
+        .hover(|s| s.bg(theme.bg_hover).text_color(theme.text))
+        .child(icon(if all { Icon::ChevronUp } else { Icon::ChevronDown }).size(px(ICON_XS)))
+        .child(if all { "Show fewer".to_string() } else { format!("Show all {count}") })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.stop_propagation();
+            toggle(&mut this.user_worktrees.open, key);
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 /// The question for a chat whose worktree folder is gone.
@@ -508,11 +587,22 @@ impl Workspace {
     pub fn demo_user_worktree(&mut self, chat_id: &str, folder: PathBuf, cx: &mut Context<Self>) {
         let Some((chat, project)) = self.chat_and_project(chat_id) else { return };
         let project_id = chat.project_id.clone();
-        if let Ok(repo) = bhippi_git::repo_root(std::path::Path::new(&project.path))
-            && let Err(err) = bhippi_git::create_worktree(&repo, &folder, "feature/x", None)
-        {
-            eprintln!("smoke: could not make the user worktree: {err}");
+        if let Ok(repo) = bhippi_git::repo_root(std::path::Path::new(&project.path)) {
+            let fix = folder.with_file_name("X-login-fix");
+            let agents = repo.join(".claude").join("worktrees");
+            let mut made =
+                vec![(folder.clone(), "feature/x".to_string()), (fix, "fix/login-redirect".into())];
+            for hex in ["a027fa6c396881869", "a0da274c5e25f7e10", "a179c27e47d7d73b4"] {
+                made.push((agents.join(format!("agent-{hex}")), format!("worktree-agent-{hex}")));
+            }
+            for (path, branch) in made {
+                if let Err(err) = bhippi_git::create_worktree(&repo, &path, &branch, None) {
+                    eprintln!("smoke: could not make the worktree {branch}: {err}");
+                }
+            }
         }
+        // The agent group open, as after a click on it.
+        self.user_worktrees.open.insert(AGENTS);
         self.set_right_column(true, cx);
         self.refresh_user_worktrees(&project_id, cx);
     }
@@ -540,8 +630,11 @@ impl Workspace {
 
     // ----- Showing them -----
 
-    /// The Environment card's "Other worktrees" rows for the chat's project:
-    /// each with its branch and folder, who works there, and "Work here".
+    /// The Environment card's worktree list for the chat's project, the way
+    /// IDEs show them: a readable name (the branch in words, or the newest
+    /// commit for agent-made ones), when it was last worked on, uncommitted
+    /// changes and who works there; newest first. Worktrees agent tools made
+    /// (`.claude/worktrees/agent-…`) fold into one group, closed by default.
     pub(super) fn render_user_worktree_rows(
         &self,
         chat_id: &str,
@@ -560,89 +653,252 @@ impl Workspace {
             .chat_workspace(chat_id)
             .ok()
             .and_then(|ws| ws.worktree_path);
+        let mine = |wt: &OtherWorktree| {
+            here.as_deref().is_some_and(|p| bhippi_git::same_path(p, &wt.path))
+        };
+        let mut sorted: Vec<&OtherWorktree> = list.iter().collect();
+        // Where this chat works, then where others work, then newest.
+        sorted.sort_by_key(|wt| {
+            (
+                !mine(wt),
+                wt.used_by.is_empty(),
+                std::cmp::Reverse(wt.last_commit.as_ref().map_or(0, |(t, _)| *t)),
+            )
+        });
+        let (agents, people): (Vec<&OtherWorktree>, Vec<&OtherWorktree>) =
+            sorted.into_iter().partition(|wt| wt.is_agent() && !mine(wt) && wt.used_by.is_empty());
         let busy = self.preparing.contains_key(chat_id);
-        let mut rows = div()
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let open = &self.user_worktrees.open;
+        let mut out = div()
             .flex()
             .flex_col()
-            .gap(px(SPACE_XS))
+            .gap(px(SPACE_2XS))
             .pt(px(SPACE_SM))
             .border_t_1()
-            .border_color(theme.border)
-            .child(
-                div()
-                    .text_size(px(TEXT_META))
-                    .text_color(theme.text_faint)
-                    .child("Your other worktrees"),
-            );
-        for (ix, wt) in list.iter().enumerate() {
-            let mine = here.as_deref().is_some_and(|p| bhippi_git::same_path(p, &wt.path));
-            let others: Vec<&str> = wt
-                .used_by
-                .iter()
-                .filter(|(id, _)| id != chat_id)
-                .map(|(_, name)| name.as_str())
-                .collect();
-            let note = match (mine, others.is_empty()) {
-                (true, _) => "this chat works here".to_string(),
-                (false, false) => format!("{} works here", others.join(", ")),
-                (false, true) => String::new(),
+            .border_color(theme.border);
+        let mut row_ix = 0usize;
+        let mut push_rows =
+            |out: gpui::Div, rows: &[&OtherWorktree], all: bool, cx: &mut Context<Self>| {
+                let mut out = out;
+                let shown = if all { rows.len() } else { rows.len().min(SHOWN) };
+                for wt in &rows[..shown] {
+                    out = out.child(self.worktree_row(
+                        row_ix,
+                        chat_id,
+                        wt,
+                        mine(wt),
+                        busy,
+                        now,
+                        theme,
+                        cx,
+                    ));
+                    row_ix += 1;
+                }
+                out
             };
-            let branch = wt.branch.clone().unwrap_or_else(|| "detached HEAD".into());
-            let path = wt.path.clone();
-            let id = chat_id.to_string();
-            rows = rows.child(
+        if !people.is_empty() {
+            out = out.child(section_header("Worktrees", people.len(), theme));
+            let all = open.contains(ALL_PEOPLE);
+            out = push_rows(out, &people, all, cx);
+            if people.len() > SHOWN {
+                out = out.child(more_toggle(
+                    "wt-more-people",
+                    all,
+                    people.len(),
+                    ALL_PEOPLE,
+                    theme,
+                    cx,
+                ));
+            }
+        }
+        if !agents.is_empty() {
+            let expanded = open.contains(AGENTS);
+            out = out.child(
                 div()
-                    .id(SharedString::from(format!("user-wt-{ix}")))
-                    .tooltip(kit::tooltip(format!("Work in {}", wt.label())))
+                    .id("wt-agents")
                     .flex()
                     .items_center()
                     .gap(px(SPACE_SM))
-                    .min_h(px(24.))
-                    .text_size(px(TEXT_UI))
-                    .child(icon(Icon::Branch).size(px(ICON_SM)).flex_none().text_color(if mine {
-                        theme.accent_green
-                    } else {
-                        theme.text_muted
-                    }))
+                    .h(px(26.))
+                    .px(px(SPACE_XS))
+                    .rounded(px(RADIUS_SM))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.bg_hover))
+                    .tooltip(kit::tooltip(
+                        "Worktrees agent tools made for their own helpers (.claude/worktrees)",
+                    ))
+                    .child(
+                        icon(Icon::Agent)
+                            .size(px(ICON_SM))
+                            .flex_none()
+                            .text_color(theme.text_muted),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .ellipsis()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_muted)
+                            .child("Agent worktrees"),
+                    )
+                    .child(kit::count_pill(agents.len(), None, theme))
+                    .child(
+                        icon(if expanded { Icon::ChevronDown } else { Icon::ChevronRight })
+                            .size(px(ICON_XS))
+                            .flex_none()
+                            .text_color(theme.text_faint),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        toggle(&mut this.user_worktrees.open, AGENTS);
+                        cx.notify();
+                    })),
+            );
+            if expanded {
+                let all = open.contains(ALL_AGENTS);
+                out = push_rows(out, &agents, all, cx);
+                if agents.len() > SHOWN {
+                    out = out.child(more_toggle(
+                        "wt-more-agents",
+                        all,
+                        agents.len(),
+                        ALL_AGENTS,
+                        theme,
+                        cx,
+                    ));
+                }
+            }
+        }
+        Some(out.into_any_element())
+    }
+
+    /// One worktree: icon, readable name and kind chip, then "2 h ago ·
+    /// 3 changed · Io works here", and an icon button to work there.
+    #[allow(clippy::too_many_arguments)]
+    fn worktree_row(
+        &self,
+        ix: usize,
+        chat_id: &str,
+        wt: &OtherWorktree,
+        mine: bool,
+        busy: bool,
+        now: i64,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let others: Vec<&str> = wt
+            .used_by
+            .iter()
+            .filter(|(id, _)| id != chat_id)
+            .map(|(_, name)| name.as_str())
+            .collect();
+        let mut facts: Vec<String> = Vec::new();
+        if mine {
+            facts.push("this chat".into());
+        }
+        if let Some((at, _)) = &wt.last_commit {
+            facts.push(ago(now - at));
+        }
+        if wt.uncommitted > 0 {
+            facts.push(format!("{} changed", wt.uncommitted));
+        }
+        if !others.is_empty() {
+            facts.push(others.join(", "));
+        }
+        let branch = wt.branch.clone().unwrap_or_else(|| "detached HEAD".into());
+        let mut tip = format!("{branch}\n{}", wt.path.display());
+        if let Some((_, subject)) = &wt.last_commit {
+            tip.push_str(&format!("\nLast commit: {subject}"));
+        }
+        let (path, id) = (wt.path.clone(), chat_id.to_string());
+        let tint = if mine {
+            theme.accent_green
+        } else if !others.is_empty() {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        div()
+            .id(SharedString::from(format!("user-wt-{ix}")))
+            .tooltip(kit::tooltip(tip))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_SM))
+            .min_h(px(36.))
+            .px(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .hover(|s| s.bg(theme.bg_hover))
+            .when(mine, |r| r.bg(theme.bg_hover))
+            .child(
+                icon(if wt.is_agent() { Icon::Agent } else { Icon::Branch })
+                    .size(px(ICON_SM))
+                    .flex_none()
+                    .text_color(tint),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .flex_1()
+                            .items_center()
+                            .gap(px(SPACE_XS))
                             .min_w_0()
-                            .child(div().ellipsis().child(branch))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .ellipsis()
-                                    .text_size(px(TEXT_META))
-                                    .text_color(theme.text_muted)
-                                    .child(if note.is_empty() {
-                                        wt.path.display().to_string()
-                                    } else {
-                                        format!("{} · {note}", wt.path.display())
-                                    }),
-                            ),
-                    )
-                    .when(!mine, |row| {
-                        row.child(
-                            kit::outline_button(
-                                format!("user-wt-work-{ix}"),
-                                None,
-                                "Work here",
-                                theme,
+                                    .text_size(px(TEXT_UI))
+                                    .text_color(theme.text)
+                                    .child(wt.display_name()),
                             )
-                            .flex_none()
-                            .when(busy, |b| b.opacity(0.45))
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.work_in_worktree(&id, path.clone(), cx);
-                                },
-                            )),
+                            .when_some(wt.branch_kind().map(str::to_owned), |r, kind| {
+                                r.child(kit::chip(None, kind, theme))
+                            })
+                            .when(wt.locked, |r| {
+                                r.child(
+                                    icon(Icon::Lock)
+                                        .size(px(ICON_XS))
+                                        .flex_none()
+                                        .text_color(theme.text_faint),
+                                )
+                            }),
+                    )
+                    .when(!facts.is_empty(), |c| {
+                        c.child(
+                            div()
+                                .ellipsis()
+                                .text_size(px(TEXT_META))
+                                .text_color(theme.text_faint)
+                                .child(facts.join(" · ")),
                         )
                     }),
-            );
-        }
-        Some(rows.into_any_element())
+            )
+            .child(if mine {
+                icon(Icon::Check)
+                    .size(px(ICON_SM))
+                    .flex_none()
+                    .text_color(theme.accent_green)
+                    .into_any_element()
+            } else {
+                kit::icon_button_sm(format!("user-wt-work-{ix}"), Icon::ArrowRight, theme)
+                    .tooltip(kit::tooltip("Work here: move this chat into this worktree"))
+                    .when(busy, |b| b.opacity(0.45))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.work_in_worktree(&id, path.clone(), cx);
+                    }))
+                    .into_any_element()
+            })
+            .into_any_element()
     }
 
     /// The project menu's "Work in feature/x (D:\Projects\X-feature)" rows.

@@ -925,27 +925,46 @@ fn only_standalone_searches_can_be_empty() {
 /// Codex sessions without a native plan tool can still drive the pinned list.
 fn commentary_plan(text: &str) -> Option<Vec<bhippi_protocol::PlanItem>> {
     use bhippi_protocol::{PlanItem, PlanItemStatus::*};
-    let mut lines = text.trim().lines().map(str::trim).filter(|s| !s.is_empty());
-    if lines.next()? != "Plan:" {
-        return None;
+    // Codex often writes a short intro first, and sometimes puts the steps on
+    // the `Plan:` line itself: "Plan: [>] A [ ] B". Take the last `Plan:` line
+    // and every following line that starts with a step mark.
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let at = lines.iter().rposition(|l| l.starts_with("Plan:"))?;
+    let mut body = lines[at]["Plan:".len()..].trim().to_owned();
+    for line in &lines[at + 1..] {
+        let line = line.trim_start_matches("- ").trim_start_matches("* ");
+        if line.is_empty() {
+            continue;
+        }
+        if !(line.starts_with('[') && line.get(2..3) == Some("]")) {
+            break;
+        }
+        body.push('\n');
+        body.push_str(line);
     }
+    let marks = ["[ ]", "[x]", "[X]", "[>]"];
+    let mut rest = body.trim_start_matches("- ").trim_start();
     let mut active = false;
     let mut items = Vec::new();
-    for line in lines {
-        let (mark, step) = line.trim_start_matches("- ").split_once("] ")?;
-        let status = match mark {
-            "[ " => Pending,
-            "[x" => Completed,
-            "[>" if !active => {
+    while !rest.is_empty() {
+        let mark = marks.iter().find(|m| rest.starts_with(**m))?;
+        rest = &rest[mark.len()..];
+        let next = marks.iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
+        let step = rest[..next].trim().trim_end_matches(['-', '*']).trim();
+        rest = rest[next..].trim_start();
+        let status = match *mark {
+            "[ ]" => Pending,
+            "[x]" | "[X]" => Completed,
+            _ if !active => {
                 active = true;
                 InProgress
             }
             _ => return None,
         };
-        if step.trim().is_empty() {
+        if step.is_empty() {
             return None;
         }
-        items.push(PlanItem { content: step.trim().into(), status, active_form: None });
+        items.push(PlanItem { content: step.into(), status, active_form: None });
     }
     (!items.is_empty()).then_some(items)
 }
@@ -1012,6 +1031,23 @@ mod tests {
         use bhippi_protocol::PlanItemStatus::*;
         assert_eq!(states, vec![&InProgress, &Completed]);
         assert!(commentary_plan("Plan:\n[>] A\n[>] B").is_none());
+        // An intro paragraph first, and steps run together on the Plan: line.
+        let items = commentary_plan(
+            "I'll continue the batch.\n\nPlan: [>] Inspect repo [ ] Finish the batch [ ] Verify",
+        )
+        .unwrap();
+        let steps: Vec<_> = items.iter().map(|i| (i.content.as_str(), &i.status)).collect();
+        assert_eq!(
+            steps,
+            vec![
+                ("Inspect repo", &InProgress),
+                ("Finish the batch", &Pending),
+                ("Verify", &Pending)
+            ]
+        );
+        let items = commentary_plan("Intro.\nPlan:\n- [x] A\n- [>] B\n\nDone soon.").unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(commentary_plan("No plan here [ ] x").is_none());
     }
 
     #[test]

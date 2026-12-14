@@ -763,6 +763,44 @@ impl Store {
         )?)
     }
 
+    /// Chats whose event log still ends a turn in progress (last status
+    /// "queued", "running" or "waiting") from a run that is gone get an
+    /// "idle" status event. Without it a reopened chat looked busy: a new
+    /// message showed as "will read this next" and Esc or "Send now"
+    /// stopped the turn that message had started. Returns the chats ended.
+    pub fn end_stale_turns(&mut self) -> Result<Vec<String>> {
+        let ids: Vec<String> = {
+            let mut chats = self.conn.prepare("SELECT id FROM chats")?;
+            chats.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?
+        };
+        let mut ended = Vec::new();
+        for id in ids {
+            let last: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT payload FROM events WHERE chat_id = ?1 AND type = 'status'
+                     ORDER BY seq DESC LIMIT 1",
+                    [&id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let busy =
+                last.and_then(|p| serde_json::from_str::<AgentEvent>(&p).ok()).is_some_and(|e| {
+                    matches!(
+                        e,
+                        AgentEvent::Status {
+                            status: ChatStatus::Queued | ChatStatus::Running | ChatStatus::Waiting
+                        }
+                    )
+                });
+            if busy {
+                self.append_event(&id, &AgentEvent::Status { status: ChatStatus::Idle })?;
+                ended.push(id);
+            }
+        }
+        Ok(ended)
+    }
+
     /// The agent, model, reasoning effort and permission mode a chat uses from
     /// its next message on.
     pub fn set_chat_settings(
@@ -1901,6 +1939,26 @@ mod tests {
 
         let statuses: Vec<_> = store.list_chats().unwrap().into_iter().map(|c| c.status).collect();
         assert_eq!(statuses, [ChatStatus::Idle, ChatStatus::Done]);
+    }
+
+    #[test]
+    fn a_turn_left_running_by_the_last_run_ends_in_the_log() {
+        let (mut store, project) = store_with_project();
+        let stale = store.create_chat(&project.id, "claude").unwrap();
+        let ended = store.create_chat(&project.id, "claude").unwrap();
+        let running = AgentEvent::Status { status: ChatStatus::Running };
+        let idle = AgentEvent::Status { status: ChatStatus::Idle };
+        store.append_event(&stale.id, &running).unwrap();
+        store.append_event(&stale.id, &AgentEvent::TurnInterrupted).unwrap();
+        store.append_event(&ended.id, &running).unwrap();
+        store.append_event(&ended.id, &idle).unwrap();
+
+        assert_eq!(store.end_stale_turns().unwrap(), vec![stale.id.clone()]);
+        let last = store.list_events(&stale.id).unwrap().pop();
+        assert_eq!(last, Some(idle));
+        assert_eq!(store.list_events(&ended.id).unwrap().len(), 2);
+        // Once is enough.
+        assert!(store.end_stale_turns().unwrap().is_empty());
     }
 
     #[test]

@@ -244,6 +244,31 @@ pub fn prune_worktrees(repo: &Path) -> Result<()> {
     git(repo, ["worktree", "prune"]).map(drop)
 }
 
+/// The newest commit at `HEAD`: (Unix seconds it was made, subject line).
+/// `None` in a repository without commits.
+pub fn last_commit(path: &Path) -> Result<Option<(i64, String)>> {
+    let (out, shown) = run(path, ["log", "-1", "--format=%ct%x09%s"])?;
+    if !out.ok {
+        if out.stderr.contains("does not have any commits") {
+            return Ok(None);
+        }
+        return Err(GitError::Failed { args: shown, code: out.code, stderr: out.stderr });
+    }
+    Ok(out
+        .stdout
+        .trim()
+        .split_once('\t')
+        .and_then(|(time, subject)| Some((time.parse().ok()?, subject.trim().to_string()))))
+}
+
+/// How many files in the work tree at `path` are changed, staged or untracked.
+pub fn uncommitted_count(path: &Path) -> Result<usize> {
+    Ok(git(path, ["status", "--porcelain", "--untracked-files=normal"])?
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .count())
+}
+
 /// Whether the work tree at `path` has staged, unstaged or untracked changes.
 pub fn has_uncommitted_changes(path: &Path) -> Result<bool> {
     Ok(!git(path, ["status", "--porcelain", "--untracked-files=normal"])?.is_empty())
