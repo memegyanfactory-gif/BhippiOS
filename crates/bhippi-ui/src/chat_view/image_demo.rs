@@ -111,6 +111,44 @@ impl ChatView {
             text: text.into(),
         };
         let t0 = now - 6 * 60 * s;
+        if std::env::var_os("BHIPPI_DEMO_GENERATING").is_some() {
+            self.load(
+                vec![
+                    AgentEvent::UserMessage {
+                        message_id: "gen-user".into(),
+                        text: "Generate a new login screen.".into(),
+                        files: vec![],
+                    },
+                    AgentEvent::Status { status: ChatStatus::Running },
+                    tool("mock", ToolKind::Read, "View mock.png", json!({"path":at("mock.png")})),
+                    end("mock", ""),
+                    tool("generation", ToolKind::Other, "Generate image", json!({})),
+                ],
+                cx,
+            );
+            self.scroll_to_bottom(cx);
+            return;
+        }
+        let sample = std::env::var_os("BHIPPI_TEST_CLIP")
+            .is_some_and(|clip| std::fs::copy(clip, dir.join("preview.mp4")).is_ok());
+        if sample {
+            let events = vec![
+                AgentEvent::UserMessage {
+                    message_id: "media-request".into(),
+                    text: "Show the login preview and the finished layout.".into(),
+                    files: Vec::new(),
+                },
+                say(
+                    "media-reply",
+                    "[Login preview](preview.mp4) · [Wide layout](shots/after-wide.png) · [Open folder](shots/)\n\n![Dark theme](shots/after-dark.png) · [Tablet](shots/after-tablet.png)",
+                ),
+                AgentEvent::Status { status: ChatStatus::Done },
+            ];
+            self.load(events, cx);
+            self.start_video("media-1-0".into(), dir.join("preview.mp4"), false, cx);
+            self.scroll_to_bottom(cx);
+            return;
+        }
         let events: Vec<(AgentEvent, i64)> = vec![
             (
                 AgentEvent::UserMessage {

@@ -244,6 +244,7 @@ struct Inner {
     guidance: Mutex<Option<GuidanceProvider>>,
     /// Desktop control must end with its owning turn, including hidden lead chats.
     on_control_end: Mutex<Option<ControlEnd>>,
+    control_turns: Arc<Mutex<std::collections::HashSet<String>>>,
     /// Run-local role labels, independent of user-edited chat titles.
     team_roles: Mutex<HashMap<String, &'static str>>,
     /// What chats and projects the hub changed, for the UI.
@@ -328,6 +329,7 @@ impl Core {
             mcp: Mutex::new(None),
             guidance: Mutex::new(None),
             on_control_end: Mutex::new(None),
+            control_turns: Default::default(),
             team_roles: Mutex::new(HashMap::new()),
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),
@@ -435,6 +437,12 @@ impl Core {
     /// Called after persisting a settled status, outside the store lock.
     pub fn set_control_end(&self, callback: ControlEnd) {
         *lock(&self.inner.on_control_end) = Some(callback);
+    }
+
+    /// Independent of persisted status, which can lag cancellation or a lost CLI.
+    pub fn control_turn_guard(&self) -> impl Fn(&str) -> bool + Send + Sync + 'static {
+        let turns = self.inner.control_turns.clone();
+        move |id| lock(&turns).contains(id)
     }
 
     /// How many turns may run at once.
@@ -1267,9 +1275,27 @@ impl Inner {
         })
     }
 
+    /// Revoke permission before notifying the controller outside the lock.
+    fn release_control(&self, chat_id: &str) {
+        lock(&self.control_turns).remove(chat_id);
+        let release = lock(&self.on_control_end).clone();
+        if let Some(release) = release {
+            release(chat_id);
+        }
+    }
+
     /// Persists the event, applies its side effects, and forwards it to the
     /// UI. Returns the stored sequence number.
     fn record(&self, chat_id: &str, event: AgentEvent) -> Option<i64> {
+        if matches!(
+            event,
+            AgentEvent::TurnInterrupted
+                | AgentEvent::Status {
+                    status: ChatStatus::Idle | ChatStatus::Done | ChatStatus::Error
+                }
+        ) {
+            self.release_control(chat_id);
+        }
         let mut seq = None;
         // Another chat in the same folder edited the same file this turn.
         let overlaps = lock(&self.live).observe(chat_id, &event);
@@ -1345,10 +1371,6 @@ impl Inner {
             self.name_branch_when_understood(chat_id);
         }
         if let Some(ok) = turn_ended {
-            let release = lock(&self.on_control_end).clone();
-            if let Some(release) = release {
-                release(chat_id);
-            }
             let handed_from = reports.iter().find_map(|(source, report)| {
                 matches!(report, AgentEvent::HandoffReport { .. }).then(|| source.clone())
             });
@@ -2223,17 +2245,10 @@ impl ChatActor {
                 self.end_session().await;
             }
 
-            // Codex and Claude discover MCP tools at startup. Refresh only between
-            // turns, keeping the saved thread ID and the current account.
+            // All transports can cache tools at startup. Refresh between turns,
+            // preserving the native thread when available.
             if self.session.is_some()
-                && (self.target.agent_id.starts_with("codex")
-                    || self.target.agent_id.starts_with("claude"))
                 && self.session_guidance != self.inner.extra_guidance(self.chat_id())
-                && lock(&self.inner.store)
-                    .native_session_id(self.chat_id())
-                    .ok()
-                    .flatten()
-                    .is_some()
             {
                 self.end_session().await;
             }
@@ -2409,6 +2424,7 @@ impl ChatActor {
                     let (text, files) =
                         bhippi_protocol::editor_context::inline_context(&text, &turn.files);
                     let input = UserInput { text, files, id: turn.message_id.clone() };
+                    lock(&self.inner.control_turns).insert(self.chat_id().to_owned());
                     handle.commands.send(SessionCommand::Send(input)).await.is_ok()
                 }
                 None => false,
@@ -2416,6 +2432,7 @@ impl ChatActor {
             if sent {
                 self.in_turn = true;
             } else {
+                self.inner.release_control(self.chat_id());
                 self.session = None;
                 self.lose_open_tasks();
                 self.brain_sent = None;
@@ -2464,6 +2481,7 @@ impl ChatActor {
     }
 
     async fn end_session(&mut self) {
+        self.inner.release_control(self.chat_id());
         if let Some(handle) = self.session.take() {
             let _ = handle.commands.send(SessionCommand::Dispose).await;
         }
@@ -2791,6 +2809,7 @@ impl ChatActor {
             }
             None => {
                 // The adapter closed the stream: the CLI process is gone.
+                self.inner.release_control(self.chat_id());
                 self.session = None;
                 self.lose_open_tasks();
                 self.session_target = None;
@@ -2808,6 +2827,7 @@ impl ChatActor {
     }
 
     async fn shutdown(mut self) {
+        self.inner.release_control(self.chat_id());
         if let Some(handle) = &self.session {
             let _ = handle.commands.send(SessionCommand::Dispose).await;
         }

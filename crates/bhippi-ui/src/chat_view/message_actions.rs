@@ -506,7 +506,29 @@ impl ChatView {
                     .gap(px(4.))
                     .w_full()
                     .when(!message.text.is_empty(), |d| {
-                        d.child(bubble(shown, theme, size, self.is_narrow()))
+                        let mut text = crate::markdown::RichText::plain(shown);
+                        text.detect_links();
+                        let style = super::MarkdownStyle {
+                            theme: *theme,
+                            font: gpui::font(super::FONT_UI),
+                            mono: super::mono_font(cx),
+                            font_size: px(size),
+                            code_font_size: px(size),
+                            line_height: 1.55,
+                            text_system: cx.text_system().clone(),
+                            streaming: false,
+                            on_local_link: Some(Self::local_link_opener(cx)),
+                        };
+                        d.child(bubble(
+                            crate::markdown::render::rich_line(
+                                &format!("user-{ix}"),
+                                &text,
+                                &style,
+                            ),
+                            theme,
+                            size,
+                            self.is_narrow(),
+                        ))
                     })
                     .when(cut, |d| {
                         let hover = theme.text;
@@ -537,7 +559,20 @@ impl ChatView {
             .w_full()
             .when(waiting, |d| d.opacity(0.55))
             .child(body)
-            .children(self.sent_files(ix, &message.files, theme, cx))
+            .children(self.sent_media(ix, &message.text, &message.files, theme, cx))
+            .children(
+                self.sent_files(
+                    ix,
+                    &message
+                        .files
+                        .iter()
+                        .filter(|p| !super::media::previewable(p))
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    theme,
+                    cx,
+                ),
+            )
             .when(waiting, |d| {
                 let hover = theme.bg_hover;
                 d.child(
@@ -1538,7 +1573,7 @@ fn action_button(
 
 /// The user's bubble (as in the transcript), right-aligned.
 /// `narrow`: a narrow transcript, where the bubble may take more of the width.
-fn bubble(text: String, theme: &Theme, size: f32, narrow: bool) -> impl IntoElement {
+fn bubble(text: AnyElement, theme: &Theme, size: f32, narrow: bool) -> impl IntoElement {
     div().flex().justify_end().w_full().child(
         div()
             .max_w(relative(if narrow { 0.9 } else { 0.7 }))

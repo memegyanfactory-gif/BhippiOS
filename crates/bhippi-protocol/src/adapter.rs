@@ -39,6 +39,9 @@ pub struct Capabilities {
     /// ([`StartOptions::fork_from`]). Without it a forked chat starts fresh
     /// with a summary.
     pub fork: bool,
+    /// [`SessionCommand::Pause`] takes effect before the agent's next change
+    /// (edit, command, write) instead of only at the end of the turn.
+    pub pause_at_step: bool,
 }
 
 /// A model an agent offers, as its CLI reports it.
@@ -227,6 +230,14 @@ pub enum SessionCommand {
     },
     SetModel(String),
     SetMode(PermissionMode),
+    /// Hold the agent before its next change (adapters with
+    /// [`Capabilities::pause_at_step`]): permission requests are held, not
+    /// shown, and nothing is approved. Others ignore it; the core then simply
+    /// starts no new turn.
+    Pause,
+    /// End a [`SessionCommand::Pause`]: restore the real permission mode and
+    /// answer each held request as that mode would (allow, or ask the user).
+    Resume,
     /// End the session and the CLI process. Dropping the sender does the same.
     Dispose,
 }

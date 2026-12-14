@@ -99,6 +99,7 @@ pub struct Screenshot {
 
 #[derive(Default)]
 struct State {
+    turn_active: Option<TurnGuard>,
     /// Stopped chats and why.
     revoked: HashMap<String, String>,
     /// The stopped chats of `revoked` whose stop was a takeover (paused).
@@ -116,6 +117,8 @@ struct State {
     /// When the user last used the mouse while the agent only looked.
     user_active_at: Option<Instant>,
 }
+
+type TurnGuard = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 struct PendingApproval {
     owner: String,
@@ -200,6 +203,12 @@ impl Controller {
     /// The run in control right now.
     pub fn controlling(&self) -> Option<String> {
         self.state().active.clone()
+    }
+
+    /// Check under the ownership lock so an in-flight capture cannot
+    /// reacquire control after the core has ended its turn.
+    pub fn set_turn_guard(&self, guard: impl Fn(&str) -> bool + Send + Sync + 'static) {
+        self.state().turn_active = Some(Arc::new(guard));
     }
 
     pub fn is_revoked(&self, run: &str) -> bool {
@@ -347,6 +356,9 @@ impl Controller {
         let now = Instant::now();
         let (newly, watch) = {
             let mut state = self.state();
+            if state.turn_active.as_ref().is_some_and(|active| !active(run)) {
+                return Err(Refusal::Stopped("the turn has ended".into()));
+            }
             if let Some(refusal) = state.refusal(run) {
                 return Err(refusal);
             }
@@ -379,6 +391,18 @@ impl Controller {
         };
         if newly {
             self.overlay(true);
+            let mut state = self.state();
+            if state.active.as_deref() != Some(run) {
+                if watch {
+                    state.watching = false;
+                }
+                let hide = state.active.is_none();
+                drop(state);
+                if hide {
+                    self.overlay(false);
+                }
+                return Err(Refusal::Stopped("control ended".into()));
+            }
             let _ = self.inner.events.try_send(ComputerEvent::Controlling { run: run.into() });
         }
         if watch {
@@ -800,6 +824,16 @@ mod stop_release_tests {
             state.last_action = Some(Instant::now());
         }
         controller
+    }
+
+    #[test]
+    fn delayed_capture_cannot_reopen_a_finished_turn() {
+        let c = in_control("a");
+        c.set_turn_guard(|_| false);
+        assert!(c.release("a"));
+        assert!(matches!(c.begin("a", false), Err(Refusal::Stopped(_))));
+        assert_eq!(c.controlling(), None);
+        assert!(!c.is_revoked("a"));
     }
 
     #[test]

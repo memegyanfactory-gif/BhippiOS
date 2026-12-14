@@ -49,11 +49,15 @@ impl ChatView {
     /// draws the view again.
     pub(super) fn measure_pane(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (height, compact, entity) = (self.pane_h.clone(), self.compact, cx.entity_id());
+        let width = self.measured_width.clone();
         canvas(
             move |bounds, _, cx| {
                 let now = f32::from(bounds.size.height);
                 let old = height.replace(now);
-                if composer_lines(old, compact) != composer_lines(now, compact) {
+                let next = f32::from(bounds.size.width).round();
+                if width.replace(next) != next
+                    || composer_lines(old, compact) != composer_lines(now, compact)
+                {
                     cx.notify(entity);
                 }
             },

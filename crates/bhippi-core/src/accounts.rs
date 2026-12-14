@@ -483,10 +483,10 @@ pub(crate) fn pick<'a>(
 }
 
 /// Exchanges kept in a continuation message, newest last.
-const CONTINUATION_TURNS: usize = 12;
-const CONTINUATION_USER_CHARS: usize = 2_000;
-const CONTINUATION_REPLY_CHARS: usize = 2_500;
-const CONTINUATION_TOTAL_CHARS: usize = 12_000;
+const CONTINUATION_TURNS: usize = 6;
+const CONTINUATION_USER_CHARS: usize = 1_200;
+const CONTINUATION_REPLY_CHARS: usize = 1_600;
+const CONTINUATION_TOTAL_CHARS: usize = 5_000;
 
 /// The message a session on a different account starts with: the recent
 /// conversation (each user message with the agent's final reply), clearly
@@ -504,6 +504,10 @@ pub fn continuation_message(history: &[AgentEvent], request: &str) -> String {
             }
             _ => {}
         }
+    }
+    // A retry may already have persisted this exact user message.
+    if turns.last().is_some_and(|(text, answer)| text == request && answer.is_none()) {
+        turns.pop();
     }
     if turns.is_empty() {
         return request.to_string();
@@ -760,6 +764,16 @@ mod unit_tests {
             ("claude", &["auth".to_string(), "login".to_string()][..])
         );
         assert_eq!(cmd.env, claude_profile_env(r"C:\p\p"));
+    }
+
+    #[test]
+    fn retry_sends_the_pending_request_once() {
+        let event = AgentEvent::UserMessage {
+            message_id: "u".into(),
+            text: "pending".into(),
+            files: vec![],
+        };
+        assert_eq!(continuation_message(&[event], "pending"), "pending");
     }
 
     #[test]

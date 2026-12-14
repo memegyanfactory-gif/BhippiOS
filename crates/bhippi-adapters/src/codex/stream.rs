@@ -348,6 +348,11 @@ impl Translator {
                 }
                 message.done = true;
                 let full = if full.is_empty() { message.text.clone() } else { full };
+                if message.commentary
+                    && let Some(items) = commentary_plan(&full)
+                {
+                    out.push(AgentEvent::PlanUpdate { items });
+                }
                 if !full.is_empty() {
                     out.push(AgentEvent::MessageDone {
                         message_id: message.display_id(id),
@@ -447,7 +452,16 @@ impl Translator {
                     out.push(AgentEvent::TaskStarted {
                         task_id: format!("cmd-{id}"),
                         kind: TaskKind::Command,
-                        description: map::command_label(command),
+                        description: text("description")
+                            .filter(|s| !s.trim().is_empty())
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| {
+                                if kind == ToolKind::Bash {
+                                    map::command_label(command)
+                                } else {
+                                    self.tools[id].title.clone()
+                                }
+                            }),
                         subagent_type: None,
                         model: None,
                         started_at_ms: Some(started),
@@ -457,8 +471,16 @@ impl Translator {
                 if completed {
                     let exit_ok =
                         item.get("exitCode").and_then(Value::as_i64).is_none_or(|c| c == 0);
-                    let ok = status == Some("completed") && exit_ok;
-                    let output = text("aggregatedOutput").map(str::to_owned);
+                    let search_empty = item.get("exitCode").and_then(Value::as_i64) == Some(1)
+                        && text("aggregatedOutput").is_some_and(|o| o.trim().is_empty())
+                        && empty_search(&map::command_label(command));
+                    let ok = (status == Some("completed") && exit_ok)
+                        || (matches!(status, Some("completed" | "failed")) && search_empty);
+                    let output = if search_empty {
+                        Some("No matches.".into())
+                    } else {
+                        text("aggregatedOutput").map(str::to_owned)
+                    };
                     self.end_tool(id, ok, output, out);
                     self.end_command_task(
                         id,
@@ -529,6 +551,31 @@ impl Translator {
                 self.start_tool(id, tool(ToolKind::Web, map::web_search_title(item)), None, out);
                 if completed {
                     self.end_tool(id, true, None, out);
+                }
+            }
+            "imageGeneration" => {
+                self.start_tool(id, tool(ToolKind::Other, "Generate image".into()), None, out);
+                if completed {
+                    let ok = item["failure"].is_null()
+                        && !matches!(
+                            status,
+                            Some("failed" | "cancelled" | "canceled" | "interrupted")
+                        );
+                    let output = if ok {
+                        text("savedPath").filter(|p| !p.is_empty()).map(|p| format!("[image: {p}]"))
+                    } else if item.pointer("/failure/type").and_then(Value::as_str)
+                        == Some("usageLimitExceeded")
+                    {
+                        Some("Image generation limit reached.".into())
+                    } else {
+                        Some(
+                            item.pointer("/failure/message")
+                                .and_then(Value::as_str)
+                                .unwrap_or_else(|| status.unwrap_or("Provider returned no details"))
+                                .to_owned(),
+                        )
+                    };
+                    self.end_tool(id, ok, output, out);
                 }
             }
             "imageView" => {
@@ -863,6 +910,46 @@ impl Translator {
     }
 }
 
+fn empty_search(script: &str) -> bool {
+    matches!(script.split_whitespace().next(), Some("rg" | "rg.exe" | "grep"))
+        && !script.contains([';', '|', '&', '\n', '>', '<', '\r'])
+}
+
+#[test]
+fn only_standalone_searches_can_be_empty() {
+    assert!(empty_search("rg pattern src"));
+    assert!(!empty_search("rg pattern src; cargo test"));
+    assert!(!empty_search("cargo test"));
+}
+
+/// Codex sessions without a native plan tool can still drive the pinned list.
+fn commentary_plan(text: &str) -> Option<Vec<bhippi_protocol::PlanItem>> {
+    use bhippi_protocol::{PlanItem, PlanItemStatus::*};
+    let mut lines = text.trim().lines().map(str::trim).filter(|s| !s.is_empty());
+    if lines.next()? != "Plan:" {
+        return None;
+    }
+    let mut active = false;
+    let mut items = Vec::new();
+    for line in lines {
+        let (mark, step) = line.trim_start_matches("- ").split_once("] ")?;
+        let status = match mark {
+            "[ " => Pending,
+            "[x" => Completed,
+            "[>" if !active => {
+                active = true;
+                InProgress
+            }
+            _ => return None,
+        };
+        if step.trim().is_empty() {
+            return None;
+        }
+        items.push(PlanItem { content: step.trim().into(), status, active_form: None });
+    }
+    (!items.is_empty()).then_some(items)
+}
+
 #[cfg(test)]
 mod tests {
     use bhippi_protocol::{FileChange, PlanItem, PlanItemStatus};
@@ -894,6 +981,38 @@ mod tests {
     const STREAMED_TURN: &str = include_str!("../../tests/fixtures/codex/streamed_turn.jsonl");
     /// Schema-derived: a usage-limit failure with a full primary window.
     const USAGE_LIMIT: &str = include_str!("../../tests/fixtures/codex/usage_limit.jsonl");
+
+    #[test]
+    fn native_image_job_exposes_path_without_inline_data() {
+        let mut t = translator();
+        let mut out = vec![];
+        let item = serde_json::json!({"type":"imageGeneration","id":"i","status":"completed","savedPath":"C:/example.png","result":"private bytes"});
+        t.on_item(&item, false, &mut out);
+        t.on_item(&item, true, &mut out);
+        assert!(
+            matches!(&out[..],[AgentEvent::ToolStart{title,..},AgentEvent::ToolEnd{ok:true,output:Some(path),..}] if title=="Generate image" && path=="[image: C:/example.png]")
+        );
+    }
+
+    #[test]
+    fn codex_checklist_fallback() {
+        let mut t = translator();
+        let mut out = Vec::new();
+        for status in [">", "x"] {
+            let item = serde_json::json!({"type":"agentMessage","phase":"commentary","id":status,"text":format!("Plan:\n[{status}] Review")});
+            t.on_item(&item, true, &mut out);
+        }
+        let states: Vec<_> = out
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::PlanUpdate { items } => Some(&items[0].status),
+                _ => None,
+            })
+            .collect();
+        use bhippi_protocol::PlanItemStatus::*;
+        assert_eq!(states, vec![&InProgress, &Completed]);
+        assert!(commentary_plan("Plan:\n[>] A\n[>] B").is_none());
+    }
 
     #[test]
     fn streamed_turn_maps_items_deltas_plan_and_usage() {

@@ -5,7 +5,7 @@
 //! unclosed code fence: pulldown-cmark always yields balanced events, and
 //! anything this module does not model is degraded to plain text.
 
-mod render;
+pub(crate) mod render;
 
 use std::ops::Range;
 
@@ -47,6 +47,7 @@ pub struct RichText {
     pub spans: Vec<Span>,
     /// Link targets by byte range of `text`.
     pub links: Vec<Link>,
+    pub media_titles: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +76,71 @@ impl RichText {
         let mut rich = Self::default();
         rich.push(&text.into(), InlineStyle::default());
         rich
+    }
+
+    /// Bare links in prose and inline code, never in fenced code. Split style
+    /// runs at byte boundaries so selection and link hit testing stay aligned.
+    pub(crate) fn detect_links(&mut self) {
+        use std::sync::LazyLock;
+        static URL: LazyLock<regex::Regex> = LazyLock::new(|| {
+            regex::Regex::new(
+            r#"(?i)(?:["'](?:[a-z]:[\\/]|file:|\\\\)[^"'\r\n]+["']|(?:https?://|file:/+|[a-z]:[\\/]|\\\\|\.{1,2}[\\/])[^\s<>"']+)"#
+        ).expect("link pattern")
+        });
+        let mut found = Vec::new();
+        for m in URL.find_iter(&self.text) {
+            if m.start() > 0 && self.text[..m.start()].ends_with(char::is_alphanumeric) {
+                continue;
+            }
+            let mut url = m
+                .as_str()
+                .trim_matches(['"', '\''])
+                .trim_end_matches(['.', ',', ';', '!', '?', ']', '}']);
+            while url.ends_with(')') && url.matches(')').count() > url.matches('(').count() {
+                url = &url[..url.len() - 1];
+            }
+            let start = m.start() + m.as_str().find(url).unwrap_or_default();
+            if url.as_bytes().get(1) == Some(&b':')
+                && let Some(span) =
+                    self.spans.iter().find(|s| s.style.code && s.range.start == start)
+            {
+                url = &self.text[span.range.clone()];
+            }
+            let end = start + url.len();
+            if found.last().is_some_and(|l: &Link| l.range.end > start) {
+                continue;
+            }
+            if self.links.iter().any(|l| l.range.start < end && l.range.end > start) {
+                continue;
+            }
+            found.push(Link { range: start..end, url: url.into() });
+        }
+        if found.is_empty() {
+            return;
+        }
+        let mut links = found.iter().peekable();
+        for span in std::mem::take(&mut self.spans) {
+            let mut pos = span.range.start;
+            while pos < span.range.end {
+                while links.peek().is_some_and(|l| l.range.end <= pos) {
+                    links.next();
+                }
+                let mut style = span.style;
+                let mut end = span.range.end;
+                if let Some(l) = links.peek() {
+                    if pos < l.range.start {
+                        end = end.min(l.range.start)
+                    } else {
+                        style.link = true;
+                        end = end.min(l.range.end)
+                    }
+                }
+                self.spans.push(Span { range: pos..end, style });
+                pos = end;
+            }
+        }
+        self.links.extend(found);
+        self.links.sort_by_key(|l| l.range.start);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -482,10 +548,12 @@ impl InlineBuilder {
             Tag::Emphasis => self.italic += 1,
             Tag::Strong => self.bold += 1,
             Tag::Strikethrough => self.strikethrough += 1,
-            Tag::Link { dest_url, .. } => {
+            Tag::Image { dest_url, title, .. } | Tag::Link { dest_url, title, .. } => {
+                if !title.is_empty() {
+                    self.text.media_titles.push((dest_url.to_string(), title.to_string()));
+                }
                 self.links.push((dest_url.to_string(), self.text.text.len()))
             }
-            // Images render as their alt text, which arrives as text events.
             _ => {}
         }
     }
@@ -495,7 +563,13 @@ impl InlineBuilder {
             TagEnd::Emphasis => self.italic = self.italic.saturating_sub(1),
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strikethrough = self.strikethrough.saturating_sub(1),
-            TagEnd::Link => {
+            TagEnd::Link | TagEnd::Image => {
+                if matches!(end, TagEnd::Image)
+                    && let Some((url, start)) = self.links.last()
+                    && *start == self.text.text.len()
+                {
+                    self.text.push(url.rsplit(['/', '\\']).next().unwrap_or("Image"), self.style());
+                }
                 if let Some((url, start)) = self.links.pop() {
                     let end = self.text.text.len();
                     if start < end {
@@ -533,6 +607,7 @@ impl InlineBuilder {
         }
         self.text.links.sort_by_key(|link| link.range.start);
         self.text.trim_end();
+        self.text.detect_links();
         self.text
     }
 
@@ -754,6 +829,28 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0][1].text, "2");
         assert!(rows[0][1].spans[0].style.bold);
+    }
+
+    #[test]
+    fn query_and_code_path_survive_link_detection() {
+        let blocks = parse(r"See `C:\My Folder\clip.mov` and https://example.org/x?q=1&v=2.");
+        let t = paragraph_text(&blocks[0]);
+        assert_eq!(t.links[0].url, r"C:\My Folder\clip.mov");
+        assert_eq!(t.links[1].url, "https://example.org/x?q=1&v=2");
+    }
+
+    #[test]
+    fn chat_addresses_and_media() {
+        let blocks = parse(
+            r#"See "C:\My Files\sample.mp4", https://example.org/a(b). ![](photo.png "large") and [folder](file:///C:/Demo)"#,
+        );
+        let t = paragraph_text(&blocks[0]);
+        assert_eq!(
+            t.links.iter().map(|l| l.url.as_str()).collect::<Vec<_>>(),
+            [r"C:\My Files\sample.mp4", "https://example.org/a(b)", "photo.png", "file:///C:/Demo"]
+        );
+        assert_eq!(t.media_titles[0].1, "large");
+        check_spans(&blocks[0]);
     }
 
     #[test]

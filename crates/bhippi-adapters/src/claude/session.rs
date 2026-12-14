@@ -168,6 +168,13 @@ pub(crate) struct Session {
     /// The last turn ended on an interrupt the CLI never confirmed: output
     /// until its `result` (or our next message) belongs to that turn.
     abandoned: bool,
+    /// The user's permission mode (what Resume restores and answers by).
+    mode: PermissionMode,
+    /// Paused before the next change: the CLI runs in ask-first mode and
+    /// its permission requests wait in `held`, unanswered and unshown.
+    paused: bool,
+    /// `can_use_tool` requests that came while paused, as received.
+    held: Vec<Value>,
 }
 
 impl Session {
@@ -195,6 +202,65 @@ impl Session {
             rewinds: HashMap::new(),
             interrupt_call: None,
             abandoned: false,
+            mode: PermissionMode::Ask,
+            paused: false,
+            held: Vec::new(),
+        }
+    }
+
+    /// The permission mode the session was started in.
+    pub(crate) fn with_mode(mut self, mode: PermissionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    /// Holds the agent before its next change: ask-first mode in the CLI
+    /// (only for modes that would not ask anyway), requests held.
+    fn pause(&mut self) {
+        if self.paused {
+            return;
+        }
+        self.paused = true;
+        if !matches!(self.mode, PermissionMode::Ask | PermissionMode::Plan) {
+            let id = self.t.request(json!({
+                "subtype": "set_permission_mode",
+                "mode": map::permission_mode_name(PermissionMode::Ask)
+            }));
+            self.calls.insert(id, "pause before the next change");
+        }
+    }
+
+    /// Restores the real mode, then answers each held request as that mode
+    /// would: allowed if it allows without asking, otherwise the normal card.
+    fn resume(&mut self) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        if !matches!(self.mode, PermissionMode::Ask | PermissionMode::Plan) {
+            self.set_mode(self.mode);
+        }
+        for message in std::mem::take(&mut self.held) {
+            let Some(request_id) = message.get("request_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let request = message.get("request").unwrap_or(&Value::Null);
+            let tool = request.get("tool_name").and_then(Value::as_str).unwrap_or_default();
+            if mode_allows(self.mode, tool) {
+                let input = request.get("input").cloned().unwrap_or(Value::Null);
+                self.t.send(&map::allow(request_id, &input, None));
+            } else {
+                self.on_control_request(&message);
+            }
+        }
+    }
+
+    /// A stopped turn: every held request is denied.
+    fn deny_held(&mut self) {
+        for message in std::mem::take(&mut self.held) {
+            if let Some(request_id) = message.get("request_id").and_then(Value::as_str) {
+                self.t.send(&map::deny(request_id, "The user stopped the turn.", true));
+            }
         }
     }
 
@@ -391,6 +457,12 @@ impl Session {
             return;
         }
         let tool_name = request.get("tool_name").and_then(Value::as_str).unwrap_or("Tool");
+        // Paused: hold changes unanswered (questions and plans still show:
+        // they wait on the user anyway).
+        if self.paused && !matches!(tool_name, "ExitPlanMode" | "AskUserQuestion") {
+            self.held.push(message.clone());
+            return;
+        }
         let tool_call_id = request.get("tool_use_id").and_then(Value::as_str).map(str::to_owned);
         if tool_name == "ExitPlanMode" {
             let plan = map::exit_plan_text(&input, |path| std::fs::read_to_string(path).ok());
@@ -588,8 +660,11 @@ impl Session {
                 // Messages Claude has not read yet stay in its input (and
                 // ours, for after the turn): it reads them right after the
                 // interrupt, as a turn of their own.
+                self.deny_held();
                 self.interrupt();
             }
+            SessionCommand::Pause => self.pause(),
+            SessionCommand::Resume => self.resume(),
             SessionCommand::StopTask(task_id) => {
                 if let Some(native) = self.tr.native_task_id(&task_id) {
                     let id = self.t.request(json!({ "subtype": "stop_task", "task_id": native }));
@@ -600,7 +675,13 @@ impl Session {
                 let id = self.t.request(json!({ "subtype": "set_model", "model": model }));
                 self.calls.insert(id, "switch the model");
             }
-            SessionCommand::SetMode(mode) => self.set_mode(mode),
+            SessionCommand::SetMode(mode) => {
+                self.mode = mode;
+                // While paused the CLI stays ask-first; Resume applies it.
+                if !self.paused {
+                    self.set_mode(mode);
+                }
+            }
             SessionCommand::RewindConversation { message_id } => {
                 if self.turn.is_some() || !self.queued.is_empty() {
                     self.emit(AgentEvent::ConversationRewound {
@@ -706,5 +787,17 @@ async fn sleep_until(deadline: Option<Instant>) {
     match deadline {
         Some(deadline) => tokio::time::sleep_until(deadline).await,
         None => std::future::pending().await,
+    }
+}
+
+/// Whether `mode` lets `tool` run without asking (what Resume answers held
+/// requests by). Modes that leave it to the agent ("auto") ask the user.
+fn mode_allows(mode: PermissionMode, tool: &str) -> bool {
+    match mode {
+        PermissionMode::FullAuto => true,
+        PermissionMode::AutoEdit => {
+            matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit")
+        }
+        PermissionMode::Ask | PermissionMode::Auto | PermissionMode::Plan => false,
     }
 }

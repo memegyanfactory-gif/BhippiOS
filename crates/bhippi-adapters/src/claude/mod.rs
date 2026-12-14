@@ -252,6 +252,7 @@ impl AgentAdapter for ClaudeAdapter {
             steer: true,
             rewind: true,
             fork: true,
+            pause_at_step: true,
         }
     }
 
@@ -294,7 +295,8 @@ impl AgentAdapter for ClaudeAdapter {
         }
         let plan = map::plan(&response);
         let session =
-            Session::new(transport, NAME.to_owned(), session_id, plan, commands_rx, events_tx);
+            Session::new(transport, NAME.to_owned(), session_id, plan, commands_rx, events_tx)
+                .with_mode(opts.mode);
         tokio::spawn(session.run());
         Ok(SessionHandle { commands: commands_tx, events: events_rx })
     }

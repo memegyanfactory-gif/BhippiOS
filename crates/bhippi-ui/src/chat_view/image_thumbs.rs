@@ -36,6 +36,7 @@ fn thumb(path: &Path, side: f32, radius: f32, theme: &Theme) -> Div {
     let tile = theme.code_bg;
     let faint = theme.text_faint;
     let glyph = (side * 0.5).clamp(10., 22.);
+    let source = path.to_path_buf();
     div()
         .flex_none()
         .size(px(side))
@@ -56,6 +57,12 @@ fn thumb(path: &Path, side: f32, radius: f32, theme: &Theme) -> Div {
                         .items_center()
                         .justify_center()
                         .bg(tile)
+                        .id(SharedString::from(format!("failed-{}", source.display())))
+                        .tooltip(tooltip(format!(
+                            "{} · {}",
+                            file_name(&source),
+                            crate::image_load::failure_reason(&source)
+                        )))
                         .child(icon(Icon::FileImage).size(px(glyph)).text_color(faint))
                         .into_any_element()
                 }),
@@ -69,7 +76,7 @@ impl ChatView {
     }
 
     /// The images one step read or made.
-    fn tool_thumb_paths(&self, tool: &ToolCall) -> Vec<PathBuf> {
+    pub(super) fn tool_thumb_paths(&self, tool: &ToolCall) -> Vec<PathBuf> {
         tool_images(tool, self.transcript.file_changes(&tool.tool_call_id), self.folder.as_deref())
     }
 

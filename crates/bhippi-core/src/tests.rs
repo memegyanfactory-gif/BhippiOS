@@ -457,6 +457,40 @@ fn a_turn_reaches_the_ui_in_order_and_is_persisted_without_deltas() {
 }
 
 #[test]
+fn desktop_permission_ends_on_interrupt_before_cli_acknowledges() {
+    let adapter = ScriptedAdapter::new(Script::Hold);
+    let holds = adapter.holds.clone();
+    let h = harness(adapter);
+    let active = h.core.control_turn_guard();
+    h.send("desktop");
+    holds.wait_held("desktop");
+    assert!(active(&h.target.chat_id));
+    h.core.interrupt(&h.target.chat_id);
+    h.collect_until(|e| matches!(e, AgentEvent::TurnInterrupted));
+    assert!(!active(&h.target.chat_id));
+    holds.finish("desktop");
+}
+
+#[test]
+fn acp_refreshes_computer_tools_and_releases_on_completion() {
+    let mut adapter = ScriptedAdapter::new(Script::Reply);
+    adapter.id = "gemini";
+    let h = harness(adapter);
+    let active = h.core.control_turn_guard();
+    for enabled in [false, true, true, false] {
+        if enabled {
+            h.core.set_guidance_provider(Some(Arc::new(|_| Some("computer_screenshot".into()))));
+        } else {
+            h.core.set_guidance_provider(None);
+        }
+        h.send("tools");
+        h.collect_until(is_status(ChatStatus::Idle));
+        assert!(!active(&h.target.chat_id));
+    }
+    assert_eq!(lock(&h.starts).len(), 3);
+}
+
+#[test]
 fn codex_refreshes_changed_tools_between_turns() {
     let mut adapter = ScriptedAdapter::new(Script::Reply);
     adapter.id = "codex";

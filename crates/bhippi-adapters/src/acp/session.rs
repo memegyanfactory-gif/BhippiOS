@@ -743,7 +743,11 @@ impl Session {
         self.emit(AgentEvent::TaskStarted {
             task_id: command_task_id(id),
             kind: TaskKind::Command,
-            description: command,
+            description: input
+                .and_then(|v| v["description"].as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or(command),
             subagent_type: None,
             model: None,
             started_at_ms: Some(started),
@@ -877,6 +881,8 @@ impl Session {
             }
             SessionCommand::SetModel(model) => self.set_model(&model),
             SessionCommand::SetMode(mode) => self.set_mode(mode),
+            // Paused after the turn by the core; nothing to hold mid-turn.
+            SessionCommand::Pause | SessionCommand::Resume => {}
             SessionCommand::Dispose => {} // Handled by `run`.
         }
     }

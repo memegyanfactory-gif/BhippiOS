@@ -897,7 +897,13 @@ impl Workspace {
                     .text_color(theme.text_faint),
             )
             .child(div().size(px(8.)).flex_none().rounded_full().bg(task_color(task.state, theme)))
-            .child(div().flex_1().min_w_0().ellipsis().child(task_label(&task.description)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .ellipsis()
+                    .child(task_label(&command_title(&task.description))),
+            )
             .children(task.elapsed_ms(now).map(|ms| {
                 div()
                     .flex_none()
@@ -991,7 +997,11 @@ impl Workspace {
     fn command_of(&self, chat_id: &str, task: &TaskInfo, cx: &gpui::App) -> CommandShown {
         let call = self.task_source(chat_id).and_then(|v| {
             v.read(cx).transcript().items().iter().find_map(|item| match item {
-                TranscriptItem::Tool(tool) if tool.tool_call_id == task.task_id => {
+                TranscriptItem::Tool(tool)
+                    if tool.tool_call_id == task.task_id
+                        || task.task_id.strip_prefix("cmd-")
+                            == Some(tool.tool_call_id.as_str()) =>
+                {
                     Some(tool.clone())
                 }
                 _ => None,
@@ -2064,8 +2074,96 @@ fn steps_of(task: &TaskInfo) -> Vec<Step> {
 
 /// The `command` of a shell tool's JSON input.
 fn command_text(input: Option<&str>) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(input?).ok()?;
-    value.get("command").and_then(|c| c.as_str()).map(str::to_string)
+    let raw = input?;
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Some(raw.to_owned());
+    };
+    match value.get("command")? {
+        serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(a) => {
+            Some(a.iter().filter_map(|s| s.as_str()).collect::<Vec<_>>().join(" "))
+        }
+        _ => None,
+    }
+}
+
+fn command_title(raw: &str) -> String {
+    if raw.trim_start().starts_with("@'") || raw.trim_start().starts_with("@\"") {
+        return if raw.contains("write_text(") || raw.contains("Set-Content") {
+            "Update project files"
+        } else if raw.contains("python") {
+            "Run Python script"
+        } else {
+            "Run PowerShell script"
+        }
+        .into();
+    }
+    let script = raw
+        .split([';', '\n'])
+        .map(str::trim)
+        .find(|s| {
+            !s.is_empty()
+                && !["$env:", "export ", "cd ", "Set-Location "].iter().any(|p| s.starts_with(p))
+        })
+        .unwrap_or(raw);
+    let args: Vec<_> = script
+        .split_whitespace()
+        .take_while(|s| !s.contains('>') && *s != "&&" && *s != "|")
+        .collect();
+    match args.as_slice() {
+        ["cargo", op, ..] => {
+            let action = match *op {
+                "test" => "Test",
+                "build" => "Build",
+                "clippy" => "Lint",
+                "check" => "Check",
+                "fmt" => "Format",
+                "run" => "Run",
+                _ => return script.to_owned(),
+            };
+            let names = args
+                .windows(2)
+                .filter(|a| matches!(a[0], "-p" | "--package"))
+                .map(|a| a[1])
+                .collect::<Vec<_>>();
+            let scope = if names.is_empty() {
+                if args.contains(&"--workspace") { "workspace" } else { "project" }.to_owned()
+            } else {
+                names.join(", ")
+            };
+            format!("{action} {scope}")
+        }
+        ["npm" | "pnpm" | "yarn", "run", name, ..] => format!("Run {name}"),
+        ["git", op, ..] => format!("Git {op}"),
+        ["python" | "python3" | "node", file, ..] if !file.starts_with('-') => {
+            format!("Run {file}")
+        }
+        ["ffmpeg", ..] => format!("Process media - {}", args.last().unwrap_or(&"")),
+        ["rg" | "Select-String", ..] => args
+            .iter()
+            .skip(1)
+            .find(|s| !s.starts_with('-'))
+            .map(|s| format!("Find {}", s.trim_matches(['\'', '"'])))
+            .unwrap_or_else(|| "Search files".into()),
+        ["Add-Content" | "Set-Content", file, ..] => format!("Update {file}"),
+        ["(Get-Content", file, ..] => format!("Read {}", file.trim_end_matches(')')),
+        ["Get-ChildItem", ..] => "List files".into(),
+        ["Get-Content" | "cat", file, ..] => format!("Read {file}"),
+        _ => script.to_owned(),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn shell_task_names_and_details() {
+    assert_eq!(
+        command_title(
+            "$env:CARGO_BUILD_JOBS=3; cargo test -p bhippi-adapters -p bhippi-mcp --lib *> target/log"
+        ),
+        "Test bhippi-adapters, bhippi-mcp"
+    );
+    assert_eq!(command_text(Some("cargo test")).as_deref(), Some("cargo test"));
+    assert_eq!(command_title("Make four clips"), "Make four clips");
 }
 
 /// The longest a task's one-line label gets before "…".

@@ -28,6 +28,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 |---|---|---|
 | Project CLI launcher, compact activity and selected rail tile | Offline smoke inspected 2026-12-12 | [unverified] |
 | App window, chat, agents, panes (GPUI) | Works | Not built (GPUI 0.2.2 has a macOS back end; port needed) |
+| Inline chat previews and desktop turn ownership | Local MP4 decoding and turn lifecycle unit tests passed | FFmpeg discovery, audio, Finder and desktop input [unverified] |
 | Terminal (`portable-pty`) | Works | Not built (crate is cross-platform; shell detection is Windows-only) |
 | Browser pane (WebView2, DevTools automation) | Works | Not built — **biggest risk** (§3.2) |
 | Mobile: Android emulator | Works | Not built (needs macOS SDK packages, arm64 images) |
@@ -240,6 +241,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | File / crate | Windows feature | macOS status |
 |---|---|---|
+| `bhippi-ui/src/chat_view.rs`, `chat_view/media.rs` | Explorer folder links and hidden FFmpeg subprocesses | Uses open for directories. Check FFmpeg, FFprobe and FFplay from the app environment [unverified] |
 | `app/src/workspace/terminal_pane.rs`, `file_view.rs` | Uses existing CLI resolution and file reveal helpers | Check executable discovery and Finder reveal [unverified] |
 | `app/src/instance.rs` | mutex, named pipe | not started |
 | `app/src/notify.rs` | WinRT toasts | not started |
@@ -277,6 +279,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | Chat galleries, local player, provider checklists and turn-scoped computer access. Windows-only process flags are gated. |
 | 2026-12-10 | First Mac plan |
 | 2026-12-10 | First run (UI fixes U9): start screen, drawn folder, intro tour; no new Windows-only code |
 | 2026-12-11 | Chat awareness (UI fixes U12): read-only chat tools for every chat, name lookup, standing line; no new Windows-only code |

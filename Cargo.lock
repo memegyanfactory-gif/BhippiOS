@@ -1084,6 +1084,7 @@ dependencies = [
 name = "bhippi-ui"
 version = "0.1.27"
 dependencies = [
+ "async-channel 2.5.0",
  "bhippi-formats",
  "bhippi-protocol",
  "chrono",
@@ -1091,6 +1092,7 @@ dependencies = [
  "ignore",
  "image",
  "pulldown-cmark",
+ "regex",
  "resvg",
  "serde_json",
  "unicode-segmentation",

@@ -73,6 +73,10 @@ pub fn render_markdown_block(id: &str, ix: usize, block: &Block, style: &Markdow
     container(style).child(ctx.block(&format!("{id}-{ix}"), block))
 }
 
+pub(crate) fn rich_line(id: &str, text: &RichText, style: &MarkdownStyle) -> AnyElement {
+    Ctx { style, color: style.theme.text.into(), weight: style.font.weight }.rich(id, text)
+}
+
 fn container(style: &MarkdownStyle) -> Div {
     div()
         .flex()
@@ -607,7 +611,7 @@ fn without_raw_link(cell: &RichText) -> RichText {
     } else {
         vec![super::Span { range: 0..text.len(), style: InlineStyle::default() }]
     };
-    RichText { text, spans, links: Vec::new() }
+    RichText { text, spans, ..Default::default() }
 }
 
 /// Each column's width in `room`: its longest line when all fit; else
@@ -779,7 +783,9 @@ impl BarGeometry {
 }
 
 fn is_openable(url: &str) -> bool {
-    ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme))
+    ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| url.get(..scheme.len()).is_some_and(|p| p.eq_ignore_ascii_case(scheme)))
 }
 
 /// A link to a file on this PC: `file:` URLs and plain paths (`notes.md`,

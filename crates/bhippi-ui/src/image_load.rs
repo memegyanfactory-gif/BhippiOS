@@ -20,6 +20,25 @@ pub const VIEW_SIDE: u32 = 2560;
 pub struct ImageKey {
     pub path: PathBuf,
     pub max_side: u32,
+    revision: Option<(u64, Option<std::time::SystemTime>)>,
+}
+
+impl ImageKey {
+    fn new(path: &Path, max_side: u32) -> Self {
+        let revision = path.metadata().ok().map(|m| (m.len(), m.modified().ok()));
+        Self { path: path.into(), max_side, revision }
+    }
+}
+
+pub(crate) fn failure_reason(path: &Path) -> &'static str {
+    use std::io::ErrorKind;
+    match std::fs::File::open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => "Image file not found",
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => "Image access denied",
+        Err(_) => "Cannot read image file",
+        Ok(f) if f.metadata().is_ok_and(|m| m.len() == 0) => "Image file is empty",
+        Ok(_) => "Damaged or unsupported image",
+    }
 }
 
 /// The loader: decodes the file and scales it to fit [`ImageKey::max_side`].
@@ -35,7 +54,20 @@ impl Asset for ScaledImage {
         source: Self::Source,
         _: &mut App,
     ) -> impl std::future::Future<Output = Self::Output> + Send + 'static {
-        async move { decode(&source.path, source.max_side) }
+        async move {
+            let mut result = decode(&source.path, source.max_side);
+            if result.is_err() {
+                // Some agents report a path before the writer closes the file.
+                for delay in [120, 480] {
+                    gpui::Timer::after(std::time::Duration::from_millis(delay)).await;
+                    result = decode(&source.path, source.max_side);
+                    if result.is_ok() {
+                        break;
+                    }
+                }
+            }
+            result
+        }
     }
 }
 
@@ -66,7 +98,7 @@ pub fn decode(path: &Path, max_side: u32) -> Result<Arc<RenderImage>, ImageCache
 /// An image source that loads `path` scaled to `max_side`, off the UI
 /// thread; the element shows its loading or fallback look meanwhile.
 pub fn scaled_source(path: &Path, max_side: u32) -> ImageSource {
-    let key = ImageKey { path: path.to_path_buf(), max_side };
+    let key = ImageKey::new(path, max_side);
     ImageSource::Custom(Arc::new(move |window: &mut Window, cx: &mut App| {
         window.use_asset::<ScaledImage>(&key, cx)
     }))
@@ -79,7 +111,7 @@ pub fn use_scaled(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
-    window.use_asset::<ScaledImage>(&ImageKey { path: path.to_path_buf(), max_side }, cx)
+    window.use_asset::<ScaledImage>(&ImageKey::new(path, max_side), cx)
 }
 
 /// The clipboard format of an image file, by its extension.
@@ -99,6 +131,25 @@ pub fn clipboard_format(path: &Path) -> Option<ImageFormat> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn failed_preview_is_invalidated_when_file_arrives() {
+        let path = std::env::temp_dir().join(format!(
+            "preview-{}-{}.png",
+            std::process::id(),
+            bhippi_protocol::now_ms()
+        ));
+        let missing = ImageKey::new(&path, 160);
+        assert_eq!(failure_reason(&path), "Image file not found");
+        std::fs::write(&path, []).unwrap();
+        assert_eq!(failure_reason(&path), "Image file is empty");
+        let empty = ImageKey::new(&path, 160);
+        image::RgbImage::new(8, 8).save(&path).unwrap();
+        let ready = ImageKey::new(&path, 160);
+        assert_ne!(empty, ready);
+        assert_ne!(missing, ready);
+        assert!(decode(&path, 160).is_ok());
+        std::fs::remove_file(path).unwrap();
+    }
     #[test]
     fn huge_images_are_scaled_down_and_missing_files_fail() {
         let dir = std::env::temp_dir().join(format!("bhippi-load-test-{}", std::process::id()));

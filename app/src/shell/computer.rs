@@ -85,6 +85,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        controller.set_turn_guard(self.workspace.read(cx).core().control_turn_guard());
         let owner = controller.clone();
         self.workspace.read(cx).core().set_control_end(Arc::new(move |run| {
             owner.release(run);

@@ -13,6 +13,7 @@ pub use file_cards::file_icon;
 mod image_demo;
 mod image_thumbs;
 mod limits_popover;
+mod media;
 pub mod message_actions;
 mod picker;
 pub mod plan_card;
@@ -504,6 +505,8 @@ pub struct ChatView {
     transcript_hovered: bool,
     /// The transcript's width at the last layout (0 before the first).
     transcript_w: f32,
+    measured_width: Rc<Cell<f32>>,
+    image_jobs: HashMap<String, Instant>,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
     user_scrolled: Rc<Cell<bool>>,
@@ -608,6 +611,8 @@ pub struct ChatView {
     /// The chat's working folder (its worktree, when it has one): file
     /// cards name folders relative to it.
     folder: Option<PathBuf>,
+    player: Option<Entity<media::Player>>,
+    cinema: bool,
     /// The files each finished turn touched, by the turn's message id
     /// (filled with the rows).
     turn_files: HashMap<String, Vec<crate::file_cards::FileCard>>,
@@ -696,6 +701,8 @@ impl ChatView {
             scrollbar: Rc::new(Cell::new(None)),
             transcript_hovered: false,
             transcript_w: 0.,
+            measured_width: Rc::new(Cell::new(0.)),
+            image_jobs: HashMap::new(),
             following: true,
             user_scrolled,
             expanded: HashSet::new(),
@@ -747,6 +754,8 @@ impl ChatView {
             plan_dock_folded: false,
             plan_motion: std::cell::RefCell::default(),
             folder: None,
+            player: None,
+            cinema: false,
             turn_files: HashMap::new(),
             actions: message_actions::MessageActions::default(),
             menus: composer_menu::ComposerMenus::default(),
@@ -792,6 +801,18 @@ impl ChatView {
             let _ = view.update(cx, |this, cx| {
                 // InteractiveText also receives mouse-up on a context click.
                 if this.file_menu.is_none() {
+                    let path = crate::file_cards::resolve_path(&card.path, this.folder.as_deref());
+                    if path.is_dir() {
+                        #[cfg(windows)]
+                        let app = "explorer.exe";
+                        #[cfg(target_os = "macos")]
+                        let app = "open";
+                        #[cfg(not(any(windows, target_os = "macos")))]
+                        let app = "xdg-open";
+                        if std::process::Command::new(app).arg(&path).spawn().is_ok() {
+                            return;
+                        }
+                    }
                     cx.emit(ChatViewEvent::OpenFile(card));
                 }
             });
@@ -1029,6 +1050,9 @@ impl ChatView {
     /// Replaces the transcript with events and the time each was stored
     /// (Unix ms), so turns show how long they took and time dividers.
     pub fn load_timed(&mut self, events: Vec<(AgentEvent, Option<i64>)>, cx: &mut Context<Self>) {
+        self.player = None;
+        self.cinema = false;
+        self.image_jobs.clear();
         // What a rewind took back is not shown.
         let events = bhippi_protocol::visible_by(events, |(event, _)| event);
         // Nor what came before the last `/clear`.
@@ -1037,6 +1061,7 @@ impl ChatView {
         self.reset_actions();
         for (event, at) in &events {
             self.clock.apply(event, *at);
+            self.track_image_job(event, *at);
             self.observe_actions(event, *at, cx);
         }
         self.transcript = Transcript::from_events(events.iter().map(|(event, _)| event));
@@ -1083,6 +1108,7 @@ impl ChatView {
         }
         let was_busy = self.busy();
         self.clock.apply(event, at_ms);
+        self.track_image_job(event, at_ms);
         match event {
             AgentEvent::SessionReady { .. }
             | AgentEvent::Status {
@@ -2696,6 +2722,7 @@ impl Render for ChatView {
             })
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
+            .children(self.cinema_view(&theme))
     }
 }
 
@@ -3017,7 +3044,16 @@ impl ChatView {
                 let id = format!("md-{}-{}", cx.entity_id(), message.message_id);
                 match self.markdown.get(&message.message_id).and_then(|m| m.block(block)) {
                     Some(parsed) => {
-                        render_markdown_block(&id, block, parsed, &style).into_any_element()
+                        let mut gallery = media::Gallery::default();
+                        if let Some(md) = self.markdown.get(&message.message_id)
+                            && block + 1 == md.block_count()
+                            && message.done
+                        {
+                            gallery.blocks(md.blocks(), self.folder.as_deref());
+                        }
+                        render_markdown_block(&id, block, parsed, &style)
+                            .children(self.gallery(ix, gallery, &theme, cx))
+                            .into_any_element()
                     }
                     None => return div().into_any_element(),
                 }
@@ -3113,7 +3149,13 @@ impl ChatView {
                     streaming: !message.done,
                     on_local_link: Some(Self::local_link_opener(cx)),
                 };
-                let body = render_markdown(&id, parsed.blocks(), &style).into_any_element();
+                let mut gallery = media::Gallery::default();
+                if message.done {
+                    gallery.blocks(parsed.blocks(), self.folder.as_deref());
+                }
+                let body = render_markdown(&id, parsed.blocks(), &style)
+                    .children(self.gallery(ix, gallery, &theme, cx))
+                    .into_any_element();
                 if let Some((_, row)) = summary {
                     div().flex().flex_col().gap_1().child(row).child(body).into_any_element()
                 } else {

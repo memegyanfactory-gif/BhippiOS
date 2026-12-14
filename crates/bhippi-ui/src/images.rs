@@ -99,7 +99,11 @@ pub fn tool_images(
     // the agent was handed is the same picture.
     if found.is_empty() {
         for path in marked_images(&tool.output) {
-            add(&mut found, resolve_path(&path, dir));
+            let resolved = resolve_path(&path, dir);
+            // Shell output often quotes source examples like [image: <path>].
+            if tool.kind != ToolKind::Bash || (is_image_name(&path) && resolved.is_file()) {
+                add(&mut found, resolved);
+            }
         }
     }
     // Image paths a command printed, when the file exists.
@@ -187,15 +191,21 @@ pub fn image_paths_in(text: &str) -> Vec<String> {
     out
 }
 
+/// Call id, working folder and output hash.
+type PrintedKey = (String, Option<PathBuf>, u64);
+
 thread_local! {
     /// Image paths a finished command printed, by call id and output
     /// length (asking the disk once, not on every frame).
-    static PRINTED: RefCell<HashMap<(String, usize), Vec<PathBuf>>> = RefCell::new(HashMap::new());
+    static PRINTED: RefCell<HashMap<PrintedKey, Vec<PathBuf>>> = RefCell::new(HashMap::new());
 }
 
 /// The existing image files a command's output names.
 fn printed_images(tool: &ToolCall, dir: Option<&Path>) -> Vec<PathBuf> {
-    let key = (tool.tool_call_id.clone(), tool.output.len());
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    tool.output.hash(&mut hash);
+    let key = (tool.tool_call_id.clone(), dir.map(Path::to_path_buf), hash.finish());
     if let Some(hit) = PRINTED.with(|c| c.borrow().get(&key).cloned()) {
         return hit;
     }

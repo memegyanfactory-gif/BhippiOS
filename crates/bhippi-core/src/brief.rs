@@ -174,7 +174,25 @@ pub fn earlier_conversation_message(history: &[AgentEvent], request: &str) -> Op
     if !answered {
         return None;
     }
-    let parts = brief_parts(history, &[]);
+    let mut parts = brief_parts(history, &[]);
+    // Keep unbounded plan text and long absolute paths out of the switch prefix.
+    // The user's new request is always appended intact.
+    parts.open_tasks.truncate(8);
+    for title in &mut parts.open_tasks {
+        *title = clip(title, 140);
+    }
+    parts.files.truncate(12);
+    parts.files.retain(|path| path.chars().count() <= 180);
+    if let Some(last) = parts.recent_requests.last()
+        && *last == clip(&one_paragraph(request), MAX_REQUEST)
+        && history.iter().rev().find_map(|event| match event {
+            AgentEvent::UserMessage { text, .. } => Some(text == request),
+            AgentEvent::MessageDone { .. } => Some(false),
+            _ => None,
+        }) == Some(true)
+    {
+        parts.recent_requests.pop();
+    }
     let mut out = String::from(
         "[Continuing an earlier conversation]\n\
          This chat started in an earlier session (possibly with another agent) that cannot be \

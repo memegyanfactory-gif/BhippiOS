@@ -349,3 +349,32 @@ Found: GPUI redraws the window on any change (a streamed word, a caret blink), a
 - [ ] P5 Measure again (UI-thread CPU while a chat streams with a file open; memory) and compare with the numbers above. Needs the new build in real use (a long real diff open beside a streaming chat); not measured yet.
 
 - [x] Launch splash (2026-12-12). Draw animated branching paths, highlight recent startup events and retain the existing launch timing. Verified with `BHIPPI_SMOKE_SHOW=splash` at 1360 x 860. Inspected `target/splash-850.png` and `target/splash-770.png` showing moving highlights and the status changing from Finding agents to Ready. Offline smoke exit 0.
+
+## Chat links and inline media (Europa, 2026-12-14)
+- [ ] Preserve Markdown image destinations and captions. Detect bare web addresses, drive paths, quoted paths with spaces and file URLs outside code blocks. Preserve explicit links, line references and the file context menu. Open directories in Explorer.
+- [ ] Resolve local media against the chat folder. Group previews per message, fit a single item generously and use responsive rows for multiple items. Support small/large Markdown title hints. Keep remote links explicit to avoid automatic network requests.
+- [ ] Use the existing image decoder and viewer. Show local video posters and decode on demand with FFmpeg on CPU. Provide play/pause, seek, mute, enlarge/restore, time and error states. Bound concurrent work and stop playback on dismissal.
+- [ ] Test parsing, sizing and decoding with local fixtures. Build, smoke test and inspect the chat at different widths before UI signoff.
+- [x] Codex planning events. Native updates and a standalone Plan checklist in commentary both emit PlanUpdate for the existing pinned list. Evidence in codex_checklist_fallback and streamed_turn_maps_items_deltas_plan_and_usage. The fallback depends on the agent following its instructions.
+- [ ] Inspect the pinned checklist in a live Codex conversation.
+- [ ] Background tasks across providers. Compare Claude, Codex and ACP task events. Prefer supplied descriptions, derive concise names for raw commands, retain exact command and output in details, test PowerShell wrappers and task lifecycle.
+- [ ] Diagnose failed command rows. Retry actual failures, retain history, distinguish a standalone empty search from command errors and verify expanded output.
+- [x] Reduce duplicated context across account and provider switches. Evidence in retry_sends_the_pending_request_once and continuation_frames_recent_history_then_the_request. The account history budget went from 12,000 to 5,000 bytes and at most six exchanges. Provider summaries now cap task count, task length and file paths. The current request is preserved in full.
+- [ ] Attribute individual usage spikes to a turn. Local Claude logs recorded 10 automatic compactions and one manual boundary. The cause of a particular spike remains unverified. No further live store queries while diagnosing crashes.
+- [ ] Investigate repeated 0.1.26 crashes. Windows recorded 0xc0000409 with subcode 7 in ucrtbase.dll at 05:54:32 and 05:55:43. The same signature occurred on December 12. Added a Rust panic hook that records the source filename and line without the panic payload.
+  BLOCKED: Windows retained no stack dump. Isolated offline smoke succeeded but did not reproduce the crash. The installed instance remains open.
+- [x] Refresh tool discovery on changed guidance for all transports. Guard ownership until completion, interruption, error, disconnect or shutdown. Evidence in acp_refreshes_computer_tools_and_releases_on_completion, desktop_permission_ends_on_interrupt_before_cli_acknowledges, delayed_capture_cannot_reopen_a_finished_turn, release_ends_control_without_blocking and a_takeover_pauses_and_a_hard_stop_stops. Core, computer, MCP and adapter library suites passed 462 tests.
+- [ ] Verify each installed vision-capable provider in a live desktop session. Existing vision, permission and manual-stop requirements remain in force. The installed app was left running.
+
+### Verification, 2026-12-14
+
+- [x] Bare and explicit links, URL queries, quoted and inline-code paths and image destinations passed chat_addresses_and_media and query_and_code_path_survive_link_detection. The screenshot target/eu-shot/icons22.png shows the folder and media links. Explorer navigation and the context menu still need a live click check.
+- [x] Local galleries and inline playback at 1360 x 860. Inspected target/eu-shot/media17.png for the large single image and target/eu-shot/icons22.png for a playing video with three images, visible icon controls and timeline. The first capture revealed missing icon colors, fixed and checked again. Offline smoke exit 0, target/eu-icons-smoke.log. Narrow sizing covered by gallery_groups_links_without_remote_fetches. Narrow window, audio, seeking, expansion and restore still need interaction checks.
+- [x] Decoder tests with generated AVI, WebM, MP4, MKV and MOV files passed local_clip_decodes. Requires FFmpeg, FFprobe and FFplay on PATH. Websites remain clickable links. Other codecs and protected streams are unverified.
+- [x] UI library 259 tests passed. Task label and raw command regression shell_task_names_and_details passed. Empty-search regression only_standalone_searches_can_be_empty passed. Existing errors remain in history. Live task rendering across providers remains unverified.
+- [x] Changed packages passed targeted Clippy with warnings denied before the final demo and icon adjustments. Offline build and smoke repeated after the icon fix. No release, installation or restart of the installed application.
+- [ ] Responsive chat galleries. Fit one to four columns to available width and item count, balance incomplete rows, keep tool reads compact, and verify resizing and explicit size hints.
+- [ ] Active image generation. Show a dark animated dot grid with progress at upper right, distinguish estimates from provider progress, and stop on completion, interruption or failure.
+- [ ] Check image generation events for Codex, Claude, OpenCode, Antigravity and other ACP clients. Verify provider mapping and shared UI behavior without spending account credits.
+- [ ] Repair broken compact activity thumbnails shown in the supplied screenshot. Check quoted command paths, transient missing files, and whether successful image results can be opened.
+- [ ] Surface actionable failure reasons and retry failed image previews when files become available. Stop generation animation on errors.

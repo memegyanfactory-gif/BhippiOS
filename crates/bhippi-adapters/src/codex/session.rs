@@ -560,6 +560,8 @@ impl Session {
             // `turn/start` takes both as overrides that stay for later turns.
             SessionCommand::SetModel(model) => self.next_model = Some(model),
             SessionCommand::SetMode(mode) => self.next_mode = Some(mode),
+            // Paused after the turn by the core; nothing to hold mid-turn.
+            SessionCommand::Pause | SessionCommand::Resume => {}
             SessionCommand::Dispose => {} // Handled by `run`.
         }
     }

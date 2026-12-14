@@ -150,7 +150,7 @@ pub(crate) fn thread_config(servers: &[McpServerRef]) -> Option<Value> {
 }
 
 /// One instruction per thread, never a separate planning request.
-const CODEX_PLAN: &str = "Answer simple requests directly. For multi-step work, inspect relevant context first, then use update_plan with short steps. Keep one step active, update on progress, and verify results before marking done. Report blockers briefly.";
+const CODEX_PLAN: &str = "Answer simple requests directly. For multi-step work, inspect relevant context first, then publish a checklist before implementation using update_plan or, if unavailable, a standalone commentary message starting with Plan: on its own line followed by one step per line prefixed with [ ] pending, [>] active or [x] complete. Send the full list of short steps on every change. Keep one step active, update on progress, and verify results before marking done. Report blockers briefly.";
 
 /// Params of `thread/start`, or of `thread/resume` when `resume_id` is set.
 pub(crate) fn thread_params(
@@ -353,7 +353,7 @@ pub(crate) fn plan_items(plan: &Value) -> Option<Vec<PlanItem>> {
             .filter_map(|s| {
                 let content = s.get("step").and_then(Value::as_str)?.to_owned();
                 let status = match s.get("status").and_then(Value::as_str) {
-                    Some("inProgress") => PlanItemStatus::InProgress,
+                    Some("inProgress" | "in_progress") => PlanItemStatus::InProgress,
                     Some("completed") => PlanItemStatus::Completed,
                     _ => PlanItemStatus::Pending,
                 };

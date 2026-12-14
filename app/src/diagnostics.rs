@@ -15,7 +15,22 @@ use bhippi_core::redact::{REDACTED, is_secret_name};
 
 /// Remembers the data folder (call once at startup).
 pub fn init(data_dir: &Path) {
-    let _ = DATA_DIR.set(data_dir.to_path_buf());
+    if DATA_DIR.set(data_dir.to_path_buf()).is_ok() {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            // Never persist panic payloads, user paths or thread names.
+            if let Some(at) = info.location() {
+                let file = at.file().rsplit(['/', '\\']).next().unwrap_or("unknown");
+                log(&format!(
+                    "Rust panic in {file}:{}:{} (Bhippi {})",
+                    at.line(),
+                    at.column(),
+                    env!("CARGO_PKG_VERSION")
+                ));
+            }
+            previous(info);
+        }));
+    }
 }
 
 /// The data folder, once [`init`] ran.

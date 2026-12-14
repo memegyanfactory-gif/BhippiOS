@@ -134,8 +134,9 @@ impl ChatView {
 
         let done: Vec<&ToolCall> =
             tools.iter().copied().filter(|t| t.state != ToolState::Running).collect();
+        let generation = self.generation_cards(group.start, &tools, theme, cx);
         if live_below && done.is_empty() {
-            return None;
+            return generation.map(IntoElement::into_any_element);
         }
         let running = running && !live_below;
         // The line's words.
@@ -202,7 +203,7 @@ impl ChatView {
                     .children(rows),
             );
         }
-        Some(column.into_any_element())
+        Some(column.children(generation).into_any_element())
     }
 
     /// One tool call: icon, label, line counts, state, and when opened its
