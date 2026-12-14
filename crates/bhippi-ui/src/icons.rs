@@ -144,6 +144,8 @@ pub enum Icon {
     VolumeDown,
     /// The phone's volume-up button.
     VolumeUp,
+    /// Sound off (a muted player).
+    VolumeOff,
     /// Turn the device off or on.
     Power,
     /// Record the screen: a dot in a ring.
@@ -182,7 +184,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 124] = [
+    pub const ALL: [Self; 125] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -284,6 +286,7 @@ impl Icon {
         Self::Camera,
         Self::VolumeDown,
         Self::VolumeUp,
+        Self::VolumeOff,
         Self::Power,
         Self::Grid,
         Self::Record,
@@ -414,6 +417,7 @@ impl Icon {
             Self::Camera => "camera",
             Self::VolumeDown => "volume-down",
             Self::VolumeUp => "volume-up",
+            Self::VolumeOff => "volume-off",
             Self::Power => "power",
             Self::Record => "record",
             Self::FitScreen => "fit-screen",
@@ -695,6 +699,9 @@ impl Icon {
             Self::Power => r#"<path d="M12 3.5v8"/><path d="M7 6.6a7.5 7.5 0 1 0 10 0"/>"#,
             Self::VolumeUp => {
                 r#"<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6"/><path d="M18 6.5a7.8 7.8 0 0 1 0 11"/>"#
+            }
+            Self::VolumeOff => {
+                r#"<path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="m16 9.5 5 5"/><path d="m21 9.5-5 5"/>"#
             }
             Self::VolumeDown => {
                 r#"<path d="M5.5 9.5v5H9l4.5 4v-13L9 9.5z"/><path d="M17 9a4.2 4.2 0 0 1 0 6"/>"#

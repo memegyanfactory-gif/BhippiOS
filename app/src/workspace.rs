@@ -1361,6 +1361,35 @@ impl Workspace {
 
     /// The providers a composer's model picker offers, with their status and models.
     pub fn provider_options(&self) -> Vec<ProviderOption> {
+        let mut tiles = self.provider_tiles();
+        for tile in &mut tiles {
+            tile.usage = self.tile_usage(tile);
+        }
+        tiles
+    }
+
+    /// A tile's own plan-limits reading: its account's (the newest under
+    /// its keys), never another account's.
+    fn tile_usage(&self, tile: &ProviderOption) -> Option<bhippi_ui::TileUsage> {
+        if !bhippi_protocol::reports_usage_limits(&tile.id) || !tile.status.is_ready() {
+            return None;
+        }
+        let accounts = self.core.accounts(&tile.id);
+        // A tile without an account of its own stands for the agent's only one.
+        let account = match &tile.account {
+            Some(own) => accounts.iter().find(|a| a.account.id == own.id.as_ref()),
+            None => accounts.first(),
+        }
+        .map(|a| (a.account.id.as_str(), a.account.kind == bhippi_protocol::AccountKind::Default));
+        let keys = bhippi_protocol::limits_keys(&tile.id, account);
+        let store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
+        keys.iter()
+            .filter_map(|key| store.usage_limits(key).ok().flatten())
+            .max_by_key(|found| found.updated_at_ms)
+            .map(bhippi_ui::TileUsage)
+    }
+
+    fn provider_tiles(&self) -> Vec<ProviderOption> {
         self.agents
             .iter()
             .filter(|a| a.id != DEMO_AGENT || a.install.is_some())
@@ -1398,6 +1427,7 @@ impl Workspace {
                     _ => Vec::new(),
                 };
                 let base = ProviderOption {
+                    usage: None,
                     id: agent.id.clone().into(),
                     name: agent.display_name.clone().into(),
                     status,

@@ -100,7 +100,7 @@ impl Workspace {
         }
         self.cwds.insert(chat_id.to_string(), dir.clone());
         let Some(view) = self.chat_view(chat_id).cloned() else { return };
-        view.update(cx, |v, cx| v.demo_images(&dir, cx));
+        view.update(cx, |v, cx| v.demo_images(&dir, window, cx));
         if viewer {
             let images = view.read(cx).chat_images();
             self.open_images(images, 2, window, cx);

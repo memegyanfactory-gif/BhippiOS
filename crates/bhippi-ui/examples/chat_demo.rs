@@ -93,6 +93,7 @@ fn fake_providers() -> Vec<ProviderOption> {
     let efforts = ["low", "medium", "high", "max"];
     vec![
         ProviderOption {
+            usage: None,
             id: "claude".into(),
             name: "Claude Code".into(),
             status: ProviderStatus::Ready,
@@ -118,6 +119,7 @@ fn fake_providers() -> Vec<ProviderOption> {
             account: None,
         },
         ProviderOption {
+            usage: None,
             id: "codex".into(),
             name: "Codex".into(),
             status: ProviderStatus::SignedOut,
@@ -126,6 +128,7 @@ fn fake_providers() -> Vec<ProviderOption> {
             account: None,
         },
         ProviderOption {
+            usage: None,
             id: "gemini".into(),
             name: "Gemini CLI".into(),
             status: ProviderStatus::NotInstalled {
@@ -136,6 +139,7 @@ fn fake_providers() -> Vec<ProviderOption> {
             account: None,
         },
         ProviderOption {
+            usage: None,
             id: "acp".into(),
             name: "OpenCode".into(),
             status: ProviderStatus::Ready,

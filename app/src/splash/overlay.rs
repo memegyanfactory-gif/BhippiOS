@@ -341,16 +341,6 @@ impl Backend for Skia<'_, '_> {
         }
     }
 
-    fn square_outline(&mut self, r: Rect, colour: Rgba, inside: Rgba) {
-        self.rect(r, inside, 0.);
-        if let Some(rect) = tiny_skia::Rect::from_xywh(r.x + 0.5, r.y + 0.5, r.w - 1., r.h - 1.) {
-            let path = tiny_skia::PathBuilder::from_rect(rect);
-            let stroke = tiny_skia::Stroke { width: 1., ..Default::default() };
-            let xf = self.xf();
-            self.pixmap.stroke_path(&path, &solid(colour), &stroke, xf, None);
-        }
-    }
-
     fn glow(&mut self, c: P, r: f32, colour: Rgba, blur: f32) {
         // Stacked faint discs, widest first: a soft falloff with solid
         // fills (a radial gradient over a light this size takes tiny-skia's
@@ -831,5 +821,42 @@ mod tests {
     fn rounded_rects_keep_their_corners_clear() {
         assert!(rounded(Rect { x: 0., y: 0., w: 10., h: 10. }, 3.).is_some());
         assert!(rounded(Rect { x: 0., y: 0., w: 10., h: 10. }, 0.).is_some());
+    }
+
+    /// Writes the idle artwork (no text) to `target/eu-shot/ascent-*.ppm`
+    /// for a look: `cargo test -p bhippi ascent_pictures -- --ignored`.
+    #[test]
+    #[ignore = "writes pictures for a visual check"]
+    fn ascent_pictures() {
+        use super::super::art::{Art, Frame, Rect};
+        let card = Rect { x: 0., y: 0., w: 940., h: 560. };
+        let scale = 2.;
+        let (w, h) = ((card.w * scale) as u32, (card.h * scale) as u32);
+        for (name, t) in [("a", 1.2_f32), ("b", 2.2), ("c", 3.4), ("d", 5.0)] {
+            let mut art = Art::new(7);
+            let mut pixmap = tiny_skia::Pixmap::new(w, h).unwrap();
+            let frame = Frame {
+                t,
+                dt: 0.016,
+                phases: Phases::IDLE,
+                card,
+                stage: card,
+                window: card,
+                app_bg: gpui::rgb(0x1f1f1f),
+                fade: 1.,
+                edges: None,
+            };
+            {
+                let mut view = pixmap.as_mut();
+                let mut sk = Skia { pixmap: &mut view, scale, dy: 0. };
+                art.paint(&frame, &mut sk);
+            }
+            let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
+            for px in pixmap.data().chunks(4) {
+                out.extend_from_slice(&[px[2], px[1], px[0]]);
+            }
+            std::fs::create_dir_all("../target/eu-shot").unwrap();
+            std::fs::write(format!("../target/eu-shot/ascent-{name}.ppm"), out).unwrap();
+        }
     }
 }

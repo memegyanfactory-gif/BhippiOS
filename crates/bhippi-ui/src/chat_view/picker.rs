@@ -7,7 +7,7 @@ use bhippi_protocol::PermissionMode;
 use gpui::{
     AnyElement, App, Context, Corner, Div, Focusable, FontWeight, Hsla, KeyBinding, KeyDownEvent,
     MouseButton, MouseDownEvent, SharedString, Stateful, Window, actions, anchored, deferred, div,
-    hsla, point, prelude::*, px,
+    hsla, point, prelude::*, px, svg,
 };
 
 use super::{ChatView, ChatViewEvent};
@@ -550,6 +550,7 @@ impl ChatView {
                     .border_color(theme.border)
                     .child(div().flex_1().min_w_0().child(self.search.clone())),
             )
+            .children(provider.as_ref().and_then(|p| usage_card(p, theme)))
             .child(header)
             .child(
                 div()
@@ -623,6 +624,14 @@ impl ChatView {
                 ProviderStatus::Error(message) => format!("{name} isn't working: {message}"),
             }
         };
+        // The tile's own usage: a ring round its mark, filled to its
+        // fullest limit window.
+        let now = bhippi_protocol::now_ms() / 1000;
+        let fullest = provider.usage.as_ref().and_then(|u| u.0.most_used(now));
+        let hint = match fullest {
+            Some(window) => format!("{hint} \u{b7} {}", crate::limits::ring_hint(window, now)),
+            None => hint,
+        };
         let hover = theme.bg_hover;
         let tile = div()
             .id(("rail-tile", ix))
@@ -639,8 +648,29 @@ impl ChatView {
             .child(
                 div()
                     .when(!provider.status.is_ready() || !enabled, |mark| mark.opacity(0.4))
-                    .child(provider_mark(&provider.name, 26., theme)),
+                    .child(provider_mark(
+                        &provider.name,
+                        if fullest.is_some() { 22. } else { 26. },
+                        theme,
+                    )),
             )
+            .when_some(fullest, |tile, window| {
+                let pct = window.used_at(now);
+                tile.child(
+                    svg()
+                        .path(crate::icons::ring_track_path())
+                        .absolute()
+                        .size(px(34.))
+                        .text_color(theme.bg_active),
+                )
+                .child(
+                    svg()
+                        .path(crate::icons::ring_path(bhippi_protocol::percent_floor(pct)))
+                        .absolute()
+                        .size(px(34.))
+                        .text_color(crate::limits::level_color(pct, theme)),
+                )
+            })
             .when(provider.update.is_some(), |tile| {
                 tile.child(
                     div()
@@ -1242,6 +1272,85 @@ fn empty_state(message: &'static str, theme: &Theme) -> impl IntoElement {
         .child(message)
 }
 
+/// The picked tile's plan usage, above its models: whose it is and its
+/// plan, then a meter per limit window with the time left until it resets.
+fn usage_card(provider: &ProviderOption, theme: &Theme) -> Option<Div> {
+    let usage = &provider.usage.as_ref()?.0;
+    if usage.windows.is_empty() {
+        return None;
+    }
+    let now = bhippi_protocol::now_ms() / 1000;
+    let whose = match &provider.account {
+        Some(account) => account.label.clone(),
+        None => provider.name.clone(),
+    };
+    let pair = |label: &'static str, value: SharedString| {
+        div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .min_w_0()
+            .text_size(px(TEXT_META))
+            .child(div().flex_none().text_color(theme.text_faint).child(label))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_color(theme.text)
+                    .child(value),
+            )
+    };
+    Some(
+        div()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .mx_3()
+            .mt_3()
+            .p_3()
+            .rounded(px(RADIUS))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg_raised)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .child(pair("Usage", whose))
+                    .children(usage.plan.clone().map(|plan| pair("Plan", plan.into())))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(crate::limits::updated_text(
+                                usage.updated_at_ms,
+                                bhippi_protocol::now_ms(),
+                            )),
+                    ),
+            )
+            .children(usage.windows.iter().map(|window| {
+                let pct = window.used_at(now);
+                // How long is left, not only when: "resets in 3 h".
+                let left = match window.resets_at {
+                    Some(at) if at > now => format!("resets {}", crate::limits::reset_in(at, now)),
+                    Some(_) => "reset since".to_string(),
+                    None => String::new(),
+                };
+                crate::limits::meter_row(
+                    window.label.clone(),
+                    left,
+                    pct,
+                    window.shown_pct(now),
+                    theme,
+                )
+            })),
+    )
+}
 #[cfg(test)]
 mod mark_tests {
     use super::mark_text;

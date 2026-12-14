@@ -55,7 +55,9 @@ pub use chat_view::{
     ActionsDemo, ChatDemo, ChatRequest, ChatView, ChatViewEvent, CodeChange, CodeEffect,
     RewindChoice, RewindReport,
 };
-pub use composer::{ComposerChoice, ProviderAccount, ProviderOption, ProviderStatus, favorite_key};
+pub use composer::{
+    ComposerChoice, ProviderAccount, ProviderOption, ProviderStatus, TileUsage, favorite_key,
+};
 pub use limits::ChatLimits;
 pub use text_input::{TextInput, TextInputEvent};
 pub use transcript::{Transcript, TranscriptItem};

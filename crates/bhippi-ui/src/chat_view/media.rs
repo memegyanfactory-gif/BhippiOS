@@ -3,13 +3,14 @@ use super::ChatView;
 use crate::{
     file_cards::resolve_path,
     icons::{Icon, icon},
-    kit::tooltip,
+    kit::{Ellipsis as _, tooltip},
     markdown::{Block, RichText},
     theme::{Theme, active_theme},
 };
 use gpui::{
-    App, Asset, Context, Div, ImageCacheError, ImageSource, ObjectFit, RenderImage, SharedString,
-    StyledImage as _, Task, WeakEntity, Window, div, img, prelude::*, px, relative,
+    AnyElement, App, Asset, Context, Div, FocusHandle, Hsla, ImageCacheError, ImageSource,
+    KeyDownEvent, ObjectFit, RenderImage, SharedString, StyledImage as _, Task, WeakEntity, Window,
+    anchored, deferred, div, img, point, prelude::*, px, relative,
 };
 use std::{
     io::Read,
@@ -423,7 +424,6 @@ impl ChatView {
                     };
                     let fallback_path = path.clone();
                     let muted = t.text_muted;
-                    let surface = t.bg_raised;
                     let hover = t.accent;
                     let button = div()
                         .id(SharedString::from(id.clone()))
@@ -455,38 +455,112 @@ impl ChatView {
                         );
                     let extra = pics.clone();
                     let open = path.clone();
+                    let menu = path.to_string_lossy().into_owned();
                     let tile = button
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        // A right click: Open, Show in Folder.
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |this, e: &gpui::MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.file_menu = Some((menu.clone(), e.position));
+                                cx.notify();
+                            }),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             if movie {
-                                this.start_video(id.clone(), open.clone(), true, cx)
+                                this.start_video(id.clone(), open.clone(), true, window, cx)
                             } else {
                                 this.open_image(&open, &extra, cx)
                             }
                         }))
                         .when(movie, |tile| {
                             let key = format!("media-{ix}-{i}");
-                            tile.child(
-                                div()
-                                    .absolute()
-                                    .bottom_2()
-                                    .left_2()
-                                    .id(SharedString::from(format!("play-{key}")))
-                                    .size(px(34.))
-                                    .rounded_full()
-                                    .bg(surface)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_color(t.text)
-                                    .hover(move |s| s.text_color(hover))
-                                    .tooltip(tooltip("Play inline"))
-                                    .child(icon(Icon::Play).size(px(18.)).text_color(t.text))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.start_video(key.clone(), path.clone(), false, cx);
-                                    })),
-                            )
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let knob = if h < 130. { 40. } else { 52. };
+                            tile
+                                // A soft scrim, so the controls read on any poster.
+                                .child(div().absolute().inset_0().bg(gpui::rgba(0x0000_0038)))
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .size(px(knob))
+                                        .rounded_full()
+                                        .bg(gpui::rgba(0x0000_0099))
+                                        .border_1()
+                                        .border_color(white(0.28))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            icon(Icon::Play)
+                                                .size(px(knob * 0.42))
+                                                .text_color(white(0.96)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(8.))
+                                        .left(px(8.))
+                                        .right(px(44.))
+                                        .flex()
+                                        .child(
+                                            div()
+                                                .h(px(24.))
+                                                .max_w_full()
+                                                .min_w_0()
+                                                .px(px(9.))
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(6.))
+                                                .rounded_full()
+                                                .bg(gpui::rgba(0x0000_00a6))
+                                                .text_xs()
+                                                .text_color(white(0.62))
+                                                .child("Video")
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .ellipsis()
+                                                        .text_color(white(0.94))
+                                                        .child(name),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .bottom(px(6.))
+                                        .right(px(8.))
+                                        .id(SharedString::from(format!("play-{key}")))
+                                        .size(px(28.))
+                                        .rounded_full()
+                                        .bg(gpui::rgba(0x0000_00a6))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(|s| s.bg(gpui::rgba(0x0000_00e0)))
+                                        .tooltip(tooltip("Play here in the chat"))
+                                        .child(
+                                            icon(Icon::Message)
+                                                .size(px(15.))
+                                                .text_color(white(0.94)),
+                                        )
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.start_video(
+                                                key.clone(),
+                                                path.clone(),
+                                                false,
+                                                window,
+                                                cx,
+                                            );
+                                        })),
+                                )
                         });
                     row = row.child(card.hover(move |s| s.border_color(hover)).child(tile));
                 }
@@ -500,35 +574,101 @@ impl ChatView {
         key: String,
         path: PathBuf,
         big: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let owner = cx.entity().downgrade();
         self.cinema = big;
-        self.player = Some(cx.new(|cx| {
+        let player = cx.new(|cx| {
             let mut v = Player {
                 key,
                 path,
                 owner,
+                focus: cx.focus_handle(),
                 frame: None,
                 old: vec![],
                 pos: 0.,
                 length: 0.,
                 playing: false,
+                ended: false,
                 muted: false,
                 error: None,
                 task: None,
             };
             v.start(cx);
             v
-        }));
+        });
+        if big {
+            // The overlay takes the keys (Esc, Space, arrows, M).
+            window.focus(&player.read(cx).focus);
+        }
+        self.player = Some(player);
         cx.notify();
     }
-    pub(super) fn cinema_view(&self, t: &Theme) -> Option<Div> {
+    /// Stops the clip and closes its player; after the overlay, typing goes
+    /// back to the composer.
+    pub(super) fn close_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.cinema) {
+            self.focus_input(window, cx);
+        }
+        self.player = None;
+        cx.notify();
+    }
+    /// The big player: over the whole window on the image viewer's dimmed
+    /// backdrop, a bounded 16:9 card in the middle.
+    pub(super) fn cinema_view(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.cinema {
             return None;
         }
-        Some(div().absolute().inset_0().occlude().bg(t.code_bg).p_3().child(self.player.clone()?))
+        let player = self.player.clone()?;
+        let vp = window.viewport_size();
+        let (w, h) = cinema_size(f32::from(vp.width), f32::from(vp.height));
+        let root = div()
+            .id("chat-video-cinema")
+            .w(vp.width)
+            .h(vp.height)
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x0000_00d6))
+            .on_click(cx.listener(|this, _, window, cx| this.close_video(window, cx)))
+            .child(
+                div()
+                    .id("chat-video-cinema-frame")
+                    .w(px(w))
+                    .h(px(h))
+                    .rounded(px(14.))
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(white(0.14))
+                    .shadow_lg()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(player),
+            );
+        Some(
+            deferred(anchored().position(point(px(0.), px(0.))).child(root))
+                .with_priority(100)
+                .into_any_element(),
+        )
     }
+}
+/// White at `a`, for the player's always-dark chrome.
+fn white(a: f32) -> Hsla {
+    gpui::hsla(0., 0., 1., a)
+}
+/// The seek bar and the button row under the picture.
+const PLAYER_BAR: f32 = 58.;
+/// The big player's card in a window `vw` by `vh`: a 16:9 picture over the
+/// controls, never more than 820 px wide or about 56 % of the window.
+fn cinema_size(vw: f32, vh: f32) -> (f32, f32) {
+    let by_height = (vh * 0.58 - PLAYER_BAR).max(1.) * 16. / 9.;
+    let w = (vw * 0.56).min(by_height).clamp(280., 820.).min((vw - 32.).max(120.));
+    (w.round(), (w * 9. / 16.).round() + PLAYER_BAR)
 }
 fn command(program: &str) -> Command {
     let mut c = Command::new(program);
@@ -626,11 +766,15 @@ pub(super) struct Player {
     key: String,
     path: PathBuf,
     owner: WeakEntity<ChatView>,
+    focus: FocusHandle,
     frame: Option<Frame>,
     old: Vec<Frame>,
     pos: f64,
+    /// The clip's length in seconds, probed once (0 until known).
     length: f64,
     playing: bool,
+    /// Played to its end: the play button offers a replay.
+    ended: bool,
     muted: bool,
     error: Option<&'static str>,
     task: Option<Task<()>>,
@@ -641,19 +785,39 @@ impl Player {
         self.playing = false;
         cx.notify();
     }
+    fn toggle(&mut self, cx: &mut Context<Self>) {
+        if self.playing { self.pause(cx) } else { self.start(cx) }
+    }
+    /// Jumps `by` seconds and plays from there.
+    fn skip(&mut self, by: f64, cx: &mut Context<Self>) {
+        if self.length > 0. {
+            self.pos = (self.pos + by).clamp(0., self.length * 0.999);
+            self.start(cx);
+        }
+    }
+    fn mute(&mut self, cx: &mut Context<Self>) {
+        self.muted = !self.muted;
+        if self.playing {
+            self.start(cx)
+        }
+        cx.notify();
+    }
     fn start(&mut self, cx: &mut Context<Self>) {
         self.pause(cx);
         self.error = None;
+        self.ended = false;
         self.playing = true;
         let path = self.path.clone();
         let at = self.pos;
         let muted = self.muted;
+        let known = self.length;
         let (tx, rx) = async_channel::bounded(2);
         // A blocked send wakes up when pausing drops the receiver. Both
         // child processes belong to this worker and are reaped together.
         let spawned = std::thread::Builder::new().name("chat-video".into()).spawn(move || {
             let Ok(mut proc) = decoder(&path, at, false) else { return };
-            let length = duration(&path);
+            // Probed once per player: a seek or a resume reuses it.
+            let length = if known > 0. { known } else { duration(&path) };
             let mut sound = None;
             let mut first = true;
             while let Some(image) = frame(&mut proc) {
@@ -714,17 +878,44 @@ impl Player {
                 v.playing = false;
                 v.pos = 0.;
                 if index == 0 {
-                    v.error = Some("Cannot play · Check file and FFmpeg");
+                    v.error = Some("Can't play this video. Check the file and FFmpeg.");
+                } else {
+                    v.ended = true;
                 }
                 cx.notify();
             });
         }));
     }
-    fn resize(&self, cx: &mut Context<Self>) {
+    fn big(&self, cx: &App) -> bool {
+        self.owner.upgrade().is_some_and(|chat| chat.read(cx).cinema)
+    }
+    /// Between the chat and the overlay; the clip keeps playing.
+    fn resize(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.focus.clone();
         let _ = self.owner.update(cx, |chat, cx| {
             chat.cinema = !chat.cinema;
+            if chat.cinema {
+                window.focus(&focus);
+            } else {
+                chat.focus_input(window, cx);
+            }
             cx.notify();
         });
+    }
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pause(cx);
+        let _ = self.owner.update(cx, |chat, cx| chat.close_video(window, cx));
+    }
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => self.close(window, cx),
+            "space" | "k" => self.toggle(cx),
+            "left" => self.skip(-5., cx),
+            "right" => self.skip(5., cx),
+            "m" => self.mute(cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 impl Render for Player {
@@ -733,8 +924,8 @@ impl Render for Player {
             let _ = window.drop_image(old);
         }
         let t = active_theme(window, cx);
-        let big = self.owner.upgrade().is_some_and(|chat| chat.read(cx).cinema);
-        let btn = move |id: &'static str, glyph: Icon, tip: &'static str| {
+        let big = self.big(cx);
+        let btn = |id: &'static str, glyph: Icon, tip: &'static str| {
             div()
                 .id(id)
                 .flex_none()
@@ -742,26 +933,26 @@ impl Render for Player {
                 .items_center()
                 .justify_center()
                 .rounded_md()
-                .size(px(26.))
+                .size(px(28.))
                 .cursor_pointer()
-                .hover(move |s| s.bg(t.bg_hover))
+                .hover(|s| s.bg(white(0.12)))
                 .tooltip(tooltip(tip))
-                .child(icon(glyph).size(px(16.)).text_color(t.text))
+                .child(icon(glyph).size(px(16.)).text_color(white(0.92)))
         };
-        let play = if self.playing {
-            btn("play", Icon::Pause, "Pause")
-        } else {
-            btn("play", Icon::Play, "Play")
+        let play = match (self.playing, self.ended) {
+            (true, _) => btn("play", Icon::Pause, "Pause (Space)"),
+            (false, true) => btn("play", Icon::Rewind, "Play again"),
+            (false, false) => btn("play", Icon::Play, "Play (Space)"),
         };
         let sound = if self.muted {
-            btn("audio", Icon::VolumeDown, "Unmute").bg(t.bg_active)
+            btn("audio", Icon::VolumeOff, "Unmute (M)").bg(white(0.16))
         } else {
-            btn("audio", Icon::VolumeUp, "Mute")
+            btn("audio", Icon::VolumeUp, "Mute (M)")
         };
         let resize = if big {
-            btn("resize", Icon::Minimize, "Return to chat")
+            btn("resize", Icon::Restore, "Return to chat")
         } else {
-            btn("resize", Icon::Maximize, "Enlarge")
+            btn("resize", Icon::FitScreen, "Enlarge")
         };
         let progress =
             if self.length > 0. { (self.pos / self.length).clamp(0., 1.) as f32 } else { 0. };
@@ -770,20 +961,43 @@ impl Render for Player {
         let measured = bounds.clone();
         let seek = div()
             .id("timeline")
+            .flex_none()
             .w_full()
-            .h(px(10.))
-            .relative()
+            .h(px(16.))
+            .px(px(12.))
+            .flex()
+            .items_center()
             .cursor_pointer()
             .child(
                 div()
-                    .absolute()
-                    .top(px(3.))
+                    .relative()
                     .w_full()
-                    .h(px(3.))
-                    .bg(t.border)
-                    .child(div().h_full().w(relative(progress)).bg(t.accent)),
+                    .h(px(4.))
+                    .rounded_full()
+                    .bg(white(0.16))
+                    .child(
+                        div()
+                            .relative()
+                            .h_full()
+                            .w(relative(progress))
+                            .rounded_full()
+                            .bg(t.accent)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(-3.))
+                                    .right(px(-5.))
+                                    .size(px(10.))
+                                    .rounded_full()
+                                    .bg(gpui::white()),
+                            ),
+                    )
+                    .child(
+                        gpui::canvas(move |b, _, _| measured.set(b), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    ),
             )
-            .child(gpui::canvas(move |b, _, _| measured.set(b), |_, _, _, _| {}).size_full())
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |v, e: &gpui::MouseDownEvent, _, cx| {
@@ -796,77 +1010,134 @@ impl Render for Player {
                     }
                 }),
             );
+        // What sits over the picture: an error, the wait for the first
+        // frame, or (paused) a large play button.
+        let note = |glyph: Icon, text: &'static str| {
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .px(px(16.))
+                .text_xs()
+                .text_color(white(0.72))
+                .child(icon(glyph).size(px(22.)).text_color(white(0.72)))
+                .child(text)
+        };
+        let over = if let Some(error) = self.error {
+            Some(note(Icon::AlertTriangle, error))
+        } else if self.frame.is_none() {
+            Some(note(Icon::Loader, "Loading…"))
+        } else if !self.playing {
+            let knob = if big { 64. } else { 44. };
+            let glyph = if self.ended { Icon::Rewind } else { Icon::Play };
+            Some(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::rgba(0x0000_0047))
+                    .child(
+                        div()
+                            .size(px(knob))
+                            .rounded_full()
+                            .bg(gpui::rgba(0x0000_0099))
+                            .border_1()
+                            .border_color(white(0.28))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(glyph).size(px(knob * 0.42)).text_color(white(0.96))),
+                    ),
+            )
+        } else {
+            None
+        };
         let picture = div()
             .id("screen")
             .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .flex()
-            .items_center()
-            .justify_center()
             .cursor_pointer()
             .bg(gpui::black())
-            .text_color(gpui::white())
+            .on_click(cx.listener(|v, _, _, cx| {
+                cx.stop_propagation();
+                v.toggle(cx);
+            }))
+            .children(self.frame.clone().map(|frame| {
+                img(frame)
+                    .size_full()
+                    .rounded_t(px(if big { 13. } else { 7. }))
+                    .object_fit(ObjectFit::Contain)
+            }))
+            .children(over);
+        let time = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .whitespace_nowrap()
             .text_xs()
-            .on_click(cx.listener(|v, _, _, cx| v.resize(cx)))
-            .children(
-                self.frame
-                    .clone()
-                    .map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)),
-            )
-            .when(self.frame.is_none() || self.error.is_some(), |d| {
-                d.child(self.error.unwrap_or("Loading…"))
-            });
+            .text_color(white(0.92))
+            .child(clock(self.pos))
+            .child(div().text_color(white(0.5)).child(format!("/ {}", clock(self.length))));
+        let name = big.then(|| {
+            let name =
+                self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            div().min_w_0().ellipsis().text_xs().text_color(white(0.5)).child(name)
+        });
         div()
+            .id("video-player")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .flex()
             .flex_col()
             .size_full()
-            .text_color(t.text)
-            .bg(t.bg_raised)
+            .bg(gpui::rgb(0x0e0e10))
             .child(picture)
+            .child(div().flex_none().h(px(4.)))
             .child(seek)
             .child(
                 div()
+                    .flex_none()
                     .flex()
                     .items_center()
                     .w_full()
-                    .px_1()
-                    .pb_1()
-                    .gap_1()
-                    .child(play.on_click(
-                        cx.listener(
-                            |v, _, _, cx| if v.playing { v.pause(cx) } else { v.start(cx) },
-                        ),
-                    ))
-                    .child(sound.on_click(cx.listener(|v, _, _, cx| {
-                        v.muted = !v.muted;
-                        if v.playing {
-                            v.start(cx)
-                        }
-                        cx.notify();
-                    })))
+                    .h(px(38.))
+                    .px(px(8.))
+                    .gap(px(4.))
+                    .child(play.on_click(cx.listener(|v, _, _, cx| v.toggle(cx))))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
                             .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_xs()
-                            .text_color(t.text_muted)
-                            .child(format!("{} / {}", clock(self.pos), clock(self.length))),
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .pl(px(4.))
+                            .child(time)
+                            .children(name),
                     )
-                    .child(resize.on_click(cx.listener(|v, _, _, cx| v.resize(cx))))
-                    .child(btn("stop", Icon::Close, "Stop and close").on_click(cx.listener(
+                    .child(sound.on_click(cx.listener(|v, _, _, cx| v.mute(cx))))
+                    .child(btn("folder", Icon::FolderOpen, "Show in folder").on_click(cx.listener(
                         |v, _, _, cx| {
-                            v.pause(cx);
-                            let _ = v.owner.update(cx, |chat, cx| {
-                                chat.cinema = false;
-                                chat.player = None;
-                                cx.notify();
+                            let path = v.path.to_string_lossy().into_owned();
+                            let _ = v.owner.update(cx, |_, cx| {
+                                cx.emit(super::ChatViewEvent::RevealFile(path));
                             });
                         },
-                    ))),
+                    )))
+                    .child(resize.on_click(cx.listener(|v, _, window, cx| v.resize(window, cx))))
+                    .child(
+                        btn("stop", Icon::Close, "Close (Esc)")
+                            .on_click(cx.listener(|v, _, window, cx| v.close(window, cx))),
+                    ),
             )
     }
 }
@@ -902,6 +1173,22 @@ mod tests {
         assert_eq!(percent("Rendering 64%", 9.), "64%");
         assert_eq!(percent("", 0.), "≈1%");
         assert!(percent("", 800.).starts_with("≈9"));
+    }
+    #[test]
+    fn the_big_player_stays_bounded_and_inside_the_window() {
+        // A large window: capped at 880 wide, 16:9 over the controls.
+        assert_eq!(cinema_size(1920., 1080.), (820., 461. + PLAYER_BAR));
+        // An ordinary one: about 62 % of the width.
+        let (w, h) = cinema_size(1360., 860.);
+        assert!((700. ..=780.).contains(&w) && h < 860. * 0.6, "{w} {h}");
+        // Wide and short: the height decides.
+        let (w, h) = cinema_size(1600., 500.);
+        assert!(h <= 500. * 0.58 + 1. && w < 500., "{w} {h}");
+        // Tiny: never wider than the window.
+        for (vw, vh) in [(300., 700.), (200., 200.), (640., 360.)] {
+            let (w, _) = cinema_size(vw, vh);
+            assert!(w <= vw - 32. || w <= 120., "{vw} {vh} {w}");
+        }
     }
     #[test]
     fn responsive_rows_balance_and_fit() {

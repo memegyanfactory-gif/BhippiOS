@@ -123,19 +123,47 @@ pub fn export(report: &Report, dir: &Path) -> Result<PathBuf, String> {
 
 /// Opens a folder in Explorer (or selects a file in it).
 pub fn reveal(path: &Path) {
-    let mut command = std::process::Command::new("explorer.exe");
-    if path.is_file() {
-        command.arg(format!("/select,{}", path.display()));
-    } else {
-        command.arg(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt as _;
+        let mut command = std::process::Command::new("explorer.exe");
+        // Explorer reads its own command line: the path alone goes in
+        // quotes (spaces, commas), with backslashes and no `\\?\` prefix.
+        command.raw_arg(explorer_arg(path, path.is_file()));
+        let _ = command.spawn();
     }
-    let _ = command.spawn();
+    #[cfg(not(windows))]
+    {
+        let dir = if path.is_file() { path.parent().unwrap_or(path) } else { path };
+        let app = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        let _ = std::process::Command::new(app).arg(dir).spawn();
+    }
+}
+
+/// Explorer's argument for `path`: `/select,"C:\a b\c.mp4"` for a file,
+/// `"C:\a b"` for a folder.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn explorer_arg(path: &Path, select: bool) -> String {
+    let shown = path.to_string_lossy().replace('/', "\\");
+    let plain = match shown.strip_prefix("\\\\?\\UNC\\") {
+        Some(share) => format!("\\\\{share}"),
+        None => shown.strip_prefix("\\\\?\\").unwrap_or(&shown).to_string(),
+    };
+    if select { format!("/select,\"{plain}\"") } else { format!("\"{plain}\"") }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use bhippi_core::redact::redact_emails;
+
+    #[test]
+    fn explorer_gets_a_quoted_backslash_path() {
+        let file = Path::new("C:/Users/me/My Videos/clip, final.mp4");
+        assert_eq!(explorer_arg(file, true), r#"/select,"C:\Users\me\My Videos\clip, final.mp4""#);
+        assert_eq!(explorer_arg(Path::new(r"\\?\C:\a b"), false), r#""C:\a b""#);
+        assert_eq!(explorer_arg(Path::new(r"\\?\UNC\nas\share\x"), false), r#""\\nas\share\x""#);
+    }
 
     #[test]
     fn emails_are_hidden() {

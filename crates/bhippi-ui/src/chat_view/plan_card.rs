@@ -21,9 +21,30 @@ use super::{COLUMN_WIDTH, ChatView, chevron};
 use crate::icons::{Icon, icon};
 use crate::theme::{RADIUS_LG, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme};
 
-/// The pinned card shows at most this many rows (a window around the
-/// current task); the rest are counted ("2 more done", "3 more").
+/// The pinned card is at most about this many rows tall; a longer list
+/// scrolls inside it (every task can be reached), kept on the current task.
 pub const DOCK_ROWS: usize = 6;
+
+/// A task row's height (one line of 14 px text at 1.45) and the gap
+/// between rows, for the scrolling list's height.
+const ROW_H: f32 = 20.3;
+
+/// The scrolling list's height: `DOCK_ROWS` rows and half of the next, so
+/// a cut row shows there is more.
+fn dock_height() -> f32 {
+    let gap = SPACE_SM + 1.;
+    (DOCK_ROWS as f32 + 0.5) * (ROW_H + gap)
+}
+
+/// The row a long list is scrolled to: the task in progress, else the
+/// first one not done, else the last.
+pub fn focus_row(items: &[PlanItem]) -> Option<usize> {
+    items
+        .iter()
+        .position(|i| i.status == PlanItemStatus::InProgress)
+        .or_else(|| items.iter().position(|i| i.status == PlanItemStatus::Pending))
+        .or(items.len().checked_sub(1))
+}
 
 /// "2 of 5 done".
 pub fn done_label(items: &[PlanItem]) -> String {
@@ -368,7 +389,9 @@ fn header(items: &[PlanItem], open: bool, fx: Option<Fx>, theme: &Theme) -> gpui
         .child(chevron(open, theme.text_faint))
 }
 
-/// The whole card: header and every row (`max` rows at most).
+/// The whole card: header and every row (`max` rows at most). With
+/// `scroll`, every row instead, in a list that scrolls once it is taller
+/// than [`DOCK_ROWS`] rows.
 #[allow(clippy::too_many_arguments)]
 pub fn card(
     items: &[PlanItem],
@@ -378,10 +401,46 @@ pub fn card(
     max: usize,
     subagents: &dyn Fn(&str) -> usize,
     fx: Option<Fx>,
+    scroll: Option<&gpui::ScrollHandle>,
     theme: &Theme,
 ) -> gpui::Div {
-    let (range, before, after) = window(items, max);
     let fill = fx.map_or_else(|| done_fraction(items), |fx| fx.motion.bar(fx.now));
+    if let Some(scroll) = scroll {
+        let rows = items.iter().enumerate().map(|(row, item)| {
+            let count =
+                if item.status == PlanItemStatus::Completed { 0 } else { subagents(&item.content) };
+            task_row(
+                item,
+                SharedString::from(format!("task-spin-{key}-{row}")),
+                spinning,
+                count,
+                fx,
+                theme,
+            )
+        });
+        return frame(theme)
+            .gap(px(SPACE_SM + 1.))
+            .px(px(14.))
+            .py(px(SPACE_LG))
+            .child(header(items, open, fx, theme))
+            .child(div().pb(px(SPACE_XS)).child(progress_bar(fill, theme)))
+            .children(
+                fx.filter(|fx| fx.motion.animating(fx.now))
+                    .map(|_| crate::status::redraw_on_tick()),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("task-rows-{key}")))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM + 1.))
+                    .max_h(px(dock_height()))
+                    .overflow_y_scroll()
+                    .track_scroll(scroll)
+                    .children(rows),
+            );
+    }
+    let (range, before, after) = window(items, max);
     frame(theme)
         .gap(px(SPACE_SM + 1.))
         .px(px(14.))
@@ -500,12 +559,22 @@ impl ChatView {
             let motion = plan_motion_for(&mut motions, ix);
             motion.observe(ix, items, now);
             let fx = spinning.then_some(Fx { motion: &*motion, now });
-            return card(items, &ix.to_string(), spinning, true, usize::MAX, &subagents, fx, theme)
-                .into_any_element();
+            return card(
+                items,
+                &ix.to_string(),
+                spinning,
+                true,
+                usize::MAX,
+                &subagents,
+                fx,
+                None,
+                theme,
+            )
+            .into_any_element();
         }
         let open = self.expanded.contains(&key);
         let body: Stateful<gpui::Div> = if open {
-            card(items, &ix.to_string(), false, true, usize::MAX, &subagents, None, theme)
+            card(items, &ix.to_string(), false, true, usize::MAX, &subagents, None, None, theme)
                 .id(SharedString::from(format!("plan-card-{ix}")))
                 .cursor_pointer()
         } else {
@@ -539,10 +608,28 @@ impl ChatView {
         let motion = plan_motion_for(&mut motions, ix);
         motion.observe(ix, items, now);
         let fx = spinning.then_some(Fx { motion: &*motion, now });
+        // A long list scrolls inside the card; it follows the current task
+        // whenever that changes (the user's own scrolling is left alone).
+        let focus = focus_row(items);
+        if self.plan_dock_focus.replace(focus) != focus
+            && let Some(row) = focus
+        {
+            self.plan_dock_scroll.scroll_to_item(row);
+        }
         let body = if folded {
             folded_dock(items, spinning, fx, theme)
         } else {
-            card(items, "dock", spinning, true, DOCK_ROWS, &subagents, fx, theme)
+            card(
+                items,
+                "dock",
+                spinning,
+                true,
+                DOCK_ROWS,
+                &subagents,
+                fx,
+                Some(&self.plan_dock_scroll),
+                theme,
+            )
         };
         Some(
             div()
@@ -618,6 +705,25 @@ mod tests {
         assert_eq!(subagents_label(0), None);
         assert_eq!(subagents_label(1).as_deref(), Some("1 subagent working"));
         assert_eq!(subagents_label(3).as_deref(), Some("3 subagents working"));
+    }
+
+    #[test]
+    fn a_long_list_scrolls_to_the_current_task() {
+        let items = [
+            item("a", PlanItemStatus::Completed),
+            item("b", PlanItemStatus::Completed),
+            item("c", PlanItemStatus::InProgress),
+            item("d", PlanItemStatus::Pending),
+        ];
+        assert_eq!(focus_row(&items), Some(2));
+        // Nothing in progress: the first task still to do.
+        let waiting = [item("a", PlanItemStatus::Completed), item("b", PlanItemStatus::Pending)];
+        assert_eq!(focus_row(&waiting), Some(1));
+        // All done: the last one. No tasks: nothing.
+        assert_eq!(focus_row(&[item("a", PlanItemStatus::Completed)]), Some(0));
+        assert_eq!(focus_row(&[]), None);
+        // The list is tall enough for its rows and shows a cut one.
+        assert!(dock_height() > DOCK_ROWS as f32 * ROW_H);
     }
 
     #[test]

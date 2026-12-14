@@ -467,6 +467,9 @@ pub struct Edges {
     pub border: Rgba,
 }
 
+/// Where the mark stands across the art panel: at the end of the ascent.
+const MARK_AT: f32 = 0.71;
+
 /// Where the info column ends, as a share of the card's width.
 pub const SPLIT: f32 = 0.46;
 
@@ -512,7 +515,7 @@ impl Art {
         let final_scale = frame.stage.w.min(frame.stage.h) * 0.3 / MARK_HEIGHT;
         let glide = frame.phases.glide;
         let centre = (
-            lerp(split + art_w / 2., frame.stage.x + frame.stage.w / 2., glide),
+            lerp(split + art_w * MARK_AT, frame.stage.x + frame.stage.w / 2., glide),
             lerp(card.y + card.h / 2., frame.stage.y + frame.stage.h / 2., glide),
         );
         // The mark pops a little as it settles; the camera then eases back
@@ -560,6 +563,12 @@ impl Art {
 
     /// The hole the app shows through during the push, on the stage: the
     /// lower counter, opening from its middle as the push starts.
+    /// Where the mark's foot rests (and with it everyone in the ascent).
+    #[cfg(test)]
+    fn ground(&self, frame: &Frame) -> f32 {
+        self.mark_xf(frame).at((MARK_CENTRE.0, END_NODE.1 + 6.)).1
+    }
+
     pub fn hole(&self, frame: &Frame) -> Option<Vec<P>> {
         let open = frame.phases.open;
         if open <= 0. {
@@ -690,8 +699,12 @@ impl Art {
             }
         }
 
-        self.paint_construction(&mut pen, frame, (gx, gy), r, k, art_w, card);
+        // The reactor's far half, the mark, then its near half over the mark.
+        let reactor = self.reactor(frame, (gx, gy), r, k);
+        reactor.paint(&mut pen, false);
+        self.paint_ascent(&mut pen, frame, split, art_w);
         self.paint_mark(&mut pen, frame);
+        reactor.paint(&mut pen, true);
         self.paint_pixels(&mut pen, frame, split, card);
         if ph.open > 0. {
             // The app shows through the counter (where the backend can make
@@ -748,173 +761,129 @@ impl Art {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn paint_construction(
-        &self,
-        pen: &mut Pen,
-        frame: &Frame,
-        g: P,
-        r: f32,
-        k: f32,
-        art_w: f32,
-        card: Rect,
-    ) {
+    /// The ascent: an ape, an early human and a modern human, sketched live
+    /// in flowing fibres and walking a timeline towards the mark, which
+    /// stands at its end as what comes next. A spark passes from the
+    /// human's hand to the mark's node. Every launch draws them a little
+    /// differently (the fibres take their sway from the seed).
+    fn paint_ascent(&self, pen: &mut Pen, frame: &Frame, split: f32, art_w: f32) {
         let ph = frame.phases;
-        let c = ph.construction;
-        if c <= 0. {
+        let t = frame.t;
+        let fade = ph.construction * (1. - ease_out(clamp01(ph.gather / 0.55)));
+        if fade <= 0.01 || ph.open > 0. {
             return;
         }
-        let t = frame.t;
-        let comp = &self.comp;
-        let spin = ease_in_out(ph.gather) * 0.5;
-        let rr = r * k;
-        let at = |radius: f32, angle: f32| (g.0 + angle.cos() * radius, g.1 + angle.sin() * radius);
-        pen.alpha_scale(c, |pen| {
-            // Guides through the centre.
-            let guides = ease_out(span(t, 0.1, 1.3));
-            let gw = (art_w / 2. - 18.) * guides;
-            let gh = (card.h / 2. - 18.) * guides;
-            pen.line(&[(g.0 - gw, g.1), (g.0 + gw, g.1)], 1., ink(0.075));
-            pen.line(&[(g.0, g.1 - gh), (g.0, g.1 + gh)], 1., ink(0.075));
+        let card = frame.card;
+        let xf = self.mark_xf(frame);
+        // Everyone stands on the line the mark stands on.
+        let ground = xf.at((MARK_CENTRE.0, END_NODE.1 + 6.)).1;
+        let tall = MARK_HEIGHT * xf.scale;
+        let sway = self.comp.turn0;
+        // In the finale they stream into the mark.
+        let drift = ph.gather * ph.gather * art_w * 0.12;
+        pen.alpha_scale(fade, |pen| {
+            let caption = ease_out(span(t, 0.2, 0.8));
+            pen.text("fig. 1 \u{2014} ascent", (split + 30., card.y + 34.), 9., ink(0.3 * caption));
 
-            // The unit circle and its protractor ticks.
-            let circle = ease_in_out(span(t, 0.15, 1.6));
-            let turn = comp.turn0 + t * 0.012 + spin;
-            let start = -PI / 2. + turn;
-            pen.line(&arc(g, rr, start, start + TAU * circle, 96), 1., ink(0.2));
-            for i in 0..72 {
-                if i as f32 / 72. > circle {
+            // The timeline they walk.
+            let line = ease_in_out(span(t, 0.1, 1.6));
+            let (x0, x1) = (split + art_w * 0.06, split + art_w * 0.94);
+            pen.line(&[(x0, ground), (lerp(x0, x1, line), ground)], 1., ink(0.16));
+            for tick in 0..=44 {
+                let u = tick as f32 / 44.;
+                if u > line {
                     break;
                 }
-                let angle = start + i as f32 / 72. * TAU;
-                let inner = rr - if i % 6 == 0 { 9. } else { 4. };
-                pen.line(&[at(inner, angle), at(rr, angle)], 1., ink(0.18));
+                let h = if tick % 4 == 0 { 5. } else { 2. };
+                let x = lerp(x0, x1, u);
+                pen.line(&[(x, ground), (x, ground + h)], 1., ink(0.14));
             }
 
-            // Golden guides: the circles at 0.618 and 0.382.
-            let golden = ease_in_out(span(t, 0.35, 1.6));
-            for (radius, from) in [(rr * 0.618, -0.4), (rr * 0.382, 2.2)] {
-                let a0 = from - turn * 2.;
-                pen.dashed(&arc(g, radius, a0, a0 + TAU * golden, 80), 1., ink(0.16), 3., 5.);
-            }
-            // A far arc, turning slowly the other way.
-            let far = -t * 0.03 - spin;
-            let far_sweep = 2.3 * ease_in_out(span(t, 0.6, 1.8));
-            pen.dashed(
-                &arc(g, rr * 1.3, far + 0.6, far + 0.6 + far_sweep, 60),
-                1.,
-                ink(0.1),
-                3.,
-                5.,
-            );
-
-            // The orbit: a radius to a point on the circle, its tangent, and the angle it makes.
-            let orbit = ease_out(span(t, 0.9, 1.2));
-            let phi = comp.orbit_start + t * 0.05 + spin;
-            let (ox, oy) = at(rr, phi);
-            let theta = phi.rem_euclid(TAU);
-            pen.alpha_scale(orbit, |pen| {
-                pen.line(&[g, (ox, oy)], 1., ink(0.14));
-                let (tx, ty) = (-phi.sin() * rr * 0.75, phi.cos() * rr * 0.75);
-                pen.line(&[(ox - tx, oy - ty), (ox + tx, oy + ty)], 1., ink(0.14));
-                pen.ring((ox, oy), rr * 0.1, 1., ink(0.24), None);
-                pen.line(&arc(g, rr * 0.2, 0., theta, 40), 1.2, green(0.55));
-                // A solid green disc riding the circle the other way.
-                let psi = comp.dot_start - t * 0.035 - spin;
-                let d = at(rr, psi);
-                pen.disc(d, rr * 0.032, green(0.95));
-                pen.ring(d, rr * 0.065, 1., green(0.35), None);
-            });
-
-            // The pen-tool curve, its handles, and a few bits travelling along it.
-            let flip = comp.curve_flip;
-            let dr = comp.drift;
-            let p0 = (g.0 - rr * 1.2, g.1 + rr * 0.98 * flip);
-            let p3 = (g.0 + rr * 1.08, g.1 - rr * 0.92 * flip);
-            let c1 = (
-                p0.0 + rr * 1.15 + (t * 0.31 + dr[0]).sin() * rr * 0.12,
-                p0.1 - rr * 0.08 * flip + (t * 0.23 + dr[1]).cos() * rr * 0.1,
-            );
-            let c2 = (
-                p3.0 - rr * 1.35 + (t * 0.27 + dr[2]).sin() * rr * 0.12,
-                p3.1 + rr * 0.2 * flip + (t * 0.19 + dr[3]).cos() * rr * 0.1,
-            );
-            let drawn = ease_in_out(span(t, 0.6, 1.7));
-            if drawn > 0. {
-                // A gradient along the curve: faint, bright green, then pale.
-                let steps = 90;
-                let last = (steps as f32 * drawn) as usize;
-                let chunk = 9;
-                let mut i = 0;
-                while i < last {
-                    let j = (i + chunk).min(last);
-                    let pts: Vec<P> =
-                        (i..=j).map(|n| cubic(p0, c1, c2, p3, n as f32 / steps as f32)).collect();
-                    let u = (i as f32 + chunk as f32 / 2.) / steps as f32;
-                    let colour = if u < 0.5 {
-                        green(lerp(0.15, 0.9, u * 2.))
-                    } else {
-                        mix(green(0.9), tone(GREEN_LIGHT, 0.5), (u - 0.5) * 2.)
-                    };
-                    pen.line(&pts, 1.4, colour);
-                    i = j;
+            let mut hand = None;
+            let mut last = 0.;
+            for (i, (walker, at, height, when, epoch)) in WALKERS.into_iter().enumerate() {
+                let shown = ease_in_out(span(t, when, 1.1));
+                let x = split + art_w * at;
+                let label = ease_out(span(t, when + 0.5, 0.7));
+                let w = pen.text_width(epoch, 9.);
+                pen.text(epoch, (x - w / 2., ground + 18.), 9., ink(0.34 * label));
+                if shown <= 0. {
+                    continue;
                 }
-            }
-            let handles = ease_out(span(t, 1.2, 0.8));
-            if handles > 0. {
-                pen.alpha_scale(handles, |pen| {
-                    pen.line(&[p0, c1], 1., ink(0.32));
-                    pen.line(&[p3, c2], 1., ink(0.32));
-                    for h in [c1, c2] {
-                        pen.ring(h, 2.6, 1., ink(0.6), Some(BG_ART));
-                    }
-                    pen.rect(Rect { x: p0.0 - 3., y: p0.1 - 3., w: 6., h: 6. }, green(1.));
-                    pen.square_outline(p3, 6., ink(0.7), BG_ART);
-                    for i in 0..3 {
-                        let u = (t * (0.045 + i as f32 * 0.012) + i as f32 * 0.33).fract();
-                        let bit = cubic(p0, c1, c2, p3, u);
-                        let a = (u * PI).sin();
-                        let b = if i == 1 { 3. } else { 2.2 };
-                        let colour = if i == 1 { tone(GREEN_LIGHT, a) } else { green(a) };
-                        pen.rect(Rect { x: bit.0 - b / 2., y: bit.1 - b / 2., w: b, h: b }, colour);
-                    }
-                });
+                let figure = walker.stand(t * 1.15 + i as f32 * 1.9);
+                let scale = tall * height;
+                let place = |p: P| (x + drift + p.0 * scale, ground + p.1 * scale);
+                // Later walkers are drawn brighter: nearer to now.
+                let bright = 0.42 + 0.22 * i as f32;
+                for (n, limb) in figure.limbs.iter().enumerate() {
+                    let seed = sway + (i * 17 + n * 5) as f32;
+                    let depth = if limb.far { 0.45 } else { 1. };
+                    fibres(
+                        pen,
+                        place(limb.from),
+                        place(limb.to),
+                        (limb.thick.0 * scale, limb.thick.1 * scale),
+                        seed,
+                        t,
+                        shown,
+                        bright * depth,
+                    );
+                }
+                // The head: a few swaying rings.
+                let centre = place(figure.head.0);
+                let radius = figure.head.1 * scale;
+                for ring in 0..3 {
+                    let rr = radius * (1. - 0.24 * ring as f32);
+                    let sweep = TAU * shown;
+                    let points: Vec<P> = (0..=22)
+                        .map(|n| {
+                            let a = -PI / 2. + sweep * n as f32 / 22.;
+                            let wob =
+                                1. + 0.05 * (a * 3. + t * 1.3 + sway + ring as f32 * 2.1).sin();
+                            (centre.0 + a.cos() * rr * wob, centre.1 + a.sin() * rr * wob)
+                        })
+                        .collect();
+                    pen.line(&points, 1., ink(bright * (0.75 - 0.2 * ring as f32)));
+                }
+                hand = Some(place(figure.hand));
+                last = shown;
             }
 
-            // Measurements, live.
-            let labels = ease_out(span(t, 1.3, 0.9));
-            if labels > 0. {
-                pen.alpha_scale(labels, |pen| {
-                    let right_edge = card.x + card.w - 12.;
-                    let put = |pen: &mut Pen, x: f32, y: f32, text: &str, dx: f32, colour: Rgba| {
-                        let w = pen.text_width(text, 9.);
-                        let flip = x + dx + w > right_edge;
-                        let x = if flip { x - dx - w } else { x + dx };
-                        pen.text(text, (x, y), 9., colour);
-                    };
-                    let (lx, ly) = at(rr, -0.72 + turn);
-                    put(pen, lx, ly, "r 1.000", 8., ink(0.38));
-                    let (lx, ly) = at(rr * 0.618, -0.4 - turn * 2.);
-                    put(pen, lx, ly, "r 0.618", 6., ink(0.38));
-                    let (lx, ly) = at(rr * 1.3, far + 0.6);
-                    put(pen, lx, ly, "φ 1.618", 6., ink(0.38));
-                    let (lx, ly) = at(rr * 0.2, theta / 2.);
-                    pen.text(
-                        &format!("θ {:.1}°", theta.to_degrees()),
-                        (lx + 6., ly),
-                        9.,
-                        green(0.75),
-                    );
-                    let label = format!("x {}  y {}", p3.0.round(), p3.1.round());
-                    put(pen, p3.0, p3.1 - 12. * flip, &label, 10., ink(0.38));
-                    let handle = dist(p0, c1) / rr;
-                    pen.text(
-                        &format!("{handle:.3}"),
-                        ((p0.0 + c1.0) / 2., (p0.1 + c1.1) / 2. + 12. * flip),
-                        9.,
-                        ink(0.38),
-                    );
-                });
+            // The mark's own caption, and the spark handed to it.
+            let now = ease_out(span(t, 2.0, 0.7));
+            let mark_x = xf.at((MARK_CENTRE.0, 0.)).0;
+            let w = pen.text_width("now", 9.);
+            pen.text("now", (mark_x - w / 2., ground + 18.), 9., green(0.8 * now));
+            if let Some(hand) = hand {
+                let node = xf.at(START_NODE);
+                let lift = (hand.0 - node.0).abs() * 0.35;
+                let bend = ((hand.0 + node.0) / 2., hand.1.min(node.1) - lift);
+                let arc = |u: f32| {
+                    let v = 1. - u;
+                    (
+                        v * v * hand.0 + 2. * v * u * bend.0 + u * u * node.0,
+                        v * v * hand.1 + 2. * v * u * bend.1 + u * u * node.1,
+                    )
+                };
+                let drawn = ease_in_out(span(t, 1.9, 0.9)) * last;
+                if drawn > 0. {
+                    let steps = (40. * drawn) as usize;
+                    for piece in 0..steps / 5 {
+                        let points: Vec<P> =
+                            (0..=5).map(|n| arc((piece * 5 + n) as f32 / 40.)).collect();
+                        let u = (piece as f32 * 5. + 2.5) / 40.;
+                        pen.line(&points, 1.6, mix(green(0.4), tone(GREEN_LIGHT, 0.95), u));
+                    }
+                    pen.ring(hand, 3., 1., green(0.7 * drawn), None);
+                    for spark in 0..3 {
+                        let u = (t * 0.45 + spark as f32 / 3.).fract();
+                        if u < drawn {
+                            let glow = (u * PI).sin();
+                            pen.disc(arc(u), 4.5, green(0.2 * glow));
+                            pen.disc(arc(u), 1.8, ink(0.95 * glow));
+                        }
+                    }
+                }
             }
         });
     }
@@ -1033,6 +1002,119 @@ impl Art {
                 pen.ring(c, 8. * s * start, 5. * s * start, green(1.), Some(rgb(0x14, 0x14, 0x16)));
             }
         });
+    }
+
+    /// The mind round the Branch B mark, as flat drawing orders: a turning
+    /// globe of meridians and parallels with signals along them, crossings
+    /// that fire and a scan line, real 3D geometry seen through a
+    /// perspective lens and shaded by depth. What is behind the mark and
+    /// what is in front of it come back apart, so the globe holds the mark
+    /// inside it. Lines only: no images, nothing for the GPU.
+    fn reactor(&self, frame: &Frame, c: P, r: f32, k: f32) -> Reactor {
+        let mut out = Reactor::default();
+        let ph = frame.phases;
+        let t = frame.t;
+        let fade =
+            (1. - ease_out(clamp01(ph.gather / 0.8))) * (1. - ease_out(clamp01(ph.open / 0.05)));
+        // It assembles itself once the walkers have arrived.
+        let build = ease_in_out(span(t, 1.2, 1.5));
+        let unit = r * k;
+        if fade <= 0.01 || build <= 0. || unit < 24. {
+            return out;
+        }
+        out.alpha = fade * ease_out(clamp01(build * 3.));
+        // Where the two notes hang: off the globe's top right and the
+        // ring's near left edge.
+        // In the finale the housing turns to face the viewer and spins up.
+        let lock = ease_in_out(clamp01(ph.gather / 0.7));
+        let rush = lock * lock * 2.4;
+        let pulse = 0.5 + 0.5 * (t * 2.1).sin();
+        let weight = k.clamp(0.6, 2.5);
+        let lens = Lens { centre: c, unit };
+
+        // The core's light, behind everything.
+        out.back.push(Prim::Glow(c, unit * 0.2, green(0.22 + 0.1 * pulse), unit * 0.6));
+        out.back.push(Prim::Glow(
+            c,
+            unit * 0.08,
+            tone(GREEN_LIGHT, 0.22 + 0.1 * pulse),
+            unit * 0.22,
+        ));
+
+        // The mind: a globe of meridians and parallels round the mark, turning
+        // on a leaning axis. Signals run along its meridians and the grid's
+        // crossings fire now and then; a scan line travels up and down it.
+        // The far side shows behind the mark, the near side over it.
+        let globe = 0.62 * (0.6 + 0.4 * ease_out_back(span(t, 1.2, 1.2)));
+        let turn = t * 0.2 + rush;
+        let place = |v: V3| -> V3 {
+            let v = rot_x(rot_y(v, turn), 0.3);
+            [v[0] * globe, v[1] * globe, v[2] * globe]
+        };
+        // A point by longitude and latitude.
+        let on = |long: f32, lat: f32| {
+            place([long.cos() * lat.cos(), lat.sin(), long.sin() * lat.cos()])
+        };
+        let wire = |lit: f32| green((0.035 + 0.2 * lit * lit) * build);
+        const MERIDIANS: usize = 6;
+        for m in 0..MERIDIANS {
+            let long = m as f32 / MERIDIANS as f32 * PI;
+            out.curve(&lens, 16, build, weight, globe, |u| on(long, u * TAU), wire);
+        }
+        let parallels = [-0.52_f32, 0., 0.52];
+        for lat in parallels {
+            out.curve(&lens, 16, build, weight, globe, |u| on(u * TAU, lat), wire);
+        }
+        // Crossings fire.
+        for m in 0..MERIDIANS * 2 {
+            for (n, lat) in parallels.into_iter().enumerate() {
+                let at = on(m as f32 / MERIDIANS as f32 * PI, lat);
+                let lit = lit(at[2], globe);
+                let (p, s) = lens.see(at);
+                let fire = (t * 1.3 + (m * 3 + n) as f32 * 2.4).sin().max(0.).powi(10);
+                if fire > 0.05 {
+                    out.put(at[2], Prim::Disc(p, 5. * weight * s, green(0.3 * fire * lit)));
+                }
+                out.put(
+                    at[2],
+                    Prim::Disc(
+                        p,
+                        (0.9 + 0.9 * lit) * weight * s,
+                        mix(green(0.12 + 0.5 * lit), ink(0.95), fire * lit),
+                    ),
+                );
+            }
+        }
+        // Signals along the meridians, each with a short fading tail.
+        for i in 0..5 {
+            let long = (i * 5 % (MERIDIANS * 2)) as f32 / MERIDIANS as f32 * PI;
+            let head = t * (0.42 + 0.05 * i as f32) + i as f32 * 1.7;
+            for (n, a) in [0.12, 0.3, 0.6].into_iter().enumerate() {
+                let from = head - 0.3 + 0.1 * n as f32;
+                let mid = on(long, from + 0.05);
+                let tail: Vec<P> =
+                    (0..=3).map(|k| lens.see(on(long, from + 0.1 * k as f32 / 3.)).0).collect();
+                let lit = lit(mid[2], globe);
+                out.put(mid[2], Prim::Line(tail, 1.6 * weight, tone(GREEN_LIGHT, a * lit * build)));
+            }
+            let at = on(long, head);
+            let (p, s) = lens.see(at);
+            let lit = lit(at[2], globe);
+            out.put(at[2], Prim::Disc(p, 1.8 * weight * s, ink(0.95 * lit * build)));
+        }
+        // The scan line.
+        let height = 0.9 * (t * 0.8).sin();
+        out.curve(
+            &lens,
+            16,
+            build,
+            1.2 * weight,
+            globe,
+            |u| on(u * TAU, height.asin()),
+            |lit| tone(GREEN_LIGHT, (0.05 + 0.5 * lit) * build),
+        );
+
+        out
     }
 
     fn paint_pixels(&mut self, pen: &mut Pen, frame: &Frame, split: f32, card: Rect) {
@@ -1200,15 +1282,6 @@ fn with_alpha(colour: Rgba, a: f32) -> Rgba {
     Rgba { a: clamp01(a), ..colour }
 }
 
-fn cubic(p0: P, p1: P, p2: P, p3: P, t: f32) -> P {
-    let u = 1. - t;
-    (
-        u * u * u * p0.0 + 3. * u * u * t * p1.0 + 3. * u * t * t * p2.0 + t * t * t * p3.0,
-        u * u * u * p0.1 + 3. * u * u * t * p1.1 + 3. * u * t * t * p2.1 + t * t * t * p3.1,
-    )
-}
-
-/// Points on a circle from `a0` to `a1` (radians, clockwise on screen).
 fn arc(c: P, r: f32, a0: f32, a1: f32, steps: usize) -> Vec<P> {
     if (a1 - a0).abs() < 1e-4 {
         return Vec::new();
@@ -1345,6 +1418,331 @@ pub fn clip_rect(points: &[P], view: Rect, margin: f32) -> Vec<Vec<P>> {
     pieces
 }
 
+/// One limb of a walker: from joint to joint, its half-width at each end,
+/// and whether it is the far-side one. In units of the walker's height,
+/// from its feet (y up is negative).
+#[derive(Debug, Clone, Copy)]
+struct Limb {
+    from: P,
+    to: P,
+    thick: (f32, f32),
+    far: bool,
+}
+
+/// A walker mid-stride.
+#[derive(Debug, Clone)]
+struct Figure {
+    limbs: Vec<Limb>,
+    /// The head's centre and radius.
+    head: (P, f32),
+    /// The leading hand.
+    hand: P,
+}
+
+/// How a walker is built and carries itself: lengths as shares of its
+/// height before it is stood up, angles in radians.
+#[derive(Debug, Clone, Copy)]
+struct Walker {
+    /// How far the trunk leans forward from upright.
+    lean: f32,
+    torso: f32,
+    thigh: f32,
+    shin: f32,
+    /// How bent the knees stay.
+    knee: f32,
+    upper: f32,
+    fore: f32,
+    /// Where the arms hang (forward of straight down) and bend.
+    arm: f32,
+    elbow: f32,
+    neck: f32,
+    head: f32,
+    /// How far the head juts forward of the trunk's line.
+    nod: f32,
+    /// A muzzle, as a share of the head (0 for none).
+    muzzle: f32,
+    stride: f32,
+    girth: f32,
+}
+
+/// The ascent, left to right: who, where across the panel, how tall
+/// against the mark, when they are drawn and their time.
+const WALKERS: [(Walker, f32, f32, f32, &str); 3] = [
+    (
+        Walker {
+            lean: 1.02,
+            torso: 0.44,
+            thigh: 0.2,
+            shin: 0.2,
+            knee: 0.55,
+            upper: 0.27,
+            fore: 0.27,
+            arm: 0.28,
+            elbow: -0.12,
+            neck: 0.04,
+            head: 0.085,
+            nod: 0.35,
+            muzzle: 0.9,
+            stride: 0.24,
+            girth: 1.25,
+        },
+        0.11,
+        0.46,
+        0.25,
+        "7 Ma",
+    ),
+    (
+        Walker {
+            lean: 0.42,
+            torso: 0.37,
+            thigh: 0.23,
+            shin: 0.23,
+            knee: 0.3,
+            upper: 0.2,
+            fore: 0.2,
+            arm: 0.22,
+            elbow: 0.3,
+            neck: 0.05,
+            head: 0.075,
+            nod: 0.3,
+            muzzle: 0.45,
+            stride: 0.3,
+            girth: 1.1,
+        },
+        0.285,
+        0.72,
+        0.6,
+        "2 Ma",
+    ),
+    (
+        Walker {
+            lean: 0.05,
+            torso: 0.33,
+            thigh: 0.25,
+            shin: 0.25,
+            knee: 0.08,
+            upper: 0.17,
+            fore: 0.16,
+            arm: 0.3,
+            elbow: 0.55,
+            neck: 0.05,
+            head: 0.068,
+            nod: 0.05,
+            muzzle: 0.,
+            stride: 0.36,
+            girth: 0.95,
+        },
+        0.455,
+        0.93,
+        0.95,
+        "0.3 Ma",
+    ),
+];
+
+impl Walker {
+    /// The walker at `phase` of its stride, stood on the ground (y = 0)
+    /// and scaled to a height of 1.
+    fn stand(&self, phase: f32) -> Figure {
+        // A direction `a` forward of straight down, and of straight up.
+        let down = |a: f32| (a.sin(), a.cos());
+        let up = |a: f32| (a.sin(), -a.cos());
+        let add = |p: P, d: P, len: f32| (p.0 + d.0 * len, p.1 + d.1 * len);
+        let g = self.girth;
+        let hip = (0., 0.);
+        let shoulder = add(hip, up(self.lean), self.torso);
+        let mut limbs =
+            vec![Limb { from: hip, to: shoulder, thick: (0.07 * g, 0.085 * g), far: false }];
+        let mut floor = f32::MIN;
+        let mut hand = shoulder;
+        // The far side first, so the near side is drawn over it.
+        for (far, ph) in [(true, phase + PI), (false, phase)] {
+            let swing = ph.sin();
+            let thigh = self.knee * 0.6 + self.stride * swing;
+            let knee = add(hip, down(thigh), self.thigh);
+            // The knee folds as the leg comes through.
+            let shin = thigh - self.knee * 1.3 - self.stride * 0.9 * (ph.cos().max(0.));
+            let ankle = add(knee, down(shin), self.shin);
+            let toe = (ankle.0 + 0.075, ankle.1);
+            floor = floor.max(ankle.1);
+            limbs.push(Limb { from: hip, to: knee, thick: (0.055 * g, 0.04 * g), far });
+            limbs.push(Limb { from: knee, to: ankle, thick: (0.04 * g, 0.024 * g), far });
+            limbs.push(Limb { from: ankle, to: toe, thick: (0.02 * g, 0.012 * g), far });
+            // Arms swing against the legs.
+            let arm = self.arm - self.stride * 0.8 * swing;
+            let elbow = add(shoulder, down(arm), self.upper);
+            let wrist = add(elbow, down(arm + self.elbow), self.fore);
+            limbs.push(Limb { from: shoulder, to: elbow, thick: (0.04 * g, 0.03 * g), far });
+            limbs.push(Limb { from: elbow, to: wrist, thick: (0.03 * g, 0.018 * g), far });
+            if !far || wrist.0 > hand.0 {
+                hand = wrist;
+            }
+        }
+        let crown = up(self.lean + self.nod);
+        let nape = add(shoulder, crown, self.neck);
+        let head = add(shoulder, crown, self.neck + self.head);
+        limbs.push(Limb { from: shoulder, to: nape, thick: (0.04 * g, 0.035 * g), far: false });
+        if self.muzzle > 0. {
+            let tip = add(head, (0.94, 0.34), self.head * (1. + self.muzzle));
+            limbs.push(Limb {
+                from: head,
+                to: tip,
+                thick: (self.head * 0.6, self.head * 0.3),
+                far: false,
+            });
+        }
+        // Stand it on the ground and measure it to its crown.
+        let top = head.1 - self.head - floor;
+        let size = 1. / -top;
+        let fit = |p: P| (p.0 * size, (p.1 - floor) * size);
+        for limb in &mut limbs {
+            limb.from = fit(limb.from);
+            limb.to = fit(limb.to);
+            limb.thick = (limb.thick.0 * size, limb.thick.1 * size);
+        }
+        Figure { limbs, head: (fit(head), self.head * size), hand: fit(hand) }
+    }
+}
+
+/// A limb as a sheaf of fine fibres that sway along its length: `shown`
+/// (0 … 1) of each is drawn, at `bright`.
+#[allow(clippy::too_many_arguments)]
+fn fibres(
+    pen: &mut Pen,
+    from: P,
+    to: P,
+    thick: (f32, f32),
+    seed: f32,
+    t: f32,
+    shown: f32,
+    bright: f32,
+) {
+    const STEPS: usize = 7;
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let len = dx.hypot(dy).max(0.001);
+    let (nx, ny) = (-dy / len, dx / len);
+    let widest = thick.0.max(thick.1);
+    // Thicker limbs carry more fibres.
+    let count = ((widest / 1.6) as usize).clamp(2, 7);
+    let last = ((STEPS as f32 * shown).ceil() as usize).min(STEPS);
+    if last == 0 {
+        return;
+    }
+    for j in 0..count {
+        let across = j as f32 / (count - 1) as f32 * 2. - 1.;
+        let points: Vec<P> = (0..=last)
+            .map(|i| {
+                let u = i as f32 / STEPS as f32;
+                let half = lerp(thick.0, thick.1, u);
+                let wave = (u * 4.5 + t * 1.4 + seed + j as f32 * 1.7).sin();
+                let off = across * half + wave * half * 0.22;
+                (from.0 + dx * u + nx * off, from.1 + dy * u + ny * off)
+            })
+            .collect();
+        // The outline fibres are the firmest.
+        let edge = across.abs();
+        pen.line(&points, 1., ink(bright * (0.3 + 0.5 * edge * edge)));
+    }
+}
+
+/// A point in the reactor's space: x right, y down, z towards the viewer,
+/// in units of the reactor's radius.
+type V3 = [f32; 3];
+
+fn rot_x(v: V3, a: f32) -> V3 {
+    let (s, c) = a.sin_cos();
+    [v[0], v[1] * c - v[2] * s, v[1] * s + v[2] * c]
+}
+
+fn rot_y(v: V3, a: f32) -> V3 {
+    let (s, c) = a.sin_cos();
+    [v[0] * c + v[2] * s, v[1], v[2] * c - v[0] * s]
+}
+
+/// The camera's distance, in reactor radii (nearer exaggerates depth).
+const FOCAL: f32 = 4.2;
+
+/// The perspective camera looking at the reactor.
+struct Lens {
+    centre: P,
+    /// Pixels per unit at the centre's depth.
+    unit: f32,
+}
+
+impl Lens {
+    /// Where a point lands on screen, and how much nearness enlarges it.
+    fn see(&self, v: V3) -> (P, f32) {
+        let s = FOCAL / (FOCAL - v[2]);
+        ((self.centre.0 + v[0] * self.unit * s, self.centre.1 + v[1] * self.unit * s), s)
+    }
+}
+
+/// How lit something at depth `z` on a ring of `radius` is: 0 far … 1 near.
+fn lit(z: f32, radius: f32) -> f32 {
+    clamp01(0.5 + z / (2. * radius.max(0.01)))
+}
+
+/// One drawing order of the reactor, already on screen.
+#[derive(Debug, Clone)]
+enum Prim {
+    Line(Vec<P>, f32, Rgba),
+    Disc(P, f32, Rgba),
+    Glow(P, f32, Rgba, f32),
+}
+
+/// The reactor for one frame: what lies behind the mark and what in front.
+#[derive(Debug, Default)]
+struct Reactor {
+    alpha: f32,
+    back: Vec<Prim>,
+    front: Vec<Prim>,
+}
+
+impl Reactor {
+    fn put(&mut self, z: f32, prim: Prim) {
+        if z < 0. { self.back.push(prim) } else { self.front.push(prim) }
+    }
+
+    /// A closed curve through `point(0 … 1)` on something of `radius`, in
+    /// `runs` short pieces each shaded by its own depth.
+    #[allow(clippy::too_many_arguments)]
+    fn curve(
+        &mut self,
+        lens: &Lens,
+        runs: usize,
+        shown: f32,
+        width: f32,
+        radius: f32,
+        point: impl Fn(f32) -> V3,
+        colour: impl Fn(f32) -> Rgba,
+    ) {
+        const STEPS: usize = 4;
+        let step = 1. / (runs * STEPS) as f32;
+        for run in 0..runs {
+            if run as f32 / runs as f32 >= shown {
+                break;
+            }
+            let from = (run * STEPS) as f32 * step;
+            let points: Vec<P> =
+                (0..=STEPS).map(|i| lens.see(point(from + i as f32 * step)).0).collect();
+            let mid = point(from + STEPS as f32 * step / 2.);
+            self.put(mid[2], Prim::Line(points, width, colour(lit(mid[2], radius))));
+        }
+    }
+
+    fn paint(&self, pen: &mut Pen, front: bool) {
+        let prims = if front { &self.front } else { &self.back };
+        pen.alpha_scale(self.alpha, |pen| {
+            for prim in prims {
+                match prim {
+                    Prim::Line(points, width, colour) => pen.line(points, *width, *colour),
+                    Prim::Disc(c, r, colour) => pen.disc(*c, *r, *colour),
+                    Prim::Glow(c, r, colour, blur) => pen.glow(*c, *r, *colour, *blur),
+                }
+            }
+        });
+    }
+}
+
 /// What the artwork draws with, in the window's logical pixels and final
 /// colours: GPUI on the card, tiny-skia on the finale's stage.
 pub trait Backend {
@@ -1355,7 +1753,6 @@ pub trait Backend {
     fn disc(&mut self, c: P, r: f32, colour: Rgba);
     /// A circle of radius `r` stroked `width` wide, optionally filled.
     fn ring(&mut self, c: P, r: f32, width: f32, colour: Rgba, inside: Option<Rgba>);
-    fn square_outline(&mut self, r: Rect, colour: Rgba, inside: Rgba);
     /// A soft light: a disc of radius `r` blurred by `blur`.
     fn glow(&mut self, c: P, r: f32, colour: Rgba, blur: f32);
     fn stroke(&mut self, points: &[P], width: f32, colour: Rgba, dash: Option<[f32; 2]>);
@@ -1441,13 +1838,6 @@ impl Pen<'_> {
         let inside = inside.map(|i| self.colour(i));
         let c = self.pt(c);
         self.out.ring(c, r, width, colour, inside);
-    }
-
-    fn square_outline(&mut self, c: P, side: f32, colour: Rgba, inside: Rgba) {
-        let colour = self.colour(colour);
-        let inside = self.colour(inside);
-        let r = self.moved(Rect { x: c.0 - side / 2., y: c.1 - side / 2., w: side, h: side });
-        self.out.square_outline(r, colour, inside);
     }
 
     fn glow(&mut self, c: P, r: f32, colour: Rgba, blur: f32) {
@@ -1567,17 +1957,6 @@ impl Backend for Gpui<'_> {
             px(r),
             bg,
             px(width),
-            Hsla::from(colour),
-            Default::default(),
-        ));
-    }
-
-    fn square_outline(&mut self, r: Rect, colour: Rgba, inside: Rgba) {
-        self.window.paint_quad(quad(
-            Self::bounds(r),
-            px(0.),
-            inside,
-            px(1.),
             Hsla::from(colour),
             Default::default(),
         ));
@@ -1738,6 +2117,61 @@ mod tests {
             fade: 1.,
             edges: None,
         }
+    }
+
+    #[test]
+    fn the_reactor_is_in_perspective_and_wraps_the_mark() {
+        // Nearer is larger; the centre's depth is life size.
+        let lens = Lens { centre: (100., 100.), unit: 50. };
+        assert_eq!(lens.see([0., 0., 0.]), ((100., 100.), 1.));
+        assert!(lens.see([1., 0., 1.]).0.0 > lens.see([1., 0., -1.]).0.0);
+        assert!(lit(0.5, 1.) > lit(-0.5, 1.));
+        // Rotation keeps lengths.
+        let v = rot_y(rot_x([0.3, -0.4, 0.5], 0.7), -1.1);
+        assert!((v.iter().map(|c| c * c).sum::<f32>() - 0.5).abs() < 1e-5);
+
+        // Built and idle: parts both behind the mark and in front of it,
+        // and few enough orders to draw every frame.
+        let art = Art::new(3);
+        let idle = frame(Phases::IDLE);
+        let (c, r, scale) = art.group(&idle);
+        let k = scale / (r * IDLE_MARK / MARK_HEIGHT);
+        let reactor = art.reactor(&idle, c, r, k);
+        assert!(reactor.alpha > 0.99);
+        assert!(reactor.back.len() > 40 && reactor.front.len() > 40);
+        assert!(reactor.back.len() + reactor.front.len() < 480);
+        // Nothing before it starts to assemble, nothing once the app shows.
+        let early = Frame { t: 0.1, ..idle };
+        assert!(art.reactor(&early, c, r, k).back.is_empty());
+        let end = frame(Phases::at(super::super::timeline::FINALE));
+        assert!(art.reactor(&end, c, r, k).front.is_empty());
+    }
+
+    #[test]
+    fn the_walkers_stand_on_the_ground_and_rise() {
+        let mut leans = Vec::new();
+        for (walker, at, height, _, _) in WALKERS {
+            for step in 0..24 {
+                let figure = walker.stand(step as f32 * 0.3);
+                // Exactly its own height, feet on the ground, facing right.
+                let top = figure.head.0.1 - figure.head.1;
+                assert!((top + 1.).abs() < 1e-4, "{top}");
+                let lowest =
+                    figure.limbs.iter().map(|l| l.from.1.max(l.to.1)).fold(f32::MIN, f32::max);
+                assert!(lowest.abs() < 1e-4, "{lowest}");
+                assert!(figure.limbs.iter().all(|l| l.thick.0 > 0. && l.thick.1 > 0.));
+                assert!(figure.hand.0.is_finite() && figure.head.0.0 > -0.2);
+            }
+            assert!((0. ..MARK_AT).contains(&at) && height < 1.);
+            leans.push((walker.lean, height));
+        }
+        // Each stands straighter and taller than the one before.
+        assert!(leans.windows(2).all(|w| w[1].0 < w[0].0 && w[1].1 > w[0].1));
+        // The mark stands on the same line, inside the card.
+        let art = Art::new(3);
+        let idle = frame(Phases::IDLE);
+        let ground = art.ground(&idle);
+        assert!(ground > idle.card.y + idle.card.h / 2. && ground < idle.card.y + idle.card.h);
     }
 
     #[test]

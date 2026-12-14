@@ -385,3 +385,40 @@ Owner (2026-12-14): add a switch in the model picker to use favorite models acro
 - [x] U10.1 Picker toggle shows starred models from all ready providers together. Evidence: `favorites_across_providers_shows_only_ready_starred_models`.
 - [ ] U10.2 A message queued during a turn stays fully visible and clearly says it is sent and will be read next.
 - [ ] U10.3 Screenshot the picker toggle and queued message state; inspect both at normal and narrow widths.
+
+## U11. Chat video player and the splash artwork (owner, 2026-12-14)
+Owner: a video opened from chat plays over everything with the dark dimmed backdrop the image viewer has, in a card that is not too big; the player itself and the way videos look in chat get a clean, fast redesign. The splash: first a 3D reactor, then (owner, same day) "more like art: first monkeys, then humans, then AI", clean and not cluttered.
+
+### U11.A Video overlay (over the whole window)
+- [x] A.1 The big player is painted over the whole app window (deferred, like the image viewer), on the same `#000000d6` backdrop. Evidence: screenshot `target/eu-shot/vcinema1.png` (smoke `chat-image-thumbs`, `BHIPPI_TEST_CLIP`, `BHIPPI_DEMO_VIDEO=cinema`), looked at.
+- [x] A.2 The card is centred, 16:9, and bounded (at most 820 px wide, about 56 % of the window), rounded, hairline border, shadow. Evidence: `the_big_player_stays_bounded_and_inside_the_window`.
+- [ ] A.3 A click on the backdrop or Esc closes it and stops playback; Space plays and pauses, Left and Right seek 5 s, M mutes; typing goes back to the composer. Built (`Player::on_key`, `ChatView::close_video`); [unverified]: not pressed in a live window.
+
+### U11.B The player itself
+- [x] B.1 One dark player chrome in both sizes: picture, a seek bar with a filled track and a thumb, one row of icon buttons with tooltips (play or pause, position / length, file name when big, mute, show in folder, enlarge or return to chat, close). New icon `VolumeOff`. Evidence: `vcinema1.png`, `vinline1.png`, looked at.
+- [ ] B.2 States: loading (icon and "Loading…"), paused (large play button), ended (replay), error (icon and message). Built; [unverified]: only the playing state was captured.
+- [x] B.3 The length is probed once per player, not on every play or seek (`Player::start` passes the known length to its worker).
+
+### U11.C Videos in the chat
+- [x] C.1 A video tile shows its poster under a soft scrim with a large centred play button (opens the overlay), a "Video · file name" pill and a "Play here in the chat" button; a right click on any media tile offers Open and Show in Folder. Evidence: `target/eu-shot/vtile1.png` (`BHIPPI_DEMO_VIDEO=tile`), looked at.
+
+### U11.D Splash: "The Ascent"
+- [x] D.1 The old construction drawing is gone. An ape, an early human and a modern human are sketched live in swaying fibres and walk a timeline (7 Ma, 2 Ma, 0.3 Ma, now) towards the Branch B mark, which stands at the end inside a turning 3D globe of meridians with signals (the mind); a spark passes from the human's hand to the mark's node. CPU lines only, no assets. Evidence: `the_walkers_stand_on_the_ground_and_rise`, `the_reactor_is_in_perspective_and_wraps_the_mark`; picture `target/eu-shot/ascent-d.png` from `cargo test -p bhippi ascent_pictures -- --ignored`, looked at.
+- [ ] D.2 The whole splash in a live window with its text, and the finale (the walkers stream into the mark). Early live frame seen (`fig. 1 — ascent`, the ape, `7 Ma`); the full idle frame and the finale are [unverified] live.
+
+### U11.E Checks
+- [x] E.1 Screenshots of the overlay, an inline player, a video tile and the splash artwork, each looked at.
+- [x] E.2 `cargo fmt --all --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace --no-fail-fast` exit 0 (76 suites ok, 0 failed); offline smoke exit 0 with `"failures":[]`.
+
+## U12. Usage per account in the model picker (owner, 2026-12-14)
+Owner: for each provider and each account, a circle meter on its tile at the left and a meter on the right with how much time is left.
+- [ ] U12.1 Each rail tile whose CLI reports plan limits shows a ring round its mark filled to its fullest limit window (its own account's reading, never another's), with the reading in its tooltip. Built (`Workspace::tile_usage`, `rail_tile`); [unverified]: the smoke profile has no account readings to show.
+- [ ] U12.2 Above the models, a card for the picked tile: Usage (whose), Plan, "Updated …", and a bar per limit window with its percentage and "resets in 3 h". Built (`usage_card`); [unverified] for the same reason.
+
+## U13. Show in Folder for chat media (owner, 2026-12-14)
+Owner: opening a chat's media in File Explorer said the file was not there.
+- [x] U13.1 The chat sends the full path from the folder it showed the media from; Explorer gets the path quoted, with backslashes and without the `\\?\` prefix; a file that has gone opens its folder instead of an error. Evidence: `explorer_gets_a_quoted_backslash_path`. A live click in Explorer is [unverified].
+
+## U14. The pinned task list scrolls (owner, 2026-12-14)
+Owner: with "4 of 7" tasks the list could not be scrolled to see them all; for every provider.
+- [ ] U14.1 The pinned list (one card for every provider's task list) holds every task and scrolls inside about six rows, following the current task when it changes. Evidence so far: `a_long_list_scrolls_to_the_current_task`; a live scroll is [unverified].

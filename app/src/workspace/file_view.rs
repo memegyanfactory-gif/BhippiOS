@@ -359,6 +359,9 @@ impl Workspace {
         let target = bhippi_ui::file_cards::resolve_path(path, Some(&dir));
         if target.exists() {
             crate::diagnostics::reveal(&target);
+        } else if let Some(folder) = target.parent().filter(|dir| dir.is_dir()) {
+            // The file has gone (moved, renamed, cleaned up): its folder.
+            crate::diagnostics::reveal(folder);
         } else {
             self.error = Some("This file could not be found.".into());
             cx.notify();

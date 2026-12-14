@@ -604,6 +604,9 @@ pub struct ChatView {
     qa: qa::Qa,
     /// The task list pinned above the composer is folded to one line.
     plan_dock_folded: bool,
+    /// The pinned task list's own scrolling, and the task it last followed.
+    plan_dock_scroll: gpui::ScrollHandle,
+    plan_dock_focus: std::cell::Cell<Option<usize>>,
     /// What the live task list animates (rows entering, checks popping,
     /// "Plan updated"); noted while it is drawn.
     /// One per list (keyed by its place in the transcript).
@@ -752,6 +755,8 @@ impl ChatView {
             focus_input_next: false,
             qa: qa::Qa::default(),
             plan_dock_folded: false,
+            plan_dock_scroll: gpui::ScrollHandle::new(),
+            plan_dock_focus: std::cell::Cell::new(None),
             plan_motion: std::cell::RefCell::default(),
             folder: None,
             player: None,
@@ -870,7 +875,15 @@ impl ChatView {
                                 cx.stop_propagation();
                                 this.file_menu = None;
                                 if reveal {
-                                    cx.emit(ChatViewEvent::RevealFile(path.clone()));
+                                    // In full, from the folder this chat shows
+                                    // it from: the host finds the same file.
+                                    let full = crate::file_cards::resolve_path(
+                                        &path,
+                                        this.folder.as_deref(),
+                                    );
+                                    cx.emit(ChatViewEvent::RevealFile(
+                                        full.to_string_lossy().into_owned(),
+                                    ));
                                 } else {
                                     cx.emit(ChatViewEvent::OpenFile(Self::link_card(path.clone())));
                                 }
@@ -2722,7 +2735,7 @@ impl Render for ChatView {
             })
             .children(self.render_rewind_confirm(&theme, cx))
             .children(self.file_link_menu(&theme, cx))
-            .children(self.cinema_view(&theme))
+            .children(self.cinema_view(window, cx))
     }
 }
 
@@ -4352,6 +4365,7 @@ mod tests {
     #[test]
     fn provider_notices_offer_the_fix() {
         let provider = |status| ProviderOption {
+            usage: None,
             id: "codex".into(),
             name: "Codex".into(),
             status,

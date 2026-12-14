@@ -42,7 +42,17 @@ pub struct ProviderOption {
     /// One of several signed-in accounts of this agent: each gets its own
     /// rail tile. `None` when the agent has a single account.
     pub account: Option<ProviderAccount>,
+    /// This tile's own plan usage (its account's latest reading), when its
+    /// CLI reports one: the ring on the tile and the meters beside it.
+    pub usage: Option<TileUsage>,
 }
+
+/// A tile's plan-limits reading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TileUsage(pub bhippi_protocol::LimitsSnapshot);
+
+// A reading never holds NaN: its percentages come parsed from the CLI.
+impl Eq for TileUsage {}
 
 /// An account shown as its own provider tile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -744,6 +754,7 @@ mod tests {
     fn providers() -> Vec<ProviderOption> {
         vec![
             ProviderOption {
+                usage: None,
                 id: "claude".into(),
                 name: "Claude Code".into(),
                 status: ProviderStatus::Ready,
@@ -756,6 +767,7 @@ mod tests {
                 account: None,
             },
             ProviderOption {
+                usage: None,
                 id: "codex".into(),
                 name: "Codex".into(),
                 status: ProviderStatus::SignedOut,
@@ -764,6 +776,7 @@ mod tests {
                 account: None,
             },
             ProviderOption {
+                usage: None,
                 id: "gemini".into(),
                 name: "Gemini".into(),
                 status: ProviderStatus::Ready,
@@ -772,6 +785,7 @@ mod tests {
                 account: None,
             },
             ProviderOption {
+                usage: None,
                 id: "acp".into(),
                 name: "ACP agent".into(),
                 status: ProviderStatus::Ready,

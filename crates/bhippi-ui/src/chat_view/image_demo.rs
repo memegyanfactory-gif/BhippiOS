@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use bhippi_protocol::{AgentEvent, ChatStatus, ToolKind};
-use gpui::Context;
+use gpui::{Context, Window};
 use serde_json::json;
 
 use super::ChatView;
@@ -90,7 +90,7 @@ impl ChatView {
 
     /// The image turn in `dir` (see [`Self::write_demo_images`]), with a
     /// pasted image and a file attached in the composer.
-    pub fn demo_images(&mut self, dir: &Path, cx: &mut Context<Self>) {
+    pub fn demo_images(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         self.set_folder(Some(dir.to_path_buf()), cx);
         let now = bhippi_protocol::now_ms();
         let s = 1_000;
@@ -145,7 +145,13 @@ impl ChatView {
                 AgentEvent::Status { status: ChatStatus::Done },
             ];
             self.load(events, cx);
-            self.start_video("media-1-0".into(), dir.join("preview.mp4"), false, cx);
+            // `BHIPPI_DEMO_VIDEO`: "tile" leaves the poster tile, "cinema"
+            // opens the big player; otherwise the clip plays in the chat.
+            let mode = std::env::var("BHIPPI_DEMO_VIDEO").unwrap_or_default();
+            if mode != "tile" {
+                let clip = dir.join("preview.mp4");
+                self.start_video("media-1-0".into(), clip, mode == "cinema", window, cx);
+            }
             self.scroll_to_bottom(cx);
             return;
         }
