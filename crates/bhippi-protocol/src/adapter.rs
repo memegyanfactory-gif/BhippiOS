@@ -342,6 +342,17 @@ pub trait AgentAdapter: Send + Sync {
         Ok(AccountStatusReport::default())
     }
 
+    /// Reads account-level plan limits without starting a chat turn, when the
+    /// provider exposes such an endpoint. `None` means the provider only
+    /// reports limits during ordinary sessions.
+    async fn usage_limits(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<Option<AccountUsageLimits>, AdapterError> {
+        let _ = env;
+        Ok(None)
+    }
+
     /// Signs out the account `env` selects, and only that one. Agents that
     /// cannot return `Spawn` with the reason.
     async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
@@ -356,4 +367,11 @@ pub struct AccountStatusReport {
     /// `None`: the CLI cannot say.
     pub logged_in: Option<bool>,
     pub identity: Option<crate::AccountIdentity>,
+}
+
+/// Plan usage limits read directly for one account.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct AccountUsageLimits {
+    pub plan: Option<String>,
+    pub windows: Vec<crate::LimitWindow>,
 }

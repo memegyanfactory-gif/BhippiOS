@@ -94,6 +94,7 @@ struct ScriptedAdapter {
     logins: Arc<Mutex<HashMap<String, bhippi_protocol::AccountIdentity>>>,
     /// The environments `account_status` and `sign_out` ran with, in order.
     auth_calls: AuthCalls,
+    account_limits: Arc<Mutex<Option<bhippi_protocol::AccountUsageLimits>>>,
     /// Rewinds and forks its own sessions (like Claude Code).
     native: bool,
     /// Takes messages mid-turn.
@@ -116,6 +117,7 @@ impl ScriptedAdapter {
             report_limits: false,
             logins: Arc::default(),
             auth_calls: Arc::default(),
+            account_limits: Arc::default(),
             native: false,
             steer: false,
         }
@@ -150,6 +152,13 @@ impl AgentAdapter for ScriptedAdapter {
         let key = env.first().map(|(_, v)| v.clone()).unwrap_or_default();
         let identity = lock(&self.logins).get(&key).cloned();
         Ok(bhippi_protocol::AccountStatusReport { logged_in: Some(identity.is_some()), identity })
+    }
+
+    async fn usage_limits(
+        &self,
+        _env: &[(String, String)],
+    ) -> Result<Option<bhippi_protocol::AccountUsageLimits>, AdapterError> {
+        Ok(lock(&self.account_limits).clone())
     }
 
     async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
@@ -1724,6 +1733,7 @@ struct Acc {
     signed_out: Arc<Mutex<Vec<String>>>,
     logins: Arc<Mutex<HashMap<String, bhippi_protocol::AccountIdentity>>>,
     auth_calls: AuthCalls,
+    account_limits: Arc<Mutex<Option<bhippi_protocol::AccountUsageLimits>>>,
     chats: Vec<ChatTarget>,
     updates: Receiver<CoreUpdate>,
     log: std::cell::RefCell<Vec<CoreUpdate>>,
@@ -1739,7 +1749,8 @@ fn acc_harness(chats: usize) -> Acc {
         adapter.limits.clone(),
         adapter.signed_out.clone(),
     );
-    let (logins, auth_calls) = (adapter.logins.clone(), adapter.auth_calls.clone());
+    let (logins, auth_calls, account_limits) =
+        (adapter.logins.clone(), adapter.auth_calls.clone(), adapter.account_limits.clone());
     let mut store = Store::open_in_memory().unwrap();
     let project = store.add_project(r"D:\Projects\demo-app").unwrap();
     let chats: Vec<_> = (0..chats)
@@ -1772,6 +1783,7 @@ fn acc_harness(chats: usize) -> Acc {
         signed_out,
         logins,
         auth_calls,
+        account_limits,
         chats,
         updates,
         log: Default::default(),
@@ -2296,6 +2308,31 @@ fn checking_accounts_records_who_they_are_with_their_own_environment() {
     // The CLI's own sign-in is never signed out from Bhippi.
     assert!(h.core.sign_out_account(&default.id).recv_blocking().unwrap().is_err());
     assert_eq!(lock(&h.auth_calls).len(), 5);
+}
+
+#[test]
+fn checking_an_account_saves_its_direct_usage_limits_under_its_own_key() {
+    let h = acc_harness(0);
+    let account = h.add_profile("Codex second");
+    lock(&h.logins).insert(profile_dir("Codex second"), identity("second@x.com"));
+    *lock(&h.account_limits) = Some(bhippi_protocol::AccountUsageLimits {
+        plan: Some("Plus".into()),
+        windows: vec![bhippi_protocol::LimitWindow {
+            kind: "codex:primary".into(),
+            label: "Monthly limit".into(),
+            used_pct: 37.0,
+            resets_at: Some(T0 + 3600),
+        }],
+    });
+
+    h.core.check_account(&account.id).recv_blocking().unwrap().unwrap();
+
+    let reading = lock(&h.store).usage_limits(&account.id).unwrap().unwrap();
+    assert_eq!(reading.agent_id, "claude");
+    assert_eq!(reading.plan.as_deref(), Some("Plus"));
+    assert_eq!(reading.windows[0].label, "Monthly limit");
+    assert_eq!(reading.windows[0].used_pct, 37.0);
+    assert_eq!(lock(&h.store).usage_limits("claude:default").unwrap(), None);
 }
 
 #[test]

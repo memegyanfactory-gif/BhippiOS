@@ -892,12 +892,43 @@ impl Core {
         let adapter = self.inner.adapters.get(&account.agent_id).cloned();
         let inner = self.inner.clone();
         self.runtime.spawn(async move {
-            let result = match adapter {
+            let result = match &adapter {
                 Some(adapter) => adapter.account_status(&env).await.map_err(|e| e.to_string()),
                 None => Err(format!("No agent named \"{}\" is set up.", account.agent_id)),
             };
             if let Ok(report) = &result {
                 inner.keep_account_status(&account, report);
+                if report.logged_in != Some(false)
+                    && let Some(adapter) = &adapter
+                {
+                    match adapter.usage_limits(&env).await {
+                        Ok(Some(limits)) if !limits.windows.is_empty() => {
+                            let snapshot = bhippi_protocol::LimitsSnapshot {
+                                agent_id: account.agent_id.clone(),
+                                plan: limits.plan,
+                                windows: limits.windows,
+                                updated_at_ms: inner.clock.now_millis(),
+                            };
+                            if let Err(err) =
+                                lock(&inner.store).set_usage_limits(&account.id, &snapshot)
+                            {
+                                eprintln!(
+                                    "could not save usage limits for account {}: {err}",
+                                    account.id
+                                );
+                            } else {
+                                inner.accounts_changed(&account.agent_id);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            eprintln!(
+                                "could not refresh usage limits for account {}: {err}",
+                                account.id
+                            );
+                        }
+                    }
+                }
             }
             let _ = tx.send(result).await;
         });

@@ -286,6 +286,53 @@ impl AgentAdapter for CodexAdapter {
         }
     }
 
+    /// Reads Codex's account-level rate limits without creating a thread or
+    /// sending a prompt, using the selected account's `CODEX_HOME`.
+    async fn usage_limits(
+        &self,
+        env: &[(String, String)],
+    ) -> Result<Option<bhippi_protocol::AccountUsageLimits>, AdapterError> {
+        let (mut transport, _) = self.spawn(&process::neutral_dir(), env)?;
+        let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
+        let deadline = Instant::now() + timeout;
+        let result = async {
+            transport
+                .call("initialize", map::initialize_params(), deadline)
+                .await
+                .map_err(|e| Startup::Failed("initialize", e))?;
+            transport.initialized();
+            let account = transport
+                .call("account/read", json!({ "refreshToken": false }), deadline)
+                .await
+                .map_err(|e| Startup::Failed("account/read", e))?;
+            if !map::account_signed_in(&account) {
+                return Err(Startup::SignedOut);
+            }
+            transport
+                .call("account/rateLimits/read", Value::Null, deadline)
+                .await
+                .map_err(|e| Startup::Failed("account/rateLimits/read", e))
+        }
+        .await;
+        match result {
+            Ok(response) => {
+                transport.shutdown().await;
+                let mut translator = stream::Translator::default();
+                let Some(AgentEvent::UsageLimits { plan, windows }) =
+                    translator.record_rate_limits(&response)
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(bhippi_protocol::AccountUsageLimits { plan, windows }))
+            }
+            Err(Startup::SignedOut) => {
+                transport.shutdown().await;
+                Err(AdapterError::AuthRequired(NAME.to_owned()))
+            }
+            Err(failure @ Startup::Failed(_, _)) => Err(fail(transport, failure, timeout).await),
+        }
+    }
+
     /// `codex logout` with `env`: removes that `CODEX_HOME`'s stored login only.
     async fn sign_out(&self, env: &[(String, String)]) -> Result<(), AdapterError> {
         let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;

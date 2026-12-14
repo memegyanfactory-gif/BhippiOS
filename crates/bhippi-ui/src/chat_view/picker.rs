@@ -443,20 +443,58 @@ impl ChatView {
                     .map(|(ix, provider)| self.rail_tile(ix, provider, theme, cx)),
             );
 
-        let header_text = match (&provider, searching) {
-            (_, true) => "Models from all providers".to_string(),
-            (Some(provider), false) => provider.name.to_string(),
-            (None, false) => String::new(),
+        let favorites_mode = self.picker.favorites_across_providers();
+        let header_text = match (&provider, searching, favorites_mode) {
+            (_, true, _) => "Models from all providers".to_string(),
+            (_, false, true) => "Favorite models · all providers".to_string(),
+            (Some(provider), false, false) => provider.name.to_string(),
+            (None, false, false) => String::new(),
         };
         let header = div()
+            .flex()
             .flex_none()
+            .items_center()
+            .gap(px(8.))
             .px_4()
             .pt_2p5()
             .pb_1()
             .text_size(px(TEXT_META))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_faint)
-            .child(header_text);
+            .child(div().flex_1().min_w_0().truncate().child(header_text))
+            .child(
+                div()
+                    .id("picker-favorites-across-providers")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(RADIUS_SM))
+                    .cursor_pointer()
+                    .when(favorites_mode, |d| d.bg(theme.bg_active).text_color(theme.text))
+                    .when(!favorites_mode, |d| d.hover(|s| s.bg(theme.bg_hover)))
+                    .tooltip(tooltip("Show favorite models from every provider together"))
+                    .child("Favorites")
+                    .child(
+                        div()
+                            .w(px(22.))
+                            .h(px(12.))
+                            .p(px(2.))
+                            .rounded_full()
+                            .bg(if favorites_mode { theme.accent } else { theme.border })
+                            .flex()
+                            .items_center()
+                            .justify_start()
+                            .when(favorites_mode, |d| d.justify_end())
+                            .child(div().size(px(8.)).rounded_full().bg(theme.popover)),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.picker.toggle_favorites_across_providers();
+                        cx.notify();
+                    })),
+            );
 
         let list_body = if !rows.is_empty() {
             let list = div()

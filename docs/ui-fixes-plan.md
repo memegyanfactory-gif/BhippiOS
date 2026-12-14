@@ -38,6 +38,7 @@ Owner: "it shows the other Claude account's limit … whatever is running or swi
 - [ ] U5.2 Test: two accounts, switch, ring follows.
 - [x] U5.3 Owner (2026-12-10): the ring is always shown, for **every** provider (Antigravity/Gemini, Codex, OpenCode, Grok, Kimi …), accurate to that provider. Where a provider exposes limits, show them like Claude's; where it exposes only token usage, show that; where nothing is available, the ring says so on hover instead of disappearing.
 - [ ] U5.4 Test per provider: ring data source chosen correctly.
+- [x] U5.5 Checking a Codex account refreshes its own plan windows without a normal chat turn; providers that report limits only during sessions keep their streamed readings per account. Evidence: `checking_an_account_saves_its_direct_usage_limits_under_its_own_key` (core), `rate_limits_read_reports_every_bucket_and_the_plan` (adapters).
 
 ## U7. Background tasks for every provider
 Owner (2026-12-10, screenshot of an Antigravity chat running `python -m pytest` while Background tasks showed only "Finished 4"): "for each provider it shows perfectly and works perfectly, like Claude."
@@ -378,3 +379,9 @@ Found: GPUI redraws the window on any change (a streamed word, a caret blink), a
 - [ ] Check image generation events for Codex, Claude, OpenCode, Antigravity and other ACP clients. Verify provider mapping and shared UI behavior without spending account credits.
 - [ ] Repair broken compact activity thumbnails shown in the supplied screenshot. Check quoted command paths, transient missing files, and whether successful image results can be opened.
 - [ ] Surface actionable failure reasons and retry failed image previews when files become available. Stop generation animation on errors.
+
+## U10. Cross-provider favorites and queued-message clarity
+Owner (2026-12-14): add a switch in the model picker to use favorite models across providers; sent messages that wait for the current turn should look sent and say what happens next.
+- [x] U10.1 Picker toggle shows starred models from all ready providers together. Evidence: `favorites_across_providers_shows_only_ready_starred_models`.
+- [ ] U10.2 A message queued during a turn stays fully visible and clearly says it is sent and will be read next.
+- [ ] U10.3 Screenshot the picker toggle and queued message state; inspect both at normal and narrow widths.

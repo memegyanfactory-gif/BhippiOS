@@ -557,7 +557,6 @@ impl ChatView {
             .flex_col()
             .gap(px(6.))
             .w_full()
-            .when(waiting, |d| d.opacity(0.55))
             .child(body)
             .children(self.sent_media(ix, &message.text, &message.files, theme, cx))
             .children(
@@ -584,7 +583,7 @@ impl ChatView {
                         .text_size(px(TEXT_META))
                         .text_color(theme.text_faint)
                         .child(icon(Icon::Loader).size(px(12.)).text_color(theme.text_faint))
-                        .child(format!("Waiting for {agent} to read this"))
+                        .child(format!("Sent · {agent} will read this next"))
                         // Like Claude's "send now": break into the running step;
                         // the agent reads this right away, then carries on.
                         .child(

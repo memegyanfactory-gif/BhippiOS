@@ -191,6 +191,8 @@ pub struct PickerState {
     started: bool,
     /// Favourite models (`agent::model`, see [`favorite_key`]): starred, listed first.
     favorites: std::collections::HashSet<String>,
+    /// Show starred models across providers in one list.
+    favorites_across_providers: bool,
     /// The provider tab shown in the list.
     tab: usize,
     query: String,
@@ -245,6 +247,17 @@ impl PickerState {
     pub fn set_favorites(&mut self, keys: impl IntoIterator<Item = String>) {
         self.favorites = keys.into_iter().collect();
         self.clamp_highlight();
+    }
+
+    pub fn favorites_across_providers(&self) -> bool {
+        self.favorites_across_providers
+    }
+
+    pub fn toggle_favorites_across_providers(&mut self) {
+        self.favorites_across_providers = !self.favorites_across_providers;
+        self.highlight = 0;
+        self.clamp_highlight();
+        self.reset_effort_highlight();
     }
 
     /// Whether the row's model is a favourite (starred).
@@ -365,6 +378,22 @@ impl PickerState {
     /// The rows the list shows, in order.
     pub fn rows(&self) -> Vec<PickerRow> {
         let mut rows = Vec::new();
+        if self.favorites_across_providers && !self.searching() {
+            for (provider_ix, provider) in self.providers.iter().enumerate() {
+                if !provider.status.is_ready() || !self.searched(provider_ix) {
+                    continue;
+                }
+                rows.extend((0..provider.models.len()).filter_map(|model_ix| {
+                    let row = PickerRow {
+                        provider: provider_ix,
+                        kind: RowKind::Model(model_ix),
+                        enabled: true,
+                    };
+                    self.is_favorite(&row).then_some(row)
+                }));
+            }
+            return rows;
+        }
         if self.searching() {
             let terms: Vec<String> =
                 self.query.split_whitespace().map(|term| term.to_lowercase()).collect();
@@ -1030,6 +1059,27 @@ mod tests {
         let first = state.rows()[0].clone();
         state.toggle_favorite(&first);
         assert!(!state.rows().iter().any(|r| state.is_favorite(r)));
+    }
+
+    #[test]
+    fn favorites_across_providers_shows_only_ready_starred_models() {
+        let mut state = state("claude", None, None);
+        let claude = state.rows()[0].clone();
+        state.toggle_favorite(&claude);
+        state.select_tab(2);
+        let gemini = state.rows()[0].clone();
+        state.toggle_favorite(&gemini);
+
+        state.toggle_favorites_across_providers();
+        assert!(state.favorites_across_providers());
+        let rows = state.rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(state.providers()[rows[0].provider].id.as_ref(), "claude");
+        assert_eq!(state.providers()[rows[1].provider].id.as_ref(), "gemini");
+        assert!(rows.iter().all(|row| state.is_favorite(row)));
+
+        state.toggle_favorites_across_providers();
+        assert!(!state.favorites_across_providers());
     }
 
     #[test]

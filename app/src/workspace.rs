@@ -1302,7 +1302,9 @@ impl Workspace {
         let running = self.chats.iter().find(|c| c.id == chat_id).is_some_and(|c| {
             matches!(
                 c.status,
-                bhippi_protocol::ChatStatus::Running | bhippi_protocol::ChatStatus::Queued
+                bhippi_protocol::ChatStatus::Running
+                    | bhippi_protocol::ChatStatus::Queued
+                    | bhippi_protocol::ChatStatus::Waiting
             )
         });
         let stored = self.core.chat_account(chat_id).filter(|s| s.account.agent_id == agent_id);
