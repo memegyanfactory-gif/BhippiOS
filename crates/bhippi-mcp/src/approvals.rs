@@ -11,6 +11,12 @@ use std::time::Duration;
 /// How long a card waits before it counts as "no".
 pub const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// Kinds asked about every time: an "Always for this chat" answer counts
+/// as "Allow once" for them (deleting, sending, paying, installing).
+pub fn asks_every_time(kind: &str) -> bool {
+    matches!(kind, "delete" | "send" | "pay" | "install")
+}
+
 /// A card waiting for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalPrompt {
@@ -96,7 +102,7 @@ impl Approvals {
         detail: &str,
         timeout: Duration,
     ) -> bool {
-        if self.always(chat_id, kind) {
+        if !asks_every_time(kind) && self.always(chat_id, kind) {
             return true;
         }
         let (reply, answer) = mpsc::channel();
@@ -140,7 +146,7 @@ impl Approvals {
                 return false;
             };
             let waiting = state.waiting.remove(at);
-            if answer == ApprovalAnswer::Always {
+            if answer == ApprovalAnswer::Always && !asks_every_time(&waiting.prompt.kind) {
                 state.always.insert((waiting.prompt.chat_id.clone(), waiting.prompt.kind.clone()));
             }
             waiting
@@ -209,5 +215,21 @@ mod tests {
         assert!(!approvals.ask("c2", "Venus", "run", "t", "d", Duration::from_millis(10)));
         assert!(!approvals.ask("c1", "Saturn", "download", "t", "d", Duration::from_millis(10)));
         assert!(approvals.pending().is_empty(), "timed-out cards are taken down");
+    }
+
+    #[test]
+    fn deleting_and_sending_ask_every_time() {
+        let approvals = Arc::new(Approvals::new());
+        for kind in ["delete", "send", "pay", "install"] {
+            let asking = approvals.clone();
+            let call =
+                std::thread::spawn(move || asking.ask("c1", "Saturn", kind, "t", "d", ASK_TIMEOUT));
+            // Even an "Always" answer allows only this one.
+            approvals.answer(wait_for_card(&approvals).id, ApprovalAnswer::Always);
+            assert!(call.join().unwrap());
+            assert!(!approvals.always("c1", kind), "{kind}");
+            assert!(!approvals.ask("c1", "Saturn", kind, "t", "d", Duration::from_millis(10)));
+        }
+        assert!(!asks_every_time("run") && !asks_every_time("download"));
     }
 }

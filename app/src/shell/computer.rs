@@ -180,7 +180,12 @@ impl Shell {
         .detach();
     }
 
-    fn answer_approval(&mut self, id: u64, answer: ApprovalAnswer, cx: &mut Context<Self>) {
+    pub(super) fn answer_approval(
+        &mut self,
+        id: u64,
+        answer: ApprovalAnswer,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(approvals) = &self.computer.approvals {
             approvals.answer(id, answer);
             self.computer.pending = approvals.pending();
@@ -281,6 +286,23 @@ impl Shell {
         cx.notify();
     }
 
+    /// The smoke run: the card for sending, which has no "Always" (made up;
+    /// nobody waits on it).
+    pub fn demo_send_card(&mut self, cx: &mut Context<Self>) {
+        if let Some(approvals) = &self.computer.approvals {
+            approvals.demo(ApprovalPrompt {
+                id: 9_001,
+                chat_id: self.orchestrator_chat().unwrap_or("demo").into(),
+                chat_name: "Saturn".into(),
+                kind: "send".into(),
+                title: "Saturn wants to send or post something".into(),
+                detail: "clicking button \"Send\" in \"Invoice for March\" (mail.exe)".into(),
+            });
+            self.computer.pending = approvals.pending();
+        }
+        cx.notify();
+    }
+
     /// "Saturn wants to run Blender headless" with Deny / Always for this
     /// chat / Allow once, over the window while a tool call waits.
     pub(super) fn render_approval_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -291,6 +313,10 @@ impl Shell {
         let (what, glyph) = match prompt.kind.as_str() {
             "headless" => ("It runs in the background and Bhippi waits for it.", Icon::Terminal),
             "download" => ("Computer use would download a file.", Icon::AlertTriangle),
+            "delete" => ("Computer use would delete something.", Icon::AlertTriangle),
+            "send" => ("Computer use would send or post something.", Icon::AlertTriangle),
+            "pay" => ("Computer use would pay for or buy something.", Icon::AlertTriangle),
+            "install" => ("Computer use would install or remove software.", Icon::AlertTriangle),
             _ => ("Computer use would start a program.", Icon::AlertTriangle),
         };
         let card = div()
@@ -366,12 +392,15 @@ impl Shell {
                     .child(button("approval-deny", "Deny").on_click(cx.listener(
                         move |this, _, _, cx| this.answer_approval(id, ApprovalAnswer::Deny, cx),
                     )))
-                    .child(
-                        button("approval-always", format!("Always for {}", prompt.chat_name))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.answer_approval(id, ApprovalAnswer::Always, cx)
-                            })),
-                    )
+                    // Deleting, sending, paying and installing are asked every time.
+                    .when(!bhippi_mcp::approvals::asks_every_time(&prompt.kind), |row| {
+                        row.child(
+                            button("approval-always", format!("Always for {}", prompt.chat_name))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.answer_approval(id, ApprovalAnswer::Always, cx)
+                                })),
+                        )
+                    })
                     .child(
                         button("approval-once", "Allow once")
                             .bg(theme.text)

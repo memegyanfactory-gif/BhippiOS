@@ -127,6 +127,12 @@ impl BrowserState {
     }
 }
 
+thread_local! {
+    /// Each folder's last listing, so switching chats shows its tree at once.
+    static TREE_CACHE: RefCell<std::collections::HashMap<PathBuf, Result<Tree, String>>> =
+        RefCell::default();
+}
+
 /// One hasher for the whole run, so fingerprints compare across frames.
 struct RandomStateOnce;
 
@@ -156,6 +162,8 @@ impl Workspace {
                 editor,
                 runs,
                 tree_hidden,
+                // The folder's last listing, shown at once while it is listed again.
+                tree: TREE_CACHE.with(|c| c.borrow().get(&dir).cloned()),
                 ..Default::default()
             };
             if let Some(editor) = &self.browser.editor {
@@ -192,6 +200,15 @@ impl Workspace {
                     return;
                 }
                 this.browser.listing = false;
+                if let Ok(listed) = &tree {
+                    TREE_CACHE.with(|c| {
+                        let mut c = c.borrow_mut();
+                        if c.len() >= 16 && !c.contains_key(&dir) {
+                            c.clear();
+                        }
+                        c.insert(dir.clone(), Ok(listed.clone()));
+                    });
+                }
                 if this.browser.tree.as_ref() != Some(&tree) {
                     this.browser.tree = Some(tree);
                     this.browser.tree_version += 1;

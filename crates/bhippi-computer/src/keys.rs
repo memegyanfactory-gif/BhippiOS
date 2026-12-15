@@ -112,6 +112,40 @@ pub fn parse(keys: &str) -> Result<Vec<Combo>, String> {
     Ok(combos)
 }
 
+/// Most presses one `computer_key` call may send (combos × repeat).
+pub const MAX_PRESSES: u32 = 100;
+/// The longest a combo may be held down.
+pub const MAX_HOLD: std::time::Duration = std::time::Duration::from_millis(5000);
+
+/// How a `computer_key` call presses its combos.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plan {
+    /// All the combos in order, this many times.
+    Press(u32),
+    /// The one combo held down for this long.
+    Hold(std::time::Duration),
+}
+
+/// Checks `repeat` and `hold` for a call with `combos` combos: a hold takes
+/// exactly one combo and no repeat; a repeat sends at most [`MAX_PRESSES`]
+/// presses in all.
+pub fn plan(combos: usize, repeat: u32, hold: std::time::Duration) -> Result<Plan, String> {
+    if !hold.is_zero() {
+        if combos != 1 || repeat > 1 {
+            return Err("`hold_ms` takes one key combo and no `repeat`.".into());
+        }
+        if hold > MAX_HOLD {
+            return Err(format!("`hold_ms` is at most {}.", MAX_HOLD.as_millis()));
+        }
+        return Ok(Plan::Hold(hold));
+    }
+    let repeat = repeat.max(1);
+    if (combos as u64) * u64::from(repeat) > u64::from(MAX_PRESSES) {
+        return Err(format!("At most {MAX_PRESSES} key presses per call (combos × repeat)."));
+    }
+    Ok(Plan::Press(repeat))
+}
+
 /// Parses modifiers held during a click or scroll ("ctrl+shift"; shift,
 /// ctrl, alt, win). Empty text is no modifiers.
 pub fn parse_modifiers(text: &str) -> Result<Vec<u16>, String> {
@@ -194,5 +228,18 @@ mod tests {
         assert!(parse_modifiers("hyper").is_err());
         assert_eq!(modifiers_label(&[CONTROL, SHIFT]), "Ctrl+Shift+");
         assert_eq!(modifiers_label(&[]), "");
+    }
+
+    #[test]
+    fn repeats_and_holds_are_bounded() {
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(plan(1, 0, ms(0)), Ok(Plan::Press(1)), "no repeat given is once");
+        assert_eq!(plan(2, 50, ms(0)), Ok(Plan::Press(50)));
+        assert!(plan(2, 51, ms(0)).is_err(), "102 presses");
+        assert_eq!(plan(1, 100, ms(0)), Ok(Plan::Press(100)));
+        assert_eq!(plan(1, 1, ms(800)), Ok(Plan::Hold(ms(800))));
+        assert!(plan(2, 1, ms(800)).is_err(), "a hold is one combo");
+        assert!(plan(1, 3, ms(800)).is_err(), "a hold is not repeated");
+        assert!(plan(1, 1, ms(5001)).is_err());
     }
 }

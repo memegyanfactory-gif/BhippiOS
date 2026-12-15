@@ -1057,6 +1057,7 @@ impl Workspace {
         // The focused pane's chat is gone: the panel shows what is focused now.
         if self.focused_chat_id() != was_focused {
             self.panel_follows_focus(cx);
+            self.refresh_changes(cx);
         }
         self.refresh_pane_headers(cx);
     }
@@ -1956,6 +1957,8 @@ impl Workspace {
                     self.focused = ix;
                     self.note_visit();
                     self.refresh_pane_headers(cx);
+                    // The Files and Diff panes follow the chat now in front.
+                    self.refresh_changes(cx);
                 }
                 // A click into a pane: the project panel shows its project.
                 self.panel_follows_focus(cx);

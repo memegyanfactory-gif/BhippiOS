@@ -29,6 +29,7 @@ pub mod conversation;
 pub mod deepgram;
 pub mod deepgram_live;
 pub mod dictation;
+pub mod headset;
 pub mod hotkey;
 pub mod model;
 pub mod pipeline;
@@ -99,7 +100,9 @@ pub enum VoiceUpdate {
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum VoiceError {
-    #[error("no microphone was found")]
+    #[error(
+        "no microphone was found. Connect one, or for a Bluetooth headset check that it is on and not in use by a phone, then try again"
+    )]
     NoMicrophone,
     #[error("the microphone could not be opened: {0}")]
     Microphone(String),

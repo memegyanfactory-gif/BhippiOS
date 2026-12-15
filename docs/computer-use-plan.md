@@ -78,6 +78,11 @@ thing for phones with `mobile_ui`.
 - [ ] **A stop also clears on a new request**: decision for the owner, see §4.
 - [ ] The notice follows rule 10 (icon button with tooltip, label / value look). Screenshot.
 
+**Update 2026-12-15.** Most of phases 2 to 4 were built as tasks CU01 to CU09 of
+`docs/supercomputer-use-plan.md` §10 (zoom, settle wait, pointer marker, drag, modifiers, key
+repeat and hold, wait, `computer_ui`, click replies that name the control, plus a batch tool).
+The evidence is there; the boxes below stay as the original list.
+
 ### Phase 2: the agent sees better
 
 - [ ] **Sharper screenshots.** Long edge 1,568 px (safe for every vision model Bhippi runs), and

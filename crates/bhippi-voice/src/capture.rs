@@ -164,20 +164,32 @@ impl Mic {
     }
 
     /// Opens the input device called `device` (the default when `None` or
-    /// when no device has that name any more). `on_frame` gets each 20 ms
+    /// when no device has that name any more). With `wake`, a Bluetooth
+    /// headset whose microphone is asleep is connected first when it is the
+    /// chosen one or there is no other microphone. `on_frame` gets each 20 ms
     /// frame of 16 kHz mono audio (on the audio thread: it must not block);
     /// `on_error` hears about problems that are not glitches.
     pub fn open(
         device: Option<&str>,
+        wake: bool,
         on_frame: impl FnMut(Vec<f32>) + Send + 'static,
         on_error: impl FnMut(MicProblem, String) + Send + 'static,
     ) -> Result<Self, VoiceError> {
         let host = cpal::default_host();
-        let chosen = device.and_then(|wanted| {
-            let devices: Vec<cpal::Device> = host.input_devices().ok()?.collect();
-            let names: Vec<String> = devices.iter().map(device_name).collect();
-            pick_device(&names, Some(wanted)).map(|ix| devices[ix].clone())
-        });
+        let find = || {
+            device.and_then(|wanted| {
+                let devices: Vec<cpal::Device> = host.input_devices().ok()?.collect();
+                let names: Vec<String> = devices.iter().map(device_name).collect();
+                pick_device(&names, Some(wanted)).map(|ix| devices[ix].clone())
+            })
+        };
+        let mut chosen = find();
+        if chosen.is_none() && wake {
+            let none_active = host.default_input_device().is_none();
+            if (device.is_some() || none_active) && crate::headset::wake(device, none_active) {
+                chosen = find();
+            }
+        }
         let on_default = chosen.is_none();
         let device = match chosen {
             Some(device) => device,
@@ -188,8 +200,9 @@ impl Mic {
             .description()
             .map(|d| d.name().to_string())
             .unwrap_or_else(|_| "Microphone".into());
-        let config =
-            device.default_input_config().map_err(|e| VoiceError::Microphone(e.to_string()))?;
+        let config = device
+            .default_input_config()
+            .map_err(|e| VoiceError::Microphone(explain(&e.to_string())))?;
         let on_error = errors(on_error);
         let format = config.sample_format();
         let stream_config: cpal::StreamConfig = config.into();
@@ -211,8 +224,24 @@ impl Mic {
                 return Err(VoiceError::Microphone(format!("unsupported sample format {other}")));
             }
         }?;
-        stream.play().map_err(|e| VoiceError::Microphone(e.to_string()))?;
+        stream.play().map_err(|e| VoiceError::Microphone(explain(&e.to_string())))?;
         Ok(Self { _stream: stream, name, id, on_default })
+    }
+}
+
+/// A Windows audio error in words, for the ones a Bluetooth headset gives
+/// when its voice link does not come up or drops; others stay as they are.
+pub fn explain(error: &str) -> String {
+    // ERROR_SEM_TIMEOUT and ERROR_NOT_FOUND as HRESULTs.
+    if error.contains("-2147024775") {
+        "Windows timed out connecting to it. If it is a Bluetooth headset, disconnect it from \
+         your phone, reconnect it, or update the PC's Bluetooth driver"
+            .into()
+    } else if error.contains("-2147023728") {
+        "the connection to it dropped. If it is a Bluetooth headset, reconnect it and try again"
+            .into()
+    } else {
+        error.to_string()
     }
 }
 
@@ -228,7 +257,7 @@ fn errors(
                 eprintln!("microphone glitch (kept running): {err}");
             }
         }
-        problem => on_error(problem, err.to_string()),
+        problem => on_error(problem, explain(&err.to_string())),
     }
 }
 
@@ -242,9 +271,15 @@ pub fn default_device_name() -> Option<String> {
 }
 
 /// The names of the input devices (microphones), without opening any.
+/// Bluetooth headsets whose microphone is asleep are listed too: they are
+/// connected when used ([`crate::headset`]).
 pub fn input_devices() -> Vec<String> {
-    let Ok(devices) = cpal::default_host().input_devices() else { return Vec::new() };
-    unique(devices.map(|d| device_name(&d)).collect())
+    let mut names: Vec<String> = cpal::default_host()
+        .input_devices()
+        .map(|devices| devices.map(|d| device_name(&d)).collect())
+        .unwrap_or_default();
+    names.extend(crate::headset::asleep());
+    unique(names)
 }
 
 /// The names of the output devices (speakers, headphones), without opening any.
@@ -311,7 +346,7 @@ where
             on_error,
             None,
         )
-        .map_err(|e| VoiceError::Microphone(e.to_string()))
+        .map_err(|e| VoiceError::Microphone(explain(&e.to_string())))
 }
 
 #[cfg(test)]
@@ -340,6 +375,15 @@ mod tests {
         assert_eq!(classify(ErrorKind::StreamInvalidated), MicProblem::Reopen);
         assert_eq!(classify(ErrorKind::PermissionDenied), MicProblem::Fatal);
         assert_eq!(classify(ErrorKind::BackendError), MicProblem::Fatal);
+    }
+
+    #[test]
+    fn bluetooth_failures_are_said_in_words() {
+        let timeout = "Failed to initialize audio client: The semaphore timeout period has \
+                       expired. (os error -2147024775)";
+        assert!(explain(timeout).contains("timed out"));
+        assert!(explain("Element not found. (os error -2147023728)").contains("dropped"));
+        assert_eq!(explain("access denied"), "access denied");
     }
 
     #[test]
@@ -394,6 +438,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mic = Mic::open(
             None,
+            false,
             move |frame| {
                 let _ = tx.send(frame);
             },

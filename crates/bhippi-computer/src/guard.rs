@@ -266,13 +266,18 @@ pub fn check_target(
     Ok(())
 }
 
-/// An action that downloads something or runs a program: asked about
-/// first unless the user allows it (Any app plus "Allow downloads and
-/// running programs").
+/// An action the user is asked about first. Downloads and program runs
+/// ask unless the user allows them (Any app plus "Allow downloads and
+/// running programs"); the others (deleting, sending, paying, installing)
+/// ask every time, whatever the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Risky {
     Run,
     Download,
+    Delete,
+    Send,
+    Pay,
+    Install,
 }
 
 impl Risky {
@@ -280,15 +285,17 @@ impl Risky {
         match self {
             Self::Run => "run",
             Self::Download => "download",
+            Self::Delete => "delete",
+            Self::Send => "send",
+            Self::Pay => "pay",
+            Self::Install => "install",
         }
     }
 
     pub fn parse(key: &str) -> Option<Self> {
-        match key {
-            "run" => Some(Self::Run),
-            "download" => Some(Self::Download),
-            _ => None,
-        }
+        [Self::Run, Self::Download, Self::Delete, Self::Send, Self::Pay, Self::Install]
+            .into_iter()
+            .find(|risky| risky.key() == key)
     }
 
     /// "run a program" / "download a file".
@@ -296,7 +303,17 @@ impl Risky {
         match self {
             Self::Run => "run a program",
             Self::Download => "download a file",
+            Self::Delete => "delete something",
+            Self::Send => "send or post something",
+            Self::Pay => "pay or buy something",
+            Self::Install => "install or remove software",
         }
+    }
+
+    /// Asked about at every action: no "always" answer and no setting
+    /// switches the card off.
+    pub fn every_time(self) -> bool {
+        !matches!(self, Self::Run | Self::Download)
     }
 }
 
@@ -394,6 +411,132 @@ pub fn risky(act: Act<'_>, exe: Option<&str>, title: &str) -> Option<Risky> {
             }
         }
     }
+}
+
+/// What a short control name ("Send", "Delete forever", "Pay now") says
+/// the control does, if that is something to ask about first. Long names
+/// (a sentence in a link) are not commands.
+pub fn named_action(name: &str) -> Option<Risky> {
+    let lower = name.to_lowercase();
+    let words: Vec<&str> =
+        lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if words.is_empty() || words.len() > 5 {
+        return None;
+    }
+    let has = |word: &str| words.contains(&word);
+    let phrase = |text: &str| lower.contains(text);
+    if has("install") || has("uninstall") {
+        Some(Risky::Install)
+    } else if has("pay")
+        || has("buy")
+        || has("purchase")
+        || has("checkout")
+        || has("donate")
+        || has("subscribe")
+        || phrase("place order")
+        || phrase("place your order")
+        || phrase("confirm order")
+    {
+        Some(Risky::Pay)
+    } else if has("delete")
+        || has("erase")
+        || phrase("empty recycle bin")
+        || phrase("empty trash")
+        || phrase("move to trash")
+        || phrase("move to bin")
+        || has("permanently")
+    {
+        Some(Risky::Delete)
+    } else if matches!(words[0], "send" | "submit" | "publish" | "post" | "reply" | "tweet") {
+        Some(Risky::Send)
+    } else {
+        None
+    }
+}
+
+/// Controls that do something when clicked: button, link, list item, menu
+/// item, split button.
+fn acts(kind: i32) -> bool {
+    matches!(kind, 50000 | 50005 | 50007 | 50011 | 50031)
+}
+
+/// Where text is written: edit, document.
+fn writes(kind: i32) -> bool {
+    matches!(kind, 50004 | 50030)
+}
+
+/// An item picked in a list, tree or table (a file, a mail, a row).
+fn item(kind: i32) -> bool {
+    matches!(kind, 50007 | 50008 | 50023 | 50024 | 50028 | 50029 | 50036)
+}
+
+/// Whether the window offers a way to send what is being written: an
+/// enabled, visible control named like "Send".
+pub fn offers_send(controls: &[crate::ui::Control]) -> bool {
+    controls.iter().any(|c| {
+        acts(c.kind) && c.enabled && !c.offscreen && named_action(&c.name) == Some(Risky::Send)
+    })
+}
+
+/// What is on screen where an action lands, read at action time.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Seen<'a> {
+    /// The control under a click, or the focused one for keys and typing.
+    pub on: Option<&'a crate::ui::Control>,
+    /// The window has a Send control ([`offers_send`]).
+    pub send_nearby: bool,
+}
+
+/// Whether an action deletes, sends, pays or installs, judged from what
+/// it lands on rather than from a list of apps: a click (or Enter / Space)
+/// on a control named Send, Delete, Pay or Install; Delete while an item
+/// in a list is picked (or in Explorer); Enter while writing in a window
+/// that offers Send. A best guess, like [`risky`]: apps that expose no
+/// control names are not seen.
+pub fn consequential(act: Act<'_>, exe: Option<&str>, seen: Seen<'_>) -> Option<Risky> {
+    let on_action = seen.on.filter(|c| acts(c.kind)).and_then(|c| named_action(&c.name));
+    let writing = seen.on.is_some_and(|c| writes(c.kind));
+    match act {
+        Act::Click { .. } => on_action,
+        Act::Type(text) => {
+            (text.contains('\n') && writing && seen.send_nearby).then_some(Risky::Send)
+        }
+        Act::Keys(text) => {
+            let combos: Vec<Vec<String>> = text
+                .split_whitespace()
+                .map(|c| c.to_lowercase().split('+').map(str::to_string).collect())
+                .collect();
+            let pressed = |names: &[&str]| {
+                combos.iter().any(|c| c.iter().any(|p| names.contains(&p.as_str())))
+            };
+            let explorer = exe.and_then(exe_key).is_some_and(|e| e == "explorer.exe");
+            if pressed(&["delete", "del"])
+                && !writing
+                && (seen.on.is_some_and(|c| item(c.kind)) || (seen.on.is_none() && explorer))
+            {
+                return Some(Risky::Delete);
+            }
+            if pressed(&["enter", "return"]) {
+                if on_action.is_some() {
+                    return on_action;
+                }
+                if writing && seen.send_nearby {
+                    return Some(Risky::Send);
+                }
+            }
+            if pressed(&["space", "spacebar"]) {
+                return on_action;
+            }
+            None
+        }
+    }
+}
+
+/// What to ask about before an action, if anything. Deleting, sending,
+/// paying and installing win over "runs a program": that one can be allowed
+/// for good, and must not carry an Install button through with it.
+pub fn risk_of(act: Act<'_>, exe: Option<&str>, title: &str, seen: Seen<'_>) -> Option<Risky> {
+    consequential(act, exe, seen).or_else(|| risky(act, exe, title))
 }
 
 /// Why a computer-use action did not happen.
@@ -637,6 +780,127 @@ mod tests {
         assert_eq!(r(Act::Type("https://example.com/docs"), "chrome.exe", "New tab"), None);
         assert_eq!(risky(Act::Type("hi"), None, ""), None);
         assert_eq!(Risky::parse(Risky::Download.key()), Some(Risky::Download));
+    }
+
+    fn seen_control(kind: i32, name: &str) -> crate::ui::Control {
+        crate::ui::Control {
+            kind,
+            name: name.into(),
+            rect: (0, 0, 10, 10),
+            enabled: true,
+            focused: false,
+            password: false,
+            offscreen: false,
+        }
+    }
+
+    #[test]
+    fn control_names_say_what_they_do() {
+        for (name, risky) in [
+            ("Send", Risky::Send),
+            ("Send now", Risky::Send),
+            ("Reply all", Risky::Send),
+            ("Post", Risky::Send),
+            ("Delete", Risky::Delete),
+            ("Delete forever", Risky::Delete),
+            ("Empty Recycle Bin", Risky::Delete),
+            ("Move to Trash", Risky::Delete),
+            ("Pay now", Risky::Pay),
+            ("Place your order", Risky::Pay),
+            ("Buy", Risky::Pay),
+            ("Install", Risky::Install),
+            ("Uninstall", Risky::Install),
+        ] {
+            assert_eq!(named_action(name), Some(risky), "{name}");
+        }
+        for name in [
+            "Save",
+            "Open",
+            "",
+            "Resend code later",
+            "Sender",
+            "Payment history",
+            "Read how to delete your account in the help centre today",
+        ] {
+            assert_eq!(named_action(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn deleting_sending_paying_and_installing_are_spotted_from_the_screen() {
+        fn on(c: &crate::ui::Control, send_nearby: bool) -> Seen<'_> {
+            Seen { on: Some(c), send_nearby }
+        }
+        let none = Seen::default();
+        let click = Act::Click { count: 1 };
+        // Any app: what matters is the control the click lands on.
+        let send = seen_control(50000, "Send");
+        assert_eq!(consequential(click, Some("anymail.exe"), on(&send, true)), Some(Risky::Send));
+        let menu_delete = seen_control(50011, "Delete");
+        assert_eq!(consequential(click, None, on(&menu_delete, false)), Some(Risky::Delete));
+        let pay = seen_control(50005, "Pay now");
+        assert_eq!(consequential(click, None, on(&pay, false)), Some(Risky::Pay));
+        let save = seen_control(50000, "Save");
+        assert_eq!(consequential(click, None, on(&save, false)), None);
+        // A text that only mentions deleting is not a command.
+        let text = seen_control(50020, "Delete");
+        assert_eq!(consequential(click, None, on(&text, false)), None);
+        assert_eq!(consequential(click, None, none), None, "nothing readable: no card");
+
+        // Delete on a picked item asks; in a text field it is editing.
+        let file = seen_control(50007, "report.docx");
+        let keys = |k| Act::Keys(k);
+        assert_eq!(consequential(keys("delete"), None, on(&file, false)), Some(Risky::Delete));
+        assert_eq!(
+            consequential(keys("shift+delete"), None, on(&file, false)),
+            Some(Risky::Delete)
+        );
+        let edit = seen_control(50004, "Message");
+        assert_eq!(consequential(keys("delete"), None, on(&edit, true)), None);
+        assert_eq!(consequential(keys("ctrl+a backspace"), None, on(&file, false)), None);
+        // Explorer with nothing readable still asks; other apps do not.
+        assert_eq!(
+            consequential(keys("del"), Some(r"C:\Windows\explorer.exe"), none),
+            Some(Risky::Delete)
+        );
+        assert_eq!(consequential(keys("del"), Some("notepad.exe"), none), None);
+
+        // Enter while writing where a Send control is offered sends.
+        assert_eq!(consequential(keys("enter"), None, on(&edit, true)), Some(Risky::Send));
+        assert_eq!(consequential(keys("ctrl+enter"), None, on(&edit, true)), Some(Risky::Send));
+        assert_eq!(consequential(keys("enter"), None, on(&edit, false)), None, "a plain form");
+        assert_eq!(consequential(keys("tab"), None, on(&edit, true)), None);
+        // Enter or Space on the focused button is a click on it.
+        assert_eq!(consequential(keys("enter"), None, on(&send, false)), Some(Risky::Send));
+        assert_eq!(
+            consequential(keys("space"), None, on(&menu_delete, false)),
+            Some(Risky::Delete)
+        );
+        // Typed text that ends a line sends too; plain text does not.
+        assert_eq!(consequential(Act::Type("hi\n"), None, on(&edit, true)), Some(Risky::Send));
+        assert_eq!(consequential(Act::Type("hi"), None, on(&edit, true)), None);
+        assert_eq!(consequential(Act::Type("hi\n"), None, on(&edit, false)), None);
+
+        let mut grey = seen_control(50000, "Send");
+        grey.enabled = false;
+        assert!(!offers_send(&[grey, save.clone()]));
+        assert!(offers_send(&[save, send]));
+        for risky in [Risky::Delete, Risky::Send, Risky::Pay, Risky::Install] {
+            assert!(risky.every_time());
+            assert_eq!(Risky::parse(risky.key()), Some(risky));
+        }
+        assert!(!Risky::Run.every_time() && !Risky::Download.every_time());
+    }
+
+    #[test]
+    fn an_install_button_asks_even_where_running_programs_is_allowed() {
+        let install = seen_control(50000, "Install");
+        let click = Act::Click { count: 1 };
+        let (exe, title) = (Some("setup.exe"), "Example Setup");
+        assert_eq!(risky(click, exe, title), Some(Risky::Run));
+        let seen = Seen { on: Some(&install), send_nearby: false };
+        assert_eq!(risk_of(click, exe, title, seen), Some(Risky::Install));
+        assert_eq!(risk_of(click, exe, title, Seen::default()), Some(Risky::Run));
     }
 
     #[test]
