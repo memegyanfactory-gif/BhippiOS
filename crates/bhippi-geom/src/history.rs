@@ -8,6 +8,7 @@
 //! never reuses them, so replaying the same list on the same start always
 //! names the same elements.
 
+use crate::check::{Budget, Finding, check};
 use crate::command::{Change, Command, CommandError};
 use crate::mesh::Mesh;
 
@@ -82,6 +83,23 @@ impl History {
             });
         }
         mesh
+    }
+
+    /// The checks (G3.7) on the mesh as it is now, each finding naming the
+    /// step and command after which it first appeared and stayed. Findings
+    /// already in the start mesh have no step.
+    pub fn checks(&self, budget: &Budget) -> Vec<Finding> {
+        let mut mesh = self.base.clone();
+        let mut found: Vec<Finding> = check(&mesh, budget);
+        for (i, c) in self.commands[..self.applied].iter().enumerate() {
+            let change = c
+                .apply(&mut mesh)
+                .unwrap_or_else(|e| panic!("step {} ran before and must run again: {e}", i + 1));
+            let mut now = check(&mesh, budget);
+            Finding::blame(&mut now, &found, i + 1, &c.to_string(), change.rebuilt);
+            found = now;
+        }
+        found
     }
 
     /// What the command would change now, without running it.
