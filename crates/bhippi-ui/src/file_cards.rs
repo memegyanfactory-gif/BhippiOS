@@ -57,7 +57,7 @@ impl FileKind {
             e if bhippi_protocol::PICTURE_EXTENSIONS.contains(&e) => Self::Image,
             // Keep in step with `bhippi_formats::EXTENSIONS`.
             "glb" | "gltf" | "obj" | "fbx" | "stl" | "ply" | "3mf" | "vox" | "usd" | "usda"
-            | "usdc" | "usdz" | "abc" => Self::Model3D,
+            | "usdc" | "usdz" | "abc" | "blend" => Self::Model3D,
             "txt" | "log" | "csv" | "tsv" | "" => Self::Text,
             _ => Self::Code,
         }

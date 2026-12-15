@@ -240,3 +240,61 @@ fn damaged_archives_never_panic() {
     );
     assert!(archives > 0, "no small archives");
 }
+
+/// Acceptance C25: what we write reads back as the same model. Every model
+/// of the corpus folder (`.abc`, and `.fbx` with its first clip baked).
+#[test]
+fn models_written_as_alembic_read_back_the_same() {
+    let Some(dir) = std::env::var_os("BHIPPI_ABC_CORPUS") else {
+        eprintln!("BHIPPI_ABC_CORPUS not set: skipped");
+        return;
+    };
+    let (_, list) = corpus().expect("set above");
+    let mut paths = list;
+    if let Some(fbx) = std::env::var_os("BHIPPI_FBX_CORPUS") {
+        let found = std::fs::read_dir(fbx).into_iter().flatten().flatten().map(|e| e.path());
+        paths.extend(found.filter(|p| p.extension().is_some_and(|x| x == "fbx")));
+    }
+    let (mut same, mut baked) = (0, 0);
+    for path in &paths {
+        let Ok(model) = bhippi_formats::read(path) else { continue };
+        let name = path.strip_prefix(&dir).unwrap_or(path).display();
+        let written = match alembic::write::write_model(&model, None, 24.0) {
+            Ok(w) => w,
+            // Broken input (points that are not numbers) is refused in words.
+            Err(e) => {
+                eprintln!("{name}: refused: {e}");
+                continue;
+            }
+        };
+        let back = alembic::read_bytes(&written.bytes).expect("our own file opens");
+        let full: Vec<_> = model.meshes.iter().filter(|m| m.indices.len() >= 3).collect();
+        assert_eq!(full.len(), back.meshes.len(), "{name}");
+        for (a, b) in full.iter().zip(&back.meshes) {
+            assert_eq!(a.positions, b.positions, "{name}: {}", a.name);
+            assert_eq!(a.indices, b.indices, "{name}: {}", a.name);
+            let close = |a: &[f32], b: &[f32]| {
+                a.len() == b.len()
+                    && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5 * a.abs().max(1.0))
+            };
+            assert!(close(a.uvs.as_flattened(), b.uvs.as_flattened()), "{name}: {} UVs", a.name);
+            let unit =
+                a.normals.iter().all(|n| (n.iter().map(|v| v * v).sum::<f32>() - 1.0).abs() < 1e-3);
+            assert!(
+                !unit || close(a.normals.as_flattened(), b.normals.as_flattened()),
+                "{name}: {} normals",
+                a.name
+            );
+        }
+        same += 1;
+        if let Some(clip) = model.clips.first()
+            && clip.duration < 10.0
+            && let Ok(w) = alembic::write::write_model(&model, Some(clip), 24.0)
+        {
+            alembic::read_bytes(&w.bytes).expect("a baked clip opens");
+            baked += 1;
+        }
+    }
+    eprintln!("{same} models the same after a round trip, {baked} clips baked");
+    assert!(same > 0);
+}

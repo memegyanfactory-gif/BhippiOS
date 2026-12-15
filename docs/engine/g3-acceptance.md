@@ -36,9 +36,9 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 - [ ] C23 Model mode and Paint mode core tools work in the viewport (smoke keys `model-*`, `paint-*`, `draw-*`; *manual* look by the owner, rule 10 of `AGENTS.md`).
 
 ## Formats (G3.16–G3.19)
-- [ ] C24 Alembic reader: every archive in Blender's Alembic test data opens with the right object tree, schemas and counts; truncated and bit-flipped copies of every small archive never panic and never allocate from a size in the file without a bound; HDF5 archives are refused with a clear message.
-- [ ] C25 Alembic writer: write → read with our reader gives the same model; a file we write opens in an outside tool the owner chooses (*manual*).
-- [ ] C26 .blend semantic layer: meshes, materials, armatures, actions and the object tree of the Blender test files open; everything not reproduced is listed as a warning, never dropped silently.
+- [x] C24 Alembic reader: every archive in Blender's Alembic test data opens with the right object tree, schemas and counts; truncated and bit-flipped copies of every small archive never panic and never allocate from a size in the file without a bound; HDF5 archives are refused with a clear message. — re-run 2026-12-16: `tests/alembic_corpus.rs`: 10 of 10 archives open, 25,640 damaged copies read without a panic; HDF5: unit test in `bhippi-formats` `alembic`.
+- [ ] C25 Alembic writer: write → read with our reader gives the same model; a file we write opens in an outside tool the owner chooses (*manual*). — first half done 2026-12-16 (`models_written_as_alembic_read_back_the_same`, 695 models); the outside tool is open.
+- [x] C26 .blend semantic layer: meshes, materials, armatures, actions and the object tree of the Blender test files open; everything not reproduced is listed as a warning, never dropped silently. — 2026-12-16: `bhippi-formats` `tests/blend_corpus.rs` (439 of 469 of Blender's test files open, 30 big-endian ones are refused in words; 11 of 11 scenes equal Blender's own OBJ export) and `blend::scene::tests` (1,808 objects, 29 bones and 136 animated things where Blender had put them); details at G3.18 in the plan.
 - [ ] C27 FBX writer: write → read with our reader and with `ufbx` (test reference) gives the same node tree, transforms, counts, normals, UVs and materials, including n-gons and non-ASCII names; output is byte-identical between two writes.
 
 ## Nodes, terrain, library (G3.20, G3.25, G3.31–G3.34, G3.38)
@@ -57,4 +57,4 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 ## Exit gate
 - [ ] C37 An agent models and textures 50 reference props with zero broken meshes (asset gate) on three providers.
 - [ ] C38 "Make a landscape like this image" produces a terrain scene that QA level 3 improves and asks about each round (*manual* review by the owner).
-- [ ] C39 The Alembic and .blend corpora open (C24, C26).
+- [x] C39 The Alembic and .blend corpora open (C24, C26). — see C24 and C26.

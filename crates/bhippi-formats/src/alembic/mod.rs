@@ -1,4 +1,5 @@
-//! Alembic (`.abc`) reader, our own code (engine plan §9.4, task G3.16).
+//! Alembic (`.abc`) reader, our own code (engine plan §9.4, task G3.16), and
+//! its counterpart, the writer ([`write`], task G3.17).
 //!
 //! Three layers: [`ogawa`] (the container: groups and data blocks),
 //! [`archive`] (objects, properties, samples, time samplings) and [`schema`]
@@ -20,6 +21,7 @@ mod ogawa;
 mod schema;
 #[cfg(test)]
 mod testkit;
+pub mod write;
 
 use std::path::Path;
 

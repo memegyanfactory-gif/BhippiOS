@@ -4,6 +4,7 @@
 //! this form, so what the viewer shows is what a game gets.
 
 pub mod alembic;
+pub mod blend;
 pub mod fbx;
 mod gltf_reader;
 pub mod hdri;
@@ -26,11 +27,12 @@ pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
 /// output for the same file changes (a fix or a new feature), so caches of
 /// read models (the app's model cache) never serve an older result.
 pub const READERS_TAG: &str =
-    "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11";
+    "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11+obj-faces-2026-12-16";
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &[
     "glb", "gltf", "obj", "fbx", "stl", "ply", "3mf", "vox", "usd", "usda", "usdc", "usdz", "abc",
+    "blend",
 ];
 
 /// Whether `path` names a 3D file this crate reads.
@@ -86,6 +88,7 @@ pub fn read_parts(path: &Path) -> Result<Model, ReadError> {
         "usd" | "usda" | "usdc" | "usdz" => usd::read(&path),
         "stl" => stl::read(&path),
         "abc" => alembic::read(&path),
+        "blend" => blend::read(&path),
         "ply" => ply::read(&path),
         other => Err(ReadError(format!("Bhippi cannot read .{other} files yet."))),
     });

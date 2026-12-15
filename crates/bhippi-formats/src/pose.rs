@@ -368,7 +368,7 @@ pub fn decompose(m: &M4) -> ([f32; 3], [f32; 4], [f32; 3]) {
     (t, normalize4(q), s)
 }
 
-fn mul_quat(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(crate) fn mul_quat(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [
         a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
         a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
