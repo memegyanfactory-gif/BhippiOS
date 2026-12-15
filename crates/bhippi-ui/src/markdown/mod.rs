@@ -5,12 +5,14 @@
 //! unclosed code fence: pulldown-cmark always yields balanced events, and
 //! anything this module does not model is degraded to plain text.
 
+mod page;
 pub(crate) mod render;
 
 use std::ops::Range;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
+pub use page::{PageLayout, PageState, markdown_page};
 pub use render::{BLOCK_GAP, LocalLinkFn, MarkdownStyle, render_markdown, render_markdown_block};
 
 /// A block-level element.

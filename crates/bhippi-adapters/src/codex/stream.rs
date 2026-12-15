@@ -52,6 +52,8 @@ pub(crate) struct ToolInfo {
 struct Message {
     commentary: bool,
     text: String,
+    /// Bytes of `text` sent to the chat so far (a task list is held back).
+    shown: usize,
     done: bool,
 }
 
@@ -192,10 +194,14 @@ impl Translator {
                     return None;
                 }
                 message.text.push_str(delta);
-                out.push(AgentEvent::MessageDelta {
-                    message_id: message.display_id(id),
-                    text: delta.to_owned(),
-                });
+                // A task list written as text goes to the Tasks card, never
+                // into the chat: only the text before it is shown.
+                let shown = crate::plan_text::shown_while_streaming(&message.text);
+                if shown.len() > message.shown {
+                    let text = shown[message.shown..].to_owned();
+                    message.shown = shown.len();
+                    out.push(AgentEvent::MessageDelta { message_id: message.display_id(id), text });
+                }
             }
             "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
                 let (id, delta) = (text("itemId")?, text("delta")?);
@@ -348,12 +354,13 @@ impl Translator {
                 }
                 message.done = true;
                 let full = if full.is_empty() { message.text.clone() } else { full };
-                if message.commentary
-                    && let Some(items) = commentary_plan(&full)
-                {
+                let mut full = full;
+                if let Some(items) = commentary_plan(&full) {
                     out.push(AgentEvent::PlanUpdate { items });
+                    full = crate::plan_text::without_plan(&full);
                 }
-                if !full.is_empty() {
+                // Nothing but the list, and none of it was shown: no message.
+                if !full.is_empty() || message.shown > 0 {
                     out.push(AgentEvent::MessageDone {
                         message_id: message.display_id(id),
                         text: full,
@@ -924,49 +931,7 @@ fn only_standalone_searches_can_be_empty() {
 
 /// Codex sessions without a native plan tool can still drive the pinned list.
 fn commentary_plan(text: &str) -> Option<Vec<bhippi_protocol::PlanItem>> {
-    use bhippi_protocol::{PlanItem, PlanItemStatus::*};
-    // Codex often writes a short intro first, and sometimes puts the steps on
-    // the `Plan:` line itself: "Plan: [>] A [ ] B". Take the last `Plan:` line
-    // and every following line that starts with a step mark.
-    let lines: Vec<&str> = text.lines().map(str::trim).collect();
-    let at = lines.iter().rposition(|l| l.starts_with("Plan:"))?;
-    let mut body = lines[at]["Plan:".len()..].trim().to_owned();
-    for line in &lines[at + 1..] {
-        let line = line.trim_start_matches("- ").trim_start_matches("* ");
-        if line.is_empty() {
-            continue;
-        }
-        if !(line.starts_with('[') && line.get(2..3) == Some("]")) {
-            break;
-        }
-        body.push('\n');
-        body.push_str(line);
-    }
-    let marks = ["[ ]", "[x]", "[X]", "[>]"];
-    let mut rest = body.trim_start_matches("- ").trim_start();
-    let mut active = false;
-    let mut items = Vec::new();
-    while !rest.is_empty() {
-        let mark = marks.iter().find(|m| rest.starts_with(**m))?;
-        rest = &rest[mark.len()..];
-        let next = marks.iter().filter_map(|m| rest.find(m)).min().unwrap_or(rest.len());
-        let step = rest[..next].trim().trim_end_matches(['-', '*']).trim();
-        rest = rest[next..].trim_start();
-        let status = match *mark {
-            "[ ]" => Pending,
-            "[x]" | "[X]" => Completed,
-            _ if !active => {
-                active = true;
-                InProgress
-            }
-            _ => return None,
-        };
-        if step.is_empty() {
-            return None;
-        }
-        items.push(PlanItem { content: step.into(), status, active_form: None });
-    }
-    (!items.is_empty()).then_some(items)
+    crate::plan_text::parse(text)
 }
 
 #[cfg(test)]

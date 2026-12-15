@@ -451,3 +451,68 @@ Owner: "allow again doesn't work". The button did lift the block, but the notice
 - [x] U19.1 Pressing Allow again writes `ComputerAllowed` into the chat: every "Stopped: …" notice so far shows a tick and "You allowed it again", without the button, also after a restart. Evidence: `transcript::tests::allowing_computer_use_again_settles_the_stop_notices`; screenshots of `BHIPPI_SMOKE_SHOW=computer-stopped` and `computer-allowed` looked at (2026-12-15).
 - [x] U19.2 The chat is sent "Computer use is allowed again for this chat. Carry on with what was left.", so the agent goes on; the window's "Stopped: …" bar clears. `app/src/shell/computer.rs` `allow_computer` (the chat's card, the Orchestrator bubble and Settings › Computer use all go through it).
 - [ ] U19.3 Tried with a real agent using the PC: stop by moving the mouse, Allow again, the agent goes on. [unverified]: not run here (it needs a signed-in agent driving the screen).
+
+## U20. Opening a file is slow (owner, 2026-12-15)
+Owner: "whenever I open the file viewer and open a .md file it's really slow… click at each thing, folders, scripts, whatever it is, see what's causing this and fix that too". Measured with a new timing run of the real window (`bhippi --perf` with `BHIPPI_PERF_WHAT=files`, a folder in `BHIPPI_PERF_DIR`, the files to open in `BHIPPI_PERF_FILES`): each file is timed while it opens, while it is scrolled 120 px every 16 ms, and while it sits still. Release build, this PC, a plain copy of this repository plus three made-up big files. "Frame" is the CPU time of one drawn frame; a smooth frame is under 16 ms.
+
+| What was opened | Before | After |
+|---|---|---|
+| `docs/game-engine-plan.md` (245 KB, rendered) | opening 542 to 693 ms a frame; scrolling 386 ms a frame (under 3 frames a second) | opening 17 ms worst; scrolling 4 ms typical, 18 ms worst |
+| `docs/CODEMAP.md` (161 KB, big tables) | opening 209 ms; scrolling 45 ms a frame | opening 10 ms; scrolling 7 ms typical, 51 ms worst (one very large table coming into view) |
+| `docs/HANDOFF.md` | scrolling 19 ms a frame | 3.5 ms |
+| One 2.7 MB line (`minified.js`) | opening 2,026 ms; every frame after 1,355 ms (frozen) | opening 17 ms; scrolling 5 ms typical, 11 ms worst |
+| 5 MB JSON (280,000 lines) | one frame of 758 ms on opening | 46 ms; colours arrive a moment later |
+| 5 MB log (120,000 lines) | one frame of 116 ms on opening | 34 ms |
+| Rust files, a PowerShell script, `Cargo.toml`, a picture, opening and closing folders | 4 to 10 ms a frame | the same (they were not slow) |
+
+- [x] U20.1 Rendered Markdown builds only the blocks on screen. Before, every block of the file was laid out on every frame. New `bhippi_ui::markdown::markdown_page` (`crates/bhippi-ui/src/markdown/page.rs`): the blocks are rows of a virtual list with a scrollbar counted in blocks; used by the Files pane's Preview (`bhippi-editor` `render_preview`) and the chat's file view (`app/src/workspace/file_view.rs`). Evidence: the table above; tests `markdown::page::tests` (4); real screen looked at with `BHIPPI_SMOKE_SHOW=pane-files-md-long` (a 240-section file scrolled part way: text, lists, task boxes, a table, the scrollbar) and `pane-files`.
+- [x] U20.2 A very long line is never handled whole while drawing. Before, each frame copied the line, built two offset tables of its length, asked for the colours of all of it and copied its list of row breaks three times per row. Now only the chars on screen are read (`LONG_LINE` in `bhippi-editor/src/view.rs`: `window`, `cols_between`), and the wrap map answers from its break list without copying (`WrapMap::row_of`, `segment_range`, `is_last_segment`). Evidence: the table; test `layout::tests::rows_of_a_line_with_many_breaks_are_found_without_copying_them`.
+- [x] U20.3 A big file's colours are worked out on a background thread (from 64 KB; a parse costs about 0.7 s for 5 MB and used to hold the whole window), also when the file is reloaded after an agent wrote it; the text shows at once and the colours follow. `CodeEditor::start_syntax`, `highlight::parse_rope`, `Syntax::{wait, finish}`.
+- [x] U20.4 Working out the wrapping is 3 to 5 times faster: plain lines are walked in place with nothing copied (`wrap_breaks_plain`; 400,000 lines 57 ms → 12 ms, 120,000 lines 32 ms → 7 ms at 60 columns). Evidence: test `layout::tests::plain_lines_wrap_the_same_on_the_fast_path` (400 made-up lines give the same breaks on both paths).
+- [x] U20.5 The timing run stays in the app for the next time something feels slow: `app/src/perf.rs` `bench_files` (see its doc comment).
+- [ ] U20.6 Still open: one enormous Markdown table or code block is a single block, so it is laid out whole when it comes into view (the 51 ms frame in `CODEMAP.md`). Splitting big tables into row groups would remove it.
+- [ ] U20.7 Felt in the installed app by the owner. [unverified]: measured in the release build with the timing run, not yet in an installed version.
+
+## U21. "No microphone was found" while the microphone works; errors that never leave (owner, 2026-12-15)
+Owner: "when I am speaking it still shows no microphone was found… whatever error there is, it keeps on till the user presses the close button… it should come like a notification and then go away". The app's log has the message at 04:15 and 14:09 on 2026-12-15, on a PC whose microphone was in use.
+- [x] U21.1 Error notices leave by themselves: 5 to 12 seconds, longer the more there is to read; the close button still closes at once; a newer message gets its own time. Both bars (the window's and the workspace's) and now with an alert icon. `app/src/notice.rs` (`NoticeTimer`, `stay`). Evidence: tests `notice::tests` (2).
+- [x] U21.2 The microphone is found when Windows names no default input: the first input device is used, and the question is asked twice, 200 ms apart, before "no microphone was found" is said (`bhippi-voice/src/capture.rs` `usable_input`; Settings › Voice names the same device). [unverified] that this was the cause on the owner's PC: Windows returned no default device at those two moments and the code gave up at once; why Windows did so is not known.
+- [x] U21.3 When the microphone opens, an earlier complaint about it is taken off the screen (`VoiceEvent::MicLive(true)` in `app/src/shell/voice_ui.rs`).
+- [ ] U21.4 Spoken into by the owner in an installed version without the message appearing. [unverified]: needs the owner's voice and microphone.
+
+## U22. Every provider: task list, mid-turn messages, Browser pane (owner, 2026-12-15)
+
+The owner ran the providers and reported: Codex writes its plan as chat text, OpenCode and Antigravity show no task list, a message sent while Claude works stays at "will read this next" and "Send now" does nothing, the Browser pane does not open when an agent uses the browser, and Gemini, Grok Build and Kimi are not installed.
+
+How it was tested: `bhippi.exe --perf` with `BHIPPI_PERF_WHAT=e2e` (new, `app/src/perf.rs`) opens the real app, makes a project and a chat per provider, sends one message ("build a to-do page: index.html, style.css, app.js") and, with `BHIPPI_PERF_STEER`, a second message while the agent works ("also add a dark mode toggle"). It prints one `RUN` line per provider.
+
+| Provider | Result (release build, 2026-12-15) |
+|---|---|
+| Claude Code | 56-66 s, task list after about 5 s (4 steps, all done), three files, Browser pane open |
+| Codex | 51-54 s, 3 steps in the Tasks card, chat holds only its two sentences |
+| OpenCode | 43 s, 5-step list all done, mid-turn message read 0.2 s after sending, dark mode added to the list and the page |
+| Antigravity | 59 s, 4-step list all done, mid-turn message read 0.8 s after sending, dark mode added |
+| Gemini CLI, Grok Build, Kimi Code | installed (0.73.0, 1.0.112, 2.9.1); each stops in 2-6 s with "is not signed in; sign in with its own CLI first". Not tested further: they need the owner's sign-in |
+
+- [x] **U22.1** Codex's "Plan:" text goes to the Tasks card, not the chat. Evidence: `plan_text` tests in `bhippi-adapters` (lib suite 111 passed), `codex_fake` 31 passed, the Codex run above.
+- [x] **U22.2** OpenCode and other prompt-driven agents get a firm task-list instruction (`plan_text::GUIDE`); a list written as text is read into the card; a list whose last step was left "in progress" when the turn ends well is settled. Evidence: OpenCode run above; `acp_fake_agent` 36 passed.
+- [x] **U22.3** Antigravity's own `update_steps` tool fills the Tasks card and is not shown as a tool row (`plan_text::from_tool`). Evidence: Antigravity run above (task list, 5 tool rows, none of them `update_steps`).
+- [x] **U22.4** Messages sent while an ACP agent works (OpenCode, Antigravity, Gemini, Grok, Kimi) reach it: the running step is stopped at the next step boundary (at once with "Send now"), and the agent goes on with the message and a note to update its list and carry on. The chat stays running in between. Evidence: `a_message_sent_mid_turn_is_read_and_the_work_goes_on`, `send_now_on_a_waiting_message_delivers_it`; the two runs above.
+- [x] **U22.5** Claude: a waiting message is marked read when Claude starts the turn that answers it (it stayed at "will read this next" with "Send now" although Claude was already answering). Evidence: `claude_fake` 39 passed. `[unverified]` on the owner's exact case: not reproduced with the real Claude in a mid-turn run.
+- [x] **U22.6** The Browser pane opens when an agent opens or moves a browser tab, unless the user closed the pane in the last 60 s. Evidence: `agent_moved_tests`; `browserPaneOpen: true` in the second Claude run.
+- [x] **U22.7** A provider that is not signed in says only that, without the agent's log pasted after it.
+- [ ] **U22.8** Gemini CLI, Grok Build and Kimi Code run a real task. BLOCKED: each needs the owner to sign in with its own CLI (`gemini`, `grok`, `kimi`).
+- Not a bug: the built-in browser refuses `file://` pages on purpose (`url_rules.rs`: pages never read the disk). Agents serve the folder on localhost instead, as Claude did.
+- Frame times during the last run were higher than before (draw p50 6.7 ms, p99 19 ms, worst 42 ms against 3 / 6-9 / 28 ms): another chat was compiling at the same time. `[unverified]` that this is the only cause.
+
+## U23. The "Generating image" card, several images, and Save As (owner, 2026-12-15)
+
+Owner, with a screenshot of the grey dotted card: "It should be matching with the color that the background is. And should have nicer animation … more cleaner … more dynamic. It should be fluid." Then: the same effect when other software (ComfyUI or anything) makes an image or a video, "and a timer too. If the software is not giving an estimate, then it should think and then recalibrate its estimate"; four images should show "four properly layouted generating" tiles that the finished images then fill; and "when I click on the image, there is no option to save it … so user can save anywhere he wants".
+
+- [x] **U23.1** The card uses the chat's background and a hairline border; a field of dots flows (two bent sine waves), takes the accent colour where the wave is high, is brighter over the done part, with a crest on the progress edge and a 2 px progress line. Theme colours only. Evidence: `the_generating_field_stays_in_range_and_moves`; smoke screens `chat-image-generating` and `chat-images-generating`, screenshot inspected 2026-12-15. Owner's sign-off on the look: waiting (an HTML preview with the same maths was given to him).
+- [x] **U23.2** Other software counts: ComfyUI (a workflow queued over its API, CLI or its own tools), Stable Diffusion web UI API calls, a Blender render without its window, and video tools; the label says "Generating image" or "Generating video". Evidence: `other_software_counts_as_generating`. `[unverified]` against a real ComfyUI run: none was run.
+- [x] **U23.3** Timer and estimate: time taken, time left and percent. The software's own "64%" or "12/30" is used when it prints one; else the guess starts from the usual time of such jobs (the median of the jobs finished in this run of the app, else 40 s for an image and 150 s for a video) and is redone from the time taken once the job passes four fifths of it. "≈" marks a guess. Evidence: `generation_tools_and_progress`, `the_time_left_is_estimated_and_redone`, `finished_jobs_set_the_usual_time`.
+- [x] **U23.4** Several images: one tile per image asked for (`n`, `count`, `num_images`, `batch_size`…, at most 8) and per running tool, in the rows and heights the gallery gives the finished pictures. Evidence: `a_tool_asked_for_several_pictures_gets_that_many_tiles`; screenshot of four tiles.
+- [x] **U23.5** Save As…: in the right-click menu of a picture, video or file link in the chat; in the big image viewer as a button, Ctrl+S and a right-click menu (Save as…, Copy image, Open folder). The system dialog opens in Downloads; a name typed without an ending gets the file's. A failure shows as a notice. Evidence: `a_name_without_an_ending_gets_the_sources`. `[unverified]` in the running app: the dialog was not clicked through.
+- [ ] **U23.6** The usual time is remembered across restarts (it is per run of the app now).
+

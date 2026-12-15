@@ -39,6 +39,14 @@ const MAX_FONT_SIZE: f32 = 32.;
 const CARET_BLINK: Duration = Duration::from_millis(530);
 /// Lines longer than this are cut when drawn (the text itself is kept).
 const MAX_DRAWN_COLS: usize = 4000;
+/// A line with more chars than this (a minified script, a data file on one
+/// line) is never handled whole while drawing: only the part on screen is
+/// read, coloured and measured, or every frame costs as much as the line is
+/// long. Its tab stops count from the start of each row.
+const LONG_LINE: usize = 8000;
+/// Text of at least this many bytes is first parsed on a background thread
+/// (a parse costs about 6 ms per 64 KB).
+const BACKGROUND_PARSE: usize = 64 * 1024;
 /// Empty space kept past the last line, in lines, so the end can scroll up.
 const OVERSCROLL_LINES: f32 = 3.;
 
@@ -209,7 +217,7 @@ impl CodeEditor {
     pub fn new(text: &str, lang: Lang, cx: &mut Context<Self>) -> Self {
         let buffer = Buffer::new(text, lang);
         let widest = widest_line(&buffer);
-        Self {
+        let mut this = Self {
             buffer,
             syntax: Syntax::new(lang),
             focus: cx.focus_handle(),
@@ -238,7 +246,40 @@ impl CodeEditor {
             blink_paused: false,
             popup: None,
             auto_save: None,
+        };
+        this.start_syntax(cx);
+        this
+    }
+
+    /// A big text gets its colours from a background thread: parsing it here
+    /// would hold the whole window for as long as it takes (0.7 s for 5 MB).
+    /// Until the tree arrives the text shows uncoloured; later edits re-parse
+    /// only what changed, which is quick.
+    fn start_syntax(&mut self, cx: &mut Context<Self>) {
+        if self.buffer.rope().len_bytes() < BACKGROUND_PARSE || !self.syntax.supported() {
+            return;
         }
+        // The tree will be of the text as it is now: earlier edits are in it.
+        let _ = self.buffer.take_syntax_edits();
+        self.syntax.wait();
+        let (rope, version, lang) =
+            (self.buffer.rope().clone(), self.buffer.version(), self.buffer.lang);
+        cx.spawn(async move |this, cx| {
+            let tree =
+                cx.background_spawn(async move { crate::highlight::parse_rope(lang, &rope) }).await;
+            this.update(cx, |this, cx| {
+                if this.buffer.version() == version {
+                    let _ = this.buffer.take_syntax_edits();
+                    this.syntax.finish(tree);
+                } else {
+                    // Edited meanwhile: the tree is of an older text.
+                    this.start_syntax(cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn lang(&self) -> Lang {
@@ -277,6 +318,7 @@ impl CodeEditor {
     pub fn reload(&mut self, text: &str, cx: &mut Context<Self>) {
         self.buffer.reload(text);
         self.widest = widest_line(&self.buffer);
+        self.start_syntax(cx);
         self.edited(cx);
     }
 
@@ -533,6 +575,13 @@ impl CodeEditor {
     fn select_doc_end(&mut self, _: &SelectDocEnd, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.move_selections(true, |b, _| (b.len(), None));
         self.moved(cx);
+    }
+
+    /// Scrolls the text by whole lines (down when positive).
+    pub fn scroll_lines(&mut self, rows: isize, cx: &mut Context<Self>) {
+        self.scroll_by_lines(rows);
+        self.clamp_scroll();
+        cx.notify();
     }
 
     fn scroll_by_lines(&mut self, rows: isize) {
@@ -1292,10 +1341,8 @@ impl CodeEditor {
                 if b < a || (a == b && !with_break) {
                     continue;
                 }
-                let text = self.buffer.line_text(*line);
-                let base = display_col(&text, span.start, tab);
-                let x0 = display_col(&text, a - ls, tab) - base;
-                let x1 = display_col(&text, b - ls, tab) - base + usize::from(with_break);
+                let x0 = self.cols_between(*line, span.start, a - ls);
+                let x1 = self.cols_between(*line, span.start, b - ls) + usize::from(with_break);
                 if x1 <= x0 {
                     continue;
                 }
@@ -1337,17 +1384,42 @@ impl CodeEditor {
         }
 
         // The rows' text, coloured: runs are built once per line, then cut per row.
-        let byte_start = rope.char_to_byte(visible_chars.start);
-        let byte_end = rope.char_to_byte(visible_chars.end);
+        // The chars of each line that are read to draw it: the whole line,
+        // or for a very long one only what its rows on screen show.
+        let window = |line: usize| -> Range<usize> {
+            let len = self.buffer.line_len(line);
+            if len <= LONG_LINE {
+                return 0..len;
+            }
+            let mine = rows.iter().filter(|r| r.1 == line);
+            let start = mine.clone().map(|r| r.2.start).min().unwrap_or(0);
+            let end = mine.map(|r| r.2.end).max().unwrap_or(len);
+            // Unwrapped, a row is the whole line: only its drawn columns.
+            start..if self.wrap { end } else { end.min(start + MAX_DRAWN_COLS + 1) }
+        };
+        let (byte_start, byte_end) = if rows.is_empty() {
+            (0, 0)
+        } else {
+            let (first, last) = (window(first_line), window(last_line));
+            let a = self.buffer.line_start(first_line) + first.start;
+            let b = (self.buffer.line_start(last_line) + last.end + 1).min(self.buffer.len());
+            (rope.char_to_byte(a), rope.char_to_byte(b.max(a)))
+        };
         let spans = self.syntax.highlights(rope, byte_start..byte_end);
         let mut span_ix = 0;
         let mut lines: Vec<(Point<Pixels>, ShapedLine)> = Vec::new();
         let marked = self.marked.clone();
-        let mut cached: Option<(usize, String, Vec<usize>, Vec<TextRun>)> = None;
+        let mut cached: Option<DrawnLine> = None;
         for (row, line, span, _) in &rows {
-            if cached.as_ref().is_none_or(|c| c.0 != *line) {
-                let raw = self.buffer.line_text(*line);
-                let line_byte = rope.line_to_byte(*line);
+            if cached.as_ref().is_none_or(|c| c.line != *line) {
+                let win = window(*line);
+                let win_start = self.buffer.line_start(*line) + win.start;
+                let raw = if win.len() == self.buffer.line_len(*line) {
+                    self.buffer.line_text(*line)
+                } else {
+                    self.buffer.slice(win_start..win_start + win.len())
+                };
+                let line_byte = rope.char_to_byte(win_start);
                 let (mut shown, offsets) = expand_tabs(&raw, tab);
                 // Shown byte offset of each source byte boundary.
                 let mut src_to_shown = Vec::with_capacity(raw.len() + 1);
@@ -1387,7 +1459,7 @@ impl CodeEditor {
                 }
                 // The IME's composition is underlined.
                 if let Some(m) = marked.as_ref() {
-                    let ls = self.buffer.line_start(*line);
+                    let ls = win_start;
                     let le = ls + raw.chars().count();
                     if m.start <= le && m.end >= ls && !m.is_empty() {
                         let a = offsets[m.start.max(ls) - ls].min(cut);
@@ -1399,11 +1471,13 @@ impl CodeEditor {
                 for o in &mut offsets {
                     *o = (*o).min(cut);
                 }
-                cached = Some((*line, shown, offsets, runs));
+                cached = Some(DrawnLine { line: *line, from: win.start, shown, offsets, runs });
             }
-            let Some((_, shown, offsets, runs)) = cached.as_ref() else { continue };
-            let a = offsets[span.start.min(offsets.len() - 1)];
-            let b = offsets[span.end.min(offsets.len() - 1)];
+            let Some(DrawnLine { from, shown, offsets, runs, .. }) = cached.as_ref() else {
+                continue;
+            };
+            let a = offsets[span.start.saturating_sub(*from).min(offsets.len() - 1)];
+            let b = offsets[span.end.saturating_sub(*from).min(offsets.len() - 1)];
             if b <= a {
                 continue;
             }
@@ -1691,22 +1765,42 @@ impl CodeEditor {
     /// The row a char offset is on, and its display column in that row.
     fn row_x(&self, at: usize) -> (usize, usize) {
         let (line, col) = self.buffer.line_col(at);
-        let text = self.buffer.line_text(line);
-        let tab = self.buffer.tab_size;
         let (row, start) = match &self.wrap_map {
             Some(map) => map.row_of(line, col),
             None => (line, 0),
         };
-        (row, display_col(&text, col, tab) - display_col(&text, start, tab))
+        (row, self.cols_between(line, start, col))
+    }
+
+    /// Display columns from char `from` to char `to` of `line` (`from` is
+    /// where a row starts). A very long line is read only between the two.
+    fn cols_between(&self, line: usize, from: usize, to: usize) -> usize {
+        let tab = self.buffer.tab_size;
+        if self.buffer.line_len(line) > LONG_LINE {
+            let start = self.buffer.line_start(line);
+            let to = to.max(from);
+            return line_width(self.buffer.rope().slice(start + from..start + to).chars(), tab);
+        }
+        let text = self.buffer.line_text(line);
+        display_col(&text, to, tab).saturating_sub(display_col(&text, from, tab))
     }
 
     /// The char offset nearest display column `x` of `row`.
     fn at_row_x(&self, row: usize, x: usize) -> usize {
         let (line, span, last) = self.row_span(row);
-        let text = self.buffer.line_text(line);
         let tab = self.buffer.tab_size;
-        let base = display_col(&text, span.start, tab);
-        let mut c = char_for_display_col(&text, base + x, tab).clamp(span.start, span.end);
+        let mut c = if self.buffer.line_len(line) > LONG_LINE {
+            // Only the row itself is read.
+            let start = self.buffer.line_start(line);
+            let shown_end = if self.wrap { span.end } else { span.end.min(x + 1) };
+            let text = self.buffer.slice(start + span.start..start + shown_end);
+            span.start + char_for_display_col(&text, x, tab)
+        } else {
+            let text = self.buffer.line_text(line);
+            let base = display_col(&text, span.start, tab);
+            char_for_display_col(&text, base + x, tab)
+        }
+        .clamp(span.start, span.end);
         // The end of a wrapped row is the start of the next one.
         if !last && c >= span.end && span.end > span.start {
             c = span.end - 1;
@@ -1785,6 +1879,18 @@ fn underline_runs(runs: Vec<TextRun>, range: Range<usize>, color: Hsla) -> Vec<T
 }
 
 /// One frame's drawing, built in prepaint.
+/// One line prepared for drawing: its rows are cut from it.
+struct DrawnLine {
+    line: usize,
+    /// The first char of the line that was read (0 unless it is very long).
+    from: usize,
+    /// The text with tabs as spaces.
+    shown: String,
+    /// Byte offset in `shown` of each char from `from` on.
+    offsets: Vec<usize>,
+    runs: Vec<TextRun>,
+}
+
 struct Frame {
     bg: Hsla,
     line_h: f32,

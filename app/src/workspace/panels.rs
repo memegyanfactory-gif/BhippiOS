@@ -59,6 +59,9 @@ pub(super) struct Panels {
     snap: bool,
     /// Tools in their own windows.
     pub popped: HashMap<PaneTab, AnyWindowHandle>,
+    /// When the Browser pane was last closed: an agent's browsing does not
+    /// bring it straight back.
+    pub browser_closed: Option<std::time::Instant>,
     /// The working surface's size in px, as last laid out.
     surface: Rc<Cell<(f32, f32)>>,
     /// The project whose panels are loaded.
@@ -105,6 +108,7 @@ impl Default for Panels {
             anim: Animator::new(Duration::from_millis(PANEL_ANIM_MS)),
             snap: false,
             popped: HashMap::new(),
+            browser_closed: None,
             surface: Rc::new(Cell::new((0., 0.))),
             project: None,
             saved_line: None,
@@ -295,6 +299,9 @@ impl Workspace {
     }
 
     pub fn close_panel(&mut self, tab: PaneTab, cx: &mut Context<Self>) {
+        if tab == PaneTab::Browser && self.panels.tools.contains(&tab) {
+            self.panels.browser_closed = Some(std::time::Instant::now());
+        }
         self.panels.tools.retain(|t| *t != tab);
         if let Some(handle) = self.panels.popped.remove(&tab) {
             handle.update(cx, |_, window, _| window.remove_window()).ok();
@@ -1410,6 +1417,9 @@ impl Workspace {
                                 .border_color(theme.border)
                                 .shadow_lg()
                                 .text_size(px(TEXT_UI))
+                                .child(
+                                    icon(Icon::AlertCircle).size(px(15.)).text_color(theme.danger),
+                                )
                                 .child(div().text_color(theme.danger).child(message))
                                 .child(
                                     bhippi_ui::kit::icon_button_sm(

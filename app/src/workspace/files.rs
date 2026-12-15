@@ -437,6 +437,37 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The `--perf` run: scrolls the shown file down by `dy` pixels.
+    pub fn perf_scroll_file(&mut self, dy: f32, cx: &mut Context<Self>) {
+        if let Some(panel) = self.browser.editor.clone() {
+            panel.update(cx, |p, cx| p.scroll_shown_by(dy, cx));
+        }
+    }
+
+    /// A demo screen: the shown file scrolled down by `dy` pixels in small
+    /// steps once it has loaded, as the wheel would.
+    pub fn demo_scroll_file(&mut self, dy: f32, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            let steps = (dy / 120.).ceil().max(1.) as usize;
+            for _ in 0..steps {
+                if this.update(cx, |w, cx| w.perf_scroll_file(120., cx)).is_err() {
+                    return;
+                }
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+            }
+        })
+        .detach();
+    }
+
+    /// The `--perf` run: opens or closes a folder of the tree.
+    pub fn perf_toggle_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.browser.open_dirs.remove(path) {
+            self.browser.open_dirs.insert(path.to_string());
+        }
+        cx.notify();
+    }
+
     pub fn demo_markdown_mode(&mut self, preview: bool, cx: &mut Context<Self>) {
         if let Some(panel) = self.browser.editor.clone() {
             panel.update(cx, |p, cx| p.set_preview(preview, cx));

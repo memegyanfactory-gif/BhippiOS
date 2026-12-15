@@ -399,6 +399,7 @@ pub struct Workspace {
     /// Project whose removal is awaiting confirmation.
     confirm_remove: Option<String>,
     error: Option<SharedString>,
+    error_timer: crate::notice::NoticeTimer,
     /// The sidebar's state: full, rail with the project panel, or rail
     /// only (the title bar's toggle and Ctrl+B cycle it; remembered).
     sidebar_mode: sidebar_collapsed::SidebarMode,
@@ -623,6 +624,7 @@ impl Workspace {
             game: None,
             confirm_remove: None,
             error: None,
+            error_timer: Default::default(),
             sidebar_mode: sidebar_collapsed::SidebarMode::Full,
             sidebar_anim: None,
             panel_project: None,
@@ -877,6 +879,17 @@ impl Workspace {
         cx.subscribe_in(&web, window, |this, _, event, window, cx| match event {
             crate::browser::BrowserViewEvent::NeedsAttention => {
                 if !this.is_panel_visible(PaneTab::Browser) {
+                    this.show_panel(PaneTab::Browser, window, cx);
+                }
+            }
+            // An agent is using the browser: the pane comes up so the user
+            // watches it, unless they closed the pane a moment ago.
+            crate::browser::BrowserViewEvent::AgentBrowsing => {
+                let just_closed = this
+                    .panels
+                    .browser_closed
+                    .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60));
+                if !just_closed && !this.is_panel_visible(PaneTab::Browser) {
                     this.show_panel(PaneTab::Browser, window, cx);
                 }
             }
@@ -1882,6 +1895,10 @@ impl Workspace {
                 self.open_task(chat_id, task_id, window, cx);
             }
             ChatViewEvent::RevealFile(path) => self.reveal_chat_file(chat_id, path, cx),
+            ChatViewEvent::Notice(why) => {
+                self.error = Some(why.clone().into());
+                cx.notify();
+            }
             ChatViewEvent::OpenFile(card) => self.open_chat_file(chat_id, card.clone(), cx),
             ChatViewEvent::OpenImage { images, index } => {
                 self.open_images(images.clone(), *index, window, cx);
@@ -2572,6 +2589,20 @@ pub fn parse_open_chats(saved: &str) -> (Vec<String>, Option<String>) {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         bhippi_ui::render_stats::count("workspace");
+        // A new error notice leaves by itself after a few seconds.
+        if let Some((generation, stay)) = self.error_timer.track(self.error.as_ref()) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(stay).await;
+                this.update(cx, |this, cx| {
+                    if this.error_timer.is_current(generation) {
+                        this.error = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         let theme = active_theme(window, cx);
         let now = std::time::Instant::now();
         if self.hover_fx.is_animating(now)

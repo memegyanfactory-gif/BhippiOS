@@ -140,6 +140,8 @@ pub enum Icon {
     StepForward,
     /// Save a picture of the device's screen (the Mobile pane).
     Camera,
+    /// Save a copy of a file somewhere else (an arrow into a tray).
+    Download,
     /// The phone's volume-down button.
     VolumeDown,
     /// The phone's volume-up button.
@@ -184,7 +186,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 125] = [
+    pub const ALL: [Self; 126] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -284,6 +286,7 @@ impl Icon {
         Self::Gamepad,
         Self::StepForward,
         Self::Camera,
+        Self::Download,
         Self::VolumeDown,
         Self::VolumeUp,
         Self::VolumeOff,
@@ -415,6 +418,7 @@ impl Icon {
             Self::Gamepad => "gamepad",
             Self::StepForward => "step-forward",
             Self::Camera => "camera",
+            Self::Download => "download",
             Self::VolumeDown => "volume-down",
             Self::VolumeUp => "volume-up",
             Self::VolumeOff => "volume-off",
@@ -705,6 +709,9 @@ impl Icon {
             }
             Self::VolumeDown => {
                 r#"<path d="M5.5 9.5v5H9l4.5 4v-13L9 9.5z"/><path d="M17 9a4.2 4.2 0 0 1 0 6"/>"#
+            }
+            Self::Download => {
+                r#"<path d="M12 4v11"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4.5 16v2.5A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5V16"/>"#
             }
             Self::Camera => {
                 r#"<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2.5h6L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.2"/>"#

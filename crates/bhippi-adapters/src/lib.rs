@@ -9,6 +9,7 @@ mod attach;
 mod claude;
 mod codex;
 pub mod locate;
+mod plan_text;
 mod process;
 pub mod tool_images;
 

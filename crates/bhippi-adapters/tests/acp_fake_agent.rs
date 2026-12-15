@@ -394,6 +394,73 @@ async fn interrupt_mid_turn_then_a_second_turn_works() {
     .await;
 }
 
+/// A message sent while the agent works: the running step stops, the agent
+/// gets the message with a note to carry on, and the chat never goes idle
+/// in between.
+#[tokio::test]
+async fn a_message_sent_mid_turn_is_read_and_the_work_goes_on() {
+    let adapter = adapter();
+    assert!(adapter.capabilities().steer);
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle.commands.send(SessionCommand::Send(UserInput::text("go slow"))).await.expect("send");
+        until(&handle, |e| matches!(e, AgentEvent::MessageDelta { .. })).await;
+        let steer = SessionCommand::Steer {
+            input: UserInput::text("also say hello"),
+            message_id: "u2".into(),
+            now: false,
+        };
+        handle.commands.send(steer).await.expect("steer");
+        let events = until(&handle, is_turn_end).await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        let read = position(
+            &events,
+            |e| matches!(e, AgentEvent::MessageRead { message_id } if message_id == "u2"),
+        );
+        // Idle only once, at the very end.
+        let idle = position(&events, |e| *e == status(ChatStatus::Idle));
+        assert_eq!(idle, events.len() - 1, "{events:?}");
+        assert!(read < idle);
+        let texts = done_texts(&events);
+        assert!(!texts[0].contains("tick 39"), "the step was not stopped: {texts:?}");
+        assert!(texts.last().is_some_and(|t| t.contains("(turn 2)")), "{texts:?}");
+    })
+    .await;
+}
+
+/// "Send now" on a waiting message is an interrupt: the message still goes.
+#[tokio::test]
+async fn send_now_on_a_waiting_message_delivers_it() {
+    let adapter = adapter();
+    timed(async {
+        let handle = start(&adapter, StartOptions::new(cwd())).await;
+        handle
+            .commands
+            .send(SessionCommand::Send(UserInput::text("ask permission")))
+            .await
+            .expect("send");
+        until(&handle, |e| matches!(e, AgentEvent::ApprovalRequest { .. })).await;
+        // A tool is open (it waits for the user), so the message waits.
+        let steer = SessionCommand::Steer {
+            input: UserInput::text("never mind, say hello"),
+            message_id: "u2".into(),
+            now: false,
+        };
+        handle.commands.send(steer).await.expect("steer");
+        handle.commands.send(SessionCommand::Interrupt).await.expect("interrupt");
+        let events = until(&handle, is_turn_end).await;
+        assert!(errors(&events).is_empty(), "{events:?}");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, AgentEvent::MessageRead { message_id } if message_id == "u2")),
+            "{events:?}"
+        );
+        assert!(done_texts(&events).last().is_some_and(|t| t.contains("(turn 2)")), "{events:?}");
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn interrupt_while_waiting_for_permission_cancels_it() {
     let adapter = adapter();

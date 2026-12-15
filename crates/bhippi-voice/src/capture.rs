@@ -120,6 +120,21 @@ pub fn default_moved(open_id: Option<&str>, default_id: Option<&str>) -> bool {
     matches!((open_id, default_id), (Some(open), Some(now)) if open != now)
 }
 
+/// The microphone to use when none is chosen: the Windows default, or when
+/// Windows names no default (only a "communications" default is set, as with
+/// some headsets, or the answer is briefly empty while devices change) the
+/// first input device there is. Asked twice, a moment apart, before giving up:
+/// "no microphone was found" used to show on PCs whose microphone worked.
+fn usable_input(host: &cpal::Host) -> Option<cpal::Device> {
+    let find = || {
+        host.default_input_device().or_else(|| host.input_devices().ok().and_then(|mut d| d.next()))
+    };
+    find().or_else(|| {
+        std::thread::sleep(Duration::from_millis(200));
+        find()
+    })
+}
+
 /// The Windows default input device's id, without opening it.
 pub fn default_input_id() -> Option<String> {
     let device = cpal::default_host().default_input_device()?;
@@ -166,7 +181,7 @@ impl Mic {
         let on_default = chosen.is_none();
         let device = match chosen {
             Some(device) => device,
-            None => host.default_input_device().ok_or(VoiceError::NoMicrophone)?,
+            None => usable_input(&host).ok_or(VoiceError::NoMicrophone)?,
         };
         let id = device.id().ok().map(|id| id.to_string());
         let name = device
@@ -219,7 +234,10 @@ fn errors(
 
 /// The default input device's name, without opening it.
 pub fn default_device_name() -> Option<String> {
-    let device = cpal::default_host().default_input_device()?;
+    let host = cpal::default_host();
+    let device = host
+        .default_input_device()
+        .or_else(|| host.input_devices().ok().and_then(|mut d| d.next()))?;
     device.description().ok().map(|d| d.name().to_string())
 }
 

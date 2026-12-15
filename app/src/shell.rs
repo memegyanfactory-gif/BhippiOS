@@ -149,6 +149,7 @@ pub struct Shell {
     /// The New project dialog, while open.
     new_project: Option<new_project::NewProjectDialog>,
     error: Option<SharedString>,
+    error_timer: crate::notice::NoticeTimer,
     /// The Orchestrator bubble (double-tap Ctrl).
     orchestrator: orchestrator::OrchestratorState,
     /// Voice: the mic, wake word and dictation (Settings › Voice).
@@ -292,6 +293,7 @@ impl Shell {
             projects_root: PathBuf::from(DEFAULT_PROJECTS_ROOT),
             new_project: None,
             error: None,
+            error_timer: Default::default(),
             orchestrator: orchestrator::OrchestratorState::default(),
             voice: voice_ui::VoiceState::default(),
             computer: computer::ComputerState::default(),
@@ -541,6 +543,20 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         bhippi_ui::render_stats::count("shell");
+        // A new error notice leaves by itself after a few seconds.
+        if let Some((generation, stay)) = self.error_timer.track(self.error.as_ref()) {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(stay).await;
+                this.update(cx, |this, cx| {
+                    if this.error_timer.is_current(generation) {
+                        this.error = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         let perf = crate::perf::enabled();
         if perf {
             crate::perf::render_started();
@@ -696,6 +712,7 @@ impl Shell {
                         .shadow_lg()
                         .text_size(px(TEXT_UI))
                         .cursor_pointer()
+                        .child(icon(Icon::AlertCircle).size(px(15.)).text_color(glass::danger()))
                         .child(div().text_color(glass::danger()).child(message))
                         .child(icon(Icon::Close).size(px(14.)).text_color(glass::faint()))
                         .on_click(cx.listener(|this, _, _, cx| {

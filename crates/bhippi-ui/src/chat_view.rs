@@ -233,6 +233,10 @@ pub enum ChatDemo {
     ComputerStopped,
     /// The same after the user pressed Allow again: the notice settled.
     ComputerAllowed,
+    /// An image being made: the "Generating image" card, 38 s in.
+    ImageGenerating,
+    /// Four images asked for in one call: four tiles.
+    ImagesGenerating,
     /// Two finished turns; the newest message's action row shown (as on hover).
     MessageActions,
     /// The same with its Rewind menu open.
@@ -332,6 +336,9 @@ pub enum ChatViewEvent {
     /// side view (its changes, for an edit).
     OpenFile(crate::file_cards::FileCard),
     RevealFile(String),
+    /// Something the user asked for failed (a copy could not be saved): the
+    /// host shows it as a notice.
+    Notice(String),
     /// A thumbnail was clicked: the full-screen viewer over the app window
     /// on every image of the chat, at `index`.
     OpenImage {
@@ -508,7 +515,7 @@ pub struct ChatView {
     /// The transcript's width at the last layout (0 before the first).
     transcript_w: f32,
     measured_width: Rc<Cell<f32>>,
-    image_jobs: HashMap<String, Instant>,
+    image_jobs: HashMap<String, media::Job>,
     /// Keep the newest content in view; cleared when the user scrolls up.
     following: bool,
     user_scrolled: Rc<Cell<bool>>,
@@ -855,43 +862,63 @@ impl ChatView {
                 cx.notify();
             }))
             .children(
-                [(Icon::FileText, "Open", false), (Icon::FolderOpen, "Show in Folder", true)]
-                    .into_iter()
-                    .map(|(symbol, label, reveal)| {
-                        let path = path.clone();
-                        div()
-                            .id(label)
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_2()
-                            .h(px(30.))
-                            .rounded(px(RADIUS_SM))
-                            .cursor_pointer()
-                            .text_size(px(TEXT_UI))
-                            .text_color(theme.text)
-                            .hover(move |s| s.bg(hover))
-                            .child(icon(symbol).size(px(15.)).text_color(theme.text_muted))
-                            .child(label)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.file_menu = None;
-                                if reveal {
-                                    // In full, from the folder this chat shows
-                                    // it from: the host finds the same file.
-                                    let full = crate::file_cards::resolve_path(
-                                        &path,
-                                        this.folder.as_deref(),
-                                    );
-                                    cx.emit(ChatViewEvent::RevealFile(
-                                        full.to_string_lossy().into_owned(),
-                                    ));
-                                } else {
-                                    cx.emit(ChatViewEvent::OpenFile(Self::link_card(path.clone())));
-                                }
-                                cx.notify();
-                            }))
-                    }),
+                [
+                    (Icon::FileText, "Open", 0),
+                    (Icon::FolderOpen, "Show in Folder", 1),
+                    (Icon::Download, "Save As…", 2),
+                ]
+                .into_iter()
+                // A copy can only be made of a file that is on this PC.
+                .filter(|(_, _, action)| {
+                    *action != 2
+                        || crate::file_cards::resolve_path(path, self.folder.as_deref()).is_file()
+                })
+                .map(|(symbol, label, action)| {
+                    let reveal = action == 1;
+                    let path = path.clone();
+                    div()
+                        .id(label)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .h(px(30.))
+                        .rounded(px(RADIUS_SM))
+                        .cursor_pointer()
+                        .text_size(px(TEXT_UI))
+                        .text_color(theme.text)
+                        .hover(move |s| s.bg(hover))
+                        .child(icon(symbol).size(px(15.)).text_color(theme.text_muted))
+                        .child(label)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.file_menu = None;
+                            if action == 2 {
+                                let full =
+                                    crate::file_cards::resolve_path(&path, this.folder.as_deref());
+                                let saving = crate::save_as::save_copy(full, cx);
+                                cx.spawn(async move |this, cx| {
+                                    if let Some(Err(why)) = saving.await {
+                                        let _ = this.update(cx, |_, cx| {
+                                            cx.emit(ChatViewEvent::Notice(why));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            } else if reveal {
+                                // In full, from the folder this chat shows
+                                // it from: the host finds the same file.
+                                let full =
+                                    crate::file_cards::resolve_path(&path, this.folder.as_deref());
+                                cx.emit(ChatViewEvent::RevealFile(
+                                    full.to_string_lossy().into_owned(),
+                                ));
+                            } else {
+                                cx.emit(ChatViewEvent::OpenFile(Self::link_card(path.clone())));
+                            }
+                            cx.notify();
+                        }))
+                }),
             );
         Some(
             div()
@@ -1429,6 +1456,8 @@ impl ChatView {
             ChatDemo::AppsHeadless => events.extend(demo::apps_turn(now)),
             ChatDemo::Permissions => events.extend(demo::permissions_turn(now)),
             ChatDemo::ComputerStopped => events.extend(demo::computer_stopped_turn(now)),
+            ChatDemo::ImageGenerating => events.extend(demo::image_turn(now, 1)),
+            ChatDemo::ImagesGenerating => events.extend(demo::image_turn(now, 4)),
             ChatDemo::ComputerAllowed => {
                 events.extend(demo::computer_stopped_turn(now));
                 events.push((AgentEvent::ComputerAllowed, now));

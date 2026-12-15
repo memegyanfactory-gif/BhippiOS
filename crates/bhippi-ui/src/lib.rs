@@ -41,6 +41,7 @@ pub mod logos;
 pub mod markdown;
 pub mod motion;
 pub mod render_stats;
+pub mod save_as;
 pub mod scrollbar;
 pub mod slash;
 pub mod status;

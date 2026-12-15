@@ -198,7 +198,14 @@ fn synthetic_history(count: usize) -> Vec<AgentEvent> {
 
 pub fn run(window: WindowHandle<Shell>, store: SharedStore, data_dir: PathBuf, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let report = bench(window, &store, &data_dir, cx).await;
+        let what = std::env::var("BHIPPI_PERF_WHAT").unwrap_or_default();
+        let report = if what == "files" {
+            bench_files(window, &data_dir, cx).await
+        } else if what == "e2e" {
+            bench_e2e(window, &data_dir, cx).await
+        } else {
+            bench(window, &store, &data_dir, cx).await
+        };
         let ok = report.get("error").is_none();
         println!("PERF {report}");
         EXIT_CODE.store(if ok { 0 } else { 1 }, Ordering::SeqCst);
@@ -206,6 +213,340 @@ pub fn run(window: WindowHandle<Shell>, store: SharedStore, data_dir: PathBuf, c
         let _ = window.update(cx, |_, window, _| window.remove_window());
     })
     .detach();
+}
+
+/// `BHIPPI_PERF_WHAT=files`: the Files pane on a real folder.
+///
+/// `BHIPPI_PERF_DIR` is the folder shown (a plain folder, not a git
+/// repository) and `BHIPPI_PERF_FILES` the files to open in it, separated by
+/// `;`. Each file is timed while it opens (`open N`), while it sits still
+/// (`still N`) and while it is scrolled down 120 px every 16 ms (`scroll N`);
+/// then two folders of the tree are opened and closed (`tree`).
+async fn bench_files(
+    window: WindowHandle<Shell>,
+    data_dir: &std::path::Path,
+    cx: &mut AsyncApp,
+) -> serde_json::Value {
+    let executor = cx.background_executor().clone();
+    let timer = move |ms| executor.timer(Duration::from_millis(ms));
+    timer(400).await;
+    let dir = std::env::var("BHIPPI_PERF_DIR")
+        .map_or_else(|_| data_dir.join("Perf Project"), PathBuf::from);
+    let _ = std::fs::create_dir_all(&dir);
+    let files: Vec<String> = std::env::var("BHIPPI_PERF_FILES")
+        .unwrap_or_default()
+        .split(';')
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
+        .collect();
+    let made = ws(window, cx, |w, window, cx| {
+        w.set_default_agent(DEMO_AGENT);
+        let project = w.add_project(&dir.to_string_lossy(), window, cx)?;
+        w.create_chat(&project.id, OpenMode::Split, window, cx).map(|c| c.id)
+    });
+    let Ok(Some(_)) = made else {
+        return serde_json::json!({ "error": "could not create the project and chat" });
+    };
+    let _ = window.update(cx, |_, window, _| window.on_next_frame(tick));
+    timer(600).await;
+
+    set_phase(Some("pane opens"));
+    let _ = ws(window, cx, |w, window, cx| {
+        w.show_panel(crate::workspace::PaneTab::Files, window, cx);
+    });
+    timer(2500).await;
+    set_phase(None);
+
+    let mut shown = Vec::new();
+    for (ix, file) in files.iter().enumerate() {
+        let name =
+            |what: &str| -> &'static str { Box::leak(format!("{what} {ix}").into_boxed_str()) };
+        set_phase(Some(name("open")));
+        let _ = ws(window, cx, |w, window, cx| w.open_file(file, window, cx));
+        timer(2500).await;
+        set_phase(Some(name("still")));
+        timer(1500).await;
+        set_phase(Some(name("scroll")));
+        let end = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < end {
+            let _ = ws(window, cx, |w, _, cx| w.perf_scroll_file(120., cx));
+            timer(16).await;
+        }
+        set_phase(None);
+        shown.push(serde_json::json!({ "n": ix, "file": file }));
+        timer(200).await;
+    }
+
+    set_phase(Some("tree"));
+    let folders: Vec<String> = std::env::var("BHIPPI_PERF_FOLDERS")
+        .unwrap_or_default()
+        .split(';')
+        .filter(|f| !f.is_empty())
+        .map(str::to_string)
+        .collect();
+    for round in 0..20 {
+        if let Some(folder) = folders.get(round % folders.len().max(1)) {
+            let _ = ws(window, cx, |w, _, cx| w.perf_toggle_folder(folder, cx));
+        }
+        timer(120).await;
+    }
+    set_phase(None);
+
+    serde_json::json!({
+        "build": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "version": env!("CARGO_PKG_VERSION"),
+        "files": shown,
+        "phases": report(),
+    })
+}
+
+/// `BHIPPI_PERF_WHAT=e2e`: a real piece of work with real agents, start to
+/// finish, the way a user would do it: a new project folder, a chat, one
+/// message asking for a small web page, then waiting for the agent to finish.
+///
+/// `BHIPPI_PERF_AGENTS` names the agents to try, separated by `;` (the ids
+/// are printed first as `AGENTS …`). Each spends its signed-in account's
+/// usage. For each one the report says how long the first sign of life and
+/// the whole turn took, what the chat holds (messages, tools, the task list,
+/// errors), which files exist afterwards, and the frame times meanwhile.
+async fn bench_e2e(
+    window: WindowHandle<Shell>,
+    data_dir: &std::path::Path,
+    cx: &mut AsyncApp,
+) -> serde_json::Value {
+    use bhippi_ui::TranscriptItem as Item;
+    let executor = cx.background_executor().clone();
+    let timer = move |ms| executor.timer(Duration::from_millis(ms));
+    timer(1500).await;
+    let known = ws(window, cx, |w, _, _| {
+        w.agents().iter().map(|a| (a.id.clone(), a.display_name.clone())).collect::<Vec<_>>()
+    })
+    .unwrap_or_default();
+    println!("AGENTS {known:?}");
+    let wanted: Vec<String> = std::env::var("BHIPPI_PERF_AGENTS")
+        .unwrap_or_default()
+        .split(';')
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
+        .collect();
+    let minutes: u64 =
+        std::env::var("BHIPPI_PERF_MINUTES").ok().and_then(|v| v.parse().ok()).unwrap_or(6);
+    let prompt = std::env::var("BHIPPI_PERF_PROMPT").unwrap_or_else(|_| {
+        "Build a small to-do list web page in this folder: index.html, style.css and app.js \
+         (add a task, tick it done, delete it, kept in localStorage). Write a task list for \
+         yourself first and keep it up to date as you go. Do not ask me anything; when the \
+         three files are written, say in two lines what you made."
+            .to_string()
+    });
+    let _ = window.update(cx, |_, window, _| window.on_next_frame(tick));
+
+    let mut runs = Vec::new();
+    for agent in &wanted {
+        if !known.iter().any(|(id, _)| id == agent) {
+            runs.push(serde_json::json!({ "agent": agent, "error": "no such agent in this app" }));
+            continue;
+        }
+        let dir = data_dir.join(format!("Todo Page {agent}"));
+        let _ = std::fs::create_dir_all(&dir);
+        let made = ws(window, cx, |w, window, cx| {
+            w.set_default_agent(agent);
+            // The run cannot answer permission cards: the agent may write freely
+            // in its own throwaway folder.
+            w.set_default_mode(bhippi_protocol::PermissionMode::FullAuto);
+            let project = w.add_project(&dir.to_string_lossy(), window, cx)?;
+            let chat = w.create_chat(&project.id, OpenMode::Replace, window, cx)?;
+            Some(chat.id)
+        });
+        let Ok(Some(chat)) = made else {
+            let error = ws(window, cx, |w, _, _| w.error().map(str::to_string)).ok().flatten();
+            runs.push(serde_json::json!({ "agent": agent, "error": "no chat", "shown": error }));
+            continue;
+        };
+        let phase: &'static str = Box::leak(format!("e2e {agent}").into_boxed_str());
+        set_phase(Some(phase));
+        let started = Instant::now();
+        let sent = ws(window, cx, |w, _, _| w.send_message(&chat, prompt.clone())).unwrap_or(false);
+        let deadline = started + Duration::from_secs(minutes * 60);
+        let (mut first_sign, mut first_text, mut first_plan) = (None, None, None);
+        // A second message, sent while the agent works (`BHIPPI_PERF_STEER`).
+        let steer = std::env::var("BHIPPI_PERF_STEER").ok().filter(|s| !s.is_empty());
+        let (mut steered_at, mut read_at) = (None, None);
+        let mut seen_running = false;
+        let mut status = ChatStatus::Idle;
+        loop {
+            timer(250).await;
+            let now = ws(window, cx, |w, _, cx| {
+                let status =
+                    w.chats().iter().find(|c| c.id == chat).map_or(ChatStatus::Error, |c| c.status);
+                let (mut items, mut text, mut plan) = (0, false, false);
+                if let Some(view) = w.chat_view(&chat) {
+                    for item in view.read(cx).transcript().items() {
+                        match item {
+                            Item::User(_) => {}
+                            Item::Assistant(m) => {
+                                items += 1;
+                                text |= !m.text.is_empty();
+                            }
+                            Item::Plan(_) => {
+                                items += 1;
+                                plan = true;
+                            }
+                            _ => items += 1,
+                        }
+                    }
+                }
+                let read = w.chat_view(&chat).is_some_and(|view| {
+                    view.read(cx).transcript().items().iter().any(|item| match item {
+                        Item::User(m) => m.mid_turn && m.read,
+                        _ => false,
+                    })
+                });
+                (status, items, text, plan, read)
+            });
+            let Ok((now_status, items, text, plan, read)) = now else { break };
+            status = now_status;
+            let at = started.elapsed().as_secs_f32();
+            if items > 0 && first_sign.is_none() {
+                first_sign = Some(at);
+            }
+            if text && first_text.is_none() {
+                first_text = Some(at);
+            }
+            if plan && first_plan.is_none() {
+                first_plan = Some(at);
+            }
+            let running = matches!(status, ChatStatus::Running | ChatStatus::Queued);
+            seen_running |= running;
+            if read && read_at.is_none() {
+                read_at = Some(at);
+            }
+            // Once it has started working (two things in the chat).
+            if let Some(text) = &steer
+                && steered_at.is_none()
+                && running
+                && items >= 2
+            {
+                let text = text.clone();
+                let _ = ws(window, cx, |w, _, _| w.steer_message(&chat, text, Vec::new(), false));
+                steered_at = Some(at);
+            }
+            if (seen_running && !running) || Instant::now() > deadline {
+                break;
+            }
+            // Never started at all (not signed in, the program is missing).
+            if !seen_running && started.elapsed() > Duration::from_secs(45) {
+                break;
+            }
+        }
+        let seconds = started.elapsed().as_secs_f32();
+        set_phase(None);
+        let chat_now = ws(window, cx, |w, _, cx| {
+            let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+            let (mut plan, mut errors, mut last, mut tools) =
+                (Vec::new(), Vec::new(), String::new(), Vec::new());
+            if let Some(view) = w.chat_view(&chat) {
+                for item in view.read(cx).transcript().items() {
+                    let kind = match item {
+                        Item::User(_) => "user",
+                        Item::Assistant(m) => {
+                            if !m.text.is_empty() {
+                                last = m.text.to_string();
+                            }
+                            "assistant"
+                        }
+                        Item::Thinking(_) => "thinking",
+                        Item::Tool(tool) => {
+                            tools.push(format!("{tool:?}").chars().take(1500).collect::<String>());
+                            "tool"
+                        }
+                        Item::Approval(_) => "approval",
+                        Item::Question(_) => "question",
+                        Item::PlanReview(_) => "plan review",
+                        Item::Plan(items) => {
+                            plan = items
+                                .iter()
+                                .map(|i| format!("{:?}: {}", i.status, i.content))
+                                .collect();
+                            "task list"
+                        }
+                        Item::Error(e) => {
+                            errors.push(format!("{e:?}"));
+                            "error"
+                        }
+                        Item::AccountNotice(n) => {
+                            errors.push(format!("{n:?}"));
+                            "account notice"
+                        }
+                        _ => "other",
+                    };
+                    *counts.entry(kind).or_default() += 1;
+                }
+            }
+            let browser = w.is_panel_visible(crate::workspace::PaneTab::Browser);
+            let texts: Vec<String> = w
+                .chat_view(&chat)
+                .map(|view| {
+                    view.read(cx)
+                        .transcript()
+                        .items()
+                        .iter()
+                        .filter_map(|item| match item {
+                            Item::Assistant(m) => Some(m.text.chars().take(160).collect()),
+                            _ => None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            (counts, plan, errors, last, tools, w.error().map(str::to_string), browser, texts)
+        });
+        let (counts, plan, errors, last, tools, shown, browser, texts) =
+            chat_now.unwrap_or_default();
+        let mut files: Vec<String> = std::fs::read_dir(&dir)
+            .map(|d| {
+                d.flatten()
+                    .filter(|e| e.path().is_file())
+                    .map(|e| {
+                        let size = e.metadata().map_or(0, |m| m.len());
+                        format!("{} ({size} bytes)", e.file_name().to_string_lossy())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        let round1 = |v: Option<f32>| v.map(|v| (f64::from(v) * 10.).round() / 10.);
+        let run = serde_json::json!({
+            "agent": agent,
+            "sent": sent,
+            "started": seen_running,
+            "finalStatus": format!("{status:?}"),
+            "seconds": round1(Some(seconds)),
+            "firstSignSeconds": round1(first_sign),
+            "firstTextSeconds": round1(first_text),
+            "firstTaskListSeconds": round1(first_plan),
+            "midTurnSentSeconds": round1(steered_at),
+            "midTurnReadSeconds": round1(read_at),
+            "items": counts,
+            "toolCalls": tools.len(),
+            "tools": tools,
+            "taskList": plan,
+            "errors": errors,
+            "errorBar": shown,
+            "browserPaneOpen": browser,
+            "chatTexts": texts,
+            "lastReply": last.chars().take(400).collect::<String>(),
+            "files": files,
+        });
+        println!("RUN {run}");
+        runs.push(run);
+        timer(1000).await;
+    }
+    serde_json::json!({
+        "build": if cfg!(debug_assertions) { "debug" } else { "release" },
+        "version": env!("CARGO_PKG_VERSION"),
+        "agents": known,
+        "runs": runs,
+        "phases": report(),
+    })
 }
 
 async fn bench(

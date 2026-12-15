@@ -699,6 +699,7 @@ fn subscribe(
             ChatViewEvent::OpenChat { chat_id } => eprintln!("open chat: {chat_id}"),
             ChatViewEvent::OpenTask { task_id } => eprintln!("open task: {task_id}"),
             ChatViewEvent::RevealFile(path) => eprintln!("show in folder: {path}"),
+            ChatViewEvent::Notice(why) => eprintln!("notice: {why}"),
             ChatViewEvent::OpenFile(card) => eprintln!("open file: {}", card.path),
             ChatViewEvent::OpenImage { images, index } => {
                 eprintln!("open image {index} of {}", images.len())

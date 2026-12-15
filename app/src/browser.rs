@@ -244,6 +244,20 @@ fn start_mcp(
 pub enum BrowserViewEvent {
     /// An agent's site prompt or a download is waiting: show the browser.
     NeedsAttention,
+    /// An agent opened a tab or went to another page: show the browser, so
+    /// the user sees what it does there.
+    AgentBrowsing,
+}
+
+/// Whether an agent opened a tab or moved one of its tabs to another page
+/// since `before` (each tab's id and address then). Blank pages do not count.
+fn agent_moved(before: &[(bhippi_browser::TabId, String)], now: &[TabInfo]) -> bool {
+    now.iter().any(|tab| {
+        matches!(tab.owner, bhippi_browser::TabOwner::Agent { .. })
+            && !tab.url.is_empty()
+            && !tab.url.starts_with("about:")
+            && before.iter().find(|(id, _)| *id == tab.id).is_none_or(|(_, url)| *url != tab.url)
+    })
 }
 
 pub struct BrowserView {
@@ -338,7 +352,11 @@ impl BrowserView {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        let before: Vec<_> = self.tabs.iter().map(|t| (t.id, t.url.clone())).collect();
         self.tabs = self.host.tabs();
+        if agent_moved(&before, &self.tabs) {
+            cx.emit(BrowserViewEvent::AgentBrowsing);
+        }
         self.active = self.host.active();
         let asked_before = self.attention_ids();
         self.prompts = self.host.sites().prompts();
@@ -1015,5 +1033,47 @@ fn address_text(url: &str) -> String {
         String::new()
     } else {
         url.to_string()
+    }
+}
+
+#[cfg(test)]
+mod agent_moved_tests {
+    use super::*;
+    use bhippi_browser::TabOwner;
+
+    fn tab(id: TabId, owner: TabOwner, url: &str) -> TabInfo {
+        TabInfo {
+            id,
+            owner,
+            title: String::new(),
+            url: url.to_string(),
+            loading: false,
+            can_go_back: false,
+            can_go_forward: false,
+            loads: 0,
+            notice: None,
+            error: None,
+            failed: None,
+            hidden: false,
+        }
+    }
+
+    fn agent() -> TabOwner {
+        TabOwner::Agent { chat_id: "c1".into(), name: "Mercury".into() }
+    }
+
+    #[test]
+    fn the_browser_comes_up_when_an_agent_opens_or_changes_a_page() {
+        let page = "file:///C:/demo/index.html";
+        // A new agent tab on a page.
+        assert!(agent_moved(&[], &[tab(1, agent(), page)]));
+        // The same tab on the same page (a reload, a title change): no.
+        assert!(!agent_moved(&[(1, page.into())], &[tab(1, agent(), page)]));
+        // The agent went to another page in its tab.
+        assert!(agent_moved(&[(1, page.into())], &[tab(1, agent(), "https://example.com/")]));
+        // A blank tab, and anything the user does, never brings the pane up.
+        assert!(!agent_moved(&[], &[tab(1, agent(), "about:blank")]));
+        assert!(!agent_moved(&[], &[tab(1, agent(), "")]));
+        assert!(!agent_moved(&[], &[tab(2, TabOwner::User, page)]));
     }
 }

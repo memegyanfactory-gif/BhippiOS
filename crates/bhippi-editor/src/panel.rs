@@ -121,7 +121,8 @@ struct Tab {
     preview: bool,
     /// The rendered Markdown for the text version it was parsed from.
     preview_blocks: Option<(u64, std::rc::Rc<Vec<bhippi_ui::markdown::Block>>)>,
-    preview_scroll: ScrollHandle,
+    /// Where the rendered Markdown is scrolled to.
+    preview_page: bhippi_ui::markdown::PageState,
     _subscription: Option<Subscription>,
 }
 
@@ -385,7 +386,7 @@ impl EditorPanel {
             // Markdown opens rendered; a new file starts as code to write in.
             preview: !untitled && is_markdown(&abs_for_preview),
             preview_blocks: None,
-            preview_scroll: ScrollHandle::new(),
+            preview_page: bhippi_ui::markdown::PageState::new(),
             _subscription: None,
         });
         self.active = self.tabs.len() - 1;
@@ -1577,6 +1578,18 @@ impl EditorPanel {
         cx.notify();
     }
 
+    /// Scrolls the shown file down by `dy` pixels (the rendered Markdown, or
+    /// the code by whole lines).
+    pub fn scroll_shown_by(&mut self, dy: f32, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active) else { return };
+        if tab.preview && is_markdown(&tab.abs) {
+            tab.preview_page.scroll_by(dy);
+            cx.notify();
+        } else if let TabState::Open(editor) = &tab.state {
+            editor.update(cx, |e, cx| e.scroll_lines((dy / 20.).round() as isize, cx));
+        }
+    }
+
     /// Whether the active tab shows rendered Markdown.
     pub fn is_preview(&self) -> bool {
         self.tabs.get(self.active).is_some_and(|t| t.preview && is_markdown(&t.abs))
@@ -1599,10 +1612,11 @@ impl EditorPanel {
             _ => {
                 let blocks = std::rc::Rc::new(bhippi_ui::markdown::parse(&buffer.text()));
                 tab.preview_blocks = Some((version, blocks.clone()));
+                // New text: its blocks are measured again, at the same place.
+                tab.preview_page.changed(blocks.len());
                 blocks
             }
         };
-        let scroll = tab.preview_scroll.clone();
         let style = bhippi_ui::markdown::MarkdownStyle {
             theme: *theme,
             font: gpui::font(bhippi_ui::theme::FONT_UI),
@@ -1614,39 +1628,21 @@ impl EditorPanel {
             streaming: false,
             on_local_link: None,
         };
-        let bar = bhippi_ui::scrollbar::for_handle(
-            "editor-md-preview-vbar",
-            bhippi_ui::scrollbar::Axis::Vertical,
-            &scroll,
-            theme,
-            window,
-            cx,
-        );
+        // Only the blocks on screen are built, so a long file opens and
+        // scrolls as fast as a short one (U20).
+        let layout =
+            bhippi_ui::markdown::PageLayout { max_width: Some(820.), pad_x: 28., pad_y: 22. };
         Some(
-            div()
-                .relative()
-                .flex()
-                .flex_1()
-                .min_h_0()
-                .min_w_0()
-                .child(
-                    div()
-                        .id("editor-md-preview")
-                        .size_full()
-                        .overflow_y_scroll()
-                        .track_scroll(&scroll)
-                        .child(
-                            div().w_full().max_w(px(820.)).mx_auto().px(px(28.)).py(px(22.)).child(
-                                bhippi_ui::markdown::render_markdown(
-                                    "editor-md",
-                                    blocks.iter(),
-                                    &style,
-                                ),
-                            ),
-                        ),
-                )
-                .children(bar)
-                .into_any_element(),
+            bhippi_ui::markdown::markdown_page(
+                "editor-md",
+                &tab.preview_page,
+                blocks,
+                style,
+                layout,
+                window,
+                cx,
+            )
+            .into_any_element(),
         )
     }
 

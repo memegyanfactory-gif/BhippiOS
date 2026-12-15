@@ -146,12 +146,23 @@ fn config(lang: Lang) -> Option<&'static Config> {
 }
 
 /// One file's parser and tree.
+/// Parses the whole of `rope` from nothing. It takes about a second for
+/// every 6 MB, so big files do it on a background thread.
+pub fn parse_rope(lang: Lang, rope: &Rope) -> Option<Tree> {
+    let mut syntax = Syntax::new(lang);
+    syntax.reparse(rope);
+    syntax.tree
+}
+
 pub struct Syntax {
     lang: Lang,
     parser: Option<Parser>,
     tree: Option<Tree>,
     /// Edits applied to the tree since the last parse.
     stale: bool,
+    /// The first parse of a big file runs on another thread: until its
+    /// tree arrives nothing is parsed here (the text shows uncoloured).
+    waiting: bool,
 }
 
 impl Syntax {
@@ -161,7 +172,7 @@ impl Syntax {
             parser.set_language(&c.language).ok()?;
             Some(parser)
         });
-        Self { lang, parser, tree: None, stale: true }
+        Self { lang, parser, tree: None, stale: true, waiting: false }
     }
 
     pub fn lang(&self) -> Lang {
@@ -198,9 +209,28 @@ impl Syntax {
         self.stale = true;
     }
 
+    /// The tree is being made elsewhere ([`parse_rope`]): [`Syntax::reparse`]
+    /// does nothing until [`Syntax::finish`].
+    pub fn wait(&mut self) {
+        self.tree = None;
+        self.stale = true;
+        self.waiting = true;
+    }
+
+    /// The tree parsed elsewhere, for the text as it is now.
+    pub fn finish(&mut self, tree: Option<Tree>) {
+        self.stale = tree.is_none();
+        self.tree = tree;
+        self.waiting = false;
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
     /// Re-parses after edits, reusing the old tree.
     pub fn reparse(&mut self, rope: &Rope) {
-        if !self.stale {
+        if !self.stale || self.waiting {
             return;
         }
         let Some(parser) = self.parser.as_mut() else { return };

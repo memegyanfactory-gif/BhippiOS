@@ -375,6 +375,12 @@ enum TurnEnd {
     Abandoned,
 }
 
+/// Goes before a message the user sent while the agent worked.
+const STEER_NOTE: &str = "[The user sent the message below while you were working, and your \
+     running step was stopped so you could read it. Take it into account now: change or add to \
+     your task list if the work changes, then carry on with what is left of the task. Do not \
+     start over.]";
+
 #[derive(Default)]
 struct Turn {
     request: u64,
@@ -388,11 +394,22 @@ struct Segment {
     id: String,
     acp_id: Option<String>,
     text: String,
+    /// Bytes of `text` sent to the chat so far (a task list written as
+    /// text is held back: it goes to the Tasks card).
+    shown: usize,
+    /// The task list last read from `text`.
+    plan: Option<Vec<bhippi_protocol::PlanItem>>,
 }
 
 impl Segment {
     fn new(acp_id: Option<&str>) -> Self {
-        Self { id: new_id(), acp_id: acp_id.map(str::to_owned), text: String::new() }
+        Self {
+            id: new_id(),
+            acp_id: acp_id.map(str::to_owned),
+            text: String::new(),
+            shown: 0,
+            plan: None,
+        }
     }
 
     /// Whether a chunk with `acp_id` continues this segment.
@@ -461,6 +478,10 @@ pub(crate) struct Session {
     mode: PermissionMode,
     turn: Option<Turn>,
     queued: VecDeque<UserInput>,
+    /// Messages the user sent into the running turn, with their ids. ACP has
+    /// no way to add to a running prompt, so the turn is cancelled at its
+    /// next step and they go as the next prompt, with a note to carry on.
+    steers: Vec<(UserInput, String)>,
     approvals: Vec<PendingApproval>,
     calls: HashMap<u64, Call>,
     tools: HashMap<String, ToolInfo>,
@@ -475,6 +496,10 @@ pub(crate) struct Session {
     /// The app's standing guidance, sent once ahead of a new session's
     /// first prompt (ACP has no system prompt field).
     instructions: Option<String>,
+    /// The task list as last reported in this turn.
+    plan: Option<Vec<bhippi_protocol::PlanItem>>,
+    /// Calls of the agent's own task-list tool in this turn (not shown).
+    plan_tools: Vec<String>,
 }
 
 impl Session {
@@ -497,6 +522,7 @@ impl Session {
             mode: PermissionMode::Ask,
             turn: None,
             queued: VecDeque::new(),
+            steers: Vec::new(),
             approvals: Vec::new(),
             calls: HashMap::new(),
             tools: HashMap::new(),
@@ -504,6 +530,8 @@ impl Session {
             command_tasks: HashMap::new(),
             images: setup.images,
             instructions: None,
+            plan: None,
+            plan_tools: Vec::new(),
         };
         for warning in setup.warnings {
             session.warn(warning);
@@ -533,7 +561,17 @@ impl Session {
         // An unsupported or failed resume falls back to session/new. Only
         // a session we actually resumed already received the instructions.
         if opts.resume_id.as_deref() != Some(self.session_id.as_str()) {
-            self.instructions = opts.instructions.clone().filter(|text| !text.trim().is_empty());
+            // The task-list guidance names Claude Code's tools; these
+            // agents have others or none, so they get wording that also
+            // allows a list written as text (read by `plan_text`).
+            self.instructions = opts
+                .instructions
+                .as_deref()
+                .map(|text| match text.strip_prefix(bhippi_protocol::PLAN_GUIDANCE) {
+                    Some(rest) => format!("{}{rest}", crate::plan_text::GUIDE),
+                    None => text.to_string(),
+                })
+                .filter(|text| !text.trim().is_empty());
         }
     }
 
@@ -624,20 +662,46 @@ impl Session {
                 if text.is_empty() {
                     return;
                 }
-                let event = if kind == "agent_message_chunk" {
+                if kind == "agent_message_chunk" {
                     let message = turn.message(acp_id);
                     message.text.push_str(&text);
-                    AgentEvent::MessageDelta { message_id: message.id.clone(), text }
+                    // A task list written as text (agents without a
+                    // task-list tool) feeds the Tasks card and is kept out
+                    // of the chat.
+                    let mut events = Vec::new();
+                    if message.text.contains("Plan:") {
+                        let plan = crate::plan_text::parse(&message.text);
+                        if plan.is_some() && plan != message.plan {
+                            message.plan.clone_from(&plan);
+                            events.extend(plan.map(|items| AgentEvent::PlanUpdate { items }));
+                        }
+                    }
+                    let shown = crate::plan_text::shown_while_streaming(&message.text);
+                    if shown.len() > message.shown {
+                        let text = shown[message.shown..].to_owned();
+                        message.shown = shown.len();
+                        events.push(AgentEvent::MessageDelta {
+                            message_id: message.id.clone(),
+                            text,
+                        });
+                    }
+                    for event in events {
+                        if let AgentEvent::PlanUpdate { items } = &event {
+                            self.plan = Some(items.clone());
+                        }
+                        self.emit(event);
+                    }
                 } else {
                     let thought = turn.thought(acp_id);
-                    AgentEvent::ThinkingDelta { message_id: thought.id.clone(), text }
-                };
-                self.emit(event);
+                    let event = AgentEvent::ThinkingDelta { message_id: thought.id.clone(), text };
+                    self.emit(event);
+                }
             }
             "tool_call" => self.on_tool(update, true),
             "tool_call_update" => self.on_tool(update, false),
             "plan" => {
                 let items = map::plan_items(update.get("entries").unwrap_or(&Value::Null));
+                self.plan = Some(items.clone());
                 self.emit(AgentEvent::PlanUpdate { items });
             }
             "usage_update" => {
@@ -660,6 +724,21 @@ impl Session {
         let Some(id) = update.get("toolCallId").and_then(Value::as_str) else { return };
         let kind = update.get("kind").and_then(Value::as_str);
         let title = update.get("title").and_then(Value::as_str);
+        // The agent's own task-list tool: its list goes to the Tasks card,
+        // and the call is not shown as a step in the chat.
+        if self.plan_tools.iter().any(|t| t == id) {
+            return;
+        }
+        if !self.tools.contains_key(id)
+            && let Some(items) = update
+                .get("rawInput")
+                .and_then(|input| crate::plan_text::from_tool(title.unwrap_or_default(), input))
+        {
+            self.plan_tools.push(id.to_owned());
+            self.plan = Some(items.clone());
+            self.emit(AgentEvent::PlanUpdate { items });
+            return;
+        }
         let open = self.open_tools.iter().any(|t| t == id);
         let known = self.tools.contains_key(id);
 
@@ -715,6 +794,10 @@ impl Session {
                     for (path, change) in content.map(map::diff_changes).unwrap_or_default() {
                         self.emit(AgentEvent::FileChanged { path, change });
                     }
+                }
+                // A step ended: the moment to hand over a message that waits.
+                if !self.steers.is_empty() && self.open_tools.is_empty() {
+                    self.cancel_turn();
                 }
             }
             _ => {
@@ -840,11 +923,24 @@ impl Session {
 
     fn on_command(&mut self, command: SessionCommand) {
         match command {
-            SessionCommand::Send(input) | SessionCommand::Steer { input, .. } => {
+            SessionCommand::Send(input) => {
                 if self.turn.is_some() {
                     self.queued.push_back(input);
                 } else {
                     self.start_turn(input);
+                }
+            }
+            SessionCommand::Steer { input, message_id, now } => {
+                if self.turn.is_none() {
+                    self.emit(AgentEvent::MessageRead { message_id });
+                    self.start_turn(input);
+                    return;
+                }
+                self.steers.push((input, message_id));
+                // Between steps (no tool running) or asked for now: break in.
+                // Otherwise the running tool finishes first (`on_tool`).
+                if now || self.open_tools.is_empty() {
+                    self.cancel_turn();
                 }
             }
             SessionCommand::Approve { approval_id, decision } => {
@@ -866,8 +962,12 @@ impl Session {
             SessionCommand::Answer { .. } => {}
             // Plan approvals are Claude Code's.
             SessionCommand::DecidePlan { .. } => {}
+            // With a message waiting this is "Send now": the step stops and
+            // the agent reads the message, then carries on.
             SessionCommand::Interrupt => {
-                self.queued.clear();
+                if self.steers.is_empty() {
+                    self.queued.clear();
+                }
                 self.cancel_turn();
             }
             // This protocol has no background tasks to stop.
@@ -888,6 +988,8 @@ impl Session {
     }
 
     fn start_turn(&mut self, input: UserInput) {
+        self.plan = None;
+        self.plan_tools.clear();
         let mut prompt = Vec::new();
         if let Some(text) = self.instructions.take() {
             prompt.push(json!({ "type": "text", "text": guidance_block(&text) }));
@@ -946,8 +1048,10 @@ impl Session {
 
     fn finish_messages(&mut self, turn: Turn) {
         for message in turn.messages {
-            if !message.text.is_empty() {
-                self.emit(AgentEvent::MessageDone { message_id: message.id, text: message.text });
+            let text = crate::plan_text::without_plan(&message.text);
+            // Nothing but a task list, and none of it was shown: no message.
+            if !text.is_empty() || message.shown > 0 {
+                self.emit(AgentEvent::MessageDone { message_id: message.id, text });
             }
         }
     }
@@ -964,6 +1068,28 @@ impl Session {
             self.end_command_task(&tool_call_id, TaskStatus::Stopped);
             self.emit(AgentEvent::ToolEnd { tool_call_id, ok: false, output: None });
         }
+        // Messages sent into the turn go on at once, as one prompt: the chat
+        // stays running, and the task list is kept for the agent to change.
+        let failed = matches!(&end, TurnEnd::Answered(Err(_))) && !cancelled;
+        if !self.steers.is_empty() && !failed {
+            if let TurnEnd::Answered(Ok(result)) = &end
+                && let Some(usage) = map::usage_from_prompt(result)
+            {
+                self.emit(usage);
+            }
+            let plan = self.plan.take();
+            let mut texts = Vec::new();
+            let mut files = Vec::new();
+            for (input, message_id) in std::mem::take(&mut self.steers) {
+                self.emit(AgentEvent::MessageRead { message_id });
+                texts.push(input.text);
+                files.extend(input.files);
+            }
+            let text = format!("{STEER_NOTE}\n\n{}", texts.join("\n\n"));
+            self.start_turn(UserInput { text, files, ..Default::default() });
+            self.plan = plan;
+            return;
+        }
         match end {
             TurnEnd::Answered(Ok(result)) => {
                 if let Some(usage) = map::usage_from_prompt(&result) {
@@ -977,6 +1103,11 @@ impl Session {
                 };
                 if let Some(why) = stop {
                     self.warn(format!("{} stopped: it {why}.", self.name));
+                } else if !cancelled
+                    && let Some(items) = self.plan.as_deref().and_then(crate::plan_text::settled)
+                {
+                    // It finished without the last update of its list.
+                    self.emit(AgentEvent::PlanUpdate { items });
                 }
                 self.status(ChatStatus::Idle);
             }

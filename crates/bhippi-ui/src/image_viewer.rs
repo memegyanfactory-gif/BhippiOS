@@ -51,6 +51,10 @@ pub struct ImageViewer {
     focus: FocusHandle,
     /// "Copied" shows for a moment after Copy image.
     copied: Option<Instant>,
+    /// After Save as…: saved (shown for a moment) or why it failed.
+    saved: Option<Result<(), String>>,
+    /// The right-click menu on the picture, at this point.
+    menu: Option<Point<Pixels>>,
 }
 
 impl EventEmitter<ImageViewerEvent> for ImageViewer {}
@@ -79,6 +83,8 @@ impl ImageViewer {
             drag: None,
             focus: cx.focus_handle(),
             copied: None,
+            saved: None,
+            menu: None,
         }
     }
 
@@ -160,6 +166,30 @@ impl ImageViewer {
         }
     }
 
+    /// Save as…: a copy wherever the user picks in the system dialog.
+    fn save_as(&mut self, cx: &mut Context<Self>) {
+        let Some(image) = self.current() else { return };
+        let saving = crate::save_as::save_copy(image.path.clone(), cx);
+        cx.spawn(async move |this, cx| {
+            // Closing the dialog changes nothing.
+            let Some(result) = saving.await else { return };
+            let failed = result.is_err();
+            this.update(cx, |this, cx| {
+                this.saved = Some(result.map(|_| ()));
+                cx.notify();
+            })
+            .ok();
+            let stay = if failed { 6000 } else { 1800 };
+            cx.background_executor().timer(Duration::from_millis(stay)).await;
+            this.update(cx, |this, cx| {
+                this.saved = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn open_folder(&self) {
         let Some(image) = self.current() else { return };
         let path = &image.path;
@@ -192,6 +222,7 @@ impl ImageViewer {
             "-" => self.zoom_by(0.8, center, center),
             "0" => self.reset_zoom(),
             "c" if event.keystroke.modifiers.control => self.copy(cx),
+            "s" if event.keystroke.modifiers.control => self.save_as(cx),
             _ => return,
         }
         cx.stop_propagation();
@@ -306,7 +337,17 @@ impl Render for ImageViewer {
                         MouseButton::Left,
                         cx.listener(|this, event: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
+                            this.menu = None;
                             this.drag = Some((event.position, this.offset));
+                        }),
+                    )
+                    // A right click: Save as…, Copy, Open folder.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.menu = Some(event.position);
+                            cx.notify();
                         }),
                     )
                     .child(
@@ -330,6 +371,7 @@ impl Render for ImageViewer {
 
         // Top right: actions and close.
         let copied = self.copied.is_some();
+        let saved = self.saved.clone();
         let path = current.as_ref().map(|c| c.path.clone());
         let top_bar = div()
             .absolute()
@@ -355,6 +397,25 @@ impl Render for ImageViewer {
                     .on_click(cx.listener(|this, _, _, cx| {
                         cx.stop_propagation();
                         this.copy(cx);
+                    })),
+                )
+                .child(
+                    text_button(
+                        "image-viewer-save",
+                        match &saved {
+                            Some(Ok(())) => Icon::Check,
+                            Some(Err(_)) => Icon::AlertCircle,
+                            None => Icon::Download,
+                        },
+                        match &saved {
+                            Some(Ok(())) => "Saved",
+                            Some(Err(_)) => "Could not save",
+                            None => "Save as…",
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.save_as(cx);
                     })),
                 )
                 .child(
@@ -508,6 +569,70 @@ impl Render for ImageViewer {
             .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
             .child(picture)
             .child(top_bar)
+            .children(self.menu.map(|at| {
+                let row = |id: &'static str, glyph: Icon, label: &'static str| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .h(px(30.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .text_size(px(TEXT_UI))
+                        .text_color(white(0.92))
+                        .hover(|s| s.bg(white(0.14)))
+                        .child(icon(glyph).size(px(ICON_SM)).text_color(white(0.7)))
+                        .child(label)
+                };
+                gpui::deferred(
+                    gpui::anchored().position(at).snap_to_window_with_margin(px(8.)).child(
+                        div()
+                            .id("image-viewer-menu")
+                            .occlude()
+                            .flex()
+                            .flex_col()
+                            .w(px(180.))
+                            .p(px(4.))
+                            .rounded(px(RADIUS))
+                            .border_1()
+                            .border_color(white(0.14))
+                            .bg(gpui::rgb(0x1b1d21))
+                            .shadow_md()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                this.menu = None;
+                                cx.notify();
+                            }))
+                            .child(row("image-menu-save", Icon::Download, "Save as…").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.menu = None;
+                                    this.save_as(cx);
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(row("image-menu-copy", Icon::Copy, "Copy image").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.menu = None;
+                                    this.copy(cx);
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(row("image-menu-folder", Icon::Folder, "Open folder").on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.menu = None;
+                                    this.open_folder();
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+                )
+                .with_priority(2)
+            }))
             .children(arrows.into_iter().flatten())
             .child(bottom);
         deferred(anchored().position(point(px(0.), px(0.))).child(root)).with_priority(100)

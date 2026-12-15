@@ -51,102 +51,431 @@ fn image_tool(kind: ToolKind, title: &str, input: Option<&str>) -> bool {
     ) || (matches!(lower.as_str(), "exec" | "functions.exec" | "functions: exec")
         && input.is_some_and(|s| s.contains("tools.image_gen__imagegen(")))
 }
-fn percent(output: &str, elapsed: f32) -> String {
-    for token in output.split_whitespace().rev().take(12) {
-        if let Some(n) = token
-            .trim_end_matches([',', '.', ')'])
-            .strip_suffix('%')
-            .and_then(|v| v.parse::<u8>().ok())
-            .filter(|&v| v <= 100)
-        {
-            return format!("{}%", n.min(99));
+/// What a running tool is making, when it is a picture or a video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Making {
+    Image,
+    Video,
+}
+
+impl Making {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Image => "Generating image",
+            Self::Video => "Generating video",
         }
     }
-    let estimate = (1. + 95. * elapsed / (elapsed + 34.)) as u8;
-    format!("≈{estimate}%")
+
+    /// How long one usually takes when nothing better is known (seconds).
+    fn default_seconds(self) -> f32 {
+        match self {
+            Self::Image => 40.,
+            Self::Video => 150.,
+        }
+    }
 }
-fn generating(start: Instant, output: &str) -> Div {
-    let dots = gpui::canvas(
+
+/// An image or video being made by a tool call.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Job {
+    start: Instant,
+    /// When the tool started, as recorded with its event (ms).
+    at: Option<i64>,
+    making: Making,
+}
+
+/// Whether a tool call makes an image or a video: an agent's own generation
+/// tool, or other software driven through a command or its tools (ComfyUI,
+/// a Stable Diffusion web UI, a Blender render).
+fn making(kind: ToolKind, title: &str, input: Option<&str>) -> Option<Making> {
+    if matches!(kind, ToolKind::Read | ToolKind::Search | ToolKind::Web) {
+        return None;
+    }
+    if image_tool(kind, title, input) {
+        return Some(Making::Image);
+    }
+    let lower = title.to_ascii_lowercase();
+    let name =
+        lower.rsplit([':', '.']).next().unwrap_or_default().trim().replace(['-', '_', ' '], "");
+    if matches!(
+        name.as_str(),
+        "generatevideo"
+            | "generatevideos"
+            | "videogeneration"
+            | "videogen"
+            | "texttovideo"
+            | "imagetovideo"
+            | "createvideo"
+            | "animateimage"
+    ) {
+        return Some(Making::Video);
+    }
+    let text = format!("{lower} {}", input.unwrap_or_default().to_ascii_lowercase());
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    let video = has(&[
+        "video",
+        "animate",
+        "i2v",
+        "t2v",
+        "img2vid",
+        "txt2vid",
+        "hunyuanvideo",
+        "ltxv",
+        "wan2",
+        ".mp4",
+        ".webm",
+    ]);
+    let either = if video { Making::Video } else { Making::Image };
+    // ComfyUI: a workflow queued over its API, its CLI, or a tool of its own.
+    if text.contains("comfy")
+        && has(&["/prompt", "queue_prompt", "queue prompt", "workflow", "comfy run", "generate"])
+    {
+        return Some(either);
+    }
+    // Stable Diffusion web UIs (AUTOMATIC1111, Forge) over their API.
+    if has(&["/sdapi/v1/txt2img", "/sdapi/v1/img2img"]) {
+        return Some(Making::Image);
+    }
+    // A Blender render without its window.
+    if text.contains("blender") && has(&[" -b ", "--background"]) {
+        if has(&["--render-anim", " -a"]) {
+            return Some(Making::Video);
+        }
+        if has(&["--render-frame", " -f "]) {
+            return Some(Making::Image);
+        }
+    }
+    None
+}
+
+/// Progress the software itself printed, 0..=0.99: the last "64%" or
+/// "12/30" (steps, as ComfyUI and tqdm print them) in its output.
+fn reported(output: &str) -> Option<f32> {
+    for token in output.split_whitespace().rev().take(16) {
+        let token = token.trim_matches(|c: char| !c.is_ascii_digit() && c != '%' && c != '/');
+        if let Some(n) = token.strip_suffix('%').and_then(|v| v.parse::<f32>().ok())
+            && (0. ..=100.).contains(&n)
+        {
+            return Some((n / 100.).min(0.99));
+        }
+        if let Some((n, m)) = token.split_once('/')
+            && let (Ok(n), Ok(m)) = (n.parse::<u32>(), m.parse::<u32>())
+            && m >= 2
+            && n <= m
+        {
+            return Some((n as f32 / m as f32).min(0.99));
+        }
+    }
+    None
+}
+
+/// Where a job stands: how much is done, whether the software said so, and
+/// the time left when it can be told (seconds).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Reading {
+    done: f32,
+    exact: bool,
+    left: Option<f32>,
+}
+
+/// With the software's own progress the time left follows from its pace.
+/// Without it the job is measured against how long such jobs usually take
+/// (`usual`); once it runs past four fifths of that, the guess is redone
+/// from the time taken so far: a quarter more of it, and a bar that creeps
+/// on without ever filling.
+fn estimate(reported: Option<f32>, elapsed: f32, usual: f32) -> Reading {
+    if let Some(done) = reported {
+        let left = (done >= 0.04 && elapsed >= 1.).then(|| elapsed * (1. - done) / done);
+        return Reading { done, exact: true, left };
+    }
+    let usual = usual.max(1.);
+    let turn = usual * 0.8;
+    if elapsed <= turn {
+        return Reading {
+            done: (elapsed / usual).max(0.01),
+            exact: false,
+            left: Some(usual - elapsed),
+        };
+    }
+    Reading { done: 0.8 + 0.17 * (1. - turn / elapsed), exact: false, left: Some(elapsed * 0.25) }
+}
+
+/// How long the last few jobs of each kind took in this run of the app, so
+/// the next guess starts from what this PC and this software really do.
+static TOOK: std::sync::Mutex<[Vec<f32>; 2]> = std::sync::Mutex::new([Vec::new(), Vec::new()]);
+
+fn took(making: Making, seconds: f32) {
+    if !(2. ..=7200.).contains(&seconds) {
+        return;
+    }
+    let mut all = TOOK.lock().unwrap_or_else(|e| e.into_inner());
+    let list = &mut all[making as usize];
+    list.push(seconds);
+    if list.len() > 9 {
+        list.remove(0);
+    }
+}
+
+/// The usual time of a job: the median of the recent ones, else a default.
+fn usual(making: Making) -> f32 {
+    let all = TOOK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = all[making as usize].clone();
+    if list.is_empty() {
+        return making.default_seconds();
+    }
+    list.sort_by(f32::total_cmp);
+    list[list.len() / 2]
+}
+
+/// The moving field behind the "Generating image" card, -1..=1 at a point
+/// (pixels from the card's corner) and time: two sine waves, each bent by a
+/// slower one, so it flows like liquid and never repeats visibly.
+fn flow(x: f32, y: f32, t: f32) -> f32 {
+    let a = (x * 0.011 + t * 0.55 + 1.6 * (y * 0.013 - t * 0.31).sin()).sin();
+    let b = ((x + y) * 0.0075 - t * 0.42 + 1.9 * (x * 0.006 - y * 0.004 + t * 0.23).sin()).sin();
+    (a + b) * 0.5
+}
+
+fn smooth(v: f32) -> f32 {
+    let v = v.clamp(0., 1.);
+    v * v * (3. - 2. * v)
+}
+
+fn mix(a: gpui::Rgba, b: gpui::Rgba, t: f32, alpha: f32) -> gpui::Rgba {
+    let t = t.clamp(0., 1.);
+    gpui::Rgba {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: alpha.clamp(0., 1.),
+    }
+}
+
+/// The card shown while an image is being made: the chat's own background,
+/// a field of small dots that flows and takes the accent colour where the
+/// wave is high, brighter where the picture is "done" so far, and a thin
+/// progress line along the bottom. Fades in; drawn every frame while shown.
+/// How many pictures one tool call was asked for (1 when it does not say):
+/// the count the usual generation tools take (`n`, `count`, `num_images`,
+/// `batch_size`…), at most 8 tiles.
+fn asked_count(input: Option<&str>) -> usize {
+    let Some(serde_json::Value::Object(map)) =
+        input.and_then(|i| serde_json::from_str::<serde_json::Value>(i).ok())
+    else {
+        return 1;
+    };
+    [
+        "n",
+        "count",
+        "num_images",
+        "number_of_images",
+        "numberOfImages",
+        "num_outputs",
+        "batch_size",
+        "samples",
+    ]
+    .iter()
+    .find_map(|key| map.get(*key).and_then(serde_json::Value::as_u64))
+    .map_or(1, |n| n.clamp(1, 8) as usize)
+}
+
+/// One tile of the generating grid. `place` is its number among `of` tiles
+/// (the first carries the timer and the estimate; the others their number),
+/// `height` the height the finished picture's tile will have.
+fn generating(
+    job: Job,
+    output: &str,
+    theme: &Theme,
+    (place, of): (usize, usize),
+    height: f32,
+) -> Div {
+    const PITCH: f32 = 11.;
+    let theme = *theme;
+    let start = job.start;
+    let elapsed = start.elapsed().as_secs_f32();
+    let said = reported(output);
+    let usual = usual(job.making);
+    let now = estimate(said, elapsed, usual);
+    let field = gpui::canvas(
         |_, _, _| {},
         move |b, _, window, _| {
-            use gpui::{Bounds, fill, point, rgba, size};
+            use gpui::{Bounds, fill, point, size};
             let w = f32::from(b.size.width);
             let h = f32::from(b.size.height);
             let time = start.elapsed().as_secs_f32();
-            let cols = (w / 14.) as usize;
-            let rows = (h / 14.) as usize;
-            for y in 0..rows {
-                for x in 0..cols {
-                    let dx = (x as f32 + 0.5 - cols as f32 * 0.5) * 14.;
-                    let dy = (y as f32 + 0.5 - rows as f32 * 0.5) * 14.;
-                    let wave = (dx.hypot(dy) * 0.047 - time * 2.4).sin();
-                    let radius = 1.75 + 0.57 * wave;
-                    let center = point(
-                        b.origin.x + px(w * 0.5 + dx - radius),
-                        b.origin.y + px(h * 0.5 + dy + wave * 2.1 - radius),
-                    );
+            let appear = smooth(time / 0.45);
+            let done = estimate(said, time, usual).done;
+            // Each tile of a set flows on its own.
+            let time = time + place as f32 * 7.3;
+            let cols = (w / PITCH).ceil() as usize;
+            let rows = (h / PITCH).ceil() as usize;
+            let edge = w * done;
+            for row in 0..rows {
+                for col in 0..cols {
+                    let x = (col as f32 + 0.5) * PITCH;
+                    let y = (row as f32 + 0.5) * PITCH;
+                    let v = smooth(flow(x, y, time) * 0.5 + 0.5);
+                    // Soft step at the progress edge, with a moving crest on it.
+                    let made = smooth((edge - x) / 70. + 0.5);
+                    let crest = (1. - ((x - edge) / 46.).abs()).max(0.);
+                    let glow = (v * v * (0.35 + 0.65 * made) + crest * crest * 0.55).min(1.);
+                    let radius = 0.55 + 1.55 * glow;
+                    let alpha = (0.07 + 0.62 * glow) * appear;
+                    let color = mix(theme.text_faint, theme.accent, glow * 1.15, alpha);
                     let side = px(radius * 2.);
-                    let alpha = (90. + wave * 56.) as u32;
                     window.paint_quad(
                         fill(
-                            Bounds { origin: center, size: size(side, side) },
-                            rgba(0x06080c00 | alpha),
+                            Bounds {
+                                origin: point(
+                                    b.origin.x + px(x - radius),
+                                    b.origin.y + px(y - radius),
+                                ),
+                                size: size(side, side),
+                            },
+                            color,
                         )
                         .corner_radii(px(radius)),
                     );
                 }
             }
+            // The progress line: a faint track, the done part in the accent.
+            let line = px(2.);
+            let at = point(b.origin.x, b.origin.y + b.size.height - line);
+            window.paint_quad(fill(
+                Bounds { origin: at, size: size(b.size.width, line) },
+                mix(theme.border, theme.border, 0., 0.9 * appear),
+            ));
+            window.paint_quad(fill(
+                Bounds { origin: at, size: size(px(edge), line) },
+                mix(theme.accent, theme.accent, 0., appear),
+            ));
             window.request_animation_frame();
         },
     )
     .size_full();
-    let badge = |label: String| {
+    // A dot that breathes beside the label.
+    let pulse = gpui::canvas(
+        |_, _, _| {},
+        move |b, _, window, _| {
+            let beat = (start.elapsed().as_secs_f32() * 3.2).sin() * 0.5 + 0.5;
+            let radius = 2.4 + 0.9 * beat;
+            let mid = b.center();
+            window.paint_quad(
+                gpui::fill(
+                    gpui::Bounds {
+                        origin: point(mid.x - px(radius), mid.y - px(radius)),
+                        size: gpui::size(px(radius * 2.), px(radius * 2.)),
+                    },
+                    mix(theme.accent, theme.accent, 0., 0.55 + 0.45 * beat),
+                )
+                .corner_radii(px(radius)),
+            );
+        },
+    )
+    .size(px(8.));
+    let pill = || {
         div()
+            .flex()
+            .items_center()
+            .gap(px(crate::theme::SPACE_SM))
             .rounded_full()
-            .bg(gpui::rgba(0x111317ee))
-            .text_color(gpui::rgb(0xe9eaed))
-            .text_xs()
-            .px_2()
-            .py_1()
-            .child(label)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg)
+            .text_size(px(crate::theme::TEXT_META))
+            .px(px(10.))
+            .py(px(3.))
     };
+    let about = if now.exact { "" } else { "≈" };
+    let percent = format!("{about}{}%", (now.done * 100.) as u32);
+    let left = now.left.map(|left| format!("{about}{} left", clock(f64::from(left.max(1.)))));
+    let first = place == 0;
+    let label = if of > 1 {
+        format!("{} · {of}", job.making.label())
+    } else {
+        job.making.label().to_string()
+    };
+    let corner = |d: Div| d.absolute().top(px(10.)).right(px(10.));
     div()
         .relative()
         .overflow_hidden()
-        .w_full()
-        .max_w(px(510.))
-        .h(px(224.))
-        .mt_2()
-        .rounded_lg()
+        .flex_1()
+        .min_w_0()
+        .h(px(height))
+        .rounded(px(crate::theme::RADIUS_LG))
         .border_1()
-        .border_color(gpui::rgb(0x43474d))
-        .bg(gpui::rgb(0x303338))
-        .child(dots)
-        .child(
-            div()
-                .absolute()
-                .top_2()
-                .right_2()
-                .child(badge(percent(output, start.elapsed().as_secs_f32()))),
-        )
-        .child(div().absolute().bottom_2().left_2().child(badge("Generating image".into())))
+        .border_color(theme.border)
+        .bg(theme.bg)
+        .child(field)
+        .when(!first, |d| {
+            d.child(corner(div()).child(
+                pill().child(
+                    div().text_color(theme.text_muted).child(format!("{} of {of}", place + 1)),
+                ),
+            ))
+        })
+        .when(first, |d| {
+            d.child(
+                corner(div()).child(
+                    pill()
+                        .child(div().text_color(theme.text_faint).child(clock(f64::from(elapsed))))
+                        .children(left.map(|left| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(crate::theme::SPACE_SM))
+                                .child(div().w(px(1.)).h(px(10.)).bg(theme.border))
+                                .child(div().text_color(theme.text_muted).child(left))
+                        }))
+                        .child(div().w(px(1.)).h(px(10.)).bg(theme.border))
+                        .child(div().text_color(theme.text).child(percent)),
+                ),
+            )
+            .child(
+                div().absolute().bottom(px(12.)).left(px(10.)).child(
+                    pill().child(pulse).child(div().text_color(theme.text_muted).child(label)),
+                ),
+            )
+        })
+}
+
+/// A gallery tile's height: one picture alone is tall, several share rows.
+fn tile_height(n: usize, hint: &str, cell_width: f32, narrow: bool) -> f32 {
+    let (_, base) = dimensions(n, hint, narrow);
+    if hint == "large" || n == 1 {
+        base
+    } else if hint == "small" {
+        (cell_width * 0.7).clamp(96., 150.)
+    } else {
+        (cell_width * 0.72).clamp(144., 260.)
+    }
 }
 impl ChatView {
     pub(super) fn track_image_job(&mut self, event: &AgentEvent, at: Option<i64>) {
         match event {
-            AgentEvent::ToolStart { tool_call_id, kind, title, input }
-                if image_tool(*kind, title, input.as_deref()) =>
-            {
+            AgentEvent::ToolStart { tool_call_id, kind, title, input } => {
+                let Some(making) = making(*kind, title, input.as_deref()) else { return };
                 let elapsed = at
                     .map_or(0, |at| bhippi_protocol::now_ms().saturating_sub(at).clamp(0, 86400000))
                     as u64;
                 let now = Instant::now();
-                self.image_jobs.entry(tool_call_id.clone()).or_insert_with(|| {
-                    now.checked_sub(Duration::from_millis(elapsed)).unwrap_or(now)
+                self.image_jobs.entry(tool_call_id.clone()).or_insert_with(|| Job {
+                    start: now.checked_sub(Duration::from_millis(elapsed)).unwrap_or(now),
+                    at,
+                    making,
                 });
             }
-            AgentEvent::ToolEnd { tool_call_id, .. } => {
-                self.image_jobs.remove(tool_call_id);
+            AgentEvent::ToolEnd { tool_call_id, ok, .. } => {
+                // A finished job teaches the next estimate how long they take.
+                if let Some(job) = self.image_jobs.remove(tool_call_id)
+                    && *ok
+                {
+                    let seconds = match (job.at, at) {
+                        (Some(from), Some(to)) => (to - from) as f32 / 1000.,
+                        _ => job.start.elapsed().as_secs_f32(),
+                    };
+                    took(job.making, seconds);
+                }
             }
             AgentEvent::TurnInterrupted
             | AgentEvent::Error { fatal: true, .. }
@@ -165,14 +494,19 @@ impl ChatView {
     ) -> Option<Div> {
         let mut gallery = Gallery::default();
         let mut cards = Vec::new();
+        let mut running = Vec::new();
         for tool in tools {
-            if !image_tool(tool.kind, &tool.title, tool.input.as_deref()) {
+            if making(tool.kind, &tool.title, tool.input.as_deref()).is_none() {
                 continue;
             }
             match tool.state {
                 ToolState::Running => {
-                    if let Some(&start) = self.image_jobs.get(&tool.tool_call_id) {
-                        cards.push(generating(start, &tool.output));
+                    if let Some(&job) = self.image_jobs.get(&tool.tool_call_id) {
+                        running.push((
+                            job,
+                            tool.output.as_str(),
+                            asked_count(tool.input.as_deref()),
+                        ));
                     }
                 }
                 ToolState::Ok => {
@@ -196,14 +530,14 @@ impl ChatView {
                             .text_color(theme.danger)
                             .text_sm()
                             .child(format!(
-                                "Image generation failed · {}",
+                                "Generation failed · {}",
                                 why.chars().take(140).collect::<String>()
                             )),
                     );
                 }
             }
         }
-        if cards.is_empty() && gallery.0.is_empty() {
+        if cards.is_empty() && gallery.0.is_empty() && running.is_empty() {
             return None;
         }
         Some(
@@ -212,7 +546,9 @@ impl ChatView {
                 .flex()
                 .flex_col()
                 .children(cards)
-                .children(self.gallery(ix, gallery, theme, cx)),
+                // Finished pictures first, then what is still being made.
+                .children(self.gallery(ix, gallery, theme, cx))
+                .children((!running.is_empty()).then(|| self.generating_grid(&running, theme))),
         )
     }
 }
@@ -357,6 +693,37 @@ impl ChatView {
         }
         self.gallery(ix, g, theme, cx)
     }
+    /// The width pictures in the chat are laid out in.
+    fn media_width(&self) -> f32 {
+        if self.transcript_w > 0. {
+            (self.transcript_w - 2. * self.side_pad()).clamp(1., super::COLUMN_WIDTH)
+        } else {
+            super::COLUMN_WIDTH
+        }
+    }
+
+    /// The tiles of what is being made, in the rows and sizes the finished
+    /// pictures will take in the gallery, so nothing jumps when they arrive.
+    fn generating_grid(&self, jobs: &[(Job, &str, usize)], theme: &Theme) -> Div {
+        let gap = crate::theme::SPACE_MD;
+        let width = self.media_width();
+        let total: usize = jobs.iter().map(|(_, _, count)| count).sum();
+        let mut tiles = jobs.iter().flat_map(|(job, output, count)| {
+            (0..*count).map(move |place| (job, output, place, *count))
+        });
+        let mut grid = div().mt_2().flex().flex_col().gap(px(gap)).w_full().min_w_0();
+        for columns in row_sizes(total, width, false) {
+            let cell_width = (width - gap * (columns - 1) as f32) / columns as f32;
+            let height = tile_height(total, "", cell_width, width < 350.);
+            let mut row = div().flex().gap(px(gap)).w_full().min_w_0();
+            for (job, output, place, count) in tiles.by_ref().take(columns) {
+                row = row.child(generating(*job, output, theme, (place, count), height));
+            }
+            grid = grid.child(row);
+        }
+        grid
+    }
+
     pub(super) fn gallery(
         &self,
         ix: usize,
@@ -369,11 +736,7 @@ impl ChatView {
         }
         let pics: Vec<_> = g.0.iter().filter(|(p, _)| !video(p)).map(|(p, _)| p.clone()).collect();
         let gap = crate::theme::SPACE_MD;
-        let width = if self.transcript_w > 0. {
-            (self.transcript_w - 2. * self.side_pad()).clamp(1., super::COLUMN_WIDTH)
-        } else {
-            super::COLUMN_WIDTH
-        };
+        let width = self.media_width();
         let mut grid = div().mt_2().relative().flex().flex_col().gap(px(gap)).w_full().min_w_0();
         let n = g.0.len();
         let pics = std::rc::Rc::new(pics);
@@ -388,14 +751,8 @@ impl ChatView {
             for columns in rows {
                 let mut row = div().flex().gap(px(gap)).w_full().min_w_0();
                 let cell_width = (width - gap * (columns - 1) as f32) / columns as f32;
-                let (w, base) = dimensions(n, hint, width < 350.);
-                let h = if hint == "large" || n == 1 {
-                    base
-                } else if hint == "small" {
-                    (cell_width * 0.7).clamp(96., 150.)
-                } else {
-                    (cell_width * 0.72).clamp(144., 260.)
-                };
+                let (w, _) = dimensions(n, hint, width < 350.);
+                let h = tile_height(n, hint, cell_width, width < 350.);
                 for (i, (path, _)) in cells.by_ref().take(columns) {
                     let path = path.clone();
                     let id = format!("media-{ix}-{i}");
@@ -1170,9 +1527,99 @@ mod tests {
         }
         assert!(!image_tool(ToolKind::Read, "View imagegen.png", None));
         assert!(!image_tool(ToolKind::Bash, "cat image_gen.py", None));
-        assert_eq!(percent("Rendering 64%", 9.), "64%");
-        assert_eq!(percent("", 0.), "≈1%");
-        assert!(percent("", 800.).starts_with("≈9"));
+        assert_eq!(reported("Rendering 64%"), Some(0.64));
+        assert_eq!(reported("done 100%"), Some(0.99));
+        // ComfyUI and tqdm print steps.
+        assert_eq!(reported(" 40%|####      | 12/30 [00:10<00:15,  1.2it/s]"), Some(0.4));
+        assert_eq!(reported("step 15/30"), Some(0.5));
+        assert_eq!(reported("saved to out/2026/12"), None);
+        assert_eq!(reported(""), None);
+    }
+    #[test]
+    fn other_software_counts_as_generating() {
+        let bash = |command: &str| making(ToolKind::Bash, "Run command", Some(command));
+        assert_eq!(
+            bash(
+                r#"{"command":"curl -X POST http://127.0.0.1:8188/prompt -d @comfy_workflow.json"}"#
+            ),
+            Some(Making::Image)
+        );
+        assert_eq!(
+            bash(r#"{"command":"python comfyui_queue.py --workflow wan2_i2v.json"}"#),
+            Some(Making::Video)
+        );
+        assert_eq!(bash(r#"{"command":"pip install comfyui-manager"}"#), None);
+        assert_eq!(
+            bash(r#"{"command":"curl http://127.0.0.1:7860/sdapi/v1/txt2img -d @p.json"}"#),
+            Some(Making::Image)
+        );
+        assert_eq!(
+            bash(r#"{"command":"blender -b scene.blend --render-anim"}"#),
+            Some(Making::Video)
+        );
+        assert_eq!(bash(r#"{"command":"blender -b scene.blend -f 1"}"#), Some(Making::Image));
+        assert_eq!(bash(r#"{"command":"cargo test"}"#), None);
+        assert_eq!(making(ToolKind::Mcp, "veo: generate_video", None), Some(Making::Video));
+        assert_eq!(making(ToolKind::Mcp, "comfyui: run_workflow", None), Some(Making::Image));
+        assert_eq!(making(ToolKind::Read, "comfy workflow.json", None), None);
+    }
+    #[test]
+    fn a_tool_asked_for_several_pictures_gets_that_many_tiles() {
+        assert_eq!(asked_count(Some(r#"{"prompt":"a cat","n":4}"#)), 4);
+        assert_eq!(asked_count(Some(r#"{"prompt":"a cat","num_images":2}"#)), 2);
+        assert_eq!(asked_count(Some(r#"{"prompt":"a cat","batch_size":40}"#)), 8);
+        assert_eq!(asked_count(Some(r#"{"prompt":"n 4"}"#)), 1);
+        assert_eq!(asked_count(Some("not json")), 1);
+        assert_eq!(asked_count(None), 1);
+        // One alone is as tall as one finished picture; several share rows.
+        assert_eq!(tile_height(1, "", 760., false), 308.);
+        assert_eq!(tile_height(4, "", 184., false), 144.);
+        assert_eq!(row_sizes(4, 760., false).iter().sum::<usize>(), 4);
+    }
+    #[test]
+    fn the_time_left_is_estimated_and_redone() {
+        // The software's own number: the time left follows from its pace.
+        let said = estimate(Some(0.25), 10., 40.);
+        assert_eq!(said, Reading { done: 0.25, exact: true, left: Some(30.) });
+        assert_eq!(estimate(Some(0.01), 10., 40.).left, None);
+        // No number: measured against the usual time.
+        let early = estimate(None, 10., 40.);
+        assert_eq!(early, Reading { done: 0.25, exact: false, left: Some(30.) });
+        // Past four fifths of it: guessed again from the time taken.
+        let late = estimate(None, 80., 40.);
+        assert!(!late.exact && late.left == Some(20.));
+        assert!((0.8..0.97).contains(&late.done), "{late:?}");
+        // The bar never goes back and never fills.
+        let mut last = 0.;
+        for second in 0..2000 {
+            let done = estimate(None, second as f32, 40.).done;
+            assert!(done >= last && done < 0.97, "{second}: {done}");
+            last = done;
+        }
+    }
+    #[test]
+    fn finished_jobs_set_the_usual_time() {
+        // Video is not used by any other test in this binary.
+        assert_eq!(usual(Making::Video), 150.);
+        for seconds in [90., 100., 400.] {
+            took(Making::Video, seconds);
+        }
+        took(Making::Video, 0.2); // too short to be a real job
+        assert_eq!(usual(Making::Video), 100.);
+    }
+    #[test]
+    fn the_generating_field_stays_in_range_and_moves() {
+        let mut changed = false;
+        for step in 0..400 {
+            let (x, y, t) =
+                (step as f32 * 7.3 % 510., step as f32 * 3.1 % 224., step as f32 * 0.05);
+            let v = flow(x, y, t);
+            assert!((-1.0..=1.0).contains(&v), "{v}");
+            changed |= (flow(x, y, t + 0.5) - v).abs() > 0.02;
+        }
+        assert!(changed);
+        assert_eq!(smooth(-1.), 0.);
+        assert_eq!(smooth(2.), 1.);
     }
     #[test]
     fn the_big_player_stays_bounded_and_inside_the_window() {

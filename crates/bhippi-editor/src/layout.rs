@@ -64,6 +64,43 @@ pub fn line_width(line: impl Iterator<Item = char>, tab: usize) -> usize {
 /// space that fits, else mid-word. Tabs keep the line's own tab stops, so
 /// a row's width is measured from the display column it starts at.
 pub fn wrap_breaks(line: &str, tab: usize, cols: usize) -> Vec<usize> {
+    // Plain text (most of any file): a char is a byte and a column, so the
+    // line is walked as it is, with nothing copied.
+    if line.is_ascii() && !line.as_bytes().contains(&b'\t') {
+        return wrap_breaks_plain(line.as_bytes(), cols.max(8));
+    }
+    wrap_breaks_any(line, tab, cols)
+}
+
+/// [`wrap_breaks`] for a line of one-column, one-byte chars.
+fn wrap_breaks_plain(line: &[u8], cols: usize) -> Vec<usize> {
+    let mut breaks = Vec::new();
+    let mut row_start = 0;
+    let mut last_space: Option<usize> = None;
+    let mut i = 0;
+    while i < line.len() {
+        if i + 1 - row_start > cols && i > row_start {
+            let at = match last_space {
+                Some(s) if s > row_start => s,
+                _ => i,
+            };
+            breaks.push(at);
+            row_start = at;
+            last_space = None;
+            i = at;
+            continue;
+        }
+        if line[i] == b' ' {
+            last_space = Some(i + 1);
+        }
+        i += 1;
+    }
+    breaks.retain(|&b| b < line.len());
+    breaks
+}
+
+/// [`wrap_breaks`] for any text (tabs, wide chars).
+fn wrap_breaks_any(line: &str, tab: usize, cols: usize) -> Vec<usize> {
     let cols = cols.max(8);
     let chars: Vec<char> = line.chars().collect();
     // Display column at every char boundary.
@@ -118,18 +155,29 @@ impl WrapMap {
         let mut first_row = Vec::with_capacity(lines + 1);
         let mut breaks = HashMap::new();
         let mut row = 0;
-        for line in 0..lines {
+        for (line, slice) in rope.lines().enumerate() {
             first_row.push(row);
-            let slice = rope.line(line);
-            // Cheap check first: most lines fit even with every tab at full width.
-            if slice.len_chars() * tab.max(1) <= cols
-                || (slice.len_chars() <= cols && !slice.chars().any(|c| c == '\t'))
+            // Cheap checks first, on bytes (never fewer than the chars): most
+            // lines fit even with every tab at full width, or have no tab.
+            let bytes = slice.len_bytes();
+            if bytes * tab.max(1) <= cols
+                || (bytes <= cols && !slice.chunks().any(|c| c.as_bytes().contains(&b'\t')))
             {
                 row += 1;
                 continue;
             }
-            let text: String = slice.chars().filter(|c| *c != '\n').collect();
-            let b = wrap_breaks(&text, tab, cols);
+            if slice.len_chars() <= cols && !slice.chunks().any(|c| c.as_bytes().contains(&b'\t')) {
+                row += 1;
+                continue;
+            }
+            // A line is nearly always one piece of the rope: read it in place.
+            let b = match slice.as_str() {
+                Some(text) => wrap_breaks(text.strip_suffix('\n').unwrap_or(text), tab, cols),
+                None => {
+                    let text: String = slice.chars().filter(|c| *c != '\n').collect();
+                    wrap_breaks(&text, tab, cols)
+                }
+            };
             row += 1 + b.len();
             if !b.is_empty() {
                 breaks.insert(line, b);
@@ -173,26 +221,35 @@ impl WrapMap {
         out
     }
 
+    /// `line`'s break points (none when it fits on one row).
+    fn breaks_of(&self, line: usize) -> &[usize] {
+        self.breaks.get(&line).map_or(&[], Vec::as_slice)
+    }
+
+    /// The char `line`'s row `seg` starts at. Nothing here copies the
+    /// breaks: a line of megabytes has tens of thousands, read every frame.
+    fn segment_start(&self, line: usize, seg: usize) -> Option<usize> {
+        if seg == 0 { Some(0) } else { self.breaks_of(line).get(seg - 1).copied() }
+    }
+
     /// The row holding char `col` of `line`, and the char its row starts at.
     /// A caret right at a break shows at the start of the next row.
     pub fn row_of(&self, line: usize, col: usize) -> (usize, usize) {
-        let segments = self.segments(line);
-        let seg = segments.iter().rposition(|&s| s <= col).unwrap_or(0);
-        (self.line_row(line) + seg, segments[seg])
+        let seg = self.breaks_of(line).partition_point(|&b| b <= col);
+        (self.line_row(line) + seg, self.segment_start(line, seg).unwrap_or(0))
     }
 
     /// The chars of `line` that a row shows: `seg`'s start up to the next
     /// break, or `line_len` for the last row.
     pub fn segment_range(&self, line: usize, seg: usize, line_len: usize) -> Range<usize> {
-        let segments = self.segments(line);
-        let start = segments.get(seg).copied().unwrap_or(line_len).min(line_len);
-        let end = segments.get(seg + 1).copied().unwrap_or(line_len).min(line_len);
+        let start = self.segment_start(line, seg).unwrap_or(line_len).min(line_len);
+        let end = self.segment_start(line, seg + 1).unwrap_or(line_len).min(line_len);
         start..end.max(start)
     }
 
     /// Whether `seg` is `line`'s last row.
     pub fn is_last_segment(&self, line: usize, seg: usize) -> bool {
-        seg + 1 >= self.segments(line).len()
+        seg >= self.breaks_of(line).len()
     }
 }
 
@@ -267,5 +324,49 @@ x",
         assert!(map.is_last_segment(1, 2));
         assert!(!map.is_last_segment(1, 0));
         assert_eq!(map.row_line(99), (2, 0));
+    }
+
+    #[test]
+    fn plain_lines_wrap_the_same_on_the_fast_path() {
+        // A small fixed generator: words of 1 to 14 letters and runs of spaces.
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..400 {
+            let mut line = String::new();
+            for _ in 0..next() % 40 {
+                for _ in 0..1 + next() % 14 {
+                    line.push((b'a' + (next() % 26) as u8) as char);
+                }
+                for _ in 0..next() % 3 {
+                    line.push(' ');
+                }
+            }
+            let cols = 8 + (next() % 30) as usize;
+            assert_eq!(
+                wrap_breaks_plain(line.as_bytes(), cols),
+                wrap_breaks_any(&line, 4, cols),
+                "{line:?} at {cols} columns"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_of_a_line_with_many_breaks_are_found_without_copying_them() {
+        let text = "ab ".repeat(4000);
+        let map = WrapMap::new(&Rope::from_str(&text), 4, 9);
+        let segments = map.segments(0);
+        assert!(segments.len() > 1000);
+        for (seg, &start) in segments.iter().enumerate() {
+            let end = segments.get(seg + 1).copied().unwrap_or(text.len());
+            assert_eq!(map.segment_range(0, seg, text.len()), start..end);
+            assert_eq!(map.row_of(0, start), (seg, start));
+            assert_eq!(map.row_of(0, end - 1), (seg, start));
+            assert_eq!(map.is_last_segment(0, seg), seg + 1 == segments.len());
+        }
     }
 }

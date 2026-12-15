@@ -863,6 +863,10 @@ impl Shell {
                     w.open_external_task(&chat, &task, view, window, cx)
                 });
             }
+            ChatViewEvent::Notice(why) => {
+                self.error = Some(why.clone().into());
+                cx.notify();
+            }
             // A file card: the file in the app window's side view.
             ChatViewEvent::RevealFile(path) => {
                 let (chat, path) = (chat_id.to_string(), path.clone());

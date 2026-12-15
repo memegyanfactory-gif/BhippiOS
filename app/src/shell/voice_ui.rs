@@ -216,7 +216,19 @@ impl Shell {
             VoiceEvent::Bubble(update) => self.on_voice_update(update, cx),
             VoiceEvent::Compose(update) => self.on_compose_update(update, cx),
             VoiceEvent::Hotkey => self.on_dictation_hotkey(window, cx),
-            VoiceEvent::MicLive(live) => self.voice.mic_live = live,
+            VoiceEvent::MicLive(live) => {
+                self.voice.mic_live = live;
+                // The microphone is open: an earlier complaint about it is over.
+                if live {
+                    let stale = |m: &SharedString| m.to_lowercase().contains("microphone");
+                    if self.error.as_ref().is_some_and(stale) {
+                        self.error = None;
+                    }
+                    if self.orchestrator.notice.as_ref().is_some_and(stale) {
+                        self.orchestrator.notice = None;
+                    }
+                }
+            }
             VoiceEvent::Dictation(on) => self.voice.dictating = on,
             VoiceEvent::Wake(WakeEvent::Open) => {
                 // The bubble comes up on top; the app window stays where it is.

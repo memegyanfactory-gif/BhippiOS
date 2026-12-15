@@ -116,7 +116,7 @@ enum Content {
     Unshown(String),
     Text {
         editor: Entity<CodeEditor>,
-        blocks: Vec<Block>,
+        blocks: std::rc::Rc<Vec<Block>>,
         line_ending: LineEnding,
         encoding: Encoding,
         lines: usize,
@@ -146,7 +146,8 @@ pub struct FileView {
     /// Folds the user opened, by their start line.
     unfolded: std::collections::HashSet<usize>,
     generation: u64,
-    scroll: gpui::ScrollHandle,
+    /// Where the rendered Markdown is scrolled to.
+    page: markdown::PageState,
     /// Bumped whenever `diff` changes, so the cached rows are rebuilt.
     diff_rev: u64,
     /// The diff's rows and colours, worked out once per diff (and fold
@@ -243,7 +244,7 @@ impl FileView {
             whole: false,
             unfolded: Default::default(),
             generation: 0,
-            scroll: gpui::ScrollHandle::new(),
+            page: markdown::PageState::new(),
             diff_rev: 0,
             diff_cache: RefCell::new(None),
             diff_list: UniformListScrollHandle::new(),
@@ -494,6 +495,9 @@ impl Workspace {
                     Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
                 };
                 let view = &mut this.file_views.views[ix];
+                if let Content::Text { blocks, .. } = &content {
+                    view.page.changed(blocks.len());
+                }
                 view.content = content;
                 if let Some((diff, from_git)) = diff {
                     view.set_diff(diff, from_git);
@@ -535,9 +539,9 @@ impl Workspace {
                 EditorEvent::SelectionChanged => {}
             });
         let blocks = if FileKind::of(&path) == FileKind::Markdown {
-            markdown::parse(&decoded.text)
+            std::rc::Rc::new(markdown::parse(&decoded.text))
         } else {
-            Vec::new()
+            std::rc::Rc::default()
         };
         Content::Text {
             editor,
@@ -591,11 +595,12 @@ impl Workspace {
             Ok(()) => {
                 editor.update(cx, |e, cx| e.mark_saved(cx));
                 let markdown = view.card.kind() == FileKind::Markdown;
-                if let Some(Content::Text { blocks, lines, .. }) =
-                    self.file_views.views.get_mut(ix).map(|v| &mut v.content)
+                if let Some(view) = self.file_views.views.get_mut(ix)
+                    && let Content::Text { blocks, lines, .. } = &mut view.content
                 {
                     if markdown {
-                        *blocks = markdown::parse(&text);
+                        *blocks = std::rc::Rc::new(markdown::parse(&text));
+                        view.page.changed(blocks.len());
                     }
                     *lines = text.lines().count();
                 }
@@ -718,7 +723,8 @@ impl Workspace {
         if mode == Mode::Preview
             && let Content::Text { editor, blocks, .. } = &mut view.content
         {
-            *blocks = markdown::parse(&editor.read(cx).buffer.text());
+            *blocks = std::rc::Rc::new(markdown::parse(&editor.read(cx).buffer.text()));
+            view.page.changed(blocks.len());
         }
         view.mode = mode;
         cx.notify();
@@ -1156,36 +1162,19 @@ impl Workspace {
                             streaming: false,
                             on_local_link: None,
                         };
-                        // A visible, draggable bar beside the rendered page.
-                        let bar = bhippi_ui::scrollbar::for_handle(
-                            "file-view-preview-vbar",
-                            bhippi_ui::scrollbar::Axis::Vertical,
-                            &view.scroll,
-                            theme,
+                        // Only the blocks on screen are built (U20).
+                        let layout =
+                            markdown::PageLayout { max_width: None, pad_x: 24., pad_y: 20. };
+                        markdown::markdown_page(
+                            "file-view-md",
+                            &view.page,
+                            blocks.clone(),
+                            style,
+                            layout,
                             window,
                             cx,
-                        );
-                        div()
-                            .relative()
-                            .flex_1()
-                            .size_full()
-                            .min_h_0()
-                            .child(
-                                div()
-                                    .id("file-view-preview")
-                                    .size_full()
-                                    .overflow_y_scroll()
-                                    .track_scroll(&view.scroll)
-                                    .px(px(24.))
-                                    .py(px(20.))
-                                    .child(markdown::render_markdown(
-                                        "file-view-md",
-                                        blocks.iter(),
-                                        &style,
-                                    )),
-                            )
-                            .children(bar)
-                            .into_any_element()
+                        )
+                        .into_any_element()
                     } else {
                         let _ = window;
                         div()

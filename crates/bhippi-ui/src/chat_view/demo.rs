@@ -475,6 +475,33 @@ pub fn finished_open_keys() -> Vec<String> {
 }
 
 /// A running turn that keeps a task list (TodoWrite), with steps after it.
+/// A turn making an image (`count` of them): the tool has run for 38 s.
+pub fn image_turn(now: i64, count: u32) -> Timed {
+    let t0 = now - 44_000;
+    vec![
+        (user("d-img-u", "Make the thumbnail for chapters 1 to 50."), t0),
+        (status(ChatStatus::Running), t0),
+        (
+            AgentEvent::MessageDelta {
+                message_id: "d-img-m".into(),
+                text: "I found the narrator's artwork. I'll pair his smirk with the title and \
+                       keep the text short enough to read on a phone."
+                    .into(),
+            },
+            t0 + 4_000,
+        ),
+        (
+            tool(
+                "d-img-t",
+                ToolKind::Other,
+                "image_gen.generate_image",
+                serde_json::json!({ "prompt": "thumbnail, chapters 1-50", "n": count }),
+            ),
+            now - 38_000,
+        ),
+    ]
+}
+
 pub fn tasks_turn(now: i64) -> Timed {
     let t0 = now - 2 * 60_000 - 5_000;
     let s = 1_000;

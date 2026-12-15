@@ -11,7 +11,7 @@
 //! - `BHIPPI_SMOKE_SHOW`: what to show while holding: `panes` (default),
 //!   `overview`, `agents`, or a side pane on Mercury's worktree:
 //!   `pane-session`, `pane-diff`, `pane-files` (README.md rendered:
-//!   Preview), `pane-files-md-code` (the same as code, long lines wrapped), `pane-terminal`, `pane-browser`,
+//!   Preview), `pane-files-md-code` (the same as code, long lines wrapped), `pane-files-md-long` (a long Markdown file, scrolled), `pane-terminal`, `pane-browser`,
 //!   `pane-mobile` (the Mobile pane's test phone; `pane-mobile-picker`,
 //!   `-picker-search`, `-picker-custom`, `-sheet`, `-sheet-landscape`, or a
 //!   model: `pane-mobile-iphone-14-landscape`, `pane-mobile-pixel-fold-open`),
@@ -512,6 +512,7 @@ pub fn run(
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
                     | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
+                    | "chat-image-generating" | "chat-images-generating"
                     | "composer-long" | "composer-long-split" | "question-long"
                     | "question-long-split" => {
                         let demo = match show.as_str() {
@@ -519,6 +520,8 @@ pub fn run(
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
                             "computer-allowed" => bhippi_ui::ChatDemo::ComputerAllowed,
+                            "chat-image-generating" => bhippi_ui::ChatDemo::ImageGenerating,
+                            "chat-images-generating" => bhippi_ui::ChatDemo::ImagesGenerating,
                             "message-actions" => bhippi_ui::ChatDemo::MessageActions,
                             "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
                             "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
@@ -579,6 +582,8 @@ pub fn run(
                                 | "chat-permissions"
                                 | "computer-stopped"
                                 | "computer-allowed"
+                                | "chat-image-generating"
+                                | "chat-images-generating"
                                 | "composer-long"
                                 | "question-long"
                         ) && let Some(id) = workspace.open_chats().1
@@ -835,6 +840,10 @@ pub fn run(
                                 if show.ends_with("-long") {
                                     write_long_files(&dir);
                                 }
+                                // `pane-files-md-long`: a long Markdown file (U20).
+                                if show == "pane-files-md-long" {
+                                    let _ = std::fs::write(dir.join("GUIDE.md"), long_markdown(240));
+                                }
                                 // `pane-game-*` (not `-empty`): a small 3D game to play.
                                 if show.starts_with("pane-game") && show != "pane-game-empty" {
                                     write_demo_game(&dir);
@@ -851,7 +860,9 @@ pub fn run(
                                 "pane-diff-split" | "pane-diff-search" | "pane-diff-hscroll"
                                 | "pane-diff-split-hscroll" | "pane-diff-wrap"
                                 | "pane-diff-long" | "pane-diff-search-far" => "diff".to_string(),
-                                "pane-files-long" | "pane-files-md-code" => "files".to_string(),
+                                "pane-files-long" | "pane-files-md-code" | "pane-files-md-long" => {
+                                    "files".to_string()
+                                }
                                 "pane-dev-server" | "pane-claude-voice" => "terminal".to_string(),
                                 mobile if mobile.starts_with("pane-mobile") => "mobile".to_string(),
                                 game if game.starts_with("pane-game") => "game".to_string(),
@@ -903,6 +914,8 @@ pub fn run(
                                 workspace.open_file(
                                     if show == "pane-files-long" {
                                         "src/components/settings-and-preferences/a-folder-with-a-rather-long-name/component_with_a_really_long_file_name_for_testing_ellipsis.rs"
+                                    } else if show == "pane-files-md-long" {
+                                        "GUIDE.md"
                                     } else if code {
                                         "src/main.rs"
                                     } else {
@@ -921,6 +934,11 @@ pub fn run(
                                 }
                                 // README.md as code (Preview · Code switched;
                                 // its long line 24 wraps to the pane).
+                                // Scrolled part of the way down, as after some
+                                // turns of the wheel.
+                                if show == "pane-files-md-long" {
+                                    workspace.demo_scroll_file(3000., cx);
+                                }
                                 if show == "pane-files" || show == "pane-files-md-code" {
                                     workspace.demo_markdown_mode(show == "pane-files", cx);
                                 }
@@ -2643,6 +2661,33 @@ fn write_long_files(dir: &std::path::Path) {
     );
     let log: Vec<String> = (1..=140).map(|n| format!("log line {n}: ok")).collect();
     let _ = std::fs::write(dir.join("build-output.log"), log.join("\n") + "\n");
+}
+
+/// A long Markdown document of `sections` sections: headings, text, lists,
+/// code and tables, as a real plan or guide has.
+pub fn long_markdown(sections: usize) -> String {
+    let mut text =
+        String::from("# Guide\n\nA long document, to see that it opens and scrolls fast.\n");
+    for n in 1..=sections {
+        text.push_str(&format!(
+            "\n## Section {n}\n\nSection {n} explains one part of the work in a short paragraph, with \
+             **bold**, *italic* and `code` in it, and a [link](https://example.com/{n}).\n\n\
+             - First point of section {n}\n- Second point, a little longer than the first one\n\
+             - [x] A finished task\n- [ ] An open task\n\n"
+        ));
+        if n % 3 == 0 {
+            text.push_str(&format!(
+                "```rust\nfn section_{n}(input: &str) -> usize {{\n    input.lines().count() + {n}\n}}\n```\n"
+            ));
+        }
+        if n % 4 == 0 {
+            text.push_str(&format!(
+                "\n| Item | State | Note |\n|---|---|---|\n| Part {n}.1 | Done | Checked by a test |\n\
+                 | Part {n}.2 | Open | Waits for the owner |\n"
+            ));
+        }
+    }
+    text
 }
 
 fn readme_lines() -> Vec<String> {

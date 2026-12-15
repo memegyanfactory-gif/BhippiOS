@@ -10,6 +10,7 @@ mod import_worker;
 mod instance;
 mod mobile;
 mod mobile_preview;
+mod notice;
 mod notify;
 mod perf;
 mod pets;

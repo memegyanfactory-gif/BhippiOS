@@ -165,7 +165,7 @@ impl AcpAdapter {
                 transport.shutdown().await;
                 let stderr = transport.stderr_tail().await;
                 let message = if stderr.is_empty() {
-                    error.message
+                    error.message.clone()
                 } else {
                     format!("{}:\n{stderr}", error.message)
                 };
@@ -173,7 +173,9 @@ impl AcpAdapter {
                 // the app looks for, as with Claude's and Codex's adapters.
                 Err(if error.auth {
                     AdapterError::AuthRequired(format!(
-                        "{name} is not signed in; sign in with its own CLI first ({message})"
+                        // Without the agent's log: it buries the one thing to do.
+                        "{name} is not signed in; sign in with its own CLI first ({})",
+                        error.message
                     ))
                 } else {
                     AdapterError::Protocol(format!("{name} did not start: {message}"))
@@ -203,7 +205,8 @@ impl AgentAdapter for AcpAdapter {
             mcp: true,
             usage: true,
             plan: true,
-            steer: false,
+            // By stopping the running step and going on with the message.
+            steer: true,
             ..Capabilities::default()
         }
     }

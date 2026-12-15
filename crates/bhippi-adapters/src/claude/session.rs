@@ -133,6 +133,11 @@ struct Turn {
     /// A `result` came while messages sent mid-turn may still be unread:
     /// the turn ends at this time unless the CLI goes on working.
     settle: Option<(Instant, Option<TurnResult>)>,
+    /// The turn began for messages that still show as waiting (sent during
+    /// the turn before, or put back after a stop) and nothing has come of
+    /// it yet. Claude does not always echo such a message: its first work in
+    /// this turn says it has read them.
+    opens_unread: bool,
 }
 
 struct PendingApproval {
@@ -400,8 +405,22 @@ impl Session {
                     && self.turn.is_none()
                     && (took || expecting && !out.is_empty() || woke)
                 {
-                    self.turn = Some(Turn { cancel_deadline: None, settle: None });
+                    self.turn =
+                        Some(Turn { cancel_deadline: None, settle: None, opens_unread: expecting });
                     self.status(ChatStatus::Running);
+                }
+                // The first work of a turn that began for waiting messages:
+                // Claude has them. Without this a message stayed "will read
+                // this next" (with Send now) while Claude was answering it.
+                if woke
+                    && result.is_none()
+                    && let Some(turn) = self.turn.as_mut()
+                    && turn.opens_unread
+                {
+                    turn.opens_unread = false;
+                    for message_id in std::mem::take(&mut self.unread) {
+                        self.emit(AgentEvent::MessageRead { message_id });
+                    }
                 }
                 // Work after a held `result`: the CLI started a turn for a
                 // message sent mid-turn. It runs on as part of this turn.
@@ -709,6 +728,7 @@ impl Session {
     /// shows as waiting until Claude takes it in).
     fn start_turn(&mut self, input: &UserInput, message_id: Option<String>) {
         let session_id = self.tr.session_id().unwrap_or_default().to_owned();
+        let opens_unread = message_id.is_some();
         match message_id {
             Some(id) => {
                 self.t.send(&map::steer_message(input, &session_id, &id, false));
@@ -716,7 +736,7 @@ impl Session {
             }
             None => self.t.send(&map::user_message(input, &session_id)),
         }
-        self.turn = Some(Turn { cancel_deadline: None, settle: None });
+        self.turn = Some(Turn { cancel_deadline: None, settle: None, opens_unread });
         self.abandoned = false;
         self.status(ChatStatus::Running);
     }
