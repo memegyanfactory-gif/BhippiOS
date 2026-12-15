@@ -16,7 +16,7 @@ bhippi-mcp.workspace = true
 schemars = "1.2"
 base64 = "0.22"
 sha2 = "0.10"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # Unpacks the embedded TypeScript checker (G2.9).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 

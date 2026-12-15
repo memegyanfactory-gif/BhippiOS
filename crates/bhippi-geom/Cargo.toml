@@ -1,0 +1,13 @@
+[package]
+name = "bhippi-geom"
+description = "The creation suite's core: the n-gon half-edge mesh kernel, and on it commands, modelling, modifiers, UVs, baking and paint layers. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+# Property tests of the kernel's invariants (engine plan §16.1). MIT OR Apache-2.0.
+proptest = "1"

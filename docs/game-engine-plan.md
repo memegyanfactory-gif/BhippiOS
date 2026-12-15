@@ -340,6 +340,32 @@ Rules: screenshots are sized for models (default long side 1024 px, larger on re
 | Starts a job the machine cannot carry | Tools refuse with the reason; `game_perf` and `render_estimate` say what fits (§5.6) |
 | Breaks something that worked | Locked tests, replays, golden images run at every gate |
 | Two agents edit the same file | Files are text with stable IDs; `scene_patch` is by ID and reports conflicts instead of overwriting |
+| Builds the whole film or level on top of unapproved assets (seen 2026-12-13, §6.6) | Asset gate first: a character or prop is shown as a turnaround beside its reference and accepted before any scene or shot work uses it (G3.15, G3.24, G3.36) |
+| Shows a render with a fault it did not notice: empty, dark, subject cut off, pink missing textures, pieces poking through each other (seen 2026-12-13) | `picture_check` on every render before it is shown (G3.35); mesh interpenetration and clipping lints in the checks (G3.7) |
+| Says "closer to the reference" with no measure | `picture_compare` gives a number per view and names the worst part; the user's own score is recorded beside it (G3.35, G3.24) |
+| Starts with boxes and its own renderer because nothing better is offered | The library offers base meshes first (G3.20); the `character-from-reference` recipe gives the order of work (G3.37) |
+| Uses the GPU for an outside program's render against the owner's power limit | Outside programs run only through `blender_run` / `app_run_headless` inside the load limit, CPU-only unless Settings allow the GPU (G3.23, G3.26) |
+
+
+### 6.6 What a real run showed (owner's chat, 2026-12-12 to 2026-12-13)
+
+The owner asked a Bhippi chat for a 3D animated film of a manga chapter and scored the results himself (1/100, then 19/100). The chat ran on OpenAI (Codex) first and was handed to Claude later (inferred from the command style and the generator it named; the log does not mark the hand-over). This is what both did, read from the chat's own event log (332 tool calls in the chat), and what it means for our tools.
+
+| What happened | Numbers | What we do about it |
+|---|---|---|
+| Neither provider used a single Bhippi 3D tool. Both wrote scripts: first a home-made Python renderer with box characters, then headless Blender | 78 inline Python runs, 43 Blender runs, 0 engine tools | The suite must be offered where the work is: `model_run`, `asset_render`, the library and the recipes (G3.14, G3.20), and the picture tools in every chat now (G3.35) |
+| The loop was write script → run → open the picture → spot a fault by eye → fix | 65 picture views; faults found this way: brows inside the face, a seam under the chin, a render with only the hair, cloth poking through at the waist, a branch hiding the face, hair cut off by the frame, a set too dark to see, scanned stones rendered as glossy red blobs, pale hair lost on a pale backdrop | Every one of these is measurable. `picture_check` covers the picture faults today (G3.35); the mesh faults belong to the checks after every step (G3.7) |
+| A whole film was rendered before anyone had accepted the characters | first score 1/100 | Asset gate before scene work (§6.5 row; G3.36) |
+| The owner had to ask for the reference sheet, the same views of the model, and both side by side | 3 messages | `picture_compare` makes that sheet and the numbers in one call (G3.35); `asset_render { turnaround }` makes the matching views (G3.14) |
+| The owner had to give the order of work (reference → base mesh → sculpt → skin detail maps → clothes → props → hair) and send the agent to read how game characters are made | 3 messages | Recipe `character-from-reference` in `engine_docs` (G3.37) |
+| Base meshes and scans were hunted on the web each time (MakeHuman CC0 base mesh, Poly Haven trees, rocks, cloth) | 9 web searches, downloads by script | Library packs with licences recorded; a CC0 fetcher for Poly Haven and a base-human pack (G3.20, G3.38) |
+| Reference images needed an OpenAI key that was not set; the agent fell back to another generator | 1 failed route | `reference_image` picks whichever signed-in provider can make images (§10.4; G3.39) |
+| Long foreground runs | one command 24 min; Python 35 min and Blender 16 min in total; 45 s per frame on the CPU | Renders are jobs with `render_start` / `render_status` and a proof sheet of one frame per shot first (RT1.12, §6.4 contact sheet) |
+| One provider said it would render on the RTX 3080; the other checked first and used the CPU | — | Outside programs under the load limit (§6.5 row; G3.23, G3.26) |
+
+Differences between the providers, as far as one chat shows: Codex moved fast, changed many things per round and reported what it would do next; Claude re-read the state before acting, measured (joint positions, frame times), and reviewed proof frames before long renders. Both judged pictures only by eye and neither kept a score. One chat is thin evidence; GameBench (G3.28) is where providers are compared properly.
+
+Lesson from building G3.35 itself: the first version of `picture_compare` scored the owner's real sheets 93/100 where he had given 1/100, because real studio backdrops are gradients with a floor strip and the tool compared whole frames. Tools for agents are tried on real pictures from real runs before they ship, not only on drawn test shapes.
 
 ---
 
@@ -1435,7 +1461,7 @@ Rust makes speed possible; these rules make it happen.
 | G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
 | G1 | 3D file viewer | M | 16 / 16 | **Tasks done** (2026-12-11, G1.5 per-project cache); the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
 | G2 | Engine core, Game pane, AI loop | XL | 31 / 31 | **Tasks done** (2026-12-11): G2.12 HUD text drawing and `engine.ui`, G2.20 composer QA button; exit gate: GameBench runs (B44, B46) and the owner |
-| G3 | Creation suite core, nodes, formats, library, QA | XL | 0 / 34 | Not started |
+| G3 | Creation suite core, nodes, formats, library, QA | XL | 4 / 40 | Started 2026-12-13 (G3.0 and G3.35–G3.39 added; the acceptance list waits for the owner). Done: G3.1, G3.16, G3.19, G3.35 (2026-12-15) |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
 | G5 | Characters and effects | XL | 0 / 14 | Not started |
 | G6 | Mobile and web export | L | 0 / 10 | Not started |
@@ -1585,7 +1611,10 @@ Exit gate: the G1 acceptance list passes; owner checks the look on their own mod
 Exit gate: from one chat message, with no manual help, an agent writes a plan and produces four games (3D runner, 3D physics puzzle, 2D platformer, 2D top-down) phase by phase, each passing its gate, with up-to-date `PLAN.md`/`docs/`, exporting to `.exe`; a second agent on another provider continues one from `plan.json` alone.
 
 ### 17.4 G3 — Creation suite core, formats, library, QA (R5, R6, R9, R10, R11, R13, R18)
-- [ ] **G3.1** Half-edge n-gon mesh kernel with invariants and property tests.
+- [ ] **G3.0** G3 acceptance list written and approved by the owner (§16.2).
+  WIP (2026-12-13): draft written, `docs/engine/g3-acceptance.md` (C1–C39); waits for the owner's approval.
+- [x] **G3.1** Half-edge n-gon mesh kernel with invariants and property tests.
+  Evidence (2026-12-15): new crate `crates/bhippi-geom` (`mesh.rs`: n-gons, open borders, several shells, tombstoned ids; edits `add_face`, `remove_face`, `split_edge`, `split_face`, `join_faces`, `flip`; every refused edit leaves the mesh unchanged and names the element with a stable code; `validate` holds the invariants; text save and load byte for byte). `cargo test -p bhippi-geom`: 14 unit tests and 3 in `tests/kernel.rs` passed, among them `random_edits_keep_the_mesh_sound` (proptest, 192 cases of up to 120 edits) and `a_thousand_edits_in_a_row_keep_every_shape_sound` (C1: 582–620 of 1,000 edits applied per start shape, the rest refused with the mesh unchanged), `ngons_borders_and_several_shells_round_trip_as_text` (C2), `a_third_face_on_an_edge_is_refused_and_names_the_edge` and `a_bow_tie_is_reported_while_building_and_refused_by_build` (C3). One unit test had a wrong expectation (it asked face 1 for a corner that the split had moved to the new face) and was corrected; the kernel was not changed. New dev-dependency `proptest` 1 (MIT OR Apache-2.0).
 - [ ] **G3.2** Command system: typed commands, dry run, history, replay, text serialization.
 - [ ] **G3.3** Modelling ops: primitives, selection, extrude, inset, bevel, loop cut, knife, bridge, fill, merge, dissolve, mirror.
 - [ ] **G3.4** Booleans (G0.4 decision) with the generated test suite.
@@ -1600,10 +1629,12 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] **G3.13** Model mode and Paint mode (core tools) in the viewport.
 - [ ] **G3.14** `model_run`, `paint_run`, `asset_inspect`, `asset_render` tools; recipes in `engine_docs`.
 - [ ] **G3.15** Asset gate (geometry, budgets, UVs, scale, pivot, textures).
-- [ ] **G3.16** **Alembic reader** (Ogawa + core + schemas) per §9.4, fuzzed, corpus-tested.
+- [x] **G3.16** **Alembic reader** (Ogawa + core + schemas) per §9.4, fuzzed, corpus-tested.
+  Evidence: `crates/bhippi-formats/src/alembic/` (commit `72e126a`, 2026-12-13): Ogawa container, core layer, schemas Xform, PolyMesh, SubD (control mesh), Curves, Points, Camera, FaceSet; the first sample becomes the model and what is not shown is named in its warnings; HDF5 archives refused with a message. Re-run 2026-12-15: `cargo test -p bhippi-formats --lib alembic` passed (hand-built archives, every truncation and bit flip, no panic). The corpus test `tests/alembic_corpus.rs` (Blender's ten test archives and damaged copies) was run when the reader was written; it was **not re-run on 2026-12-15** because the corpus is no longer on this PC (`BHIPPI_ABC_CORPUS` unset: skipped). Not yet: animation samples, curves, points and cameras in the viewer.
 - [ ] **G3.17** **Alembic writer**.
 - [ ] **G3.18** **.blend semantic layer** (meshes, materials, armatures, actions, tree) with "not reproduced" warnings.
-- [ ] **G3.19** FBX writer.
+- [x] **G3.19** FBX writer.
+  Evidence: `crates/bhippi-formats/src/fbx/{encode,write,export}.rs` (commit `c294c4d`, 2026-12-14): binary FBX 7.4/7.5 with the node tree, n-gons, normals, UV sets, vertex colours, materials with textures (referenced or embedded), skin clusters with a bind pose, linear animation curves; deterministic output. Not written: blend shapes and their weight tracks (`write_model` says so in its notes). Re-run 2026-12-15: the writer's unit tests passed (written files read back by our reader and by ufbx), and `tests/fbx_write_corpus.rs` on the 7 FBX files of the owner's test folder: 7 of 7 round-trip through our reader, ufbx reads all 7 with the same meshes, faces and clips, 7 byte-identical on a second write (59 meshes, 4 skinned, 8 clips). The full ufbx corpus run (716 of 716, recorded in the commit) was **not re-run**: that corpus is no longer on this PC.
 - [ ] **G3.20** Library: packs, manifests, search, Library panel, recipes, owner's base meshes imported.
 - [ ] **G3.21** Draw mode first tier: pixel and vector editors, tileset editor, sprite sheet tools, 3D-to-sprite.
 - [ ] **G3.22** `draw_run` tool.
@@ -1619,6 +1650,12 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] **G3.32** Geometry nodes core: primitives, subdivide, displace, scatter on surface, instance on points, seeded variation (N1).
 - [ ] **G3.33** Material/texture nodes core; layer stack as node chain (N2, N4).
 - [ ] **G3.34** Ground recipe test: plane → displacement → small stones → big stones → blended texturing, all non-destructive and editable.
+- [x] **G3.35** Picture tools for every chat (§6.6): `picture_check` (nothing drawn, too dark, burnt out, cut off, too small, missing-texture pink, blends into the backdrop) and `picture_compare` (reference against render, view by view, score, worst part, side-by-side sheet), on any PNG or JPEG from any program. (owner asked 2026-12-13)
+  Evidence (2026-12-15): `crates/bhippi-game/src/picture.rs` (`check`, `compare`, `side_by_side`; studio backdrops read row by row so gradients and floor strips are not taken for the subject) and the tools `picture_check` / `picture_compare` in `agent.rs` (no game needed; the sheet is saved only in the chat's folder or beside the render); the one-line guidance for every chat names them; `examples/picture.rs` runs them from a terminal. `cargo test -p bhippi-game`: 32 passed, among them `picture::tests::*` (10: each fault code, same figure at another size and backdrop scores above 95, another colour or outline scores lower with the worst part named, sheets view by view) and `agent::picture_tool_tests::pictures_are_checked_and_compared_through_the_tools`. Not an automated test yet: acceptance C20's last clause (the owner's two real sheets must not score above 60); the sheets are not in the repository, the calibration on them is described in §6.6.
+- [ ] **G3.36** Asset acceptance before scene work: `asset_review` shows the turnaround beside the reference, records the owner's score and words, and the gate refuses scene or shot work that uses an asset not yet accepted (level set in the plan). (proposed 2026-12-13, waits for the owner)
+- [ ] **G3.37** Recipe `character-from-reference` in `engine_docs`: reference sheet → base mesh from the library → proportions → face → skin detail maps → clothes as separate pieces → props → hair (cards for games, strands for close-ups) → rig → turnaround and compare, with the check to pass at each step. (proposed 2026-12-13)
+- [ ] **G3.38** Library sources with licences: a base-human pack (CC0) and a fetcher for CC0 scans (models, textures, HDRIs) that records source and licence in the manifest and passes the asset gate. Licences checked before any pack ships [unverified]. (proposed 2026-12-13)
+- [ ] **G3.39** `reference_image`: asks whichever signed-in provider can make images for a reference or turnaround sheet and saves it in the project; says plainly when none can. (proposed 2026-12-13)
 
 Exit gate: the agent models and textures 50 reference props with zero broken meshes on three providers; "make a landscape like this image" produces a terrain scene that QA level 3 improves and asks about each round; Alembic and .blend corpora open.
 
@@ -2017,6 +2054,7 @@ Exit gate: a scene of one billion instanced source triangles moves at the frame 
 | 2026-12-11 | **Hair, effects, physics and simulation planned in full** (R22–R24; §13B, §13C, §13D; tracks HR, VX, PX; crate `bhippi-sim`); vehicles, soft bodies, destruction, fluids, hair and node effects left the G8+ list. Added §1.3 coverage map with named gaps, §6.4 how the agent sees, §6.5 agent mistakes and guards, §16.5 speed rules. Status header and G2 row brought up to date | owner |
 | 2026-12-11 | **Dense geometry added** (R25, §13E, track VG0–VG5): our own Nanite-class virtualized geometry after online research; three drawing tiers so it also runs on phones and the web; goals B1–B12 beyond Unreal's documented limits. Meshlets and virtual shadow maps left the G8+ list | owner |
 | 2026-12-10 | Rewrite: binding rules, requirements register, checkboxes, QA levels, use-or-write table, own Alembic reader, engine-enforced gates | owner |
+| 2026-12-13 | **Lessons from the owner's live 3D chat** (§6.6): five guards added to §6.5; tasks G3.35–G3.39. G3.35 (picture tools) asked for by the owner ("learn from their pattern … provide them tools accordingly"); G3.36–G3.39 proposed and wait for the owner | owner (G3.35); proposed (rest) |
 
 ## 22. Sources
 - AI-on-plan evidence: Anthropic "Effective harnesses for long-running agents" and "Writing effective tools for agents"; GitHub Spec Kit; Kiro specs; ImpossibleBench (arXiv 2510.20270); SWE-Game (2609.33678); GameSWE (2611.39516); VibeGame (2610.33106); GameDevBench (2602.11103); IFScale (2507.11538); package hallucinations (2406.10279); CloudAPIBench (2407.09726).

@@ -5,7 +5,9 @@ plan.json, PLAN.md        the plan ledger (write with game_plan_write; PLAN.md i
 scenes/*.scene.json       entities in tree order: { id, name, parent?, components { name: value } }
 prefabs/*.prefab.json     reusable entity trees
 scripts/*.ts              TypeScript behaviours: export onStart(state) / onUpdate(state, dt)
-ui/hud.ui.json            the HUD: anchored panels, text, images, buttons (a click fires action ui:<id>)
+ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; scripts use engine.ui.setText(id, text),
+                          engine.ui.setVisible(id, bool), engine.ui.clicked(id); a button's on_click
+                          "scripts/<file>.ts#<fn>" calls that export with the script's state
 materials/*.material.json surface looks
 assets/                   pictures, models, sounds (lowercase-hyphenated names)
 tests/*.test.ts           acceptance tests (locked once the user approves them)

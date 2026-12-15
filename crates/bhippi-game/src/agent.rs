@@ -51,7 +51,7 @@ pub struct GameTools {
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 25] = [
+const NAMES: [&str; 27] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -77,6 +77,8 @@ const NAMES: [&str; 25] = [
     "game_review_submit",
     "game_template",
     "game_export",
+    "picture_check",
+    "picture_compare",
 ];
 
 fn ok(v: Value) -> ToolOutput {
@@ -327,12 +329,120 @@ impl GameTools {
                 json!({}),
                 &[],
             ),
+            tool(
+                "picture_check",
+                "Checks a render or screenshot (PNG or JPEG, from any program) before you show it: nothing drawn, too dark, burnt out, subject cut off or too small, missing-texture pink; returns numbers and the fix for each problem.",
+                json!({ "path": s("The picture: absolute, or relative to this chat's folder") }),
+                &["path"],
+            ),
+            tool(
+                "picture_compare",
+                "Compares a render with its reference picture: a 0–100 match of outline and colour, the part that differs most, the render's own problems, and both side by side on one sheet. For turnaround sheets give `panels` (views in the same order in both).",
+                json!({
+                    "reference": s("The target picture"),
+                    "render": s("Your picture of the same view"),
+                    "panels": { "type": "integer", "description": "Equal columns to compare one by one (3 for front, side, back); default 1" },
+                    "save": s("Where to write the full-size sheet: in this chat's folder, or beside the render (optional)")
+                }),
+                &["reference", "render"],
+            ),
         ]
+    }
+
+    /// A picture file an agent names: absolute, or inside the chat's folder.
+    fn picture_path(&self, caller: &Caller, path: &str) -> Result<PathBuf, EngineError> {
+        let p = Path::new(path);
+        if p.is_absolute() { Ok(p.to_path_buf()) } else { inside(&self.root(caller)?, path) }
+    }
+
+    fn load_picture(&self, caller: &Caller, path: &str) -> Result<image::RgbaImage, EngineError> {
+        let file = self.picture_path(caller, path)?;
+        let bad = |why: String| {
+            EngineError::new("bad_picture", path, why).fix("Give a PNG or JPEG file that exists.")
+        };
+        let mut reader = image::ImageReader::open(&file)
+            .and_then(|r| r.with_guessed_format())
+            .map_err(|e| bad(e.to_string()))?;
+        // Sizes come from the file: refuse ones that could not be a render.
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(16_384);
+        limits.max_image_height = Some(16_384);
+        limits.max_alloc = Some(1 << 30);
+        reader.limits(limits);
+        Ok(reader.decode().map_err(|e| bad(e.to_string()))?.to_rgba8())
+    }
+
+    /// `picture_check` and `picture_compare`: they read pictures anywhere
+    /// (agents render with whatever program fits) and need no game.
+    fn picture(
+        &self,
+        caller: &Caller,
+        name: &str,
+        args: &Value,
+    ) -> Result<ToolOutput, EngineError> {
+        if name == "picture_check" {
+            let img = self.load_picture(caller, need_str(args, "path")?)?;
+            let c = crate::picture::check(&img);
+            let next = if c.problems.is_empty() {
+                "No faults found by measurement; still look at it, or compare it with the reference."
+            } else {
+                "Fix these before showing the picture to the user."
+            };
+            return Ok(ok(json!({ "picture": c, "next": next })));
+        }
+        let render_arg = need_str(args, "render")?;
+        let reference = self.load_picture(caller, need_str(args, "reference")?)?;
+        let render = self.load_picture(caller, render_arg)?;
+        let panels = args.get("panels").and_then(Value::as_u64).unwrap_or(1).clamp(1, 12) as u32;
+        let c = crate::picture::compare(&reference, &render, panels);
+        let encode = |img: &image::RgbaImage| -> Result<Vec<u8>, EngineError> {
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .map_err(|e| EngineError::new("write_failed", "", e.to_string()))?;
+            Ok(png)
+        };
+        let mut saved = None;
+        if let Some(save) = args.get("save").and_then(Value::as_str) {
+            let target = Path::new(save);
+            let path = if target.is_absolute() {
+                // Outside the chat's folder only beside the render itself.
+                let render_dir = self.picture_path(caller, render_arg)?;
+                if target.parent() != render_dir.parent() {
+                    return Err(EngineError::new(
+                        "bad_path",
+                        save,
+                        "The sheet is saved in this chat's folder or beside the render.",
+                    )
+                    .fix("Use a relative path, or a file name in the render's folder."));
+                }
+                target.to_path_buf()
+            } else {
+                inside(&self.root(caller)?, save)?
+            };
+            if let Some(dir) = path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let full = crate::picture::side_by_side(&reference, &render, 4096);
+            std::fs::write(&path, encode(&full)?)
+                .map_err(|e| EngineError::new("write_failed", save, e.to_string()))?;
+            saved = Some(path.to_string_lossy().into_owned());
+        }
+        let next = "Left: reference. Right: render. Work on the lowest panel and its worst part first. \
+                    The score measures outline and flat colour only, not faces, folds or detail: \
+                    a high score is not approval. Show the sheet to the user; they judge quality.";
+        let mut out = ok(json!({ "comparison": c, "saved": saved, "next": next }));
+        use base64::Engine as _;
+        let sheet = crate::picture::side_by_side(&reference, &render, 768);
+        out.content.push(json!({ "type": "image", "data": base64::engine::general_purpose::STANDARD.encode(encode(&sheet)?), "mimeType": "image/png" }));
+        Ok(out)
     }
 
     fn run(&self, caller: &Caller, name: &str, args: &Value) -> Result<ToolOutput, EngineError> {
         if name == "game_review_submit" {
             return self.review_submit(caller, args);
+        }
+        if name.starts_with("picture_") {
+            return self.picture(caller, name, args);
         }
         let root = self.root(caller)?;
         match name {
@@ -936,5 +1046,85 @@ mod qa_button_tests {
         assert_eq!(qa_level_for(0, true), 2);
         assert_eq!(qa_level_for(1, true), 2);
         assert_eq!(qa_level_for(2, true), 2);
+    }
+}
+
+#[cfg(test)]
+mod picture_tool_tests {
+    use super::*;
+    use image::{Rgba, RgbaImage};
+
+    fn figure(body: [u8; 3]) -> RgbaImage {
+        RgbaImage::from_fn(120, 200, |x, y| {
+            if (40..80).contains(&x) && (30..170).contains(&y) {
+                let shade = 1.0 - (x - 40) as f32 / 80.0;
+                Rgba([
+                    (body[0] as f32 * shade) as u8,
+                    (body[1] as f32 * shade) as u8,
+                    (body[2] as f32 * shade) as u8,
+                    255,
+                ])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        })
+    }
+
+    /// Both tools as an agent calls them: files in, numbers, a sheet and a
+    /// saved file out; a chat cannot write outside its folder or the
+    /// render's folder.
+    #[test]
+    fn pictures_are_checked_and_compared_through_the_tools() {
+        let dir = std::env::temp_dir().join(format!("bhippi-picture-tools-{}", std::process::id()));
+        let elsewhere = dir.join("elsewhere");
+        let project = dir.join("project");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        figure([200, 120, 80]).save(project.join("reference.png")).unwrap();
+        // The render lives outside the chat's folder, as agents' renders do.
+        let render = elsewhere.join("render.png");
+        figure([60, 90, 210]).save(&render).unwrap();
+        RgbaImage::from_pixel(64, 64, Rgba([30, 30, 30, 255]))
+            .save(project.join("empty.png"))
+            .unwrap();
+
+        let folder = project.clone();
+        let tools = GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("the picture tools start no player")),
+        );
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+        let text = |o: &ToolOutput| -> Value {
+            serde_json::from_str(o.content[0]["text"].as_str().unwrap()).unwrap()
+        };
+
+        let empty = tools.call(&caller, "picture_check", &json!({ "path": "empty.png" })).unwrap();
+        assert!(!empty.is_error);
+        assert_eq!(text(&empty)["picture"]["problems"][0]["code"], "nothing_drawn");
+
+        let good = tools
+            .call(&caller, "picture_check", &json!({ "path": render.to_string_lossy() }))
+            .unwrap();
+        assert_eq!(text(&good)["picture"]["problems"], json!([]));
+
+        let sheet = elsewhere.join("sheet.png");
+        let args = json!({ "reference": "reference.png", "render": render.to_string_lossy(), "save": sheet.to_string_lossy() });
+        let cmp = tools.call(&caller, "picture_compare", &args).unwrap();
+        assert!(!cmp.is_error, "{:?}", cmp.content);
+        let v = text(&cmp);
+        let score = v["comparison"]["score"].as_f64().unwrap();
+        assert!(score > 50.0 && score < 95.0, "same outline, other colour: {score}");
+        assert_eq!(cmp.content[1]["type"], "image");
+        assert!(image::open(&sheet).unwrap().width() > 240);
+
+        let stray = dir.join("stray.png");
+        let args = json!({ "reference": "reference.png", "render": render.to_string_lossy(), "save": stray.to_string_lossy() });
+        let refused = tools.call(&caller, "picture_compare", &args).unwrap();
+        assert!(refused.is_error);
+        assert!(!stray.exists());
+
+        let missing = tools.call(&caller, "picture_check", &json!({ "path": "nope.png" })).unwrap();
+        assert_eq!(text(&missing)["error"]["code"], "bad_picture");
+        std::fs::remove_dir_all(dir).ok();
     }
 }

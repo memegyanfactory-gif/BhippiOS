@@ -4,8 +4,9 @@
 //! enforced by the tools (the plan ledger, locked tests, the gate).
 
 /// For chats outside a game's folder.
-pub const ONE_LINE: &str =
-    "To make a game, call game_status first: Bhippi's game tools plan, build and test it with you.";
+pub const ONE_LINE: &str = "To make a game, call game_status first: Bhippi's game tools plan, build and test it with you. \
+     Before showing any render (from any program), run picture_check on it; when there is a \
+     reference picture, picture_compare them and show the user that sheet.";
 
 /// Standing guidance for chats that have the game tools.
 pub const SHORT: &str = "\

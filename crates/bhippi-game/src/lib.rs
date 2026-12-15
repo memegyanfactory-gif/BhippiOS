@@ -7,6 +7,7 @@ pub mod docs;
 pub mod export;
 pub mod gate;
 pub mod guidance;
+pub mod picture;
 pub mod plan;
 pub mod player;
 pub mod project;

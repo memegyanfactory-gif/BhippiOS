@@ -22,6 +22,7 @@ members = [
     "crates/bhippi-phone",
     "crates/bhippi-mobile",
     "crates/bhippi-formats",
+    "crates/bhippi-geom",
     "crates/bhippi-engine",
     "crates/bhippi-governor",
     "crates/bhippi-game",

@@ -8,7 +8,7 @@ The background and soft ambient light (a static sky, tier A).
   "description": "The background and soft ambient light (a static sky, tier A).",
   "properties": {
     "ambient": {
-      "default": 0.6000000238418579,
+      "default": 0.3499999940395355,
       "description": "How much the sky lights the scene (0 = black shadows).",
       "format": "float",
       "type": "number"
