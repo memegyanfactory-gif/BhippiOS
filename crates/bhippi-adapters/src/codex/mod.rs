@@ -207,7 +207,8 @@ impl AgentAdapter for CodexAdapter {
     }
 
     async fn start(&self, opts: StartOptions) -> Result<SessionHandle, AdapterError> {
-        let (mut transport, cwd) = self.spawn(&opts.cwd, &opts.env)?;
+        let (mut transport, cwd) =
+            self.spawn(&opts.cwd, &opts.env, crate::auto_compact::codex_args(&opts.env))?;
         let deadline = Instant::now() + self.startup_timeout;
         let params = map::thread_params(
             &cwd.to_string_lossy(),
@@ -244,7 +245,7 @@ impl AgentAdapter for CodexAdapter {
     /// shuts it down. No thread or turn is started. Verified: 0.172.0 lists
     /// its models with no account signed in, so sign-in is not checked here.
     async fn models(&self, env: &[(String, String)]) -> Result<Vec<ModelInfo>, AdapterError> {
-        let (mut transport, _) = self.spawn(&process::neutral_dir(), env)?;
+        let (mut transport, _) = self.spawn(&process::neutral_dir(), env, Vec::new())?;
         let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
         let result = list_models(&mut transport, Instant::now() + timeout).await;
         match result {
@@ -262,7 +263,7 @@ impl AgentAdapter for CodexAdapter {
         &self,
         env: &[(String, String)],
     ) -> Result<bhippi_protocol::AccountStatusReport, AdapterError> {
-        let (mut transport, _) = self.spawn(&process::neutral_dir(), env)?;
+        let (mut transport, _) = self.spawn(&process::neutral_dir(), env, Vec::new())?;
         let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
         let deadline = Instant::now() + timeout;
         let result = async {
@@ -292,7 +293,7 @@ impl AgentAdapter for CodexAdapter {
         &self,
         env: &[(String, String)],
     ) -> Result<Option<bhippi_protocol::AccountUsageLimits>, AdapterError> {
-        let (mut transport, _) = self.spawn(&process::neutral_dir(), env)?;
+        let (mut transport, _) = self.spawn(&process::neutral_dir(), env, Vec::new())?;
         let timeout = self.startup_timeout.min(process::MODELS_TIMEOUT);
         let deadline = Instant::now() + timeout;
         let result = async {
@@ -353,12 +354,13 @@ impl AgentAdapter for CodexAdapter {
 }
 
 impl CodexAdapter {
-    /// Launches `codex app-server` in `cwd`; returns the transport and the
+    /// Launches `codex app-server` in `cwd` with `extra` arguments; returns the transport and the
     /// absolute `cwd`.
     fn spawn(
         &self,
         cwd: &Path,
         env: &[(String, String)],
+        extra: Vec<String>,
     ) -> Result<(Transport, PathBuf), AdapterError> {
         let program = self.program().ok_or_else(|| AdapterError::NotInstalled(NAME.to_owned()))?;
         let cwd: PathBuf = std::path::absolute(cwd)
@@ -371,7 +373,7 @@ impl CodexAdapter {
         }
         let mut cmd = program.command();
         cmd.args(self.arguments())
-            .args(crate::auto_compact::codex_args(env))
+            .args(extra)
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
             .stdin(Stdio::piped())
