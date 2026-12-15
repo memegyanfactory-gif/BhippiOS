@@ -218,6 +218,12 @@ fn main() -> Result<()> {
     // A Start-menu launch carries Explorer's PATH from sign-in time; agent
     // CLIs installed since then would look missing without this.
     env_path::refresh();
+    // Claude Code compacts long conversations at 400k tokens, in chats and
+    // in anything started from a terminal tab.
+    if let Some((name, value)) = bhippi_adapters::auto_compact::claude_env() {
+        // SAFETY: nothing else runs yet; no other thread reads the environment.
+        unsafe { std::env::set_var(name, value) };
+    }
     // The built-in browser's pages are native child windows. GPUI's default
     // DirectComposition surface is drawn above child windows and would hide
     // them, so the window uses a plain swap chain instead.

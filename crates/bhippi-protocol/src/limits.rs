@@ -133,6 +133,11 @@ pub fn reports_usage_limits(agent_id: &str) -> bool {
     matches!(agent_id, "claude" | "codex")
 }
 
+/// A conversation that reaches this many tokens of context is compacted by
+/// itself (owner, 2026-12): quality and cost both suffer past it, even on
+/// models with room for a million.
+pub const AUTO_COMPACT_TOKENS: u64 = 400_000;
+
 /// A model's context window when its CLI does not report one, from the
 /// agent and model names (the providers' published sizes). Lets the usage
 /// ring show context use for every provider, not only those that report

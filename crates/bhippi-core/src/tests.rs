@@ -289,6 +289,20 @@ impl AgentAdapter for ScriptedAdapter {
                             .await;
                     }
                     Script::Reply | Script::ReplyThenExit => {
+                        // "fill N" reports N tokens of context in use.
+                        let filled = input.text.strip_prefix("fill ");
+                        if let Some(used) = filled.and_then(|n| n.parse().ok()) {
+                            let _ = events
+                                .send(AgentEvent::Usage {
+                                    input_tokens: None,
+                                    output_tokens: None,
+                                    cache_tokens: None,
+                                    cost_usd: None,
+                                    context_used: Some(used),
+                                    context_limit: Some(1_000_000),
+                                })
+                                .await;
+                        }
                         // "bg …" leaves a command running in the background.
                         if input.text.starts_with("bg") {
                             let _ = events
@@ -3525,6 +3539,28 @@ fn compact_without_an_agent_command_hands_over_a_summary() {
     let last = lock(&received).last().cloned().unwrap();
     assert!(last.starts_with("[Continuing an earlier conversation]"), "{last}");
     assert!(last.ends_with("Go on"), "{last}");
+}
+
+#[test]
+fn a_turn_past_400k_tokens_compacts_the_chat_once() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let compacted = |h: &Harness| {
+        h.stored_events().iter().filter(|e| matches!(e, AgentEvent::Compacted { .. })).count()
+    };
+    h.send("fill 399999");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("fill 400000");
+    let seen = h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
+    assert!(seen.iter().any(is_status(ChatStatus::Idle)), "compacted mid-turn: {seen:?}");
+    // Still over: not again, until it was below in between.
+    h.send("fill 500000");
+    h.collect_until(is_status(ChatStatus::Idle));
+    h.send("fill 1000");
+    h.collect_until(is_status(ChatStatus::Idle));
+    assert_eq!(compacted(&h), 1);
+    h.send("fill 450000");
+    h.collect_until(|e| matches!(e, AgentEvent::Compacted { .. }));
+    assert_eq!(compacted(&h), 2);
 }
 
 #[test]

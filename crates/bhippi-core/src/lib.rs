@@ -2116,6 +2116,8 @@ struct ChatActor {
     chats_sent: Option<String>,
     /// Commands that wait for the running turn to end (`/clear` sent mid-turn).
     deferred: Vec<bhippi_protocol::ChatAction>,
+    /// The last context reading was past the automatic compaction size.
+    over_context: bool,
     /// Folders added with `/add-dir` the agent has not been told about yet.
     dir_note: Vec<PathBuf>,
     /// The live session was started ahead of its first message (after a
@@ -2915,6 +2917,7 @@ impl ChatActor {
                 self.inner.keep_usage_limits(self.chat_id(), &key, agent_id, plan, windows);
             }
             Some(event) => {
+                self.watch_context(&event);
                 self.open_tasks.observe(&event);
                 self.inner.record(self.chat_id(), event);
             }
@@ -2977,6 +2980,7 @@ async fn run_chat(inner: Arc<Inner>, target: ChatTarget, commands: Receiver<Chat
         brain_sent: None,
         chats_sent: None,
         deferred: Vec::new(),
+        over_context: false,
         dir_note: Vec::new(),
         warm: None,
         open_tasks: lost_tasks::OpenTasks::default(),

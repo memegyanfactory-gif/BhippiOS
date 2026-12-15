@@ -172,6 +172,8 @@ pub struct CodeEditor {
     focus: FocusHandle,
     scroll_x: f32,
     scroll_y: f32,
+    /// The wheel's motion.
+    glide: bhippi_ui::glide::Glide,
     /// The scrollbars of the last frame (vertical, horizontal), for clicks.
     bars: (Option<Bar>, Option<Bar>),
     /// Bring the primary caret into view at the next frame.
@@ -223,6 +225,7 @@ impl CodeEditor {
             focus: cx.focus_handle(),
             scroll_x: 0.,
             scroll_y: 0.,
+            glide: bhippi_ui::glide::Glide::default(),
             bars: (None, None),
             autoscroll: false,
             center: false,
@@ -1158,7 +1161,19 @@ impl CodeEditor {
         self.drag = None;
     }
 
-    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_scroll(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // A mouse wheel's notch glides; a trackpad's fine steps go through.
+        if let Some(distance) = bhippi_ui::glide::notch_distance(event, 20.) {
+            cx.stop_propagation();
+            let (this, glide) = (cx.weak_entity(), self.glide.clone());
+            // Deferred: the first step updates this view, which is in use here.
+            window.defer(cx, move |window, cx| {
+                glide.push(distance, window, cx, move |by, _, cx| {
+                    this.update(cx, |this, cx| this.glide_by(by, cx)).unwrap_or(false)
+                });
+            });
+            return;
+        }
         let line_h = self.geometry.map_or(20., |g| g.line_h);
         let delta = event.delta.pixel_delta(px(line_h));
         let (mut dx, dy) = (f32::from(delta.x), f32::from(delta.y));
@@ -1172,6 +1187,18 @@ impl CodeEditor {
         self.clamp_scroll();
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// One step of a wheel glide; false at the end of the file.
+    fn glide_by(&mut self, by: f32, cx: &mut Context<Self>) -> bool {
+        let before = self.scroll_y;
+        self.scroll_y += by;
+        self.clamp_scroll();
+        let moved = self.scroll_y != before;
+        if moved {
+            cx.notify();
+        }
+        moved
     }
 
     fn clamp_scroll(&mut self) {

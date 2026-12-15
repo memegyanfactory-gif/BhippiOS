@@ -6,6 +6,7 @@
 
 mod acp;
 mod attach;
+pub mod auto_compact;
 mod claude;
 mod codex;
 pub mod locate;

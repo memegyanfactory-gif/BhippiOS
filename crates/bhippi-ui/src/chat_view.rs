@@ -52,6 +52,7 @@ use self::status_line::StatusLine;
 use self::turns::{TurnClock, TurnSpan};
 use crate::activity;
 use crate::composer::{ComposerChoice, PickerState, ProviderOption, ProviderStatus};
+use crate::glide::{Glide, glide_list};
 use crate::icons::{Icon, icon};
 use crate::markdown::{
     self, MarkdownStyle, StreamingMarkdown, render_markdown, render_markdown_block,
@@ -433,13 +434,21 @@ const APPEAR: Duration = Duration::from_millis(240);
 struct TranscriptList {
     chat: gpui::WeakEntity<ChatView>,
     state: ListState,
+    glide: Glide,
+    user_scrolled: Rc<Cell<bool>>,
     _observe: Subscription,
 }
 
 impl TranscriptList {
-    fn new(chat: Entity<ChatView>, state: ListState, cx: &mut Context<Self>) -> Self {
+    fn new(chat: Entity<ChatView>, view: &ChatView, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&chat, |_, _, cx| cx.notify());
-        Self { chat: chat.downgrade(), state, _observe: observe }
+        Self {
+            chat: chat.downgrade(),
+            state: view.list_state.clone(),
+            glide: view.glide.clone(),
+            user_scrolled: view.user_scrolled.clone(),
+            _observe: observe,
+        }
     }
 }
 
@@ -447,11 +456,19 @@ impl Render for TranscriptList {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         crate::render_stats::count("transcript_list");
         let chat = self.chat.clone();
-        list(self.state.clone(), move |ix, window, cx| {
-            chat.update(cx, |this, cx| this.render_item(ix, window, cx))
-                .unwrap_or_else(|_| div().into_any_element())
-        })
-        .size_full()
+        let scrolled = self.user_scrolled.clone();
+        div()
+            .relative()
+            .size_full()
+            // Wheel notches glide instead of jumping.
+            .child(glide_list(&self.state, &self.glide, move || scrolled.set(true)))
+            .child(
+                list(self.state.clone(), move |ix, window, cx| {
+                    chat.update(cx, |this, cx| this.render_item(ix, window, cx))
+                        .unwrap_or_else(|_| div().into_any_element())
+                })
+                .size_full(),
+            )
     }
 }
 
@@ -498,6 +515,8 @@ pub struct ChatView {
     /// The transcript's list rows (see [`Row`]); the list is virtualized
     /// over these, so only rows on screen are laid out.
     list_state: ListState,
+    /// The wheel's motion over the transcript.
+    glide: Glide,
     rows: Vec<Row>,
     /// Index of each transcript item's first row.
     item_rows: Vec<usize>,
@@ -706,6 +725,7 @@ impl ChatView {
             pane_h: Rc::new(Cell::new(0.)),
             input,
             list_state,
+            glide: Glide::default(),
             rows: Vec::new(),
             item_rows: Vec::new(),
             split: HashSet::new(),
@@ -1797,6 +1817,7 @@ impl ChatView {
 
     /// Shows the start of the conversation and stops following new content.
     pub fn scroll_to_top(&mut self, cx: &mut Context<Self>) {
+        self.glide.stop();
         self.following = false;
         self.list_state.scroll_to(ListOffset { item_ix: 0, offset_in_item: px(0.) });
         cx.notify();
@@ -1812,6 +1833,7 @@ impl ChatView {
 
     /// Jumps to the newest content and keeps following it.
     pub fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
+        self.glide.stop();
         self.following = true;
         cx.notify();
     }
@@ -2611,6 +2633,7 @@ impl ChatView {
 
     /// A press on the scrollbar: grabs the thumb, or jumps there and grabs it.
     fn scrollbar_press(&mut self, y: f32, cx: &mut Context<Self>) {
+        self.glide.stop();
         let Some(metrics) = self.scrollbar_metrics() else { return };
         let local = y - metrics.track_top;
         let on_thumb = (metrics.thumb_top..=metrics.thumb_top + metrics.thumb).contains(&local);
@@ -2679,8 +2702,8 @@ impl Render for ChatView {
         let list_view = match &self.list_view {
             Some(view) => view.clone(),
             None => {
-                let (chat, state) = (cx.entity(), self.list_state.clone());
-                let view = cx.new(|cx| TranscriptList::new(chat, state, cx));
+                let chat = cx.entity();
+                let view = cx.new(|cx| TranscriptList::new(chat, self, cx));
                 self.list_view = Some(view.clone());
                 view
             }

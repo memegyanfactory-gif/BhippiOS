@@ -371,6 +371,7 @@ impl CodexAdapter {
         }
         let mut cmd = program.command();
         cmd.args(self.arguments())
+            .args(crate::auto_compact::codex_args(env))
             .envs(env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cwd)
             .stdin(Stdio::piped())

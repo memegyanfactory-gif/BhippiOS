@@ -495,9 +495,7 @@ impl Workspace {
                     Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
                 };
                 let view = &mut this.file_views.views[ix];
-                if let Content::Text { blocks, .. } = &content {
-                    view.page.changed(blocks.len());
-                }
+                if let Content::Text { blocks, .. } = &content {}
                 view.content = content;
                 if let Some((diff, from_git)) = diff {
                     view.set_diff(diff, from_git);
@@ -600,7 +598,6 @@ impl Workspace {
                 {
                     if markdown {
                         *blocks = std::rc::Rc::new(markdown::parse(&text));
-                        view.page.changed(blocks.len());
                     }
                     *lines = text.lines().count();
                 }
@@ -724,7 +721,6 @@ impl Workspace {
             && let Content::Text { editor, blocks, .. } = &mut view.content
         {
             *blocks = std::rc::Rc::new(markdown::parse(&editor.read(cx).buffer.text()));
-            view.page.changed(blocks.len());
         }
         view.mode = mode;
         cx.notify();

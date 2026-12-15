@@ -10,6 +10,15 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use super::Workspace;
 use super::agents::{cli_command, resume_args};
 
+/// What makes `agent`'s CLI compact at 400k tokens in a terminal (Claude Code
+/// hears it from the environment).
+fn compact_args(agent: &str, env: &[(String, String)]) -> Vec<String> {
+    match agent {
+        "codex" => bhippi_adapters::auto_compact::codex_args(env),
+        _ => Vec::new(),
+    }
+}
+
 impl Workspace {
     pub(crate) fn terminal_inventory(
         &self,
@@ -134,7 +143,7 @@ impl Workspace {
             .iter()
             .find(|p| dir.as_deref() == Some(std::path::Path::new(&p.path)))
             .map(|p| p.id.clone());
-        let launch = crate::terminal_launch::launch(&program, Vec::new(), false);
+        let launch = crate::terminal_launch::launch(&program, compact_args(agent, &[]), false);
         let title = self.agent_name(agent);
         let result = tabs.update(cx, |tabs, cx| {
             tabs.new_program(title, launch.program, launch.args, dir, Vec::new(), window, cx)
@@ -212,13 +221,14 @@ impl Workspace {
             .native_session_id(&chat_id)
             .ok()
             .flatten();
-        let args = resume_args(&agent_id, native.as_deref());
+        let mut args = resume_args(&agent_id, native.as_deref());
         let title = self.agent_name(&agent_id);
         let env = self
             .core
             .chat_account(&chat_id)
             .and_then(|status| account_env(&status.account).ok())
             .unwrap_or_default();
+        args.extend(compact_args(&agent_id, &env));
         let dir = self.focused_dir();
         let Some(tabs) = self.terminals.clone() else { return };
         let launch = crate::terminal_launch::launch(&program, args, false);

@@ -1612,8 +1612,6 @@ impl EditorPanel {
             _ => {
                 let blocks = std::rc::Rc::new(bhippi_ui::markdown::parse(&buffer.text()));
                 tab.preview_blocks = Some((version, blocks.clone()));
-                // New text: its blocks are measured again, at the same place.
-                tab.preview_page.changed(blocks.len());
                 blocks
             }
         };

@@ -212,6 +212,21 @@ impl ChatActor {
         self.apply_action(action).await;
     }
 
+    /// A turn took the conversation past [`bhippi_protocol::AUTO_COMPACT_TOKENS`]:
+    /// compact it when the turn ends. Once per crossing, so an agent that
+    /// cannot get below the size is not asked again and again. Claude Code and
+    /// Codex compact by themselves before that (`auto_compact` in the
+    /// adapters); this is for every other agent.
+    pub(crate) fn watch_context(&mut self, event: &AgentEvent) {
+        let AgentEvent::Usage { context_used: Some(used), .. } = event else { return };
+        let over = *used >= bhippi_protocol::AUTO_COMPACT_TOKENS;
+        let asked = self.deferred.iter().any(|a| matches!(a, ChatAction::Compact { .. }));
+        if over && !self.over_context && !asked {
+            self.deferred.push(ChatAction::Compact { instructions: None });
+        }
+        self.over_context = over;
+    }
+
     /// Runs the actions that waited for the turn to end.
     pub(crate) async fn run_deferred(&mut self) {
         for action in std::mem::take(&mut self.deferred) {

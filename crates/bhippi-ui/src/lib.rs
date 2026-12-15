@@ -29,6 +29,7 @@ pub mod empty;
 pub mod file_cards;
 pub mod focus;
 pub mod folder_art;
+pub mod glide;
 pub mod graph;
 pub mod hover;
 pub mod icons;

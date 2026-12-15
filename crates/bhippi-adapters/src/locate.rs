@@ -45,11 +45,11 @@ pub fn program_override(agent_id: &str) -> Option<PathBuf> {
     overrides().lock().unwrap_or_else(PoisonError::into_inner).get(agent_id).cloned()
 }
 
-fn env_dir(name: &str) -> Option<PathBuf> {
+pub(crate) fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     env_dir(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
 }
 

@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
@@ -11,6 +12,7 @@ use gpui::{
     TextSystem, UnderlineStyle, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
+use super::page::Piece;
 use super::{Block, ColumnAlign, InlineStyle, ListItem, RichText};
 use crate::theme::{RADIUS, RADIUS_SM, TEXT_META, Theme};
 
@@ -62,6 +64,9 @@ pub fn render_markdown<'a>(
     )
 }
 
+/// The space between the items of a list.
+pub(super) const ITEM_GAP: f32 = 4.;
+
 /// The space between blocks of one message.
 pub const BLOCK_GAP: f32 = 12.;
 
@@ -71,6 +76,35 @@ pub const BLOCK_GAP: f32 = 12.;
 pub fn render_markdown_block(id: &str, ix: usize, block: &Block, style: &MarkdownStyle) -> Div {
     let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
     container(style).child(ctx.block(&format!("{id}-{ix}"), block))
+}
+
+/// One row of a page: a whole block, or a part of a long one (see
+/// [`super::page`]). Parts drawn one under the other look like the block.
+pub(super) fn render_piece(
+    id: &str,
+    piece: &Piece,
+    blocks: &[Block],
+    style: &MarkdownStyle,
+) -> Div {
+    let ctx = Ctx { style, color: style.theme.text.into(), weight: style.font.weight };
+    let ix = piece.block();
+    let Some(block) = blocks.get(ix) else { return div() };
+    let id = format!("{id}-{ix}");
+    let part = match (piece, block) {
+        (Piece::Item { item, .. }, Block::List { start, items }) => match items.get(*item) {
+            Some(it) => ctx.list_item(&id, *start, *item, it, 0).into_any_element(),
+            None => div().into_any_element(),
+        },
+        (Piece::Rows { rows: part, .. }, Block::Table { alignments, header, rows }) => {
+            ctx.table(&id, alignments, header, rows, part.clone())
+        }
+        (Piece::Code { bytes, widest, .. }, Block::CodeBlock { language, code }) => {
+            let part = Some((bytes.clone(), &code[widest.clone()]));
+            ctx.code_block(&id, language.as_deref(), code, part)
+        }
+        _ => ctx.block(&id, block),
+    };
+    container(style).child(part)
 }
 
 pub(crate) fn rich_line(id: &str, text: &RichText, style: &MarkdownStyle) -> AnyElement {
@@ -119,7 +153,9 @@ impl Ctx<'_> {
                     .child(heading.rich(id, text))
                     .into_any_element()
             }
-            Block::CodeBlock { language, code } => self.code_block(id, language.as_deref(), code),
+            Block::CodeBlock { language, code } => {
+                self.code_block(id, language.as_deref(), code, None)
+            }
             Block::List { start, items } => self.list(id, *start, items, 0),
             Block::Quote(blocks) => {
                 let quoted = Ctx { color: self.theme().text_muted.into(), ..*self };
@@ -138,24 +174,54 @@ impl Ctx<'_> {
                     )
                     .into_any_element()
             }
-            Block::Table { alignments, header, rows } => self.table(id, alignments, header, rows),
+            Block::Table { alignments, header, rows } => {
+                self.table(id, alignments, header, rows, 0..rows.len())
+            }
             Block::Rule => div().my(px(4.)).h(px(1.)).bg(self.theme().border).into_any_element(),
         }
     }
 
-    fn code_block(&self, id: &str, language: Option<&str>, code: &str) -> AnyElement {
+    /// A code block, or (`part`) some of its lines with the longest line of
+    /// the whole block: every part is as wide as that one, and all of them
+    /// scroll sideways together.
+    fn code_block(
+        &self,
+        id: &str,
+        language: Option<&str>,
+        whole: &str,
+        part: Option<(Range<usize>, &str)>,
+    ) -> AnyElement {
         let theme = self.theme();
-        let code = code.replace('\t', "    ");
+        let untabbed = |text: &str| text.replace('\t', "    ");
+        let (first, last) = part
+            .as_ref()
+            .map_or((true, true), |(bytes, _)| (bytes.start == 0, bytes.end >= whole.len()));
+        let code = match &part {
+            // The line break between two parts is the break between the rows.
+            Some((bytes, _)) if !last => {
+                let text = &whole[bytes.clone()];
+                untabbed(text.strip_suffix('\n').unwrap_or(text))
+            }
+            Some((bytes, _)) => untabbed(&whole[bytes.clone()]),
+            None => untabbed(whole),
+        };
         let code = if code.is_empty() { " ".to_string() } else { code };
         let mut scroller = div()
-            .id(SharedString::from(format!("{id}-code")))
+            .id(SharedString::from(match &part {
+                Some((bytes, _)) => format!("{id}-code-{}", bytes.start),
+                None => format!("{id}-code"),
+            }))
             .flex()
             .flex_col()
             .items_start()
             .overflow_x_scroll()
             .px(px(14.))
-            .pb(px(12.))
-            .pt(px(2.));
+            .when(last, |s| s.pb(px(12.)))
+            .when(first, |s| s.pt(px(2.)));
+        if part.is_some() {
+            scroller = scroller.track_scroll(&shared_scroll(id));
+        }
+        let widest = part.as_ref().map(|(_, line)| untabbed(line));
         // Vertical wheel motion must scroll the transcript, not this block.
         scroller.style().restrict_scroll_to_axis = Some(true);
 
@@ -163,14 +229,16 @@ impl Ctx<'_> {
             .flex()
             .flex_col()
             .w_full()
-            .rounded(px(RADIUS))
             .bg(theme.code_bg)
-            .border_1()
+            .border_l_1()
+            .border_r_1()
+            .when(first, |s| s.border_t_1().rounded_t(px(RADIUS)))
+            .when(last, |s| s.border_b_1().rounded_b(px(RADIUS)))
             .border_color(theme.code_border)
             .overflow_hidden()
-            .child({
+            .children(first.then(|| {
                 // The language at the left, Copy at the right.
-                let copy_text = code.trim_end_matches('\n').to_string();
+                let copy_text = untabbed(whole).trim_end_matches('\n').to_string();
                 let (faint, hover_text, hover_bg) = (theme.text_faint, theme.text, theme.bg_hover);
                 div()
                     .flex()
@@ -202,7 +270,7 @@ impl Ctx<'_> {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
                             }),
                     )
-            })
+            }))
             .child(
                 scroller.child(
                     div()
@@ -212,6 +280,8 @@ impl Ctx<'_> {
                         .text_size(self.style.code_font_size)
                         .line_height(relative(1.5))
                         .text_color(theme.text)
+                        // No height: only makes the part as wide as the block.
+                        .children(widest.map(|line| div().h(px(0.)).overflow_hidden().child(line)))
                         .child(code),
                 ),
             )
@@ -219,46 +289,57 @@ impl Ctx<'_> {
     }
 
     fn list(&self, id: &str, start: Option<u64>, items: &[ListItem], depth: usize) -> AnyElement {
-        let theme = self.theme();
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .children(items.iter().enumerate().map(|(ix, item)| {
-                let item_id = format!("{id}-{ix}");
-                let marker = match (item.task, start) {
-                    (Some(checked), _) => task_box(checked, theme).into_any_element(),
-                    (None, Some(start)) => div()
-                        .text_color(theme.text_muted)
-                        .child(format!("{}.", start.saturating_add(ix as u64)))
-                        .into_any_element(),
-                    (None, None) => div()
-                        .text_color(theme.text_muted)
-                        .child(match depth {
-                            0 => "•",
-                            1 => "◦",
-                            _ => "▪",
-                        })
-                        .into_any_element(),
-                };
-                let content = item.blocks.iter().enumerate().map(|(block_ix, block)| {
-                    let block_id = format!("{item_id}-{block_ix}");
-                    match block {
-                        Block::List { start, items } => {
-                            self.list(&block_id, *start, items, depth + 1)
-                        }
-                        other => self.block(&block_id, other),
-                    }
-                });
-                div()
-                    .flex()
-                    .items_start()
-                    .child(
-                        div().flex().flex_none().justify_end().w(px(22.)).pr(px(8.)).child(marker),
-                    )
-                    .child(div().flex().flex_col().gap(px(4.)).flex_1().min_w_0().children(content))
-            }))
+            .gap(px(ITEM_GAP))
+            .children(
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, item)| self.list_item(id, start, ix, item, depth)),
+            )
             .into_any_element()
+    }
+
+    /// Item `ix` of list `id`: its marker and its blocks.
+    fn list_item(
+        &self,
+        id: &str,
+        start: Option<u64>,
+        ix: usize,
+        item: &ListItem,
+        depth: usize,
+    ) -> Div {
+        let theme = self.theme();
+        let item_id = format!("{id}-{ix}");
+        let marker = match (item.task, start) {
+            (Some(checked), _) => task_box(checked, theme).into_any_element(),
+            (None, Some(start)) => div()
+                .text_color(theme.text_muted)
+                .child(format!("{}.", start.saturating_add(ix as u64)))
+                .into_any_element(),
+            (None, None) => div()
+                .text_color(theme.text_muted)
+                .child(match depth {
+                    0 => "•",
+                    1 => "◦",
+                    _ => "▪",
+                })
+                .into_any_element(),
+        };
+        let content = item.blocks.iter().enumerate().map(|(block_ix, block)| {
+            let block_id = format!("{item_id}-{block_ix}");
+            match block {
+                Block::List { start, items } => self.list(&block_id, *start, items, depth + 1),
+                other => self.block(&block_id, other),
+            }
+        });
+        div()
+            .flex()
+            .items_start()
+            .child(div().flex().flex_none().justify_end().w(px(22.)).pr(px(8.)).child(marker))
+            .child(div().flex().flex_col().gap(px(4.)).flex_1().min_w_0().children(content))
     }
 
     /// A table laid out like an HTML auto table: each column is as wide as
@@ -279,8 +360,12 @@ impl Ctx<'_> {
         alignments: &[ColumnAlign],
         header: &[RichText],
         rows: &[Vec<RichText>],
+        part: Range<usize>,
     ) -> AnyElement {
         let theme = self.theme();
+        // A long table is drawn in parts: the first has the header, the last
+        // the scrollbar, and all share the widths and the scroll position.
+        let (first, last) = (part.start == 0, part.end >= rows.len());
         let columns = header.len().max(rows.iter().map(Vec::len).max().unwrap_or(0)).max(1);
         let text_size = self.style.font_size * 0.93;
         let layout = self.table_layout(id, columns, header, rows, text_size);
@@ -313,7 +398,7 @@ impl Ctx<'_> {
         };
         let header_ctx = Ctx { weight: FontWeight::SEMIBOLD, ..*self };
         let mut scroller = div()
-            .id(SharedString::from(format!("{id}-scroll")))
+            .id(SharedString::from(format!("{id}-scroll-{}", part.start)))
             .track_scroll(&layout.scroll)
             .overflow_x_scroll()
             .w_full();
@@ -323,8 +408,10 @@ impl Ctx<'_> {
             .relative()
             .w(px(inner.min(room) + 2.))
             .max_w_full()
-            .rounded(px(RADIUS))
-            .border_1()
+            .border_l_1()
+            .border_r_1()
+            .when(first, |s| s.border_t_1().rounded_t(px(RADIUS)))
+            .when(last, |s| s.border_b_1().rounded_b(px(RADIUS)))
             .border_color(theme.border)
             .overflow_hidden()
             .text_size(text_size)
@@ -334,24 +421,26 @@ impl Ctx<'_> {
                         .flex()
                         .flex_col()
                         .w(px(inner))
-                        .when(!header.is_empty(), |table| {
+                        .when(first && !header.is_empty(), |table| {
                             table.child(row(format!("{id}-h"), header, header_ctx, true))
                         })
-                        .children(rows.iter().enumerate().map(|(ix, cells)| {
-                            // The row still being typed shows a half-typed
-                            // link as its label: its raw URL, wrapped in a
-                            // narrow column, made the row tall for a moment.
-                            if self.style.streaming && ix + 1 == rows.len() {
-                                let typed: Vec<RichText> =
-                                    cells.iter().map(without_raw_link).collect();
-                                row(format!("{id}-r{ix}"), &typed, *self, false)
-                            } else {
-                                row(format!("{id}-r{ix}"), cells, *self, false)
-                            }
-                        })),
+                        .children(rows.iter().enumerate().take(part.end).skip(part.start).map(
+                            |(ix, cells)| {
+                                // The row still being typed shows a half-typed
+                                // link as its label: its raw URL, wrapped in a
+                                // narrow column, made the row tall for a moment.
+                                if self.style.streaming && ix + 1 == rows.len() {
+                                    let typed: Vec<RichText> =
+                                        cells.iter().map(without_raw_link).collect();
+                                    row(format!("{id}-r{ix}"), &typed, *self, false)
+                                } else {
+                                    row(format!("{id}-r{ix}"), cells, *self, false)
+                                }
+                            },
+                        )),
                 ),
             )
-            .child(table_scrollbar(id, layout.scroll, theme.text_faint.into()));
+            .children(last.then(|| table_scrollbar(id, layout.scroll, theme.text_faint.into())));
         // The width the table may use is noted at paint for the next frame
         // (a change draws the view once more).
         div().relative().w_full().child(room_probe(id)).child(table).into_any_element()
@@ -663,6 +752,16 @@ thread_local! {
     /// The room the last table had: the first guess for a new one (the
     /// next paint corrects it).
     static LAST_ROOM: std::cell::Cell<Option<f32>> = const { std::cell::Cell::new(None) };
+}
+
+/// The sideways scroll position shared by the parts of long block `id`.
+fn shared_scroll(id: &str) -> ScrollHandle {
+    TABLES.with_borrow_mut(|tables| {
+        if tables.len() >= TABLES_KEPT && !tables.contains_key(id) {
+            tables.clear();
+        }
+        tables.entry(id.to_string()).or_default().scroll.clone()
+    })
 }
 
 /// Height of the zone along a table's bottom that grabs its scrollbar.
