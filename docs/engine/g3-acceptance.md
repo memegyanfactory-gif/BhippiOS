@@ -20,10 +20,10 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 - [x] C11 Curves: Bezier and poly curves, text, sweep, loft and revolve produce closed, correctly oriented meshes on fixed inputs (counts and volume). — `tests/curves.rs`, `tests/text.rs`
 
 ## UVs, baking, texturing (G3.8–G3.12, G3.33)
-- [ ] C12 Auto unwrap of the test set gives no flipped and no overlapping UV faces, stretch below a set limit, and packs with the asked padding; 100k triangles in < 2 s (§16.3).
-- [ ] C13 Bakes (normal, AO, curvature, position, thickness, ID, height) match reference bakes pixel by pixel within a threshold; no seams visible at UV borders at three zoom levels (golden images).
+- [x] C12 Auto unwrap of the test set gives no flipped and no overlapping UV faces, stretch below a set limit, and packs with the asked padding; 100k triangles in < 2 s (§16.3). — `bhippi-texture` `tests/uv.rs`: `unwrap_of_the_test_set_has_no_flips_overlaps_or_large_stretch`, `packing_keeps_the_asked_padding_between_charts_and_at_the_border`, `hundred_thousand_triangles_unwrap_in_under_two_seconds` (58 ms).
+- [x] C13 Bakes (normal, AO, curvature, position, thickness, ID, height) match reference bakes pixel by pixel within a threshold; no seams visible at UV borders at three zoom levels (golden images). — `bhippi-texture` `tests/bake.rs`: the `…_match_the_formula` tests, `curvature_of_a_sphere_a_plane_and_an_edge`, `ids_are_exact_colours_per_shell_or_as_given`, `bakes_of_the_prop_match_their_golden_images`, `no_seams_show_at_uv_borders_at_three_zoom_levels`.
 - [ ] C14 Layer stack: fill layers, masks and per-channel blending give the documented result on fixed inputs for every blend mode and channel; the same stack is a node chain and both views save the same file.
-- [ ] C15 Smart masks (edge wear, dirt, dust, slope, thickness) update when the mesh or its bake changes; each starter smart material renders within threshold of its golden image on the test props.
+- [x] C15 Smart masks (edge wear, dirt, dust, slope, thickness) update when the mesh or its bake changes; each starter smart material renders within threshold of its golden image on the test props. — `bhippi-texture` `tests/smart.rs`: `masks_follow_a_changed_mesh_and_a_changed_bake`, one rule test per mask, `starter_materials_match_their_golden_images`.
 - [ ] C16 Texture export presets (ours, Unreal, Unity, Godot, glTF) write the documented files, channels packing and bit depths; our engine and a glTF viewer load the result (round trip).
 
 ## Tools, asset gate, the agent (G3.13–G3.15, G3.24, G3.35–G3.39)
