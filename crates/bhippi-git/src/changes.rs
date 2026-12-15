@@ -79,16 +79,40 @@ pub fn changed_files(dir: &Path) -> Result<Vec<FileChange>> {
 /// A unified diff of one file against the last commit. An untracked file is
 /// shown as entirely added. Empty when the file has no changes.
 pub fn file_diff(dir: &Path, file: &FileChange) -> Result<String> {
-    diff_with_context(dir, file, 3)
+    diff_with_context(dir, file, 3, crate::has_commits(dir)?)
 }
 
 /// Like [`file_diff`], but with the whole file as context, so a viewer can
 /// fold unchanged runs itself and unfold them without asking git again.
 pub fn full_file_diff(dir: &Path, file: &FileChange) -> Result<String> {
-    diff_with_context(dir, file, 1_000_000)
+    diff_with_context(dir, file, 1_000_000, crate::has_commits(dir)?)
 }
 
-fn diff_with_context(dir: &Path, file: &FileChange, context: u32) -> Result<String> {
+/// [`full_file_diff`] for a caller that already knows whether the
+/// repository has a commit (one git process per file instead of two).
+pub fn full_file_diff_in(dir: &Path, file: &FileChange, has_head: bool) -> Result<String> {
+    diff_with_context(dir, file, 1_000_000, has_head)
+}
+
+/// The commit `HEAD` points at, or `None` before the first commit.
+pub fn head_commit(dir: &Path) -> Result<Option<String>> {
+    let (out, shown) = run(dir, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
+    match out.code {
+        Some(0) => Ok(Some(out.stdout.trim().to_string())),
+        Some(1) if out.stderr.is_empty() => Ok(None),
+        _ if out.stderr.contains("not a git repository") => {
+            Err(GitError::NotARepo(dir.to_path_buf()))
+        }
+        _ => Err(GitError::Failed { args: shown, code: out.code, stderr: out.stderr }),
+    }
+}
+
+fn diff_with_context(
+    dir: &Path,
+    file: &FileChange,
+    context: u32,
+    has_head: bool,
+) -> Result<String> {
     let unified = format!("--unified={context}");
     match file.change {
         Change::Untracked => {
@@ -103,7 +127,6 @@ fn diff_with_context(dir: &Path, file: &FileChange, context: u32) -> Result<Stri
             }
         }
         _ => {
-            let has_head = crate::has_commits(dir)?;
             let base = if has_head { "HEAD" } else { "--cached" };
             git(dir, ["diff", "--no-color", unified.as_str(), base, "--", file.path.as_str()])
         }
@@ -115,10 +138,15 @@ fn diff_with_context(dir: &Path, file: &FileChange, context: u32) -> Result<Stri
 /// Tracked files deleted from disk are left out.
 pub fn list_files(dir: &Path) -> Result<Vec<String>> {
     let out = git(dir, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "."])?;
+    // Git names the tracked files that are gone from disk itself: one more
+    // process instead of asking the disk about every file (tens of
+    // thousands of look-ups in a large folder, each one slow on Windows).
+    let deleted = git(dir, ["ls-files", "-z", "--deleted", "."])?;
+    let deleted: std::collections::HashSet<&str> =
+        deleted.split('\0').filter(|p| !p.is_empty()).collect();
     let mut files: Vec<String> = out
         .split('\0')
-        .filter(|p| !p.is_empty())
-        .filter(|p| dir.join(native_path(p)).exists())
+        .filter(|p| !p.is_empty() && !deleted.contains(p))
         .map(str::to_string)
         .collect();
     files.sort();

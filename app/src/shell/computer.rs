@@ -28,6 +28,11 @@ use super::settings::{
 };
 use super::{Shell, glass};
 
+/// What the chat is sent when the user presses Allow again: its agent was
+/// told not to retry, so it has to hear that it may.
+const ALLOWED_AGAIN: &str =
+    "Computer use is allowed again for this chat. Carry on with what was left.";
+
 /// Settings › Computer use as the controller reads it (before every action).
 pub fn config_from(get: impl Fn(&str) -> Option<String>) -> ComputerConfig {
     ComputerConfig {
@@ -186,7 +191,23 @@ impl Shell {
     /// Lets a chat the user stopped use the computer again.
     pub fn allow_computer(&mut self, chat_id: &str, cx: &mut Context<Self>) {
         if let Some(controller) = &self.computer.controller {
+            // False after a restart (stops are not kept across one): the
+            // chat is not blocked then, and the rest below still applies.
             controller.reallow(chat_id);
+        }
+        // The chat's "Stopped: …" notices say so and lose their button, and
+        // the agent, which was told not to retry, is told it may go on.
+        let chat = chat_id.to_string();
+        self.workspace.update(cx, |workspace, _| {
+            workspace.core().hub().record_event(&chat, AgentEvent::ComputerAllowed);
+            workspace.send_message(&chat, ALLOWED_AGAIN.into());
+        });
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|e| e.starts_with("Stopped: ") || e.starts_with("Paused: "))
+        {
+            self.error = None;
         }
         cx.notify();
     }

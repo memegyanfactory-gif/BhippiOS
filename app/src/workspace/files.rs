@@ -79,6 +79,14 @@ pub struct BrowserState {
     /// path as opened, its full path and the viewer.
     pub model: Option<ShownModel>,
     generation: u64,
+    /// Bumped only when a listing differs from the one shown, so the rows
+    /// are not rebuilt (nor the pane redrawn) for a listing that is the same.
+    tree_version: u64,
+    /// A listing is being read now.
+    listing: bool,
+    /// Another listing was asked for meanwhile: one more runs when this
+    /// one ends (never several at once).
+    list_again: bool,
     /// The rows last shown and what they were built from, so a redraw does
     /// not walk the tree again.
     rows: RefCell<Option<(RowsKey, Rc<Vec<TreeRow>>)>>,
@@ -102,7 +110,7 @@ impl BrowserState {
         let hasher = RandomStateOnce::get();
         let open = self.open_dirs.iter().fold(0u64, |acc, d| acc ^ hasher.hash_one(d));
         let key = RowsKey {
-            generation: self.generation,
+            generation: self.tree_version,
             listed: self.tree.is_some(),
             open: (self.open_dirs.len(), open),
             filter: filter.to_string(),
@@ -154,6 +162,13 @@ impl Workspace {
                 editor.update(cx, |e, cx| e.set_root(Some(dir.clone()), cx));
             }
         }
+        // One listing at a time: an agent at work asks for one with every
+        // file it writes, and each one runs git over the whole folder.
+        if self.browser.listing {
+            self.browser.list_again = true;
+            return;
+        }
+        self.browser.listing = true;
         self.browser.generation += 1;
         let generation = self.browser.generation;
         let task = cx.background_spawn({
@@ -170,10 +185,20 @@ impl Workspace {
         cx.spawn(async move |this, cx| {
             let tree = task.await;
             this.update(cx, |this, cx| {
-                if this.browser.dir.as_ref() == Some(&dir) && this.browser.generation == generation
+                // An answer for a folder the pane has left is dropped: that
+                // folder's state is new and has its own listing.
+                if this.browser.dir.as_ref() != Some(&dir) || this.browser.generation != generation
                 {
+                    return;
+                }
+                this.browser.listing = false;
+                if this.browser.tree.as_ref() != Some(&tree) {
                     this.browser.tree = Some(tree);
+                    this.browser.tree_version += 1;
                     cx.notify();
+                }
+                if std::mem::take(&mut this.browser.list_again) {
+                    this.refresh_browser(cx);
                 }
             })
             .ok();

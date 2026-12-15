@@ -311,7 +311,9 @@ impl Workspace {
     fn prepare_tool(&mut self, tab: PaneTab, window: &mut Window, cx: &mut Context<Self>) {
         match tab {
             PaneTab::Terminal => self.ensure_terminals(window, cx),
-            PaneTab::Files => self.refresh_browser(cx),
+            // (`refresh_changes` below lists the tree when the pane is open.)
+            PaneTab::Files if !self.is_panel_open(PaneTab::Files) => self.refresh_browser(cx),
+            PaneTab::Files => {}
             PaneTab::Mission => self.load_activity(),
             PaneTab::Usage => self.load_usage(cx),
             _ => {}

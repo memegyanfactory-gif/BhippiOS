@@ -231,6 +231,8 @@ pub enum ChatDemo {
     AppsHeadless,
     /// Computer use the user stopped by moving the mouse: the notice.
     ComputerStopped,
+    /// The same after the user pressed Allow again: the notice settled.
+    ComputerAllowed,
     /// Two finished turns; the newest message's action row shown (as on hover).
     MessageActions,
     /// The same with its Rewind menu open.
@@ -1427,6 +1429,10 @@ impl ChatView {
             ChatDemo::AppsHeadless => events.extend(demo::apps_turn(now)),
             ChatDemo::Permissions => events.extend(demo::permissions_turn(now)),
             ChatDemo::ComputerStopped => events.extend(demo::computer_stopped_turn(now)),
+            ChatDemo::ComputerAllowed => {
+                events.extend(demo::computer_stopped_turn(now));
+                events.push((AgentEvent::ComputerAllowed, now));
+            }
             ChatDemo::Tasks => {
                 events.extend(earlier);
                 events.extend(demo::tasks_turn(now));
@@ -3269,8 +3275,8 @@ impl ChatView {
                     }))
                     .into_any_element()
             }
-            TranscriptItem::ComputerStopped(reason) => {
-                computer_stopped(reason, ix, &theme, cx).into_any_element()
+            TranscriptItem::ComputerStopped(stop) => {
+                computer_stopped(stop, ix, &theme, cx).into_any_element()
             }
         };
         // The find bar's current match is marked.
@@ -3824,11 +3830,13 @@ fn approval_line(approval: &Approval, command: &str, mono: &gpui::Font, theme: &
 /// "Stopped: you moved the mouse", with Allow again (this chat's computer
 /// use stays off until then).
 fn computer_stopped(
-    reason: &str,
+    stop: &crate::transcript::ComputerStop,
     ix: usize,
     theme: &Theme,
     cx: &mut Context<ChatView>,
 ) -> impl IntoElement {
+    let reason = &stop.reason;
+    let allowed = stop.allowed;
     div()
         .flex()
         .items_center()
@@ -3837,10 +3845,14 @@ fn computer_stopped(
         .px_3()
         .py_2()
         .rounded(px(RADIUS))
-        .bg(theme.warn_soft)
+        .bg(if allowed { theme.bg_raised } else { theme.warn_soft })
         .text_size(px(14.))
         .line_height(relative(1.5))
-        .child(div().flex_none().child(icon(Icon::Stop).text_color(theme.warn)))
+        .child(div().flex_none().child(if allowed {
+            icon(Icon::Check).text_color(theme.text_muted)
+        } else {
+            icon(Icon::Stop).text_color(theme.warn)
+        }))
         .child(
             div()
                 .flex_1()
@@ -3854,22 +3866,28 @@ fn computer_stopped(
                         .child(format!("Stopped: {reason}")),
                 )
                 .child(div().text_size(px(TEXT_META)).text_color(theme.text_muted).child(
-                    "Computer use let go of the mouse and keyboard and stays off for this chat \
-                     until you allow it again.",
+                    if allowed {
+                        "You allowed it again: this chat may use the mouse and keyboard."
+                    } else {
+                        "Computer use let go of the mouse and keyboard and stays off for this \
+                         chat until you allow it again."
+                    },
                 )),
         )
-        .child(
-            pill_button(
-                format!("computer-allow-{ix}"),
-                "Allow again",
-                theme.bg,
-                theme.text,
-                Some(theme.border),
+        .when(!allowed, |card| {
+            card.child(
+                pill_button(
+                    format!("computer-allow-{ix}"),
+                    "Allow again",
+                    theme.bg,
+                    theme.text,
+                    Some(theme.border),
+                )
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.emit(ChatViewEvent::Request(ChatRequest::AllowComputer));
+                })),
             )
-            .on_click(cx.listener(|_, _, _, cx| {
-                cx.emit(ChatViewEvent::Request(ChatRequest::AllowComputer));
-            })),
-        )
+        })
 }
 
 fn error_notice(error: &ErrorNotice, theme: &Theme) -> impl IntoElement {

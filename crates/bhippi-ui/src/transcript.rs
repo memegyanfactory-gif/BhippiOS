@@ -43,7 +43,17 @@ pub enum TranscriptItem {
     PeerEditing(PeerEditing),
     /// "Stopped: you moved the mouse": the user took the PC back from this
     /// chat's computer use (with Allow again).
-    ComputerStopped(String),
+    ComputerStopped(ComputerStop),
+}
+
+/// One "Stopped: …" notice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComputerStop {
+    /// Why, e.g. "you moved the mouse".
+    pub reason: String,
+    /// The user has allowed computer use again since: the notice says so
+    /// and has no button.
+    pub allowed: bool,
 }
 
 /// Another chat in the same folder edits the same file.
@@ -1004,8 +1014,25 @@ impl Transcript {
                 None,
                 TranscriptItem::Error(ErrorNotice { message: message.clone(), fatal: *fatal }),
             )),
-            AgentEvent::ComputerStopped { reason } => {
-                Some(self.push(None, TranscriptItem::ComputerStopped(reason.clone())))
+            AgentEvent::ComputerStopped { reason } => Some(self.push(
+                None,
+                TranscriptItem::ComputerStopped(ComputerStop {
+                    reason: reason.clone(),
+                    allowed: false,
+                }),
+            )),
+            // Allowed again: every stop notice so far is settled.
+            AgentEvent::ComputerAllowed => {
+                let mut first = None;
+                for (ix, item) in self.items.iter_mut().enumerate() {
+                    if let TranscriptItem::ComputerStopped(stop) = item
+                        && !stop.allowed
+                    {
+                        stop.allowed = true;
+                        first.get_or_insert(ix);
+                    }
+                }
+                first
             }
         }
     }
@@ -2246,5 +2273,37 @@ mod task_tests {
         ));
         assert_eq!(t.task("ghost").unwrap().description, "Subagent");
         assert_eq!(t.tasks().len(), 2);
+    }
+
+    /// Allow again settles every "Stopped: …" notice so far (their button
+    /// goes); a stop after it is a new, open notice.
+    #[test]
+    fn allowing_computer_use_again_settles_the_stop_notices() {
+        let stop = |why: &str| AgentEvent::ComputerStopped { reason: why.into() };
+        let open = |t: &Transcript| -> Vec<bool> {
+            t.items()
+                .iter()
+                .filter_map(|item| match item {
+                    TranscriptItem::ComputerStopped(s) => Some(!s.allowed),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut t =
+            Transcript::from_events(&[stop("you moved the mouse"), stop("you pressed Stop")]);
+        assert_eq!(open(&t), [true, true]);
+        assert!(t.apply(&AgentEvent::ComputerAllowed).is_some());
+        assert_eq!(open(&t), [false, false]);
+        // Nothing left to settle: nothing changes.
+        assert_eq!(t.apply(&AgentEvent::ComputerAllowed), None);
+        t.apply(&stop("you moved the mouse"));
+        assert_eq!(open(&t), [false, false, true]);
+        // The same after a restart, from the stored events.
+        let stored = Transcript::from_events(&[
+            stop("you moved the mouse"),
+            AgentEvent::ComputerAllowed,
+            stop("you moved the mouse"),
+        ]);
+        assert_eq!(open(&stored), [false, true]);
     }
 }

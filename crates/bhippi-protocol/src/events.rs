@@ -510,6 +510,9 @@ pub enum AgentEvent {
     ComputerStopped {
         reason: String,
     },
+    /// Written by the app: the user pressed Allow again, so this chat may
+    /// use the PC again. Every "Stopped: …" notice before it is settled.
+    ComputerAllowed,
     /// The agent compacted the conversation (Claude Code's
     /// `compact_boundary`): earlier messages now live on as a summary.
     Compacted {
@@ -670,6 +673,7 @@ impl AgentEvent {
             Self::ConversationRewound { .. } => "conversation-rewound",
             Self::TurnInterrupted => "turn-interrupted",
             Self::ComputerStopped { .. } => "computer-stopped",
+            Self::ComputerAllowed => "computer-allowed",
             Self::Compacted { .. } => "compacted",
             Self::CommandsAvailable { .. } => "commands-available",
             Self::ConversationCleared => "conversation-cleared",
@@ -818,6 +822,7 @@ mod tests {
             AgentEvent::ConversationRewound { message_id: "u".into(), error: Some("no".into()) },
             AgentEvent::TurnInterrupted,
             AgentEvent::ComputerStopped { reason: "you moved the mouse".into() },
+            AgentEvent::ComputerAllowed,
             AgentEvent::Compacted { trigger: Some("auto".into()) },
         ];
         for event in events {

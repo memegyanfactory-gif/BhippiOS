@@ -511,13 +511,14 @@ pub fn run(
                     | "rewind-confirm" | "edit-message" | "reply-actions"
                     | "composer-slash" | "composer-mention"
                     | "chat-streaming-table" | "chat-wide-table" | "chat-wide-table-split"
-                    | "chat-apps-headless" | "computer-stopped" | "chat-permissions"
+                    | "chat-apps-headless" | "computer-stopped" | "computer-allowed" | "chat-permissions"
                     | "composer-long" | "composer-long-split" | "question-long"
                     | "question-long-split" => {
                         let demo = match show.as_str() {
                             "chat-apps-headless" => bhippi_ui::ChatDemo::AppsHeadless,
                             "chat-permissions" => bhippi_ui::ChatDemo::Permissions,
                             "computer-stopped" => bhippi_ui::ChatDemo::ComputerStopped,
+                            "computer-allowed" => bhippi_ui::ChatDemo::ComputerAllowed,
                             "message-actions" => bhippi_ui::ChatDemo::MessageActions,
                             "rewind-menu" => bhippi_ui::ChatDemo::RewindMenu,
                             "rewind-confirm" => bhippi_ui::ChatDemo::RewindConfirm,
@@ -577,6 +578,7 @@ pub fn run(
                                 | "chat-apps-headless"
                                 | "chat-permissions"
                                 | "computer-stopped"
+                                | "computer-allowed"
                                 | "composer-long"
                                 | "question-long"
                         ) && let Some(id) = workspace.open_chats().1

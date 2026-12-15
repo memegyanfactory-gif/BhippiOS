@@ -75,6 +75,7 @@ fn a_repository_without_commits_cannot_get_a_worktree() {
     let repo = empty_repo(&tmp);
     assert!(!has_commits(&repo).unwrap());
     assert_eq!(current_branch(&repo).unwrap().as_deref(), Some("main"));
+    assert_eq!(head_commit(&repo).unwrap(), None);
 
     let wt = tmp.0.join("wt");
     let err = create_worktree(&repo, &wt, "bhippi/sun", None).unwrap_err();
@@ -213,6 +214,20 @@ fn lists_diffs_and_reverts_changes() {
         [".gitignore", "README.md", "new.txt", "src/lib.rs"].map(String::from)
     );
     assert_eq!(list_files(&repo.join("src")).unwrap(), ["lib.rs".to_string()]);
+    // A tracked file deleted from disk is left out; it comes back with the file.
+    let kept = std::fs::read(repo.join("README.md")).unwrap();
+    std::fs::remove_file(repo.join("README.md")).unwrap();
+    assert_eq!(
+        list_files(&repo).unwrap(),
+        [".gitignore", "new.txt", "src/lib.rs"].map(String::from)
+    );
+    std::fs::write(repo.join("README.md"), kept).unwrap();
+    // The diff for a caller that already knows there is a commit is the same.
+    assert_eq!(
+        full_file_diff_in(&repo, readme, true).unwrap(),
+        full_file_diff(&repo, readme).unwrap()
+    );
+    assert_eq!(head_commit(&repo).unwrap(), Some(must(&repo, &["rev-parse", "HEAD"])));
     std::fs::remove_file(repo.join(".gitignore")).unwrap();
     std::fs::remove_file(repo.join("ignored.log")).unwrap();
 
