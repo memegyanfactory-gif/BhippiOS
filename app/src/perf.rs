@@ -107,6 +107,53 @@ fn set_phase(phase: Option<&'static str>) {
     });
 }
 
+/// Turns the mouse wheel over `at` for three seconds, one notch every 60 ms
+/// (`notches` each time, down when positive).
+async fn turn_wheel(
+    window: WindowHandle<Shell>,
+    at: gpui::Point<gpui::Pixels>,
+    notches: i16,
+    cx: &mut AsyncApp,
+) {
+    let executor = cx.background_executor().clone();
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        let _ = window.update(cx, |_, window, _| post_wheel(window, at, notches));
+        executor.timer(Duration::from_millis(60)).await;
+    }
+    // The last notch runs out.
+    executor.timer(Duration::from_millis(400)).await;
+}
+
+/// Puts a real wheel message in the window's own queue, as Windows does for
+/// the mouse; the user's pointer is not touched.
+#[cfg(windows)]
+fn post_wheel(window: &Window, at: gpui::Point<gpui::Pixels>, notches: i16) {
+    use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_MOUSEWHEEL};
+
+    let hwnd = HWND(crate::browser::window_hwnd(window) as _);
+    let scale = window.scale_factor();
+    let mut point =
+        POINT { x: (f32::from(at.x) * scale) as i32, y: (f32::from(at.y) * scale) as i32 };
+    // SAFETY: the window is open (it is being updated) and `point` outlives the call.
+    unsafe {
+        let _ = ClientToScreen(hwnd, &mut point);
+        let turn = (-notches * 120) as u16 as usize;
+        let place = (point.y as u16 as u32) << 16 | point.x as u16 as u32;
+        let _ = PostMessageW(
+            Some(hwnd),
+            WM_MOUSEWHEEL,
+            WPARAM(turn << 16),
+            LPARAM(place as i32 as isize),
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn post_wheel(_: &Window, _: gpui::Point<gpui::Pixels>, _: i16) {}
+
 fn percentile(sorted: &[f32], p: f32) -> f32 {
     if sorted.is_empty() {
         return 0.;
@@ -271,6 +318,16 @@ async fn bench_files(
         while Instant::now() < end {
             let _ = ws(window, cx, |w, _, cx| w.perf_scroll_file(120., cx));
             timer(16).await;
+        }
+        // Back up by the wheel (over the text, left of the tree): the
+        // frames drawn say whether it glides.
+        let at = window.update(cx, |_, window, _| {
+            let size = window.viewport_size();
+            gpui::point(size.width * 0.63, size.height * 0.6)
+        });
+        if let Ok(at) = at {
+            set_phase(Some(name("wheel")));
+            turn_wheel(window, at, -1, cx).await;
         }
         set_phase(None);
         shown.push(serde_json::json!({ "n": ix, "file": file }));
@@ -623,6 +680,28 @@ async fn bench(
         });
         timer(16).await;
     }
+    // The same by the wheel, from the newest message up: it must leave the
+    // bottom although the chat follows new content there.
+    let place = |cx: &mut AsyncApp| {
+        ws(window, cx, |w, _, cx| w.chat_view(&long).map(|v| v.read(cx).transcript_place()))
+            .ok()
+            .flatten()
+    };
+    let _ = ws(window, cx, |w, _, cx| {
+        if let Some(view) = w.chat_view(&long).cloned() {
+            view.update(cx, |v, cx| v.scroll_to_bottom(cx));
+        }
+    });
+    set_phase(None);
+    timer(300).await;
+    let before = place(cx);
+    if let Some((bounds, ..)) = before {
+        set_phase(Some("wheel"));
+        turn_wheel(window, bounds.center(), -1, cx).await;
+        set_phase(None);
+    }
+    let after = place(cx);
+    println!("WHEEL chat rows at the top: {:?} to {:?}", before.map(|p| p.1), after.map(|p| p.1));
     let _ = ws(window, cx, |w, _, cx| {
         if let Some(view) = w.chat_view(&long).cloned() {
             view.update(cx, |v, cx| v.scroll_to_bottom(cx));

@@ -67,6 +67,9 @@ impl Motion {
     }
 }
 
+/// Moves the view by some pixels; false when it could not.
+type Step = Rc<dyn Fn(f32, &mut Window, &mut App) -> bool>;
+
 /// One view's wheel motion. Keep it with the view; clones share it.
 #[derive(Clone, Default)]
 pub struct Glide(Rc<RefCell<Motion>>);
@@ -114,7 +117,7 @@ impl Glide {
         self.clone().next(Rc::new(step), window);
     }
 
-    fn next(self, step: Rc<dyn Fn(f32, &mut Window, &mut App) -> bool>, window: &mut Window) {
+    fn next(self, step: Step, window: &mut Window) {
         window.on_next_frame(move |window, cx| {
             let distance = {
                 let mut motion = self.0.borrow_mut();

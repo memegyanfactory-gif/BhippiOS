@@ -232,6 +232,16 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "1") };
     }
     let launch = parse_launch()?;
+    // Without the demo agent a test run would talk to the user's real one and
+    // spend their usage: only when asked for by name.
+    let named = std::env::var_os("BHIPPI_SMOKE_AGENT").is_some()
+        || std::env::var("BHIPPI_PERF_WHAT").is_ok_and(|what| what == "e2e");
+    if launch.smoke && !named && demo_agent_path().is_none() {
+        anyhow::bail!(
+            "the demo agent is not next to this program: build it with \
+             `cargo build -p bhippi-fake-agent` (same profile), or name an agent in BHIPPI_SMOKE_AGENT"
+        );
+    }
     // One Bhippi per data folder: a second launch (a clicked notification)
     // hands its arguments over and exits. The smoke and benchmark runs use
     // their own throwaway folder and never forward.

@@ -1831,6 +1831,13 @@ impl ChatView {
         cx.notify();
     }
 
+    /// Where the transcript is on screen, and the row and pixels at its top
+    /// (for the timing run).
+    pub fn transcript_place(&self) -> (gpui::Bounds<Pixels>, usize, f32) {
+        let top = self.list_state.logical_scroll_top();
+        (self.list_state.viewport_bounds(), top.item_ix, f32::from(top.offset_in_item))
+    }
+
     /// Jumps to the newest content and keeps following it.
     pub fn scroll_to_bottom(&mut self, cx: &mut Context<Self>) {
         self.glide.stop();

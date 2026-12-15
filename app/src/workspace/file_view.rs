@@ -495,7 +495,6 @@ impl Workspace {
                     Ok(Some(decoded)) => this.text_content(&abs, decoded, cx),
                 };
                 let view = &mut this.file_views.views[ix];
-                if let Content::Text { blocks, .. } = &content {}
                 view.content = content;
                 if let Some((diff, from_git)) = diff {
                     view.set_diff(diff, from_git);
