@@ -65,11 +65,13 @@ pub struct VoiceState {
     pub dictating: bool,
     /// A Deepgram key is saved in Credential Manager.
     pub deepgram_saved: bool,
-    /// The default microphone's name, read once when Settings › Voice opens.
+    /// The default microphone's name, read while Settings › Voice shows.
     pub mic_name: Option<Option<String>>,
-    /// Microphones and speakers by name, read once when Settings › Voice
-    /// opens (listing opens nothing).
+    /// Microphones and speakers by name, read while Settings › Voice shows
+    /// (listing opens nothing).
     pub devices: Option<AudioDevices>,
+    /// When they were read: a headset connected since then shows up.
+    devices_read: Option<std::time::Instant>,
     pub key_input: Option<Entity<TextInput>>,
     /// The Deepgram key field shows what was typed (the eye button).
     pub key_revealed: bool,
@@ -491,8 +493,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = self.voice.settings.clone();
-        if self.voice.mic_name.is_none() && self.voice.service.is_some() {
+        let stale = match self.voice.devices_read {
+            Some(read) => read.elapsed() > std::time::Duration::from_secs(2),
+            None => self.voice.mic_name.is_none(),
+        };
+        if stale && self.voice.service.is_some() {
             // Reads the device list only; nothing is opened.
+            self.voice.devices_read = Some(std::time::Instant::now());
             self.voice.mic_name = Some(bhippi_voice::capture::default_device_name());
             self.voice.devices = Some(AudioDevices {
                 inputs: bhippi_voice::capture::input_devices(),
@@ -577,7 +584,11 @@ impl Shell {
             (None, None) if self.voice.service.is_none() && self.voice.devices.is_none() => {
                 "Voice is not running in this session.".to_string()
             }
-            (None, None) => "No microphone found.".to_string(),
+            (None, None) => match self.voice.devices.as_ref().and_then(|d| d.inputs.first()) {
+                // Only a sleeping headset: it is connected on the first use.
+                Some(headset) => format!("Connects {headset} when you start talking."),
+                None => "No microphone found.".to_string(),
+            },
         };
         let reply_choices = ReplyVoice::ALL.into_iter().fold(
             div().flex().flex_wrap().justify_end().gap(px(SPACE_XS)).max_w(px(420.)),

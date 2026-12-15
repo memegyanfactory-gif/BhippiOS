@@ -257,6 +257,10 @@ struct Worker {
     mic: Option<Mic>,
     /// The mic failed to open; not retried until the settings change.
     mic_failed: bool,
+    /// The user just asked to talk, so a sleeping headset may be connected,
+    /// once. Listening in the background never does it: connecting the
+    /// microphone interrupts the headset's music.
+    may_wake: bool,
     /// The device the mic was last opened on (to say when it switched).
     mic_device: Option<String>,
     /// The last check of the Windows default mic.
@@ -294,6 +298,7 @@ impl Worker {
             engine_spec: None,
             mic: None,
             mic_failed: false,
+            may_wake: false,
             mic_device: None,
             default_checked: Instant::now(),
             gate: FrameGate::new(FRAME_BACKLOG),
@@ -357,6 +362,7 @@ impl Worker {
                         self.emit(VoiceEvent::Hotkey);
                         Vec::new()
                     } else if self.ensure_engine() {
+                        self.may_wake = true;
                         self.pipeline.toggle_dictation()
                     } else {
                         Vec::new()
@@ -641,6 +647,7 @@ impl Worker {
             speaker.stop(0);
         }
         self.mic_failed = false;
+        self.may_wake = true;
         match self.engine.as_deref_mut() {
             Some(engine) => self.pipeline.start_conversation(None, engine),
             None => Vec::new(),
@@ -662,6 +669,7 @@ impl Worker {
             speaker.stop(0);
         }
         self.mic_failed = false;
+        self.may_wake = true;
         match self.engine.as_deref_mut() {
             Some(engine) => self.pipeline.start_compose(engine),
             None => Vec::new(),
@@ -734,6 +742,8 @@ impl Worker {
 
     /// Opens or closes the mic to match what the pipeline needs.
     fn sync_mic(&mut self) {
+        // Used up here whether needed or not, so it never outlives the request.
+        let wake = std::mem::take(&mut self.may_wake);
         let need = self.pipeline.needs_mic() && self.engine.is_some() && !self.mic_failed;
         if need && self.mic.is_none() {
             let (frames, failures) = (self.tx.clone(), self.tx.clone());
@@ -742,6 +752,7 @@ impl Worker {
             let chosen = self.config.settings.mic.clone();
             let opened = Mic::open(
                 chosen.as_deref(),
+                wake,
                 move |frame| {
                     // Never blocks the audio thread: a frame the voice
                     // thread has no room for is dropped.
