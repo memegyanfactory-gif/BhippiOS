@@ -908,6 +908,10 @@ impl Core {
                 {
                     match adapter.usage_limits(&env).await {
                         Ok(Some(limits)) if !limits.windows.is_empty() => {
+                            let recovered = limits
+                                .windows
+                                .iter()
+                                .all(|window| window.used_at(inner.clock.now_secs()) < 100.0);
                             let snapshot = bhippi_protocol::LimitsSnapshot {
                                 agent_id: account.agent_id.clone(),
                                 plan: limits.plan,
@@ -922,6 +926,15 @@ impl Core {
                                     account.id
                                 );
                             } else {
+                                if recovered
+                                    && let Err(err) =
+                                        lock(&inner.store).clear_account_exhausted(&account.id)
+                                {
+                                    eprintln!(
+                                        "could not clear recovered account {}: {err}",
+                                        account.id
+                                    );
+                                }
                                 inner.accounts_changed(&account.agent_id);
                             }
                         }
@@ -1852,7 +1865,7 @@ impl Inner {
     /// already failed this turn.
     fn route(&self, chat_id: &str, agent_id: &str, exclude: &[String]) -> Route {
         let store = lock(&self.store);
-        let all = match store.list_accounts(Some(agent_id)) {
+        let mut all = match store.list_accounts(Some(agent_id)) {
             Ok(all) => all,
             Err(err) => {
                 eprintln!("could not read accounts, using the default sign-in: {err}");
@@ -1863,6 +1876,22 @@ impl Inner {
             return Route::Unmanaged;
         }
         let now = self.clock.now_secs();
+        // A cooldown may outlive a provider reset while Bhippi is closed.
+        // Reconcile it against the account's latest reported windows.
+        for account in &mut all {
+            if account.exhausted_until.is_none() || account.needs_login {
+                continue;
+            }
+            let recovered =
+                store.usage_limits(&account.id).ok().flatten().is_some_and(|snapshot| {
+                    !snapshot.windows.is_empty()
+                        && snapshot.windows.iter().all(|window| window.used_at(now) < 100.0)
+                });
+            if recovered && store.clear_account_exhausted(&account.id).is_ok() {
+                account.exhausted_until = None;
+                account.exhausted_reason = None;
+            }
+        }
         let auto = store.auto_switch().unwrap_or(true);
         let strategy = store.switch_strategy().unwrap_or_default();
         let current = store.chat_account_id(chat_id).ok().flatten();
@@ -2257,7 +2286,14 @@ impl ChatActor {
             {
                 Route::Unmanaged => None,
                 Route::Use(account) => Some(*account),
-                Route::NoneAvailable(resets_at) => return self.wait_for_account(resets_at),
+                Route::NoneAvailable(_resets_at) => {
+                    self.refresh_exhausted_accounts().await;
+                    match self.inner.route(self.chat_id(), &self.target.agent_id, &turn.tried) {
+                        Route::Use(account) => Some(*account),
+                        Route::Unmanaged => None,
+                        Route::NoneAvailable(resets_at) => return self.wait_for_account(resets_at),
+                    }
+                }
             };
             let label = account.as_ref().map_or(DEFAULT_ACCOUNT_LABEL, |a| a.label.as_str());
             if let Some(switch) = switched.take() {
@@ -2479,6 +2515,45 @@ impl ChatActor {
         }
     }
 
+    /// Refresh exhausted accounts before parking a turn: the stored cooldown
+    /// can outlive a provider reset while Bhippi is closed.
+    async fn refresh_exhausted_accounts(&self) {
+        let accounts = lock(&self.inner.store)
+            .list_accounts(Some(&self.target.agent_id))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|account| account.exhausted_until.is_some() && !account.needs_login)
+            .collect::<Vec<_>>();
+        let Some(adapter) = self.inner.adapters.get(&self.target.agent_id).cloned() else {
+            return;
+        };
+        for account in accounts {
+            let Ok(env) = accounts::account_env_with(&account, &*self.inner.secrets) else {
+                continue;
+            };
+            let Ok(Some(limits)) = adapter.usage_limits(&env).await else {
+                continue;
+            };
+            if limits.windows.is_empty()
+                || limits.windows.iter().any(|w| w.used_at(self.inner.clock.now_secs()) >= 100.0)
+            {
+                continue;
+            }
+            let snapshot = bhippi_protocol::LimitsSnapshot {
+                agent_id: account.agent_id.clone(),
+                plan: limits.plan,
+                windows: limits.windows,
+                updated_at_ms: self.inner.clock.now_millis(),
+            };
+            let store = lock(&self.inner.store);
+            if store.set_usage_limits(&account.id, &snapshot).is_ok()
+                && store.clear_account_exhausted(&account.id).is_ok()
+            {
+                drop(store);
+                self.inner.accounts_changed(&account.agent_id);
+            }
+        }
+    }
     /// No account can run the turn. With a reset time the chat waits for it
     /// (as `Queued`, without a slot) and keeps the turn; otherwise it fails.
     fn wait_for_account(&mut self, resets_at: Option<i64>) {

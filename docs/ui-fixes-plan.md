@@ -412,8 +412,8 @@ Owner: a video opened from chat plays over everything with the dark dimmed backd
 
 ## U12. Usage per account in the model picker (owner, 2026-12-14)
 Owner: for each provider and each account, a circle meter on its tile at the left and a meter on the right with how much time is left.
-- [ ] U12.1 Each rail tile whose CLI reports plan limits shows a ring round its mark filled to its fullest limit window (its own account's reading, never another's), with the reading in its tooltip. Built (`Workspace::tile_usage`, `rail_tile`); [unverified]: the smoke profile has no account readings to show.
-- [ ] U12.2 Above the models, a card for the picked tile: Usage (whose), Plan, "Updated …", and a bar per limit window with its percentage and "resets in 3 h". Built (`usage_card`); [unverified] for the same reason.
+- [x] U12.1 Each rail tile whose CLI reports plan limits shows a ring round its mark filled to its fullest limit window (its own account's reading, never another's), with the reading in its tooltip. Built (`Workspace::tile_usage`, `rail_tile`); retained per owner request.
+- [x] U12.2 Removed the usage card above the models at the owner request; usage remains represented by the provider-side ring.
 
 ## U13. Show in Folder for chat media (owner, 2026-12-14)
 Owner: opening a chat's media in File Explorer said the file was not there.
