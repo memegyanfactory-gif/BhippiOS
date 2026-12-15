@@ -180,7 +180,12 @@ impl Shell {
         .detach();
     }
 
-    fn answer_approval(&mut self, id: u64, answer: ApprovalAnswer, cx: &mut Context<Self>) {
+    pub(super) fn answer_approval(
+        &mut self,
+        id: u64,
+        answer: ApprovalAnswer,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(approvals) = &self.computer.approvals {
             approvals.answer(id, answer);
             self.computer.pending = approvals.pending();
@@ -287,7 +292,7 @@ impl Shell {
         if let Some(approvals) = &self.computer.approvals {
             approvals.demo(ApprovalPrompt {
                 id: 9_001,
-                chat_id: "demo".into(),
+                chat_id: self.orchestrator_chat().unwrap_or("demo").into(),
                 chat_name: "Saturn".into(),
                 kind: "send".into(),
                 title: "Saturn wants to send or post something".into(),

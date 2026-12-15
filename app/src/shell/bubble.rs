@@ -26,8 +26,12 @@ pub const BUBBLE_KEY: &str = "orchestrator.bubble";
 /// The bubble window: room for the tallest panel, the pill and a notice.
 pub const WIDTH: f32 = PANEL_WIDTH;
 pub const HEIGHT: f32 = PANEL_MAX_HEIGHT + 90.;
-/// A new bubble's distance from the bottom of the screen (clear of the taskbar).
-const BOTTOM_GAP: f32 = 64.;
+/// Setting: places saved before the bar opened at the top were dropped (once).
+const PLACE_KEY: &str = "orchestrator.bubble.top";
+/// A new bar's distance from the top of the screen.
+const TOP_GAP: f32 = 10.;
+/// Half the bar's height: where its middle is from the window's edge.
+const BAR_MIDDLE: f32 = 26.;
 
 /// The bubble window's root: it draws whatever the shell says.
 pub struct BubbleView {
@@ -227,14 +231,51 @@ pub fn anchor_of(window: &Window) -> (f32, f32) {
     (f32::from(b.origin.x) + WIDTH / 2., f32::from(b.origin.y) + HEIGHT)
 }
 
-/// The saved place, if any.
-pub fn saved_anchor(store: &SharedStore) -> Option<(f32, f32)> {
-    parse_anchor(&crate::prefs::get(store, BUBBLE_KEY)?)
+/// The saved place, if any, and whether the card goes down from the bar.
+pub fn saved_anchor(store: &SharedStore) -> Option<((f32, f32), bool)> {
+    parse_place(&crate::prefs::get(store, BUBBLE_KEY)?)
 }
 
-pub fn save_anchor(store: &SharedStore, (x, y): (f32, f32)) {
+pub fn save_anchor(store: &SharedStore, anchor: (f32, f32), down: bool) {
     let locked = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let _ = locked.set_setting(BUBBLE_KEY, &format!("{} {}", x.round(), y.round()));
+    let _ = locked.set_setting(BUBBLE_KEY, &anchor_text(anchor, down));
+}
+
+/// Once: forgets the place an older version saved, so the bar opens at the
+/// top centre (OS5). Later drags are kept as before.
+pub fn forget_old_place(store: &SharedStore) {
+    if crate::prefs::get(store, PLACE_KEY).is_some() {
+        return;
+    }
+    let locked = store.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = locked.set_setting(BUBBLE_KEY, "");
+    let _ = locked.set_setting(PLACE_KEY, "1");
+}
+
+/// Which way the card goes, from where the bar is: down in the upper part
+/// of its screen, up in the lower part. `down` is how it went so far. When
+/// it turns, the window moves so that the bar itself stays where it is.
+fn settle(anchor: (f32, f32), down: bool, area: Bounds<Pixels>) -> ((f32, f32), bool) {
+    let bar = if down { anchor.1 - HEIGHT + BAR_MIDDLE } else { anchor.1 - BAR_MIDDLE };
+    // Near the middle it keeps its way, so it does not flip back and forth.
+    let share = (bar - f32::from(area.origin.y)) / f32::from(area.size.height);
+    match down {
+        true if share > 0.6 => ((anchor.0, bar + BAR_MIDDLE), false),
+        false if share < 0.4 => ((anchor.0, bar - BAR_MIDDLE + HEIGHT), true),
+        _ => (anchor, down),
+    }
+}
+
+/// The place as saved: `"<x> <y>"`, with ` down` when the card goes down.
+fn anchor_text((x, y): (f32, f32), down: bool) -> String {
+    format!("{} {}{}", x.round(), y.round(), if down { " down" } else { "" })
+}
+
+fn parse_place(text: &str) -> Option<((f32, f32), bool)> {
+    match text.strip_suffix(" down") {
+        Some(rest) => Some((parse_anchor(rest)?, true)),
+        None => Some((parse_anchor(text)?, false)),
+    }
 }
 
 fn parse_anchor(text: &str) -> Option<(f32, f32)> {
@@ -257,40 +298,45 @@ fn origin_within(anchor: (f32, f32), area: Bounds<Pixels>) -> (f32, f32) {
 }
 
 /// Where the bubble window opens: at its saved place on the display that
-/// holds it (pulled back on screen if it hangs off), else at the bottom
-/// centre of the primary display.
-fn bounds_for(anchor: Option<(f32, f32)>, cx: &App) -> Bounds<Pixels> {
+/// holds it (pulled back on screen if it hangs off), else at the top
+/// centre of the primary display. Also whether the card goes down.
+fn bounds_for(anchor: Option<(f32, f32)>, down: bool, cx: &App) -> (Bounds<Pixels>, bool) {
     let displays = cx.displays();
     let primary = cx.primary_display().or_else(|| displays.first().cloned());
     let placed = anchor.and_then(|(x, y)| {
-        // The point just above the anchor is on the pill.
-        let probe = point(px(x), px(y - 20.));
+        // A point on the bar.
+        let bar = if down { y - HEIGHT + BAR_MIDDLE } else { y - BAR_MIDDLE };
+        let probe = point(px(x), px(bar));
         let display = displays.iter().find(|d| d.bounds().contains(&probe))?;
-        Some(((x, y), display.bounds()))
+        let (anchor, down) = settle((x, y), down, display.bounds());
+        Some((anchor, down, display.bounds()))
     });
-    let (anchor, area) = match (placed, primary) {
+    let (anchor, down, area) = match (placed, primary) {
         (Some(placed), _) => placed,
         (None, Some(primary)) => {
             let area = primary.bounds();
             let centre = f32::from(area.origin.x) + f32::from(area.size.width) / 2.;
-            let bottom = f32::from(area.origin.y) + f32::from(area.size.height) - BOTTOM_GAP;
-            ((centre, bottom), area)
+            ((centre, f32::from(area.origin.y) + TOP_GAP + HEIGHT), true, area)
         }
         (None, None) => {
             let area = Bounds { origin: point(px(0.), px(0.)), size: size(px(1920.), px(1080.)) };
-            ((960., 1016.), area)
+            ((960., TOP_GAP + HEIGHT), true, area)
         }
     };
     let (x, y) = origin_within(anchor, area);
-    Bounds { origin: point(px(x), px(y)), size: size(px(WIDTH), px(HEIGHT)) }
+    (Bounds { origin: point(px(x), px(y)), size: size(px(WIDTH), px(HEIGHT)) }, down)
 }
 
 /// Opens the bubble window for `shell` (after the current update, so the
 /// shell can be borrowed to fill it).
 pub fn open(shell: Entity<Shell>, cx: &mut App) {
     cx.defer(move |cx| {
-        let anchor = shell.read(cx).orchestrator.anchor;
-        let bounds = bounds_for(anchor, cx);
+        let (anchor, down) = {
+            let o = &shell.read(cx).orchestrator;
+            (o.anchor, o.grows_down)
+        };
+        let (bounds, down) = bounds_for(anchor, down, cx);
+        shell.update(cx, |shell, _| shell.orchestrator.grows_down = down);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: None,
@@ -334,6 +380,28 @@ mod tests {
         for bad in ["", "1", "a b", "1 2 3", "NaN 4"] {
             assert_eq!(parse_anchor(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn the_card_goes_to_where_there_is_room_and_the_bar_stays_put() {
+        let screen = area(0., 0., 1920., 1080.);
+        let bar = |(_, y): (f32, f32), down| {
+            if down { y - HEIGHT + BAR_MIDDLE } else { y - BAR_MIDDLE }
+        };
+        // At the top it goes down; dragged low it turns, and back again.
+        let top = (960., TOP_GAP + HEIGHT);
+        assert_eq!(settle(top, true, screen), (top, true));
+        let low = (960., 900. + HEIGHT - BAR_MIDDLE);
+        let (turned, down) = settle(low, true, screen);
+        assert!(!down);
+        assert_eq!(bar(turned, false), bar(low, true));
+        assert_eq!(settle(turned, false, screen), (turned, false));
+        let (back, down) = settle((960., 200.), false, screen);
+        assert!(down && bar(back, true) == 200. - BAR_MIDDLE);
+        // Saved with its direction; places from before mean "up".
+        assert_eq!(parse_place(&anchor_text((812., 540.), true)), Some(((812., 540.), true)));
+        assert_eq!(parse_place("812 1001"), Some(((812., 1001.), false)));
+        assert_eq!(parse_place(""), None);
     }
 
     #[test]

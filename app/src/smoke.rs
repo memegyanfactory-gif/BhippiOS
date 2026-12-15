@@ -19,7 +19,10 @@
 //!   `data:` page, so no network is needed.
 //!   `orchestrator`: the Orchestrator bubble (its own always-on-top window)
 //!   after one exchange with the demo agent; `orchestrator-pill`: the bubble
-//!   collapsed to its pill; `orchestrator-docked`: the run maximised into the
+//!   as its bar with the short answer; `orchestrator-bar`: the bar just
+//!   opened; `orchestrator-answer`: with a short answer;
+//!   `orchestrator-working`: while a turn runs;
+//!   `orchestrator-review`: with a review to answer; `orchestrator-docked`: the run maximised into the
 //!   app window; `handoff`: the Hand off dialog on Sun;
 //!   `handoff-card`: the chat a handoff started ("Continued from Sun").
 //!   `settings-voice`: Settings › Voice (`settings-voice-wake`: its wake
@@ -1059,6 +1062,9 @@ pub fn run(
                 }
                 "orchestrator" | "orchestrator-pill" => {
                     shell.open_orchestrator(cx);
+                    if show == "orchestrator" {
+                        shell.demo_full_chat(cx);
+                    }
                     shell.send_to_orchestrator(
                         "Plan the invoice tracker, then start its backend in Demo Project.",
                         cx,
@@ -1183,6 +1189,7 @@ pub fn run(
                 // A made-up spoken exchange; no mic, no speech, no model.
                 "voice-gist" => {
                     shell.open_orchestrator(cx);
+                    shell.demo_full_chat(cx);
                     shell.demo_spoken_reply(cx);
                 }
                 "settings-voice" => shell.open_settings(Section::Voice, cx),
@@ -1220,6 +1227,26 @@ pub fn run(
                 "apps-approval" => shell.demo_approval_card(cx),
                 // The card for sending: Deny and Allow once only.
                 "apps-approval-send" => shell.demo_send_card(cx),
+                // The Orchestrator's bar: just opened, and with a review.
+                "orchestrator-bar" => {
+                    shell.demo_first_place();
+                    shell.open_orchestrator(cx);
+                }
+                "orchestrator-answer" => {
+                    shell.demo_first_place();
+                    shell.open_orchestrator(cx);
+                    shell.send_to_orchestrator("What is on my plate today?", cx);
+                }
+                "orchestrator-working" => {
+                    shell.demo_first_place();
+                    shell.open_orchestrator(cx);
+                    shell.send_to_orchestrator("Be slow and tidy my downloads folder", cx);
+                }
+                "orchestrator-review" => {
+                    shell.demo_first_place();
+                    shell.open_orchestrator(cx);
+                    shell.demo_send_card(cx);
+                }
                 // Settings › Phone with a real QR code from a server on
                 // 127.0.0.1 only (no LAN bind, no firewall prompt).
                 "settings-phone" => shell.demo_phone(cx),

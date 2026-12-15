@@ -1,5 +1,6 @@
-//! The Orchestrator: double-tap Ctrl (or Esc to close). A small pill with a
-//! chat panel above it, in its own always-on-top window (see
+//! The Orchestrator: double-tap Ctrl (or Esc to close). A slim bar to type
+//! or talk into with a short answer by it (see [`super::orch_bar`]), or a
+//! small pill with the full chat, in its own always-on-top window (see
 //! [`super::bubble`]) that works while Bhippi is minimised or behind other
 //! apps, talking to the lead agent that works in the Orchestrator's own
 //! folder and drives other chats through Bhippi's MCP tools. The panel's
@@ -55,7 +56,7 @@ pub(crate) struct OrchestratorState {
     pub panel_fx: Presence,
     /// The waveform's bars as drawn, easing towards the levels.
     pub wave: Vec<f32>,
-    /// The panel above the pill is shown (the pill alone otherwise).
+    /// The full chat is shown (the bar with its short answer otherwise).
     pub expanded: bool,
     /// The run is shown full size in the app window instead of the bubble.
     pub docked: bool,
@@ -64,6 +65,15 @@ pub(crate) struct OrchestratorState {
     /// Where the bubble sits: the bottom centre of its window, in screen
     /// pixels (saved in Settings, so it comes back there).
     pub anchor: Option<(f32, f32)>,
+    /// The card and chat go down from the bar (it is high on the screen).
+    pub grows_down: bool,
+    /// The bar's text field, made with the bubble's window.
+    pub bar_input: Option<Entity<bhippi_ui::TextInput>>,
+    /// The exchange (its user message) whose card was closed, or that was
+    /// over before the bar opened.
+    pub seen: Option<String>,
+    /// The agent waits for an answer (the chat opened for it once).
+    pub asked: bool,
     /// The current run's chat (in the Orchestrator's hidden project).
     pub chat_id: Option<String>,
     pub view: Option<Entity<ChatView>>,
@@ -107,10 +117,14 @@ impl Default for OrchestratorState {
             fx: Presence::new(false, ms(150), ms(120)),
             panel_fx: Presence::new(false, ms(200), ms(150)),
             wave: Vec::new(),
-            expanded: true,
+            expanded: false,
             docked: false,
             bubble: None,
             anchor: None,
+            grows_down: true,
+            bar_input: None,
+            seen: None,
+            asked: false,
             chat_id: None,
             view: None,
             view_window: None,
@@ -222,7 +236,10 @@ impl Shell {
         let in_bubble = self.orchestrator.bubble == Some(window.window_handle());
         if in_bubble {
             if key == "escape" && plain && self.orchestrator.open {
-                self.close_orchestrator(cx);
+                // A draft is cleared first, then the bar closes.
+                if !self.clear_bar_draft(cx) {
+                    self.close_orchestrator(cx);
+                }
                 cx.stop_propagation();
             }
             return;
@@ -356,13 +373,15 @@ impl Shell {
     pub fn open_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.orchestrator.docked = false;
         self.orchestrator.open = true;
-        self.orchestrator.expanded = true;
+        self.orchestrator.expanded = false;
+        self.orchestrator.asked = false;
         self.orchestrator.notice = None;
         if self.orchestrator.chat_id.is_none()
             && let Err(err) = self.ensure_orchestrator_run(false, cx)
         {
             self.orchestrator.notice = Some(err.into());
         }
+        self.start_bar_clean(cx);
         if self.orchestrator.bubble.is_none() {
             // A new window: its motion follows Windows' animation setting.
             let motion = bubble::animations_on();
@@ -399,10 +418,9 @@ impl Shell {
         bubble::keep_on_top(window);
         if self.orchestrator.view_window != Some(window.window_handle()) {
             self.make_orchestrator_view(window, cx);
+            self.make_bar_input(window, cx);
         }
-        if let Some(view) = &self.orchestrator.view {
-            view.update(cx, |view, cx| view.focus_input(window, cx));
-        }
+        self.show_full_chat(self.orchestrator.expanded, window, cx);
         // Dragged somewhere: it reappears there next time.
         self.orchestrator._bubble_moves =
             Some(cx.observe_window_bounds(window, |this, window, cx| {
@@ -438,7 +456,7 @@ impl Shell {
     /// Remembers where the bubble is (not in the smoke run).
     pub(super) fn save_bubble_anchor(&self) {
         if let (Some(anchor), false) = (self.orchestrator.anchor, self.quiet) {
-            bubble::save_anchor(&self.store, anchor);
+            bubble::save_anchor(&self.store, anchor, self.orchestrator.grows_down);
         }
     }
 
@@ -495,11 +513,13 @@ impl Shell {
         );
         self.orchestrator.double_ctrl = settings.double_ctrl;
         self.orchestrator.double_ctrl_everywhere = settings.double_ctrl_everywhere;
+        bubble::forget_old_place(&self.store);
         // While the bubble is up, where it is now wins over what was saved.
         if self.orchestrator.bubble.is_none()
-            && let Some(saved) = bubble::saved_anchor(&self.store)
+            && let Some((saved, down)) = bubble::saved_anchor(&self.store)
         {
             self.orchestrator.anchor = Some(saved);
+            self.orchestrator.grows_down = down;
         }
     }
 
@@ -508,7 +528,19 @@ impl Shell {
         self.orchestrator.bubble
     }
 
-    /// The smoke run: the bubble collapsed to its pill.
+    /// The smoke run: the full chat instead of the bar.
+    pub fn demo_full_chat(&mut self, cx: &mut Context<Self>) {
+        self.orchestrator.expanded = true;
+        cx.notify();
+    }
+
+    /// The smoke run: opens where a new user's bar does (the top centre).
+    pub fn demo_first_place(&mut self) {
+        self.orchestrator.anchor = None;
+        self.orchestrator.grows_down = true;
+    }
+
+    /// The smoke run: the bar alone.
     pub fn demo_collapse_orchestrator(&mut self, cx: &mut Context<Self>) {
         self.orchestrator.expanded = false;
         cx.notify();
@@ -704,7 +736,7 @@ impl Shell {
 
     /// `/clear`, `/compact` and `/export` typed in the bubble: on the
     /// Orchestrator's own chat.
-    fn run_orchestrator_command(
+    pub(super) fn run_orchestrator_command(
         &mut self,
         chat_id: &str,
         command: bhippi_protocol::BhippiCommand,
@@ -1085,12 +1117,13 @@ impl Shell {
                     header_button("orch-maximize", Icon::Maximize, "", theme)
                         .on_click(cx.listener(|this, _, _, cx| this.maximize_orchestrator(cx))),
                 )
-                .child(header_button("orch-collapse", Icon::ChevronDown, "", theme).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.orchestrator.expanded = false;
-                        cx.notify();
-                    }),
-                ))
+                .child(
+                    header_button("orch-collapse", Icon::Minimize, "", theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Back to the bar"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.show_full_chat(false, window, cx)
+                        })),
+                )
                 .child(
                     header_button("orch-close", Icon::Close, "", theme)
                         .on_click(cx.listener(|this, _, _, cx| this.close_orchestrator(cx))),
@@ -1191,6 +1224,7 @@ impl Shell {
         o.fx.set(o.open, now);
         o.panel_fx.set(o.open && o.expanded, now);
         self.tick_orchestrator(cx);
+        self.open_chat_for_question(window, cx);
         if !self.orchestrator.fx.is_visible(now) {
             return None;
         }
@@ -1275,70 +1309,75 @@ impl Shell {
             });
         }
         let voice_card = self.render_voice_card(&theme, cx);
-        let waveform = mic_on.then(|| self.render_waveform());
-        let pill = shape(
-            div()
-                .id("orchestrator-pill")
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(px(PILL_HEIGHT))
-                .pl(px(4.))
-                .pr(px(if mic_on { 4. } else { 12. }))
-                .rounded_full()
-                .bg(rgba(PILL_BG))
-                .border_1()
-                .border_color(rgba(0xffffff1f))
-                // Drag the pill anywhere; it stays there.
-                .window_control_area(WindowControlArea::Drag)
-                .child(
-                    div()
-                        .id("orch-expand")
-                        .occlude()
-                        .size(px(PILL_HEIGHT - 10.))
-                        .rounded_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(rgba(0xffffff1a)))
-                        .child(img(art::mark()).size(px(16.)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.orchestrator.expanded = !this.orchestrator.expanded;
-                            cx.notify();
-                        })),
-                )
-                .children(waveform)
-                .when(!mic_on, |pill| {
-                    pill.child(div().size(px(6.)).rounded_full().bg(dot).opacity(dot_opacity))
-                })
-                .when(mic_on, |pill| {
-                    pill.child(
+
+        let in_chat = self.orchestrator.expanded;
+        let card = if in_chat || talking { None } else { self.render_answer_card(&theme, cx) };
+        let bar = (!in_chat).then(|| self.render_bar(dot, dot_opacity, &theme, cx));
+        let waveform = (mic_on && in_chat).then(|| self.render_waveform().into_any_element());
+        let pill = in_chat.then(|| {
+            shape(
+                div()
+                    .id("orchestrator-pill")
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(px(PILL_HEIGHT))
+                    .pl(px(4.))
+                    .pr(px(if mic_on { 4. } else { 12. }))
+                    .rounded_full()
+                    .bg(rgba(PILL_BG))
+                    .border_1()
+                    .border_color(rgba(0xffffff1f))
+                    // Drag the pill anywhere; it stays there.
+                    .window_control_area(WindowControlArea::Drag)
+                    .child(
                         div()
-                            .id("orch-mic")
+                            .id("orch-expand")
                             .occlude()
-                            .size(px(PILL_HEIGHT - 12.))
+                            .size(px(PILL_HEIGHT - 10.))
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .bg(rgba(0xf06060ff))
-                            .hover(|s| s.opacity(0.85))
-                            .child(icon(Icon::Stop).size(px(12.)).text_color(rgba(0xffffffff)))
-                            // In a conversation it ends it; else it sends now.
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.orchestrator.talk.active() {
-                                    this.end_talk(cx)
-                                } else {
-                                    this.press_mic(cx)
-                                }
+                            .hover(|s| s.bg(rgba(0xffffff1a)))
+                            .child(img(art::mark()).size(px(16.)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_full_chat(!this.orchestrator.expanded, window, cx)
                             })),
                     )
-                }),
-            f32::INFINITY,
-            rgba(PILL_BG),
-        );
+                    .children(waveform)
+                    .when(!mic_on, |pill| {
+                        pill.child(div().size(px(6.)).rounded_full().bg(dot).opacity(dot_opacity))
+                    })
+                    .when(mic_on, |pill| {
+                        pill.child(
+                            div()
+                                .id("orch-mic")
+                                .occlude()
+                                .size(px(PILL_HEIGHT - 12.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .bg(rgba(0xf06060ff))
+                                .hover(|s| s.opacity(0.85))
+                                .child(icon(Icon::Stop).size(px(12.)).text_color(rgba(0xffffffff)))
+                                // In a conversation it ends it; else it sends now.
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if this.orchestrator.talk.active() {
+                                        this.end_talk(cx)
+                                    } else {
+                                        this.press_mic(cx)
+                                    }
+                                })),
+                        )
+                    }),
+                f32::INFINITY,
+                rgba(PILL_BG),
+            )
+        });
 
         let notice = self.orchestrator.notice.clone().map(|text| {
             crate::diagnostics::log_notice("orchestrator notice", &text);
@@ -1357,26 +1396,37 @@ impl Shell {
             )
         });
 
-        Some(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .justify_end()
-                .items_center()
-                .gap_2()
-                .pb_1()
-                .relative()
-                // Appears with a quick rise and fade; leaves the same way back.
-                .top(px((1. - shown) * 8.))
-                .opacity(shown)
-                .font_family(bhippi_ui::theme::FONT_UI)
-                .children(panel)
-                .children(voice_card)
-                .child(pill)
+        // From the bar outwards: down from the top of the screen, up from
+        // the bottom (there the notice stays under the bar).
+        let down = self.orchestrator.grows_down;
+        let base = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .py(px(2.))
+            .relative()
+            // Appears with a quick slide and fade; leaves the same way back.
+            .top(px((1. - shown) * if down { -8. } else { 8. }))
+            .opacity(shown)
+            .font_family(bhippi_ui::theme::FONT_UI);
+        let inner = [voice_card, card, panel.map(IntoElement::into_any_element)];
+        Some(if down {
+            base.justify_start()
+                .children(bar)
+                .children(pill)
                 .children(notice)
-                .into_any_element(),
-        )
+                .children(inner.into_iter().flatten())
+                .into_any_element()
+        } else {
+            base.justify_end()
+                .children(inner.into_iter().rev().flatten())
+                .children(bar)
+                .children(pill)
+                .children(notice)
+                .into_any_element()
+        })
     }
 
     /// The run full size over the workspace (the panel's maximise button).

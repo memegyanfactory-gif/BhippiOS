@@ -13,6 +13,7 @@ pub mod global_ctrl;
 pub mod keys;
 mod motion;
 mod new_project;
+mod orch_bar;
 pub mod orchestrator;
 mod organize;
 mod palette;

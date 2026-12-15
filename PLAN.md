@@ -97,6 +97,7 @@ Bhippi OS opens full-window into a **desktop**, not a chat. Projects open as Cla
 
 - **Summon**: double-tap Ctrl. A small floating bubble (dictation-pill style) appears in its own borderless, always-on-top window, even while Bhippi is minimised or behind other apps; the app window is left where it is. Double-tap again, Esc or × dismiss it; running work continues. The global trigger is a low-level keyboard hook and is the default (Settings → Orchestrator → Where: Everywhere / In Bhippi only).
 - **Position** (2026-11-25): drag the pill, or the panel by its header, anywhere on any monitor; the place is saved and the bubble reappears there (pulled back on screen if that monitor is gone). The panel's maximise button shows the run full size in the app window (restoring it if minimised), with a "Bubble" button back.
+- **The bar** (2026-12-15, `docs/orchestrator-plan.md`): it now opens as a slim bar at the top centre with a short answer under it; the chat panel described here is one click away on the bar.
 - **Flow**: your speech is transcribed live into a small chat panel above the bubble → sent automatically when you stop speaking (or on Enter; you can also just type) → the Orchestrator acts → it replies in text and speaks the reply. Speaking while it talks interrupts it.
 - **Model switcher**: the Bhippi logo at the top of the panel opens a picker for the Orchestrator's agent, model and account.
 - **What it can do** (through the same local MCP tools as section 4.7, plus app-level ones):
