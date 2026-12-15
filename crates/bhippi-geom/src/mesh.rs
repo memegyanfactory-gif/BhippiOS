@@ -83,7 +83,9 @@ pub enum KernelError {
     /// The edge from `from` to `to` already has a face on this side: a third
     /// face on one edge, or two faces wound in opposite directions.
     EdgeFull { from: VertexId, to: VertexId },
-    /// The faces around a shared vertex cannot be ordered to fit this face.
+    /// The faces around a shared vertex cannot be ordered to fit this face:
+    /// it would close one fan of faces into a full ring while other fans
+    /// still meet at the vertex.
     CannotLink { vertex: VertexId },
     /// The vertex is not a corner of the face.
     NotInFace { vertex: VertexId, face: FaceId },
@@ -280,6 +282,20 @@ impl Mesh {
     }
     pub fn face_count(&self) -> usize {
         self.live_faces
+    }
+
+    /// How many vertex ids were ever given out (live or removed): the next
+    /// new vertex gets this id.
+    pub fn vertex_slots(&self) -> usize {
+        self.verts.len()
+    }
+    /// As [`Mesh::vertex_slots`], for edges.
+    pub fn edge_slots(&self) -> usize {
+        self.edge_alive.len()
+    }
+    /// As [`Mesh::vertex_slots`], for faces.
+    pub fn face_slots(&self) -> usize {
+        self.faces.len()
     }
 
     pub fn has_vertex(&self, v: VertexId) -> bool {
@@ -501,13 +517,15 @@ impl Mesh {
             loop {
                 border_prev = self.halfs[border_prev as usize].next ^ 1;
                 guard -= 1;
-                let free = self.halfs[border_prev as usize].face == NONE;
-                if (free && border_prev != inner_prev) || guard == 0 {
+                if self.halfs[border_prev as usize].face == NONE || guard == 0 {
                     break;
                 }
             }
+            // The fan that starts at `inner_next` ends at `inner_prev`: this
+            // face would close it into a full ring while other fans still
+            // hang on the same vertex.
             let border_next = self.halfs[border_prev as usize].next;
-            if guard == 0 || border_next == inner_next {
+            if guard == 0 || border_prev == inner_prev || border_next == inner_next {
                 return Err(KernelError::CannotLink { vertex: corners[ii] });
             }
             let patch_start = self.halfs[inner_prev as usize].next;

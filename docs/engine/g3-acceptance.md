@@ -1,15 +1,15 @@
 # G3 acceptance tests (creation suite core, nodes, formats, library, QA)
 
-Status: **DRAFT, written 2026-12-13, waiting for the owner's approval** (engine plan task G3.0, §16.2). Until it is approved, lines may still change. After approval they are not edited to make them pass (engine plan rule 7); changes go through the owner.
+Status: **approved by the owner on 2026-12-15** (engine plan task G3.0, §16.2; written 2026-12-13). The lines are not edited to make them pass (engine plan rule 7); changes go through the owner. A ticked line names the test that proves it.
 
 Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 used `A…`, G2 used `B…`).
 
 ## Mesh kernel and commands (G3.1, G3.2, G3.7)
-- [ ] C1 Kernel invariants hold after every operation in a random sequence of 1,000 kernel edits on random closed and open meshes (property test): every half-edge has a twin or is a border, `next`/`prev` loops close, every face loop has ≥ 3 edges, no vertex, edge or face is referenced after it is removed, and the Euler characteristic matches the genus and border count.
-- [ ] C2 N-gons, border edges and several separate shells in one mesh are stored and survive a save and load byte for byte.
-- [ ] C3 A non-manifold input (three faces on one edge, a bow-tie vertex) is refused or split with an error in the §6.2 format naming the element; it never produces a broken mesh.
-- [ ] C4 Every command has typed parameters, a dry run that reports what would change without changing it, and a precise error for a bad parameter (wrong type, out of range, unknown element) with `did_you_mean` for a misspelled command or parameter.
-- [ ] C5 History: a list of 40 commands saved as text replays to a byte-identical mesh; editing step 3 and replaying gives the same result as running the edited list from scratch; undo then redo of every command returns the same mesh hash.
+- [x] C1 Kernel invariants hold after every operation in a random sequence of 1,000 kernel edits on random closed and open meshes (property test): every half-edge has a twin or is a border, `next`/`prev` loops close, every face loop has ≥ 3 edges, no vertex, edge or face is referenced after it is removed, and the Euler characteristic matches the genus and border count. — `tests/kernel.rs`: `random_edits_keep_the_mesh_sound`, `a_thousand_edits_in_a_row_keep_every_shape_sound`, `euler_characteristic_matches_the_shape`
+- [x] C2 N-gons, border edges and several separate shells in one mesh are stored and survive a save and load byte for byte. — `mesh::tests::ngons_borders_and_several_shells_round_trip_as_text`; every random run ends with a save and load
+- [x] C3 A non-manifold input (three faces on one edge, a bow-tie vertex) is refused or split with an error in the §6.2 format naming the element; it never produces a broken mesh. — `mesh::tests::a_third_face_on_an_edge_is_refused_and_names_the_edge`, `a_bow_tie_is_reported_while_building_and_refused_by_build`, `tests/kernel.rs::regression_a_face_at_a_vertex_with_several_fans`
+- [x] C4 Every command has typed parameters, a dry run that reports what would change without changing it, and a precise error for a bad parameter (wrong type, out of range, unknown element) with `did_you_mean` for a misspelled command or parameter. — `tests/commands.rs::every_command_has_a_dry_run_and_precise_errors` and `command::tests::*`, for the commands that exist (2026-12-15); each later command joins the same table and the same test
+- [x] C5 History: a list of 40 commands saved as text replays to a byte-identical mesh; editing step 3 and replaying gives the same result as running the edited list from scratch; undo then redo of every command returns the same mesh hash. — `tests/commands.rs`: `forty_commands_saved_as_text_replay_to_the_same_bytes`, `editing_step_three_replays_like_the_edited_list_from_scratch`, `undo_then_redo_of_every_command_returns_the_same_mesh`
 - [ ] C6 Checks run after every step and each finding names the command that caused it: holes, flipped faces, self-intersections, stray vertices, zero-area faces, a part poking through another part, budget overruns.
 
 ## Modelling (G3.3–G3.6)

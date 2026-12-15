@@ -431,9 +431,12 @@ The creation suite's core: the n-gon half-edge mesh kernel, and on it commands, 
 
 | File | Lines | Purpose | Main public items |
 |---|---|---|---|
-| `src/lib.rs` | 7 | The creation suite's core (engine plan §10, phase G3): the mesh kernel first; commands, modelling operations, modifiers, UVs, baking and paint layers build on it. No UI and no GPU. | `mod mesh` |
-| `src/mesh.rs` | 1301 | The mesh kernel (engine plan G3.1): a half-edge mesh of n-gons with open borders and any number of separate shells. Every edit either succeeds and leaves a mesh that passes [`Mesh::validate`], or f... | `enum KernelError`, `struct Mesh`, `struct Loop`, `struct Outgoing` |
-| `tests/kernel.rs` | 243 | The kernel's promise under random edits (engine plan G3.1, acceptance C1–C3): whatever sequence of edits runs, the mesh stays sound; a refused edit changes nothing; the edits that should not change... |  |
+| `src/command.rs` | 821 | Commands (engine plan §10.1, task G3.2): every edit of a mesh is a [`Command`] with typed parameters. Tools, shortcuts and agents all go through the same commands, so one list of them, saved as tex... | `struct CommandError`, `fn did_you_mean`, `enum Kind`, `struct Param`, `struct Spec`, `const COMMANDS`, `fn spec`, `enum Value`, `struct Call`, `enum Command`, +1 more |
+| `src/history.rs` | 243 | A model's history (engine plan §10.1, task G3.2): the mesh it started from and the list of commands run on it. The list is the model: saved as text it replays to the same mesh byte for byte, any st... | `struct History`, `fn mesh_hash` |
+| `src/lib.rs` | 12 | The creation suite's core (engine plan §10, phase G3): the mesh kernel, and on it the commands every edit goes through and the history that replays them. Modelling operations, modifiers, UVs, bakin... | `mod command`, `mod history`, `mod mesh` |
+| `src/mesh.rs` | 1319 | The mesh kernel (engine plan G3.1): a half-edge mesh of n-gons with open borders and any number of separate shells. Every edit either succeeds and leaves a mesh that passes [`Mesh::validate`], or f... | `enum KernelError`, `struct Mesh`, `struct Loop`, `struct Outgoing` |
+| `tests/commands.rs` | 316 | The command system's promises (engine plan G3.2, acceptance C4 and C5): every command has typed parameters, a dry run and precise errors; a list of commands saved as text replays to the same mesh b... |  |
+| `tests/kernel.rs` | 288 | The kernel's promise under random edits (engine plan G3.1, acceptance C1–C3): whatever sequence of edits runs, the mesh stays sound; a refused edit changes nothing; the edits that should not change... |  |
 
 ## `bhippi-git` — `crates/bhippi-git`
 

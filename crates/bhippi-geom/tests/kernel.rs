@@ -241,3 +241,48 @@ fn euler_characteristic_matches_the_shape() {
     assert_eq!((both.shell_count(), both.border_loop_count()), (2, 1));
     assert_eq!(both.euler(), 2 * 2 - 1);
 }
+
+/// A case the random test found on 2026-12-15: a face added at a vertex
+/// where several fans of faces meet.
+#[test]
+fn regression_a_face_at_a_vertex_with_several_fans() {
+    let ops: &[(u8, u32, u32)] = &[
+        (3, 3322131923, 0),
+        (2, 2804158014, 0),
+        (2, 4009179092, 0),
+        (3, 1564190346, 0),
+        (1, 503852337, 777543559),
+        (0, 3201204605, 0),
+        (2, 3841670473, 0),
+        (0, 2799117255, 0),
+        (2, 1517939654, 0),
+        (0, 2459414127, 5281),
+        (2, 1951321377, 1663606544),
+        (4, 1687184087, 345229294),
+        (2, 2906878800, 375026561),
+        (1, 3971718814, 3704769928),
+        (3, 2727930667, 1949178445),
+        (3, 4271525306, 862632652),
+        (3, 1631287394, 2498904327),
+        (0, 50298046, 2130040281),
+        (5, 3404088633, 2167919227),
+        (3, 2985660552, 678478131),
+        (3, 4136854549, 980819666),
+        (3, 572903554, 312264580),
+        (5, 3702792519, 756589274),
+        (0, 504298310, 2853698828),
+        (5, 1786133121, 2758236647),
+        (5, 1199285248, 1258883364),
+    ];
+    // The last edit is the one that must be refused: a face over the two
+    // free sides of one fan at a vertex that has two more fans.
+    let mut m = start(2);
+    for &(kind, a, b) in &ops[..ops.len() - 1] {
+        let _ = edit(&mut m, kind, a, b);
+    }
+    let before = m.clone();
+    let (result, _) = edit(&mut m, 5, ops[ops.len() - 1].1, ops[ops.len() - 1].2);
+    assert_eq!(result, Err(KernelError::CannotLink { vertex: VertexId(21) }));
+    assert_eq!(m, before);
+    run(2, ops).unwrap();
+}
