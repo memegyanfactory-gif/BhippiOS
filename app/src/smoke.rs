@@ -52,7 +52,8 @@
 //!   ImageMagick, made-up output, the Blender run opened),
 //!   `computer-stopped` (a chat with "Stopped: you moved the mouse" and
 //!   Allow again), `apps-approval` (the "Saturn wants to run Blender
-//!   headless" card; nobody waits on it). Nothing is launched or run.
+//!   headless" card; nobody waits on it), `apps-approval-send` (the card
+//!   for sending, without "Always"). Nothing is launched or run.
 //!   `settings-updates`: Settings › Updates as the run left it (with
 //!   `BHIPPI_OFFLINE`, offline mode); `settings-updates-ready`: a made-up
 //!   downloaded update and the title bar badge (no network, no token read).
@@ -1217,6 +1218,8 @@ pub fn run(
                 }
                 // "Saturn wants to run Blender headless" (nobody waits on it).
                 "apps-approval" => shell.demo_approval_card(cx),
+                // The card for sending: Deny and Allow once only.
+                "apps-approval-send" => shell.demo_send_card(cx),
                 // Settings › Phone with a real QR code from a server on
                 // 127.0.0.1 only (no LAN bind, no firewall prompt).
                 "settings-phone" => shell.demo_phone(cx),

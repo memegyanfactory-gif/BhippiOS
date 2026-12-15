@@ -3,7 +3,9 @@
 //! - [`guard`] and [`keys`]: computer use's pure rules (Esc Esc, the
 //!   allow-list or any app, target checks, downloads and program runs,
 //!   coordinate scaling, key combos); [`look`]: what the agent sees (zoom
-//!   regions, the pointer marker, waiting for the screen to settle).
+//!   regions, the pointer marker, waiting for the screen to settle); [`ui`]:
+//!   the front window's controls as text (UI Automation); [`draw`]: marks drawn
+//!   on the screen to explain things (arrows, boxes, labels, panels).
 //! - [`stop`]: when the user takes the PC back (real input versus Bhippi's own).
 //! - [`Controller`]: agents' computer use (screenshots, mouse, keyboard)
 //!   behind those rules, with an "in control" overlay (a green glow round
@@ -15,11 +17,14 @@
 
 pub mod apps;
 pub mod choice;
+pub mod cloud;
+pub mod draw;
 pub mod glow;
 pub mod guard;
 pub mod keys;
 pub mod look;
 pub mod stop;
+pub mod ui;
 
 #[cfg(windows)]
 mod apps_win;

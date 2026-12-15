@@ -172,6 +172,28 @@ pub fn settle(
     Settled::TimedOut
 }
 
+/// Waits `time` in short steps, checking `go_on` before each; false when
+/// it said no (the wait ended early). `sleep` waits one step.
+pub fn wait_while(
+    time: Duration,
+    go_on: &dyn Fn() -> bool,
+    mut sleep: impl FnMut(Duration),
+) -> bool {
+    const STEP: Duration = Duration::from_millis(20);
+    let mut left = time;
+    loop {
+        if !go_on() {
+            return false;
+        }
+        if left.is_zero() {
+            return true;
+        }
+        let step = left.min(STEP);
+        sleep(step);
+        left -= step;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -305,5 +327,23 @@ mod tests {
         let got = settle(capture, &go_on, |_| slept.set(slept.get() + 1), SETTLE_STEP, SETTLE_MAX);
         assert_eq!(got, Settled::Stopped);
         assert_eq!(captures.get(), 2);
+    }
+
+    #[test]
+    fn a_wait_ends_on_time_or_at_once_on_a_stop() {
+        let slept = Cell::new(Duration::ZERO);
+        let sleep = |d| slept.set(slept.get() + d);
+        assert!(wait_while(Duration::from_millis(250), &|| true, sleep));
+        assert_eq!(slept.get(), Duration::from_millis(250), "the whole time, no more");
+        // Stopped before it starts: no sleep at all.
+        slept.set(Duration::ZERO);
+        assert!(!wait_while(Duration::from_secs(10), &|| false, sleep));
+        assert_eq!(slept.get(), Duration::ZERO);
+        // Stopped after 60 ms of a 10 s wait: it ends within one step.
+        slept.set(Duration::ZERO);
+        let go_on = || slept.get() < Duration::from_millis(60);
+        assert!(!wait_while(Duration::from_secs(10), &go_on, sleep));
+        assert_eq!(slept.get(), Duration::from_millis(60));
+        assert!(wait_while(Duration::ZERO, &|| true, |_| panic!("nothing to wait for")));
     }
 }

@@ -22,10 +22,11 @@ pub enum Action {
     Right,
     Approval,
     Wait,
+    Drag,
 }
 
 impl Action {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Read,
         Self::Move,
         Self::Click,
@@ -38,6 +39,7 @@ impl Action {
         Self::Right,
         Self::Approval,
         Self::Wait,
+        Self::Drag,
     ];
     pub fn phrase(self) -> &'static str {
         match self {
@@ -53,6 +55,7 @@ impl Action {
             Self::Right => "Scrolling right",
             Self::Approval => "Needs approval",
             Self::Wait => "Waiting",
+            Self::Drag => "Dragging",
         }
     }
     pub fn scroll(dx: i32, dy: i32) -> Self {
@@ -207,10 +210,15 @@ pub fn ripple_alpha(r: f32, t: f32) -> f32 {
 
 /// Premultiplied BGRA for the green at `alpha`.
 pub fn green_bgra(alpha: f32) -> [u8; 4] {
-    let a = alpha.clamp(0., 1.);
     let (r, g, b) = GREEN;
+    bgra([r, g, b], alpha)
+}
+
+/// Premultiplied BGRA for an RGB colour at `alpha`.
+pub fn bgra(colour: [u8; 3], alpha: f32) -> [u8; 4] {
+    let a = alpha.clamp(0., 1.);
     let m = |c: u8| (f32::from(c) * a).round() as u8;
-    [m(b), m(g), m(r), (a * 255.).round() as u8]
+    [m(colour[2]), m(colour[1]), m(colour[0]), (a * 255.).round() as u8]
 }
 
 #[cfg(test)]

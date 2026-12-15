@@ -437,7 +437,14 @@ fn tool_status(tool: &ToolCall) -> LiveStatus {
             .or_else(|| tool.title.strip_prefix("bhippi: "))
             .unwrap_or(&tool.title);
         let action = match name {
-            "computer_screenshot" => Some((LiveKind::Screen, "Reading the screen")),
+            "computer_screenshot" | "computer_zoom" | "computer_ui" => {
+                Some((LiveKind::Screen, "Reading the screen"))
+            }
+            "computer_drag" => Some((LiveKind::Screen, "Dragging")),
+            "computer_wait" => Some((LiveKind::Screen, "Waiting for the screen")),
+            "computer_draw" => Some((LiveKind::Screen, "Drawing on the screen")),
+            "computer_clear" => Some((LiveKind::Screen, "Clearing the drawing")),
+            "computer_batch" => Some((LiveKind::Screen, "Using the computer")),
             "computer_move" => Some((LiveKind::Screen, "Moving the pointer")),
             "computer_click" => Some((LiveKind::Screen, "Clicking")),
             "computer_scroll" => Some((LiveKind::Screen, "Scrolling")),
@@ -735,6 +742,10 @@ mod tests {
         for (name, kind, label) in [
             ("bhippi: computer_screenshot", LiveKind::Screen, "Reading the screen"),
             ("mcp__bhippi__computer_type", LiveKind::Keyboard, "Typing text"),
+            ("mcp__bhippi__computer_ui", LiveKind::Screen, "Reading the screen"),
+            ("mcp__bhippi__computer_batch", LiveKind::Screen, "Using the computer"),
+            ("bhippi: computer_drag", LiveKind::Screen, "Dragging"),
+            ("bhippi: computer_draw", LiveKind::Screen, "Drawing on the screen"),
         ] {
             let t = Transcript::from_events(&[user("u"), tool("m", ToolKind::Mcp, name)]);
             let status = live_status(t.items(), ChatStatus::Running).unwrap();

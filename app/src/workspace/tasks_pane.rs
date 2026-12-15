@@ -1313,8 +1313,10 @@ impl Workspace {
         let busy_ids: Vec<String> =
             members.iter().filter(|c| busy(c.status)).map(|c| c.id.clone()).collect();
 
-        // Counts as small label / value pills.
-        let mut counts = div().flex().flex_wrap().gap_1p5().px_1();
+        // Counts on the header line: a coloured dot and the number, so they
+        // fit a narrow panel; the state's name is in the tooltip (and on
+        // each member's row).
+        let mut counts = div().flex().flex_none().items_center().gap_2p5();
         for status in [
             ChatStatus::Running,
             ChatStatus::Waiting,
@@ -1329,19 +1331,14 @@ impl Workspace {
             }
             counts = counts.child(
                 div()
+                    .id(SharedString::from(format!("team-count-{chat_id}-{}", status.as_str())))
                     .flex()
                     .items_center()
                     .gap_1()
-                    .h(px(20.))
-                    .px_2()
-                    .rounded_full()
-                    .bg(theme.bg)
-                    .border_1()
-                    .border_color(theme.border)
                     .text_size(px(TEXT_META))
                     .child(div().size(px(6.)).rounded_full().bg(team_state_color(status, theme)))
-                    .child(div().text_color(theme.text_muted).child(status.as_str()))
-                    .child(div().text_color(theme.text).child(count.to_string())),
+                    .child(div().text_color(theme.text).child(count.to_string()))
+                    .tooltip(bhippi_ui::kit::tooltip(format!("{count} {}", status.as_str()))),
             );
         }
 
@@ -1351,6 +1348,7 @@ impl Workspace {
             .child("Team")
             .child(div().text_color(theme.text_muted).child(members.len().to_string()))
             .child(div().flex_1())
+            .child(counts)
             .tooltip(bhippi_ui::kit::tooltip(if expanded { "Hide team" } else { "Show team" }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 toggle(&mut this.tasks.open, &key);
@@ -1379,14 +1377,12 @@ impl Workspace {
             .flex_col()
             .flex_none()
             .min_w_0()
-            .p_2()
-            .gap_1p5()
+            .p_1()
             .bg(theme.bg_raised)
             .border_1()
             .border_color(theme.border)
             .rounded(px(RADIUS))
-            .child(header)
-            .child(counts);
+            .child(header);
         if expanded {
             // Grouped by workstream (the member's team role).
             let role_of = |member: &bhippi_protocol::Chat| {
@@ -1405,19 +1401,22 @@ impl Workspace {
                 }
             }
             groups.sort_by_key(|(role, _)| *role);
-            let mut list =
-                div().flex().flex_col().gap_1().pt_1().border_t_1().border_color(theme.border);
+            // One workstream needs no heading: each row names its role.
+            let headings = groups.len() > 1;
+            let mut list = div().flex().flex_col();
             for (role, group) in groups {
-                list = list.child(
-                    div()
-                        .px_1()
-                        .pt_1()
-                        .text_size(px(TEXT_META))
-                        .text_color(theme.text_faint)
-                        .child(format!("{role} · {}", group.len())),
-                );
+                if headings {
+                    list = list.child(
+                        div()
+                            .px_1()
+                            .pt_1()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text_faint)
+                            .child(format!("{role} · {}", group.len())),
+                    );
+                }
                 for member in group {
-                    list = list.child(self.render_team_member(member, role, theme, cx));
+                    list = list.child(self.render_team_member(member, role, !headings, theme, cx));
                 }
             }
             card = card.child(list);
@@ -1425,12 +1424,14 @@ impl Workspace {
         Some(card.into_any_element())
     }
 
-    /// One team member: its two letters, name, what it is doing now (from
-    /// its live tool calls) and state, with Open and Stop icon buttons.
+    /// One team member on one line: its two letters, name, what it is
+    /// doing now (from its live tool calls; else its agent, after its role
+    /// when `show_role`), its state, and the Follow and Stop icon buttons.
     fn render_team_member(
         &self,
         member: &bhippi_protocol::Chat,
         role: &'static str,
+        show_role: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1446,17 +1447,19 @@ impl Workspace {
             .find(|(chat, ..)| *chat == member.id)
             .map(|(_, _, tab, label, _)| format!("{label} · {}", pane_name(*tab)));
         // The group heading names the role; the row says what it does now.
-        let detail = doing.clone().unwrap_or_else(|| agent.to_string());
+        let detail = doing.clone().unwrap_or_else(|| {
+            if show_role { format!("{role} · {agent}") } else { agent.to_string() }
+        });
         let state_color = team_state_color(member.status, theme);
         let green = gpui::rgba(0x3be47aff);
         let badge = div()
             .flex_none()
-            .size(px(24.))
+            .size(px(20.))
             .rounded_full()
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(10.))
+            .text_size(px(9.))
             .font_weight(FontWeight::SEMIBOLD)
             .child(bhippi_core::presence::badge(&member.planet_name));
         let badge = if working {
@@ -1477,33 +1480,28 @@ impl Workspace {
             .items_center()
             .gap_2()
             .min_w_0()
+            .h(px(28.))
             .px_1()
-            .py_1()
             .rounded(px(RADIUS_SM))
             .hover(|s| s.bg(theme.bg_hover))
             .child(badge)
             .child(
                 div()
-                    .flex()
-                    .flex_col()
+                    .flex_none()
+                    .max_w(px(140.))
+                    .ellipsis()
+                    .text_size(px(TEXT_UI))
+                    .text_color(theme.text)
+                    .child(name.clone()),
+            )
+            .child(
+                div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .ellipsis()
-                            .text_size(px(TEXT_UI))
-                            .text_color(theme.text)
-                            .child(name.clone()),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .ellipsis()
-                            .text_size(px(TEXT_META))
-                            .text_color(if doing.is_some() { green } else { theme.text_muted })
-                            .child(detail),
-                    ),
+                    .ellipsis()
+                    .text_size(px(TEXT_META))
+                    .text_color(if doing.is_some() { green } else { theme.text_muted })
+                    .child(detail),
             )
             .child(
                 div()
@@ -1511,11 +1509,6 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .h(px(20.))
-                    .px_2()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.border)
                     .text_size(px(TEXT_META))
                     .text_color(state_color)
                     .child(div().size(px(6.)).rounded_full().bg(state_color))
@@ -1549,6 +1542,9 @@ impl Workspace {
                         cx.notify();
                     })),
             );
+        } else {
+            // Keeps the Follow buttons in one column.
+            row = row.child(div().flex_none().size(px(24.)));
         }
         row.tooltip(bhippi_ui::kit::tooltip(format!(
             "{name} · {role} · {agent} · {}",
