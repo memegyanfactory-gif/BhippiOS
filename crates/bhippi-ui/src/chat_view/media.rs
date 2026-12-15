@@ -227,15 +227,6 @@ fn usual(making: Making) -> f32 {
     list[list.len() / 2]
 }
 
-/// The moving field behind the "Generating image" card, -1..=1 at a point
-/// (pixels from the card's corner) and time: two sine waves, each bent by a
-/// slower one, so it flows like liquid and never repeats visibly.
-fn flow(x: f32, y: f32, t: f32) -> f32 {
-    let a = (x * 0.011 + t * 0.55 + 1.6 * (y * 0.013 - t * 0.31).sin()).sin();
-    let b = ((x + y) * 0.0075 - t * 0.42 + 1.9 * (x * 0.006 - y * 0.004 + t * 0.23).sin()).sin();
-    (a + b) * 0.5
-}
-
 fn smooth(v: f32) -> f32 {
     let v = v.clamp(0., 1.);
     v * v * (3. - 2. * v)
@@ -251,10 +242,31 @@ fn mix(a: gpui::Rgba, b: gpui::Rgba, t: f32, alpha: f32) -> gpui::Rgba {
     }
 }
 
-/// The card shown while an image is being made: the chat's own background,
-/// a field of small dots that flows and takes the accent colour where the
-/// wave is high, brighter where the picture is "done" so far, and a thin
-/// progress line along the bottom. Fades in; drawn every frame while shown.
+/// The ripple grid at a point (`dx`, `dy` from the card's centre, `reach`
+/// the centre-to-corner distance): how lit the dot is (0..=1), and how far
+/// out it is (0..=1, for the colour). Rings travel outward; the lit disc
+/// grows from the centre with `done` and has reached the corners at 0.95.
+fn ripple(dx: f32, dy: f32, reach: f32, time: f32, done: f32) -> (f32, f32) {
+    let d = dx.hypot(dy);
+    let wave = ((d * 0.09 - time * 3.).sin() * 0.5 + 0.5).powi(3);
+    let made = smooth((done * reach * 1.05 - d) / 50. + 0.5);
+    ((wave * (0.2 + 0.8 * made) + made * 0.12).min(1.), (d / reach.max(1.)).min(1.))
+}
+
+/// The accent's companion for the outer rings: the same colour a little
+/// further round the wheel (blue goes to violet), so any theme's accent
+/// gets a pair that suits it.
+fn second_colour(accent: gpui::Rgba) -> gpui::Rgba {
+    let mut hsla = Hsla::from(accent);
+    hsla.h = (hsla.h + 0.12).fract();
+    hsla.into()
+}
+
+/// The card shown while an image is being made (the owner's pick, "Ripple
+/// grid", 2026-12-15): the chat's own background, a fine grid of tiny
+/// squares, soft rings travelling out from the centre that light what is
+/// done, and a thin progress line along the bottom. Fades in; drawn every
+/// frame while shown.
 /// How many pictures one tool call was asked for (1 when it does not say):
 /// the count the usual generation tools take (`n`, `count`, `num_images`,
 /// `batch_size`…), at most 8 tiles.
@@ -289,8 +301,9 @@ fn generating(
     (place, of): (usize, usize),
     height: f32,
 ) -> Div {
-    const PITCH: f32 = 11.;
+    const PITCH: f32 = 8.;
     let theme = *theme;
+    let second = second_colour(theme.accent);
     let start = job.start;
     let elapsed = start.elapsed().as_secs_f32();
     let said = reported(output);
@@ -305,8 +318,10 @@ fn generating(
             let time = start.elapsed().as_secs_f32();
             let appear = smooth(time / 0.45);
             let done = estimate(said, time, usual).done;
-            // Each tile of a set flows on its own.
-            let time = time + place as f32 * 7.3;
+            // Each tile of a set ripples on its own beat.
+            let time = time + place as f32 * 0.37;
+            let (cx, cy) = (w * 0.5, h * 0.5);
+            let reach = cx.hypot(cy);
             let cols = (w / PITCH).ceil() as usize;
             let rows = (h / PITCH).ceil() as usize;
             let edge = w * done;
@@ -314,28 +329,21 @@ fn generating(
                 for col in 0..cols {
                     let x = (col as f32 + 0.5) * PITCH;
                     let y = (row as f32 + 0.5) * PITCH;
-                    let v = smooth(flow(x, y, time) * 0.5 + 0.5);
-                    // Soft step at the progress edge, with a moving crest on it.
-                    let made = smooth((edge - x) / 70. + 0.5);
-                    let crest = (1. - ((x - edge) / 46.).abs()).max(0.);
-                    let glow = (v * v * (0.35 + 0.65 * made) + crest * crest * 0.55).min(1.);
-                    let radius = 0.55 + 1.55 * glow;
-                    let alpha = (0.07 + 0.62 * glow) * appear;
-                    let color = mix(theme.text_faint, theme.accent, glow * 1.15, alpha);
-                    let side = px(radius * 2.);
-                    window.paint_quad(
-                        fill(
-                            Bounds {
-                                origin: point(
-                                    b.origin.x + px(x - radius),
-                                    b.origin.y + px(y - radius),
-                                ),
-                                size: size(side, side),
-                            },
-                            color,
-                        )
-                        .corner_radii(px(radius)),
-                    );
+                    let (glow, far) = ripple(x - cx, y - cy, reach, time, done);
+                    let side = 0.9 + 2.2 * glow;
+                    let tint = mix(theme.accent, second, far, 1.);
+                    let color =
+                        mix(theme.text_faint, tint, glow * 1.5, (0.1 + 0.8 * glow) * appear);
+                    window.paint_quad(fill(
+                        Bounds {
+                            origin: point(
+                                b.origin.x + px(x - side * 0.5),
+                                b.origin.y + px(y - side * 0.5),
+                            ),
+                            size: size(px(side), px(side)),
+                        },
+                        color,
+                    ));
                 }
             }
             // The progress line: a faint track, the done part in the accent.
@@ -347,7 +355,11 @@ fn generating(
             ));
             window.paint_quad(fill(
                 Bounds { origin: at, size: size(px(edge), line) },
-                mix(theme.accent, theme.accent, 0., appear),
+                gpui::linear_gradient(
+                    90.,
+                    gpui::linear_color_stop(mix(theme.accent, second, 0., appear), 0.),
+                    gpui::linear_color_stop(mix(theme.accent, second, 1., appear), 1.),
+                ),
             ));
             window.request_animation_frame();
         },
@@ -393,7 +405,7 @@ fn generating(
     let label = if of > 1 {
         format!("{} · {of}", job.making.label())
     } else {
-        job.making.label().to_string()
+        format!("{} · {}", job.making.label(), stage(now.done))
     };
     let corner = |d: Div| d.absolute().top(px(10.)).right(px(10.));
     div()
@@ -1115,6 +1127,15 @@ fn duration(p: &Path) -> f64 {
         .filter(|s| s.is_finite() && *s > 0.)
         .unwrap_or(0.)
 }
+/// What a job is doing at this point of its progress, in two words.
+fn stage(done: f32) -> &'static str {
+    match done {
+        d if d < 0.12 => "Reading the prompt",
+        d if d < 0.4 => "Composing",
+        d if d < 0.8 => "Adding detail",
+        _ => "Finishing",
+    }
+}
 fn clock(s: f64) -> String {
     let s = s as u64;
     format!("{}:{:02}", s / 60, s % 60)
@@ -1608,18 +1629,26 @@ mod tests {
         assert_eq!(usual(Making::Video), 100.);
     }
     #[test]
-    fn the_generating_field_stays_in_range_and_moves() {
-        let mut changed = false;
-        for step in 0..400 {
-            let (x, y, t) =
-                (step as f32 * 7.3 % 510., step as f32 * 3.1 % 224., step as f32 * 0.05);
-            let v = flow(x, y, t);
-            assert!((-1.0..=1.0).contains(&v), "{v}");
-            changed |= (flow(x, y, t + 0.5) - v).abs() > 0.02;
+    fn the_ripple_lights_from_the_centre_out() {
+        let reach = 300.;
+        for step in 0..500 {
+            let (dx, dy) = (step as f32 * 3.7 % 250., step as f32 * 1.9 % 150.);
+            let (glow, far) = ripple(dx, dy, reach, step as f32 * 0.07, step as f32 / 500.);
+            assert!((0. ..=1.).contains(&glow) && (0. ..=1.).contains(&far), "{glow} {far}");
         }
-        assert!(changed);
-        assert_eq!(smooth(-1.), 0.);
-        assert_eq!(smooth(2.), 1.);
+        // Early on only the centre is lit; near the end the corners are too.
+        let lit = |d: f32, done: f32| {
+            (0..40).map(|i| ripple(d, 0., reach, i as f32 * 0.1, done).0).sum::<f32>()
+        };
+        assert!(lit(10., 0.2) > lit(280., 0.2) * 2.);
+        assert!(lit(280., 0.97) > lit(280., 0.2) * 2.);
+        assert_eq!(stage(0.05), "Reading the prompt");
+        assert_eq!(stage(0.5), "Adding detail");
+        assert_eq!(stage(0.95), "Finishing");
+        // The second colour is the accent moved round the wheel, same alpha.
+        let accent = gpui::rgb(0x3b82f6);
+        let second = second_colour(accent);
+        assert!(second != accent && second.a == accent.a);
     }
     #[test]
     fn the_big_player_stays_bounded_and_inside_the_window() {
