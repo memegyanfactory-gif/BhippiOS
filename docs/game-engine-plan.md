@@ -1353,7 +1353,8 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 | Quad remesh | **WRITE** | after Instant Meshes (BSD) |
 | UV unwrap/pack | BRIDGE → WRITE | `uvunwrap` (MIT, pure) or `xatlas` binding now; ours: LSCM → ABF++ → SLIM, OptCuts seams |
 | Tangents | USE | `bevy_mikktspace` 1.0 (standalone, no Bevy dependency; Zlib/MIT/Apache) |
-| BVH for picking, baking | USE | `obvhs` (MIT/Apache), `parry3d` |
+| BVH for picking, baking | USE | `obvhs` (MIT/Apache), `parry3d`; `glam` (MIT/Apache) for `obvhs`'s vector types only |
+| PNG writing (8 and 16 bit) | USE | `png` (MIT/Apache), already in the workspace; texture export (G3.12) |
 | Texture/lightmap baker | **WRITE** | on `obvhs` |
 | Sculpting, multires | **WRITE** | dynamic topology after Stanculescu 2011; SculptGL (MIT) as reference |
 | NURBS, B-rep | USE | `curvo` (MIT), truck family (Apache) |
@@ -1622,11 +1623,16 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] **G3.5** Modifier stack: mirror, array, solidify, subdivision (bridge), bevel, boolean, decimate, triangulate.
 - [ ] **G3.6** Curves: Bezier/poly, text, sweep, loft, revolve.
 - [ ] **G3.7** Checks after every step (holes, flips, self-intersections, budgets) linked to commands.
-- [ ] **G3.8** UV core: auto unwrap with seams, packing, texel density, checker, overlap/stretch maps.
-- [ ] **G3.9** Baker (ours on `obvhs`): normal, AO, curvature, position, thickness, ID, height.
-- [ ] **G3.10** Layer stack, fill layers, masks, per-channel blending.
-- [ ] **G3.11** Smart masks and smart materials; starter set.
-- [ ] **G3.12** Texture export presets.
+- [x] **G3.8** UV core: auto unwrap with seams, packing, texel density, checker, overlap/stretch maps.
+  Evidence (2026-12-16): new crate `crates/bhippi-texture`, `src/uv.rs` and `src/surface.rs`. Charts are grown face by face within an angle limit, never over a marked seam (or a hard edge, `hard_edges`), then packed at one texel density with the asked padding; `repack`, `report` (flips, overlaps, stretch, density, coverage), `checker`, `overlap_map`, `stretch_map`, a lightmap setting. `cargo test -p bhippi-texture --test uv`: 15 passed, among them `unwrap_of_the_test_set_has_no_flips_overlaps_or_large_stretch`, `packing_keeps_the_asked_padding_between_charts_and_at_the_border`, `marked_seams_are_never_crossed`, `a_texture_reads_the_right_way_round_from_outside`, `a_concave_face_unwraps_without_flips`; `hundred_thousand_triangles_unwrap_in_under_two_seconds` (release, `--ignored`): 58 ms (§20). Limit: charts are flat projections, so round shapes get more charts than LSCM would give (§15 "later ours").
+- [x] **G3.9** Baker (ours on `obvhs`): normal, AO, curvature, position, thickness, ID, height.
+  Evidence (2026-12-16): `crates/bhippi-texture/src/bake.rs`, CPU only, 3 threads by default, same result on any thread count; also world normal, anti-aliasing, hard edges by angle, MikkTSpace tangents (`bevy_mikktspace`), parts matched by name, a count of rays that missed. `--test bake`: 12 passed. Against formulas, texel by texel: `height_position_and_normals_of_a_wavy_plate_match_the_formula`, `ao_beside_a_wall_matches_the_formula`, `thickness_of_a_slab_matches_the_formula`, `curvature_of_a_sphere_a_plane_and_an_edge`, `ids_are_exact_colours_per_shell_or_as_given`, `a_coarse_ball_wearing_its_normal_map_shades_like_the_fine_one`; `no_seams_show_at_uv_borders_at_three_zoom_levels`; `bakes_of_the_prop_match_their_golden_images` (`tests/golden/bake_*.png`). Whatever draws the mesh must use the bake's `smooth_angle_low` and MikkTSpace; the game renderer has no normal maps yet. The load limit on bakes is C32 (G3.23).
+- [x] **G3.10** Layer stack, fill layers, masks, per-channel blending.
+  Evidence (2026-12-16): `crates/bhippi-texture/src/layers.rs` (fill and image layers, folders, masks of several parts, blend and opacity per channel, 13 documented modes over 8 channels) and `src/command.rs` (`TextureDoc`: 14 text commands in the form and error shape of G3.2, undo; the command list is the saved file). `--test layers`: 10 passed, among them `every_blend_mode_in_every_channel_follows_its_formula` (1,872 cases), `a_folder_mixes_its_result_in_by_its_own_mask`, `a_stack_is_saved_as_its_commands_and_read_back_the_same`, `bad_commands_name_the_fault_and_change_nothing`. The stack as a node chain (second half of C14) is G3.33.
+- [x] **G3.11** Smart masks and smart materials; starter set.
+  Evidence (2026-12-16): `crates/bhippi-texture/src/smart.rs`: edge wear, dirt, dust, slope, thickness, position, grunge, each a rule over the bakes with noise that runs across UV seams; six starter materials (painted metal, rusty iron, plastic, dusty stone, gold, rubber); `src/preview.rs` draws them on the CPU. `--test smart`: 6 passed, among them `masks_follow_a_changed_mesh_and_a_changed_bake` and `starter_materials_match_their_golden_images` (`tests/golden/material_*.png`, looked at before recording). Putting them in the Library panel is G3.20.
+- [x] **G3.12** Texture export presets.
+  Evidence (2026-12-16): `crates/bhippi-texture/src/export.rs`: ours, Unreal, Unity, Godot, glTF; each as PNG, TGA, EXR or KTX2 (uncompressed, all mips). `--test export`: 5 passed, among them `every_preset_writes_the_documented_files_and_bit_depths`, `every_preset_in_every_format_reads_back_with_the_documented_packing` (88 files through `bhippi-formats`), `a_gltf_file_with_the_exported_maps_opens_in_our_reader`. Open from C16: our engine loads only the base colour map today, so normal, ORM and emissive maps are checked as files, not yet on screen in the engine.
 - [ ] **G3.13** Model mode and Paint mode (core tools) in the viewport.
 - [ ] **G3.14** `model_run`, `paint_run`, `asset_inspect`, `asset_render` tools; recipes in `engine_docs`.
 - [ ] **G3.15** Asset gate (geometry, budgets, UVs, scale, pivot, textures).
@@ -2039,6 +2045,8 @@ Exit gate: a scene of one billion instanced source triangles moves at the frame 
 | 2026-12-10 | ABeautifulGame.glb read with textures decoded on 8 threads | 686 → 212 ms | same | |
 | 2026-12-10 | glTF sample set, 276 files, our reader | 5.9 s for all; 0 fail | same | was 24.3 s and 36 failures with the `gltf` crate |
 | 2026-12-10 | ufbx corpus, our FBX reader: full builds | 2.2 s for 747 files; animation 145/145 clips match ufbx | same | |
+| 2026-12-16 | UV unwrap and pack, 100,352 triangles (wavy grid, 8 charts) | **58 ms** (budget < 2 s) | Ryzen 9 5950X | release, one thread; `bhippi-texture` `--test uv -- --ignored` |
+| 2026-12-16 | Bake of all 8 maps at 1024², 200k triangle high mesh, 32 AO + 16 thickness + 16 curvature rays a texel | 6.3 s | same, other builds running | release, 3 threads; `--test bake -- --ignored` |
 
 ## 21. Change log
 | Date | Change | Approved by |

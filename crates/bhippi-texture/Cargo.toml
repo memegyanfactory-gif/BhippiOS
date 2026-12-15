@@ -1,0 +1,25 @@
+[package]
+name = "bhippi-texture"
+description = "Texturing for the creation suite (engine plan G3.8-G3.12): UV unwrap and packing, the CPU baker on obvhs, the layer stack, smart masks and materials, texture export presets. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-geom = { path = "../bhippi-geom" }
+# BVH for the baker (engine plan §15: "BVH for picking, baking: USE obvhs"). MIT OR Apache-2.0.
+# No default features: building stays single-threaded and deterministic.
+obvhs = { version = "0.4", default-features = false }
+# obvhs's vector types; the same major line obvhs 0.4 asks for. MIT OR Apache-2.0.
+glam = "0.34"
+# The tangent frame engines rebuild (engine plan §15 "Tangents: USE"). Zlib AND (MIT OR Apache-2.0).
+bevy_mikktspace = "1.0"
+# Texture export (G3.12): 8- and 16-bit PNG. Already in the workspace (bhippi-formats).
+png = "0.18"
+# EXR texture export; the version and features bhippi-formats already uses (engine plan §9.3, §15).
+exr = { version = "1.74", default-features = false }
+
+[dev-dependencies]
+# Round trips: what we write, our own readers load (C16).
+bhippi-formats.workspace = true

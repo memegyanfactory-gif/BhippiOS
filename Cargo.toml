@@ -23,6 +23,7 @@ members = [
     "crates/bhippi-mobile",
     "crates/bhippi-formats",
     "crates/bhippi-geom",
+    "crates/bhippi-texture",
     "crates/bhippi-engine",
     "crates/bhippi-governor",
     "crates/bhippi-game",
@@ -78,6 +79,10 @@ gpui = "=0.2.2"
 opt-level = 0
 
 [profile.dev.package."*"]
+opt-level = 2
+
+# The baker's tests trace millions of rays: a minute without this, seconds with it.
+[profile.dev.package.bhippi-texture]
 opt-level = 2
 
 [profile.release]
