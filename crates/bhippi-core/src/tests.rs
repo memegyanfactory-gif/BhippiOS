@@ -2336,6 +2336,76 @@ fn checking_an_account_saves_its_direct_usage_limits_under_its_own_key() {
 }
 
 #[test]
+fn checking_fresh_usage_clears_an_expired_account_cooldown() {
+    let h = acc_harness(0);
+    let account = h.add_profile("Recovered");
+    lock(&h.logins).insert(profile_dir("Recovered"), identity("recovered@x.com"));
+    lock(&h.store)
+        .mark_account_exhausted(&account.id, ExhaustedReason::UsageLimit, Some(T0 + 3600))
+        .unwrap();
+    *lock(&h.account_limits) = Some(bhippi_protocol::AccountUsageLimits {
+        plan: Some("Team".into()),
+        windows: vec![
+            bhippi_protocol::LimitWindow {
+                kind: "five_hour".into(),
+                label: "5-hour limit".into(),
+                used_pct: 0.0,
+                resets_at: Some(T0 - 60),
+            },
+            bhippi_protocol::LimitWindow {
+                kind: "seven_day".into(),
+                label: "Weekly".into(),
+                used_pct: 1.0,
+                resets_at: Some(T0 + 5 * 86_400),
+            },
+        ],
+    });
+    h.core.check_account(&account.id).recv_blocking().unwrap().unwrap();
+    assert!(
+        h.core.accounts("claude").iter().any(|status| {
+            status.account.id == account.id && status.state == AccountState::Ready
+        })
+    );
+}
+#[test]
+fn routing_releases_an_account_when_its_saved_window_has_reset() {
+    let h = acc_harness(1);
+    let account = h.add_profile("Snapshot");
+    h.core.set_chat_account(&h.chats[0].chat_id, Some(&account.id)).unwrap();
+    lock(&h.store)
+        .mark_account_exhausted(&account.id, ExhaustedReason::UsageLimit, Some(T0 + 3600))
+        .unwrap();
+    let snapshot = bhippi_protocol::LimitsSnapshot {
+        agent_id: "claude".into(),
+        plan: Some("Team".into()),
+        windows: vec![
+            bhippi_protocol::LimitWindow {
+                kind: "five_hour".into(),
+                label: "5-hour limit".into(),
+                used_pct: 0.0,
+                resets_at: Some(T0 - 60),
+            },
+            bhippi_protocol::LimitWindow {
+                kind: "seven_day".into(),
+                label: "Weekly".into(),
+                used_pct: 1.0,
+                resets_at: Some(T0 + 5 * 86_400),
+            },
+        ],
+        updated_at_ms: T0 * 1000,
+    };
+    lock(&h.store).set_usage_limits(&account.id, &snapshot).unwrap();
+
+    let next = h.core.next_account(&h.chats[0].chat_id, "claude").unwrap();
+
+    assert_eq!(next.id, account.id);
+    assert!(
+        h.core.accounts("claude").iter().any(|status| {
+            status.account.id == account.id && status.state == AccountState::Ready
+        })
+    );
+}
+#[test]
 fn a_switch_shows_the_account_now_in_use() {
     let h = acc_harness(1);
     let a = h.add_profile("A");
