@@ -9,6 +9,7 @@ ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; scrip
                           engine.ui.setVisible(id, bool), engine.ui.clicked(id); a button's on_click
                           "scripts/<file>.ts#<fn>" calls that export with the script's state
 materials/*.material.json surface looks
+graphs/*.graph.json       node graphs: meshes, scatter, textures, materials (topic `graphs`)
 assets/                   pictures, models, sounds (lowercase-hyphenated names)
 tests/*.test.ts           acceptance tests (locked once the user approves them)
 docs/                     one page per system you touch

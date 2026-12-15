@@ -22,6 +22,7 @@ mod message_actions;
 mod mobile_pane;
 mod model_view;
 mod multi_panel;
+mod node_editor;
 mod overview;
 pub(crate) mod panel_layout;
 mod panels;

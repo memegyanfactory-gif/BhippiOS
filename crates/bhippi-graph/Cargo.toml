@@ -1,0 +1,14 @@
+[package]
+name = "bhippi-graph"
+description = "Node graphs for the creation suite (engine plan §10.1a): typed sockets, cached evaluation, `*.graph.json`, `graph_*` commands, and the geometry, texture, material and terrain nodes. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bhippi-geom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Height maps for terrain from an image (already used across the workspace).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

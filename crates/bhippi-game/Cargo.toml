@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 bhippi-engine.workspace = true
 bhippi-governor.workspace = true
+# Node graphs: graph_run, graph_inspect (G3.31).
+bhippi-graph.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 # Agent tools on Bhippi's MCP server (G2.18).

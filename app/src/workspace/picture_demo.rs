@@ -70,4 +70,35 @@ impl Workspace {
             view.update(cx, |v, cx| v.smoke_setup(setup, cx));
         }
     }
+
+    /// Smoke: the node editor (engine plan G3.31) on the ground recipe in
+    /// the Files pane: `nodes-graph` (the whole graph), `nodes-node` (a
+    /// node chosen and looked at), `nodes-close` (actual size),
+    /// `nodes-add` (the list of nodes), `nodes-terrain`, `nodes-damaged`
+    /// (a file that is not a graph).
+    pub fn demo_nodes(&mut self, show: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use bhippi_graph::recipes::{TerrainSource, ground, terrain};
+        let what = show.trim_start_matches("nodes-");
+        // `nodes-…-window`: the Files pane in its own window, for room.
+        let (what, window_too) = match what.strip_suffix("-window") {
+            Some(w) => (w, true),
+            None => (what, false),
+        };
+        let path = self.data_dir.join("smoke-nodes").join(format!("{what}.graph.json"));
+        let g = match what {
+            "terrain" => terrain(TerrainSource::Noise { seed: 1 }),
+            _ => ground(),
+        };
+        let _ = bhippi_graph::file::save(&path, &g);
+        if what == "damaged" {
+            let _ = std::fs::write(&path, g.to_json().replacen("displace", "displase", 1));
+        }
+        self.smoke_open_in_editor(&path.to_string_lossy(), window, cx);
+        if let Some(ShownModel { view: ShownView::Graph(view), .. }) = &self.browser.model {
+            view.update(cx, |v, cx| v.demo(what, window, cx));
+        }
+        if window_too {
+            self.pop_out(super::PaneTab::Files, cx);
+        }
+    }
 }

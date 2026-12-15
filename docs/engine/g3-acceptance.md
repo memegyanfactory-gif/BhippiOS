@@ -42,9 +42,9 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 - [ ] C27 FBX writer: write → read with our reader and with `ufbx` (test reference) gives the same node tree, transforms, counts, normals, UVs and materials, including n-gons and non-ASCII names; output is byte-identical between two writes.
 
 ## Nodes, terrain, library (G3.20, G3.25, G3.31–G3.34, G3.38)
-- [ ] C28 Graphs: a `*.graph.json` with a type mismatch, a cycle or an unknown node is refused with `did_you_mean`; evaluation recomputes only nodes downstream of a change (counted); the same graph and seed give the same bytes.
-- [ ] C29 Ground recipe: plane → subdivide → displace → small stones → big stones → blended texturing builds from one graph, every step can be edited afterwards and the result updates; golden image.
-- [ ] C30 Terrain from noise and from an image, with foliage scatter by slope and height masks; the same seed gives the same terrain.
+- [x] C28 Graphs: a `*.graph.json` with a type mismatch, a cycle or an unknown node is refused with `did_you_mean`; evaluation recomputes only nodes downstream of a change (counted); the same graph and seed give the same bytes. — `bhippi-graph/tests/acceptance.rs`: `c28_wrong_graphs_are_refused_with_the_name_that_was_meant`, `c28_a_loop_is_refused_and_named`, `c28_only_what_lies_downstream_of_an_edit_is_computed_again`, `c28_the_same_graph_and_seed_give_the_same_bytes`
+- [x] C29 Ground recipe: plane → subdivide → displace → small stones → big stones → blended texturing builds from one graph, every step can be edited afterwards and the result updates; golden image. — `bhippi-graph/tests/acceptance.rs`: `c29_the_ground_recipe_builds_and_matches_its_golden_image`, `c29_every_step_of_the_ground_can_be_edited_afterwards`, `c29_big_stones_keep_off_the_path_and_apart`
+- [x] C30 Terrain from noise and from an image, with foliage scatter by slope and height masks; the same seed gives the same terrain. — `bhippi-graph/tests/acceptance.rs`: `c30_terrain_from_noise_is_the_same_for_the_same_seed`, `c30_terrain_from_an_image_has_the_heights_of_its_pixels`, `c30_foliage_keeps_to_its_slope_and_height_masks`
 - [ ] C31 Library: packs with manifests (name, tags, thumbnail, triangles, size in metres, pivot, licence), search by name and tag, `library_search` and `library_add`; a pack with a missing licence or a missing file is refused.
 
 ## Load limit, bridge, benchmark, docs (G3.23, G3.26–G3.30)

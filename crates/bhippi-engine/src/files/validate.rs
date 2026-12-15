@@ -22,7 +22,7 @@ use super::{FileKind, Migrations, check_file};
 use crate::world::{EngineError, Registry, did_you_mean};
 
 /// Top-level entries a project may have.
-const TOP_LEVEL: [&str; 15] = [
+const TOP_LEVEL: [&str; 16] = [
     "LICENSE",
     "LICENSE.md",
     "game.json",
@@ -35,6 +35,7 @@ const TOP_LEVEL: [&str; 15] = [
     "scripts",
     "ui",
     "materials",
+    "graphs",
     "assets",
     "tests",
     ".bhippi",
@@ -90,7 +91,9 @@ pub(crate) fn walk(root: &Path) -> Vec<String> {
 /// The name part to check (without the folder and the kind's suffix).
 fn stem_of(path: &str) -> (&str, &str) {
     let file = path.rsplit('/').next().unwrap_or(path);
-    for suffix in [".scene.json", ".prefab.json", ".ui.json", ".mat.json", ".test.ts", ".d.ts"] {
+    for suffix in
+        [".scene.json", ".prefab.json", ".ui.json", ".mat.json", ".graph.json", ".test.ts", ".d.ts"]
+    {
         if let Some(stem) = file.strip_suffix(suffix) {
             return (stem, suffix);
         }
@@ -218,6 +221,17 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
                     .fix("Name it *.scene.json, *.prefab.json, *.ui.json or *.mat.json for its folder."),
             );
         }
+        let is_graph = path.to_ascii_lowercase().ends_with(bhippi_graph::file::SUFFIX);
+        if is_graph != (top == "graphs") {
+            errors.push(
+                EngineError::new(
+                    "wrong_folder",
+                    path.as_str(),
+                    "graphs/ holds the project's *.graph.json files, and only those.",
+                )
+                .fix("Move the file, or name a graph graphs/<name>.graph.json."),
+            );
+        }
         if path.ends_with(".ts") && !(top == "scripts" || top == "tests") {
             errors.push(
                 EngineError::new(
@@ -255,6 +269,17 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
         if path.ends_with(".json") || path.ends_with(".ts") || path.ends_with(".md") {
             mentioned.push_str(&text);
             mentioned.push('\n');
+        }
+        // Node graphs have their own reader (types, loops, unknown names).
+        if bhippi_graph::file::is_graph_file(Path::new(path)) {
+            if let Err(e) = bhippi_graph::Graph::from_json(&text) {
+                errors.push(
+                    EngineError::new(e.code, format!("{path}: {}", e.location), e.message)
+                        .suggest(e.did_you_mean)
+                        .fix(e.fix),
+                );
+            }
+            continue;
         }
         let Some(kind) = FileKind::of(path) else { continue };
         let value = match check_file(path, &text, registry, migrations) {

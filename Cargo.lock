@@ -755,6 +755,7 @@ dependencies = [
  "bhippi-git",
  "bhippi-github",
  "bhippi-governor",
+ "bhippi-graph",
  "bhippi-mcp",
  "bhippi-mobile",
  "bhippi-pets",
@@ -869,6 +870,7 @@ name = "bhippi-engine"
 version = "0.1.31"
 dependencies = [
  "bhippi-formats",
+ "bhippi-graph",
  "bytemuck",
  "image",
  "image-compare",
@@ -933,6 +935,7 @@ dependencies = [
  "base64 0.22.1",
  "bhippi-engine",
  "bhippi-governor",
+ "bhippi-graph",
  "bhippi-mcp",
  "flate2",
  "image",
@@ -973,6 +976,16 @@ name = "bhippi-governor"
 version = "0.1.31"
 dependencies = [
  "windows 0.62.2",
+]
+
+[[package]]
+name = "bhippi-graph"
+version = "0.1.31"
+dependencies = [
+ "bhippi-geom",
+ "image",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

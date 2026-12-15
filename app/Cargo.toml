@@ -36,6 +36,8 @@ bhippi-formats.workspace = true
 bhippi-engine.workspace = true
 # The Game pane (engine G2.16): the player runs as `bhippi.exe --player`.
 bhippi-game.workspace = true
+# The node editor (G3.31).
+bhippi-graph.workspace = true
 bhippi-player.workspace = true
 # The load limit's per-process caps (job objects).
 bhippi-governor.workspace = true
