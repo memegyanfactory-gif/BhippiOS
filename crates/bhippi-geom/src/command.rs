@@ -13,6 +13,8 @@
 use std::fmt;
 
 use crate::mesh::{EdgeId, FaceId, KernelError, Mesh, VertexId};
+use crate::ops::{self, Axis, OpError};
+use crate::primitive::Primitive;
 
 /// Why a command was refused (the shape of plan §6.2).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +112,16 @@ pub enum Kind {
     Point,
     /// Vertex ids in order: `[0, 1, 2]`.
     Vertices,
+    /// A number: `0.25`.
+    Number,
+    /// A whole number: `16`.
+    Count,
+    /// Face ids: `[0, 4]`.
+    Faces,
+    /// Edge ids: `[3, 7]`.
+    Edges,
+    /// An axis: `x`, `y` or `z`.
+    Axis,
 }
 
 impl Kind {
@@ -121,6 +133,11 @@ impl Kind {
             Kind::Face => "a face id (whole number)",
             Kind::Point => "a position [x, y, z]",
             Kind::Vertices => "a list of vertex ids [a, b, c, …]",
+            Kind::Number => "a number",
+            Kind::Count => "a whole number",
+            Kind::Faces => "a list of face ids [a, b, …]",
+            Kind::Edges => "a list of edge ids [a, b, …]",
+            Kind::Axis => "an axis: x, y or z",
         }
     }
 }
@@ -198,6 +215,156 @@ pub const COMMANDS: &[Spec] = &[
         params: &[p("edge", Kind::Edge, "The edge between the two faces")],
     },
     Spec { name: "flip", about: "Turns every face inside out.", params: &[] },
+    // Primitives (G3.3): added as a new part; existing ids stay.
+    Spec {
+        name: "plane",
+        about: "Adds a square of one face, facing up.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("size", Kind::Number, "Length of a side"),
+        ],
+    },
+    Spec {
+        name: "grid",
+        about: "Adds a square cut into columns and rows, facing up.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("size", Kind::Number, "Length of a side"),
+            p("columns", Kind::Count, "Faces along x"),
+            p("rows", Kind::Count, "Faces along y"),
+        ],
+    },
+    Spec {
+        name: "cube",
+        about: "Adds a cube.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("size", Kind::Number, "Length of a side"),
+        ],
+    },
+    Spec {
+        name: "sphere",
+        about: "Adds a ball of rings, with triangles at the poles.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("radius", Kind::Number, "Its radius"),
+            p("segments", Kind::Count, "Faces round it, at least 3"),
+            p("rings", Kind::Count, "Faces from pole to pole, at least 2"),
+        ],
+    },
+    Spec {
+        name: "cylinder",
+        about: "Adds a standing cylinder with closed ends.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("radius", Kind::Number, "Its radius"),
+            p("depth", Kind::Number, "Its height"),
+            p("segments", Kind::Count, "Faces round it, at least 3"),
+        ],
+    },
+    Spec {
+        name: "cone",
+        about: "Adds a standing cone with a closed base.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("radius", Kind::Number, "Radius of the base"),
+            p("depth", Kind::Number, "Its height"),
+            p("segments", Kind::Count, "Faces round it, at least 3"),
+        ],
+    },
+    Spec {
+        name: "torus",
+        about: "Adds a ring lying flat.",
+        params: &[
+            p("position", Kind::Point, "Where its centre is"),
+            p("radius", Kind::Number, "From the centre to the middle of the tube"),
+            p("tube", Kind::Number, "Radius of the tube"),
+            p("segments", Kind::Count, "Faces round the ring, at least 3"),
+            p("tube_segments", Kind::Count, "Faces round the tube, at least 3"),
+        ],
+    },
+    // Modelling (G3.3). These rebuild the mesh: ids are numbered afresh.
+    Spec {
+        name: "extrude",
+        about: "Extrudes faces as one region along their normals, with walls.",
+        params: &[
+            p("faces", Kind::Faces, "The faces to extrude"),
+            p("distance", Kind::Number, "How far"),
+        ],
+    },
+    Spec {
+        name: "inset",
+        about: "Insets each face: a smaller copy joined by a ring of quads.",
+        params: &[
+            p("faces", Kind::Faces, "The faces to inset"),
+            p("fraction", Kind::Number, "How far towards the centre, 0 to 1"),
+        ],
+    },
+    Spec {
+        name: "bevel",
+        about: "Bevels edges with one segment.",
+        params: &[
+            p("edges", Kind::Edges, "The edges to bevel"),
+            p("width", Kind::Number, "How far the new corners slide"),
+        ],
+    },
+    Spec {
+        name: "loop_cut",
+        about: "Cuts the ring of quads across an edge in two.",
+        params: &[
+            p("edge", Kind::Edge, "An edge the ring crosses"),
+            p("fraction", Kind::Number, "Where along the ring's edges, 0 to 1"),
+        ],
+    },
+    Spec {
+        name: "knife",
+        about: "Cuts every face a plane crosses.",
+        params: &[
+            p("point", Kind::Point, "A point on the plane"),
+            p("normal", Kind::Point, "The plane's normal"),
+        ],
+    },
+    Spec {
+        name: "fill",
+        about: "Closes the hole whose border runs through an edge with one face.",
+        params: &[p("edge", Kind::Edge, "An edge of the hole's border")],
+    },
+    Spec {
+        name: "bridge",
+        about: "Joins two holes with the same number of edges by a band of faces.",
+        params: &[
+            p("from", Kind::Edge, "An edge of the first hole's border"),
+            p("to", Kind::Edge, "An edge of the second hole's border"),
+        ],
+    },
+    Spec {
+        name: "merge",
+        about: "Merges vertices into one at their centre.",
+        params: &[p("vertices", Kind::Vertices, "The vertices to merge")],
+    },
+    Spec {
+        name: "merge_by_distance",
+        about: "Merges all vertices closer together than a distance.",
+        params: &[p("distance", Kind::Number, "How close, 0 or more")],
+    },
+    Spec {
+        name: "dissolve_edges",
+        about: "Removes edges, joining the faces on each side.",
+        params: &[p("edges", Kind::Edges, "The edges to remove")],
+    },
+    Spec {
+        name: "dissolve_vertices",
+        about: "Removes vertices, making the faces round each one face.",
+        params: &[p("vertices", Kind::Vertices, "The vertices to remove")],
+    },
+    Spec {
+        name: "mirror",
+        about: "Adds the mirror image across the plane square to an axis, joined where they meet.",
+        params: &[
+            p("axis", Kind::Axis, "The axis square to the mirror plane"),
+            p("merge", Kind::Number, "Points this close to the plane are joined"),
+        ],
+    },
 ];
 
 /// The command with this name.
@@ -290,6 +457,25 @@ pub enum Command {
     SplitFace { face: FaceId, from: VertexId, to: VertexId },
     JoinFaces { edge: EdgeId },
     Flip,
+    Plane { position: [f32; 3], size: f32 },
+    Grid { position: [f32; 3], size: f32, columns: u32, rows: u32 },
+    Cube { position: [f32; 3], size: f32 },
+    Sphere { position: [f32; 3], radius: f32, segments: u32, rings: u32 },
+    Cylinder { position: [f32; 3], radius: f32, depth: f32, segments: u32 },
+    Cone { position: [f32; 3], radius: f32, depth: f32, segments: u32 },
+    Torus { position: [f32; 3], radius: f32, tube: f32, segments: u32, tube_segments: u32 },
+    Extrude { faces: Vec<FaceId>, distance: f32 },
+    Inset { faces: Vec<FaceId>, fraction: f32 },
+    Bevel { edges: Vec<EdgeId>, width: f32 },
+    LoopCut { edge: EdgeId, fraction: f32 },
+    Knife { point: [f32; 3], normal: [f32; 3] },
+    Fill { edge: EdgeId },
+    Bridge { from: EdgeId, to: EdgeId },
+    Merge { vertices: Vec<VertexId> },
+    MergeByDistance { distance: f32 },
+    DissolveEdges { edges: Vec<EdgeId> },
+    DissolveVertices { vertices: Vec<VertexId> },
+    Mirror { axis: Axis, merge: f32 },
 }
 
 /// The arguments of one call, checked against the command's parameters.
@@ -373,6 +559,38 @@ impl Args<'_> {
         Ok(out)
     }
 
+    fn number(&self, param: &str) -> Result<f32, CommandError> {
+        match self.value(param) {
+            Value::Word(w) => {
+                let n = w.parse::<f32>().map_err(|_| self.wrong_type(param, Kind::Number, w))?;
+                if n.is_finite() { Ok(n) } else { Err(self.out_of_range(param, w)) }
+            }
+            Value::List(items) => {
+                Err(self.wrong_type(param, Kind::Number, &format!("[{}]", items.join(", "))))
+            }
+        }
+    }
+
+    fn count(&self, param: &str) -> Result<u32, CommandError> {
+        self.id(param, Kind::Count)
+    }
+
+    fn ids(&self, param: &str, kind: Kind) -> Result<Vec<u32>, CommandError> {
+        match self.value(param) {
+            Value::List(items) => items.iter().map(|w| self.id_word(param, kind, w)).collect(),
+            Value::Word(w) => Err(self.wrong_type(param, kind, w)),
+        }
+    }
+
+    fn axis(&self, param: &str) -> Result<Axis, CommandError> {
+        match self.value(param) {
+            Value::Word(w) => Axis::parse(w).ok_or_else(|| self.wrong_type(param, Kind::Axis, w)),
+            Value::List(items) => {
+                Err(self.wrong_type(param, Kind::Axis, &format!("[{}]", items.join(", "))))
+            }
+        }
+    }
+
     fn vertices(&self, param: &str) -> Result<Vec<VertexId>, CommandError> {
         match self.value(param) {
             Value::List(items) => {
@@ -385,6 +603,17 @@ impl Args<'_> {
 
 fn write_point(f: &mut fmt::Formatter<'_>, p: &[f32; 3]) -> fmt::Result {
     write!(f, "[{}, {}, {}]", p[0], p[1], p[2])
+}
+
+fn write_ids<T: fmt::Display>(f: &mut fmt::Formatter<'_>, ids: &[T]) -> fmt::Result {
+    f.write_str("[")?;
+    for (i, v) in ids.iter().enumerate() {
+        if i > 0 {
+            f.write_str(", ")?;
+        }
+        write!(f, "{v}")?;
+    }
+    f.write_str("]")
 }
 
 /// The canonical text: reading it back gives the same command, and writing
@@ -403,14 +632,8 @@ impl fmt::Display for Command {
             }
             Command::RemoveVertex { vertex } => write!(f, " vertex={vertex}"),
             Command::AddFace { vertices } => {
-                f.write_str(" vertices=[")?;
-                for (i, v) in vertices.iter().enumerate() {
-                    if i > 0 {
-                        f.write_str(", ")?;
-                    }
-                    write!(f, "{v}")?;
-                }
-                f.write_str("]")
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)
             }
             Command::RemoveFace { face } => write!(f, " face={face}"),
             Command::SplitEdge { edge, position } => {
@@ -420,6 +643,78 @@ impl fmt::Display for Command {
             Command::SplitFace { face, from, to } => write!(f, " face={face} from={from} to={to}"),
             Command::JoinFaces { edge } => write!(f, " edge={edge}"),
             Command::Flip => Ok(()),
+            Command::Plane { position, size } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(f, " size={size}")
+            }
+            Command::Grid { position, size, columns, rows } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(f, " size={size} columns={columns} rows={rows}")
+            }
+            Command::Cube { position, size } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(f, " size={size}")
+            }
+            Command::Sphere { position, radius, segments, rings } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(f, " radius={radius} segments={segments} rings={rings}")
+            }
+            Command::Cylinder { position, radius, depth, segments } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(f, " radius={radius} depth={depth} segments={segments}")
+            }
+            Command::Cone { position, radius, depth, segments } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(f, " radius={radius} depth={depth} segments={segments}")
+            }
+            Command::Torus { position, radius, tube, segments, tube_segments } => {
+                f.write_str(" position=")?;
+                write_point(f, position)?;
+                write!(
+                    f,
+                    " radius={radius} tube={tube} segments={segments} tube_segments={tube_segments}"
+                )
+            }
+            Command::Extrude { faces, distance } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)?;
+                write!(f, " distance={distance}")
+            }
+            Command::Inset { faces, fraction } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)?;
+                write!(f, " fraction={fraction}")
+            }
+            Command::Bevel { edges, width } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)?;
+                write!(f, " width={width}")
+            }
+            Command::LoopCut { edge, fraction } => write!(f, " edge={edge} fraction={fraction}"),
+            Command::Knife { point, normal } => {
+                f.write_str(" point=")?;
+                write_point(f, point)?;
+                f.write_str(" normal=")?;
+                write_point(f, normal)
+            }
+            Command::Fill { edge } => write!(f, " edge={edge}"),
+            Command::Bridge { from, to } => write!(f, " from={from} to={to}"),
+            Command::MergeByDistance { distance } => write!(f, " distance={distance}"),
+            Command::Merge { vertices } | Command::DissolveVertices { vertices } => {
+                f.write_str(" vertices=")?;
+                write_ids(f, vertices)
+            }
+            Command::DissolveEdges { edges } => {
+                f.write_str(" edges=")?;
+                write_ids(f, edges)
+            }
+            Command::Mirror { axis, merge } => write!(f, " axis={} merge={merge}", axis.name()),
         }
     }
 }
@@ -443,6 +738,9 @@ pub struct Change {
     pub moved_vertices: Vec<VertexId>,
     /// Whether every face was turned inside out.
     pub flipped: bool,
+    /// Whether the mesh was built afresh (a modelling command): every id
+    /// is new, so the lists above stay empty and only the counts tell.
+    pub rebuilt: bool,
 }
 
 impl fmt::Display for Change {
@@ -465,6 +763,9 @@ impl fmt::Display for Change {
         if self.flipped {
             f.write_str(", faces flipped")?;
         }
+        if self.rebuilt {
+            f.write_str(", ids renumbered")?;
+        }
         Ok(())
     }
 }
@@ -482,6 +783,25 @@ impl Command {
             Command::SplitFace { .. } => "split_face",
             Command::JoinFaces { .. } => "join_faces",
             Command::Flip => "flip",
+            Command::Plane { .. } => "plane",
+            Command::Grid { .. } => "grid",
+            Command::Cube { .. } => "cube",
+            Command::Sphere { .. } => "sphere",
+            Command::Cylinder { .. } => "cylinder",
+            Command::Cone { .. } => "cone",
+            Command::Torus { .. } => "torus",
+            Command::Extrude { .. } => "extrude",
+            Command::Inset { .. } => "inset",
+            Command::Bevel { .. } => "bevel",
+            Command::LoopCut { .. } => "loop_cut",
+            Command::Knife { .. } => "knife",
+            Command::Fill { .. } => "fill",
+            Command::Bridge { .. } => "bridge",
+            Command::Merge { .. } => "merge",
+            Command::MergeByDistance { .. } => "merge_by_distance",
+            Command::DissolveEdges { .. } => "dissolve_edges",
+            Command::DissolveVertices { .. } => "dissolve_vertices",
+            Command::Mirror { .. } => "mirror",
         }
     }
 
@@ -559,6 +879,68 @@ impl Command {
             },
             "join_faces" => Command::JoinFaces { edge: EdgeId(a.id("edge", Kind::Edge)?) },
             "flip" => Command::Flip,
+            "plane" => Command::Plane { position: a.point("position")?, size: a.number("size")? },
+            "grid" => Command::Grid {
+                position: a.point("position")?,
+                size: a.number("size")?,
+                columns: a.count("columns")?,
+                rows: a.count("rows")?,
+            },
+            "cube" => Command::Cube { position: a.point("position")?, size: a.number("size")? },
+            "sphere" => Command::Sphere {
+                position: a.point("position")?,
+                radius: a.number("radius")?,
+                segments: a.count("segments")?,
+                rings: a.count("rings")?,
+            },
+            "cylinder" => Command::Cylinder {
+                position: a.point("position")?,
+                radius: a.number("radius")?,
+                depth: a.number("depth")?,
+                segments: a.count("segments")?,
+            },
+            "cone" => Command::Cone {
+                position: a.point("position")?,
+                radius: a.number("radius")?,
+                depth: a.number("depth")?,
+                segments: a.count("segments")?,
+            },
+            "torus" => Command::Torus {
+                position: a.point("position")?,
+                radius: a.number("radius")?,
+                tube: a.number("tube")?,
+                segments: a.count("segments")?,
+                tube_segments: a.count("tube_segments")?,
+            },
+            "extrude" => Command::Extrude {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+                distance: a.number("distance")?,
+            },
+            "inset" => Command::Inset {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
+                fraction: a.number("fraction")?,
+            },
+            "bevel" => Command::Bevel {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+                width: a.number("width")?,
+            },
+            "loop_cut" => Command::LoopCut {
+                edge: EdgeId(a.id("edge", Kind::Edge)?),
+                fraction: a.number("fraction")?,
+            },
+            "knife" => Command::Knife { point: a.point("point")?, normal: a.point("normal")? },
+            "fill" => Command::Fill { edge: EdgeId(a.id("edge", Kind::Edge)?) },
+            "bridge" => Command::Bridge {
+                from: EdgeId(a.id("from", Kind::Edge)?),
+                to: EdgeId(a.id("to", Kind::Edge)?),
+            },
+            "merge" => Command::Merge { vertices: a.vertices("vertices")? },
+            "merge_by_distance" => Command::MergeByDistance { distance: a.number("distance")? },
+            "dissolve_edges" => Command::DissolveEdges {
+                edges: a.ids("edges", Kind::Edges)?.into_iter().map(EdgeId).collect(),
+            },
+            "dissolve_vertices" => Command::DissolveVertices { vertices: a.vertices("vertices")? },
+            "mirror" => Command::Mirror { axis: a.axis("axis")?, merge: a.number("merge")? },
             other => unreachable!("command `{other}` is listed but not built"),
         })
     }
@@ -602,11 +984,93 @@ impl Command {
         CommandError::new(e.code(), location, e.to_string()).fix(fix)
     }
 
+    /// The primitive a command adds and where, for the commands that do.
+    fn primitive(&self) -> Option<(Primitive, [f32; 3])> {
+        let f = |v: f32| f64::from(v);
+        Some(match *self {
+            Command::Plane { position, size } => (Primitive::Plane { size: f(size) }, position),
+            Command::Grid { position, size, columns, rows } => {
+                (Primitive::Grid { size: f(size), x: columns, y: rows }, position)
+            }
+            Command::Cube { position, size } => (Primitive::Cube { size: f(size) }, position),
+            Command::Sphere { position, radius, segments, rings } => {
+                (Primitive::Sphere { radius: f(radius), segments, rings }, position)
+            }
+            Command::Cylinder { position, radius, depth, segments } => {
+                (Primitive::Cylinder { radius: f(radius), depth: f(depth), segments }, position)
+            }
+            Command::Cone { position, radius, depth, segments } => {
+                (Primitive::Cone { radius: f(radius), depth: f(depth), segments }, position)
+            }
+            Command::Torus { position, radius, tube, segments, tube_segments } => (
+                Primitive::Torus {
+                    major_radius: f(radius),
+                    minor_radius: f(tube),
+                    major: segments,
+                    minor: tube_segments,
+                },
+                position,
+            ),
+            _ => return None,
+        })
+    }
+
+    /// The modelling operation's result, for the commands that rebuild
+    /// the mesh (`None` for kernel edits).
+    fn model(&self, mesh: &Mesh) -> Option<Result<Mesh, OpError>> {
+        let f = |v: f32| f64::from(v);
+        Some(match self {
+            Command::Extrude { faces, distance } => ops::extrude_faces(mesh, faces, f(*distance)),
+            Command::Inset { faces, fraction } => ops::inset_faces(mesh, faces, f(*fraction)),
+            Command::Bevel { edges, width } => ops::bevel_edges(mesh, edges, f(*width)),
+            Command::LoopCut { edge, fraction } => ops::loop_cut(mesh, *edge, f(*fraction)),
+            Command::Knife { point, normal } => {
+                ops::knife_plane(mesh, point.map(f64::from), normal.map(f64::from))
+            }
+            Command::Fill { edge } => ops::fill(mesh, *edge),
+            Command::Bridge { from, to } => ops::bridge(mesh, *from, *to),
+            Command::Merge { vertices } => ops::merge_vertices(mesh, vertices),
+            Command::MergeByDistance { distance } => ops::merge_by_distance(mesh, f(*distance)),
+            Command::DissolveEdges { edges } => ops::dissolve_edges(mesh, edges),
+            Command::DissolveVertices { vertices } => ops::dissolve_vertices(mesh, vertices),
+            Command::Mirror { axis, merge } => ops::mirror(mesh, *axis, f(*merge)),
+            _ => return None,
+        })
+    }
+
     /// Runs the command. On an error the mesh is unchanged.
     pub fn apply(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
+        if let Some(result) = self.model(mesh) {
+            let before = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
+            let out = result.map_err(|e| {
+                CommandError::new(e.code, self.name(), e.message)
+                    .fix("Check the selection and values; the docs list what each operation needs.")
+            })?;
+            *mesh = out;
+            return Ok(Change {
+                vertices: (before.0, mesh.vertex_count()),
+                edges: (before.1, mesh.edge_count()),
+                faces: (before.2, mesh.face_count()),
+                rebuilt: true,
+                ..Change::default()
+            });
+        }
         let before = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
         let slots = (mesh.vertex_slots(), mesh.edge_slots(), mesh.face_slots());
         let mut change = Change::default();
+        if let Some((primitive, at)) = self.primitive() {
+            let part = primitive.polys().map_err(|e| {
+                CommandError::new(e.code, self.name(), e.message)
+                    .fix("Change the sizes or counts named in the message.")
+            })?;
+            let place = |q: &[f64; 3]| [0, 1, 2].map(|i| (q[i] + f64::from(at[i])) as f32);
+            let ids: Vec<VertexId> =
+                part.points.iter().map(|q| mesh.add_vertex(place(q))).collect();
+            for f in &part.faces {
+                let corners: Vec<VertexId> = f.iter().map(|i| ids[*i as usize]).collect();
+                mesh.add_face(&corners).expect("a primitive is a sound part of its own");
+            }
+        }
         let done: Result<(), KernelError> = match self {
             Command::AddVertex { position } => {
                 mesh.add_vertex(*position);
@@ -626,6 +1090,8 @@ impl Command {
                 change.flipped = true;
                 Ok(())
             }
+            // Primitives are in already; modelling commands returned above.
+            _ => Ok(()),
         };
         done.map_err(|e| self.refused(e))?;
         let after = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
@@ -677,6 +1143,31 @@ mod tests {
             Command::SplitFace { face: FaceId(1), from: VertexId(4), to: VertexId(6) },
             Command::JoinFaces { edge: EdgeId(12) },
             Command::Flip,
+            Command::Plane { position: [0.0; 3], size: 2.5 },
+            Command::Grid { position: [1.0, 0.0, 0.0], size: 2.0, columns: 3, rows: 4 },
+            Command::Cube { position: [0.0, -1.0, 0.0], size: 0.1 },
+            Command::Sphere { position: [0.0; 3], radius: 1.0, segments: 16, rings: 8 },
+            Command::Cylinder { position: [0.0; 3], radius: 1.0, depth: 2.0, segments: 12 },
+            Command::Cone { position: [0.0; 3], radius: 1.0, depth: 2.0, segments: 12 },
+            Command::Torus {
+                position: [0.0; 3],
+                radius: 2.0,
+                tube: 0.5,
+                segments: 24,
+                tube_segments: 12,
+            },
+            Command::Extrude { faces: vec![FaceId(1), FaceId(5)], distance: -0.25 },
+            Command::Inset { faces: vec![FaceId(1)], fraction: 0.3 },
+            Command::Bevel { edges: vec![EdgeId(0), EdgeId(7)], width: 1e-3 },
+            Command::LoopCut { edge: EdgeId(6), fraction: 0.5 },
+            Command::Knife { point: [0.0, 0.1, 0.0], normal: [1.0, 0.0, -1.0] },
+            Command::Fill { edge: EdgeId(5) },
+            Command::Bridge { from: EdgeId(5), to: EdgeId(9) },
+            Command::Merge { vertices: vec![VertexId(4), VertexId(5)] },
+            Command::MergeByDistance { distance: 1e-4 },
+            Command::DissolveEdges { edges: vec![EdgeId(3)] },
+            Command::DissolveVertices { vertices: vec![VertexId(0)] },
+            Command::Mirror { axis: Axis::Y, merge: 0.001 },
         ];
         // One of each: a new command without a test here fails this line.
         assert_eq!(all.len(), COMMANDS.len());
@@ -708,7 +1199,7 @@ mod tests {
         assert_eq!((e.code, e.location.as_str()), ("unknown_parameter", "split_edge.egde"));
         assert_eq!(e.did_you_mean, ["edge"]);
         assert!(e.fix.contains("edge, position"), "{}", e.fix);
-        let e = err("bevel edges=[1] width=0.1");
+        let e = err("lattice edges=[1] width=0.1");
         assert_eq!(e.code, "unknown_command");
         assert!(e.did_you_mean.is_empty());
         assert_eq!(err("flip all=1").code, "unknown_parameter");

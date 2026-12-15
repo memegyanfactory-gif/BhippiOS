@@ -248,6 +248,29 @@ impl Iterator for Outgoing<'_> {
     }
 }
 
+/// Faces with up to this many corners are added without allocating.
+const SMALL: usize = 8;
+
+/// Half-edges to link, in order; the first ones on the stack.
+struct Links {
+    small: [(u32, u32); SMALL * 3],
+    count: usize,
+    more: Vec<(u32, u32)>,
+}
+
+impl Links {
+    fn push(&mut self, link: (u32, u32)) {
+        match self.small.get_mut(self.count) {
+            Some(slot) => *slot = link,
+            None => self.more.push(link),
+        }
+        self.count += 1;
+    }
+    fn all(self) -> impl Iterator<Item = (u32, u32)> {
+        self.small.into_iter().take(self.count).chain(self.more)
+    }
+}
+
 impl Mesh {
     pub fn new() -> Self {
         Self::default()
@@ -483,9 +506,16 @@ impl Mesh {
                 return Err(KernelError::RepeatedVertex { vertex: v });
             }
         }
-        // Everything is checked before anything changes.
-        let mut halfs = vec![NONE; n];
-        let mut is_new = vec![false; n];
+        // Everything is checked before anything changes. The usual small
+        // faces are worked out on the stack: building a mesh adds many.
+        let mut small = ([NONE; SMALL], [false; SMALL], [false; SMALL]);
+        let mut large;
+        let (halfs, is_new, adjust) = if n <= SMALL {
+            (&mut small.0[..n], &mut small.1[..n], &mut small.2[..n])
+        } else {
+            large = (vec![NONE; n], vec![false; n], vec![false; n]);
+            (&mut large.0[..], &mut large.1[..], &mut large.2[..])
+        };
         for i in 0..n {
             let (v, w) = (corners[i], corners[(i + 1) % n]);
             if !self.is_border_vertex(v) {
@@ -501,7 +531,7 @@ impl Mesh {
         }
         // Where two existing edges meet at a corner but are not yet
         // neighbours on the border, the fan between them is moved aside.
-        let mut links: Vec<(u32, u32)> = Vec::with_capacity(n * 3);
+        let mut links = Links { small: [(0, 0); SMALL * 3], count: 0, more: Vec::new() };
         for i in 0..n {
             let ii = (i + 1) % n;
             if is_new[i] || is_new[ii] {
@@ -544,7 +574,6 @@ impl Mesh {
         self.faces.push(Face { half: halfs[n - 1], alive: true });
         self.live_faces += 1;
 
-        let mut adjust = vec![false; n];
         for i in 0..n {
             let ii = (i + 1) % n;
             let v = corners[ii].0;
@@ -582,7 +611,7 @@ impl Mesh {
             }
             self.halfs[halfs[i] as usize].face = face;
         }
-        for (a, b) in links {
+        for (a, b) in links.all() {
             self.link(a, b);
         }
         for i in 0..n {

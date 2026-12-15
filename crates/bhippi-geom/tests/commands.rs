@@ -24,7 +24,17 @@ fn open_box() -> Mesh {
     .unwrap()
 }
 
-/// One valid use of every command on [`open_box`].
+/// Two squares facing each other: the one mesh `bridge` can be tried on.
+fn two_squares() -> Mesh {
+    Mesh::from_text(
+        "bhippi-mesh 1\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n\
+         f 0 1 2 3\nf 4 7 6 5\n",
+    )
+    .unwrap()
+}
+
+/// One valid use of every command on [`open_box`] (`bridge` needs two holes
+/// apart: [`two_squares`]).
 const SAMPLES: &[&str] = &[
     "add_vertex position=[2, 2, 2]",
     "move_vertex vertex=0 position=[0, 0, -1]",
@@ -35,6 +45,25 @@ const SAMPLES: &[&str] = &[
     "split_face face=0 from=0 to=2",
     "join_faces edge=3",
     "flip",
+    "plane position=[3, 0, 0] size=1",
+    "grid position=[3, 0, 0] size=1 columns=3 rows=2",
+    "cube position=[3, 0, 0] size=1",
+    "sphere position=[3, 0, 0] radius=1 segments=8 rings=4",
+    "cylinder position=[3, 0, 0] radius=1 depth=2 segments=8",
+    "cone position=[3, 0, 0] radius=1 depth=2 segments=8",
+    "torus position=[5, 0, 0] radius=1 tube=0.25 segments=8 tube_segments=6",
+    "extrude faces=[0] distance=0.5",
+    "inset faces=[0, 1] fraction=0.25",
+    "bevel edges=[3] width=0.1",
+    "loop_cut edge=6 fraction=0.25",
+    "knife point=[0, 0, 0.5] normal=[0, 0, 1]",
+    "fill edge=5",
+    "bridge from=0 to=4",
+    "merge vertices=[4, 5]",
+    "merge_by_distance distance=1",
+    "dissolve_edges edges=[3]",
+    "dissolve_vertices vertices=[0]",
+    "mirror axis=x merge=0.001",
 ];
 
 /// C4: every command has typed parameters, a dry run that changes nothing
@@ -42,8 +71,8 @@ const SAMPLES: &[&str] = &[
 /// misspelled command or parameter.
 #[test]
 fn every_command_has_a_dry_run_and_precise_errors() {
-    let base = open_box();
     for spec in COMMANDS {
+        let base = if spec.name == "bridge" { two_squares() } else { open_box() };
         let line = SAMPLES
             .iter()
             .find(|l| l.split(' ').next() == Some(spec.name))
@@ -313,4 +342,39 @@ fn saved_lists_name_the_bad_line() {
     let ok = History::from_text(cube(), "bhippi-commands 1\n# only this\nflip\n").unwrap();
     assert_eq!(ok.to_text(), "bhippi-commands 1\nflip\n");
     assert!(ok.mesh().volume() < 0.0);
+}
+
+/// C5 for modelling: a model built from primitives and modelling commands
+/// replays from its text to the same bytes, and an early step can be edited.
+#[test]
+fn a_modelled_shape_replays_to_the_same_bytes() {
+    let text = "bhippi-commands 1\n\
+                cube position=[0, 0, 5] size=2\n\
+                extrude faces=[1, 5, 3] distance=0.5\n\
+                inset faces=[0, 2, 4] fraction=0.25\n\
+                extrude faces=[2, 0, 4] distance=-0.2\n\
+                bevel edges=[0, 1, 2, 3, 4, 5] width=0.05\n\
+                knife point=[0.1, 0, 0] normal=[1, 0.2, 0]\n\
+                cylinder position=[4, 0, 5] radius=0.5 depth=2 segments=12\n\
+                mirror axis=z merge=0\n\
+                merge_by_distance distance=0.0001\n";
+    let first = History::from_text(Mesh::new(), text).unwrap();
+    assert!(first.mesh().validate().is_empty());
+    assert!(first.mesh().is_closed());
+    for _ in 0..8 {
+        // Fresh hash seeds each time: any order left to chance would show.
+        let again = History::from_text(Mesh::new(), &first.to_text()).unwrap();
+        assert_eq!(again.mesh(), first.mesh());
+        assert_eq!(again.mesh().to_text(), first.mesh().to_text());
+    }
+    let mut edited = first.clone();
+    edited.replace(0, Command::parse("cube position=[0, 0, 5] size=3").unwrap()).unwrap();
+    assert_eq!(edited.commands().len(), 9);
+    assert!(edited.mesh().is_closed() && edited.mesh().volume() > first.mesh().volume());
+    // A primitive that cannot be is refused and nothing changes.
+    let before = edited.clone();
+    let bad = Command::parse("sphere position=[0, 0, 0] radius=1 segments=2 rings=4").unwrap();
+    let e = edited.run(bad).unwrap_err();
+    assert_eq!((e.code, e.location.as_str()), ("bad_primitive", "step 10: sphere"));
+    assert_eq!(edited, before);
 }

@@ -1,12 +1,23 @@
 //! The creation suite's core (engine plan §10, phase G3): the mesh kernel,
 //! and on it the commands every edit goes through and the history that
-//! replays them. Modelling operations, modifiers, UVs, baking and paint
+//! replays them; primitives, modelling operations, booleans, modifiers,
+//! curves and the checks run after every step. UVs, baking and paint
 //! layers build on these. No UI and no GPU.
 
+pub mod boolean;
+pub mod check;
 pub mod command;
+pub mod curve;
 pub mod history;
 pub mod mesh;
+pub mod modifier;
+pub mod ops;
+pub mod polys;
+pub mod primitive;
+pub mod text;
 
 pub use command::{COMMANDS, Call, Change, Command, CommandError, Kind, Param, Spec, Value};
 pub use history::{History, mesh_hash};
 pub use mesh::{EdgeId, FaceId, HalfEdgeId, KernelError, Mesh, VertexId};
+pub use polys::Polys;
+pub use primitive::Primitive;
