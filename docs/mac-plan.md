@@ -43,7 +43,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 | Sidebar: two states, Full and Rail (UI fixes U10); any number of chat panels in balanced rows (U11); every panel movable, layout saved, New terminal in a project (U15) | Works | Not built (plain GPUI drawing, no Windows code) |
 | Owner's fixes U18 (2026-12-11): project icon picker on the icon, Multi-chat any number of chats fitted to the screen and scrolling past it, composer pinned to the pane's bottom, Markdown Preview · Code in the Files editor, editor soft wrap by default, Game pane template grid | Works | Not built (plain GPUI drawing, no Windows code) |
 | Picture viewer: every image and texture format in Files (UI fixes U14) | Built 2026-12-11, not yet tested (lead's combined pass): PNG/APNG, JPEG, GIF, WebP, BMP, ICO/CUR, TIFF, TGA, QOI, PNM, AVIF, HEIC, EXR, Radiance HDR, DDS, KTX/KTX2, Basis, `.bhdr`, SVG, PSD; decoded in a worker process in a job object (memory budget) | Not tried: the readers (`bhippi-formats::picture`) are pure Rust; the picture worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
-| Game engine | G1 nearly done: 3D viewer in the Files pane and the side view (glTF, OBJ, FBX, STL, PLY, 3MF, VOX, USD; skins, blend shapes and animation; overlays; playback), import worker in a job object (memory budget), Settings › 3D & engine; G2 game runtime and HUD (text through swash with an embedded font) built on Windows | Not tried: `bhippi-formats` and `bhippi-engine` are pure Rust + wgpu (Metal); the import worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
+| Game engine | G1 nearly done: 3D viewer in the Files pane and the side view (glTF, OBJ, FBX, STL, PLY, 3MF, VOX, USD; skins, blend shapes and animation; overlays; playback), import worker in a job object (memory budget), Settings › 3D & engine; G2 game runtime and HUD (text through swash with an embedded font) built on Windows; G3 node graphs (`bhippi-graph`, node editor in the Files pane) | Not tried: `bhippi-formats` and `bhippi-engine` are pure Rust + wgpu (Metal); the import worker's memory limit is Windows-only (job object) and runs without a limit elsewhere [unverified on Mac] |
 
 ---
 
@@ -263,6 +263,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `crates/bhippi-services/src/cli_updates.rs` | paths | not started |
 | `crates/bhippi-terminal` (`shells.rs`, `tabs.rs`) | shells | not started |
 | `crates/bhippi-formats`, `crates/bhippi-engine` | none (pure Rust, wgpu) | should build as is [unverified] |
+| `crates/bhippi-graph`, `app/src/workspace/node_editor.rs` (node graphs, G3.31–G3.34, 2026-12-16) | none (pure Rust, drawn on the CPU) | should build as is [unverified] |
 | `app/src/shell/tour.rs`, `app/src/workspace/start.rs`, `crates/bhippi-ui/src/folder_art.rs` (first run, 2026-12-10) | none | should build as is [unverified] |
 | `crates/bhippi-core/src/awareness.rs` (chat awareness, U12, 2026-12-11) | none | should build as is [unverified] |
 | `app/src/import_worker.rs` | job object memory limit, GlobalMemoryStatusEx | Mac: no limit yet (needs setrlimit / a memory watchdog) |

@@ -183,10 +183,20 @@ pub enum Icon {
     Mips,
     Aperture,
     ToneCurve,
+    /// Boxes joined by lines: a node graph.
+    Nodes,
+    /// Undo: an arrow turning back.
+    Undo,
+    /// Redo: an arrow turning forward.
+    Redo,
+    /// Boxes in even columns: arrange nodes.
+    Arrange,
+    /// Scattered dots: points on a surface.
+    Scatter,
 }
 
 impl Icon {
-    pub const ALL: [Self; 126] = [
+    pub const ALL: [Self; 131] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -313,6 +323,11 @@ impl Icon {
         Self::Mips,
         Self::Aperture,
         Self::ToneCurve,
+        Self::Nodes,
+        Self::Undo,
+        Self::Redo,
+        Self::Arrange,
+        Self::Scatter,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -444,6 +459,11 @@ impl Icon {
             Self::Mips => "mips",
             Self::Aperture => "aperture",
             Self::ToneCurve => "tone-curve",
+            Self::Nodes => "nodes",
+            Self::Undo => "undo",
+            Self::Redo => "redo",
+            Self::Arrange => "arrange",
+            Self::Scatter => "scatter",
         }
     }
 
@@ -758,6 +778,19 @@ impl Icon {
             }
             Self::ToneCurve => {
                 r#"<path d="M4 20h16"/><path d="M4 4v16"/><path d="M4 20c6 0 6-15 16-15"/>"#
+            }
+            Self::Nodes => {
+                r#"<rect x="3" y="4" width="7" height="6" rx="1.5"/><rect x="3" y="14" width="7" height="6" rx="1.5"/><rect x="15" y="9" width="6" height="6" rx="1.5"/><path d="M10 7c3 0 2 5 5 5"/><path d="M10 17c3 0 2-5 5-5"/>"#
+            }
+            Self::Undo => r#"<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>"#,
+            Self::Redo => {
+                r#"<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>"#
+            }
+            Self::Arrange => {
+                r#"<rect x="3" y="4" width="7" height="5" rx="1"/><rect x="3" y="15" width="7" height="5" rx="1"/><rect x="14" y="4" width="7" height="5" rx="1"/><rect x="14" y="15" width="7" height="5" rx="1"/>"#
+            }
+            Self::Scatter => {
+                r#"<circle cx="6" cy="17" r="1.5"/><circle cx="11" cy="10" r="1.5"/><circle cx="18" cy="14" r="1.5"/><circle cx="16" cy="5" r="1.5"/><circle cx="5" cy="6" r="1.5"/><circle cx="13" cy="19" r="1.5"/>"#
             }
         }
     }

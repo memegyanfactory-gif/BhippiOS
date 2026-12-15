@@ -46,12 +46,14 @@ pub struct GameTools {
     /// Unattended benchmark runs (GameBench): `game_approve` stands in for
     /// the absent user. Never in the app.
     unattended: bool,
+    /// `graph_run` and `graph_inspect`, with the last graph's kept results.
+    graphs: crate::graph_tools::GraphTools,
 }
 
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 27] = [
+const NAMES: [&str; 29] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -79,9 +81,11 @@ const NAMES: [&str; 27] = [
     "game_export",
     "picture_check",
     "picture_compare",
+    "graph_run",
+    "graph_inspect",
 ];
 
-fn ok(v: Value) -> ToolOutput {
+pub(crate) fn ok(v: Value) -> ToolOutput {
     let mut v = v;
     if let Some(o) = v.as_object_mut() {
         o.insert("ok".into(), json!(true));
@@ -93,19 +97,19 @@ fn fail(e: EngineError) -> ToolOutput {
     ToolOutput::error(serde_json::to_string_pretty(&e.to_json()).unwrap_or_default())
 }
 
-fn need<'a>(args: &'a Value, key: &str) -> Result<&'a Value, EngineError> {
+pub(crate) fn need<'a>(args: &'a Value, key: &str) -> Result<&'a Value, EngineError> {
     args.get(key)
         .ok_or_else(|| EngineError::new("missing_argument", key, format!("`{key}` is required.")))
 }
 
-fn need_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, EngineError> {
+pub(crate) fn need_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, EngineError> {
     need(args, key)?
         .as_str()
         .ok_or_else(|| EngineError::new("bad_argument", key, format!("`{key}` must be text.")))
 }
 
 /// A project-relative path that stays inside the project.
-fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
+pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
     let rel = rel.replace('\\', "/");
     if rel.starts_with('/') || rel.contains(':') || rel.split('/').any(|p| p == "..") {
         return Err(EngineError::new(
@@ -128,6 +132,7 @@ impl GameTools {
             reviewer: None,
             reviewing: Default::default(),
             unattended: false,
+            graphs: Default::default(),
         }
     }
 
@@ -182,7 +187,7 @@ impl GameTools {
             ),
             tool(
                 "engine_docs",
-                "The engine's reference: `topic` is a component name (its JSON schema), `components` (all of them), `files` (project layout), `scripts` (the script API), or `recipes`. Read before writing files.",
+                "The engine's reference: `topic` is a component name (its JSON schema), `components` (all of them), `files` (project layout), `scripts` (the script API), `graphs` (node graphs), a node type, or `recipes`. Read before writing files.",
                 json!({ "topic": s("What to read; empty for the index.") }),
                 &[],
             ),
@@ -445,6 +450,9 @@ impl GameTools {
             return self.picture(caller, name, args);
         }
         let root = self.root(caller)?;
+        if name.starts_with("graph_") {
+            return self.graphs.call(&root, name, args);
+        }
         match name {
             "game_status" => Ok(ok(status(&root))),
             "engine_docs" => Ok(ToolOutput::text(crate::docs::topic(
@@ -985,6 +993,7 @@ fn status(root: &Path) -> Value {
 impl ToolSet for GameTools {
     fn list(&self, _caller: &Caller) -> Vec<Value> {
         let mut defs = Self::definitions();
+        defs.extend(crate::graph_tools::definitions());
         if self.unattended {
             defs.push(tool(
                 "game_approve",

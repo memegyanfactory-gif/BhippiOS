@@ -77,6 +77,10 @@
 //!   `picture-svg`, `picture-damaged`, `picture-unsupported`,
 //!   `picture-side` (the Files pane's picture viewer on samples made in
 //!   code; see `workspace/picture_demo.rs`).
+//!   Node editor (engine plan G3.31): `nodes-graph`, `nodes-node`,
+//!   `nodes-close`, `nodes-add`, `nodes-terrain`, `nodes-damaged` (the
+//!   Files pane on recipe graphs; `-window` after a name puts the pane in
+//!   its own window; see `workspace/picture_demo.rs`).
 //!   First run (U9.7): `first-run` (no project: the start screen and the
 //!   sidebar's empty state), `first-run-open` (the same with the folders
 //!   shown open, as when pointed at), `first-run-panels` (a project with
@@ -702,6 +706,13 @@ pub fn run(
                             workspace.show_alone_with_tab(&id, "", window, cx);
                         }
                         workspace.demo_pictures(&show, window, cx);
+                    }
+                    // The node editor (engine plan G3.31) on the ground recipe.
+                    nodes if nodes.starts_with("nodes-") => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        workspace.demo_nodes(nodes, window, cx);
                     }
                     "chat-image-thumbs" | "image-viewer" => {
                         if let Some(id) = workspace.open_chats().1 {

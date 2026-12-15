@@ -46,6 +46,8 @@ pub enum ShownView {
     Model(Entity<super::model_view::ModelView>),
     /// Any image or texture (UI fixes U14).
     Picture(Entity<super::image_view::ImageView>),
+    /// A node graph (engine plan G3.31).
+    Graph(Entity<super::node_editor::NodeEditor>),
 }
 
 impl ShownView {
@@ -53,6 +55,7 @@ impl ShownView {
         match self {
             Self::Model(v) => v.clone().into_any_element(),
             Self::Picture(v) => v.clone().into_any_element(),
+            Self::Graph(v) => v.clone().into_any_element(),
         }
     }
 
@@ -292,14 +295,17 @@ impl Workspace {
         let model =
             bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D;
         let picture = bhippi_formats::picture::is_picture_file(Path::new(path));
-        if model || picture {
+        let graph = bhippi_graph::file::is_graph_file(Path::new(path));
+        if model || picture || graph {
             for folder in ancestors(path) {
                 self.browser.open_dirs.insert(folder);
             }
             let abs = dir.join(path);
             if self.browser.model.as_ref().is_none_or(|m| m.abs != abs) {
                 let file = abs.clone();
-                let view = if model {
+                let view = if graph {
+                    ShownView::Graph(cx.new(|cx| super::node_editor::NodeEditor::new(file, cx)))
+                } else if model {
                     ShownView::Model(cx.new(|cx| super::model_view::ModelView::new(file, cx)))
                 } else {
                     ShownView::Picture(cx.new(|cx| super::image_view::ImageView::new(file, cx)))
@@ -727,6 +733,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         };
         let (copy, reveal) = (model.abs.clone(), model.abs.clone());
         let picture = model.view.is_picture();
+        let graph = matches!(model.view, ShownView::Graph(_));
         let kind = if picture {
             bhippi_ui::file_cards::FileKind::Image
         } else {
@@ -745,7 +752,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .border_b_1()
             .border_color(theme.border)
             .child(
-                icon(bhippi_ui::chat_view::file_icon(kind))
+                icon(if graph { Icon::Nodes } else { bhippi_ui::chat_view::file_icon(kind) })
                     .flex_none()
                     .size(px(14.))
                     .text_color(theme.text_muted),
@@ -777,7 +784,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                             .child(folder),
                     ),
             )
-            .when(svg, |d| {
+            .when(svg || graph, |d| {
                 d.child(
                     bhippi_ui::kit::icon_button_sm("files-model-text", Icon::Code, theme)
                         .tooltip(bhippi_ui::kit::tooltip("Open as text"))
@@ -818,7 +825,9 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .overflow_hidden()
             .child(header)
             .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(model.view.element()))
-            .child(if picture {
+            .child(if graph {
+                super::file_view::graph_hint(theme)
+            } else if picture {
                 super::file_view::picture_hint(theme)
             } else {
                 super::file_view::model_hint(theme)

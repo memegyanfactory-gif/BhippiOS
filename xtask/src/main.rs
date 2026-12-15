@@ -158,8 +158,19 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
 /// `engine_docs` serves), so it can be read without Bhippi running.
 fn engine_docs(root: &Path, check: bool) -> Result {
     let dir = root.join("docs/engine/reference");
-    let topics =
-        ["index", "components", "files", "scripts", "recipes", "game", "scene", "ui", "plan"];
+    let topics = [
+        "index",
+        "components",
+        "files",
+        "scripts",
+        "recipes",
+        "graphs",
+        "nodes",
+        "game",
+        "scene",
+        "ui",
+        "plan",
+    ];
     let mut files: Vec<(String, String)> = Vec::new();
     for t in topics {
         let ext = if matches!(t, "game" | "scene" | "ui" | "plan") {

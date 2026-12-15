@@ -178,3 +178,21 @@ fn hidden_entries_are_ignored() {
     assert!(paths.contains(&"LICENSE".to_string()));
     std::fs::remove_dir_all(root).ok();
 }
+
+/// Node graphs (G3.31): in `graphs/`, checked with the node types' own names.
+#[test]
+fn graphs_are_checked_in_their_folder() {
+    let root = project("graphs");
+    let good = bhippi_graph::recipes::ground().to_json();
+    write(&root, "graphs/ground.graph.json", &good);
+    let r = check(&root);
+    assert!(r.is_clean(), "{:#?}", r.errors);
+    write(&root, "graphs/bad.graph.json", &good.replacen("\"displace\"", "\"displase\"", 1));
+    write(&root, "scripts/lost.graph.json", &good);
+    let r = check(&root);
+    let e = r.errors.iter().find(|e| e.code == "unknown_node_type").expect("the bad graph");
+    assert!(e.location.starts_with("graphs/bad.graph.json"), "{e}");
+    assert_eq!(e.did_you_mean, ["displace"]);
+    assert!(r.errors.iter().any(|e| e.code == "wrong_folder" && e.location.contains("lost")));
+    std::fs::remove_dir_all(root).ok();
+}

@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 bhippi-formats.workspace = true
+# Checks graphs/*.graph.json in the project validator (G3.31).
+bhippi-graph.workspace = true
 wgpu = "31"
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }

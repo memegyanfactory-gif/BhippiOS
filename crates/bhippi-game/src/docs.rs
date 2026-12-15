@@ -18,6 +18,7 @@ ui/hud.ui.json            the HUD: anchored panels, text, images, buttons; scrip
                           engine.ui.setVisible(id, bool), engine.ui.clicked(id); a button's on_click
                           \"scripts/<file>.ts#<fn>\" calls that export with the script's state
 materials/*.material.json surface looks
+graphs/*.graph.json       node graphs: meshes, scatter, textures, materials (topic `graphs`)
 assets/                   pictures, models, sounds (lowercase-hyphenated names)
 tests/*.test.ts           acceptance tests (locked once the user approves them)
 docs/                     one page per system you touch
@@ -39,10 +40,40 @@ Explosion: an entity with emitter (start from the explosion preset values).
 Check behaviour: game_run with inputs at frames and watch the entities that should change; the same
   run with no input must not pass (that proves the test checks real behaviour).";
 
+/// Topic `graphs`: the file, the commands, and the order of work.
+const GRAPHS: &str = "\
+# Node graphs
+
+A `*.graph.json` describes an asset as nodes: mesh, placement and material are its outputs, computed
+again when an input changes, so every step stays editable. Edit it with graph_run (a list of commands,
+all or none) and look with graph_inspect (numbers and a picture; `node` shows one node). Node types and
+their inputs: topic `nodes`, or a node's name.
+
+{ \"format\": \"bhippi-graph\", \"version\": 1, \"seed\": 0,
+  \"nodes\": [ { \"id\": \"ground\", \"kind\": \"plane\", \"params\": { \"size\": 10 }, \"pos\": [0, 0] } ],
+  \"links\": [ { \"from\": \"ground.geometry\", \"to\": \"out.geometry\" } ],
+  \"exposed\": [], \"output\": \"out\" }
+
+Commands (`node.socket` names a link's end):
+  { op: graph_add_node, kind, id?, pos? }      { op: graph_remove_node, node }
+  { op: graph_connect, from, to }              { op: graph_disconnect, to }
+  { op: graph_set_param, node, input, value }  value null goes back to the default
+  { op: graph_expose_param, node, input, name }
+  { op: graph_move_node, node, pos }           { op: graph_set_output, node }
+  { op: graph_set_seed, seed }                 one number varies everything random
+
+Units are metres, Y is up. Colours are linear RGBA, 0 to 1. Image paths start at the project's root.
+
+Work in this order: large forms (plane or terrain, subdivide, displace), small stones, then big stones
+(scatter, randomize, instance; keep paths clear with a mask), then material (color_ramp, material,
+layer), then foliage (scatter with slope_max and height limits; instance of cross_quads).
+`recipe: ground` and `recipe: terrain` in graph_run start from a finished example.
+A layer stack is a chain of `layer` nodes: base at the bottom, each layer's fill and mask linked in.";
+
 const INDEX: &str = "\
 engine_docs topics: components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-recipes. Read the schema before writing a component; errors name the field and the fix.";
+recipes, graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -134,6 +165,8 @@ pub fn topic(name: &str) -> String {
             out.push_str("\nRead one with engine_docs topic <name>.");
             out
         }
+        "graphs" => GRAPHS.to_string(),
+        "nodes" => bhippi_graph::docs_markdown(),
         "plan" => pretty(&schema(FileKind::Plan, &registry)),
         "scene" => pretty(&schema(FileKind::Scene, &registry)),
         "ui" => pretty(&schema(FileKind::Ui, &registry)),
@@ -142,6 +175,9 @@ pub fn topic(name: &str) -> String {
             if let Some((_, s)) = schemas.iter().find(|(n, _)| *n == other) {
                 let about = s.get("description").and_then(Value::as_str).unwrap_or("");
                 return format!("# {other}\n\n{about}\n\n```json\n{}\n```", pretty(s));
+            }
+            if let Some(n) = bhippi_graph::spec(other) {
+                return bhippi_graph::node_markdown(n);
             }
             let mut known: Vec<&str> = schemas.iter().map(|(n, _)| *n).collect();
             known.extend([
@@ -153,7 +189,10 @@ pub fn topic(name: &str) -> String {
                 "ui",
                 "game",
                 "recipes",
+                "graphs",
+                "nodes",
             ]);
+            known.extend(bhippi_graph::specs().iter().map(|s| s.kind));
             let near = bhippi_engine::world::did_you_mean(other, known.iter().copied());
             match near.first() {
                 Some(n) => format!("No topic \"{other}\". Did you mean \"{n}\"?\n\n{INDEX}"),
@@ -181,5 +220,23 @@ mod tests {
         }
         assert!(topic("ligth").contains("Did you mean \"light\""));
         assert!(topic("scripts").contains("engine"));
+    }
+
+    /// Node graphs (§10.1a N6): every node type with its sockets, and every
+    /// command, are in the docs.
+    #[test]
+    fn every_node_type_and_graph_command_is_documented() {
+        let (nodes, graphs) = (topic("nodes"), topic("graphs"));
+        for s in bhippi_graph::specs() {
+            assert!(nodes.contains(&format!("### `{}`", s.kind)));
+            for i in &s.inputs {
+                assert!(bhippi_graph::node_markdown(s).contains(&format!("- in `{}`", i.name)));
+            }
+        }
+        for c in bhippi_graph::commands::COMMAND_NAMES {
+            assert!(graphs.contains(&format!("op: {c}")), "{c}");
+        }
+        assert!(topic("scatter").contains("slope_max"));
+        assert!(topic("vornoi").contains("Did you mean \"voronoi\""));
     }
 }

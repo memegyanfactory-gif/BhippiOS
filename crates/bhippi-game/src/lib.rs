@@ -6,6 +6,7 @@ pub mod bench;
 pub mod docs;
 pub mod export;
 pub mod gate;
+mod graph_tools;
 pub mod guidance;
 pub mod picture;
 pub mod plan;

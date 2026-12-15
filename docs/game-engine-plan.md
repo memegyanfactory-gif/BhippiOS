@@ -185,6 +185,7 @@ Kept to a few crates so the workspace stays fast to build on a weak machine; eac
 |---|---|
 | `bhippi-engine` | Runtime: world (our own entity/component store and scene tree), renderer (wgpu), physics bridge, animation runtime, particles, audio, input, UI (taffy + parley), script host (QuickJS), 2D systems, save, networking later |
 | `bhippi-geom` | Creation suite core: n-gon mesh kernel, modifiers, booleans, subdivision, curves, sculpt, UVs, bake, paint layers, rigging, 2D raster/vector, command system and history, checks |
+| `bhippi-graph` | Node graphs (§10.1a): typed sockets, cached evaluation, `*.graph.json`, `graph_*` commands, geometry / texture / material / terrain nodes, the layer stack ↔ node chain interface |
 | `bhippi-formats` | Readers/writers: glTF/GLB, FBX, OBJ, STL, PLY, 3MF, USD, COLLADA, VOX, VRM, BVH, **Alembic (our own)**, **.blend (our own semantic layer)**, textures (EXR, HDR, KTX2, DDS, Basis), 2D (Aseprite, Tiled, SVG, PSD) |
 | `bhippi-render` | Production renderer (§13A): path tracer kernel, BVH, CPU / wgpu / CUDA / hybrid devices, film and AOVs, denoiser, colour, film effects, image output |
 | `bhippi-sim` | Our solvers (§13D): constraint core for cloth, soft bodies, ropes and hair rods; liquid, smoke and fire solvers; caches. Used by the engine and the suite |
@@ -226,6 +227,7 @@ my-game/
   scripts/*.ts          gameplay code
   ui/*.ui.json          HUD and menus
   materials/*.mat.json
+  graphs/*.graph.json   node graphs (§10.1a)
   grooms/*.groom.json   hair and fur (§13B)
   vfx/*.vfx.json        particle effects (§13C)
   render/*.render.json  production render settings (§13A.6)
@@ -510,7 +512,8 @@ So the suite is **graph-first**: every asset is a node graph, and the mesh, text
 - [ ] N3 **Object-aware materials (Quixel-style)**: roughness, wetness, dirt, moss and wear come from the object and scene (curvature, AO, world height, slope, contact with ground, distance to other objects), not baked into a single texture. Blending stones into ground (height blend at contact, moss on top faces, dirt in crevices) happens in nodes and updates when objects move.
 - [ ] N4 **Layers = nodes**: the Paint mode layer stack (§10.3) is a view of a node chain; adding a layer adds a node; hand-painted masks are image nodes. Nothing is destructive.
 - [ ] N5 **Assemblies**: scenes built from modular pieces (kits, scatter systems, splines for paths/roads/walls) with parameters, each a reusable graph saved in the library.
-- [ ] N6 **For the agent**: graphs are text (`*.graph.json` with schema), edited by `graph_*` commands (add node, connect, set param, expose param); `engine_docs` lists every node type with inputs/outputs; validator catches type mismatches and cycles with `did_you_mean`.
+- [x] N6 **For the agent**: graphs are text (`*.graph.json` with schema), edited by `graph_*` commands (add node, connect, set param, expose param); `engine_docs` lists every node type with inputs/outputs; validator catches type mismatches and cycles with `did_you_mean`.
+  Evidence (2026-12-16): see G3.31.
 - [ ] N7 **Bake when needed**: any graph can be baked to static meshes/textures for export and phones, keeping the graph for later edits.
 - [ ] N8 **Industry order** encoded as recipes: terrain base → large forms → medium rocks → small debris → texture/paint blending → foliage → lighting; recipes in `engine_docs`.
 
@@ -1461,7 +1464,7 @@ Rust makes speed possible; these rules make it happen.
 | G0 | Spikes and measurements | S | 10 / 10 | **Done** 2026-12-10 |
 | G1 | 3D file viewer | M | 16 / 16 | **Tasks done** (2026-12-11, G1.5 per-project cache); the exit gate waits for the owner (A7/A8 decision, A11/A21 look) |
 | G2 | Engine core, Game pane, AI loop | XL | 31 / 31 | **Tasks done** (2026-12-11): G2.12 HUD text drawing and `engine.ui`, G2.20 composer QA button; exit gate: GameBench runs (B44, B46) and the owner |
-| G3 | Creation suite core, nodes, formats, library, QA | XL | 6 / 40 | Started 2026-12-13. Done: G3.0, G3.1, G3.2, G3.16, G3.19, G3.35 (2026-12-15). G3.36–G3.39 are proposals that wait for the owner |
+| G3 | Creation suite core, nodes, formats, library, QA | XL | 11 / 40 | Started 2026-12-13. Done: G3.0, G3.1, G3.2, G3.16, G3.19, G3.35 (2026-12-15), G3.25, G3.31–G3.34 (2026-12-16). G3.36–G3.39 are proposals that wait for the owner |
 | G4 | Editing in the viewport | L | 0 / 10 | Not started |
 | G5 | Characters and effects | XL | 0 / 14 | Not started |
 | G6 | Mobile and web export | L | 0 / 10 | Not started |
@@ -1641,16 +1644,21 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] **G3.22** `draw_run` tool.
 - [ ] **G3.23** Full load governor: CPU/RAM job limits, VRAM budget, GPU control loop, power/thermal, "held at" UI, `game_perf`.
 - [ ] **G3.24** QA level 3: visual rounds with reference images, ask the user each round with before/after.
-- [ ] **G3.25** Terrain from noise and from an image; foliage scatter.
+- [x] **G3.25** Terrain from noise and from an image; foliage scatter.
+  Evidence (2026-12-16): nodes `terrain` (a height texture, from `noise` or `image`, as a welded grid), `scatter` with slope and height limits, `cross_quads` + `instance` for foliage, `slope` as a material mask; recipe `recipes::terrain`. `crates/bhippi-graph/tests/acceptance.rs`: `c30_terrain_from_noise_is_the_same_for_the_same_seed`, `c30_terrain_from_an_image_has_the_heights_of_its_pixels`, `c30_foliage_keeps_to_its_slope_and_height_masks`; golden image `tests/golden/terrain.png` (looked at). Not part of this task: the running game does not load a graph yet (bake, N7, G7).
 - [ ] **G3.26** Blender bridge (`blender_run`) behind the explicit-request rule.
 - [ ] **G3.27** Environment modes and probe baking (`environment_set`, `lighting_bake`).
 - [ ] **G3.28** GameBench grows to 20 briefs; three providers.
 - [ ] **G3.29** Smoke keys `model-*`, `paint-*`, `draw-*`.
 - [ ] **G3.30** Docs: suite user guide.
-- [ ] **G3.31** Node graph core: typed sockets, evaluation with caching, `*.graph.json`, `graph_*` commands, node editor panel (§10.1a N6).
-- [ ] **G3.32** Geometry nodes core: primitives, subdivide, displace, scatter on surface, instance on points, seeded variation (N1).
-- [ ] **G3.33** Material/texture nodes core; layer stack as node chain (N2, N4).
-- [ ] **G3.34** Ground recipe test: plane → displacement → small stones → big stones → blended texturing, all non-destructive and editable.
+- [x] **G3.31** Node graph core: typed sockets, evaluation with caching, `*.graph.json`, `graph_*` commands, node editor panel (§10.1a N6).
+  Evidence (2026-12-16): crate `crates/bhippi-graph` (`graph`, `registry`, `commands`, `eval`, `file`, `session`, `layout`). Agent tools `graph_run` and `graph_inspect` (`bhippi-game::graph_tools`, test `an_agent_builds_edits_and_looks_at_a_graph`); `engine_docs` topics `graphs`, `nodes` and every node type (test `every_node_type_and_graph_command_is_documented`); the validator checks `graphs/` (test `graphs_are_checked_in_their_folder`). `crates/bhippi-graph/tests/acceptance.rs`: the four `c28_*` tests. Node editor: `app/src/workspace/node_editor.rs`, opens a `*.graph.json` in the Files pane (add, drag, link, typed values, delete, undo and redo, arrange, fit, zoom, live result with the count of nodes computed, saved as you edit). Smoke keys `nodes-graph`, `-node`, `-close`, `-add`, `-terrain`, `-damaged` exit 0; screenshots looked at in a 1440x900 window, and moving a node, undo and relinking tried in the running app (a relink computed 4 of 27 nodes). Exposing an input is a command only, no button yet.
+- [x] **G3.32** Geometry nodes core: primitives, subdivide, displace, scatter on surface, instance on points, seeded variation (N1).
+  Evidence (2026-12-16): nodes `plane`, `cube`, `uv_sphere`, `cross_quads`, `transform`, `merge`, `subdivide`, `displace`, `scatter`, `randomize`, `instance` (`src/nodes/geometry.rs`). Tests `every_node_type_computes_on_its_defaults_and_is_documented`, `too_many_copies_are_refused_before_memory_runs_out`, `c29_big_stones_keep_off_the_path_and_apart`, `c28_the_same_graph_and_seed_give_the_same_bytes`.
+- [x] **G3.33** Material/texture nodes core; layer stack as node chain (N2, N4).
+  Evidence (2026-12-16): texture nodes `noise`, `voronoi`, `gradient`, `image`, `blend`, `levels`, `mask`, `invert`, `color_ramp`, `normal_from_height`, `slope`; material nodes `material`, `layer` (mix, multiply, add, height blend and the rest, per channel). `src/layers.rs` is the interface for the layer stack (G3.10): `LayerSpec`, read a chain as a stack, write a stack as commands. Tests `c14_the_layer_stack_and_the_node_chain_are_the_same_file`, `c14_a_layer_gives_the_documented_result_for_every_mode_and_channel`. The layer panel itself is G3.10.
+- [x] **G3.34** Ground recipe test: plane → displacement → small stones → big stones → blended texturing, all non-destructive and editable.
+  Evidence (2026-12-16): `recipes::ground` (28 nodes). `crates/bhippi-graph/tests/acceptance.rs`: `c29_the_ground_recipe_builds_and_matches_its_golden_image`, `c29_every_step_of_the_ground_can_be_edited_afterwards`, `c29_big_stones_keep_off_the_path_and_apart`; golden image `tests/golden/ground.png` (looked at).
 - [x] **G3.35** Picture tools for every chat (§6.6): `picture_check` (nothing drawn, too dark, burnt out, cut off, too small, missing-texture pink, blends into the backdrop) and `picture_compare` (reference against render, view by view, score, worst part, side-by-side sheet), on any PNG or JPEG from any program. (owner asked 2026-12-13)
   Evidence (2026-12-15): `crates/bhippi-game/src/picture.rs` (`check`, `compare`, `side_by_side`; studio backdrops read row by row so gradients and floor strips are not taken for the subject) and the tools `picture_check` / `picture_compare` in `agent.rs` (no game needed; the sheet is saved only in the chat's folder or beside the render); the one-line guidance for every chat names them; `examples/picture.rs` runs them from a terminal. `cargo test -p bhippi-game`: 32 passed, among them `picture::tests::*` (10: each fault code, same figure at another size and backdrop scores above 95, another colour or outline scores lower with the worst part named, sheets view by view) and `agent::picture_tool_tests::pictures_are_checked_and_compared_through_the_tools`. Not an automated test yet: acceptance C20's last clause (the owner's two real sheets must not score above 60); the sheets are not in the repository, the calibration on them is described in §6.6.
 - [ ] **G3.36** Asset acceptance before scene work: `asset_review` shows the turnaround beside the reference, records the owner's score and words, and the gate refuses scene or shot work that uses an asset not yet accepted (level set in the plan). (proposed 2026-12-13, waits for the owner)

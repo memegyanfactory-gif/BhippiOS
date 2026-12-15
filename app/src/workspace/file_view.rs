@@ -126,6 +126,8 @@ enum Content {
     Picture(Entity<super::image_view::ImageView>),
     /// A 3D model in the 3D viewer.
     Model(Entity<super::model_view::ModelView>),
+    /// A node graph (`*.graph.json`) in the node editor.
+    Graph(Entity<super::node_editor::NodeEditor>),
 }
 
 /// One open file.
@@ -425,6 +427,12 @@ impl Workspace {
         // Pictures and 3D models are read by their own viewers.
         let image = matches!(view.card.kind(), FileKind::Image | FileKind::Model3D);
         let model = view.card.kind() == FileKind::Model3D;
+        // A node graph opens in the node editor, which follows the file itself.
+        let graph = bhippi_graph::file::is_graph_file(&abs);
+        let shown = match &view.content {
+            Content::Graph(v) => Some(v.clone()),
+            _ => None,
+        };
         let lines = view.card.lines.clone();
         let want_diff = modes_for(&view.card).contains(&Mode::Changes);
         let proposed = view.card.proposed;
@@ -433,7 +441,7 @@ impl Workspace {
             let abs = file;
             let read = if !abs.exists() {
                 Err(None)
-            } else if image {
+            } else if image || graph {
                 Ok(None)
             } else {
                 match std::fs::metadata(&abs) {
@@ -484,6 +492,12 @@ impl Workspace {
                 let content = match read {
                     Err(None) => Content::Missing,
                     Err(Some(message)) => Content::Unshown(message),
+                    Ok(None) if graph => {
+                        let path = abs.clone();
+                        Content::Graph(shown.unwrap_or_else(|| {
+                            cx.new(|cx| super::node_editor::NodeEditor::new(path, cx))
+                        }))
+                    }
                     Ok(None) if model => {
                         let path = abs.clone();
                         Content::Model(cx.new(|cx| super::model_view::ModelView::new(path, cx)))
@@ -1149,6 +1163,9 @@ impl Workspace {
                 Content::Model(viewer) => {
                     div().flex().flex_1().size_full().child(viewer.clone()).into_any_element()
                 }
+                Content::Graph(editor) => {
+                    div().flex().flex_1().size_full().child(editor.clone()).into_any_element()
+                }
                 Content::Text { editor, blocks, .. } => {
                     if view.mode == Mode::Preview && view.card.kind() == FileKind::Markdown {
                         let style = MarkdownStyle {
@@ -1331,6 +1348,7 @@ fn diff_row(
 }
 
 /// The line under a 3D view: how to move around it.
+const GRAPH_HINT: &str = "Node graph \u{b7} drag from a socket to link \u{b7} scroll to zoom \u{b7} Shift+A to add \u{b7} saved as you edit";
 const MODEL_HINT: &str = "3D model \u{b7} drag to turn \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} F to frame";
 
 /// The line under a picture: how to move around it.
@@ -1346,6 +1364,11 @@ pub(super) fn picture_hint(theme: &Theme) -> AnyElement {
 /// pane), drawn like the side view's footer.
 pub(super) fn model_hint(theme: &Theme) -> AnyElement {
     hint_line(MODEL_HINT, theme)
+}
+
+/// The hint line under the node editor in the Files pane.
+pub(super) fn graph_hint(theme: &Theme) -> AnyElement {
+    hint_line(GRAPH_HINT, theme)
 }
 
 fn hint_line(text: &'static str, theme: &Theme) -> AnyElement {
@@ -1382,6 +1405,7 @@ fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>
         }
         Content::Picture(_) => PICTURE_HINT.to_string(),
         Content::Model(_) => MODEL_HINT.to_string(),
+        Content::Graph(_) => GRAPH_HINT.to_string(),
         Content::Missing => "Not on disk".to_string(),
         _ => String::new(),
     };
