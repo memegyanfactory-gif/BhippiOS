@@ -123,7 +123,8 @@ pub(super) fn glyph_of(component: &str) -> Icon {
     match component {
         "transform" => Icon::Move,
         "mesh" => Icon::Cube,
-        "light" | "sky" => Icon::Sun,
+        "light" => Icon::Sun,
+        "sky" => Icon::Daylight,
         "environment" => Icon::Globe,
         "camera" | "camera-2d" => Icon::Camera,
         "audio-source" | "audio-listener" => Icon::VolumeUp,

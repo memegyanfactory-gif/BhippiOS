@@ -130,6 +130,8 @@ pub struct GamePane {
     /// whether it goes on to Paint.
     studio_when_ready: Option<bool>,
     focus: FocusHandle,
+    workspace_folder: Option<PathBuf>,
+    independent: bool,
     folder: Option<PathBuf>,
     run: Run,
     host: Option<PlayerHost>,
@@ -192,6 +194,8 @@ impl GamePane {
             studio: None,
             studio_when_ready: None,
             focus: cx.focus_handle(),
+            workspace_folder: None,
+            independent: false,
             folder: None,
             run: Run::NoGame,
             host: None,
@@ -834,8 +838,8 @@ impl Drop for GamePane {
 
 // ---------------------------------------------------------------- looks
 
-const BUTTON: f32 = 28.;
-const GLYPH: f32 = 15.;
+const BUTTON: f32 = 30.;
+const GLYPH: f32 = 17.;
 const CARD_RADIUS: f32 = 8.;
 
 pub(super) fn card(theme: &Theme) -> gpui::Div {
@@ -871,12 +875,15 @@ pub(super) fn button(
         .justify_center()
         .rounded(px(RADIUS_SM))
         .cursor_pointer()
+        .border_1()
+        .border_color(if on { theme.accent } else { gpui::transparent_black().into() })
         .when(on, |d| d.bg(theme.bg_active))
         .hover(move |s| s.bg(hover))
-        .child(icon(glyph).size(px(GLYPH)).text_color(if on {
-            theme.accent
-        } else {
-            theme.text_muted
+        .child(icon(glyph).size(px(GLYPH)).text_color(match glyph {
+            Icon::Play => theme.accent_green,
+            Icon::Stop => theme.danger,
+            _ if on => theme.accent,
+            _ => theme.text,
         }))
 }
 
@@ -969,7 +976,37 @@ impl GamePane {
                 )
                 .child(divider(theme));
         }
-        if !running && !self.standalone {
+        let width = self.area.get().map_or(0., |(b, _)| f32::from(b.size.width));
+        if !running && !self.standalone && width >= 270. {
+            for (id, glyph, side, tip) in [
+                (
+                    "quick-scene",
+                    Icon::SceneTree,
+                    Side::Scene,
+                    "Scene - Select and duplicate objects",
+                ),
+                (
+                    "quick-inspector",
+                    Icon::InspectFields,
+                    Side::Inspector,
+                    "Inspector - Edit the selected object",
+                ),
+                (
+                    "quick-library",
+                    Icon::AssetShelf,
+                    Side::Library,
+                    "Library - Drag a model into the scene",
+                ),
+            ] {
+                row = row.child(
+                    button(id, glyph, self.side == Some(side), theme)
+                        .tooltip(bhippi_ui::kit::tooltip(tip))
+                        .on_click(cx.listener(move |this, _, _, cx| this.toggle_panel(side, cx))),
+                );
+            }
+            row = row.child(divider(theme));
+        }
+        if !running && !self.standalone && (width < 270. || width >= 340.) {
             for (id, glyph, tip, paint) in [
                 ("game-model", Icon::Cube, "Model an asset", false),
                 ("game-paint", Icon::Palette, "Paint an asset", true),
@@ -1028,8 +1065,8 @@ impl GamePane {
                     })),
             )
             .child(
-                button("game-more", Icon::Ellipsis, self.more_menu || self.side.is_some(), theme)
-                    .tooltip(bhippi_ui::kit::tooltip("More"))
+                button("game-more", Icon::Ellipsis, self.more_menu, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Project folder, tools and panels"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.more_menu = !this.more_menu;
                         this.device_menu = false;
@@ -1060,26 +1097,31 @@ impl GamePane {
         own_presses(card(theme).id("game-device-menu").child(list))
     }
 
+    fn toggle_panel(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.device_menu = false;
+        self.side = if self.side == Some(side) { None } else { Some(side) };
+        self.more_menu = false;
+        self.library = None;
+        if self.side == Some(Side::Inspector) {
+            self.open_inspector(cx);
+        }
+        if self.side == Some(Side::Library) {
+            self.open_library(cx);
+        }
+        self.ask_tree(cx);
+        if self.side == Some(Side::Plan) {
+            self.reload_plan();
+            self.watch_plan(cx);
+        }
+        cx.notify();
+    }
+
     fn more_menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let row =
             |id: &'static str, glyph, label: &'static str, side: Side, cx: &mut Context<Self>| {
                 menu_row(id, glyph, label, self.side == Some(side), theme).on_click(cx.listener(
                     move |this, _, _, cx| {
-                        this.side = if this.side == Some(side) { None } else { Some(side) };
-                        this.more_menu = false;
-                        this.library = None;
-                        if this.side == Some(Side::Inspector) {
-                            this.open_inspector(cx);
-                        }
-                        if this.side == Some(Side::Library) {
-                            this.open_library(cx);
-                        }
-                        this.ask_tree(cx);
-                        if this.side == Some(Side::Plan) {
-                            this.reload_plan();
-                            this.watch_plan(cx);
-                        }
-                        cx.notify();
+                        this.toggle_panel(side, cx);
                     },
                 ))
             };
@@ -1090,10 +1132,34 @@ impl GamePane {
                     .flex_col()
                     .p(px(SPACE_XS))
                     .min_w(px(180.))
-                    .child(row("game-scene", Icon::Layers, "Scene", Side::Scene, cx))
-                    .child(row("game-inspector", Icon::List, "Inspector", Side::Inspector, cx))
+                    .when(self.run == Run::Stopped, |d| {
+                        d.child(div().w(px(224.)).child(self.folder_tools(theme, cx)))
+                            .child(
+                                menu_row("menu-model", Icon::Cube, "Model", false, theme).on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.more_menu = false;
+                                        this.open_studio(false, cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                menu_row("menu-paint", Icon::Palette, "Paint", false, theme)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.more_menu = false;
+                                        this.open_studio(true, cx);
+                                    })),
+                            )
+                    })
+                    .child(row("game-scene", Icon::SceneTree, "Scene", Side::Scene, cx))
+                    .child(row(
+                        "game-inspector",
+                        Icon::InspectFields,
+                        "Inspector",
+                        Side::Inspector,
+                        cx,
+                    ))
                     .child(row("game-plan", Icon::ListTodo, "Plan", Side::Plan, cx))
-                    .child(row("game-library", Icon::Cube, "Library", Side::Library, cx))
+                    .child(row("game-library", Icon::AssetShelf, "Library", Side::Library, cx))
                     .child(row("game-console", Icon::Terminal, "Console", Side::Console, cx))
                     .child(row("game-stats", Icon::Gauge, "Stats", Side::Stats, cx))
                     .child(div().h(px(1.)).my(px(SPACE_XS)).bg(theme.border))
@@ -1152,10 +1218,10 @@ impl GamePane {
         }
         let wide = if side == Side::Library { 324. } else { 300. };
         let (title, glyph) = match side {
-            Side::Scene => ("Scene", Icon::Layers),
-            Side::Inspector => ("Inspector", Icon::List),
+            Side::Scene => ("Scene", Icon::SceneTree),
+            Side::Inspector => ("Inspector", Icon::InspectFields),
             Side::Plan => ("Plan", Icon::ListTodo),
-            Side::Library => ("Library", Icon::Cube),
+            Side::Library => ("Library", Icon::AssetShelf),
             Side::Console => ("Console", Icon::Terminal),
             Side::Stats => ("Stats", Icon::Gauge),
         };
@@ -1446,6 +1512,88 @@ impl GamePane {
         body.into_any_element()
     }
 
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Open game folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            this.update_in(cx, |this, _, cx| {
+                this.independent = true;
+                this.switch_folder(Some(path), cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn switch_folder(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.more_menu = false;
+        self.device_menu = false;
+        self.side = None;
+        self.library = None;
+        if self.folder == path {
+            self.shut_down();
+            self.folder = None;
+            self.run = Run::NoGame;
+            self.frame = None;
+        }
+        self.set_folder(path, cx);
+        cx.notify();
+    }
+
+    fn folder_tools(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let path = self
+            .folder
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "Choose a folder".into());
+        div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .child(
+                button("pick-game-folder", Icon::FolderOpen, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip(
+                        "Open a game or choose a folder for a new one",
+                    ))
+                    .on_click(cx.listener(|this, _, window, cx| this.choose_folder(window, cx))),
+            )
+            .child(
+                div()
+                    .id("game-destination")
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(TEXT_UI))
+                    .text_color(theme.text_muted)
+                    .tooltip(bhippi_ui::kit::tooltip(path.clone()))
+                    .child(
+                        self.folder
+                            .as_deref()
+                            .and_then(Path::file_name)
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or(path),
+                    ),
+            )
+            .when(self.independent, |d| {
+                d.child(
+                    button("follow-workspace", Icon::Undo, false, theme)
+                        .tooltip(bhippi_ui::kit::tooltip("Return to the workspace folder"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.independent = false;
+                            this.switch_folder(this.workspace_folder.clone(), cx);
+                        })),
+                )
+            })
+    }
+
     /// A template tile: makes the project in this folder and loads it.
     fn template_tile(
         &self,
@@ -1453,18 +1601,27 @@ impl GamePane {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let daylight = t.key == "daylight";
+        let glyph = match t.key {
+            "daylight" => Icon::Daylight,
+            "runner" => Icon::Zap,
+            "physics-puzzle" => Icon::Cube,
+            "platformer" => Icon::Grid,
+            _ => Icon::Star,
+        };
         let hover = theme.bg_hover;
         div()
             .id(gpui::SharedString::from(format!("game-template-{}", t.key)))
             .min_w_0()
-            .p(px(SPACE_SM))
+            .p(px(12.))
             .flex()
             .flex_col()
-            .gap(px(2.))
+            .gap(px(6.))
             .rounded(px(RADIUS_SM))
             .border_1()
             .border_color(theme.border)
             .bg(theme.bg)
+            .when(daylight, |d| d.bg(theme.warn_soft).border_color(theme.warn))
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .tooltip(bhippi_ui::kit::tooltip(format!("Start from {} in this folder", t.name)))
@@ -1474,11 +1631,15 @@ impl GamePane {
                     .items_center()
                     .gap(px(SPACE_XS))
                     .child(
-                        icon(if t.two_d { Icon::Grid } else { Icon::Cube })
-                            .size(px(14.))
-                            .text_color(theme.accent),
+                        icon(glyph)
+                            .size(px(if daylight { 24. } else { 17. }))
+                            .text_color(if daylight { theme.warn } else { theme.accent }),
                     )
-                    .child(div().text_size(px(TEXT_UI)).text_color(theme.text).child(t.name))
+                    .child(div().text_size(px(TEXT_UI)).text_color(theme.text).child(if daylight {
+                        "Blank scene"
+                    } else {
+                        t.name
+                    }))
                     .child(div().flex_1())
                     .child(
                         div().text_size(px(10.)).text_color(theme.text_muted).child(if t.two_d {
@@ -1494,14 +1655,20 @@ impl GamePane {
                     .min_w_0()
                     .text_size(px(TEXT_META))
                     .text_color(theme.text_muted)
-                    .child(t.about),
+                    .child(match t.key {
+                        "runner" => "Switch lanes and jump over obstacles.",
+                        "physics-puzzle" => "Push boxes off a table with physics.",
+                        "platformer" => "Run and jump across a tile level.",
+                        "top-down" => "Explore and collect coins.",
+                        _ => t.about,
+                    }),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let Some(folder) = this.folder.clone() else { return };
-                match bhippi_game::templates::create(&folder, t.key) {
-                    Ok(_) => {
-                        this.run = Run::Stopped;
-                        this.reload_plan();
+                match bhippi_game::templates::create_in_folder(&folder, t.key) {
+                    Ok(root) => {
+                        this.independent = true;
+                        this.switch_folder(Some(root), cx);
                     }
                     Err(e) => this.run = Run::Failed(format!("{} {}", e.message, e.fix)),
                 }
@@ -1522,27 +1689,57 @@ impl GamePane {
             .children(
                 bhippi_game::templates::ALL
                     .iter()
+                    .filter(|t| t.key != "daylight")
                     .map(|t| self.template_tile(t, theme, cx).into_any_element())
                     .collect::<Vec<_>>(),
             );
-        div().id("game-empty").size_full().overflow_y_scroll().flex().items_center().justify_center().p(px(SPACE_MD)).child(
-            card(theme)
-                .flex_none()
-                .w_full()
-                .p(px(20.))
-                .max_w(px(420.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(SPACE_SM))
-                .child(icon(Icon::Gamepad).size(px(28.)).text_color(theme.accent))
-                .child(div().text_size(px(16.)).text_color(theme.text).child("No game here yet"))
-                .child(
-                    div().w_full().text_size(px(TEXT_UI)).text_color(theme.text_muted).text_center().child(
-                        "Describe a game in chat, or open a project folder that has a game.json. Or start from a template:",
-                    ),
-                )
-                .when(self.folder.is_some(), |c| c.child(tiles)),
+        let blank = bhippi_game::templates::find("daylight").expect("built-in daylight scene");
+        div().id("game-empty").size_full().overflow_y_scroll().p(px(SPACE_MD)).child(
+            div().w_full().min_h_full().flex().items_center().justify_center().child(
+                card(theme)
+                    .w_full()
+                    .max_w(px(484.))
+                    .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(SPACE_SM))
+                            .child(icon(Icon::Wireframe).size(px(22.)).text_color(theme.accent))
+                            .child(
+                                div().text_size(px(18.)).text_color(theme.text).child("New game"),
+                            ),
+                    )
+                    .child(self.folder_tools(theme, cx))
+                    .when(self.folder.is_none(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(TEXT_UI))
+                                .text_color(theme.text_muted)
+                                .child("Choose a folder to open a game or create a new scene."),
+                        )
+                    })
+                    .when(self.folder.is_some(), |d| {
+                        d.child(self.template_tile(blank, theme, cx))
+                            .child(
+                                div()
+                                    .mt(px(SPACE_XS))
+                                    .text_size(px(TEXT_UI))
+                                    .text_color(theme.text_muted)
+                                    .child("Playable examples"),
+                            )
+                            .child(tiles)
+                            .child(
+                                div()
+                                    .text_size(px(TEXT_META))
+                                    .text_color(theme.text_muted)
+                                    .child("Occupied folders get a separate game subfolder."),
+                            )
+                    }),
+            ),
         )
     }
 
@@ -1555,7 +1752,8 @@ impl GamePane {
                 .flex_col()
                 .items_center()
                 .gap(px(SPACE_SM))
-                .child(icon(Icon::Gamepad).size(px(28.)).text_color(theme.danger))
+                .child(icon(Icon::AlertTriangle).size(px(28.)).text_color(theme.danger))
+                .child(self.folder_tools(theme, cx))
                 .child(
                     div()
                         .text_size(px(16.))
@@ -1838,7 +2036,12 @@ impl super::Workspace {
     pub(super) fn game_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let pane = self.game_pane(cx);
         let folder = self.focused_chat_id().and_then(|id| self.chat_folder(&id));
-        pane.update(cx, |pane, cx| pane.set_folder(folder, cx));
+        pane.update(cx, |pane, cx| {
+            pane.workspace_folder = folder.clone();
+            if !pane.independent {
+                pane.set_folder(folder, cx);
+            }
+        });
         pane.into_any_element()
     }
 

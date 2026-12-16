@@ -12,7 +12,20 @@ pub struct Template {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-pub const ALL: [Template; 4] = [
+pub const ALL: [Template; 5] = [
+    Template {
+        key: "daylight",
+        name: "Daylight",
+        about: "Open ground, warm sunlight and a camera. Drag in your first model from Library.",
+        two_d: false,
+        files: &[
+            ("game.json", include_str!("../templates/daylight/game.json")),
+            ("scenes/main.scene.json", include_str!("../templates/daylight/scenes/main.scene.json")),
+            ("docs/README.md", include_str!("../templates/daylight/docs/README.md")),
+            ("scripts/camera.ts", include_str!("../templates/daylight/scripts/camera.ts")),
+            ("tests/daylight.test.ts", include_str!("../templates/daylight/tests/daylight.test.ts")),
+        ],
+    },
     Template {
         key: "runner",
         name: "Runner",

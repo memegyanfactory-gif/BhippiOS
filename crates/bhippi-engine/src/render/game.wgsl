@@ -37,7 +37,7 @@ struct Object {
     normal: mat4x4<f32>,
     color: vec4<f32>,       // linear RGBA
     material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
-    emissive: vec4<f32>,
+    emissive: vec4<f32>, // rgb glow, w enables the optional ground grid
     skin: vec4<u32>,        // x where its bones start in the palette
 }
 
@@ -269,6 +269,16 @@ fn soft_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     return mix(frame.sky_ground.rgb, overhead, n.y * 0.5 + 0.5) * frame.sky_top.w;
 }
 
+// Measure line width in pixels. Fade each axis separately before its
+// projected cells get small enough to shimmer near the horizon.
+fn grid_line(p: vec2<f32>) -> f32 {
+    let footprint = max(fwidth(p), vec2<f32>(0.00001));
+    let pixels = abs(fract(p + 0.5) - 0.5) / footprint;
+    let lines = (1.0 - smoothstep(vec2<f32>(0.05), vec2<f32>(1.05), pixels))
+              * (1.0 - smoothstep(vec2<f32>(0.08), vec2<f32>(0.35), footprint));
+    return max(lines.x, lines.y);
+}
+
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var n = normalize(in.normal);
@@ -278,7 +288,13 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if object.material.z > 0.5 {
         base *= textureSample(base_tex, base_sampler, in.uv);
     }
-    let albedo = base.rgb;
+    var albedo = base.rgb;
+    if object.emissive.w > 0.5 {
+        let minor = grid_line(in.world.xz);
+        let major = grid_line(in.world.xz * 0.2);
+        let fade = 1.0 - smoothstep(12.0, 42.0, distance(frame.camera_pos.xyz, in.world));
+        albedo *= 1.0 - fade * max(0.20 * minor, 0.36 * major);
+    }
     let mr = textureSample(metal_rough_tex, base_sampler, in.uv);
     let occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
     let glow = textureSample(emissive_tex, base_sampler, in.uv).rgb;

@@ -31,6 +31,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 | G4.3 transform history | Windows host tests and Game pane buttons and shortcuts checked 2026-12-16 | [unverified] Check Command+Z and Command+Shift+Z with viewport and text focus |
 | G4.4 inspector | Engine, host and pane tests passed. Typing, mesh swap and undo checked in the smoke window 2026-12-16 | [unverified] Check text fields, Escape and focus changes |
 | G4.5 to G4.10 scene tree, HUD editing, placing, Ask and prefabs | Player and pane tests passed. Every tool driven in the smoke window 2026-12-16 | [unverified] Check Command+D, Delete, dragging from Files and Library, and Retina HUD handles |
+| Game editor refresh | GPUI folder picker, Daylight scene and toolbar | [unverified] Check the folder dialog, pop-out and Metal daylight rendering on Mac |
 | G5.1 rig commands | CPU geometry and GLB export | [unverified] Run rig replay and export tests on Mac |
 | G4.11 following changes on disk, G5.5a animated characters | Engine, player and Khronos sample tests passed. Fox seen walking in the smoke window 2026-12-16 | [unverified] Check the bone storage buffer and 16-bit joint attributes on Metal |
 | CPU lighting prototype and CC0 model library | Probe and library tests passed 2026-12-16 | [unverified] |
@@ -246,6 +247,8 @@ Measured accuracy goes to §12 and to the engine plan §20.
 ---
 
 ## 10. Windows-only code register (keep current)
+
+The Game editor uses the GPUI folder picker and portable Rust file operations. No new Windows API is required.
 
 G5.1 rig operations and GLB binding use portable Rust and add no Windows APIs.
 

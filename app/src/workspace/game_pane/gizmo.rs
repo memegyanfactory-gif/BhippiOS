@@ -125,7 +125,7 @@ impl GamePane {
 
     pub(super) fn history_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let mut row = card(theme).flex().items_center().gap(px(SPACE_XS)).p(px(SPACE_XS));
-        let narrow = self.area.get().is_some_and(|(b, _)| f32::from(b.size.width) < 272.);
+        let narrow = self.area.get().is_some_and(|(b, _)| f32::from(b.size.width) < 450.);
         let idle = self.tools.drag.is_none() && !self.tools.waiting;
         for (id, glyph, redo, available, tip) in [
             ("scene-undo", Icon::Undo, false, self.tools.can_undo, "Undo scene edit (Ctrl+Z)"),
@@ -354,8 +354,8 @@ impl GamePane {
         let mut row = card(theme).flex().items_center().p(px(SPACE_XS)).gap(px(SPACE_XS));
         for (mode, id, icon, tip) in [
             (Tool::Move, "move", Icon::Move, "Move (W)"),
-            (Tool::Rotate, "rotate", Icon::Rotate, "Rotate (E)"),
-            (Tool::Scale, "scale", Icon::Maximize, "Scale (R)"),
+            (Tool::Rotate, "rotate", Icon::RotateObject, "Rotate (E)"),
+            (Tool::Scale, "scale", Icon::ScaleObject, "Scale (R)"),
         ] {
             row = row.child(
                 button(id, icon, mode == tool, theme)
@@ -370,7 +370,7 @@ impl GamePane {
         row = row
             .child(divider(theme))
             .child(
-                button("snap", Icon::Grid, !self.tools.free, theme)
+                button("snap", Icon::SnapMagnet, !self.tools.free, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Toggle snapping"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         window.focus(&this.focus);

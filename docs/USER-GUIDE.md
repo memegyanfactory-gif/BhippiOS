@@ -84,9 +84,13 @@ The title bar's icons open side panes on the right (two can stack; drag the divi
 
 ## Making games (Game pane)
 
-Bhippi has its own game engine. Open the **Game** pane from the top bar (the gamepad button); it plays the game in the folder of the chat in front.
+Open **Game** with the gamepad on the top bar. Use the pop-out button for a larger editing window. You can work without sending a chat message.
 
-- **Start a game:** describe it in chat ("a 2D platformer with coins"), or pick a template in the Game pane's empty state: Runner (3D), Topple (3D physics), Platformer (2D) or Coin Hunt (2D top-down).
+1. **Choose a folder.** The pane initially follows the workspace. Select the folder icon on the new game screen or in **More** while stopped. Choose an existing game folder to open it. The selected folder stays active when you change chats. Use the return arrow beside the folder to follow the workspace again.
+2. **Create a project.** Choose **Blank scene** for an open 3D stage or start with Runner, Topple, Platformer or Coin Hunt. An empty folder becomes the game root. In a folder containing other files the editor creates a separate subfolder, such as `daylight`. An existing subfolder with that name is preserved.
+3. **Build the scene.** Drag a model from **Library** onto the ground. Select it in **Scene**, then use W, E or R for move, rotate or scale. **Inspector** lets you enter exact values. Select Sun to change its light or Sky to edit the horizon. Edits save to the game folder. Undo with Ctrl+Z.
+4. **Preview.** Choose Play. In the blank scene, move with WASD or arrows and change height with Q/E. Stop returns to editing. On small windows, check **More** for tools that do not fit on the toolbar.
+
 - **Play:** the card at the top right has **Play**; while the game runs it shows **Pause**, **Step** (one frame) and **Stop**. Stop puts the scene back exactly as it was before you pressed Play. Keys, the mouse and touch reach the game when the picture has focus.
 - **Device:** the device button shapes the picture like a phone (portrait or landscape) or a tablet.
 - **More:** **Plan** (the game's plan with live ticks), **Console** (what scripts log, and errors), **Stats**, and **Export for Windows**.

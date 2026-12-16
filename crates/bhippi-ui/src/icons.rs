@@ -132,6 +132,13 @@ pub enum Icon {
     Devices,
     /// Turn the device on its side (the Mobile pane).
     Rotate,
+    Daylight,
+    AssetShelf,
+    InspectFields,
+    SceneTree,
+    SnapMagnet,
+    ScaleObject,
+    RotateObject,
     /// Run the project on the device (the Mobile pane).
     Play,
     /// A game controller: the Game pane.
@@ -226,7 +233,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 146] = [
+    pub const ALL: [Self; 153] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -322,6 +329,13 @@ impl Icon {
         Self::Smartphone,
         Self::Devices,
         Self::Rotate,
+        Self::Daylight,
+        Self::AssetShelf,
+        Self::InspectFields,
+        Self::SceneTree,
+        Self::SnapMagnet,
+        Self::ScaleObject,
+        Self::RotateObject,
         Self::Play,
         Self::Gamepad,
         Self::StepForward,
@@ -474,6 +488,13 @@ impl Icon {
             Self::Smartphone => "smartphone",
             Self::Devices => "devices",
             Self::Rotate => "rotate",
+            Self::Daylight => "daylight",
+            Self::AssetShelf => "asset-shelf",
+            Self::InspectFields => "inspect-fields",
+            Self::SceneTree => "scene-tree",
+            Self::SnapMagnet => "snap-magnet",
+            Self::ScaleObject => "scale-object",
+            Self::RotateObject => "rotate-object",
             Self::Play => "play",
             Self::Gamepad => "gamepad",
             Self::StepForward => "step-forward",
@@ -795,6 +816,27 @@ impl Icon {
             }
             Self::Camera => {
                 r#"<path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2.5h6L16.5 7h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.2"/>"#
+            }
+            Self::RotateObject => {
+                r#"<path d="M4 10a8 8 0 1 1 2 8M4 5v5h5"/><circle cx="12" cy="12" r="2"/>"#
+            }
+            Self::ScaleObject => {
+                r#"<rect x="3" y="12" width="9" height="9" rx="1.5"/><path d="M11 3h10v10M21 3 9 15M3 8V4a1 1 0 0 1 1-1h3m9 18h4a1 1 0 0 0 1-1v-3"/>"#
+            }
+            Self::SnapMagnet => {
+                r#"<path d="M4 4h5v10a3 3 0 0 0 6 0V4h5v10a8 8 0 0 1-16 0zM4 9h5m6 0h5"/>"#
+            }
+            Self::SceneTree => {
+                r#"<rect x="3" y="3" width="7" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="4" rx="1"/><rect x="13" y="17" width="8" height="4" rx="1"/><path d="M6 8v9a2 2 0 0 0 2 2h5m-7-7h7"/>"#
+            }
+            Self::InspectFields => {
+                r#"<path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>"#
+            }
+            Self::AssetShelf => {
+                r#"<path d="m4 7 8-4 8 4-8 4zM4 7v8l8 4 8-4V7m-8 4v8M2 17v3a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-3"/>"#
+            }
+            Self::Daylight => {
+                r#"<path d="M2 16h20M5 20h14M6 16a6 6 0 0 1 12 0M12 3v3M4 6l2 2m14-2-2 2M2 11l1.5.5M22 11l-1.5.5"/>"#
             }
             Self::Rotate => {
                 r#"<rect width="8" height="13" x="8" y="5.5" rx="2"/><path d="M4 13.5A8.5 8.5 0 0 0 9 20"/><path d="M5.6 19.6 9 20l.4-3.4"/><path d="M20 10.5A8.5 8.5 0 0 0 15 4"/><path d="M18.4 4.4 15 4l-.4 3.4"/>"#

@@ -80,6 +80,10 @@ Draws a model file or a built-in shape at the entity.
       "default": true,
       "type": "boolean"
     },
+    "ground_grid": {
+      "description": "One-metre world grid on a ground plane, with stronger lines every five metres.",
+      "type": "boolean"
+    },
     "model": {
       "description": "A model file relative to the project (`.glb`, `.gltf`, `.fbx`, `.obj`…).",
       "type": [

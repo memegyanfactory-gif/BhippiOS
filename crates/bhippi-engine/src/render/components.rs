@@ -47,6 +47,9 @@ pub struct MeshRenderer {
     pub primitive: Option<Primitive>,
     /// For primitives; models use their own materials unless `tint` is set.
     pub surface: Surface,
+    /// One-metre world grid on a ground plane, with stronger lines every five metres.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ground_grid: bool,
     /// Multiplies a model's own colours.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tint: Option<[f32; 4]>,
@@ -60,6 +63,7 @@ impl Default for MeshRenderer {
             model: None,
             primitive: Some(Primitive::Cube),
             surface: Surface::default(),
+            ground_grid: false,
             tint: None,
             cast_shadows: true,
             visible: true,

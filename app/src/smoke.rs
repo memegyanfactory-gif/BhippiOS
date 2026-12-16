@@ -869,9 +869,11 @@ pub fn run(
                                 readme[24] = "Line 24, also edited, and now long enough to run past the right edge of the pane, so it scrolls sideways (Shift+wheel) instead of being cut off.".into();
                                 let _ =
                                     std::fs::write(dir.join("README.md"), readme.join("\n") + "\n");
+                                if !show.starts_with("pane-game-daylight") {
                                 let _ = std::fs::write(dir.join("notes.txt"), "a new file\n");
                                 let _ = std::fs::create_dir_all(dir.join("src"));
                                 let _ = std::fs::write(dir.join("src").join("main.rs"), DEMO_RUST);
+                                }
                                 // `pane-diff-long`, `pane-files-long`: long names and lines.
                                 if show.ends_with("-long") {
                                     write_long_files(&dir);
@@ -881,7 +883,9 @@ pub fn run(
                                     let _ = std::fs::write(dir.join("GUIDE.md"), long_markdown(240));
                                 }
                                 // `pane-game-*` (not `-empty`): a small 3D game to play.
-                                if show.starts_with("pane-game") && show != "pane-game-empty" {
+                                if show.starts_with("pane-game-daylight") {
+                                    bhippi_game::templates::create(&dir, "daylight").expect("daylight demo");
+                                } else if show.starts_with("pane-game") && show != "pane-game-empty" {
                                     write_demo_game(&dir);
                                     if ["tree", "hud", "prefab"]
                                         .iter()

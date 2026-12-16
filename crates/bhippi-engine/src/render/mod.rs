@@ -1600,7 +1600,12 @@ impl GameRenderer {
                         normal: math::transpose(&math::invert(&world_m)),
                         color,
                         material: [s.metallic, s.roughness, 0.0, 0.0],
-                        emissive: [s.emissive[0], s.emissive[1], s.emissive[2], 0.0],
+                        emissive: [
+                            s.emissive[0],
+                            s.emissive[1],
+                            s.emissive[2],
+                            if mr.ground_grid && p == Primitive::Plane { 1. } else { 0. },
+                        ],
                         skin: [0; 4],
                     });
                     draws.push(Draw {

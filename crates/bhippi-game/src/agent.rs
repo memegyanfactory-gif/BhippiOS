@@ -587,8 +587,8 @@ impl GameTools {
             ),
             tool(
                 "game_template",
-                "Starts the game from a playable template in this chat's empty folder: runner (3D), physics-puzzle (3D), platformer (2D) or top-down (2D). Each has scripts, a HUD, a passing test and a docs page.",
-                json!({ "template": s("runner, physics-puzzle, platformer or top-down") }),
+                "Starts the game in this chat's empty folder: daylight (blank 3D scene), runner (3D), physics-puzzle (3D), platformer (2D) or top-down (2D). Each includes a test and a guide.",
+                json!({ "template": s("daylight, runner, physics-puzzle, platformer or top-down") }),
                 &["template"],
             ),
             tool(

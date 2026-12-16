@@ -11,6 +11,22 @@ pub fn find(key: &str) -> Option<&'static Template> {
     ALL.iter().find(|t| t.key == key)
 }
 
+/// The editor can start in a general workspace. Keep its unrelated files
+/// outside the game layout. Never reuse an existing child directory.
+pub fn create_in_folder(folder: &Path, key: &str) -> Result<std::path::PathBuf, EngineError> {
+    let template =
+        find(key).ok_or_else(|| EngineError::new("unknown_template", key, "Unknown template."))?;
+    let io = |e: std::io::Error| EngineError::new("write_failed", key, e.to_string());
+    let mut root = folder.to_owned();
+    if std::fs::read_dir(folder).map_err(io)?.next().is_some() {
+        root = folder.join(template.key);
+        std::fs::create_dir(&root)
+            .map_err(|e| io(e).fix("Choose another folder for the new game."))?;
+    }
+    create(&root, key)?;
+    Ok(root)
+}
+
 /// Writes the template into `root` (which must not hold a game yet) and
 /// returns the files written.
 pub fn create(root: &Path, key: &str) -> Result<Vec<String>, EngineError> {
@@ -23,6 +39,20 @@ pub fn create(root: &Path, key: &str) -> Result<Vec<String>, EngineError> {
     if root.join("game.json").exists() {
         return Err(EngineError::new("exists", "game.json", "This folder already has a game.")
             .fix("Use an empty folder for a template."));
+    }
+    // Check every destination before creating even the first file. The
+    // selected folder can contain work unrelated to this project.
+    for rel in
+        t.files.iter().map(|(rel, _)| *rel).chain(t.two_d.then_some("assets/tiles/tiles.png"))
+    {
+        if root
+            .join(rel)
+            .try_exists()
+            .map_err(|e| EngineError::new("read_failed", rel, e.to_string()))?
+        {
+            return Err(EngineError::new("exists", rel, format!("{rel} already exists."))
+                .fix("Choose an empty project folder."));
+        }
     }
     let mut written = Vec::new();
     for (rel, text) in t.files {
@@ -88,6 +118,32 @@ fn tiles() -> image::RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_project_keeps_unrelated_files_outside_the_game() {
+        let d = std::env::temp_dir().join(format!("manual-daylight-{}", std::process::id()));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("notes.txt"), "keep").unwrap();
+        let root = create_in_folder(&d, "daylight").unwrap();
+        assert_eq!(root, d.join("daylight"));
+        assert!(root.join("game.json").exists());
+        assert!(create_in_folder(&d, "daylight").is_err());
+        assert_eq!(std::fs::read_to_string(d.join("notes.txt")).unwrap(), "keep");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn daylight_refuses_an_existing_scene_before_writing() {
+        let d = std::env::temp_dir().join(format!("daylight-existing-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("scenes")).unwrap();
+        let scene = d.join("scenes/main.scene.json");
+        std::fs::write(&scene, "existing scene").unwrap();
+        assert_eq!(create(&d, "daylight").unwrap_err().code, "exists");
+        assert_eq!(std::fs::read_to_string(scene).unwrap(), "existing scene");
+        assert!(!d.join("game.json").exists());
+        assert!(!d.join("docs/README.md").exists());
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     /// Every template creates a project the validator finds clean.
     #[test]
