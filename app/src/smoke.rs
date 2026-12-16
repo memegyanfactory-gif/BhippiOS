@@ -317,10 +317,10 @@ pub fn run(
             std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if hold > 0 {
             let show = std::env::var("BHIPPI_SMOKE_SHOW").unwrap_or_default();
- let show=match show.as_str() {
- "model-block"|"paint-clay"=>format!("pane-game-{show}"),
- _=>show,
- };
+            let show = match show.as_str() {
+                "model-block" | "paint-clay" => format!("pane-game-{show}"),
+                _ => show,
+            };
             if show == "glass-settings" {
                 // Only the temporary smoke profile is changed.
                 let _ = crate::prefs::set(&store, crate::prefs::THEME_KEY, "custom");
