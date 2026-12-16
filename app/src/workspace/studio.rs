@@ -224,7 +224,8 @@ impl StudioView {
             },
             move |this, faces, _| {
                 if !paint {
-                    this.selected = faces.into_iter().take(1).collect();
+                    // The one that was inset, at the front.
+                    this.selected = faces.into_iter().filter(|f| *f == 2).collect();
                 }
             },
             cx,
@@ -419,6 +420,7 @@ impl StudioView {
                     Ok::<_, EngineError>(view.map(|view| {
                         let mut bgra = view.image.clone();
                         bgra.pixels_mut().for_each(|p| p.0.swap(0, 2));
+                        clear_rim(&mut bgra);
                         let frame = RenderImage::new(vec![image::Frame::new(bgra)]);
                         (Arc::new(view), Arc::new(frame))
                     }))
@@ -881,6 +883,7 @@ impl StudioView {
 
     fn stage(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (area, picture) = (self.area.clone(), self.picture.clone());
+        let view = cx.entity_id();
         let empty = self.facts.faces == 0 && !self.editing && !self.drawing;
         let hint = if self.paint {
             "Model something first, then paint it"
@@ -891,8 +894,8 @@ impl StudioView {
             .id("studio-stage")
             .track_focus(&self.focus)
             .flex_1()
-            .min_h_0()
-            .w_full()
+            .min_w_0()
+            .h_full()
             .relative()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::pressed))
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, _, cx| this.moved(e, cx)))
@@ -912,7 +915,8 @@ impl StudioView {
                     move |bounds, _, window, _| {
                         let now = Some((bounds, window.scale_factor()));
                         if area.replace(now) != now {
-                            window.refresh();
+                            // A refresh asked for while painting is ignored.
+                            window.on_next_frame(move |_, cx| cx.notify(view));
                         }
                         if let Some(picture) = picture {
                             let at = square(bounds);
@@ -921,7 +925,9 @@ impl StudioView {
                     },
                 )
                 .absolute()
-                .inset_0(),
+                .top_0()
+                .left_0()
+                .size_full(),
             )
             .when(empty, |d| {
                 d.child(
@@ -1011,6 +1017,17 @@ fn square(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     Bounds::new(origin, gpui::size(side, side))
 }
 
+/// Makes the outermost pixels clear: drawn larger while turning, they would
+/// mix with what lies beside the picture in the atlas and show as a line.
+fn clear_rim(picture: &mut image::RgbaImage) {
+    let (w, h) = picture.dimensions();
+    for (x, y, p) in picture.enumerate_pixels_mut() {
+        if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+            p.0[3] = 0;
+        }
+    }
+}
+
 fn fill(name: &str, c: [f32; 3], rough: f32) -> String {
     format!("layer_add_fill name={name} base_color={c:?} roughness={rough}")
 }
@@ -1049,7 +1066,8 @@ impl Render for StudioView {
             .gap(px(SPACE_XS))
             .child(self.top(&theme, cx))
             .child(tools)
-            .child(self.stage(&theme, cx))
+            // In a row of its own it grows to the width; all it holds floats.
+            .child(div().flex_1().min_h_0().flex().child(self.stage(&theme, cx)))
             .child(self.bottom(&theme))
             .when_some(self.menu, |d, menu| {
                 let top = if menu == Menu::Assets { 50. } else { 92. };

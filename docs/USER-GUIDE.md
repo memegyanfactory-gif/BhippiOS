@@ -101,11 +101,27 @@ The engine reference agents use is in `docs/engine/reference/` (made with `cargo
 
 ### Creating a prop in the Game pane
 
-Stop playback and select the cube. **Model** opens `assets/models/workpiece`. Add a block and a cylinder, then use Union to join them. The cylinder extends above the block. Undo removes the last command in the current mode. The box under the buttons takes any command an agent can use (for example `cylinder radius=0.3 depth=1.5`, or `layer_add_fill name=red base_color=[0.8,0.1,0.1]` in Paint); Enter runs it, and a command that is refused says why and changes nothing. For a second asset ask the agent to use a different basename with `model_run`.
+Stop the game and press the cube button in the Game pane. The editor opens on the project's first model, or on an empty one called `workpiece`. The name at the top left opens another model, or starts a new one: type its name and press Enter. The cross at the top right goes back to the scene.
 
-Switch to **Paint** with the palette. Unwrap the UVs, choose a fill and bake the maps. Each command updates the preview. The editable lists live in `.model.txt` and `.paint.txt` beside the exported `.glb`. Return to the scene with the grid button. Ask the agent to place the GLB with `mesh.model` or save it to the library.
+**Look around**: drag to turn the model, turn the wheel to zoom.
 
-Open **More > Library** to search by name or kind. The plus button copies an item into the project. Drag a model onto the viewport to add it at the origin of the start scene. If placement fails, check the imported files before retrying. Ask for `library_fetch` with a [Poly Haven](https://polyhaven.com) asset ID such as `rock_wall_02` and kind `texture` to fetch the 1K diffuse image. The item retains the source and CC0 licence.
+**Model** (the wireframe button):
+
+- Add a block, a cylinder or a ball. Each is a metre high and stands on the ground in the middle, already chosen, so the arrow keys move it.
+- Click a face to choose it, Shift-click to add or take away faces, double-click for the whole part, Esc for none.
+- The second group of tools works on the chosen faces: extrude, inset, bevel, raise, lower, delete. The number beside them is the step in metres. The arrow keys move the faces sideways, Page Up and Page Down up and down, Delete removes them.
+- Join makes one solid of overlapping parts, Mirror adds the mirror image, Smooth rounds the whole shape.
+
+**Paint** (the palette button):
+
+- Click a colour to fill the model, or the sparkles for a smart material such as worn metal. Unwrapping and baking happen by themselves when they are needed; the two buttons on the left do them again.
+- The layers are listed at the bottom left, the top one first. The eye hides a layer, the bin removes it.
+
+Undo (Ctrl+Z) takes back the last step of the mode you are in. The box at the bottom takes any command an agent can use, for example `cylinder radius=0.3 depth=1.5`, or `layer_set layer=clay opacity=0.5` in Paint. A refused command says why and changes nothing. What you do is kept as `.model.txt` and `.paint.txt` in `assets/models`, beside the `.glb` the game uses, so you and the agent can take turns on one model.
+
+Open **More > Library** to search by name or kind. The plus button copies an item into the project; drag a model onto the viewport to also put it in the start scene, at the origin. If that fails, the message says why.
+
+Ask for `library_fetch` with a [Poly Haven](https://polyhaven.com) asset ID to add a free (CC0) asset to your library: kind `model` (such as `boulder_01`), `texture` (such as `rock_wall_02`, with colour, normal, roughness, occlusion and height at 1K) or `hdri` (a sky for lighting, such as `studio_small_09`). The item keeps its source and licence. Scanned models are set on the ground; open edges or shared texture space are noted on the item, as scans often have them.
 
 For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit and export pictures. Ask for `engine_docs` topics `drawing`, `graphs` and `nodes` for examples.
 

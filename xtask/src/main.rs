@@ -135,6 +135,11 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
                     &format!("mcp_servers.bhippi-game.command={path}"),
                     "-c",
                     r#"mcp_servers.bhippi-game.args=["--game-mcp"]"#,
+                    // Nobody is there to ask: our own game tools are allowed,
+                    // as `--allowedTools` does for claude. Nothing else is.
+                    "-c",
+                    r#"mcp_servers.bhippi-game.default_tools_approval_mode="approve""#,
+                    "--skip-git-repo-check",
                     &prompt,
                 ]);
             }
@@ -169,6 +174,8 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
         }
         let status = command
             .current_dir(&dir)
+            // codex waits for more input for ever when this stays open.
+            .stdin(std::process::Stdio::null())
             .stdout(fs::File::create(dir.join("agent.log")).map_err(|e| e.to_string())?)
             .status();
         let minutes = started.elapsed().as_secs_f64() / 60.0;
