@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::world::EngineError;
 
+/// The load limit in percent, for the player (engine plan §5.6).
+pub const LOAD_LIMIT_ENV: &str = "BHIPPI_LOAD_LIMIT";
+
 /// How the player runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,6 +162,16 @@ pub enum Event {
     },
     Log {
         text: String,
+    },
+    /// How the player draws to stay under the load limit (said when it
+    /// changes): the GPU's load, all programs, in percent; pictures a second
+    /// at most; and the drawn size as a part of the asked one.
+    Load {
+        gpu: f32,
+        cap: f32,
+        scale: f32,
+        held: bool,
+        limit: u32,
     },
     /// Quitting.
     Bye,

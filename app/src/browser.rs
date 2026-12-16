@@ -131,6 +131,7 @@ fn start_mcp(
     let hub = core.hub();
     let vision_hub = core.hub();
     let computer_approvals = approvals.clone();
+    let round_cards = approvals.clone();
     // Other apps: listed, started, and run headless (asking first unless
     // the chat is in Bypass).
     let apps = bhippi_mcp::SystemApps::new(
@@ -196,6 +197,27 @@ fn start_mcp(
                 .with_library(crate::workspace::game_library::own_library())
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))
                 .with_chat_qa(Arc::new(crate::prefs::chat_qa_on))
+                .with_ask_round({
+                    let (cards, names) = (round_cards, names.clone());
+                    Arc::new(move |chat: &str, ask: bhippi_game::rounds::RoundAsk| {
+                        let (answer, words) = cards.show(
+                            bhippi_mcp::approvals::ApprovalPrompt {
+                                id: 0,
+                                chat_id: chat.into(),
+                                chat_name: names(chat).unwrap_or_default(),
+                                kind: bhippi_mcp::approvals::VISUAL_ROUND.into(),
+                                title: ask.title,
+                                detail: ask.note,
+                                pictures: ask.pictures,
+                            },
+                            bhippi_mcp::approvals::ASK_TIMEOUT,
+                        )?;
+                        Some(bhippi_game::rounds::RoundAnswer {
+                            good: answer != bhippi_mcp::approvals::ApprovalAnswer::Deny,
+                            words,
+                        })
+                    })
+                })
                 .with_reviewer({
                     let ops = review_ops.clone();
                     Arc::new(move |parent: &str, brief: String| {

@@ -725,7 +725,7 @@ pub const ENGINE_FRAME_CAP_CHOICES: [u32; 3] = [30, 60, 120];
 /// 1 standard (the default), 2 thorough (a fresh-context reviewer too).
 pub const GAME_QA_LEVEL_KEY: &str = "game.qa_level";
 pub const GAME_QA_LEVEL_DEFAULT: u32 = 1;
-pub const GAME_QA_LEVEL_CHOICES: [u32; 3] = [0, 1, 2];
+pub const GAME_QA_LEVEL_CHOICES: [u32; 4] = [0, 1, 2, 3];
 
 static LOAD_LIMIT: std::sync::atomic::AtomicU32 =
     std::sync::atomic::AtomicU32::new(ENGINE_LOAD_LIMIT_DEFAULT);
@@ -747,6 +747,7 @@ pub fn load_engine_prefs(store: &SharedStore) {
         pick(ENGINE_LOAD_LIMIT_KEY, &ENGINE_LOAD_LIMIT_CHOICES, ENGINE_LOAD_LIMIT_DEFAULT),
         std::sync::atomic::Ordering::Relaxed,
     );
+    bhippi_governor::set_limit(engine_load_limit());
     FRAME_CAP.store(
         pick(ENGINE_FRAME_CAP_KEY, &ENGINE_FRAME_CAP_CHOICES, ENGINE_FRAME_CAP_DEFAULT),
         std::sync::atomic::Ordering::Relaxed,

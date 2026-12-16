@@ -52,6 +52,8 @@ pub struct GameTools {
     assets: crate::asset_tools::AssetTools,
     /// `draw_run`.
     drawings: crate::draw_tools::DrawTools,
+    /// Shows the user a visual round and waits for the answer (QA level 3).
+    ask_round: Option<crate::rounds::AskRound>,
     /// The user's own library, for every project.
     library: Option<PathBuf>,
 }
@@ -59,7 +61,7 @@ pub struct GameTools {
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 37] = [
+const NAMES: [&str; 39] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -97,6 +99,8 @@ const NAMES: [&str; 37] = [
     "library_search",
     "library_add",
     "library_save",
+    "game_perf",
+    "game_visual_round",
 ];
 
 pub(crate) fn ok(v: Value) -> ToolOutput {
@@ -150,6 +154,7 @@ impl GameTools {
             assets: Default::default(),
             drawings: Default::default(),
             library: None,
+            ask_round: None,
         }
     }
 
@@ -182,6 +187,40 @@ impl GameTools {
     pub fn with_chat_qa(mut self, on: Arc<dyn Fn(&str) -> bool + Send + Sync>) -> Self {
         self.chat_qa = on;
         self
+    }
+
+    /// How a visual round asks the user (G3.24).
+    pub fn with_ask_round(mut self, ask: crate::rounds::AskRound) -> Self {
+        self.ask_round = Some(ask);
+        self
+    }
+
+    fn visual_round(
+        &self,
+        caller: &Caller,
+        root: &Path,
+        args: &Value,
+    ) -> Result<ToolOutput, EngineError> {
+        let text = |k: &str| args.get(k).and_then(Value::as_str);
+        let phase = need_str(args, "phase")?;
+        if !Ledger::load(root)?.plan.phases.iter().any(|p| p.id == phase) {
+            return Err(EngineError::new("no_phase", phase, "The plan has no such phase.")
+                .fix("Use a phase id from game_plan_read."));
+        }
+        let call = crate::rounds::Call {
+            phase,
+            after: text("after"),
+            before: text("before"),
+            reference: text("reference"),
+            note: text("note").unwrap_or_default(),
+            panels: args.get("panels").and_then(Value::as_u64).unwrap_or(1).clamp(1, 12) as u32,
+        };
+        let chat = caller.chat_id.as_deref().unwrap_or_default();
+        let (facts, sheet) = crate::rounds::run(root, chat, &call, self.ask_round.as_ref())?;
+        let mut out = ok(facts);
+        use base64::Engine as _;
+        out.content.push(json!({ "type": "image", "data": base64::engine::general_purpose::STANDARD.encode(crate::asset_tools::png(&sheet)?), "mimeType": "image/png" }));
+        Ok(out)
     }
 
     fn qa(&self, caller: &Caller, args: &Value) -> crate::gate::Qa {
@@ -352,6 +391,25 @@ impl GameTools {
                 &[],
             ),
             tool(
+                "game_visual_round",
+                "QA level 3: shows the user the picture after your change beside the one before and the reference, and waits for \"Good now\" or \"Improve further\" with their words. One call per round; the next round's `before` is this one's `after`. Without an answer the round stays open: call again with only `phase`.",
+                json!({
+                    "phase": s("The phase id"),
+                    "after": s("The picture as it is now (PNG or JPEG, relative to the project)"),
+                    "before": s("First round only: the picture before your change"),
+                    "reference": s("The picture to match; kept for later rounds"),
+                    "note": s("What changed, in one sentence"),
+                    "panels": { "type": "integer", "description": "Views side by side in both pictures (default 1)" }
+                }),
+                &["phase"],
+            ),
+            tool(
+                "game_perf",
+                "How busy this PC is and what still fits under the user's load limit: processor, memory, graphics card, video memory, the work running now and whether it is held back. Look before a big bake, export or render.",
+                json!({}),
+                &[],
+            ),
+            tool(
                 "game_components",
                 "Every component name the engine knows, with one line each.",
                 json!({}),
@@ -472,7 +530,13 @@ impl GameTools {
         if name.starts_with("picture_") {
             return self.picture(caller, name, args);
         }
+        if name == "game_perf" {
+            return Ok(crate::perf::report());
+        }
         let root = self.root(caller)?;
+        // Long work is listed, paced and can be stopped (G3.23).
+        let work = crate::perf::work_name(name, args).map(bhippi_governor::begin);
+        let _in = work.as_ref().map(bhippi_governor::Work::enter);
         if name.starts_with("graph_") {
             return self.graphs.call(&root, name, args);
         }
@@ -538,7 +602,19 @@ impl GameTools {
                     json!({ "written": written, "next": "Read docs/README.md, run game_test, then plan your changes." }),
                 ))
             }
+            "game_visual_round" => self.visual_round(caller, &root, args),
             "game_export" => {
+                if self.qa(caller, args).level >= 3 {
+                    let open = crate::gate::export_problems(&root)?;
+                    if !open.is_empty() {
+                        return Err(EngineError::new(
+                            "not_signed_off",
+                            "game.json",
+                            format!("QA is Strict, so this is not exported yet: {}.", open.join("; ")),
+                        )
+                        .fix("Finish what is named, or ask the user to lower the QA level in Settings."));
+                    }
+                }
                 let program = std::env::current_exe()
                     .map_err(|e| EngineError::new("export_failed", "", e.to_string()))?;
                 let out = args

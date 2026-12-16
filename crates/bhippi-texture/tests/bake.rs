@@ -443,3 +443,51 @@ fn how_long_a_1k_bake_takes() {
         set.missed
     );
 }
+
+/// C32, measured: a bake that takes every core stays at the load limit, and
+/// Stop ends it. Keeps the PC busy for some seconds:
+/// `cargo test -p bhippi-texture --release --test bake -- --ignored --nocapture stays_at`.
+#[test]
+#[ignore = "keeps the processor busy for some seconds"]
+fn a_bake_on_every_core_stays_at_the_load_limit() {
+    use std::time::{Duration, Instant};
+    bhippi_governor::set_limit(60);
+    let (low, high) = (sphere(24, 12), sphere(400, 250));
+    let map = unwrapped(&low, 2048, 8);
+    let o = BakeOptions {
+        resolution: 2048,
+        padding: 8,
+        antialias: 2,
+        ao_samples: 512,
+        ..Default::default()
+    };
+    let work = bhippi_governor::begin("Measured bake");
+    let watch = std::thread::spawn(|| {
+        let mut m = bhippi_governor::meter::Meter::default();
+        let (mut seen, start) = (Vec::new(), Instant::now());
+        while start.elapsed() < Duration::from_secs(12) {
+            std::thread::sleep(Duration::from_secs(1));
+            if let Some(l) = m.read(0) {
+                seen.push((l.cpu, l.own_cpu, l.memory()));
+            }
+        }
+        let w = &bhippi_governor::works()[0];
+        let held = bhippi_governor::held();
+        bhippi_governor::cancel(w.id);
+        (seen, held, w.progress)
+    });
+    let _in = work.enter();
+    let t = Instant::now();
+    let out = bake_one(&low, &map, Some(&high), None, &o);
+    let took = t.elapsed();
+    let (seen, held, progress) = watch.join().unwrap();
+    println!(
+        "limit 60 %: (all, ours, memory) each second {seen:.1?}; held {held}; {progress:?}; {took:?}; {}",
+        out.as_ref().map_or_else(|e| e.to_string(), |_| "finished".into())
+    );
+    let late: Vec<f32> = seen.iter().skip(3).map(|s| s.0).collect();
+    let mean = late.iter().sum::<f32>() / late.len() as f32;
+    assert!(held && mean <= 64.0 && mean > 40.0, "{mean}");
+    assert!(matches!(out, Err(BakeError::Stopped)), "Stop ended it");
+    bhippi_governor::set_limit(80);
+}

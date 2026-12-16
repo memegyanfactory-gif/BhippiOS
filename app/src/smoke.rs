@@ -81,6 +81,8 @@
 //!   `nodes-close`, `nodes-add`, `nodes-terrain`, `nodes-damaged` (the
 //!   Files pane on recipe graphs; `-window` after a name puts the pane in
 //!   its own window; see `workspace/picture_demo.rs`).
+//!   Load limit (engine plan G3.23): `load-card` (long work with Pause and
+//!   Stop), `pane-game-held` (a game held back, with its stats).
 //!   Draw editor (engine plan G3.21): `draw-sprite`, `draw-tiles`,
 //!   `draw-ground`, `draw-shape`, `draw-damaged` (`-window` as above).
 //!   First run (U9.7): `first-run` (no project: the start screen and the
@@ -1211,6 +1213,8 @@ pub fn run(
                     shell.open_settings(Section::General, cx);
                     shell.demo_settings_search("scroll", cx);
                 }
+                // Long work under the load limit (engine plan G3.23).
+                "load-card" => shell.load_card.update(cx, |c, cx| c.demo(cx)),
                 "palette" => shell.demo_palette("", window, cx),
                 "palette-query" => shell.demo_palette("mer", window, cx),
                 "focus-settings" => shell.open_settings(Section::General, cx),
@@ -1265,6 +1269,11 @@ pub fn run(
                 "apps-approval" => shell.demo_approval_card(cx),
                 // The card for sending: Deny and Allow once only.
                 "apps-approval-send" => shell.demo_send_card(cx),
+                // A game's visual round (engine plan G3.24).
+                "visual-round" => {
+                    let folder = data_dir.clone();
+                    shell.demo_round_card(&folder, cx);
+                }
                 // The Orchestrator's bar: just opened, and with a review.
                 "orchestrator-bar" => {
                     shell.demo_first_place();

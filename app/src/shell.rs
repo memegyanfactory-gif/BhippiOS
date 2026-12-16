@@ -11,6 +11,7 @@ pub mod computer;
 pub mod double_tap;
 pub mod global_ctrl;
 pub mod keys;
+pub mod load_card;
 mod motion;
 mod new_project;
 mod orch_bar;
@@ -145,6 +146,10 @@ pub struct Shell {
     /// Settings are open over the workspace.
     settings_open: bool,
     settings_fx: Presence,
+    /// Long work and the load limit (engine plan G3.23).
+    pub load_card: Entity<load_card::LoadCard>,
+    /// What the user writes on a visual round's card, with the card's id.
+    round_note: Option<(u64, Entity<bhippi_ui::TextInput>)>,
     settings: settings::SettingsState,
     projects_root: PathBuf,
     /// The New project dialog, while open.
@@ -290,6 +295,8 @@ impl Shell {
             app_active: true,
             settings_open: false,
             settings_fx: Presence::new(false, ms(200), ms(160)),
+            load_card: cx.new(load_card::LoadCard::new),
+            round_note: None,
             settings: settings::SettingsState::default(),
             projects_root: PathBuf::from(DEFAULT_PROJECTS_ROOT),
             new_project: None,
@@ -609,6 +616,7 @@ impl Render for Shell {
                 .into_any_element();
         }
         let phone_request = self.render_phone_request(cx);
+        self.make_round_note(cx);
         let approval_card = self.render_approval_card(cx);
         let title_bar = self.render_top_bar(&theme, window, cx);
         let new_project = self.render_new_project(&theme, cx);
@@ -676,6 +684,8 @@ impl Render for Shell {
             .children(new_project)
             .children(self.render_error(cx))
             .children(computer_strip)
+            // Long work: above the mascot's corner.
+            .child(div().absolute().right_0().bottom(px(64.)).child(self.load_card.clone()))
             .children(palette)
             .children(approval_card)
             .children(phone_request)

@@ -59,6 +59,65 @@ struct Player {
     renderer: Option<bhippi_engine::render::GameRenderer>,
     size: (u32, u32),
     dirty: bool,
+    /// Keeps the drawing under the load limit.
+    pace: Pace,
+}
+
+/// The GPU has no hard cap, so the game's drawing is steered (engine plan
+/// §5.6): a thread reads the GPU once a second while the game plays.
+struct Pace {
+    gpu: bhippi_governor::GpuPace,
+    limit: u32,
+    readings: Option<mpsc::Receiver<f32>>,
+    last_draw: Option<Instant>,
+}
+
+impl Pace {
+    fn new() -> Self {
+        let limit = std::env::var(bhippi_engine::control::LOAD_LIMIT_ENV)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(100);
+        Self { gpu: Default::default(), limit, readings: None, last_draw: None }
+    }
+
+    /// New readings while playing; a change to tell the host.
+    fn read(&mut self, playing: bool) -> Option<Event> {
+        if !playing || self.limit >= 100 {
+            // Ends the thread at its next reading.
+            self.readings = None;
+            return None;
+        }
+        let readings = self.readings.get_or_insert_with(|| {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let Some(mut gpu) = bhippi_governor::meter::GpuMeter::new() else { return };
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    let Some((all, _)) = gpu.read(&[]) else { return };
+                    if tx.send(all).is_err() {
+                        return;
+                    }
+                }
+            });
+            rx
+        });
+        let mut changed = None;
+        while let Ok(gpu) = readings.try_recv() {
+            let limit = bhippi_governor::tightened(self.limit, bhippi_governor::meter::power());
+            if self.gpu.read(gpu, limit) {
+                let (cap, scale) = (self.gpu.cap, self.gpu.scale);
+                changed = Some(Event::Load { gpu, cap, scale, held: self.gpu.held(), limit });
+            }
+        }
+        changed
+    }
+
+    /// Whether it is too early for the next picture.
+    fn wait(&self) -> bool {
+        self.gpu.cap < bhippi_governor::GpuPace::FULL
+            && self.last_draw.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0 / self.gpu.cap)
+    }
 }
 
 impl Player {
@@ -156,6 +215,8 @@ impl Player {
                 }
                 Command::Pause => {
                     self.game.as_mut().ok_or_else(no_game)?.playing = false;
+                    // The still picture is drawn at full size.
+                    self.dirty |= self.pace.gpu.held();
                     let s = self.state()?;
                     self.emit(&s);
                 }
@@ -291,6 +352,12 @@ impl Player {
         if !self.dirty || self.frames.is_none() {
             return;
         }
+        // A still picture is always drawn; while playing the next one comes soon.
+        let playing = self.game.as_ref().is_some_and(|g| g.playing);
+        if playing && self.pace.wait() {
+            return;
+        }
+        self.pace.last_draw = Some(Instant::now());
         let Some(game) = self.game.as_ref() else { return };
         self.dirty = false;
         if self.renderer.is_none() {
@@ -306,7 +373,8 @@ impl Player {
             }
         }
         let renderer = self.renderer.as_mut().expect("made above");
-        match game.rt.draw(renderer, self.size) {
+        let scale = if playing { self.pace.gpu.scale } else { 1.0 };
+        match game.rt.draw_scaled(renderer, self.size, scale) {
             Ok(f) => {
                 if let Some(w) = self.frames.as_mut() {
                     let _ = w.write(f.width, f.height, &f.bgra);
@@ -384,6 +452,7 @@ pub fn run(args: Vec<String>) {
         renderer: None,
         size: (1280, 720),
         dirty: false,
+        pace: Pace::new(),
     };
     player.emit(&Event::Ready { version: env!("CARGO_PKG_VERSION").into(), mode: player.mode });
     if mode == Mode::Standalone {
@@ -435,6 +504,9 @@ pub fn run(args: Vec<String>) {
             player.tick(now - last);
         }
         last = now;
+        if let Some(event) = player.pace.read(playing && player.frames.is_some()) {
+            player.emit(&event);
+        }
         player.draw();
         match next {
             Some(Some(line)) if line.trim().is_empty() => {}

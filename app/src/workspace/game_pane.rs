@@ -129,6 +129,11 @@ pub struct GamePane {
     shown_frames: u64,
     fps: f32,
     fps_mark: (Instant, u64),
+    /// How the player holds its drawing back: pictures a second, the drawn
+    /// size as a part, and the limit.
+    held: Option<(f32, f32, u32)>,
+    /// Smoke: what is shown as held stays.
+    held_demo: bool,
     ticking: bool,
     awake_until: Instant,
     /// `plan.json` as last read, and when the file was last changed.
@@ -169,6 +174,8 @@ impl GamePane {
             shown_frames: 0,
             fps: 0.0,
             fps_mark: (Instant::now(), 0),
+            held: None,
+            held_demo: false,
             ticking: false,
             awake_until: Instant::now(),
             plan: None,
@@ -225,6 +232,9 @@ impl GamePane {
         self.sent_size = None;
         self.ticking = false;
         self.loaded = false;
+        if !self.held_demo {
+            self.held = None;
+        }
     }
 
     fn log(&mut self, line: String) {
@@ -342,6 +352,9 @@ impl GamePane {
                 Event::State { frame, .. } => self.game_frame = frame,
                 Event::Stopped { .. } => self.game_frame = 0,
                 Event::Log { text } => self.log(text),
+                Event::Load { cap, scale, held, limit, .. } if !self.held_demo => {
+                    self.held = held.then_some((cap, scale, limit));
+                }
                 Event::Error { error } => {
                     self.log(format!("{}: {}", error.code, error.message));
                     if !self.loaded && error.code != "no_game" {
@@ -515,6 +528,11 @@ impl GamePane {
                     p.update(cx, |p, cx| p.choose("starter/chair", cx));
                 }
             }
+            "held" => {
+                self.demo("playing", cx);
+                (self.held, self.held_demo) = (Some((38., 1., 80)), true);
+                self.side = Some(Side::Stats);
+            }
             "console" => self.side = Some(Side::Console),
             "stats" => self.side = Some(Side::Stats),
             "playing-console" => {
@@ -633,6 +651,29 @@ impl GamePane {
     fn controls(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let running = matches!(self.run, Run::Playing | Run::Paused);
         let mut row = div().flex().items_center().p(px(SPACE_XS)).gap(px(2.));
+        if let Some((cap, scale, limit)) = self.held.filter(|_| self.run == Run::Playing) {
+            let mut how = format!("at most {cap:.0} pictures a second");
+            if scale < 1.0 {
+                how.push_str(&format!(", drawn at {:.0} % size", scale * 100.));
+            }
+            row = row
+                .child(
+                    div()
+                        .id("game-held")
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .px(px(SPACE_XS))
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(icon(Icon::Gauge).size(px(12.)).text_color(theme.text_muted))
+                        .child(format!("Held at {limit} %"))
+                        .tooltip(bhippi_ui::kit::tooltip(format!(
+                            "The graphics card is at your load limit, so the game is drawn gently: {how}. The game itself runs at full speed."
+                        ))),
+                )
+                .child(divider(theme));
+        }
         match self.run {
             Run::Playing => {
                 row = row.child(
@@ -861,6 +902,13 @@ impl GamePane {
                     .child(fact("Frame", self.game_frame.to_string(), theme))
                     .child(fact("Shown per second", format!("{:.0}", self.fps), theme))
                     .child(fact("Picture size", size, theme))
+                    .child(fact(
+                        "Held back",
+                        self.held.map_or("No".into(), |(cap, scale, _)| {
+                            format!("{cap:.0} a second, {:.0} % size", scale * 100.)
+                        }),
+                        theme,
+                    ))
                     .child(fact("Device", self.device.label().into(), theme))
                     .into_any_element()
             }

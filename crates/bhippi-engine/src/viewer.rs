@@ -1387,6 +1387,27 @@ fn vertices_of(
         .collect()
 }
 
+/// Textures with fewer pixels than this are made without asking for room.
+const LARGE_TEXTURE: u64 = 512 * 512;
+
+/// Video memory this process may still take under the load limit.
+fn video_room() -> u64 {
+    let limit = std::env::var(crate::control::LOAD_LIMIT_ENV)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(bhippi_governor::limit);
+    bhippi_governor::meter::video_memory().map_or(u64::MAX, |v| v.room(limit))
+}
+
+/// The largest levels to leave out so that the rest takes at most a quarter
+/// of `room` (others follow); the smallest level always stays.
+fn levels_to_skip(sizes: impl Iterator<Item = u64>, room: u64) -> usize {
+    let sizes: Vec<u64> = sizes.collect();
+    (0..sizes.len())
+        .find(|&k| sizes[k..].iter().sum::<u64>() <= room / 4)
+        .unwrap_or(sizes.len().saturating_sub(1))
+}
+
 /// A texture with its chain of half-size copies; `colour` is sRGB.
 pub(crate) fn upload_mipped(
     device: &wgpu::Device,
@@ -1416,6 +1437,11 @@ pub(crate) fn upload_mipped(
         }
         levels.push((nw, nh, next));
     }
+    // A full graphics card gets a smaller picture, not a failed one (§5.6).
+    let room = if width as u64 * height as u64 >= LARGE_TEXTURE { video_room() } else { u64::MAX };
+    let skip = levels_to_skip(levels.iter().map(|l| l.2.len() as u64), room);
+    levels.drain(..skip);
+    let (width, height) = (levels[0].0, levels[0].1);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("material map"),
         size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
@@ -1610,5 +1636,20 @@ mod tests {
         let tips = v.gizmo_tips();
         let centre = GIZMO_SIZE as f32 / 2.0;
         assert!(tips[1][1] < centre, "Y is drawn above the centre: {tips:?}");
+    }
+}
+
+#[cfg(test)]
+mod video_memory_tests {
+    use super::levels_to_skip;
+
+    #[test]
+    fn a_texture_shrinks_until_it_fits() {
+        // A 4096² texture with its mip levels.
+        let sizes = || (0..13u32).rev().map(|k| 4u64 << (2 * k));
+        assert_eq!(levels_to_skip(sizes(), u64::MAX), 0);
+        assert_eq!(levels_to_skip(sizes(), 400 << 20), 0);
+        assert_eq!(levels_to_skip(sizes(), 100 << 20), 1);
+        assert_eq!(levels_to_skip(sizes(), 0), 12, "one level always stays");
     }
 }

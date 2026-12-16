@@ -31,7 +31,12 @@ pub struct ApprovalPrompt {
     pub title: String,
     /// The command or action, as it will happen.
     pub detail: String,
+    /// Pictures to look at, with their labels (a game's visual round).
+    pub pictures: Vec<(String, std::path::PathBuf)>,
 }
+
+/// The kind of a card that asks for an opinion, not for leave.
+pub const VISUAL_ROUND: &str = "visual_round";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalAnswer {
@@ -43,7 +48,7 @@ pub enum ApprovalAnswer {
 
 struct Waiting {
     prompt: ApprovalPrompt,
-    reply: mpsc::Sender<ApprovalAnswer>,
+    reply: mpsc::Sender<(ApprovalAnswer, String)>,
 }
 
 #[derive(Default)]
@@ -105,26 +110,36 @@ impl Approvals {
         if !asks_every_time(kind) && self.always(chat_id, kind) {
             return true;
         }
+        let prompt = ApprovalPrompt {
+            id: 0,
+            chat_id: chat_id.into(),
+            chat_name: chat_name.into(),
+            kind: kind.into(),
+            title: title.into(),
+            detail: detail.into(),
+            pictures: Vec::new(),
+        };
+        self.show(prompt, timeout).is_some_and(|(a, _)| a != ApprovalAnswer::Deny)
+    }
+
+    /// Shows a card (its id is given here) and waits: the answer and what the
+    /// user wrote with it, or `None` when nobody answered within `timeout`.
+    pub fn show(
+        &self,
+        mut prompt: ApprovalPrompt,
+        timeout: Duration,
+    ) -> Option<(ApprovalAnswer, String)> {
         let (reply, answer) = mpsc::channel();
         let id = {
             let mut state = self.state();
             state.next += 1;
             let id = state.next;
-            state.waiting.push(Waiting {
-                prompt: ApprovalPrompt {
-                    id,
-                    chat_id: chat_id.into(),
-                    chat_name: chat_name.into(),
-                    kind: kind.into(),
-                    title: title.into(),
-                    detail: detail.into(),
-                },
-                reply,
-            });
+            prompt.id = id;
+            state.waiting.push(Waiting { prompt, reply });
             id
         };
         let _ = self.changes.try_send(());
-        let answer = answer.recv_timeout(timeout).unwrap_or(ApprovalAnswer::Deny);
+        let answer = answer.recv_timeout(timeout).ok();
         // Gone after an answer already; after a timeout, take it down.
         let removed = {
             let mut state = self.state();
@@ -135,11 +150,16 @@ impl Approvals {
         if removed {
             let _ = self.changes.try_send(());
         }
-        answer != ApprovalAnswer::Deny
+        answer
     }
 
     /// The user's answer to card `id`. False when it is no longer waiting.
     pub fn answer(&self, id: u64, answer: ApprovalAnswer) -> bool {
+        self.answer_with(id, answer, String::new())
+    }
+
+    /// As [`Self::answer`], with the user's own words.
+    pub fn answer_with(&self, id: u64, answer: ApprovalAnswer, words: String) -> bool {
         let waiting = {
             let mut state = self.state();
             let Some(at) = state.waiting.iter().position(|w| w.prompt.id == id) else {
@@ -151,7 +171,7 @@ impl Approvals {
             }
             waiting
         };
-        let _ = waiting.reply.send(answer);
+        let _ = waiting.reply.send((answer, words));
         let _ = self.changes.try_send(());
         true
     }

@@ -38,6 +38,9 @@ use crate::math::{Rng, V3, add, basis, cross, dot, len, lerp3, normalize, scale,
 use crate::surface::{SurfaceTri, surface};
 use crate::uv::UvMap;
 
+/// Points between two looks at the load limit.
+const BREATH: usize = 64;
+
 #[derive(Debug, Clone)]
 pub struct BakeOptions {
     pub resolution: u32,
@@ -147,6 +150,10 @@ pub enum BakeError {
     /// A high part's name matches no low part.
     NoLowPart(String),
     BadOption(&'static str),
+    /// More memory than the load limit leaves.
+    TooBig(String),
+    /// The user stopped it.
+    Stopped,
 }
 
 impl std::fmt::Display for BakeError {
@@ -156,6 +163,8 @@ impl std::fmt::Display for BakeError {
                 write!(f, "no_low_part: high part {n:?} matches no low part by name")
             }
             BakeError::BadOption(o) => write!(f, "out_of_range: {o}"),
+            BakeError::TooBig(why) => write!(f, "too_big: {why} Bake at a lower resolution."),
+            BakeError::Stopped => write!(f, "stopped: the user stopped this bake"),
         }
     }
 }
@@ -409,6 +418,13 @@ pub fn bake_parts(
     let radius = o.curvature_radius.unwrap_or(0.025 * len(extent));
 
     let (res, aa) = (o.resolution, o.antialias);
+    if bhippi_governor::current().is_some() {
+        // The sums, the maps and one point per sample.
+        let texels = u64::from(res) * u64::from(res);
+        let point = std::mem::size_of::<Point>() as u64;
+        let need = texels * (64 + 80 + u64::from(aa * aa) * point) + (1 << 20) * 64;
+        bhippi_governor::fits(need).map_err(BakeError::TooBig)?;
+    }
     let mut points: Vec<(usize, Vec<Point>)> = Vec::new();
     for (g, (tris, ..)) in lows.iter().enumerate() {
         let mut list = Vec::new();
@@ -421,12 +437,19 @@ pub fn bake_parts(
     }
 
     let mut sums = vec![[0.0f32; 16]; (res * res) as usize];
+    let all_points = points.iter().map(|p| p.1.len()).sum::<usize>();
+    let done = std::sync::atomic::AtomicUsize::new(0);
     for (g, list) in &points {
         let (tris, target, from_self) = &lows[*g];
-        let shade = |first: usize, part: &[Point]| -> Vec<[f32; 16]> {
+        let shade = |first: usize, part: &[Point]| -> Result<Vec<[f32; 16]>, BakeError> {
             part.iter()
                 .enumerate()
                 .map(|(i, p)| {
+                    if i.is_multiple_of(BREATH) {
+                        bhippi_governor::breathe().map_err(|_| BakeError::Stopped)?;
+                        let n = done.fetch_add(BREATH, std::sync::atomic::Ordering::Relaxed);
+                        bhippi_governor::progress(n, all_points);
+                    }
                     let key = o.seed
                         ^ (((*g as u64) << 48) | (first + i) as u64)
                             .wrapping_mul(0xD6E8_FEB8_6659_FD93);
@@ -434,33 +457,41 @@ pub fn bake_parts(
                     let t = &tris[p.tri as usize];
                     let own = from_self.then_some(p.tri as usize);
                     let ao_from = all.as_ref().unwrap_or(target);
-                    sample(target, ao_from, t, p.w, own, radius, (lo, extent), o, &mut rng)
+                    Ok(sample(target, ao_from, t, p.w, own, radius, (lo, extent), o, &mut rng))
                 })
                 .collect()
         };
-        let threads = o.threads.max(1) as usize;
+        let threads = bhippi_governor::threads(o.threads.max(1) as usize);
+        let work = bhippi_governor::current();
         // A million points at a time keeps large bakes small in memory.
         const PART: usize = 1 << 20;
         for (part, list) in list.chunks(PART).enumerate() {
             let first = part * PART;
             let size = list.len().div_ceil(threads).max(1);
             let values: Vec<[f32; 16]> = if threads == 1 || list.len() < 4096 {
-                shade(first, list)
+                shade(first, list)?
             } else {
                 std::thread::scope(|s| {
-                    let shade = &shade;
+                    let (shade, work) = (&shade, &work);
                     let jobs: Vec<_> = list
                         .chunks(size)
                         .enumerate()
-                        .map(|(i, c)| s.spawn(move || shade(first + i * size, c)))
-                        .collect();
-                    jobs.into_iter()
-                        .flat_map(|j| match j.join() {
-                            Ok(v) => v,
-                            Err(e) => std::panic::resume_unwind(e),
+                        .map(|(i, c)| {
+                            s.spawn(move || {
+                                let _in = work.as_ref().map(|w| w.enter());
+                                shade(first + i * size, c)
+                            })
                         })
-                        .collect()
-                })
+                        .collect();
+                    let mut all = Vec::with_capacity(list.len());
+                    for j in jobs {
+                        match j.join() {
+                            Ok(v) => all.extend(v?),
+                            Err(e) => std::panic::resume_unwind(e),
+                        }
+                    }
+                    Ok::<_, BakeError>(all)
+                })?
             };
             for (p, v) in list.iter().zip(values) {
                 let s = &mut sums[p.texel as usize];

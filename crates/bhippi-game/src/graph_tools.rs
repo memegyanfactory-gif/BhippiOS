@@ -88,7 +88,8 @@ impl GraphTools {
         };
         ev.base_dir = Some(file::base_dir_for(path));
         let out = f(&mut ev);
-        *last = Some((path.to_path_buf(), ev));
+        // With little memory left nothing is kept for later.
+        *last = (!bhippi_governor::memory_short()).then(|| (path.to_path_buf(), ev));
         out
     }
 

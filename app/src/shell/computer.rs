@@ -187,7 +187,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         if let Some(approvals) = &self.computer.approvals {
-            approvals.answer(id, answer);
+            let words = self.round_note.take().filter(|n| n.0 == id);
+            let words = words.map(|(_, f)| f.read(cx).text().trim().to_string());
+            approvals.answer_with(id, answer, words.unwrap_or_default());
             self.computer.pending = approvals.pending();
         }
         cx.notify();
@@ -280,6 +282,7 @@ impl Shell {
                 kind: "headless".into(),
                 title: "Saturn wants to run Blender headless".into(),
                 detail: r"blender.exe -b D:\Projects\Atlas\logo.blend -noaudio --python-exit-code 1 -P …\bhippi_cpu_only.py -o D:\Projects\Atlas\renders\logo_#### -f 1 -- --cycles-device CPU".into(),
+                pictures: Vec::new(),
             });
             self.computer.pending = approvals.pending();
         }
@@ -297,6 +300,7 @@ impl Shell {
                 kind: "send".into(),
                 title: "Saturn wants to send or post something".into(),
                 detail: "clicking button \"Send\" in \"Invoice for March\" (mail.exe)".into(),
+                pictures: Vec::new(),
             });
             self.computer.pending = approvals.pending();
         }
@@ -307,6 +311,9 @@ impl Shell {
     /// chat / Allow once, over the window while a tool call waits.
     pub(super) fn render_approval_card(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let prompt = self.computer.pending.first()?.clone();
+        if prompt.kind == bhippi_mcp::approvals::VISUAL_ROUND {
+            return Some(self.render_round_card(&prompt, cx));
+        }
         let theme = glass::theme();
         let more = self.computer.pending.len().saturating_sub(1);
         let id = prompt.id;
@@ -422,6 +429,170 @@ impl Shell {
                 .child(card)
                 .into_any_element(),
         )
+    }
+
+    /// A game's visual round (QA level 3): reference, before and after side
+    /// by side, a line for the user's words, and the two answers.
+    fn render_round_card(
+        &self,
+        prompt: &bhippi_mcp::approvals::ApprovalPrompt,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui::StyledImage as _;
+        let theme = glass::theme();
+        let id = prompt.id;
+        let views = prompt.pictures.iter().map(|(label, path)| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_SM))
+                .child(
+                    div().h(px(320.)).rounded(px(10.)).overflow_hidden().bg(theme.bg_hover).child(
+                        gpui::img(path.clone()).size_full().object_fit(gpui::ObjectFit::Contain),
+                    ),
+                )
+                .child(
+                    div()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .text_center()
+                        .child(label.clone()),
+                )
+        });
+        let card = div()
+            .id("round-card")
+            .occlude()
+            .w(px(340. * prompt.pictures.len().max(2) as f32))
+            .max_w(gpui::relative(0.94))
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_MD))
+            .p(px(18.))
+            .rounded(px(16.))
+            .bg(theme.bg)
+            .border_1()
+            .border_color(theme.window_border)
+            .shadow_lg()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(prompt.title.clone()),
+                    )
+                    .when(!prompt.detail.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(TEXT_META))
+                                .text_color(theme.text_muted)
+                                .child(prompt.detail.clone()),
+                        )
+                    }),
+            )
+            .child(div().flex().gap(px(SPACE_MD)).children(views))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .px(px(10.))
+                            .py(px(6.))
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.bg_hover)
+                            .children(
+                                self.round_note.as_ref().filter(|n| n.0 == id).map(|n| n.1.clone()),
+                            ),
+                    )
+                    .child(button("round-improve", "Improve further").on_click(cx.listener(
+                        move |this, _, _, cx| this.answer_approval(id, ApprovalAnswer::Deny, cx),
+                    )))
+                    .child(
+                        button("round-good", "Good now")
+                            .bg(theme.text)
+                            .text_color(theme.bg)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.answer_approval(id, ApprovalAnswer::Once, cx)
+                            })),
+                    ),
+            );
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(super::TITLE_BAR_HEIGHT + 48.))
+            .bg(rgba(0x00000055))
+            .child(card)
+            .into_any_element()
+    }
+
+    /// The line for the user's words belongs to the card in front.
+    pub(super) fn make_round_note(&mut self, cx: &mut Context<Self>) {
+        let round = self
+            .computer
+            .pending
+            .first()
+            .filter(|p| p.kind == bhippi_mcp::approvals::VISUAL_ROUND)
+            .map(|p| p.id);
+        if self.round_note.as_ref().map(|n| n.0) == round {
+            return;
+        }
+        self.round_note = round.map(|id| {
+            let field = cx.new(|cx| {
+                let mut f = bhippi_ui::TextInput::new(cx);
+                f.set_placeholder("What should be better? (optional)", cx);
+                f.set_max_lines(1, cx);
+                f
+            });
+            (id, field)
+        });
+    }
+
+    /// The smoke run: a made-up visual round (nobody waits on it).
+    pub fn demo_round_card(&mut self, folder: &std::path::Path, cx: &mut Context<Self>) {
+        let picture = |name: &str, hue: [u8; 3], wide: f32| {
+            let at = folder.join(format!("smoke-round-{name}.png"));
+            let img = image::RgbaImage::from_fn(480, 360, |x, y| {
+                let (dx, dy) = ((x as f32 - 240.) / wide, (y as f32 - 190.) / 110.);
+                let r = dx * dx + dy * dy;
+                let shade = if r < 1. { 1.1 - 0.5 * (dx + dy).max(0.) } else { 0.28 };
+                let c = if r < 1. { hue } else { [150, 160, 180] };
+                let [a, b, c] = c.map(|v| (v as f32 * shade).clamp(0., 255.) as u8);
+                image::Rgba([a, b, c, 255])
+            });
+            let _ = img.save(&at);
+            at
+        };
+        if let Some(approvals) = &self.computer.approvals {
+            approvals.demo(ApprovalPrompt {
+                id: 9_002,
+                chat_id: "demo".into(),
+                chat_name: "Saturn".into(),
+                kind: bhippi_mcp::approvals::VISUAL_ROUND.into(),
+                title: "P2: round 2. Good now, or improve further?".into(),
+                detail: "Warmer stone and a narrower base.".into(),
+                pictures: vec![
+                    ("Reference".into(), picture("reference", [214, 128, 72], 110.)),
+                    ("Before \u{b7} 61 of 100".into(), picture("before", [120, 130, 200], 170.)),
+                    ("After \u{b7} 93 of 100".into(), picture("after", [205, 122, 78], 118.)),
+                ],
+            });
+            self.computer.pending = approvals.pending();
+        }
+        cx.notify();
     }
 
     /// The in-window copy of the overlay (a green glow round the edges with

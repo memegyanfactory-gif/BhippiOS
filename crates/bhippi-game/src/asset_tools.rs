@@ -442,7 +442,7 @@ pub(crate) fn thumbnail(file: &Path, size: u32) -> Result<RgbaImage, EngineError
         .map_err(|e| EngineError::new("render_failed", shown, e))
 }
 
-fn png(img: &RgbaImage) -> Result<Vec<u8>, EngineError> {
+pub(crate) fn png(img: &RgbaImage) -> Result<Vec<u8>, EngineError> {
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| failed("", e))?;
     Ok(out.into_inner())
@@ -620,7 +620,7 @@ impl AssetTools {
         }
         let asset = Arc::new(asset);
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((place.base.clone(), asset.clone()));
+            (!bhippi_governor::memory_short()).then(|| (place.base.clone(), asset.clone()));
         Ok(asset)
     }
 

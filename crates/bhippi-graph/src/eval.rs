@@ -114,7 +114,13 @@ impl Evaluator {
         self.stats = Stats::default();
         self.cache.retain(|id, _| g.node(id).is_some());
         let mut keys: HashMap<String, u64> = HashMap::new();
-        for id in g.upstream_order(target) {
+        let order: Vec<String> = g.upstream_order(target);
+        for (done, id) in order.iter().cloned().enumerate() {
+            bhippi_governor::progress(done, order.len());
+            bhippi_governor::breathe().map_err(|e| {
+                GraphError::new("stopped", format!("node `{id}`"), e.to_string())
+                    .fix("What was computed is kept; run it again to go on.")
+            })?;
             let node = g.node(&id).expect("checked");
             let spec = spec(&node.kind).expect("checked");
             let mut key_text = format!("{}|{}|", node.kind, g.seed);

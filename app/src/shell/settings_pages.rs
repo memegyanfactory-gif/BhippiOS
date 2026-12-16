@@ -819,7 +819,8 @@ impl Shell {
                     "QA level",
                     "What runs when an agent ends a game phase. Gate only: the engine's checks. \
                      Standard: the agent also checks every requirement. Thorough: a second, \
-                     read-only reviewer must sign off too.",
+                     read-only reviewer must sign off too. Strict: you also see each round of \
+                     pictures and say when it is good; only then can the game be exported.",
                     choices(
                         "game-qa",
                         prefs::GAME_QA_LEVEL_CHOICES.map(|l| {
@@ -828,7 +829,8 @@ impl Shell {
                                 match l {
                                     0 => "Gate only".to_string(),
                                     1 => "Standard".to_string(),
-                                    _ => "Thorough".to_string(),
+                                    2 => "Thorough".to_string(),
+                                    _ => "Strict".to_string(),
                                 },
                             )
                         }),

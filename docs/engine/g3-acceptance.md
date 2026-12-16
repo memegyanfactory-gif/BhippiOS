@@ -32,7 +32,7 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 - [ ] C19 `picture_check` reports each of: nothing drawn, too dark, burnt out, subject cut off (edge named), too small, missing-texture pink, blends into the backdrop; and reports no problem on a well-lit, well-framed render on a flat or a graded studio backdrop.
 - [ ] C20 `picture_compare`: the same subject at another size, position and backdrop scores above 95; a different colour or outline scores lower and the worst part is named; sheets are compared view by view; on the owner's two real sheets of 2026-12-13 (scored 1/100 by him) the tool does not score above 60.
 - [ ] C21 Asset acceptance (G3.36): scene or shot work that uses an asset the user has not accepted is refused by the gate with the asset named, when the plan asks for acceptance.
-- [ ] C22 QA level 3: each visual round shows before and after beside the reference, asks the user, and records the answer; the round does not end without it.
+- [x] C22 QA level 3: each visual round shows before and after beside the reference, asks the user, and records the answer; the round does not end without it. — `bhippi-game` `rounds::tests::a_round_ends_only_with_the_users_answer`; card: smoke key `visual-round`.
 - [ ] C23 Model mode and Paint mode core tools work in the viewport (smoke keys `model-*`, `paint-*`, `draw-*`; *manual* look by the owner, rule 10 of `AGENTS.md`). — `draw-*` done (G3.21); `model-*` and `paint-*` wait for G3.13.
 
 ## Formats (G3.16–G3.19)
@@ -48,7 +48,7 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 - [x] C31 Library: packs with manifests (name, tags, thumbnail, triangles, size in metres, pivot, licence), search by name and tag, `library_search` and `library_add`; a pack with a missing licence or a missing file is refused. (2026-12-16: tests of `bhippi-game` `library::tests`, see G3.20)
 
 ## Load limit, bridge, benchmark, docs (G3.23, G3.26–G3.30)
-- [ ] C32 Load governor: a bake asked to use every core stays inside the set CPU and memory limits (measured); the "held at" note shows in the UI; `game_perf` reports it.
+- [x] C32 Load governor: a bake asked to use every core stays inside the set CPU and memory limits (measured); the "held at" note shows in the UI; `game_perf` reports it. — measured 2026-12-16: a bake at 60 % held the PC at 58–60 %, a bake too big for the memory left was refused (`bhippi-texture` `a_bake_on_every_core_stays_at_the_load_limit`); smoke key `load-card`; `bhippi-game` `perf::tests`.
 - [ ] C33 Blender bridge: `blender_run` works only when the user asked for Blender in their own words (or the setting is on), runs inside the load limit, CPU-only unless Settings allow the GPU, and its result passes the same asset gate.
 - [ ] C34 Environment modes and probe baking: `environment_set` and `lighting_bake` give the documented result on the test scene (golden images).
 - [ ] C35 GameBench has 20 briefs and scores from three providers.

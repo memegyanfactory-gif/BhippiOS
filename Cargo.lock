@@ -881,6 +881,7 @@ name = "bhippi-engine"
 version = "0.1.31"
 dependencies = [
  "bhippi-formats",
+ "bhippi-governor",
  "bhippi-graph",
  "bytemuck",
  "image",
@@ -998,6 +999,7 @@ name = "bhippi-graph"
 version = "0.1.31"
 dependencies = [
  "bhippi-geom",
+ "bhippi-governor",
  "image",
  "serde",
  "serde_json",
@@ -1093,6 +1095,7 @@ version = "0.1.31"
 dependencies = [
  "bhippi-engine",
  "bhippi-game",
+ "bhippi-governor",
  "serde_json",
 ]
 
@@ -1147,6 +1150,7 @@ dependencies = [
  "bevy_mikktspace",
  "bhippi-formats",
  "bhippi-geom",
+ "bhippi-governor",
  "exr",
  "glam 0.34.3",
  "obvhs",

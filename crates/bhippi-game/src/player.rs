@@ -41,7 +41,7 @@ impl PlayerOptions {
             prefix: Vec::new(),
             extra: Vec::new(),
             mode,
-            load_limit: Some(80),
+            load_limit: Some(bhippi_governor::limit()),
             env: Vec::new(),
             max_restarts: 3,
         }
@@ -88,6 +88,10 @@ fn start(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(limit) = options.load_limit {
+        // The player steers its drawing by it (the GPU has no hard cap).
+        process.env(bhippi_engine::control::LOAD_LIMIT_ENV, limit.to_string());
+    }
     for (k, v) in &options.env {
         process.env(k, v);
     }

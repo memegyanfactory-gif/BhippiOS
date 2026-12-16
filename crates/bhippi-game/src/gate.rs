@@ -182,7 +182,7 @@ pub fn game_test(
 /// What the QA level adds to the gate (engine plan §7.6).
 #[derive(Clone, Debug, Default)]
 pub struct Qa {
-    /// 0 gate only, 1 standard, 2 thorough.
+    /// 0 gate only, 1 standard, 2 thorough, 3 strict.
     pub level: u32,
     /// Level 1+: the agent's word on each requirement of the phase (id → how it is met).
     pub review: Option<serde_json::Map<String, serde_json::Value>>,
@@ -346,6 +346,15 @@ pub fn phase_check(
             problems,
         });
     }
+    // QA level 3: the user said the last visual round is good (G3.24).
+    if qa.level >= 3 {
+        let problems = crate::rounds::problems(root, phase);
+        items.push(Item {
+            check: "the user is content with the last visual round (QA level 3)".into(),
+            ok: problems.is_empty(),
+            problems,
+        });
+    }
     // Assets: shape, size, pivot, UVs, textures and budget, each by name (G3.15).
     let problems = crate::asset_gate::project_assets(root, &ledger.plan);
     items.push(Item {
@@ -361,6 +370,28 @@ pub fn phase_check(
     });
     let passed = items.iter().all(|i| i.ok);
     Ok(PhaseReport { phase: phase.into(), passed, items, tests })
+}
+
+/// What keeps a strict (QA level 3) game from being exported: a phase that
+/// has not passed, a missing reviewer, or a visual round without a yes.
+pub fn export_problems(root: &Path) -> Result<Vec<String>, EngineError> {
+    let ledger = Ledger::load(root)?;
+    let mut out = Vec::new();
+    for p in &ledger.plan.phases {
+        if p.status != Status::Passed {
+            out.push(format!("{}: the phase has not passed (game_phase_complete)", p.id));
+        }
+        let review = root.join("docs/evidence").join(format!("{}.review.json", p.id));
+        let signed = std::fs::read_to_string(review)
+            .ok()
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+            .is_some_and(|r| r["signed"] == true);
+        if !signed {
+            out.push(format!("{}: the reviewer has not signed off (game_review)", p.id));
+        }
+        out.extend(crate::rounds::problems(root, &p.id).iter().map(|r| format!("{}: {r}", p.id)));
+    }
+    Ok(out)
 }
 
 /// `game_phase_complete`: the check, and when it passes the phase and its

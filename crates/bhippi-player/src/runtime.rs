@@ -290,9 +290,26 @@ impl Runtime {
         renderer: &mut GameRenderer,
         size: (u32, u32),
     ) -> Result<bhippi_engine::render::Frame, String> {
+        self.draw_scaled(renderer, size, 1.0)
+    }
+
+    /// Draws at `scale` of the size each way. The HUD is laid out for the
+    /// full size first, so it covers the same part of the picture and the
+    /// pointer finds it where it is.
+    pub fn draw_scaled(
+        &self,
+        renderer: &mut GameRenderer,
+        size: (u32, u32),
+        scale: f32,
+    ) -> Result<bhippi_engine::render::Frame, String> {
         let sprites = self.particles.draw_list(&self.sim.world);
-        let hud = self.hud_layout(size);
-        renderer.render(&self.sim.world, &sprites, &hud, size.0, size.1)
+        let mut hud = self.hud_layout(size);
+        for p in &mut hud {
+            p.rect = p.rect.map(|v| v * scale);
+            p.font_size *= scale;
+        }
+        let part = |v: u32| ((v as f32 * scale).round() as u32).max(1);
+        renderer.render(&self.sim.world, &sprites, &hud, part(size.0), part(size.1))
     }
 
     /// The pointer over the viewport: HUD buttons first; true when the HUD took it.
