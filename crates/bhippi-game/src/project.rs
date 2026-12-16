@@ -323,6 +323,32 @@ mod tests {
         let baked = lighting(&root, file, &json!({}), true).unwrap();
         assert!(root.join(baked["baked"].as_str().unwrap()).is_file());
     }
+    /// G3.20b: a model dropped on the viewport joins the start scene at
+    /// the origin; anything else is refused and the scene stays as it was.
+    #[test]
+    fn a_dropped_model_joins_the_start_scene() {
+        let root = dir("drop");
+        create(&root, "Drop", "3d").unwrap();
+        crate::viewport_edit(&root, false, &["box position=[0,0,0.5] size=[1,1,1]"], false)
+            .unwrap();
+        let scene = root.join("scenes/main.scene.json");
+        let before = std::fs::read_to_string(&scene).unwrap();
+        assert_eq!(place_model(&root, "game.json").unwrap_err().code, "bad_model");
+        assert_eq!(place_model(&root, "assets/models/none.glb").unwrap_err().code, "bad_model");
+        assert_eq!(std::fs::read_to_string(&scene).unwrap(), before);
+        place_model(&root, "assets/models/workpiece.glb").unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&scene).unwrap()).unwrap();
+        let placed: Vec<&Value> = doc["entities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["components"]["mesh"]["model"] == "assets/models/workpiece.glb")
+            .collect();
+        assert_eq!(placed.len(), 1);
+        assert_eq!(placed[0]["name"], "workpiece");
+        std::fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn a_new_3d_project_loads_and_validates() {
         let d = dir("new");
