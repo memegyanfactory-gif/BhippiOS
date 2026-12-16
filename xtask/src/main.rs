@@ -20,7 +20,7 @@
 //!   file for AI agents (see `codemap`); `--check` fails when it is stale.
 //! - `engine-docs [--check]`: writes the agents' engine reference into
 //!   `docs/engine/reference/` from the engine itself (G2.25).
-//! - `gamebench [--provider claude] [--only <id>] [--program <exe>] [--score <folder> --brief <id>]`:
+//! - `gamebench [--provider claude|codex|gemini] [--only <id>] [--program <exe>] [--score <folder> --brief <id>]`:
 //!   runs the GameBench briefs with an agent CLI in fresh folders and scores them (G2.26).
 //! - `tools`: fetches the helper packages Bhippi embeds (the TypeScript 7
 //!   checker) into `target/tools/` and checks their SHA-256 (needs `npm`).
@@ -173,10 +173,11 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
             .status();
         let minutes = started.elapsed().as_secs_f64() / 60.0;
         let exit = status.map_err(|e| format!("could not start {exe}: {e}"))?;
-        if !exit.success() {
-            return Err(format!("{provider} failed on {}: {exit}", brief.id));
-        }
+        // What it left is scored either way, and the other briefs still run.
         let mut s = bhippi_game::bench::score(&player(), &dir, &brief.id);
+        if !exit.success() {
+            s.notes.push(format!("{provider} ended with {exit}; see agent.log"));
+        }
         s.notes.push(format!("{minutes:.1} min"));
         println!("   {} points", s.points);
         scores.push(s);

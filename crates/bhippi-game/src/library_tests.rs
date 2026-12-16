@@ -349,3 +349,59 @@ fn surface_recipes_are_visible_to_agents() {
         assert!(std::fs::read_to_string(dir.0.join(&files[0])).unwrap().contains("kind=flow"));
     }
 }
+
+/// G3.38, against the real site: `cargo test -p bhippi-game --lib poly_haven -- --ignored`.
+/// `BHIPPI_FETCH=<id>:<kind>` tries another asset.
+#[test]
+#[ignore = "downloads from polyhaven.com"]
+fn a_poly_haven_asset_arrives_with_its_source_and_licence() {
+    let root = std::env::temp_dir().join(format!("bhippi-fetch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let asked = std::env::var("BHIPPI_FETCH").unwrap_or_else(|_| "rock_wall_02:texture".into());
+    let (id, kind) = asked.split_once(':').unwrap();
+    let out = fetch_cc0(&root, id, kind).unwrap();
+    let facts: Value = serde_json::from_str(out.content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(facts["licence"], "CC0-1.0");
+    let manifest =
+        std::fs::read_to_string(project_dir(&root).join(OWN_PACK).join(MANIFEST)).unwrap();
+    assert!(manifest.contains("CC0-1.0"), "{manifest}");
+    assert!(manifest.contains(&format!("https://polyhaven.com/a/{id}")), "{manifest}");
+    println!("{facts}\n{manifest}");
+    // It goes into the project like any other item, with its credit.
+    let item = facts["item"].as_str().unwrap();
+    let added = said(&call(None, &root, "library_add", &json!({ "item": item })).unwrap());
+    println!("{added}");
+    if let Ok(to) = std::env::var("BHIPPI_SHOW") {
+        let pack = project_dir(&root).join(OWN_PACK).join(item.rsplit('/').next().unwrap());
+        std::fs::copy(pack.join("thumbnail.png"), Path::new(&to).join(format!("{id}.png")))
+            .unwrap();
+    }
+    assert!(std::fs::read_to_string(root.join("docs/credits.md")).unwrap().contains(id));
+    if kind == "texture" {
+        assert_eq!(added["maps"].as_object().unwrap().len(), 5, "{added}");
+    }
+    // A second time it is already there, and nothing is downloaded over it.
+    assert!(fetch_cc0(&root, id, kind).is_err());
+    assert!(fetch_cc0(&root, "../etc", "texture").is_err());
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn scan_sidecars_are_embedded_or_refused() {
+    let mut doc = json!({"buffers":[{"uri":"a.bin"}],"images":[{"uri":"textures/a.jpg"}]});
+    assert!(embed_scan(&mut doc.clone(), |_| Err("missing".into())).is_err());
+    embed_scan(&mut doc, |_| Ok(vec![1, 2, 3])).unwrap();
+    assert_eq!(doc["images"][0]["uri"], "data:image/jpeg;base64,AQID");
+    assert_eq!(doc["buffers"][0]["uri"], "data:application/octet-stream;base64,AQID");
+}
+
+#[test]
+fn a_scan_is_lifted_onto_the_ground() {
+    let mut doc =
+        json!({ "nodes": [{ "mesh": 0 }, { "mesh": 1 }], "scenes": [{ "nodes": [0, 1] }] });
+    lift(&mut doc, 0.25);
+    assert_eq!(doc["scenes"][0]["nodes"], json!([2]));
+    assert_eq!(doc["nodes"][2]["children"], json!([0, 1]));
+    assert_eq!(doc["nodes"][2]["translation"], json!([0.0, 0.25, 0.0]));
+}

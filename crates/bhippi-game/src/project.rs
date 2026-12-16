@@ -329,7 +329,9 @@ mod tests {
     fn a_dropped_model_joins_the_start_scene() {
         let root = dir("drop");
         create(&root, "Drop", "3d").unwrap();
-        crate::viewport_edit(&root, false, &["box position=[0,0,0.5] size=[1,1,1]"], false)
+        crate::studio::Studio::open(&root, "workpiece")
+            .unwrap()
+            .run(false, &["box position=[0,0,0.5] size=[1,1,1]".into()])
             .unwrap();
         let scene = root.join("scenes/main.scene.json");
         let before = std::fs::read_to_string(&scene).unwrap();

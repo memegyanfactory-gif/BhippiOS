@@ -91,6 +91,20 @@ fn shade(n: V3, v: V3, base: V3, rough: f32, metal: f32, ao: f32) -> V3 {
 /// Draws the mesh with the material, framed to fit. Three channels,
 /// display-encoded.
 pub fn preview(mesh: &Mesh, uv: &UvMap, set: &TextureSet, options: &PreviewOptions) -> Image {
+    preview_faces(mesh, uv, set, options).0
+}
+
+/// No face is drawn at this pixel (see [`preview_faces`]).
+pub const NO_FACE: u32 = u32::MAX;
+
+/// [`preview`], and the id of the face seen at each of its pixels, row by
+/// row: for picking faces and for drawing their edges in an editor.
+pub fn preview_faces(
+    mesh: &Mesh,
+    uv: &UvMap,
+    set: &TextureSet,
+    options: &PreviewOptions,
+) -> (Image, Vec<u32>) {
     const AA: u32 = 2;
     let side = options.size.max(1) * AA;
     let tris = surface(mesh, Some(uv), options.smooth_angle);
@@ -113,6 +127,7 @@ pub fn preview(mesh: &Mesh, uv: &UvMap, set: &TextureSet, options: &PreviewOptio
 
     let mut lit = Image::filled(side, side, &options.background.map(to_linear));
     let mut depth = vec![f32::MAX; (side * side) as usize];
+    let mut seen = vec![NO_FACE; (side * side) as usize];
     for t in &tris {
         // Distance in front of the eye, and the place on the screen.
         let view = t.pos.map(|p| {
@@ -132,6 +147,7 @@ pub fn preview(mesh: &Mesh, uv: &UvMap, set: &TextureSet, options: &PreviewOptio
                 return;
             }
             depth[i] = z;
+            seen[i] = t.face.0;
             let w = near.map(|v| v * z);
             let uv = [0, 1].map(|c| (0..3).map(|k| t.uv[k][c] * w[k]).sum::<f32>());
             let get = |c: Channel| set.get(c).sample(uv);
@@ -158,6 +174,7 @@ pub fn preview(mesh: &Mesh, uv: &UvMap, set: &TextureSet, options: &PreviewOptio
         });
     }
     let mut out = Image::new(options.size.max(1), options.size.max(1), 3);
+    let mut faces = Vec::with_capacity((out.width * out.height) as usize);
     for y in 0..out.height {
         for x in 0..out.width {
             let mut sum = [0.0; 3];
@@ -166,7 +183,8 @@ pub fn preview(mesh: &Mesh, uv: &UvMap, set: &TextureSet, options: &PreviewOptio
                 sum = add(sum, [p[0], p[1], p[2]]);
             }
             out.set(x, y, &sum.map(|c| to_display(c / (AA * AA) as f32)));
+            faces.push(seen[(y * AA * side + x * AA) as usize]);
         }
     }
-    out
+    (out, faces)
 }

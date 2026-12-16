@@ -119,6 +119,7 @@ mod tests {
                 source: Some("the owner's base meshes".into()),
                 height_m: Some(height),
                 parts: parts.into_iter().map(String::from).collect(),
+                scan: false,
             };
             let local = file.rsplit('/').next().unwrap();
             std::fs::copy(from.join(file), root.join(local)).unwrap();

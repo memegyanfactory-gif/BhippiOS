@@ -4,7 +4,6 @@
 pub mod agent;
 pub mod asset_gate;
 mod asset_tools;
-pub use asset_tools::viewport_edit;
 mod base_mesh;
 pub mod bench;
 pub mod docs;
@@ -22,6 +21,7 @@ pub mod player;
 pub mod project;
 pub mod rounds;
 pub mod stdio;
+pub mod studio;
 pub mod templates;
 pub mod tools;
 pub mod typecheck;

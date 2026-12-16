@@ -133,7 +133,7 @@ fn upright(mesh: &Mesh) -> Mesh {
 
 /// Where an asset's files are.
 #[derive(Clone)]
-struct Place {
+pub(crate) struct Place {
     /// `assets/models/chair`, as the agent names it.
     shown: String,
     base: PathBuf,
@@ -141,13 +141,13 @@ struct Place {
 
 impl Place {
     /// `None` when `file` is not one of an asset's files.
-    fn of(root: &Path, file: &str) -> Result<Option<Self>, EngineError> {
+    pub(crate) fn of(root: &Path, file: &str) -> Result<Option<Self>, EngineError> {
         let stem = [MODEL, PAINT, ".glb"].iter().find_map(|s| file.strip_suffix(s));
         let Some(stem) = stem else { return Ok(None) };
         let place = Self { shown: stem.replace('\\', "/"), base: inside(root, stem)? };
         Ok(Some(place))
     }
-    fn shown(&self, suffix: &str) -> String {
+    pub(crate) fn shown(&self, suffix: &str) -> String {
         format!("{}{suffix}", self.shown)
     }
     fn path(&self, suffix: &str) -> PathBuf {
@@ -158,7 +158,7 @@ impl Place {
     fn name(&self) -> &str {
         self.shown.rsplit('/').next().unwrap_or(&self.shown)
     }
-    fn read(&self, suffix: &str) -> Result<Option<String>, EngineError> {
+    pub(crate) fn read(&self, suffix: &str) -> Result<Option<String>, EngineError> {
         match std::fs::read_to_string(self.path(suffix)) {
             Ok(t) => Ok(Some(t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -168,21 +168,21 @@ impl Place {
 }
 
 /// An asset rebuilt from its lists.
-struct Asset {
+pub(crate) struct Asset {
     /// The two lists it came from.
     text: (String, String),
     /// The mesh the list starts on (`base_mesh`); empty for most.
     base: String,
-    history: History,
+    pub(crate) history: History,
     /// Y up.
-    mesh: Mesh,
-    paint: Option<Paint>,
+    pub(crate) mesh: Mesh,
+    pub(crate) paint: Option<Paint>,
     /// Why the paint list no longer fits the mesh.
-    problem: Option<EngineError>,
+    pub(crate) problem: Option<EngineError>,
 }
 
-struct Paint {
-    doc: TextureDoc,
+pub(crate) struct Paint {
+    pub(crate) doc: TextureDoc,
     resolution: u32,
     /// `None` without UVs or layers.
     set: Option<TextureSet>,
@@ -213,7 +213,7 @@ fn resolution_of(text: &str) -> u32 {
 }
 
 /// The steps of a list: its lines that are commands.
-fn steps(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn steps(text: &str) -> impl Iterator<Item = &str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
@@ -247,7 +247,7 @@ impl Asset {
         Self { text, base, history, mesh, paint, problem }
     }
 
-    fn set(&self) -> Option<(&UvMap, &TextureSet)> {
+    pub(crate) fn set(&self) -> Option<(&UvMap, &TextureSet)> {
         let p = self.paint.as_ref()?;
         Some((p.doc.uv()?, p.set.as_ref()?))
     }
@@ -293,15 +293,11 @@ impl Asset {
     /// One picture a view, side by side, all at one scale.
     fn picture(&self, views: &[Shot], size: u32, shades: [f32; 2]) -> RgbaImage {
         let plain;
-        let blank;
         let (uv, set) = match self.set() {
             Some(p) => p,
             None => {
-                let mut grey = TextureSet::new(1);
-                grey.get_mut(Channel::BaseColor).set(0, 0, &[0.66, 0.67, 0.7]);
-                grey.get_mut(Channel::Roughness).set(0, 0, &[0.75]);
-                (plain, blank) = (no_uvs(&self.mesh), grey);
-                (&plain, &blank)
+                plain = plain_clay(&self.mesh);
+                (&plain.0, &plain.1)
             }
         };
         let drawn = on_a_readable_backdrop(views, shades, |(name, yaw, pitch), shade| {
@@ -360,8 +356,16 @@ fn on_a_readable_backdrop<E>(
     Ok(row(out.into_iter()))
 }
 
-fn to8(v: f32) -> u8 {
+pub(crate) fn to8(v: f32) -> u8 {
     (v * 255.0).round() as u8
+}
+
+/// What a mesh without paint is drawn in.
+pub(crate) fn plain_clay(mesh: &Mesh) -> (UvMap, TextureSet) {
+    let mut grey = TextureSet::new(1);
+    grey.get_mut(Channel::BaseColor).set(0, 0, &[0.66, 0.67, 0.7]);
+    grey.get_mut(Channel::Roughness).set(0, 0, &[0.75]);
+    (no_uvs(mesh), grey)
 }
 
 /// UVs that are all 0: for a mesh of one plain colour.
@@ -579,35 +583,8 @@ fn flag(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// Apply an editor action to the same command lists used by the agent.
-/// An empty action only previews the current file.
-pub fn viewport_edit(
-    root: &Path,
-    paint: bool,
-    commands: &[&str],
-    undo: bool,
-) -> Result<(RgbaImage, u64), String> {
-    use base64::Engine as _;
-    let (tool, suffix) = if paint { ("paint_run", PAINT) } else { ("model_run", MODEL) };
-    let file = format!("assets/models/workpiece{suffix}");
-    let mut args = json!({"file":file,"commands":commands,"dry_run":commands.is_empty() && !undo});
-    if paint && !root.join(&file).exists() {
-        args["resolution"] = json!(256);
-    }
-    if undo {
-        let text = std::fs::read_to_string(root.join(&file)).map_err(|e| e.to_string())?;
-        args["keep_steps"] = json!(steps(&text).count().checked_sub(1).ok_or("Nothing to undo")?);
-    }
-    let out = AssetTools::default().call(root, tool, &args).map_err(|e| e.to_string())?;
-    let info: Value = serde_json::from_str(out.content[0]["text"].as_str().unwrap_or_default())
-        .map_err(|e| e.to_string())?;
-    let data = out.content.get(1).and_then(|v| v["data"].as_str()).ok_or("No preview")?;
-    let png = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
-    Ok((
-        image::load_from_memory(&png).map_err(|e| e.to_string())?.into_rgba8(),
-        info["steps"].as_u64().unwrap_or_default(),
-    ))
-}
+/// Set by the editor, which draws its own view (`studio`).
+pub(crate) const NO_PICTURE: &str = "no_picture";
 
 /// The tools, with the last asset kept so a look after a change is quick.
 #[derive(Default)]
@@ -638,7 +615,7 @@ impl AssetTools {
     }
 
     /// The asset as its files are now, or `None` when it has no mesh list.
-    fn load(&self, place: &Place) -> Result<Option<Arc<Asset>>, EngineError> {
+    pub(crate) fn load(&self, place: &Place) -> Result<Option<Arc<Asset>>, EngineError> {
         let Some(model) = place.read(MODEL)? else { return Ok(None) };
         let text = (model, place.read(PAINT)?.unwrap_or_default());
         let base = place.read(BASE)?.unwrap_or_default();
@@ -741,7 +718,7 @@ impl AssetTools {
             report["paint_problem"] = p.to_json()["error"].clone();
         }
         let mut out = ok(report);
-        self.add_picture(&mut out, place, &asset)?;
+        self.add_picture(&mut out, place, &asset, !flag(args, NO_PICTURE))?;
         Ok(out)
     }
 
@@ -842,7 +819,7 @@ impl AssetTools {
                 .collect();
         }
         let mut out = ok(report);
-        self.add_picture(&mut out, place, &next)?;
+        self.add_picture(&mut out, place, &next, !flag(args, NO_PICTURE))?;
         Ok(out)
     }
 
@@ -851,8 +828,9 @@ impl AssetTools {
         out: &mut ToolOutput,
         place: &Place,
         asset: &Asset,
+        picture: bool,
     ) -> Result<(), EngineError> {
-        if asset.mesh.face_count() == 0 {
+        if !picture || asset.mesh.face_count() == 0 {
             return Ok(());
         }
         let caption = caption(place.name(), &VIEWS[..1], asset.set().is_some());
@@ -911,7 +889,7 @@ impl AssetTools {
             report["gate"] = json!(check);
         }
         let mut out = ok(report);
-        self.add_picture(&mut out, place, &asset)?;
+        self.add_picture(&mut out, place, &asset, !flag(args, NO_PICTURE))?;
         Ok(out)
     }
 
@@ -1075,28 +1053,6 @@ mod tests {
         let data = o.content[1]["data"].as_str().unwrap();
         let png = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
         image::load_from_memory(&png).unwrap().to_rgba8()
-    }
-
-    #[test]
-    fn viewport_reopens_and_undoes_fill() {
-        let d = Dir::new("viewport");
-        viewport_edit(&d.0, false, &["box position=[0,0,0.5] size=[1,1,1]"], false).unwrap();
-        assert_eq!(
-            viewport_edit(
-                &d.0,
-                true,
-                &[
-                    "uv_unwrap resolution=256",
-                    "layer_add_fill name=clay base_color=[0.7,0.2,0.1] roughness=0.6"
-                ],
-                false
-            )
-            .unwrap()
-            .1,
-            2
-        );
-        assert_eq!(viewport_edit(&d.0, true, &[], true).unwrap().1, 1);
-        assert_eq!(viewport_edit(&d.0, false, &[], false).unwrap().1, 1);
     }
 
     const STOOL: [&str; 5] = [
