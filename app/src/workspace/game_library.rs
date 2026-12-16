@@ -26,6 +26,15 @@ const KINDS: [(Option<ItemKind>, Icon, &str); 4] = [
     (Some(ItemKind::Texture), Icon::FileImage, "Textures"),
 ];
 
+/// A model on its way from the panel to the viewport: its full id.
+#[derive(Clone)]
+pub(super) struct LibraryDrag(pub String);
+impl Render for LibraryDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(icon(Icon::Cube).size(px(24.))).child(self.0.clone())
+    }
+}
+
 /// Packs as read, with a picture for each item by its full id.
 struct Shelf {
     library: Library,
@@ -104,17 +113,28 @@ impl LibraryPanel {
 
     /// Copies the chosen item into the project, off the UI thread: a model
     /// kept as its recipe is made first.
-    fn add(&mut self, id: String, cx: &mut Context<Self>) {
+    pub(super) fn add(&mut self, id: String, place: bool, cx: &mut Context<Self>) {
         let (Some(root), Some(shelf)) = (self.folder.clone(), self.shelf.clone()) else { return };
         if matches!(self.note, Some(Note::Adding)) {
             return;
         }
+        self.chosen = Some(id.clone());
         self.note = Some(Note::Adding);
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let done =
-                cx.background_spawn(async move { add_free(&root, &shelf.library, &id) }).await;
+            let done = cx
+                .background_spawn(async move {
+                    let file = add_free(&root, &shelf.library, &id)?;
+                    if place {
+                        bhippi_game::project::place_model(&root, &file)?;
+                    }
+                    Ok::<_, bhippi_engine::world::EngineError>(file)
+                })
+                .await;
             let _ = this.update(cx, |this, cx| {
+                if place && done.is_ok() {
+                    cx.emit(Placed);
+                }
                 this.note = Some(match done {
                     Ok(file) => Note::Added(file),
                     Err(e) => Note::Failed(format!("{} {}", e.message, e.fix)),
@@ -243,6 +263,11 @@ impl LibraryPanel {
                             .truncate()
                             .child(i.name.clone()),
                     )
+                    .when(i.kind == ItemKind::Model, |d| {
+                        d.on_drag(LibraryDrag(id.clone()), |drag, _, _, cx| {
+                            cx.new(|_| drag.clone())
+                        })
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| this.choose(&id, cx)))
             }),
         );
@@ -285,7 +310,7 @@ impl LibraryPanel {
                 "Open a project to add it"
             }))
             .when(can_add, |b| {
-                b.on_click(cx.listener(move |this, _, _, cx| this.add(id.clone(), cx)))
+                b.on_click(cx.listener(move |this, _, _, cx| this.add(id.clone(), false, cx)))
             });
         let note = self.note.as_ref().map(|n| {
             let (glyph, color, text) = match n {
@@ -380,6 +405,11 @@ fn add_free(
     }
     library::add(root, pack, item, &name).map(|f| f.into_iter().next().unwrap_or_default())
 }
+
+/// A model was put in the start scene.
+pub struct Placed;
+
+impl gpui::EventEmitter<Placed> for LibraryPanel {}
 
 impl Render for LibraryPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

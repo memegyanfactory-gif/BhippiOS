@@ -10,6 +10,8 @@
 //! keep their command lists, so an item is also a recipe.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bhippi_engine::files::kinds::Pivot;
 use bhippi_engine::world::{EngineError, did_you_mean};
@@ -86,6 +88,20 @@ impl ItemKind {
             ItemKind::Graph => "graphs",
         }
     }
+}
+
+/// One change of a manifest at a time: two at once would lose one's item.
+static MANIFESTS: Mutex<()> = Mutex::new(());
+
+fn manifests() -> MutexGuard<'static, ()> {
+    MANIFESTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A temporary folder of its own for each call; the caller removes it.
+fn temp_in(library: &Path, what: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    library.join(format!(".{what}-{}-{n}", std::process::id()))
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -529,6 +545,9 @@ pub struct Saving<'a> {
     /// parts to take, all when empty.
     pub height_m: Option<f32>,
     pub parts: Vec<String>,
+    /// A scan of a real thing: an open underside and parts of the texture
+    /// used twice are noted on the item, not refused.
+    pub scan: bool,
 }
 
 /// Writes a base mesh as an asset under `made` and keeps that one.
@@ -583,7 +602,7 @@ pub fn save(
             return Err(EngineError::new("bad_argument", "height_m", "Heights are 0.01 to 100 m."));
         }
         let mesh = base_mesh::import(&path, file, &about.parts, height)?;
-        let made = library.join(format!(".import-{}", std::process::id()));
+        let made = temp_in(library, "import");
         let kept = save_base(library, &made, &id, &mesh, about);
         let _ = std::fs::remove_dir_all(&made);
         return kept;
@@ -639,7 +658,11 @@ pub fn save(
         let mut expect = Expect::from_plan(root, &shown);
         // Clothes and eye sockets of a base mesh have open borders.
         expect.open |= files.iter().any(|(f, _)| f.ends_with(BASE));
-        let check = check_asset(&files[0].1, &shown, &expect)?;
+        let mut check = check_asset(&files[0].1, &shown, &expect)?;
+        if !check.passed && about.scan {
+            (expect.open, expect.shared_uvs) = (true, true);
+            check = check_asset(&files[0].1, &shown, &expect)?;
+        }
         if !check.passed {
             let problems: Vec<_> = check.items.iter().flat_map(|i| i.problems.clone()).collect();
             return Err(EngineError::new(
@@ -661,14 +684,26 @@ pub fn save(
             .map_err(|e| EngineError::new("bad_picture", file, e.to_string()))?;
         picture = Some(img.thumbnail(THUMBNAIL, THUMBNAIL).to_rgba8());
     }
+    keep(library, item, &files, picture)
+}
 
+/// Copies an item's files (name in the pack, where it is now) into the own
+/// pack of `library` and writes it into the manifest.
+fn keep(
+    library: &Path,
+    mut item: Item,
+    files: &[(String, PathBuf)],
+    picture: Option<RgbaImage>,
+) -> Result<String, EngineError> {
+    let id = item.id.clone();
     let dir = library.join(OWN_PACK);
+    let _one = manifests();
     let mut pack =
         if dir.join(MANIFEST).is_file() { read_pack(&dir)? } else { Pack::empty("My assets") };
     let failed = |e: String| EngineError::new("write_failed", format!("{OWN_PACK}/{id}"), e);
     let into = dir.join(&id);
     std::fs::create_dir_all(&into).map_err(|e| failed(e.to_string()))?;
-    for (name, from) in &files {
+    for (name, from) in files {
         std::fs::copy(from, into.join(name)).map_err(|e| failed(e.to_string()))?;
     }
     if let Some(img) = picture {
@@ -688,11 +723,250 @@ pub fn save(
     Ok(format!("{OWN_PACK}/{id}"))
 }
 
+/// Keep external buffers and images inside the glTF so renaming an import
+/// cannot strand sidecars or resolve arbitrary paths from a download.
+fn embed_scan(
+    doc: &mut Value,
+    mut fetch: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    use base64::Engine as _;
+    for key in ["buffers", "images"] {
+        if let Some(entries) = doc[key].as_array_mut() {
+            for entry in entries {
+                let uri = entry["uri"].as_str().ok_or("Missing scan resource")?;
+                let mime = if key == "buffers" {
+                    "application/octet-stream"
+                } else if uri.ends_with(".jpg") {
+                    "image/jpeg"
+                } else if uri.ends_with(".png") {
+                    "image/png"
+                } else {
+                    return Err("Unsupported scan texture".into());
+                };
+                let data = fetch(uri)?;
+                entry["uri"] = json!(format!(
+                    "data:{mime};base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(data)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Puts every scene of a glTF `by` metres higher, under one new node each.
+fn lift(doc: &mut Value, by: f64) {
+    let first = doc["nodes"].as_array().map_or(0, Vec::len);
+    let mut added = Vec::new();
+    for (i, scene) in doc["scenes"].as_array_mut().into_iter().flatten().enumerate() {
+        let roots = std::mem::replace(&mut scene["nodes"], json!([first + i]));
+        added.push(
+            json!({ "name": "on the ground", "translation": [0.0, by, 0.0], "children": roots }),
+        );
+    }
+    if let Some(nodes) = doc["nodes"].as_array_mut() {
+        nodes.extend(added);
+    }
+}
+
+/// The maps of a Poly Haven surface: its name for each, and the ending that
+/// says what the file is (see `library_add`).
+const SCAN_MAPS: [(&str, &str); 5] = [
+    ("Diffuse", "diff"),
+    ("nor_gl", "nor_gl"),
+    ("Rough", "rough"),
+    ("AO", "ao"),
+    ("Displacement", "disp"),
+];
+
+/// Most bytes one scan may take.
+const SCAN_BYTES: u64 = 64_000_000;
+
+/// The name of a Poly Haven asset in the own pack; its id is made from it.
+fn scan_name(id: &str, kind: &str) -> String {
+    format!("polyhaven-{id}-{kind}")
+}
+
+/// Whether the own pack lists this item. A folder alone does not count: one
+/// left by a stopped download is not found by a search either.
+fn has_item(library: &Path, item_id: &str) -> Result<bool, EngineError> {
+    let dir = library.join(OWN_PACK);
+    let _one = manifests();
+    Ok(dir.join(MANIFEST).is_file() && read_pack(&dir)?.items.iter().any(|i| i.id == item_id))
+}
+
+/// Fetches one CC0 asset from Poly Haven into the project's library, with
+/// its source and licence. Only names go out; only their file host is read.
+fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineError> {
+    let bad = |message: String| EngineError::new("poly_haven", id, message);
+    if id.is_empty() || id.len() > 58 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return Err(bad("Use a Poly Haven asset ID.".into()));
+    }
+    let kind_of = match kind {
+        "model" => ItemKind::Model,
+        "texture" | "hdri" => ItemKind::Texture,
+        _ => return Err(bad("Choose model, texture or hdri.".into())),
+    };
+    let item_id = id_of(&scan_name(id, kind));
+    let library = project_dir(root);
+    if has_item(&library, &item_id)? {
+        return Err(bad("Already downloaded.".into())
+            .fix(format!("Use library_add with {OWN_PACK}/{item_id}.")));
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(std::time::Duration::from_secs(60)))
+        .build()
+        .into();
+    let get = |url: &str, limit: u64| -> Result<Vec<u8>, String> {
+        let mut response = agent
+            .get(url)
+            .header("User-Agent", "asset-library/0.1")
+            .call()
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err("Unexpected download status".into());
+        }
+        response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| e.to_string())
+    };
+    let meta: Value = serde_json::from_slice(
+        &get(&format!("https://api.polyhaven.com/files/{id}"), 2_000_000).map_err(bad)?,
+    )
+    .map_err(|e| bad(e.to_string()))?;
+    let mut left = SCAN_BYTES;
+    let mut download = |part: &Value| -> Result<Vec<u8>, String> {
+        let url = part["url"]
+            .as_str()
+            .filter(|u| u.starts_with("https://dl.polyhaven.org/file/ph-assets/"))
+            .ok_or("No matching Poly Haven file")?;
+        let size = part["size"]
+            .as_u64()
+            .filter(|n| *n > 0 && *n <= left)
+            .ok_or("Scan exceeds download budget")?;
+        left -= size;
+        let data = get(url, size + 1)?;
+        if data.len() as u64 != size {
+            return Err("Incomplete scan".into());
+        }
+        Ok(data)
+    };
+    // Name in the pack, and what is in it.
+    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+    match kind {
+        "model" => {
+            let resource = &meta["gltf"]["1k"]["gltf"];
+            let data = download(resource).map_err(bad)?;
+            let mut doc: Value = serde_json::from_slice(&data).map_err(|e| bad(e.to_string()))?;
+            embed_scan(&mut doc, |uri| download(&resource["include"][uri])).map_err(bad)?;
+            parts.push((format!("{item_id}.gltf"), doc.to_string().into_bytes()));
+        }
+        "texture" => {
+            for (role, end) in SCAN_MAPS {
+                let map = &meta[role]["1k"]["jpg"];
+                // Every surface has its colour; some lack another map.
+                if map.is_object() || role == "Diffuse" {
+                    parts.push((format!("{item_id}-{end}.jpg"), download(map).map_err(bad)?));
+                }
+            }
+        }
+        _ => {
+            let data = download(&meta["hdri"]["1k"]["hdr"]).map_err(bad)?;
+            parts.push((format!("{item_id}.hdr"), data));
+        }
+    }
+    let item = store_scan(&library, id, kind, kind_of, &parts)?;
+    Ok(ok(json!({
+        "item": item, "files": parts.iter().map(|(f, _)| f).collect::<Vec<_>>(),
+        "source": scan_source(id), "credit": "Poly Haven", "licence": "CC0-1.0",
+        "next": "library_add puts it in assets/ and writes the credit.",
+    })))
+}
+
+fn scan_source(id: &str) -> String {
+    format!("https://polyhaven.com/a/{id}")
+}
+
+/// Puts a downloaded scan (name in the pack, and what is in it) into the own
+/// pack of `library`; returns its full id.
+fn store_scan(
+    library: &Path,
+    id: &str,
+    kind: &str,
+    kind_of: ItemKind,
+    parts: &[(String, Vec<u8>)],
+) -> Result<String, EngineError> {
+    let bad = |message: String| EngineError::new("poly_haven", id, message);
+    let name = scan_name(id, kind);
+    let item_id = id_of(&name);
+    let temp = temp_in(library, "fetch");
+    let source = scan_source(id);
+    let saved = (|| {
+        std::fs::create_dir_all(&temp).map_err(|e| bad(e.to_string()))?;
+        let mut files = Vec::new();
+        for (file, data) in parts {
+            let at = temp.join(file);
+            std::fs::write(&at, data).map_err(|e| bad(e.to_string()))?;
+            files.push((file.clone(), at));
+        }
+        if kind == "model" {
+            // Scans stand on their own middle; assets stand on the ground.
+            let (file, at) = &files[0];
+            let facts = check_asset(at, file, &Expect::default())?.facts;
+            let low = facts["lowest_m"].as_f64().unwrap_or_default();
+            let mut doc: Value =
+                serde_json::from_slice(&parts[0].1).map_err(|e| bad(e.to_string()))?;
+            lift(&mut doc, -low);
+            std::fs::write(at, doc.to_string()).map_err(|e| bad(e.to_string()))?;
+        }
+        let tags = vec!["polyhaven".to_string(), "scan".into(), kind.into()];
+        if files.len() > 1 {
+            let img = image::open(&files[0].1).map_err(|e| bad(e.to_string()))?;
+            let item = Item {
+                id: item_id.clone(),
+                name: name.clone(),
+                kind: kind_of,
+                tags,
+                files: files.iter().map(|(f, _)| format!("{item_id}/{f}")).collect(),
+                thumbnail: None,
+                triangles: None,
+                size_m: None,
+                pivot: Pivot::Base,
+                open: false,
+                shared_uvs: false,
+                licence: Some("CC0-1.0".into()),
+                source: Some(source.clone()),
+            };
+            let picture = img.thumbnail(THUMBNAIL, THUMBNAIL).to_rgba8();
+            return keep(library, item, &files, Some(picture));
+        }
+        let about = Saving {
+            name: &name,
+            kind: kind_of,
+            tags,
+            licence: "CC0-1.0",
+            source: Some(source.clone()),
+            height_m: None,
+            parts: Vec::new(),
+            scan: true,
+        };
+        save(library, &temp, &files[0].0, &about)
+    })();
+    let _ = std::fs::remove_dir_all(&temp);
+    saved
+}
+
 // ----- the agents' tools -----
 
 pub(crate) fn definitions() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     vec![
+        tool(
+            "library_fetch",
+            "Fetch a 1K CC0 asset from Poly Haven (https://polyhaven.com) into the project library: a model (must pass the asset gate), a surface with all its maps, or an HDRI. Records source and licence.",
+            json!({"id":s("Poly Haven asset slug"),"kind":{"type":"string","enum":["model","texture","hdri"]}}),
+            &["id", "kind"],
+        ),
         tool(
             "library_search",
             "Finds ready assets (models, materials, textures, sprites, sounds) by words, with size, triangles, licence and pictures. Look here before making a prop yourself.",
@@ -765,6 +1039,7 @@ pub(crate) fn call(
     args: &Value,
 ) -> Result<ToolOutput, EngineError> {
     match name {
+        "library_fetch" => fetch_cc0(root, need_str(args, "id")?, need_str(args, "kind")?),
         "library_search" => {
             let library = Library::open(yours, Some(root));
             search(&library, args)
@@ -793,7 +1068,7 @@ pub(crate) fn call(
             }
             let next = match item.kind {
                 ItemKind::Model => {
-                    "Use it in a scene: mesh { shape: { type: model, file } }. Change it with model_run and paint_run when it has those files."
+                    "Use it in a scene: mesh { model: file }. Change it with model_run and paint_run when it has those files."
                 }
                 ItemKind::Material => {
                     "Run its lines on a model: read the file and give them to paint_run."
@@ -808,6 +1083,11 @@ pub(crate) fn call(
             Ok(ok(json!({
                 "added": full_id(pack, item), "files": files, "maps":maps, "licence": pack.licence(item),
                 "size_m": item.size_m, "next": next,
+                // What the asset gate must be told in the plan's content.
+                "plan": (item.open || item.shared_uvs).then(|| json!({
+                    "file": files.first(), "open": item.open, "shared_uvs": item.shared_uvs,
+                    "why": "Put these on its content item in the plan, or the asset gate refuses it.",
+                })),
             })))
         }
         _ => {
@@ -825,6 +1105,7 @@ pub(crate) fn call(
                 parts: (args.get("parts").and_then(Value::as_array).into_iter().flatten())
                     .filter_map(|p| p.as_str().map(str::to_string))
                     .collect(),
+                scan: false,
             };
             let id = save(yours, root, need_str(args, "file")?, &about)?;
             Ok(ok(json!({ "saved": id, "next": "library_search finds it in every project." })))

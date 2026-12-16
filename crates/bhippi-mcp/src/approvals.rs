@@ -14,7 +14,7 @@ pub const ASK_TIMEOUT: Duration = Duration::from_secs(300);
 /// Kinds asked about every time: an "Always for this chat" answer counts
 /// as "Allow once" for them (deleting, sending, paying, installing).
 pub fn asks_every_time(kind: &str) -> bool {
-    matches!(kind, "delete" | "send" | "pay" | "install")
+    matches!(kind, "delete" | "send" | "pay" | "install" | "blender")
 }
 
 /// A card waiting for the user.

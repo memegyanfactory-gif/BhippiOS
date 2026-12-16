@@ -594,6 +594,24 @@ mod tests {
         assert!(s.touches.is_empty());
     }
 
+    /// C19: a studio backdrop that fades from top to bottom is a backdrop.
+    #[test]
+    fn a_good_render_on_a_graded_backdrop_has_no_problems() {
+        let key = Rgba([1, 2, 3, 255]);
+        let mut img = figure(key, [230, 150, 110]);
+        let h = img.height();
+        for (_, y, p) in img.enumerate_pixels_mut() {
+            if *p == key {
+                let v = (110 - y * 60 / h) as u8;
+                *p = Rgba([v, v, v + 4, 255]);
+            }
+        }
+        let c = check(&img);
+        assert_eq!(codes(&c), Vec::<&str>::new());
+        let s = c.subject.unwrap();
+        assert!((s.top - 40.0 / 300.0).abs() < 0.02 && (s.left - 0.3).abs() < 0.02, "{s:?}");
+    }
+
     #[test]
     fn an_empty_render_is_reported_as_nothing_drawn_only() {
         assert_eq!(codes(&check(&canvas(64, 64, Rgba([40, 40, 40, 255])))), ["nothing_drawn"]);

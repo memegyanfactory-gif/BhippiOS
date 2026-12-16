@@ -28,9 +28,12 @@ use bhippi_ui::theme::{
     RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme,
 };
 use gpui::{
-    Bounds, Context, Corners, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Window, canvas, div, prelude::*, px,
+    Bounds, Context, Corners, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Window, canvas, div,
+    prelude::*, px,
 };
+
+use super::studio::{StudioClosed, StudioView};
 
 /// Where the viewport was last laid out, and the window's scale.
 type Placed = Rc<Cell<Option<(Bounds<Pixels>, f32)>>>;
@@ -106,6 +109,13 @@ enum Side {
 }
 
 pub struct GamePane {
+    /// Model and Paint modes, while open.
+    studio: Option<Entity<StudioView>>,
+    /// The smoke run asked for the editor before the folder was known:
+    /// whether it goes on to Paint.
+    studio_when_ready: Option<bool>,
+    /// A model was placed while the game played.
+    scene_changed: bool,
     focus: FocusHandle,
     folder: Option<PathBuf>,
     run: Run,
@@ -153,6 +163,9 @@ impl GamePane {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
+            studio: None,
+            studio_when_ready: None,
+            scene_changed: false,
             focus: cx.focus_handle(),
             folder: None,
             run: Run::NoGame,
@@ -193,6 +206,7 @@ impl GamePane {
             return;
         }
         self.shut_down();
+        self.close_studio(cx);
         self.folder = folder;
         self.run = if self.game_root().is_some() { Run::Stopped } else { Run::NoGame };
         self.frame = None;
@@ -207,7 +221,20 @@ impl GamePane {
             self.play_when_ready = false;
             self.play(cx);
         }
+        if self.game_root().is_some()
+            && let Some(paint) = self.studio_when_ready.take()
+        {
+            self.demo_studio(paint, cx);
+        }
         cx.notify();
+    }
+
+    /// The smoke run's editor: a block with one face chosen, or clay on it.
+    fn demo_studio(&mut self, paint: bool, cx: &mut Context<Self>) {
+        self.open_studio(paint, cx);
+        if let Some(studio) = &self.studio {
+            studio.update(cx, |s, cx| s.demo(paint, cx));
+        }
     }
 
     fn game_root(&self) -> Option<&Path> {
@@ -221,6 +248,8 @@ impl GamePane {
         if let Some(id) = chosen {
             panel.update(cx, |p, cx| p.choose(&id, cx));
         }
+        cx.subscribe(&panel, |this, _, _: &super::game_library::Placed, cx| this.scene_placed(cx))
+            .detach();
         self.library = Some(panel);
     }
 
@@ -302,6 +331,27 @@ impl GamePane {
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.send(Command::Stop, cx);
         self.run = Run::Stopped;
+        if std::mem::take(&mut self.scene_changed) {
+            self.load_again(cx);
+        }
+    }
+
+    /// The scene file changed: the player has its own copy, and takes the
+    /// new one, after the game when one is on.
+    fn scene_placed(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.run, Run::Playing | Run::Paused) {
+            self.scene_changed = true;
+        } else {
+            self.load_again(cx);
+        }
+    }
+
+    fn load_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.game_root().map(Path::to_path_buf)
+            && self.host.is_some()
+        {
+            self.send(Command::Load { project, seed: None }, cx);
+        }
     }
 
     fn focus_viewport_soon(&mut self, cx: &mut Context<Self>) {
@@ -515,6 +565,14 @@ impl GamePane {
     /// The smoke run (`pane-game-*` keys).
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
+            "model-block" | "paint-clay" => {
+                let paint = what == "paint-clay";
+                if self.game_root().is_some() {
+                    self.demo_studio(paint, cx);
+                } else {
+                    self.studio_when_ready = Some(paint);
+                }
+            }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
             "plan" => {
@@ -564,7 +622,7 @@ const BUTTON: f32 = 28.;
 const GLYPH: f32 = 15.;
 const CARD_RADIUS: f32 = 8.;
 
-fn card(theme: &Theme) -> gpui::Div {
+pub(super) fn card(theme: &Theme) -> gpui::Div {
     div()
         .bg(theme.bg_raised)
         .border_1()
@@ -574,8 +632,10 @@ fn card(theme: &Theme) -> gpui::Div {
 }
 
 /// Presses on a floating card stay on it (never reach the game below).
-fn own_presses<E: InteractiveElement>(e: E) -> E {
-    e.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+pub(super) fn own_presses<E: InteractiveElement>(e: E) -> E {
+    // Nor are drops and the wheel for the stage beneath.
+    e.occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }
 
@@ -604,11 +664,11 @@ pub(super) fn button(
         }))
 }
 
-fn divider(theme: &Theme) -> gpui::Div {
+pub(super) fn divider(theme: &Theme) -> gpui::Div {
     div().flex_none().w(px(1.)).h(px(16.)).mx(px(SPACE_XS)).bg(theme.border)
 }
 
-fn menu_row(
+pub(super) fn menu_row(
     id: impl Into<gpui::ElementId>,
     glyph: Icon,
     label: &str,
@@ -648,6 +708,25 @@ pub(super) fn fact(label: &str, value: String, theme: &Theme) -> gpui::Div {
 }
 
 impl GamePane {
+    /// Opens Model or Paint mode over the scene.
+    fn open_studio(&mut self, paint: bool, cx: &mut Context<Self>) {
+        let Some(root) = self.game_root().map(Path::to_owned) else { return };
+        self.side = None;
+        self.more_menu = false;
+        self.device_menu = false;
+        let studio = cx.new(|cx| StudioView::new(root, paint, cx));
+        cx.subscribe(&studio, |this, _, _: &StudioClosed, cx| this.close_studio(cx)).detach();
+        self.studio = Some(studio);
+        cx.notify();
+    }
+
+    fn close_studio(&mut self, cx: &mut Context<Self>) {
+        if let Some(studio) = self.studio.take() {
+            self.stale.extend(studio.update(cx, |s, _| s.take_pictures()));
+            cx.notify();
+        }
+    }
+
     fn controls(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let running = matches!(self.run, Run::Playing | Run::Paused);
         let mut row = div().flex().items_center().p(px(SPACE_XS)).gap(px(2.));
@@ -673,6 +752,19 @@ impl GamePane {
                         ))),
                 )
                 .child(divider(theme));
+        }
+        if !running && !self.standalone {
+            for (id, glyph, tip, paint) in [
+                ("game-model", Icon::Cube, "Model an asset", false),
+                ("game-paint", Icon::Palette, "Paint an asset", true),
+            ] {
+                row = row.child(
+                    button(id, glyph, false, theme)
+                        .tooltip(bhippi_ui::kit::tooltip(tip))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_studio(paint, cx))),
+                );
+            }
+            row = row.child(divider(theme));
         }
         match self.run {
             Run::Playing => {
@@ -1255,6 +1347,9 @@ impl Render for GamePane {
             cx.drop_image(old, Some(window));
         }
         let root = div().id("game-pane").size_full().relative().overflow_hidden().bg(theme.bg);
+        if let Some(studio) = &self.studio {
+            return root.child(studio.clone()).into_any_element();
+        }
         match self.run.clone() {
             Run::NoGame => return root.child(self.empty(&theme, cx)).into_any_element(),
             Run::Failed(m) => return root.child(self.failed(&m, &theme, cx)).into_any_element(),
@@ -1267,6 +1362,11 @@ impl Render for GamePane {
         let waiting = picture.is_none();
         let stage = div()
             .id("game-stage")
+            .on_drop(cx.listener(|this, drag: &super::game_library::LibraryDrag, _, cx| {
+                if let Some(panel) = &this.library {
+                    panel.update(cx, |panel, cx| panel.add(drag.0.clone(), true, cx));
+                }
+            }))
             .track_focus(&self.focus)
             .absolute()
             .inset_0()

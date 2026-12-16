@@ -59,6 +59,11 @@ A light at the entity.
       "$ref": "#/$defs/LightKind",
       "default": "point"
     },
+    "live": {
+      "default": false,
+      "description": "Point and spot: keep it out of baked light, for one that moves,\nflickers or is switched by a script. Without baked light every light\nis live anyway.",
+      "type": "boolean"
+    },
     "outer_angle": {
       "default": 30.0,
       "format": "float",

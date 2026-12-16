@@ -83,6 +83,7 @@
 //!   its own window; see `workspace/picture_demo.rs`).
 //!   Load limit (engine plan G3.23): `load-card` (long work with Pause and
 //!   Stop), `pane-game-held` (a game held back, with its stats).
+//!   Model and Paint modes (engine plan G3.13): `model-block`, `paint-clay`.
 //!   Draw editor (engine plan G3.21): `draw-sprite`, `draw-tiles`,
 //!   `draw-ground`, `draw-shape`, `draw-damaged` (`-window` as above).
 //!   First run (U9.7): `first-run` (no project: the start screen and the
@@ -316,6 +317,10 @@ pub fn run(
             std::env::var("BHIPPI_SMOKE_HOLD_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
         if hold > 0 {
             let show = std::env::var("BHIPPI_SMOKE_SHOW").unwrap_or_default();
+ let show=match show.as_str() {
+ "model-block"|"paint-clay"=>format!("pane-game-{show}"),
+ _=>show,
+ };
             if show == "glass-settings" {
                 // Only the temporary smoke profile is changed.
                 let _ = crate::prefs::set(&store, crate::prefs::THEME_KEY, "custom");

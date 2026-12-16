@@ -29,6 +29,7 @@ pub type PlayerFactory = Arc<dyn Fn() -> PlayerOptions + Send + Sync>;
 
 /// What the tools need from the app.
 pub struct GameTools {
+    blender: Option<bhippi_mcp::AppTools>,
     /// The folder the chat works in.
     folder_of: FolderOf,
     /// How to start a headless player (the app starts itself with `--player`).
@@ -41,6 +42,8 @@ pub struct GameTools {
     /// Starts a read-only reviewer sub-chat under a chat with a brief;
     /// returns the reviewer's chat id (QA level 2, G2.28).
     reviewer: Option<Reviewer>,
+    /// Starts a chat on a provider that can make pictures (G3.39).
+    image_maker: Option<ImageMaker>,
     /// Reviewer chats and what they review: (project folder, phase).
     reviewing: std::sync::Mutex<std::collections::HashMap<String, (PathBuf, String)>>,
     /// Unattended benchmark runs (GameBench): `game_approve` stands in for
@@ -58,10 +61,18 @@ pub struct GameTools {
     library: Option<PathBuf>,
 }
 
+/// Starts a chat that makes a picture: (parent chat id, provider, brief) →
+/// the new chat's id. Fails when that provider is not installed or signed in.
+pub type ImageMaker = Arc<dyn Fn(&str, &str, String) -> Result<String, String> + Send + Sync>;
+
+/// Providers whose agents can make pictures themselves, in the order tried.
+/// Codex has an image tool of its own; no other adapter reports one today.
+pub const IMAGE_MAKERS: [&str; 1] = ["codex"];
+
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 39] = [
+const NAMES: [&str; 45] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -70,6 +81,11 @@ const NAMES: [&str; 39] = [
     "game_project_create",
     "game_validate",
     "scene_read",
+    "asset_review",
+    "reference_image",
+    "blender_run",
+    "environment_set",
+    "lighting_bake",
     "scene_add_entity",
     "scene_set_component",
     "scene_remove_entity",
@@ -99,6 +115,7 @@ const NAMES: [&str; 39] = [
     "library_search",
     "library_add",
     "library_save",
+    "library_fetch",
     "game_perf",
     "game_visual_round",
 ];
@@ -140,14 +157,96 @@ pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
     Ok(root.join(rel))
 }
 
+/// Whether the file is all there is of a model, so its hash stands for what
+/// the user saw: a `.glb`, or a `.gltf` without files beside it.
+fn whole_model(root: &Path, file: &str) -> bool {
+    if !file.ends_with(".gltf") {
+        return file.ends_with(".glb");
+    }
+    let doc = inside(root, file).ok().and_then(|p| std::fs::read(p).ok());
+    let Some(doc) = doc.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+        return false;
+    };
+    ["buffers", "images"]
+        .iter()
+        .flat_map(|k| doc[*k].as_array().into_iter().flatten())
+        .filter_map(|e| e["uri"].as_str())
+        .all(|uri| uri.starts_with("data:"))
+}
+
 impl GameTools {
+    pub fn with_blender(mut self, apps: bhippi_mcp::AppTools) -> Self {
+        self.blender = Some(apps);
+        self
+    }
+    fn blender_run(
+        &self,
+        caller: &Caller,
+        root: &Path,
+        args: &Value,
+    ) -> Result<ToolOutput, EngineError> {
+        let file = need_str(args, "file")?;
+        let script = need_str(args, "script")?;
+        let bad = |s: String| EngineError::new("blender", file, s);
+        let apps = self
+            .blender
+            .as_ref()
+            .ok_or_else(|| bad("Blender needs an interactive app session.".into()))?;
+        if !file.starts_with("assets/models/")
+            || !file.ends_with(".glb")
+            || !script.ends_with(".py")
+        {
+            return Err(bad("Use a project .py script and assets/models/name.glb.".into()));
+        }
+        let glb = inside(root, file)?;
+        let blend = glb.with_extension("blend");
+        let script = inside(root, script)?.canonicalize().map_err(|e| bad(e.to_string()))?;
+        if !script.starts_with(root.canonicalize().map_err(|e| bad(e.to_string()))?)
+            || !script.is_file()
+            || glb.exists()
+            || blend.exists()
+        {
+            return Err(bad("Use a project script and unused output names.".into()));
+        }
+        // Neither was there before, so what a failed run leaves is its own:
+        // gone, the same name can be tried again. The script stays.
+        let clear = || {
+            let _ = std::fs::remove_file(&glb);
+            let _ = std::fs::remove_file(&blend);
+        };
+        apps.run_blender(caller, &script, root).map_err(|e| {
+            clear();
+            bad(e)
+        })?;
+        if !blend.is_file() || !glb.is_file() {
+            clear();
+            return Err(bad("The script must save both the .blend and the matching .glb.".into()));
+        }
+        let gate = crate::asset_gate::check_asset(
+            &glb,
+            file,
+            &crate::asset_gate::Expect::from_plan(root, file),
+        )
+        .inspect_err(|_| clear())?;
+        if !gate.passed {
+            clear();
+            return Err(bad(format!("Asset failed checks: {:?}", gate.items))
+                .fix("Correct the script and run it again; its output was removed."));
+        }
+        Ok(ok(
+            json!({"file":file,"blend":file.trim_end_matches(".glb").to_owned()+".blend","gate":gate}),
+        ))
+    }
+
     pub fn new(folder_of: FolderOf, player: PlayerFactory) -> Self {
         Self {
+            blender: None,
             folder_of,
             player,
             qa_level: Arc::new(|| 1),
             chat_qa: Arc::new(|_| false),
             reviewer: None,
+            image_maker: None,
             reviewing: Default::default(),
             unattended: false,
             graphs: Default::default(),
@@ -169,6 +268,84 @@ impl GameTools {
     pub fn unattended(mut self) -> Self {
         self.unattended = true;
         self
+    }
+
+    /// How to start a chat that makes reference pictures.
+    pub fn with_image_maker(mut self, maker: ImageMaker) -> Self {
+        self.image_maker = Some(maker);
+        self
+    }
+
+    /// G3.39: asks a signed-in provider that can make pictures for a
+    /// reference; says so plainly when none can.
+    fn reference_image(
+        &self,
+        caller: &Caller,
+        root: &Path,
+        args: &Value,
+    ) -> Result<ToolOutput, EngineError> {
+        let save = need_str(args, "save")?;
+        let prompt = need_str(args, "prompt")?.trim();
+        if !save.starts_with("docs/reference/") || !save.ends_with(".png") {
+            return Err(EngineError::new(
+                "bad_path",
+                save,
+                "A reference picture is saved as docs/reference/<name>.png.",
+            ));
+        }
+        if prompt.is_empty() {
+            return Err(EngineError::new("no_prompt", save, "Say what the picture shows."));
+        }
+        let dest = inside(root, save)?;
+        if dest.exists() {
+            return Err(EngineError::new("exists", save, "There is a picture with this name.")
+                .fix("Use it, or choose another name."));
+        }
+        let none = || {
+            EngineError::new(
+                "no_image_provider",
+                save,
+                "No signed-in provider here can make pictures.",
+            )
+            .fix("Ask the user for a reference picture, or go on from a written description and say so.")
+        };
+        let start = self.image_maker.as_ref().ok_or_else(none)?;
+        let sheet = args.get("turnaround").and_then(Value::as_bool).unwrap_or(false);
+        let layout = if sheet {
+            " One sheet with four views side by side and in this order: front, right, back, left. \
+             The same pose, the same height and one ground line in every view, a plain light \
+             backdrop, even light, no text."
+        } else {
+            " One subject, whole and centred, on a plain light backdrop, even light, no text."
+        };
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir)
+                .map_err(|e| EngineError::new("write_failed", save, e.to_string()))?;
+        }
+        let brief = format!(
+            "Make one picture with your own image tool and save it as a PNG at {}. Do nothing \
+             else: no code, no other files. If you cannot make pictures, answer exactly \
+             \"cannot make images\" and stop.\n\nThe picture: {prompt}\n{layout}",
+            dest.display()
+        );
+        let parent = caller.chat_id.as_deref().unwrap_or_default();
+        let mut tried = Vec::new();
+        for provider in IMAGE_MAKERS {
+            match start(parent, provider, brief.clone()) {
+                Ok(chat) => {
+                    return Ok(ok(json!({
+                        "chat": chat,
+                        "provider": provider,
+                        "save": save,
+                        "next": "Wait for it (subchat_wait). Then run picture_check on the file; if the file is not there, no picture was made: tell the user and go on without one.",
+                    })));
+                }
+                Err(e) => tried.push(format!("{provider}: {e}")),
+            }
+        }
+        let mut e = none();
+        e.message = format!("{} Tried: {}.", e.message, tried.join("; "));
+        Err(e)
     }
 
     /// How to start fresh-context reviewers.
@@ -287,6 +464,36 @@ impl GameTools {
                 "scene_read",
                 "A scene file as JSON.",
                 json!({ "file": s("scenes/main.scene.json") }),
+                &["file"],
+            ),
+            tool(
+                "asset_review",
+                "Show a planned GLB beside its review_reference and ask the owner for a score and comments. Set review_min (0 to 100) on the content item.",
+                json!({"file":s("Planned GLB")}),
+                &["file"],
+            ),
+            tool(
+                "reference_image",
+                "Asks a signed-in provider that can make pictures for a reference picture or a four-view turnaround sheet, saved in the project. Starts a sub-chat; wait for it, then check the file with picture_check. Says so when no provider can.",
+                json!({"prompt":s("What the picture shows"),"save":s("docs/reference/<name>.png"),"turnaround":{"type":"boolean","description":"Front, right, back and left on one sheet"}}),
+                &["prompt", "save"],
+            ),
+            tool(
+                "blender_run",
+                "Only if the user explicitly requested Blender for this task. Run a project Python script on the installed Blender, with CPU rendering and one-time permission. The script must save both outputs relative to the project.",
+                json!({"script":s("Project .py path"),"file":s("assets/models/name.glb and matching .blend")}),
+                &["script", "file"],
+            ),
+            tool(
+                "environment_set",
+                "Set scene lighting. Use lighting_bake to create a baked grid first.",
+                json!({"file":s("Scene file"),"mode":{"type":"string","enum":["live","none","baked"]},"show_sky":{"type":"boolean"},"background":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}),
+                &["file", "mode"],
+            ),
+            tool(
+                "lighting_bake",
+                "Bake a CPU light grid and activate it in the scene. List scripted moving objects to exclude.",
+                json!({"file":s("Scene file"),"moving":{"type":"array","items":{"type":"string"}}}),
                 &["file"],
             ),
             tool(
@@ -634,6 +841,67 @@ impl GameTools {
                     json!({ "clean": report.is_clean(), "files": report.files, "errors": report.errors }),
                 ))
             }
+            "asset_review" => {
+                let file = need_str(args, "file")?;
+                let ledger = Ledger::load(&root)?;
+                let item = ledger
+                    .plan
+                    .content
+                    .iter()
+                    .find(|i| i.file.as_deref() == Some(file))
+                    .ok_or_else(|| {
+                        EngineError::new("not_planned", file, "Add the asset to plan content.")
+                    })?;
+                let reference = item
+                    .review_reference
+                    .as_deref()
+                    .filter(|_| whole_model(&root, file) && item.review_min.is_some_and(|n| n <= 100))
+                    .ok_or_else(|| {
+                        EngineError::new(
+                            "no_reference",
+                            file,
+                            "Set review_reference and review_min (0 to 100) on a .glb, or a .gltf that holds all its data.",
+                        )
+                    })?;
+                let key = crate::rounds::asset_key(&root, file, reference)?;
+                let save = format!("docs/evidence/{key}.png");
+                self.assets.call(
+                    &root,
+                    "asset_render",
+                    &json!({"file":file,"turnaround":true,"save":save,crate::asset_tools::FILE_ITSELF:true}),
+                )?;
+                let note = format!(
+                    "Rate {}. Start your comments with a score out of 100, for example 85/100, then give your feedback. Approval requires at least {}.",
+                    item.name,
+                    item.review_min.unwrap_or_default()
+                );
+                let call = crate::rounds::Call {
+                    phase: &key,
+                    after: Some(&save),
+                    before: None,
+                    reference: Some(reference),
+                    note: &note,
+                    panels: 4,
+                };
+                let (mut facts, sheet) = crate::rounds::run(
+                    &root,
+                    caller.chat_id.as_deref().unwrap_or_default(),
+                    &call,
+                    self.ask_round.as_ref(),
+                )?;
+                facts["accepted"] = json!(crate::rounds::accepted(&root, item).is_ok());
+                let mut out = ok(facts);
+                crate::asset_tools::show(&mut out, &sheet, "Reference and turnaround".into())?;
+                Ok(out)
+            }
+            "blender_run" => self.blender_run(caller, &root, args),
+            "reference_image" => self.reference_image(caller, &root, args),
+            "environment_set" | "lighting_bake" => Ok(ok(crate::project::lighting(
+                &root,
+                need_str(args, "file")?,
+                args,
+                name == "lighting_bake",
+            )?)),
             "scene_read" => {
                 let file = need_str(args, "file")?;
                 let text = std::fs::read_to_string(inside(&root, file)?)
@@ -1101,6 +1369,13 @@ fn status(root: &Path) -> Value {
 impl ToolSet for GameTools {
     fn list(&self, _caller: &Caller) -> Vec<Value> {
         let mut defs = Self::definitions();
+        if self.blender.as_ref().is_some_and(bhippi_mcp::AppTools::prefers_blender)
+            && let Some(d) = defs.iter_mut().find(|d| d["name"] == "blender_run")
+        {
+            d["description"] = json!(
+                "The user prefers Blender where it helps (Settings). Run a project Python script on the installed Blender, on the CPU. The script must save both outputs relative to the project."
+            );
+        }
         defs.extend(crate::graph_tools::definitions());
         defs.extend(crate::asset_tools::definitions());
         defs.extend(crate::draw_tools::definitions());
@@ -1246,5 +1521,190 @@ mod picture_tool_tests {
         let missing = tools.call(&caller, "picture_check", &json!({ "path": "nope.png" })).unwrap();
         assert_eq!(text(&missing)["error"]["code"], "bad_picture");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A stand-in for Blender: each run saves the next result beside a
+    /// `.blend`.
+    struct FakeBlender {
+        root: PathBuf,
+        results: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl bhippi_mcp::AppsOps for FakeBlender {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn list(&self) -> Vec<bhippi_computer::apps::AppEntry> {
+            vec![bhippi_computer::apps::AppEntry {
+                name: "Blender".into(),
+                exe: "blender.exe".into(),
+                recipe: Some("blender"),
+            }]
+        }
+        fn launch(&self, _: &bhippi_computer::apps::AppEntry, _: &[String]) -> Result<u32, String> {
+            Err("not this way".into())
+        }
+        fn run(
+            &self,
+            spec: &bhippi_computer::apps::RunSpec,
+        ) -> Result<bhippi_computer::apps::RunOutcome, String> {
+            let glb = self.root.join("assets/models/crate.glb");
+            std::fs::write(glb.with_extension("blend"), b"BLENDER").unwrap();
+            std::fs::write(glb, self.results.lock().unwrap().remove(0)).unwrap();
+            Ok(bhippi_computer::apps::RunOutcome {
+                exit_code: Some(0),
+                timed_out: false,
+                elapsed: std::time::Duration::from_secs(1),
+                stdout: spec.run_dir.join("stdout.txt"),
+                stderr: spec.run_dir.join("stderr.txt"),
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
+                new_files: vec![],
+            })
+        }
+        fn runs_dir(&self) -> PathBuf {
+            self.root.join("runs")
+        }
+        fn runs_freely(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    /// C33: what Blender made passes the asset gate or is taken away again;
+    /// a Blender file beside its model is no stray asset.
+    #[test]
+    fn what_blender_made_goes_through_the_asset_gate() {
+        let root = std::env::temp_dir().join(format!("bhippi-blender-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/models")).unwrap();
+        std::fs::write(root.join("make.py"), "import bpy\n").unwrap();
+        // A model with a hole, and the same one whole.
+        let made = |commands: Value| {
+            let dir = root.join("made");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::asset_tools::AssetTools::default()
+                .call(&dir, "model_run", &json!({ "file": "a.model.txt", "commands": commands }))
+                .unwrap();
+            std::fs::read(dir.join("a.glb")).unwrap()
+        };
+        let cube = "cube position=[0, 0, 0.5] size=1";
+        let holed = made(json!([cube, "remove_faces faces=[1]"]));
+        let whole = made(json!([cube]));
+        let blender = Arc::new(FakeBlender {
+            root: root.clone(),
+            results: std::sync::Mutex::new(vec![holed, whole]),
+        });
+        let approvals = Arc::new(bhippi_mcp::Approvals::new());
+        let folder = root.clone();
+        let tools = GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("no player is started")),
+        )
+        .with_blender(bhippi_mcp::AppTools::new(blender, Some(approvals.clone())));
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+        let args = json!({ "file": "assets/models/crate.glb", "script": "make.py" });
+        let run = || {
+            std::thread::scope(|t| {
+                let call = t.spawn(|| tools.call(&caller, "blender_run", &args).unwrap());
+                let asked = std::time::Instant::now();
+                while approvals.pending().is_empty() && !call.is_finished() {
+                    assert!(asked.elapsed().as_secs() < 10, "the user was not asked");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                for card in approvals.pending() {
+                    approvals.answer(card.id, bhippi_mcp::ApprovalAnswer::Once);
+                }
+                call.join().unwrap()
+            })
+        };
+        let glb = root.join("assets/models/crate.glb");
+
+        let refused = run();
+        assert!(refused.is_error, "{:?}", refused.content);
+        assert!(refused.content[0]["text"].as_str().unwrap().contains("hole"));
+        assert!(!glb.exists() && !glb.with_extension("blend").exists());
+
+        let kept = run();
+        assert!(!kept.is_error, "{:?}", kept.content);
+        assert!(glb.is_file() && glb.with_extension("blend").is_file());
+        let report = validate_project(&root, &bhippi_engine::registry(), &Migrations::new());
+        assert!(
+            !report
+                .errors
+                .iter()
+                .any(|e| e.code == "unused_asset" && e.location.contains(".blend")),
+            "{:?}",
+            report.errors
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// G3.39: a reference picture is asked of a provider that can make
+    /// pictures, into the project; without one the tool says so.
+    #[test]
+    fn a_reference_picture_is_asked_of_a_provider_that_makes_pictures() {
+        let project =
+            std::env::temp_dir().join(format!("bhippi-reference-image-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).unwrap();
+        let tools = |maker: Option<ImageMaker>| {
+            let folder = project.clone();
+            let t = GameTools::new(
+                Arc::new(move |_: &str| Some(folder.clone())),
+                Arc::new(|| unreachable!("no player is started")),
+            );
+            match maker {
+                Some(m) => t.with_image_maker(m),
+                None => t,
+            }
+        };
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+        let text = |o: &ToolOutput| -> Value {
+            serde_json::from_str(o.content[0]["text"].as_str().unwrap()).unwrap()
+        };
+        let args = json!({ "prompt": "A knight in blue plate armour", "save": "docs/reference/knight.png", "turnaround": true });
+
+        let none = tools(None).call(&caller, "reference_image", &args).unwrap();
+        assert!(none.is_error);
+        assert_eq!(text(&none)["error"]["code"], "no_image_provider");
+
+        let unsigned: ImageMaker = Arc::new(|_, _, _| Err("not signed in".into()));
+        let out = tools(Some(unsigned)).call(&caller, "reference_image", &args).unwrap();
+        assert_eq!(text(&out)["error"]["code"], "no_image_provider");
+        assert!(text(&out)["error"]["message"].as_str().unwrap().contains("codex: not signed in"));
+
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let maker: ImageMaker = Arc::new(move |parent, provider, brief| {
+            seen.lock().unwrap().push((parent.to_string(), provider.to_string(), brief));
+            Ok("sub-1".into())
+        });
+        let t = tools(Some(maker));
+        let out = t.call(&caller, "reference_image", &args).unwrap();
+        assert!(!out.is_error, "{:?}", out.content);
+        assert_eq!(text(&out)["chat"], "sub-1");
+        assert_eq!(text(&out)["provider"], "codex");
+        let (parent, provider, brief) = asked.lock().unwrap()[0].clone();
+        assert_eq!((parent.as_str(), provider.as_str()), ("c", "codex"));
+        let dest = project.join("docs/reference/knight.png");
+        assert!(brief.contains(&dest.display().to_string()), "{brief}");
+        assert!(brief.contains("A knight in blue plate armour"));
+        assert!(brief.contains("front, right, back, left"));
+        assert!(dest.parent().unwrap().is_dir());
+
+        // Outside docs/reference, not a PNG, or over a picture that is there.
+        for save in ["assets/knight.png", "docs/reference/knight.jpg", "docs/reference/../../k.png"]
+        {
+            let bad = t
+                .call(&caller, "reference_image", &json!({ "prompt": "x", "save": save }))
+                .unwrap();
+            assert!(bad.is_error, "{save}");
+        }
+        std::fs::write(&dest, b"png").unwrap();
+        let twice = t.call(&caller, "reference_image", &args).unwrap();
+        assert_eq!(text(&twice)["error"]["code"], "exists");
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        std::fs::remove_dir_all(project).ok();
     }
 }

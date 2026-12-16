@@ -24,9 +24,14 @@ bhippi-mcp.workspace = true
 schemars = "1.2"
 base64 = "0.22"
 sha2 = "0.10"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "hdr"] }
+ureq = "3"
 # Unpacks the embedded TypeScript checker (G2.9).
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+
+[dev-dependencies]
+# A stand-in for Blender in the tests of blender_run (G3.26).
+bhippi-computer.workspace = true
 
 [build-dependencies]
 sha2 = "0.10"

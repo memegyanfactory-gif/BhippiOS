@@ -619,7 +619,8 @@ fn new_files(dirs: &[PathBuf], since: SystemTime, skip: &Path) -> Vec<PathBuf> {
 }
 
 /// Runs a headless process to the end or the timeout (then its whole
-/// process tree is ended). Output goes straight to `stdout.txt` and
+/// process tree is ended), inside the load limit (CPU, memory, and other
+/// programs first; what it started ends with it). Output goes straight to `stdout.txt` and
 /// `stderr.txt` in the run folder, so long output costs nothing; no window
 /// opens and nothing can wait on input.
 pub fn run(spec: &RunSpec) -> Result<RunOutcome, String> {
@@ -643,6 +644,8 @@ pub fn run(spec: &RunSpec) -> Result<RunOutcome, String> {
     let mut child = no_window(&mut command)
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", spec.exe.display()))?;
+    let limits = bhippi_governor::Limits::new(bhippi_governor::limit_now());
+    let _held = bhippi_governor::Job::hold(child.id(), limits.memory(), Some(limits.cpu_rate()));
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {
@@ -892,6 +895,26 @@ mod tests {
     fn folder_names_have_a_date() {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_795_962_605);
         assert_eq!(run_folder_name("Blender 4.2", at), "20261129-143005-blender-4-2");
+    }
+
+    /// C33: an outside program runs inside the load limit. The job that
+    /// holds it also sets its priority, which the program can read.
+    #[cfg(windows)]
+    #[test]
+    fn a_run_is_held_to_the_load_limit() {
+        let dir = std::env::temp_dir().join(format!("bhippi-apps-held-{}", std::process::id()));
+        let read = "Start-Sleep -Milliseconds 300; (Get-Process -Id $PID).PriorityClass";
+        let spec = RunSpec {
+            exe: "powershell.exe".into(),
+            args: s(&["-NoProfile", "-Command", read]),
+            env: vec![],
+            cwd: None,
+            run_dir: dir.clone(),
+            timeout: Duration::from_secs(60),
+            watch: vec![],
+        };
+        assert_eq!(run(&spec).unwrap().stdout_tail.trim(), "BelowNormal");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

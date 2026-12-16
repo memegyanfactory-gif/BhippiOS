@@ -12,7 +12,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use bhippi_engine::files::kinds::{Amendment, AmendmentState, Blocker, PlanFile, PlanSize, Status};
+use bhippi_engine::files::kinds::{
+    Amendment, AmendmentState, Blocker, ContentItem, PlanFile, PlanSize, Status,
+};
 use bhippi_engine::world::EngineError;
 
 pub const PLAN_JSON: &str = "plan.json";
@@ -63,8 +65,9 @@ impl Ledger {
     /// A new plan from the agent: checked, statuses reset to todo (nothing
     /// starts passed), then saved with `PLAN.md`.
     pub fn write(root: &Path, mut plan: PlanFile) -> Result<Self, EngineError> {
-        let keep_approval =
-            Self::load(root).ok().map(|l| l.plan.approved).unwrap_or(false) && plan.approved;
+        let keep_approval = plan.approved
+            && Self::load(root)
+                .is_ok_and(|l| l.plan.approved && keeps_acceptance(root, &l.plan, &plan));
         for r in &mut plan.requirements {
             r.status = clean(r.status);
         }
@@ -79,7 +82,8 @@ impl Ledger {
                 t.sha256 = None;
             }
         }
-        // Approval is the user's: an agent's plan is never approved by itself.
+        // Approval is the user's: an agent's plan is never approved by itself,
+        // and it ends when the plan asks less of the user's acceptance.
         plan.approved = keep_approval;
         let ledger = Self { root: root.to_path_buf(), plan };
         let structural: Vec<String> =
@@ -467,6 +471,76 @@ fn merge(old: &PlanFile, mut next: PlanFile) -> PlanFile {
     next
 }
 
+/// Whether every asset the user must accept is still asked for in the same
+/// way: same file, lowest score and reference. New assets do not matter.
+fn keeps_acceptance(root: &Path, old: &PlanFile, next: &PlanFile) -> bool {
+    old.content.iter().filter(|o| o.review_min.is_some()).all(|o| {
+        next.content.iter().any(|n| {
+            let same = match (&o.file, &n.file) {
+                (Some(a), Some(b)) => crate::rounds::same_file(root, a, b),
+                (Some(_), None) => false,
+                // No file yet: the name says which asset it is.
+                (None, _) => o.name == n.name,
+            };
+            same && n.review_min == o.review_min && n.review_reference == o.review_reference
+        })
+    })
+}
+
+/// One line per content item added, removed or changed, with the old and
+/// new values: the user decides from these lines.
+fn describe_content(old: &[ContentItem], next: &[ContentItem]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut left: Vec<&ContentItem> = old.iter().collect();
+    // Equal items first, so that two with one name are not mixed up.
+    let mut rest: Vec<&ContentItem> = Vec::new();
+    for n in next {
+        match left.iter().position(|o| *o == n) {
+            Some(i) => {
+                left.remove(i);
+            }
+            None => rest.push(n),
+        }
+    }
+    let score = |c: &ContentItem, text: &str| {
+        c.review_min.map_or(String::new(), |min| format!(" ({text} at least {min}/100)"))
+    };
+    for n in rest {
+        let Some(i) = left.iter().position(|o| o.name == n.name) else {
+            out.push(format!("content \"{}\" added{}", n.name, score(n, "needs your score of")));
+            continue;
+        };
+        let (was, now) = (fields(left.remove(i)), fields(n));
+        let keys: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
+        let show = |v: Option<&serde_json::Value>| v.map_or("none".to_string(), |v| v.to_string());
+        let changed: Vec<String> = keys
+            .into_iter()
+            .filter(|k| was.get(*k) != now.get(*k))
+            .map(|k| {
+                let label = match k.as_str() {
+                    "review_min" => "lowest score you accept",
+                    "review_reference" => "reference for your review",
+                    other => other,
+                };
+                format!("{label} from {} to {}", show(was.get(k)), show(now.get(k)))
+            })
+            .collect();
+        out.push(format!("content \"{}\" changed: {}", n.name, changed.join(", ")));
+    }
+    out.extend(
+        left.into_iter().map(|o| {
+            format!("content \"{}\" removed{}", o.name, score(o, "it needed your score of"))
+        }),
+    );
+    out
+}
+
+/// A content item as it is written in `plan.json` (through text, so 0.4
+/// stays 0.4).
+fn fields(item: &ContentItem) -> serde_json::Map<String, serde_json::Value> {
+    serde_json::to_string(item).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
 /// One line per difference between two plans.
 fn describe_changes(old: &PlanFile, next: &PlanFile) -> Vec<String> {
     let mut out = Vec::new();
@@ -512,6 +586,7 @@ fn describe_changes(old: &PlanFile, next: &PlanFile) -> Vec<String> {
             .filter(|o| !next.phases.iter().any(|p| p.id == o.id))
             .map(|o| format!("phase {} removed", o.id)),
     );
+    out.extend(describe_content(&old.content, &next.content));
     if old.summary != next.summary {
         out.push("summary changed".into());
     }

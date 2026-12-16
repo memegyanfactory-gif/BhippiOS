@@ -493,9 +493,16 @@ pub fn project_assets(root: &Path, plan: &PlanFile) -> Vec<String> {
             }
         }
     }
+    // A Blender file beside its `.glb` is what that was made from.
+    files.retain(|f| {
+        !f.strip_suffix(".blend").is_some_and(|stem| root.join(format!("{stem}.glb")).is_file())
+    });
     files.sort();
     let mut problems = Vec::new();
     for c in &plan.content {
+        if let Err(e) = crate::rounds::accepted(root, c) {
+            problems.push(format!("{}: {}", c.name, e.message));
+        }
         if let Some(f) = c.file.as_deref().filter(|f| !root.join(f).is_file()) {
             problems.push(format!("{f}: missing_asset: the plan's \"{}\" is not made yet", c.name));
         }

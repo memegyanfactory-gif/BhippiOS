@@ -40,6 +40,7 @@ mod session_pane;
 mod sidebar;
 mod sidebar_collapsed;
 pub(crate) mod start;
+mod studio;
 mod subchat_ui;
 mod tasks_all;
 mod tasks_pane;

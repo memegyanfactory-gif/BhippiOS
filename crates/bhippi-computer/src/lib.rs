@@ -66,6 +66,9 @@ pub const DOWNLOADS_RUN_KEY: &str = "computer.downloads_run";
 pub const CHATS_KEY: &str = "computer.chats";
 /// Setting: agents may list, launch and run other apps; on unless "off".
 pub const APPS_KEY: &str = "apps.launch";
+/// "Prefer Blender when installed" (off by default): agents may choose it
+/// themselves (engine plan §10.5).
+pub const PREFER_BLENDER_KEY: &str = "apps.prefer_blender";
 
 /// A top-level window as the taskbar would list it.
 #[derive(Debug, Clone, PartialEq, Eq)]

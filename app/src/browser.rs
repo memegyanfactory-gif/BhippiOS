@@ -128,6 +128,7 @@ fn start_mcp(
     let review_ops = ops.clone();
     let chats_store = store.clone();
     let apps_store = store.clone();
+    let blender_store = store.clone();
     let hub = core.hub();
     let vision_hub = core.hub();
     let computer_approvals = approvals.clone();
@@ -140,7 +141,9 @@ fn start_mcp(
             hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
         }),
         data_dir.join("app-runs"),
-    );
+    )
+    .prefer_blender(Arc::new(move || crate::shell::computer::blender_preferred(&blender_store)));
+    let apps = bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals.clone()));
     // The Mobile pane's phone, for chats, once the user has opened that pane.
     let mobile = {
         let (bypass_hub, sees_hub) = (core.hub(), core.hub());
@@ -175,7 +178,7 @@ fn start_mcp(
             // every agent, provider and account alike.
             .with_vision(Arc::new(move |chat: &str| vision_hub.chat_has_vision(chat)))
         }),
-        apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
+        apps: Some(apps.clone()),
         mobile: Some(mobile),
         // The game engine's tools (G2.18), on the folder of the chat calling.
         extra: vec![{
@@ -194,6 +197,7 @@ fn start_mcp(
                         options
                     }),
                 )
+                .with_blender(apps)
                 .with_library(crate::workspace::game_library::own_library())
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))
                 .with_chat_qa(Arc::new(crate::prefs::chat_qa_on))
@@ -230,6 +234,38 @@ fn start_mcp(
                                 model: None,
                                 effort: None,
                                 mode: Some(bhippi_protocol::PermissionMode::Plan),
+                                workspace: Default::default(),
+                            },
+                        )
+                        .map(|c| c.id)
+                    })
+                })
+                // Reference pictures (G3.39): a sub-chat on a provider whose
+                // agent has an image tool. A chat would start even when the
+                // provider cannot answer, so that is asked first.
+                .with_image_maker({
+                    let ops = review_ops.clone();
+                    let (hub, store) = (core.hub(), store.clone());
+                    Arc::new(move |parent: &str, provider: &str, brief: String| {
+                        use bhippi_mcp::ChatOps as _;
+                        if !crate::prefs::provider_on(&store, provider) {
+                            return Err("switched off in Settings › Providers".into());
+                        }
+                        match hub.find_agent(provider) {
+                            None => return Err("not installed".into()),
+                            Some(i) if i.logged_in == Some(false) => {
+                                return Err("not signed in".into());
+                            }
+                            Some(_) => {}
+                        }
+                        ops.spawn_subchat(
+                            parent,
+                            bhippi_mcp::chats::SubChatArgs {
+                                brief,
+                                agent: Some(provider.to_string()),
+                                model: None,
+                                effort: None,
+                                mode: None,
                                 workspace: Default::default(),
                             },
                         )

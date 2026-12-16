@@ -21,6 +21,7 @@ pub mod player;
 pub mod project;
 pub mod rounds;
 pub mod stdio;
+pub mod studio;
 pub mod templates;
 pub mod tools;
 pub mod typecheck;

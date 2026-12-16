@@ -99,6 +99,38 @@ Bhippi has its own game engine. Open the **Game** pane from the top bar (the gam
 
 The engine reference agents use is in `docs/engine/reference/` (made with `cargo xtask engine-docs`).
 
+### Creating a prop in the Game pane
+
+Stop the game and press the cube button in the Game pane. The editor opens on the project's first model, or on an empty one called `workpiece`. The name at the top left opens another model, or starts a new one: type its name and press Enter. The cross at the top right goes back to the scene.
+
+**Look around**: drag to turn the model, turn the wheel to zoom.
+
+**Model** (the wireframe button):
+
+- Add a block, a cylinder or a ball. Each is a metre high and stands on the ground, in the middle or beside what is already there, and is already chosen, so the arrow keys move it.
+- Click a face to choose it, Shift-click to add or take away faces, double-click for the whole part, Esc for none.
+- The second group of tools works on the chosen faces: extrude, inset, bevel, raise, lower, delete. The number beside them is the step in metres. The arrow keys move the faces sideways, Page Up and Page Down up and down, Delete removes them.
+- Join makes one solid of overlapping parts, Mirror adds the mirror image, Smooth rounds the whole shape.
+
+**Paint** (the palette button):
+
+- Click a colour to fill the model, or the sparkles for a smart material such as worn metal. Unwrapping and baking happen by themselves when they are needed; the two buttons on the left do them again.
+- The layers are listed at the bottom left, the top one first. The eye hides a layer, the bin removes it.
+
+Undo (Ctrl+Z) takes back the last step of the mode you are in. The box at the bottom takes any command an agent can use, for example `cylinder radius=0.3 depth=1.5`, or `layer_set layer=clay opacity=0.5` in Paint. A refused command says why and changes nothing. What you do is kept as `.model.txt` and `.paint.txt` in `assets/models`, beside the `.glb` the game uses, so you and the agent can take turns on one model.
+
+Open **More > Library** to search by name or kind. The plus button copies an item into the project; drag a model onto the viewport to also put it in the start scene, at the origin. If that fails, the message says why.
+
+Ask for `library_fetch` with a [Poly Haven](https://polyhaven.com) asset ID to add a free (CC0) asset to your library: kind `model` (such as `boulder_01`), `texture` (such as `rock_wall_02`, with colour, normal, roughness, occlusion and height at 1K) or `hdri` (a sky for lighting, such as `studio_small_09`). The item keeps its source and licence. Scanned models are set on the ground; open edges or shared texture space are noted on the item, as scans often have them.
+
+For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit and export pictures. Ask for `engine_docs` topics `drawing`, `graphs` and `nodes` for examples.
+
+**Lighting** can be live, baked or off. Ask for `environment_set` with mode `live` or `none`, or `lighting_bake` to compute and activate a CPU probe grid. List script-driven objects in `moving` to exclude them. Bake again after changing lights or static objects.
+
+**Review** a planned GLB by setting its `review_reference` to a project image and `review_min` to a score from 0 to 100. Ask for `asset_review`. Compare the reference and four views. Start your feedback with a score like `85/100` and explain what to keep or change. Approval and the minimum score are both required. Replacing the GLB or reference requires fresh review. For characters ask for the `character-from-reference` recipe. Without a reference picture, ask for `reference_image`: a signed-in provider that can make pictures (Codex today) draws one into `docs/reference/`; when none can, the agent says so and asks you for a picture.
+
+**Blender** requires an explicit request and a local installation. Bhippi asks before every run, also in chats that run other apps freely (unless you turn on Settings › Computer use › **Prefer Blender when installed**), and Blender renders on the CPU only. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. When the result fails the asset check it is removed and the agent is told why; the script stays, to be corrected and run again.
+
 ## Browser
 
 - The Browser pane (title bar's globe, or "Open browser" in the palette) uses WebView2 tabs with a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.

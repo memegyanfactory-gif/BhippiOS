@@ -347,6 +347,7 @@ pub const ROWS: &[RowInfo] = {
         keyed(S::ComputerUse, "Apps it may act on", "computer.allow"),
         keyed(S::ComputerUse, "Chats can use computer use", "computer.chats"),
         keyed(S::ComputerUse, "Let agents launch apps", "apps.launch"),
+        keyed(S::ComputerUse, "Prefer Blender when installed", "apps.prefer_blender"),
         keyed(S::ComputerUse, "Any app", "computer.any_app"),
         keyed(
             S::ComputerUse,
@@ -2077,6 +2078,7 @@ mod tests {
         bhippi_computer::DOWNLOADS_RUN_KEY,
         bhippi_computer::CHATS_KEY,
         bhippi_computer::APPS_KEY,
+        bhippi_computer::PREFER_BLENDER_KEY,
         bhippi_core::orchestrator::AGENT_KEY,
         bhippi_core::orchestrator::MODEL_KEY,
         bhippi_core::orchestrator::MAX_CHILDREN_KEY,

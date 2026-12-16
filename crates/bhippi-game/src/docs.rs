@@ -76,7 +76,7 @@ const MODELLING: &str = "\
 # Modelling 3D assets
 
 An asset is assets/models/<name>.model.txt, a list of commands; model_run edits it and writes
-<name>.glb beside it, which scenes use: mesh { shape: { type: model, file: assets/models/<name>.glb } }.
+<name>.glb beside it, which scenes use: mesh { model: assets/models/<name>.glb }.
 Units are metres. While modelling Z is up, the ground is z = 0 and the front faces -Y. (The .glb is Y up.)
 
 Work in this order, looking at the picture after each call:
@@ -394,7 +394,18 @@ pub fn topic(name: &str) -> String {
     match name.as_str() {
         "" | "index" => INDEX.to_string(),
         "files" => FILES.to_string(),
-        "recipes" => RECIPES.to_string(),
+        "recipes" => format!("{RECIPES}\n\nSee character-from-reference for the character workflow."),
+        "character-from-reference" => r#"Character from a reference
+1. Reference sheet. Use the supplied sheet, or ask for one with reference_image (turnaround true): front, right, back and left views in one pose. When it answers no_image_provider, ask the user for a sheet. Check consistent height, ground line and camera scale. Save the approved sheet in the project.
+2. Base mesh. Use library_search and library_add. Check licence, topology and dimensions. Imported GLBs without command lists cannot be edited with model_run.
+3. Proportions. Compare head count, shoulder and hip widths, hand and knee heights in all four views. Save a revision.
+4. Face. Check brow, eye spacing, nose profile, jaw and ears in front and profile crops. Confirm likeness first.
+5. Skin. Unwrap and bake. Keep pigment in base colour and pores in normal and roughness maps. Check seams, texel density and grazing light.
+6. Clothing. Build separate garments. Check hems, thickness and clearance in a bent pose.
+7. Props. Check scale against the hand, grip alignment and pivot in motion.
+8. Hair. Use cards for games and strands for close-ups when supported. Check the hairline, silhouette and triangle budget.
+9. Rig. Test joint placement and weights with elbow and knee bends and a shoulder lift. Report unsupported tools. Only use Blender on explicit request.
+10. Review. Pass asset_inspect. Run asset_render with turnaround true and picture_compare with panels 4. Inspect the sheet. Set review_reference and review_min in plan content and use asset_review. Wait for owner approval of this version before scene work."#.into(),
         "scripts" => bhippi_engine::script::dts::engine_dts(&registry),
         "components" => {
             let mut out = String::from("# Components\n\n");
@@ -471,6 +482,7 @@ pub fn topic(name: &str) -> String {
                 "ui",
                 "game",
                 "recipes",
+                "character-from-reference",
                 "graphs",
                 "nodes",
                 "modelling",
@@ -505,6 +517,27 @@ mod tests {
     use super::*;
 
     /// G3.14: every modelling and texturing command is in the docs.
+    #[test]
+    fn character_recipe_covers_review_and_deformation() {
+        let recipe = topic("character-from-reference");
+        for check in [
+            "reference_image",
+            "library_search",
+            "Proportions",
+            "Face",
+            "Skin",
+            "Clothing",
+            "Props",
+            "cards",
+            "strands",
+            "weights",
+            "panels 4",
+            "asset_review",
+        ] {
+            assert!(recipe.contains(check), "{check}");
+        }
+    }
+
     #[test]
     fn every_asset_command_is_documented() {
         let (m, t) = (topic("modelling"), topic("texturing"));

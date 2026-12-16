@@ -133,7 +133,7 @@ fn upright(mesh: &Mesh) -> Mesh {
 
 /// Where an asset's files are.
 #[derive(Clone)]
-struct Place {
+pub(crate) struct Place {
     /// `assets/models/chair`, as the agent names it.
     shown: String,
     base: PathBuf,
@@ -141,16 +141,16 @@ struct Place {
 
 impl Place {
     /// `None` when `file` is not one of an asset's files.
-    fn of(root: &Path, file: &str) -> Result<Option<Self>, EngineError> {
+    pub(crate) fn of(root: &Path, file: &str) -> Result<Option<Self>, EngineError> {
         let stem = [MODEL, PAINT, ".glb"].iter().find_map(|s| file.strip_suffix(s));
         let Some(stem) = stem else { return Ok(None) };
         let place = Self { shown: stem.replace('\\', "/"), base: inside(root, stem)? };
         Ok(Some(place))
     }
-    fn shown(&self, suffix: &str) -> String {
+    pub(crate) fn shown(&self, suffix: &str) -> String {
         format!("{}{suffix}", self.shown)
     }
-    fn path(&self, suffix: &str) -> PathBuf {
+    pub(crate) fn path(&self, suffix: &str) -> PathBuf {
         let mut p = self.base.clone().into_os_string();
         p.push(suffix);
         p.into()
@@ -158,7 +158,7 @@ impl Place {
     fn name(&self) -> &str {
         self.shown.rsplit('/').next().unwrap_or(&self.shown)
     }
-    fn read(&self, suffix: &str) -> Result<Option<String>, EngineError> {
+    pub(crate) fn read(&self, suffix: &str) -> Result<Option<String>, EngineError> {
         match std::fs::read_to_string(self.path(suffix)) {
             Ok(t) => Ok(Some(t)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -168,21 +168,21 @@ impl Place {
 }
 
 /// An asset rebuilt from its lists.
-struct Asset {
+pub(crate) struct Asset {
     /// The two lists it came from.
     text: (String, String),
     /// The mesh the list starts on (`base_mesh`); empty for most.
     base: String,
-    history: History,
+    pub(crate) history: History,
     /// Y up.
-    mesh: Mesh,
-    paint: Option<Paint>,
+    pub(crate) mesh: Mesh,
+    pub(crate) paint: Option<Paint>,
     /// Why the paint list no longer fits the mesh.
-    problem: Option<EngineError>,
+    pub(crate) problem: Option<EngineError>,
 }
 
-struct Paint {
-    doc: TextureDoc,
+pub(crate) struct Paint {
+    pub(crate) doc: TextureDoc,
     resolution: u32,
     /// `None` without UVs or layers.
     set: Option<TextureSet>,
@@ -213,7 +213,7 @@ fn resolution_of(text: &str) -> u32 {
 }
 
 /// The steps of a list: its lines that are commands.
-fn steps(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn steps(text: &str) -> impl Iterator<Item = &str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'))
 }
 
@@ -247,7 +247,7 @@ impl Asset {
         Self { text, base, history, mesh, paint, problem }
     }
 
-    fn set(&self) -> Option<(&UvMap, &TextureSet)> {
+    pub(crate) fn set(&self) -> Option<(&UvMap, &TextureSet)> {
         let p = self.paint.as_ref()?;
         Some((p.doc.uv()?, p.set.as_ref()?))
     }
@@ -293,15 +293,11 @@ impl Asset {
     /// One picture a view, side by side, all at one scale.
     fn picture(&self, views: &[Shot], size: u32, shades: [f32; 2]) -> RgbaImage {
         let plain;
-        let blank;
         let (uv, set) = match self.set() {
             Some(p) => p,
             None => {
-                let mut grey = TextureSet::new(1);
-                grey.get_mut(Channel::BaseColor).set(0, 0, &[0.66, 0.67, 0.7]);
-                grey.get_mut(Channel::Roughness).set(0, 0, &[0.75]);
-                (plain, blank) = (no_uvs(&self.mesh), grey);
-                (&plain, &blank)
+                plain = plain_clay(&self.mesh);
+                (&plain.0, &plain.1)
             }
         };
         let drawn = on_a_readable_backdrop(views, shades, |(name, yaw, pitch), shade| {
@@ -360,8 +356,16 @@ fn on_a_readable_backdrop<E>(
     Ok(row(out.into_iter()))
 }
 
-fn to8(v: f32) -> u8 {
+pub(crate) fn to8(v: f32) -> u8 {
     (v * 255.0).round() as u8
+}
+
+/// What a mesh without paint is drawn in.
+pub(crate) fn plain_clay(mesh: &Mesh) -> (UvMap, TextureSet) {
+    let mut grey = TextureSet::new(1);
+    grey.get_mut(Channel::BaseColor).set(0, 0, &[0.66, 0.67, 0.7]);
+    grey.get_mut(Channel::Roughness).set(0, 0, &[0.75]);
+    (no_uvs(mesh), grey)
 }
 
 /// UVs that are all 0: for a mesh of one plain colour.
@@ -579,6 +583,38 @@ fn flag(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// Set by the editor, which draws its own view (`studio`).
+pub(crate) const NO_PICTURE: &str = "no_picture";
+
+/// Draw what is in the `.glb` (`asset_review`), not what its lists make.
+pub(crate) const FILE_ITSELF: &str = "file_itself";
+
+/// The lock of one asset. The editor and the agents each have their own
+/// tools; whoever changes an asset holds this from reading to writing, so
+/// neither writes over what the other just did.
+fn lock_of(base: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<Vec<(PathBuf, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    // Nobody waits for those only this list still has.
+    locks.retain(|(_, l)| Arc::strong_count(l) > 1);
+    if let Some((_, l)) = locks.iter().find(|(p, _)| p == base) {
+        return l.clone();
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.push((base.to_path_buf(), lock.clone()));
+    lock
+}
+
+/// Writes beside the file and puts it in place, so nobody reads half of it.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut half = path.as_os_str().to_os_string();
+    half.push(".part");
+    std::fs::write(&half, bytes)?;
+    std::fs::rename(&half, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&half);
+    })
+}
+
 /// The tools, with the last asset kept so a look after a change is quick.
 #[derive(Default)]
 pub(crate) struct AssetTools {
@@ -604,11 +640,13 @@ impl AssetTools {
             EngineError::new("bad_name", file, format!("This tool's file ends in {wants}."))
                 .fix(format!("Use a name like assets/models/chair{wants}."))
         })?;
+        let lock = lock_of(&place.base);
+        let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
         if name == "model_run" { self.model(&place, args) } else { self.paint(&place, args) }
     }
 
     /// The asset as its files are now, or `None` when it has no mesh list.
-    fn load(&self, place: &Place) -> Result<Option<Arc<Asset>>, EngineError> {
+    pub(crate) fn load(&self, place: &Place) -> Result<Option<Arc<Asset>>, EngineError> {
         let Some(model) = place.read(MODEL)? else { return Ok(None) };
         let text = (model, place.read(PAINT)?.unwrap_or_default());
         let base = place.read(BASE)?.unwrap_or_default();
@@ -631,13 +669,14 @@ impl AssetTools {
             std::fs::create_dir_all(dir).map_err(|e| failed(&place.shown, e))?;
         }
         let text = if suffix == MODEL { &asset.text.0 } else { &asset.text.1 };
-        std::fs::write(place.path(suffix), text).map_err(|e| failed(&place.shown(suffix), e))?;
+        write_whole(&place.path(suffix), text.as_bytes())
+            .map_err(|e| failed(&place.shown(suffix), e))?;
         let glb = place.path(".glb");
         if asset.mesh.face_count() == 0 {
             let _ = std::fs::remove_file(&glb);
         } else {
             let bytes = asset.glb(place.name()).map_err(|e| failed(&place.shown(".glb"), e))?;
-            std::fs::write(&glb, bytes).map_err(|e| failed(&place.shown(".glb"), e))?;
+            write_whole(&glb, &bytes).map_err(|e| failed(&place.shown(".glb"), e))?;
         }
         let asset = Arc::new(asset);
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -711,7 +750,7 @@ impl AssetTools {
             report["paint_problem"] = p.to_json()["error"].clone();
         }
         let mut out = ok(report);
-        self.add_picture(&mut out, place, &asset)?;
+        self.add_picture(&mut out, place, &asset, !flag(args, NO_PICTURE))?;
         Ok(out)
     }
 
@@ -812,7 +851,7 @@ impl AssetTools {
                 .collect();
         }
         let mut out = ok(report);
-        self.add_picture(&mut out, place, &next)?;
+        self.add_picture(&mut out, place, &next, !flag(args, NO_PICTURE))?;
         Ok(out)
     }
 
@@ -821,8 +860,9 @@ impl AssetTools {
         out: &mut ToolOutput,
         place: &Place,
         asset: &Asset,
+        picture: bool,
     ) -> Result<(), EngineError> {
-        if asset.mesh.face_count() == 0 {
+        if !picture || asset.mesh.face_count() == 0 {
             return Ok(());
         }
         let caption = caption(place.name(), &VIEWS[..1], asset.set().is_some());
@@ -881,7 +921,7 @@ impl AssetTools {
             report["gate"] = json!(check);
         }
         let mut out = ok(report);
-        self.add_picture(&mut out, place, &asset)?;
+        self.add_picture(&mut out, place, &asset, !flag(args, NO_PICTURE))?;
         Ok(out)
     }
 
@@ -922,7 +962,12 @@ impl AssetTools {
         let own = match &place {
             Some(p) if !wireframe => self.load(p)?.map(|a| (p, a)),
             _ => None,
-        };
+        }
+        // Asked for the file itself: the list may have changed since, or the
+        // file been put there by something else.
+        .filter(|(p, a)| {
+            !flag(args, FILE_ITSELF) || a.glb(p.name()).ok() == std::fs::read(p.path(".glb")).ok()
+        });
         let names: Vec<&str> = views.iter().map(|v| v.0).collect();
         let report = json!({
             "file": file, "views": names, "panels": views.len(), "pixels_per_view": size,

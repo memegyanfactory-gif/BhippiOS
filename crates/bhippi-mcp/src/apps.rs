@@ -34,12 +34,17 @@ pub trait AppsOps: Send + Sync {
     fn runs_dir(&self) -> PathBuf;
     /// The chat's permission mode runs commands without asking.
     fn runs_freely(&self, chat_id: &str) -> bool;
+    /// "Prefer Blender when installed" (read per call).
+    fn prefers_blender(&self) -> bool {
+        false
+    }
 }
 
 /// [`AppsOps`] on this PC: installed apps (cached for two minutes).
 pub struct SystemApps {
     enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     runs_freely: Arc<dyn Fn(&str) -> bool + Send + Sync>,
+    prefer_blender: Arc<dyn Fn() -> bool + Send + Sync>,
     runs_dir: PathBuf,
     cache: Mutex<Option<(Instant, Vec<AppEntry>)>>,
 }
@@ -50,7 +55,19 @@ impl SystemApps {
         runs_freely: Arc<dyn Fn(&str) -> bool + Send + Sync>,
         runs_dir: PathBuf,
     ) -> Self {
-        Self { enabled, runs_freely, runs_dir, cache: Mutex::new(None) }
+        Self {
+            enabled,
+            runs_freely,
+            prefer_blender: Arc::new(|| false),
+            runs_dir,
+            cache: Mutex::new(None),
+        }
+    }
+
+    /// Reads the setting "Prefer Blender when installed".
+    pub fn prefer_blender(mut self, on: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.prefer_blender = on;
+        self
     }
 }
 
@@ -95,11 +112,16 @@ impl AppsOps for SystemApps {
     fn runs_freely(&self, chat_id: &str) -> bool {
         (self.runs_freely)(chat_id)
     }
+
+    fn prefers_blender(&self) -> bool {
+        (self.prefer_blender)()
+    }
 }
 
 const NAMES: [&str; 3] = ["apps_list", "app_launch", "app_run_headless"];
 
 /// The app tools.
+#[derive(Clone)]
 pub struct AppTools {
     ops: Arc<dyn AppsOps>,
     approvals: Option<Arc<Approvals>>,
@@ -253,7 +275,39 @@ impl AppTools {
         Ok(format!("Started {} (pid {pid}).", app.name))
     }
 
+    /// Whether agents may choose Blender themselves.
+    pub fn prefers_blender(&self) -> bool {
+        self.ops.enabled() && self.ops.prefers_blender()
+    }
+
+    /// One Blender request always needs its own approval, even in bypass
+    /// mode, unless the user prefers Blender: then it is a run like others.
+    pub fn run_blender(
+        &self,
+        caller: &Caller,
+        script: &Path,
+        folder: &Path,
+    ) -> Result<String, String> {
+        if !self.ops.enabled() {
+            return Err("App launching is off.".into());
+        }
+        self.headless(
+            caller,
+            &json!({"app":"blender","script":script,"cwd":folder,"out_dir":folder}),
+            true,
+        )
+    }
+
     fn run_headless(&self, caller: &Caller, args: &Value) -> Result<String, String> {
+        self.headless(caller, args, false)
+    }
+
+    fn headless(
+        &self,
+        caller: &Caller,
+        args: &Value,
+        explicit_blender: bool,
+    ) -> Result<String, String> {
         let chat = caller.chat_id.as_deref().filter(|c| !c.is_empty()).ok_or(
             "app_run_headless needs a chat (Bhippi asks its user before running anything).",
         )?;
@@ -294,14 +348,29 @@ impl AppTools {
             .join(apps::run_folder_name(recipe.map_or(&app.name, |r| r.id), SystemTime::now()));
         let prepared = prepare(recipe, &request, &run_dir)?;
         let shown = command_line(&app.exe, &prepared.args);
-        if !self.ops.runs_freely(chat) {
+        if explicit_blender && app.recipe != Some("blender") {
+            return Err("Blender is not installed.".into());
+        }
+        // Asked for with a card of its own.
+        let own_card = explicit_blender && !self.ops.prefers_blender();
+        if own_card || !self.ops.runs_freely(chat) {
             let Some(approvals) = &self.approvals else {
                 return Err(
                     "Running apps needs the user's approval, and there is nobody to ask.".into()
                 );
             };
-            let title = format!("{} wants to run {} headless", caller.name, app.name);
-            if !approvals.ask(chat, &caller.name, "headless", &title, &shown, ASK_TIMEOUT) {
+            let title = if own_card {
+                format!(
+                    "{} requests Blender for this script. Allow only if you asked for Blender.",
+                    caller.name
+                )
+            } else {
+                format!("{} wants to run {} headless", caller.name, app.name)
+            };
+            // The bridge has a kind of its own, asked every time: an "always"
+            // given to other headless runs never covers it (§10.5).
+            let kind = if own_card { "blender" } else { "headless" };
+            if !approvals.ask(chat, &caller.name, kind, &title, &shown, ASK_TIMEOUT) {
                 return Err(format!(
                     "The user did not allow running {} (or did not answer). Do not retry; ask \
                      them in your reply.",
@@ -332,6 +401,9 @@ impl AppTools {
             watch,
         };
         let outcome = self.ops.run(&spec)?;
+        if explicit_blender && (outcome.timed_out || outcome.exit_code != Some(0)) {
+            return Err(report(&app.name, &shown, &outcome, timeout));
+        }
         Ok(report(&app.name, &shown, &outcome, timeout))
     }
 }
@@ -409,6 +481,7 @@ mod tests {
 
     struct Fake {
         on: AtomicBool,
+        prefer: AtomicBool,
         free: AtomicBool,
         launched: Mutex<Vec<String>>,
         ran: Mutex<Vec<RunSpec>>,
@@ -419,6 +492,7 @@ mod tests {
         fn new() -> Arc<Self> {
             Arc::new(Self {
                 on: AtomicBool::new(true),
+                prefer: AtomicBool::new(false),
                 free: AtomicBool::new(false),
                 launched: Mutex::default(),
                 ran: Mutex::default(),
@@ -473,6 +547,9 @@ mod tests {
         fn runs_freely(&self, _: &str) -> bool {
             self.free.load(Ordering::SeqCst)
         }
+        fn prefers_blender(&self) -> bool {
+            self.prefer.load(Ordering::SeqCst)
+        }
     }
 
     fn caller() -> Caller {
@@ -523,6 +600,57 @@ mod tests {
         assert!(bg.content[0]["text"].as_str().unwrap().contains("app_run_headless"));
         let missing = tools.call(&caller(), "app_launch", &json!({ "app": "gimp" })).unwrap();
         assert!(missing.is_error);
+    }
+
+    /// C33 (G3.26): the Blender bridge asks the user each time, also in a
+    /// chat that runs apps freely, and runs on the CPU only.
+    #[test]
+    fn the_blender_bridge_asks_every_time_and_stays_on_the_cpu() {
+        let fake = Fake::new();
+        fake.free.store(true, Ordering::SeqCst);
+        let approvals = Arc::new(Approvals::new());
+        let tools = Arc::new(AppTools::new(fake.clone(), Some(approvals.clone())));
+        let folder = fake.dir.join("project");
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = folder.join("make.py");
+        std::fs::write(&script, "import bpy\n").unwrap();
+        let run = |answer: ApprovalAnswer| {
+            let (t, s, f) = (tools.clone(), script.clone(), folder.clone());
+            let call = std::thread::spawn(move || t.run_blender(&caller(), &s, &f));
+            let asked = std::time::Instant::now();
+            let card = loop {
+                if let Some(card) = approvals.pending().first() {
+                    break card.clone();
+                }
+                assert!(asked.elapsed() < Duration::from_secs(10), "the user was not asked");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(card.kind, "blender");
+            assert!(card.title.contains("Allow only if you asked for Blender"), "{}", card.title);
+            assert!(card.detail.contains("make.py"), "{}", card.detail);
+            approvals.answer(card.id, answer);
+            call.join().unwrap()
+        };
+        assert!(run(ApprovalAnswer::Deny).is_err());
+        assert!(fake.ran.lock().unwrap().is_empty());
+        run(ApprovalAnswer::Always).unwrap();
+        {
+            let ran = fake.ran.lock().unwrap();
+            assert!(ran[0].args.windows(3).any(|w| w == ["--", "--cycles-device", "CPU"]));
+            assert!(ran[0].env.contains(&("CUDA_VISIBLE_DEVICES".into(), "-1".into())));
+        }
+        // A yes, even "always", is for one run: the next one asks again.
+        run(ApprovalAnswer::Once).unwrap();
+        assert_eq!(fake.ran.lock().unwrap().len(), 2);
+        // The user prefers Blender: a chat that runs freely is not asked.
+        fake.prefer.store(true, Ordering::SeqCst);
+        tools.run_blender(&caller(), &script, &folder).unwrap();
+        assert!(approvals.pending().is_empty());
+        assert!(fake.ran.lock().unwrap()[2].args.contains(&"CPU".to_string()));
+        // With app launching off nothing is asked or run.
+        fake.on.store(false, Ordering::SeqCst);
+        assert!(tools.run_blender(&caller(), &script, &folder).is_err());
+        let _ = std::fs::remove_dir_all(&fake.dir);
     }
 
     #[test]
