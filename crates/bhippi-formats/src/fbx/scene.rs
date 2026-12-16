@@ -740,6 +740,52 @@ fn vertex_of(v: i64) -> usize {
     if v < 0 { (-v - 1) as usize } else { v as usize }
 }
 
+/// Every mesh as its polygons, placed in the scene.
+pub(super) fn cages(scene: &Scene) -> Vec<super::Cage> {
+    let conv = scene.conversion();
+    let mut out = Vec::new();
+    for key in scene.mesh_geometries() {
+        let geo = scene.objects[key].node;
+        let positions = geo.child_floats("Vertices");
+        let index = geo.child_ints("PolygonVertexIndex");
+        let count = positions.len() / 3;
+        let mut models = scene.models_of(key);
+        if models.is_empty() {
+            models.push(String::new());
+        }
+        for model in &models {
+            let world =
+                if model.is_empty() { conv } else { mul(&conv, &scene.geometry_world(model)) };
+            let flip = det3(&world) < 0.0;
+            let faces = polygons(&index)
+                .into_iter()
+                .map(|r| {
+                    let mut f: Vec<u32> = index[r].iter().map(|v| vertex_of(*v) as u32).collect();
+                    if flip {
+                        f.reverse();
+                    }
+                    f
+                })
+                .filter(|f| f.len() > 2 && f.iter().all(|v| (*v as usize) < count))
+                .collect();
+            out.push(super::Cage {
+                name: scene
+                    .objects
+                    .get(model)
+                    .map_or_else(|| scene.objects[key].name.clone(), |o| o.name.clone()),
+                points: positions
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|p| apply(&world, [p[0], p[1], p[2]]).map(|v| v as f32))
+                    .collect(),
+                faces,
+            });
+        }
+    }
+    out
+}
+
 /// Builds the model: one mesh per (geometry, model, material).
 pub(super) fn build(scene: &Scene, dir: &Path) -> Model {
     let mut out = Model::default();

@@ -41,6 +41,7 @@ pub enum SmartKind {
     Slope { min_deg: f32, max_deg: f32, up: [f32; 3] },
     Thickness { level: f32, thin: bool },
     Position { from: f32, to: f32 },
+    Flow { amount: f32, scale: f32, seed: u32 },
     Grunge { amount: f32, scale: f32, seed: u32 },
 }
 
@@ -129,6 +130,12 @@ impl SmartMask {
                         let h = b.position.get(x, y)[1] + noise;
                         let t = (h - from) / if from == to { 1e-6 } else { to - from };
                         smoothstep(0.0, 1.0, t)
+                    }
+                    SmartKind::Flow { amount, scale, seed } => {
+                        let u = (x as f32 + 0.5) / res as f32;
+                        let v = (y as f32 + 0.5) / res as f32;
+                        let [value, _, _] = periodic_flow([u, v], scale, seed as f32 * 2.3999631);
+                        smoothstep(1. - amount - s, 1. - amount + s, 0.5 + 0.5 * value)
                     }
                     SmartKind::Grunge { amount, scale, seed } => {
                         let (mut n, mut total, mut part) = (0.0, 0.0, 1.0);
@@ -240,4 +247,66 @@ pub fn starter_set() -> Vec<SmartMaterial> {
             ],
         },
     ]
+}
+
+// Rust adaptation of https://github.com/stegu/psrdnoise/blob/main/src/psrdnoise2.glsl
+// Copyright (c) 2021 Stefan Gustavson and Ian McEwan.
+//
+// Permission is hereby granted, free of charge, to any person obtaining a
+// copy of this software and associated documentation files (the "Software"),
+// to deal in the Software without restriction, including without limitation
+// the rights to use, copy, modify, merge, publish, distribute, sublicense,
+// and/or sell copies of the Software, and to permit persons to whom the
+// Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included
+// in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+// THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+// FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+// DEALINGS IN THE SOFTWARE.
+/// Tiling simplex value and analytic derivatives in UV coordinates.
+/// An even period closes the staggered lattice on both axes.
+pub fn periodic_flow([u, v]: [f32; 2], cells: f32, phase: f32) -> [f32; 3] {
+    let period = 2. * (cells * 0.5).round().clamp(1., 1024.);
+    let (x, y) = (u * period, v * period);
+    let skew = x + 0.5 * y;
+    let (i, j) = (skew.floor(), y.floor());
+    let mid = if skew - i >= y - j { (1., 0.) } else { (0., 1.) };
+    let mut out = [0.; 3];
+    for (a, b) in [(0., 0.), mid, (1., 1.)] {
+        let py = j + b;
+        let px = i + a - 0.5 * py;
+        let (dx, dy) = (x - px, y - py);
+        let w = (0.8 - dx * dx - dy * dy).max(0.);
+        let row = py.rem_euclid(period);
+        let h = (px.rem_euclid(period) + 0.5 * row).round().rem_euclid(289.);
+        let h = ((51. * h + 2.) * h + row).rem_euclid(289.);
+        let h = ((34. * h + 10.) * h).rem_euclid(289.);
+        let (gy, gx) = (h * 0.07482 + phase).sin_cos();
+        let g = gx * dx + gy * dy;
+        let k = 10.9 * w * w * w;
+        out[0] += k * w * g;
+        out[1] += period * k * (w * gx - 8. * g * dx);
+        out[2] += period * k * (w * gy - 8. * g * dy);
+    }
+    out
+}
+
+#[test]
+fn flow_wraps_and_has_analytic_slopes() {
+    for i in 0..64 {
+        let x = i as f32 / 64.;
+        let f = |u, v| periodic_flow([u, v], 8., 0.7);
+        assert_eq!(f(x, 0.), f(x, 1.));
+        assert_eq!(f(0., x), f(1., x));
+        let h = 0.0001;
+        let [_, du, dv] = f(x, 0.31);
+        assert!((du - (f(x + h, 0.31)[0] - f(x - h, 0.31)[0]) / (2. * h)).abs() < 0.04);
+        assert!((dv - (f(x, 0.31 + h)[0] - f(x, 0.31 - h)[0]) / (2. * h)).abs() < 0.04);
+    }
 }

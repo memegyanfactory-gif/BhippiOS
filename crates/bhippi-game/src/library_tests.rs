@@ -213,10 +213,139 @@ fn an_agent_finds_adds_and_saves_assets() {
             "sheet",
             "bhippi-commands 1\nplane position=[0, 0, 0] size=1\n".into(),
             String::new(),
+            String::new(),
         )
         .unwrap(),
     )
     .unwrap();
     let open = json!({ "file": "assets/models/sheet.glb", "name": "Sheet", "licence": "Own work" });
     assert_eq!(run(&one, "library_save", open).unwrap_err().code, "gate_failed");
+}
+
+#[test]
+fn cc0_models_load_with_textures_and_credits() {
+    let dir = Dir::new("cc0");
+    let library = Library::open(None, None);
+    for id in ["avocado", "lantern"] {
+        let hits = library.search(id, Some(ItemKind::Model), Some(Source::BuiltIn));
+        let (pack, item) = hits.into_iter().find(|(p, i)| p.id == "cc0" && i.id == id).unwrap();
+        assert!(pack.licence(item).contains("CC0"));
+        assert_eq!(
+            image::load_from_memory(&pack.thumbnail(item).unwrap()).unwrap().width(),
+            THUMBNAIL
+        );
+        let files = add(&dir.0, pack, item, id).unwrap();
+        let mut model = bhippi_formats::read(&dir.0.join(&files[0])).unwrap();
+        model.decode_textures();
+        assert!(model.textures.iter().any(|t| t.width > 0 && t.height > 0));
+        assert_eq!(
+            model.meshes.iter().map(|m| m.indices.len() as u64 / 3).sum::<u64>(),
+            item.triangles.unwrap()
+        );
+        assert!(
+            std::fs::read_to_string(dir.0.join("docs/credits.md"))
+                .unwrap()
+                .contains(item.source.as_ref().unwrap())
+        );
+    }
+}
+
+#[test]
+fn agent_can_page_and_preview_without_writing() {
+    let dir = Dir::new("preview");
+    let run = |name, args: Value| call(None, &dir.0, name, &args).map(|o| said(&o));
+    let mut offset = 0;
+    let mut ids = std::collections::BTreeSet::new();
+    loop {
+        let result = run("library_search", json!({"offset":offset})).unwrap();
+        for item in result["items"].as_array().unwrap() {
+            assert!(ids.insert(item["item"].as_str().unwrap().to_owned()));
+        }
+        let Some(next) = result["next_offset"].as_u64() else {
+            assert_eq!(ids.len(), result["found"].as_u64().unwrap() as usize);
+            break;
+        };
+        assert!(next > offset);
+        offset = next;
+    }
+    assert!(offset > 0);
+    let id = ids.iter().find(|i| i.ends_with("avocado")).unwrap();
+    let preview = json!({"item":id,"dry_run":true});
+    let result = run("library_add", preview.clone()).unwrap();
+    assert!(result["origin"].as_str().unwrap().contains("KhronosGroup"));
+    assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 0);
+    let added = run("library_add", json!({"item":id})).unwrap();
+    assert_eq!(added["files"], result["files"]);
+    assert_eq!(run("library_add", preview).unwrap_err().code, "file_exists");
+}
+
+#[test]
+#[ignore = "regenerate the surface pack thumbnails"]
+fn record_surface_pack() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("library");
+    let pack = crate::library_built_in::surfaces();
+    assert_eq!(pack.pack.items.len(), 4);
+    for item in &pack.pack.items {
+        let path = root.join(item.thumbnail.as_ref().unwrap());
+        if item.kind == ItemKind::Texture {
+            image::open(root.join(&item.files[0]))
+                .unwrap()
+                .thumbnail(THUMBNAIL, THUMBNAIL)
+                .save(path)
+                .unwrap();
+            continue;
+        }
+        let model = "bhippi-commands 1\nsphere position=[0, 0, 0.56] radius=0.45 segments=48 rings=24\nbox position=[0, 0, 0.08] size=[0.7, 0.7, 0.16]\nunion\n";
+        let paint = format!(
+            "uv_unwrap resolution=1024\nbake resolution=512 curvature_radius=0.02\n{}",
+            text(&pack, &item.files[0])
+        );
+        asset_tools::picture_of(&item.id, model.into(), paint, THUMBNAIL)
+            .unwrap()
+            .save(path)
+            .unwrap();
+    }
+}
+
+#[test]
+fn rock_wall_maps_keep_roles_after_rename() {
+    let dir = Dir::new("rock-wall");
+    let library = Library::open(None, None);
+    let (pack, item) = library.search("rock wall", Some(ItemKind::Texture), None)[0];
+    let mut args = json!({"item":full_id(pack,item),"name":"cliff","dry_run":true});
+    let preview = said(&call(None, &dir.0, "library_add", &args).unwrap());
+    assert!(!dir.0.join("assets").exists());
+    args["dry_run"] = json!(false);
+    let result = said(&call(None, &dir.0, "library_add", &args).unwrap());
+    assert_eq!(preview["maps"], result["maps"]);
+    assert_eq!(result["maps"].as_object().unwrap().len(), 5);
+    for role in ["base_color", "normal_opengl", "roughness", "occlusion", "height_displacement"] {
+        let map = &result["maps"][role];
+        assert_eq!(map["color_space"], if role == "base_color" { "sRGB" } else { "linear" });
+        let path = map["file"].as_str().unwrap();
+        assert!(path.starts_with("assets/textures/cliff-"));
+        assert_eq!(image::image_dimensions(dir.0.join(path)).unwrap(), (1024, 1024));
+    }
+    assert!(result["licence"].as_str().unwrap().contains("CC0"));
+}
+
+#[test]
+fn surface_recipes_are_visible_to_agents() {
+    let dir = Dir::new("surface-recipes");
+    let found = said(
+        &call(None, &dir.0, "library_search", &json!({"query":"flow","kind":"material"})).unwrap(),
+    );
+    let items = found["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    let library = Library::open(None, None);
+    for row in items {
+        assert_eq!(row["editable"], true);
+        let (pack, item) = library.find(row["item"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            image::load_from_memory(&pack.thumbnail(item).unwrap()).unwrap().width(),
+            THUMBNAIL
+        );
+        let files = add(&dir.0, pack, item, &item.id).unwrap();
+        assert!(std::fs::read_to_string(dir.0.join(&files[0])).unwrap().contains("kind=flow"));
+    }
 }

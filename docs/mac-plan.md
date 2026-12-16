@@ -26,6 +26,7 @@ Checkboxes show progress: `- [ ]` not done, `- [x]` done with evidence written a
 
 | Area | Windows | macOS |
 |---|---|---|
+| CPU lighting prototype and CC0 model library | Probe and library tests passed 2026-12-16 | [unverified] |
 | Project CLI launcher, compact activity and selected rail tile | Offline smoke inspected 2026-12-12 | [unverified] |
 | App window, chat, agents, panes (GPUI) | Works | Not built (GPUI 0.2.2 has a macOS back end; port needed) |
 | Inline chat previews and desktop turn ownership | Local MP4 decoding and turn lifecycle unit tests passed | FFmpeg discovery, audio, Finder and desktop input [unverified] |
@@ -263,6 +264,7 @@ Files with Windows-specific code as of 2026-12-10 (from `cfg(windows)` and Windo
 | `crates/bhippi-services/src/cli_updates.rs` | paths | not started |
 | `crates/bhippi-terminal` (`shells.rs`, `tabs.rs`) | shells | not started |
 | `crates/bhippi-formats`, `crates/bhippi-engine` | none (pure Rust, wgpu) | should build as is [unverified] |
+| `render/probes.rs` and CC0 library pack | No new OS API, native CPU. Optional reference scripts use Blender | [unverified] |
 | `crates/bhippi-graph`, `app/src/workspace/node_editor.rs` (node graphs, G3.31–G3.34, 2026-12-16) | none (pure Rust, drawn on the CPU) | should build as is [unverified] |
 | `app/src/shell/tour.rs`, `app/src/workspace/start.rs`, `crates/bhippi-ui/src/folder_art.rs` (first run, 2026-12-10) | none | should build as is [unverified] |
 | `crates/bhippi-core/src/awareness.rs` (chat awareness, U12, 2026-12-11) | none | should build as is [unverified] |

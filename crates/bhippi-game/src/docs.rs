@@ -520,8 +520,21 @@ mod tests {
     #[test]
     fn character_recipe_covers_review_and_deformation() {
         let recipe = topic("character-from-reference");
-        for check in ["reference_image","library_search","Proportions","Face","Skin","Clothing","Props","cards","strands","weights","panels 4","asset_review"] {
-            assert!(recipe.contains(check),"{check}");
+        for check in [
+            "reference_image",
+            "library_search",
+            "Proportions",
+            "Face",
+            "Skin",
+            "Clothing",
+            "Props",
+            "cards",
+            "strands",
+            "weights",
+            "panels 4",
+            "asset_review",
+        ] {
+            assert!(recipe.contains(check), "{check}");
         }
     }
 

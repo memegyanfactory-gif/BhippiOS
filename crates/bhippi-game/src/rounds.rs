@@ -361,9 +361,7 @@ mod tests {
             "structure": [], "phases": [], "open_questions": []
         });
         std::fs::write(d.0.join(crate::plan::PLAN_JSON), plan.to_string()).unwrap();
-        let scene = |file: &str| {
-            serde_json::json!({ "entities": [ { "id": 1, "components": { "mesh": { "model": file } } } ] })
-        };
+        let scene = |file: &str| serde_json::json!({ "entities": [ { "id": 1, "components": { "mesh": { "model": file } } } ] });
         // An asset the plan does not ask acceptance for is free.
         check_scene(&d.0, &scene("assets/models/crate.glb")).unwrap();
         let refused = check_scene(&d.0, &scene(model)).unwrap_err();
@@ -371,7 +369,8 @@ mod tests {
         assert!(refused.location.contains("hero.glb"), "{refused:?}");
 
         let answer = |good: bool, words: &'static str| {
-            let ask: AskRound = Arc::new(move |_, _| Some(RoundAnswer { good, words: words.into() }));
+            let ask: AskRound =
+                Arc::new(move |_, _| Some(RoundAnswer { good, words: words.into() }));
             let key = asset_key(&d.0, model, "ref.png").unwrap();
             let call = Call {
                 phase: &key,

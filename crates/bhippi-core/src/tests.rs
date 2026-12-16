@@ -2909,6 +2909,30 @@ fn a_busy_parent_gets_results_when_its_turn_ends_unless_it_collected_them() {
 }
 
 #[test]
+fn only_unfinished_subchats_occupy_slots() {
+    let h = harness(ScriptedAdapter::new(Script::Reply));
+    let hub = h.core.hub();
+    let root = h.target.chat_id.clone();
+    subchats::SubChatSettings { max_children: 1, ..Default::default() }
+        .save(&lock(&h.store))
+        .unwrap();
+    let child = hub.spawn_subchat(subchat(&root, "finish", true)).unwrap();
+    hub.wait_for(std::slice::from_ref(&child.id), false, std::time::Duration::from_secs(5))
+        .unwrap();
+    for status in [
+        ChatStatus::Running,
+        ChatStatus::Waiting,
+        ChatStatus::Queued,
+        ChatStatus::Done,
+        ChatStatus::Error,
+        ChatStatus::Idle,
+    ] {
+        lock(&h.store).set_chat_status(&child.id, status).unwrap();
+        assert_eq!(hub.spawn_refusal(&root).is_none(), crate::is_settled(status), "{status:?}");
+    }
+}
+
+#[test]
 fn spawning_stops_at_the_switch_depth_count_and_tree_budget() {
     let h = harness(ScriptedAdapter::new(Script::Reply));
     let hub = h.core.hub();

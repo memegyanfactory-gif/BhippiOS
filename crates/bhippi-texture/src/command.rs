@@ -182,7 +182,11 @@ pub const COMMANDS: &[Spec] = &[
         about: "Adds a smart mask, worked out from the bakes, to a layer.",
         params: &[
             LAYER,
-            must("kind", Kind::Name, "edge_wear, dirt, dust, slope, thickness, position or grunge"),
+            must(
+                "kind",
+                Kind::Name,
+                "edge_wear, dirt, dust, slope, thickness, position, flow or grunge",
+            ),
             may("op", Kind::Name, "How it joins: replace, multiply, add, subtract, max or min"),
             may("amount", Kind::Number, "How much is covered, 0 to 1 (0.4)"),
             may("softness", Kind::Number, "Width of its border (0.1)"),
@@ -194,8 +198,12 @@ pub const COMMANDS: &[Spec] = &[
             may("thin", Kind::Switch, "thickness: covers thin parts (true)"),
             may("from", Kind::Number, "position: height where it starts, 0 to 1 (0)"),
             may("to", Kind::Number, "position: height where it is full (1)"),
-            may("scale", Kind::Number, "grunge: cells along the longest side (6)"),
-            may("seed", Kind::Count, "grunge: seed (1)"),
+            may(
+                "scale",
+                Kind::Number,
+                "grunge: cells along longest side. flow: even UV repetitions from 2 to 2048 (6)",
+            ),
+            may("seed", Kind::Count, "grunge or flow: seed (1)"),
             may("noise_scale", Kind::Number, "Cells of the noise that breaks it up (16)"),
             may("noise_strength", Kind::Number, "How much it is broken up (0, none)"),
             may("noise_seed", Kind::Count, "Seed of that noise (1)"),
@@ -384,8 +392,8 @@ fn fits(kind: Kind, value: &Value) -> bool {
     }
 }
 
-const SMART_KINDS: [&str; 7] =
-    ["edge_wear", "dirt", "dust", "slope", "thickness", "position", "grunge"];
+const SMART_KINDS: [&str; 8] =
+    ["edge_wear", "dirt", "dust", "slope", "thickness", "position", "flow", "grunge"];
 
 /// What undo puts back. The big parts are shared, not copied.
 #[derive(Debug, Clone, Default)]
@@ -830,6 +838,9 @@ fn smart_mask(a: &Args) -> Result<SmartMask, CommandError> {
         "slope" => SmartKind::Slope { min_deg: n("min_deg", 0.0), max_deg: n("max_deg", 45.0), up },
         "thickness" => {
             SmartKind::Thickness { level: n("level", 0.3), thin: a.switch("thin").unwrap_or(true) }
+        }
+        "flow" => {
+            SmartKind::Flow { amount, scale: n("scale", 6.), seed: a.count("seed").unwrap_or(1) }
         }
         "position" => SmartKind::Position { from: n("from", 0.0), to: n("to", 1.0) },
         _ => {

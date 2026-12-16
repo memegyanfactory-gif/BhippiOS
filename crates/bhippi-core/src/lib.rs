@@ -245,6 +245,8 @@ struct Inner {
     /// Desktop control must end with its owning turn, including hidden lead chats.
     on_control_end: Mutex<Option<ControlEnd>>,
     control_turns: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// Keep concurrent spawn checks atomic until the new child is queued.
+    spawn_gate: Mutex<()>,
     /// Run-local role labels, independent of user-edited chat titles.
     team_roles: Mutex<HashMap<String, &'static str>>,
     /// What chats and projects the hub changed, for the UI.
@@ -335,6 +337,7 @@ impl Core {
             guidance: Mutex::new(None),
             on_control_end: Mutex::new(None),
             control_turns: Default::default(),
+            spawn_gate: Mutex::new(()),
             team_roles: Mutex::new(HashMap::new()),
             notices: async_channel::unbounded(),
             worktrees_root: Mutex::new(None),

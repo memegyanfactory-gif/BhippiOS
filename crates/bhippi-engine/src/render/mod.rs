@@ -15,6 +15,7 @@
 
 pub mod components;
 pub mod math;
+pub mod probes;
 pub mod shapes;
 
 use std::collections::HashMap;
@@ -22,7 +23,10 @@ use std::path::{Path, PathBuf};
 
 use wgpu::util::DeviceExt as _;
 
-pub use components::{Camera, Light, LightKind, MeshRenderer, Primitive, Sky, Surface, register};
+pub use components::{
+    Camera, Environment, EnvironmentMode, Light, LightKind, MeshRenderer, Primitive, Sky, Surface,
+    register,
+};
 use math::{M4, V3};
 
 use crate::files::kinds::UiKind;
@@ -76,6 +80,22 @@ struct FrameU {
     cascades: [M4; CASCADES],
     light_count: [u32; 4],
     lights: [GpuLight; MAX_LIGHTS],
+    /// rgb linear, w 1 when the sky is shown instead.
+    background: [f32; 4],
+    /// The baked grid's corner; w 0 live, 1 baked, 2 none.
+    grid_min: [f32; 4],
+    /// Its size; w how far off a surface its light is read.
+    grid_size: [f32; 4],
+}
+
+/// A baked light grid on the GPU.
+struct GpuGrid {
+    min: V3,
+    size: V3,
+    lift: f32,
+    /// Stable ids of the lights it holds.
+    lights: Vec<u64>,
+    group: wgpu::BindGroup,
 }
 
 #[repr(C)]
@@ -122,6 +142,49 @@ struct GpuMaterial {
     maps: wgpu::BindGroup,
 }
 
+/// The bind group of a baked grid: its four volumes.
+fn grid_group(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    dims: [u32; 3],
+    volumes: &[Vec<[half::f16; 4]>; 4],
+) -> wgpu::BindGroup {
+    let size = wgpu::Extent3d { width: dims[0], height: dims[1], depth_or_array_layers: dims[2] };
+    let views = volumes.each_ref().map(|texels| {
+        let bytes: Vec<u8> = texels.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+        let texture = device.create_texture_with_data(
+            queue,
+            &wgpu::TextureDescriptor {
+                label: Some("baked light"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D3,
+                format: wgpu::TextureFormat::Rgba16Float,
+                texture_binding_view_dimension: None,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &bytes,
+        );
+        texture.create_view(&wgpu::TextureViewDescriptor::default())
+    });
+    let entries: Vec<wgpu::BindGroupEntry> = (0..4u32)
+        .zip(&views)
+        .map(|(binding, v)| wgpu::BindGroupEntry {
+            binding,
+            resource: wgpu::BindingResource::TextureView(v),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("baked light"),
+        layout,
+        entries: &entries,
+    })
+}
+
 /// The bind group of a material's maps: colour, metal and roughness,
 /// occlusion, normal, glow.
 fn maps_group(
@@ -151,7 +214,6 @@ fn maps_group(
 struct GpuModel {
     parts: Vec<Part>,
     materials: Vec<GpuMaterial>,
-    root: M4,
 }
 
 struct Image {
@@ -207,6 +269,10 @@ pub struct GameRenderer {
     shapes: HashMap<Primitive, GpuModel>,
     models: HashMap<String, Option<GpuModel>>,
     images: HashMap<String, Option<Image>>,
+    grid_layout: wgpu::BindGroupLayout,
+    /// Stands in where no light is baked.
+    no_grid: wgpu::BindGroup,
+    grids: HashMap<String, Option<GpuGrid>>,
     project: PathBuf,
     targets: Option<Targets>,
     /// HUD text: the font, its glyph atlas and the atlas on the GPU.
@@ -428,9 +494,37 @@ impl GameRenderer {
             ..Default::default()
         });
 
+        let grid_layout = {
+            let volume = |binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D3,
+                    multisampled: false,
+                },
+                count: None,
+            };
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("baked light"),
+                entries: &[volume(0), volume(1), volume(2), volume(3)],
+            })
+        };
+        let no_grid = grid_group(
+            &device,
+            &queue,
+            &grid_layout,
+            [1; 3],
+            &std::array::from_fn(|_| vec![[half::f16::ZERO; 4]]),
+        );
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("game mesh"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&object_layout), Some(&maps_layout)],
+            bind_group_layouts: &[
+                Some(&frame_layout),
+                Some(&object_layout),
+                Some(&maps_layout),
+                Some(&grid_layout),
+            ],
             immediate_size: 0,
         });
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -661,6 +755,9 @@ impl GameRenderer {
             linear,
             pixel,
             sky,
+            grid_layout,
+            no_grid,
+            grids: HashMap::new(),
             mesh,
             mesh_blend,
             depth,
@@ -687,8 +784,7 @@ impl GameRenderer {
         ] {
             let s = shapes::build(p);
             let part = r.part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
-            r.shapes
-                .insert(p, GpuModel { parts: vec![part], materials: vec![], root: math::IDENTITY });
+            r.shapes.insert(p, GpuModel { parts: vec![part], materials: vec![] });
         }
         Ok(r)
     }
@@ -770,6 +866,32 @@ impl GameRenderer {
         }
     }
 
+    fn load_grid(&mut self, file: &str) {
+        if self.grids.contains_key(file) {
+            return;
+        }
+        let grid = match probes::LightGrid::read(&self.project.join(file)) {
+            Ok(g) => Some(GpuGrid {
+                min: g.head.origin,
+                size: g.head.size,
+                lift: g.lift(),
+                group: grid_group(
+                    &self.device,
+                    &self.queue,
+                    &self.grid_layout,
+                    g.head.dims,
+                    &g.volumes(),
+                ),
+                lights: g.head.lights,
+            }),
+            Err(e) => {
+                self.report(format!("baked light {file}: {e} The sky lights the scene instead."));
+                None
+            }
+        };
+        self.grids.insert(file.to_string(), grid);
+    }
+
     fn load_model(&mut self, file: &str) {
         if self.models.contains_key(file) {
             return;
@@ -833,7 +955,7 @@ impl GameRenderer {
                         )
                     })
                     .collect();
-                Some(GpuModel { parts, materials, root: m.root })
+                Some(GpuModel { parts, materials })
             }
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -1002,6 +1124,12 @@ impl GameRenderer {
 
         // ---- lights ----
         let sky = world.query::<Sky>().next().map(|(_, s)| s.clone()).unwrap_or_default();
+        let env = world.query::<Environment>().next().map(|(_, e)| e.clone()).unwrap_or_default();
+        let baked = env.baked.clone().filter(|_| env.mode == EnvironmentMode::Baked);
+        if let Some(file) = &baked {
+            self.load_grid(file);
+        }
+        let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
         let mut sun: Option<(V3, [f32; 3], bool)> = None;
         let mut lights = [GpuLight::zeroed(); MAX_LIGHTS];
         let mut count = 0usize;
@@ -1010,6 +1138,14 @@ impl GameRenderer {
                 world.query::<Light>().map(|(e, l)| (e, l.clone())).collect();
             found.sort_by_key(|(e, _)| world.stable_id(*e));
             for (e, l) in found {
+                // Lamps in the baked light are not drawn twice.
+                let id = world.stable_id(e).map(|i| i.0);
+                if l.kind != LightKind::Directional
+                    && !l.live
+                    && grid.is_some_and(|g| id.is_some_and(|i| g.lights.contains(&i)))
+                {
+                    continue;
+                }
                 let m = world.world_matrix(e);
                 let pos = [m[3][0], m[3][1], m[3][2]];
                 let fwd = math::normalize([-m[2][0], -m[2][1], -m[2][2]]);
@@ -1102,6 +1238,16 @@ impl GameRenderer {
             cascades,
             light_count: [count as u32, 0, 0, 0],
             lights,
+            background: {
+                let b = srgb(env.background);
+                [b[0], b[1], b[2], if env.show_sky { 1.0 } else { 0.0 }]
+            },
+            grid_min: match (grid, env.mode) {
+                (Some(g), _) => [g.min[0], g.min[1], g.min[2], 1.0],
+                (None, EnvironmentMode::None) => [0.0, 0.0, 0.0, 2.0],
+                (None, _) => [0.0; 4],
+            },
+            grid_size: grid.map_or([1.0; 4], |g| [g.size[0], g.size[1], g.size[2], g.lift]),
         };
         self.queue.write_buffer(&self.frame_buf, 0, bytemuck::bytes_of(&frame));
 
@@ -1132,7 +1278,9 @@ impl GameRenderer {
                 if let Some(file) = mr.model.clone() {
                     self.load_model(&file);
                     let Some(Some(model)) = self.models.get(&file) else { continue };
-                    let m = math::mul(&world_m, &model.root);
+                    // The meshes stand in metres already (`Model::root` is
+                    // only for posing bones).
+                    let m = world_m;
                     let normal = math::transpose(&math::invert(&m));
                     for (i, part) in model.parts.iter().enumerate() {
                         let mat = part.material.and_then(|i| model.materials.get(i));
@@ -1504,6 +1652,8 @@ impl GameRenderer {
                 pass.set_pipeline(&self.sky);
                 pass.set_bind_group(0, &self.frame_group, &[]);
                 pass.draw(0..3, 0..1);
+                let grid = baked.as_ref().and_then(|f| self.grids.get(f)?.as_ref());
+                let grid_group = grid.map_or(&self.no_grid, |g| &g.group);
                 for d in &draws {
                     let Some(part) = self.part_of(d.model.as_deref(), d.primitive, d.part) else {
                         continue;
@@ -1523,6 +1673,7 @@ impl GameRenderer {
                             .and_then(|m| m.materials.get(i))
                     });
                     pass.set_bind_group(2, maps.map_or(&self.no_maps, |m| &m.maps), &[]);
+                    pass.set_bind_group(3, grid_group, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..part.count, 0, 0..1);

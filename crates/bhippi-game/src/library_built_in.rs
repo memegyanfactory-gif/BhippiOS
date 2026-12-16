@@ -13,6 +13,22 @@ macro_rules! files {
     };
 }
 files![
+    "glacier-ceramic.png",
+    "verdigris-copper.png",
+    "volcanic-brass.png",
+    "rock-wall.png",
+    "verdigris-copper.paint.txt",
+    "glacier-ceramic.paint.txt",
+    "volcanic-brass.paint.txt",
+    "rock-wall-diff.jpg",
+    "rock-wall-nor_gl.jpg",
+    "rock-wall-rough.jpg",
+    "rock-wall-ao.jpg",
+    "rock-wall-disp.jpg",
+    "avocado.glb",
+    "avocado.png",
+    "lantern.glb",
+    "lantern.png",
     "chair.model.txt",
     "chair.paint.txt",
     "chair.png",
@@ -90,4 +106,16 @@ pub(crate) fn pack() -> Loaded {
 
 pub(crate) fn file(name: &str) -> Option<&'static [u8]> {
     FILES.iter().find(|f| f.0 == name).map(|f| f.1)
+}
+
+pub(crate) fn sample_props() -> Loaded {
+    let pack = serde_json::from_str(include_str!("../library/cc0.json"))
+        .unwrap_or_else(|_| Pack::empty("Khronos sample props"));
+    Loaded::built_in("cc0", pack)
+}
+
+pub(crate) fn surfaces() -> Loaded {
+    let pack = serde_json::from_str(include_str!("../library/surfaces.json"))
+        .unwrap_or_else(|_| Pack::empty("Surface studies"));
+    Loaded::built_in("surfaces", pack)
 }

@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use crate::agent::{inside, need_str, ok};
 use crate::asset_gate::{Expect, check_asset};
+use crate::base_mesh::BASE;
 
 pub(crate) const MODEL: &str = ".model.txt";
 pub(crate) const PAINT: &str = ".paint.txt";
@@ -170,6 +171,8 @@ impl Place {
 struct Asset {
     /// The two lists it came from.
     text: (String, String),
+    /// The mesh the list starts on (`base_mesh`); empty for most.
+    base: String,
     history: History,
     /// Y up.
     mesh: Mesh,
@@ -215,18 +218,24 @@ fn steps(text: &str) -> impl Iterator<Item = &str> {
 }
 
 impl Asset {
-    fn build(place: &Place, text: (String, String)) -> Result<Self, EngineError> {
-        let history = if text.0.is_empty() {
-            History::default()
+    fn build(place: &Place, text: (String, String), base: String) -> Result<Self, EngineError> {
+        let start = if base.is_empty() {
+            Mesh::new()
         } else {
-            History::from_text(Mesh::new(), &text.0).map_err(|e| named(&place.shown(MODEL), e))?
+            Mesh::from_text(&base)
+                .map_err(|e| EngineError::new("bad_base", place.shown(BASE), e.to_string()))?
         };
-        Ok(Self::with(place, history, text))
+        let history = if text.0.is_empty() {
+            History::new(start)
+        } else {
+            History::from_text(start, &text.0).map_err(|e| named(&place.shown(MODEL), e))?
+        };
+        Ok(Self::with(place, history, text, base))
     }
 
     /// The paint list run on the history's mesh; one that no longer fits is
     /// a problem to report, not a reason to lose the modelling.
-    fn with(place: &Place, history: History, text: (String, String)) -> Self {
+    fn with(place: &Place, history: History, text: (String, String), base: String) -> Self {
         let mesh = upright(history.mesh());
         let (paint, problem) = match text.1.is_empty() || mesh.face_count() == 0 {
             true => (None, None),
@@ -235,7 +244,7 @@ impl Asset {
                 Err(e) => (None, Some(named(&place.shown(PAINT), e))),
             },
         };
-        Self { text, history, mesh, paint, problem }
+        Self { text, base, history, mesh, paint, problem }
     }
 
     fn set(&self) -> Option<(&UvMap, &TextureSet)> {
@@ -409,18 +418,28 @@ fn draw_model(
 }
 
 /// The asset that two lists make; `name` goes into its `.glb`.
-fn from_lists(name: &str, model: String, paint: String) -> Result<Asset, EngineError> {
+fn from_lists(
+    name: &str,
+    model: String,
+    paint: String,
+    base: String,
+) -> Result<Asset, EngineError> {
     let place = Place { shown: name.into(), base: PathBuf::from(name) };
-    let asset = Asset::build(&place, (model, paint))?;
+    let asset = Asset::build(&place, (model, paint), base)?;
     match asset.problem {
         Some(e) => Err(e),
         None => Ok(asset),
     }
 }
 
-/// The `.glb` that two lists make, for the library.
-pub(crate) fn glb_of(name: &str, model: String, paint: String) -> Result<Vec<u8>, EngineError> {
-    from_lists(name, model, paint)?.glb(name).map_err(|e| failed(name, e))
+/// The `.glb` that two lists make (on a base mesh), for the library.
+pub(crate) fn glb_of(
+    name: &str,
+    model: String,
+    paint: String,
+    base: String,
+) -> Result<Vec<u8>, EngineError> {
+    from_lists(name, model, paint, base)?.glb(name).map_err(|e| failed(name, e))
 }
 
 /// The library's picture of what two lists make, drawn without a GPU.
@@ -431,7 +450,7 @@ pub(crate) fn picture_of(
     paint: String,
     size: u32,
 ) -> Result<RgbaImage, EngineError> {
-    Ok(from_lists(name, model, paint)?.picture(&VIEWS[..1], size, LIBRARY))
+    Ok(from_lists(name, model, paint, String::new())?.picture(&VIEWS[..1], size, LIBRARY))
 }
 
 /// The library's picture of a model file.
@@ -622,14 +641,16 @@ impl AssetTools {
     fn load(&self, place: &Place) -> Result<Option<Arc<Asset>>, EngineError> {
         let Some(model) = place.read(MODEL)? else { return Ok(None) };
         let text = (model, place.read(PAINT)?.unwrap_or_default());
+        let base = place.read(BASE)?.unwrap_or_default();
         let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((p, a)) = last.as_ref()
             && *p == place.base
             && a.text == text
+            && a.base == base
         {
             return Ok(Some(a.clone()));
         }
-        let asset = Arc::new(Asset::build(place, text)?);
+        let asset = Arc::new(Asset::build(place, text, base)?);
         *last = Some((place.base.clone(), asset.clone()));
         Ok(Some(asset))
     }
@@ -697,11 +718,12 @@ impl AssetTools {
             history.remove(last).map_err(|e| named(&shown, e))?;
         }
         let dry = flag(args, "dry_run");
+        let base = old.as_ref().map(|a| a.base.clone()).unwrap_or_default();
         let text = (history.to_text(), old.as_ref().map(|a| a.text.1.clone()).unwrap_or_default());
         let asset = if dry {
-            Arc::new(Asset::with(place, history, text))
+            Arc::new(Asset::with(place, history, text, base))
         } else {
-            self.save(place, MODEL, Asset::with(place, history, text))?
+            self.save(place, MODEL, Asset::with(place, history, text, base))?
         };
         let found = asset.history.checks(&Budget::default());
         let mesh = asset.history.mesh();
@@ -774,6 +796,7 @@ impl AssetTools {
         let paint = Paint::finish(doc, resolution).map_err(|e| named(&shown, e))?;
         let dry = flag(args, "dry_run");
         let next = Asset {
+            base: asset.base.clone(),
             text: (asset.text.0.clone(), paint.to_text()),
             history: asset.history.clone(),
             mesh: asset.mesh.clone(),

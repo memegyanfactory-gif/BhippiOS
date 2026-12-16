@@ -28,8 +28,9 @@ use bhippi_ui::theme::{
     RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme,
 };
 use gpui::{
-    Bounds, Context, Corners, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Window, canvas, div, prelude::*, px,
+    Bounds, Context, Corners, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Window, canvas, div,
+    prelude::*, px,
 };
 
 /// Where the viewport was last laid out, and the window's scale.
@@ -756,7 +757,13 @@ impl GamePane {
                         // A typed command that ran leaves the box free for the next.
                         this.command.update(cx, |input, cx| input.clear(cx));
                         if demo_paint {
-                            this.edit_workpiece(true, vec![UV.into(), CLAY.into()], false, false, cx);
+                            this.edit_workpiece(
+                                true,
+                                vec![UV.into(), CLAY.into()],
+                                false,
+                                false,
+                                cx,
+                            );
                         }
                     }
                     Err(e) => w.error = Some(e),

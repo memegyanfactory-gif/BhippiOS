@@ -558,9 +558,21 @@ impl ChatHub {
     pub fn spawn_refusal(&self, parent_chat_id: &str) -> Option<SpawnRefusal> {
         let settings = self.subchat_settings();
         let (depth, open) = {
-            let links = lock(&self.inner.store).chat_links().unwrap_or_default();
+            let store = lock(&self.inner.store);
+            let links = store.chat_links().unwrap_or_default();
             let tree = Tree::new(&links);
-            (tree.depth(parent_chat_id), tree.open_subchats(parent_chat_id))
+            // History stays in the sidebar. Only unfinished direct children
+            // occupy a slot, including a child waiting for approval.
+            let active = links
+                .iter()
+                .filter(|l| {
+                    l.parent_chat_id.as_deref() == Some(parent_chat_id)
+                        && l.origin.is_subchat()
+                        && !l.archived
+                        && !matches!(store.chat(&l.id),Ok(Some(c)) if is_settled(c.status))
+                })
+                .count();
+            (tree.depth(parent_chat_id), active)
         };
         check_spawn(&settings, depth, open, self.tree_budget(parent_chat_id)).err()
     }
@@ -579,6 +591,7 @@ impl ChatHub {
         if brief.is_empty() {
             return Err(HubError::Invalid("the brief is empty".into()));
         }
+        let _spawn = lock(&self.inner.spawn_gate);
         if let Some(refusal) = self.spawn_refusal(&parent.id) {
             return Err(HubError::Invalid(refusal.message()));
         }

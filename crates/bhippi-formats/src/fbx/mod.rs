@@ -99,6 +99,22 @@ pub fn dump(data: &[u8], depth: usize) -> Result<String, String> {
     Ok(out)
 }
 
+/// A mesh of the file with its polygons as they were made, Y up in metres.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Cage {
+    pub name: String,
+    pub points: Vec<[f32; 3]>,
+    /// The points of each face, in order.
+    pub faces: Vec<Vec<u32>>,
+}
+
+/// Every mesh with its quads and n-gons kept, for modelling on. [`read`]
+/// makes the triangles that are drawn.
+pub fn cages(data: &[u8]) -> Result<Vec<Cage>, String> {
+    let (_, root) = parse(data)?;
+    Ok(scene::cages(&scene::Scene::new(&root)))
+}
+
 /// What the corpus test compares with ufbx: mesh geometries, their
 /// vertices (control points) and their polygons.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

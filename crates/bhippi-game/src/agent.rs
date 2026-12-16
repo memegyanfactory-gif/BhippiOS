@@ -1540,8 +1540,11 @@ mod picture_tool_tests {
         assert!(dest.parent().unwrap().is_dir());
 
         // Outside docs/reference, not a PNG, or over a picture that is there.
-        for save in ["assets/knight.png", "docs/reference/knight.jpg", "docs/reference/../../k.png"] {
-            let bad = t.call(&caller, "reference_image", &json!({ "prompt": "x", "save": save })).unwrap();
+        for save in ["assets/knight.png", "docs/reference/knight.jpg", "docs/reference/../../k.png"]
+        {
+            let bad = t
+                .call(&caller, "reference_image", &json!({ "prompt": "x", "save": save }))
+                .unwrap();
             assert!(bad.is_error, "{save}");
         }
         std::fs::write(&dest, b"png").unwrap();
