@@ -285,6 +285,11 @@ impl Studio {
         Ok(Some(View { image, faces }))
     }
 
+    /// Every face, to tell afterwards which ones a command added.
+    pub fn face_ids(&self) -> Result<Vec<u32>, EngineError> {
+        Ok(self.asset()?.map_or_else(Vec::new, |a| a.mesh.faces().map(|f| f.0).collect()))
+    }
+
     /// The whole part a face belongs to.
     pub fn part_of(&self, face: u32) -> Result<Vec<u32>, EngineError> {
         Ok(match self.asset()? {

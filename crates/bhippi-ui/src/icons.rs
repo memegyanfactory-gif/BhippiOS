@@ -203,12 +203,30 @@ pub enum Icon {
     Pipette,
     /// Four arrows: move something.
     Move,
+    /// A round solid.
+    Cylinder,
+    /// A ball.
+    Sphere,
+    /// Faces pulled out of a solid.
+    Extrude,
+    /// A smaller face inside a face.
+    Inset,
+    /// A corner cut off.
+    Bevel,
+    /// Two solids made one.
+    Union,
+    /// A block with its corners rounded off.
+    Smooth,
+    /// A shape and its mirror image.
+    Mirror,
+    /// Bake maps.
+    Flame,
     /// Two circles over each other: the frame before under this one.
     Onion,
 }
 
 impl Icon {
-    pub const ALL: [Self; 137] = [
+    pub const ALL: [Self; 146] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -345,6 +363,15 @@ impl Icon {
         Self::Bucket,
         Self::Pipette,
         Self::Move,
+        Self::Cylinder,
+        Self::Sphere,
+        Self::Extrude,
+        Self::Inset,
+        Self::Bevel,
+        Self::Union,
+        Self::Smooth,
+        Self::Mirror,
+        Self::Flame,
         Self::Onion,
     ];
 
@@ -487,6 +514,15 @@ impl Icon {
             Self::Bucket => "bucket",
             Self::Pipette => "pipette",
             Self::Move => "move",
+            Self::Cylinder => "cylinder",
+            Self::Sphere => "sphere",
+            Self::Extrude => "extrude",
+            Self::Inset => "inset",
+            Self::Bevel => "bevel",
+            Self::Union => "union",
+            Self::Smooth => "smooth",
+            Self::Mirror => "mirror",
+            Self::Flame => "flame",
             Self::Onion => "onion",
         }
     }
@@ -825,6 +861,29 @@ impl Icon {
             }
             Self::Move => {
                 r#"<path d="M12 3v18"/><path d="M3 12h18"/><path d="m9 6 3-3 3 3"/><path d="m9 18 3 3 3-3"/><path d="m6 9-3 3 3 3"/><path d="m18 9 3 3-3 3"/>"#
+            }
+            Self::Cylinder => {
+                r#"<ellipse cx="12" cy="5" rx="7" ry="2.5"/><path d="M5 5v14c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V5"/>"#
+            }
+            Self::Sphere => {
+                r#"<circle cx="12" cy="12" r="9"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/><path d="M12 3c-1.7 0-3 4-3 9s1.3 9 3 9"/>"#
+            }
+            Self::Extrude => {
+                r#"<path d="M4 14h16v6H4Z"/><path d="M8 14V9h8v5"/><path d="M12 6V2"/><path d="m10 4 2-2 2 2"/>"#
+            }
+            Self::Inset => {
+                r#"<rect x="3" y="3" width="18" height="18" rx="1"/><rect x="8" y="8" width="8" height="8"/><path d="m3.5 3.5 4.5 4.5"/><path d="m20.5 3.5-4.5 4.5"/><path d="m3.5 20.5 4.5-4.5"/><path d="m20.5 20.5-4.5-4.5"/>"#
+            }
+            Self::Bevel => r#"<path d="M4 20V4h9l7 7v9Z"/><path d="M8 20V8h3.5l4.5 4.5V20"/>"#,
+            Self::Union => r#"<path d="M4 4h10v5h6v11H10v-5H4Z"/>"#,
+            Self::Smooth => {
+                r#"<path d="M3 3h18v18H3Z" stroke-dasharray="2 3"/><circle cx="12" cy="12" r="7"/>"#
+            }
+            Self::Mirror => {
+                r#"<path d="M12 3v18" stroke-dasharray="2 3"/><path d="M9 6v12H3Z"/><path d="M15 6v12h6Z"/>"#
+            }
+            Self::Flame => {
+                r#"<path d="M12 3c1 4 5 5.5 5 10.5a5 5 0 0 1-10 0c0-2 1-3 2-4 .3 1.500 1 2.200 1.800 2.500C10.500 9 10.500 6 12 3Z"/>"#
             }
             Self::Onion => r#"<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/>"#,
             Self::Scatter => {
