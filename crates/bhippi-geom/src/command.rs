@@ -200,6 +200,11 @@ pub const COMMANDS: &[Spec] = &[
         params: &[p("face", Kind::Face, "The face to remove")],
     },
     Spec {
+        name: "remove_faces",
+        about: "Removes several faces in one step.",
+        params: &[p("faces", Kind::Faces, "The faces to remove")],
+    },
+    Spec {
         name: "split_edge",
         about: "Puts a new vertex on an edge; the faces on both sides gain a corner.",
         params: &[
@@ -567,6 +572,7 @@ pub enum Command {
     Box { position: [f32; 3], size: [f32; 3] },
     Pipe { path: Vec<[f32; 3]>, radius: f32, segments: u32 },
     Lathe { position: [f32; 3], outline: Vec<[f32; 2]>, segments: u32 },
+    RemoveFaces { faces: Vec<FaceId> },
     MoveFaces { faces: Vec<FaceId>, by: [f32; 3] },
     TurnFaces { faces: Vec<FaceId>, axis: Axis, degrees: f32 },
     ScaleFaces { faces: Vec<FaceId>, factor: [f32; 3] },
@@ -862,6 +868,10 @@ impl fmt::Display for Command {
                 write_groups(f, outline)?;
                 write!(f, " segments={segments}")
             }
+            Command::RemoveFaces { faces } => {
+                f.write_str(" faces=")?;
+                write_ids(f, faces)
+            }
             Command::MoveFaces { faces, by } => {
                 f.write_str(" faces=")?;
                 write_ids(f, faces)?;
@@ -977,6 +987,7 @@ impl Command {
             Command::Box { .. } => "box",
             Command::Pipe { .. } => "pipe",
             Command::Lathe { .. } => "lathe",
+            Command::RemoveFaces { .. } => "remove_faces",
             Command::MoveFaces { .. } => "move_faces",
             Command::TurnFaces { .. } => "turn_faces",
             Command::ScaleFaces { .. } => "scale_faces",
@@ -1133,6 +1144,9 @@ impl Command {
                 position: a.point("position")?,
                 outline: a.groups("outline", Kind::Pairs)?,
                 segments: a.count("segments")?,
+            },
+            "remove_faces" => Command::RemoveFaces {
+                faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
             },
             "move_faces" => Command::MoveFaces {
                 faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
@@ -1301,7 +1315,8 @@ impl Command {
                 ..Change::default()
             });
         }
-        if let Command::MoveFaces { faces, .. }
+        if let Command::RemoveFaces { faces }
+        | Command::MoveFaces { faces, .. }
         | Command::TurnFaces { faces, .. }
         | Command::ScaleFaces { faces, .. } = self
             && faces.is_empty()
@@ -1339,6 +1354,16 @@ impl Command {
             Command::RemoveVertex { vertex } => mesh.remove_isolated_vertex(*vertex),
             Command::AddFace { vertices } => mesh.add_face(vertices).map(|_| ()),
             Command::RemoveFace { face } => mesh.remove_face(*face),
+            Command::RemoveFaces { faces } => {
+                // All are looked up first, so a wrong one changes nothing.
+                let mut faces = faces.clone();
+                faces.sort_unstable();
+                faces.dedup();
+                match faces.iter().find(|f| !mesh.has_face(**f)) {
+                    Some(missing) => mesh.remove_face(*missing),
+                    None => faces.iter().try_for_each(|f| mesh.remove_face(*f)),
+                }
+            }
             Command::SplitEdge { edge, position } => mesh.split_edge(*edge, *position).map(|_| ()),
             Command::SplitFace { face, from, to } => mesh.split_face(*face, *from, *to).map(|_| ()),
             Command::JoinFaces { edge } => mesh.join_faces(*edge).map(|_| ()),
@@ -1454,6 +1479,7 @@ mod tests {
                 outline: vec![[0.0, 0.0], [0.3, 0.1], [0.0, 1.0]],
                 segments: 16,
             },
+            Command::RemoveFaces { faces: vec![FaceId(1), FaceId(2)] },
             Command::MoveFaces { faces: vec![FaceId(1), FaceId(2)], by: [0.1, 0.0, -1.5] },
             Command::TurnFaces { faces: vec![FaceId(1)], axis: Axis::X, degrees: 90.0 },
             Command::ScaleFaces { faces: vec![FaceId(1)], factor: [0.5, 0.5, 1.0] },

@@ -157,6 +157,23 @@ pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
     Ok(root.join(rel))
 }
 
+/// Whether the file is all there is of a model, so its hash stands for what
+/// the user saw: a `.glb`, or a `.gltf` without files beside it.
+fn whole_model(root: &Path, file: &str) -> bool {
+    if !file.ends_with(".gltf") {
+        return file.ends_with(".glb");
+    }
+    let doc = inside(root, file).ok().and_then(|p| std::fs::read(p).ok());
+    let Some(doc) = doc.and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else {
+        return false;
+    };
+    ["buffers", "images"]
+        .iter()
+        .flat_map(|k| doc[*k].as_array().into_iter().flatten())
+        .filter_map(|e| e["uri"].as_str())
+        .all(|uri| uri.starts_with("data:"))
+}
+
 impl GameTools {
     pub fn with_blender(mut self, apps: bhippi_mcp::AppTools) -> Self {
         self.blender = Some(apps);
@@ -191,17 +208,30 @@ impl GameTools {
         {
             return Err(bad("Use a project script and unused output names.".into()));
         }
-        apps.run_blender(caller, &script, root).map_err(bad)?;
+        // Neither was there before, so what a failed run leaves is its own:
+        // gone, the same name can be tried again. The script stays.
+        let clear = || {
+            let _ = std::fs::remove_file(&glb);
+            let _ = std::fs::remove_file(&blend);
+        };
+        apps.run_blender(caller, &script, root).map_err(|e| {
+            clear();
+            bad(e)
+        })?;
         if !blend.is_file() || !glb.is_file() {
+            clear();
             return Err(bad("The script must save both the .blend and the matching .glb.".into()));
         }
         let gate = crate::asset_gate::check_asset(
             &glb,
             file,
             &crate::asset_gate::Expect::from_plan(root, file),
-        )?;
+        )
+        .inspect_err(|_| clear())?;
         if !gate.passed {
-            return Err(bad(format!("Asset failed checks: {:?}", gate.items)));
+            clear();
+            return Err(bad(format!("Asset failed checks: {:?}", gate.items))
+                .fix("Correct the script and run it again; its output was removed."));
         }
         Ok(ok(
             json!({"file":file,"blend":file.trim_end_matches(".glb").to_owned()+".blend","gate":gate}),
@@ -825,12 +855,12 @@ impl GameTools {
                 let reference = item
                     .review_reference
                     .as_deref()
-                    .filter(|_| file.ends_with(".glb") && item.review_min.is_some_and(|n| n <= 100))
+                    .filter(|_| whole_model(&root, file) && item.review_min.is_some_and(|n| n <= 100))
                     .ok_or_else(|| {
                         EngineError::new(
                             "no_reference",
                             file,
-                            "Set review_reference and review_min (0 to 100) on a GLB.",
+                            "Set review_reference and review_min (0 to 100) on a .glb, or a .gltf that holds all its data.",
                         )
                     })?;
                 let key = crate::rounds::asset_key(&root, file, reference)?;
@@ -838,7 +868,7 @@ impl GameTools {
                 self.assets.call(
                     &root,
                     "asset_render",
-                    &json!({"file":file,"turnaround":true,"save":save}),
+                    &json!({"file":file,"turnaround":true,"save":save,crate::asset_tools::FILE_ITSELF:true}),
                 )?;
                 let note = format!(
                     "Rate {}. Start your comments with a score out of 100, for example 85/100, then give your feedback. Approval requires at least {}.",
@@ -1339,6 +1369,13 @@ fn status(root: &Path) -> Value {
 impl ToolSet for GameTools {
     fn list(&self, _caller: &Caller) -> Vec<Value> {
         let mut defs = Self::definitions();
+        if self.blender.as_ref().is_some_and(bhippi_mcp::AppTools::prefers_blender)
+            && let Some(d) = defs.iter_mut().find(|d| d["name"] == "blender_run")
+        {
+            d["description"] = json!(
+                "The user prefers Blender where it helps (Settings). Run a project Python script on the installed Blender, on the CPU. The script must save both outputs relative to the project."
+            );
+        }
         defs.extend(crate::graph_tools::definitions());
         defs.extend(crate::asset_tools::definitions());
         defs.extend(crate::draw_tools::definitions());
@@ -1484,6 +1521,123 @@ mod picture_tool_tests {
         let missing = tools.call(&caller, "picture_check", &json!({ "path": "nope.png" })).unwrap();
         assert_eq!(text(&missing)["error"]["code"], "bad_picture");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A stand-in for Blender: each run saves the next result beside a
+    /// `.blend`.
+    struct FakeBlender {
+        root: PathBuf,
+        results: std::sync::Mutex<Vec<Vec<u8>>>,
+    }
+
+    impl bhippi_mcp::AppsOps for FakeBlender {
+        fn enabled(&self) -> bool {
+            true
+        }
+        fn list(&self) -> Vec<bhippi_computer::apps::AppEntry> {
+            vec![bhippi_computer::apps::AppEntry {
+                name: "Blender".into(),
+                exe: "blender.exe".into(),
+                recipe: Some("blender"),
+            }]
+        }
+        fn launch(&self, _: &bhippi_computer::apps::AppEntry, _: &[String]) -> Result<u32, String> {
+            Err("not this way".into())
+        }
+        fn run(
+            &self,
+            spec: &bhippi_computer::apps::RunSpec,
+        ) -> Result<bhippi_computer::apps::RunOutcome, String> {
+            let glb = self.root.join("assets/models/crate.glb");
+            std::fs::write(glb.with_extension("blend"), b"BLENDER").unwrap();
+            std::fs::write(glb, self.results.lock().unwrap().remove(0)).unwrap();
+            Ok(bhippi_computer::apps::RunOutcome {
+                exit_code: Some(0),
+                timed_out: false,
+                elapsed: std::time::Duration::from_secs(1),
+                stdout: spec.run_dir.join("stdout.txt"),
+                stderr: spec.run_dir.join("stderr.txt"),
+                stdout_tail: String::new(),
+                stderr_tail: String::new(),
+                new_files: vec![],
+            })
+        }
+        fn runs_dir(&self) -> PathBuf {
+            self.root.join("runs")
+        }
+        fn runs_freely(&self, _: &str) -> bool {
+            true
+        }
+    }
+
+    /// C33: what Blender made passes the asset gate or is taken away again;
+    /// a Blender file beside its model is no stray asset.
+    #[test]
+    fn what_blender_made_goes_through_the_asset_gate() {
+        let root = std::env::temp_dir().join(format!("bhippi-blender-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("assets/models")).unwrap();
+        std::fs::write(root.join("make.py"), "import bpy\n").unwrap();
+        // A model with a hole, and the same one whole.
+        let made = |commands: Value| {
+            let dir = root.join("made");
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::asset_tools::AssetTools::default()
+                .call(&dir, "model_run", &json!({ "file": "a.model.txt", "commands": commands }))
+                .unwrap();
+            std::fs::read(dir.join("a.glb")).unwrap()
+        };
+        let cube = "cube position=[0, 0, 0.5] size=1";
+        let holed = made(json!([cube, "remove_faces faces=[1]"]));
+        let whole = made(json!([cube]));
+        let blender = Arc::new(FakeBlender {
+            root: root.clone(),
+            results: std::sync::Mutex::new(vec![holed, whole]),
+        });
+        let approvals = Arc::new(bhippi_mcp::Approvals::new());
+        let folder = root.clone();
+        let tools = GameTools::new(
+            Arc::new(move |_: &str| Some(folder.clone())),
+            Arc::new(|| unreachable!("no player is started")),
+        )
+        .with_blender(bhippi_mcp::AppTools::new(blender, Some(approvals.clone())));
+        let caller = Caller { chat_id: Some("c".into()), name: "Agent".into() };
+        let args = json!({ "file": "assets/models/crate.glb", "script": "make.py" });
+        let run = || {
+            std::thread::scope(|t| {
+                let call = t.spawn(|| tools.call(&caller, "blender_run", &args).unwrap());
+                let asked = std::time::Instant::now();
+                while approvals.pending().is_empty() && !call.is_finished() {
+                    assert!(asked.elapsed().as_secs() < 10, "the user was not asked");
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                for card in approvals.pending() {
+                    approvals.answer(card.id, bhippi_mcp::ApprovalAnswer::Once);
+                }
+                call.join().unwrap()
+            })
+        };
+        let glb = root.join("assets/models/crate.glb");
+
+        let refused = run();
+        assert!(refused.is_error, "{:?}", refused.content);
+        assert!(refused.content[0]["text"].as_str().unwrap().contains("hole"));
+        assert!(!glb.exists() && !glb.with_extension("blend").exists());
+
+        let kept = run();
+        assert!(!kept.is_error, "{:?}", kept.content);
+        assert!(glb.is_file() && glb.with_extension("blend").is_file());
+        let report = validate_project(&root, &bhippi_engine::registry(), &Migrations::new());
+        assert!(
+            !report
+                .errors
+                .iter()
+                .any(|e| e.code == "unused_asset" && e.location.contains(".blend")),
+            "{:?}",
+            report.errors
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// G3.39: a reference picture is asked of a provider that can make

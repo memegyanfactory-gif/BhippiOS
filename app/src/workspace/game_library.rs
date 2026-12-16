@@ -132,6 +132,9 @@ impl LibraryPanel {
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                if place && done.is_ok() {
+                    cx.emit(Placed);
+                }
                 this.note = Some(match done {
                     Ok(file) => Note::Added(file),
                     Err(e) => Note::Failed(format!("{} {}", e.message, e.fix)),
@@ -402,6 +405,11 @@ fn add_free(
     }
     library::add(root, pack, item, &name).map(|f| f.into_iter().next().unwrap_or_default())
 }
+
+/// A model was put in the start scene.
+pub struct Placed;
+
+impl gpui::EventEmitter<Placed> for LibraryPanel {}
 
 impl Render for LibraryPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

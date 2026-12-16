@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use bhippi_engine::world::EngineError;
-use bhippi_game::studio::{self, Facts, Look, Marks, Studio, View};
+use bhippi_game::studio::{self, Facts, Look, Marks, Stamp, Studio, View};
 use bhippi_ui::icons::{Icon, icon};
 use bhippi_ui::kit::tooltip;
 use bhippi_ui::theme::{
@@ -29,10 +29,13 @@ const FIRST: &str = "workpiece";
 const AMOUNTS: [f32; 8] = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0];
 /// The largest side the view is drawn at.
 const MOST: f32 = 1400.;
+/// How often the lists are looked at for an agent's edits.
+const WATCH: std::time::Duration = std::time::Duration::from_millis(800);
 /// How far the mouse moves before a press is a turn, not a click.
 const SLOP: f32 = 4.;
 
-/// Solids to add: each stands on the ground in the middle.
+/// Solids to add: each stands on the ground, in the middle or beside what
+/// is there (`beside`).
 const SOLIDS: [(&str, Icon, &str, &str); 3] = [
     ("add-box", Icon::Cube, "Add a block", "box position=[0, 0, 0.5] size=[1, 1, 1]"),
     (
@@ -69,6 +72,9 @@ const MATERIALS: [(&str, &str); 6] = [
     ("rubber", "Rubber"),
 ];
 
+/// Where the stage was last laid out, and the window's scale.
+type Area = Rc<Cell<Option<(Bounds<Pixels>, f32)>>>;
+
 /// The user went back to the scene.
 pub struct StudioClosed;
 
@@ -94,12 +100,14 @@ pub struct StudioView {
     edges: bool,
     selected: Vec<u32>,
     facts: Facts,
+    /// The lists as last read; another stamp means an agent wrote them.
+    stamp: Stamp,
     view: Option<Arc<View>>,
     picture: Option<Arc<RenderImage>>,
     /// Pictures no longer shown, still in the window's atlas.
     stale: Vec<Arc<RenderImage>>,
     /// The stage, and the window's scale.
-    area: Rc<Cell<Option<(Bounds<Pixels>, f32)>>>,
+    area: Area,
     /// The side last asked for, in pixels.
     asked: u32,
     drawing: bool,
@@ -168,6 +176,7 @@ impl StudioView {
             edges: true,
             selected: Vec::new(),
             facts: Facts::default(),
+            stamp: Stamp::default(),
             view: None,
             picture: None,
             stale: Vec::new(),
@@ -186,6 +195,20 @@ impl StudioView {
             focus: cx.focus_handle(),
         };
         this.open(&first, cx);
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WATCH).await;
+                let Ok(studio) = this.read_with(cx, |this, _| this.studio.clone()) else { break };
+                let Some(studio) = studio else { continue };
+                let asked = studio.clone();
+                let stamp = cx.background_spawn(async move { asked.stamp() }).await;
+                let seen = this.update(cx, |this, cx| this.written(&studio, stamp, cx));
+                if seen.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         this
     }
 
@@ -199,6 +222,16 @@ impl StudioView {
             Err(e) => self.error = Some(e.message),
         }
         self.reload(cx);
+    }
+
+    /// The lists on disk are these now: an agent's edit is shown, and the
+    /// faces chosen before it may not be there any more.
+    fn written(&mut self, studio: &Arc<Studio>, stamp: Stamp, cx: &mut Context<Self>) {
+        let open = self.studio.as_ref().is_some_and(|s| Arc::ptr_eq(s, studio));
+        if open && !self.editing && self.press.is_none() && stamp != self.stamp {
+            self.selected.clear();
+            self.reload(cx);
+        }
     }
 
     /// Reads the facts and draws, with no edit.
@@ -255,10 +288,12 @@ impl StudioView {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let asked = studio.clone();
-            let (result, facts) = cx
+            let (result, stamp, facts) = cx
                 .background_spawn(async move {
                     let result = work(&studio);
-                    (result, studio.facts())
+                    // Before the facts: what is written after it is new.
+                    let stamp = studio.stamp();
+                    (result, stamp, studio.facts())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
@@ -267,6 +302,7 @@ impl StudioView {
                 if !this.studio.as_ref().is_some_and(|s| Arc::ptr_eq(s, &asked)) {
                     return this.reload(cx);
                 }
+                this.stamp = stamp;
                 match facts {
                     Ok(f) => this.facts = f,
                     Err(e) => this.error = Some(e.message),
@@ -313,7 +349,7 @@ impl StudioView {
         self.job(
             move |s| {
                 let before = s.face_ids()?;
-                s.run(false, &[command.to_string()])?;
+                s.run(false, &[beside(command, s.free_place()?)])?;
                 Ok(s.face_ids()?.into_iter().filter(|f| !before.contains(f)).collect())
             },
             |this, new: Vec<u32>, _| this.selected = new,
@@ -357,11 +393,7 @@ impl StudioView {
     }
 
     fn remove_faces(&mut self, cx: &mut Context<Self>) {
-        let lines: Vec<String> =
-            self.selected.iter().map(|f| format!("remove_face face={f}")).collect();
-        if !lines.is_empty() {
-            self.run(lines, cx);
-        }
+        self.on_faces("remove_faces", String::new(), cx);
     }
 
     fn set_mode(&mut self, paint: bool, cx: &mut Context<Self>) {
@@ -491,9 +523,10 @@ impl StudioView {
         let Some(press) = self.press.take() else { return };
         let click = e.filter(|_| !press.turning && !self.paint && !self.editing);
         if let Some(e) = click {
-            match (self.face_under(e.position), self.studio.clone()) {
-                (Some(f), Some(studio)) if press.double => {
-                    self.selected = studio.part_of(f).unwrap_or_default();
+            match (self.face_under(e.position), press.double) {
+                (Some(f), true) => {
+                    // It may have to read the asset again first.
+                    self.job(move |s| s.part_of(f), |this, part, _| this.selected = part, cx);
                 }
                 (Some(f), _) if press.adding => match self.selected.iter().position(|s| *s == f) {
                     Some(i) => {
@@ -719,7 +752,19 @@ impl StudioView {
                     })),
             )
             .child(self.undo_button(theme, cx));
-        tools().child(solids).child(faces).child(rest)
+        self.tools(cx).child(solids).child(faces).child(rest)
+    }
+
+    /// The row of tools. A press there puts the keys in the stage, so the
+    /// arrows move what a tool just made.
+    fn tools(&self, cx: &mut Context<Self>) -> Div {
+        div().flex().flex_wrap().gap(px(SPACE_XS)).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, _| {
+                window.focus(&this.focus);
+                window.prevent_default();
+            }),
+        )
     }
 
     fn undo_button(&self, theme: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
@@ -778,7 +823,7 @@ impl StudioView {
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Materials, cx))),
         );
         let rest = group(theme).child(self.undo_button(theme, cx));
-        tools().child(maps).child(colours).child(rest)
+        self.tools(cx).child(maps).child(colours).child(rest)
     }
 
     fn menu(&self, menu: Menu, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1028,12 +1073,13 @@ fn clear_rim(picture: &mut image::RgbaImage) {
     }
 }
 
-fn fill(name: &str, c: [f32; 3], rough: f32) -> String {
-    format!("layer_add_fill name={name} base_color={c:?} roughness={rough}")
+/// One of `SOLIDS` at `x` instead of the middle.
+fn beside(command: &str, x: f32) -> String {
+    command.replacen("position=[0,", &format!("position=[{x},"), 1)
 }
 
-fn tools() -> Div {
-    div().flex().flex_wrap().gap(px(SPACE_XS))
+fn fill(name: &str, c: [f32; 3], rough: f32) -> String {
+    format!("layer_add_fill name={name} base_color={c:?} roughness={rough} metallic=0")
 }
 
 fn group(theme: &Theme) -> Div {
@@ -1103,6 +1149,9 @@ mod tests {
             let s = Studio::open(&root, id).unwrap();
             s.run(false, &[command.to_string()]).unwrap();
             assert!((s.facts().unwrap().size_m[1] - 1.).abs() < 0.01, "{id} is a metre high");
+            // A second one stands clear of it.
+            s.run(false, &[beside(command, s.free_place().unwrap())]).unwrap();
+            assert!((s.facts().unwrap().size_m[0] - 2.2).abs() < 0.03, "{id} is beside it");
         }
         let s = Studio::open(&root, SOLIDS[0].0).unwrap();
         for (name, c, rough) in FILLS {

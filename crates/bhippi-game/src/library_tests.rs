@@ -387,6 +387,60 @@ fn a_poly_haven_asset_arrives_with_its_source_and_licence() {
     std::fs::remove_dir_all(root).ok();
 }
 
+/// Two maps of a small surface, as a download brings them.
+fn surface_parts(id: &str) -> Vec<(String, Vec<u8>)> {
+    let mut jpg = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(8, 8, image::Rgb([120, 90, 60]))
+        .write_to(&mut jpg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let item = id_of(&scan_name(id, "texture"));
+    ["diff", "rough"].map(|end| (format!("{item}-{end}.jpg"), jpg.get_ref().clone())).into()
+}
+
+/// Fetches that end together each keep their files and their place in the
+/// manifest, and leave no temporary folder.
+#[test]
+fn fetches_at_the_same_time_are_all_kept() {
+    let d = Dir::new("together");
+    let library = project_dir(&d.0);
+    let ids: Vec<String> = (0..8).map(|i| format!("rock_{i}")).collect();
+    let start = std::sync::Barrier::new(ids.len());
+    std::thread::scope(|s| {
+        for id in &ids {
+            let (library, start) = (&library, &start);
+            s.spawn(move || {
+                let parts = surface_parts(id);
+                start.wait();
+                store_scan(library, id, "texture", ItemKind::Texture, &parts).unwrap();
+            });
+        }
+    });
+    let pack = read_pack(&library.join(OWN_PACK)).unwrap();
+    assert_eq!(pack.items.len(), ids.len());
+    for id in &ids {
+        assert!(has_item(&library, &id_of(&scan_name(id, "texture"))).unwrap(), "{id}");
+    }
+    let left: Vec<_> =
+        std::fs::read_dir(&library).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(left, [OWN_PACK], "no temporary folder stays");
+}
+
+/// A folder without its line in the manifest does not stop a new download.
+#[test]
+fn already_downloaded_is_read_from_the_manifest() {
+    let d = Dir::new("orphan");
+    let library = project_dir(&d.0);
+    let item = id_of(&scan_name("rock_wall", "texture"));
+    std::fs::create_dir_all(library.join(OWN_PACK).join(&item)).unwrap();
+    assert!(!has_item(&library, &item).unwrap());
+    let parts = surface_parts("rock_wall");
+    let full = store_scan(&library, "rock_wall", "texture", ItemKind::Texture, &parts).unwrap();
+    assert!(Library::open(None, Some(&d.0)).find(&full).is_ok());
+    // Now it is there: the answer comes before anything is downloaded.
+    let e = fetch_cc0(&d.0, "rock_wall", "texture").unwrap_err();
+    assert!(e.message.contains("Already downloaded"), "{e:?}");
+}
+
 #[test]
 fn scan_sidecars_are_embedded_or_refused() {
     let mut doc = json!({"buffers":[{"uri":"a.bin"}],"images":[{"uri":"textures/a.jpg"}]});

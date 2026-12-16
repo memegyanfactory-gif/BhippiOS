@@ -179,6 +179,18 @@ pub struct ChatHub {
 }
 
 impl ChatHub {
+    /// Looks for one agent's CLI on this machine now; `None` when it is not
+    /// installed. Waits for it, so not for the UI thread or async code.
+    pub fn find_agent(&self, agent_id: &str) -> Option<bhippi_protocol::Install> {
+        let (_, adapter) = self.inner.agents().find(|(info, _)| info.id == agent_id)?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.runtime.spawn(async move {
+            let found = tokio::time::timeout(crate::DETECT_TIMEOUT, adapter.detect()).await;
+            let _ = tx.send(found.ok().flatten());
+        });
+        rx.recv().ok().flatten()
+    }
+
     /// Registered agent ids, in order.
     pub fn agent_ids(&self) -> Vec<String> {
         self.inner.agent_order.clone()

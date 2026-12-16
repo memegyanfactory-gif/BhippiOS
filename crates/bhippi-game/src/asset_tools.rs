@@ -150,7 +150,7 @@ impl Place {
     pub(crate) fn shown(&self, suffix: &str) -> String {
         format!("{}{suffix}", self.shown)
     }
-    fn path(&self, suffix: &str) -> PathBuf {
+    pub(crate) fn path(&self, suffix: &str) -> PathBuf {
         let mut p = self.base.clone().into_os_string();
         p.push(suffix);
         p.into()
@@ -586,6 +586,35 @@ fn flag(args: &Value, key: &str) -> bool {
 /// Set by the editor, which draws its own view (`studio`).
 pub(crate) const NO_PICTURE: &str = "no_picture";
 
+/// Draw what is in the `.glb` (`asset_review`), not what its lists make.
+pub(crate) const FILE_ITSELF: &str = "file_itself";
+
+/// The lock of one asset. The editor and the agents each have their own
+/// tools; whoever changes an asset holds this from reading to writing, so
+/// neither writes over what the other just did.
+fn lock_of(base: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: Mutex<Vec<(PathBuf, Arc<Mutex<()>>)>> = Mutex::new(Vec::new());
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    // Nobody waits for those only this list still has.
+    locks.retain(|(_, l)| Arc::strong_count(l) > 1);
+    if let Some((_, l)) = locks.iter().find(|(p, _)| p == base) {
+        return l.clone();
+    }
+    let lock = Arc::new(Mutex::new(()));
+    locks.push((base.to_path_buf(), lock.clone()));
+    lock
+}
+
+/// Writes beside the file and puts it in place, so nobody reads half of it.
+fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut half = path.as_os_str().to_os_string();
+    half.push(".part");
+    std::fs::write(&half, bytes)?;
+    std::fs::rename(&half, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&half);
+    })
+}
+
 /// The tools, with the last asset kept so a look after a change is quick.
 #[derive(Default)]
 pub(crate) struct AssetTools {
@@ -611,6 +640,8 @@ impl AssetTools {
             EngineError::new("bad_name", file, format!("This tool's file ends in {wants}."))
                 .fix(format!("Use a name like assets/models/chair{wants}."))
         })?;
+        let lock = lock_of(&place.base);
+        let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
         if name == "model_run" { self.model(&place, args) } else { self.paint(&place, args) }
     }
 
@@ -638,13 +669,14 @@ impl AssetTools {
             std::fs::create_dir_all(dir).map_err(|e| failed(&place.shown, e))?;
         }
         let text = if suffix == MODEL { &asset.text.0 } else { &asset.text.1 };
-        std::fs::write(place.path(suffix), text).map_err(|e| failed(&place.shown(suffix), e))?;
+        write_whole(&place.path(suffix), text.as_bytes())
+            .map_err(|e| failed(&place.shown(suffix), e))?;
         let glb = place.path(".glb");
         if asset.mesh.face_count() == 0 {
             let _ = std::fs::remove_file(&glb);
         } else {
             let bytes = asset.glb(place.name()).map_err(|e| failed(&place.shown(".glb"), e))?;
-            std::fs::write(&glb, bytes).map_err(|e| failed(&place.shown(".glb"), e))?;
+            write_whole(&glb, &bytes).map_err(|e| failed(&place.shown(".glb"), e))?;
         }
         let asset = Arc::new(asset);
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) =
@@ -930,7 +962,12 @@ impl AssetTools {
         let own = match &place {
             Some(p) if !wireframe => self.load(p)?.map(|a| (p, a)),
             _ => None,
-        };
+        }
+        // Asked for the file itself: the list may have changed since, or the
+        // file been put there by something else.
+        .filter(|(p, a)| {
+            !flag(args, FILE_ITSELF) || a.glb(p.name()).ok() == std::fs::read(p.path(".glb")).ok()
+        });
         let names: Vec<&str> = views.iter().map(|v| v.0).collect();
         let report = json!({
             "file": file, "views": names, "panels": views.len(), "pixels_per_view": size,

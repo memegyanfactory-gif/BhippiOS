@@ -128,6 +128,7 @@ fn start_mcp(
     let review_ops = ops.clone();
     let chats_store = store.clone();
     let apps_store = store.clone();
+    let blender_store = store.clone();
     let hub = core.hub();
     let vision_hub = core.hub();
     let computer_approvals = approvals.clone();
@@ -140,7 +141,8 @@ fn start_mcp(
             hub.chat(chat).is_ok_and(|c| c.mode == bhippi_protocol::PermissionMode::FullAuto)
         }),
         data_dir.join("app-runs"),
-    );
+    )
+    .prefer_blender(Arc::new(move || crate::shell::computer::blender_preferred(&blender_store)));
     let apps = bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals.clone()));
     // The Mobile pane's phone, for chats, once the user has opened that pane.
     let mobile = {
@@ -239,12 +241,23 @@ fn start_mcp(
                     })
                 })
                 // Reference pictures (G3.39): a sub-chat on a provider whose
-                // agent has an image tool. Starting it fails when that
-                // provider is not installed or signed in.
+                // agent has an image tool. A chat would start even when the
+                // provider cannot answer, so that is asked first.
                 .with_image_maker({
                     let ops = review_ops.clone();
+                    let (hub, store) = (core.hub(), store.clone());
                     Arc::new(move |parent: &str, provider: &str, brief: String| {
                         use bhippi_mcp::ChatOps as _;
+                        if !crate::prefs::provider_on(&store, provider) {
+                            return Err("switched off in Settings › Providers".into());
+                        }
+                        match hub.find_agent(provider) {
+                            None => return Err("not installed".into()),
+                            Some(i) if i.logged_in == Some(false) => {
+                                return Err("not signed in".into());
+                            }
+                            Some(_) => {}
+                        }
                         ops.spawn_subchat(
                             parent,
                             bhippi_mcp::chats::SubChatArgs {

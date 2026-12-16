@@ -6,7 +6,7 @@
 //! The view is drawn on the CPU. Each pixel knows its face, which gives
 //! exact picking, polygon edges and the highlight of what is selected.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -95,6 +95,9 @@ pub struct Facts {
     pub problems: Vec<String>,
 }
 
+/// When the two lists were written and how long they are.
+pub type Stamp = [Option<(std::time::SystemTime, u64)>; 2];
+
 /// One asset open in Model or Paint mode.
 pub struct Studio {
     root: PathBuf,
@@ -181,6 +184,13 @@ impl Studio {
             }
         }
         all.extend(commands.iter().cloned());
+        if paint {
+            // New UVs lose the bakes, which the masks of a material need.
+            let has = |w: &str| all.iter().any(|c| c.trim_start().starts_with(w));
+            if has("uv_unwrap") && !has("bake") && self.facts()?.baked {
+                all.push("bake".to_string());
+            }
+        }
         self.edit(paint, json!({ "commands": all }))
     }
 
@@ -193,7 +203,20 @@ impl Studio {
         if have == 0 || steps(&text).next().is_none() {
             return Err(EngineError::new("nothing_to_undo", self.file(paint), "Nothing to undo."));
         }
-        self.edit(paint, json!({ "commands": [], "keep_steps": have - 1 }))
+        let back = |keep: usize| self.edit(paint, json!({ "commands": [], "keep_steps": keep }));
+        match back(have - 1) {
+            // That was the bake an unwrap brought along: both go.
+            Err(e) if e.code == "no_bake" && have > 1 => back(have - 2),
+            done => done,
+        }
+    }
+
+    /// When the lists were last written, by anyone.
+    pub fn stamp(&self) -> Stamp {
+        [MODEL, PAINT].map(|s| {
+            let m = std::fs::metadata(self.place.path(s)).ok()?;
+            Some((m.modified().ok()?, m.len()))
+        })
     }
 
     pub fn facts(&self) -> Result<Facts, EngineError> {
@@ -267,7 +290,8 @@ impl Studio {
                     c[k] += (with[k] - c[k]) * part;
                 }
             };
-            let chosen = |f: u32| f != NO_FACE && marks.selected.contains(&f);
+            let selected: HashSet<u32> = marks.selected.iter().copied().collect();
+            let chosen = |f: u32| f != NO_FACE && selected.contains(&f);
             if chosen(face) {
                 mix(&mut c, marks.colour, 0.45);
             }
@@ -283,6 +307,15 @@ impl Studio {
             Rgba([to8(c[0]), to8(c[1]), to8(c[2]), 255])
         });
         Ok(Some(View { image, faces }))
+    }
+
+    /// Where a new solid a metre wide stands clear of the asset: in the
+    /// middle of an empty one, else to its right.
+    pub fn free_place(&self) -> Result<f32, EngineError> {
+        let Some(asset) = self.asset()? else { return Ok(0.0) };
+        let xs = asset.mesh.vertices().filter_map(|v| asset.mesh.position(v)).map(|p| p[0]);
+        let right = xs.fold(f32::MIN, f32::max);
+        Ok(if right == f32::MIN { 0.0 } else { ((right + 0.7) * 100.0).round() / 100.0 })
     }
 
     /// Every face, to tell afterwards which ones a command added.
@@ -344,6 +377,7 @@ mod tests {
         let s = Studio::open(&d.0, "block").unwrap();
         assert!(s.draw(64, &Look::default(), &Marks::default()).unwrap().is_none());
         assert_eq!(s.facts().unwrap(), Facts::default());
+        assert_eq!(s.free_place().unwrap(), 0.0);
         s.run(false, &one("box position=[0, 0, 0.5] size=[1, 1, 1]")).unwrap();
         let above = Look { pitch: 89.0, ..Look::default() };
         let view = s.draw(128, &above, &Marks::default()).unwrap().unwrap();
@@ -352,6 +386,7 @@ mod tests {
         assert_eq!(view.face_at(1.5, 0.5), None);
         assert_eq!(s.outline(&[top]).unwrap().len(), 4);
         assert_eq!(s.part_of(top).unwrap().len(), 6);
+        assert_eq!(s.free_place().unwrap(), 1.2);
 
         s.run(false, &one(&format!("extrude faces=[{top}] distance=0.5"))).unwrap();
         let facts = s.facts().unwrap();
@@ -416,9 +451,37 @@ mod tests {
         assert_ne!(mid(&s), red);
         s.undo(true).unwrap();
         assert_eq!(mid(&s), red);
+        // New UVs keep the bakes a material's masks need.
+        s.run(true, &one("material_apply name=rusty_iron")).unwrap();
+        s.run(true, &one("uv_unwrap resolution=256")).unwrap();
+        assert!(s.facts().unwrap().baked);
+        s.undo(true).unwrap();
+        s.undo(true).unwrap();
         // Modelling goes on under the paint.
         s.run(false, &one("move_faces faces=[0] by=[0, 0, 0.1]")).unwrap();
         assert_eq!(s.facts().unwrap().layers.len(), 1);
+    }
+
+    /// The editor and an agent change one asset at once: no step is lost,
+    /// and the editor can tell that the agent wrote.
+    #[test]
+    fn two_hands_on_one_asset_lose_nothing() {
+        let d = dir("hands");
+        let (a, b) = (Studio::open(&d.0, "block").unwrap(), Studio::open(&d.0, "block").unwrap());
+        let before = a.stamp();
+        let add = |s: &Studio, side: f32| {
+            for i in 0..8 {
+                s.run(false, &one(&format!("cube position=[{i}, {side}, 0] size=0.5"))).unwrap();
+            }
+        };
+        std::thread::scope(|t| {
+            t.spawn(|| add(&a, 0.0));
+            t.spawn(|| add(&b, 2.0));
+        });
+        assert_ne!(a.stamp(), before);
+        assert_eq!(a.stamp(), b.stamp());
+        assert_eq!(a.facts().unwrap().model_steps, 16);
+        assert_eq!(a.facts().unwrap(), b.facts().unwrap());
     }
 
     #[test]

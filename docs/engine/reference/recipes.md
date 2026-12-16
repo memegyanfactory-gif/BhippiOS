@@ -11,3 +11,5 @@ Sounds: spawn an entity with audio-source { sound: "assets/coin.ogg", despawn_wh
 Explosion: an entity with emitter (start from the explosion preset values).
 Check behaviour: game_run with inputs at frames and watch the entities that should change; the same
   run with no input must not pass (that proves the test checks real behaviour).
+
+See character-from-reference for the character workflow.

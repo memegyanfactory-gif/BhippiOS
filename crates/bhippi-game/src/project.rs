@@ -3,7 +3,9 @@
 //! registry before anything is written, so a bad edit never reaches disk.
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
+use bhippi_engine::render::probes;
 use bhippi_engine::world::{EngineError, load_scene, save_scene};
 use serde_json::{Value, json};
 
@@ -90,6 +92,83 @@ fn not_found(key: &str, entities: &[Value]) -> EngineError {
         .fix("Use scene_read to see the entities.")
 }
 
+/// Where baked light goes.
+const LIGHT_DIR: &str = "assets/light";
+/// One lighting change at a time: a bake writes its grid, names it in the
+/// scene and may remove the old one, and no other may come in between.
+static LIGHTING: Mutex<()> = Mutex::new(());
+
+/// A grid's file, named by what is in it: other light is another file.
+fn grid_file(bytes: &[u8]) -> String {
+    format!("{LIGHT_DIR}/{}.light", &crate::plan::sha256_hex(bytes)[..16])
+}
+
+/// Writes a grid whole or not at all. A damaged file of its name is replaced.
+fn write_grid(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), EngineError> {
+    let dest = root.join(rel);
+    if std::fs::read(&dest).is_ok_and(|b| b == bytes) {
+        return Ok(());
+    }
+    // Hidden, so a stopped write is not taken for an asset.
+    let half = root.join(LIGHT_DIR).join(format!(".{}.part", std::process::id()));
+    std::fs::create_dir_all(root.join(LIGHT_DIR))
+        .and_then(|()| std::fs::write(&half, bytes))
+        .and_then(|()| std::fs::rename(&half, &dest))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&half);
+            EngineError::new("write_failed", rel, e.to_string()).fix(
+                "Check the free disk space and that no program holds the file, then bake again.",
+            )
+        })
+}
+
+/// Removes a grid that `lighting_bake` made and nothing uses any more.
+fn remove_unused_grid(root: &Path, rel: &str) {
+    let name = rel.strip_prefix(LIGHT_DIR).and_then(|f| f.strip_prefix('/'));
+    let Some(stem) = name.and_then(|f| f.strip_suffix(".light")) else { return };
+    if stem.len() != 16 || !stem.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        return;
+    }
+    // Ours are named by their content, older ones by their stamp.
+    let path = root.join(rel);
+    let ours = std::fs::read(&path).is_ok_and(|b| {
+        crate::plan::sha256_hex(&b).starts_with(stem)
+            || probes::read_header(&b).is_ok_and(|h| h.stamp == stem)
+    });
+    if ours && !mentioned(root, stem) {
+        // One that cannot be removed now only takes up room.
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// Whether a scene, prefab, script or other text of the project under `dir`
+/// names `word`. What cannot be read counts as yes.
+fn mentioned(dir: &Path, word: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return true };
+    for e in entries {
+        let Ok(e) = e else { return true };
+        let name = e.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = e.file_type() else { return true };
+        let found = if kind.is_symlink() {
+            true
+        } else if kind.is_dir() {
+            mentioned(&e.path(), word)
+        } else if [".json", ".ts", ".js", ".md"].iter().any(|end| name.ends_with(end)) {
+            std::fs::read(e.path())
+                .map_or(true, |b| String::from_utf8_lossy(&b).to_lowercase().contains(word))
+        } else {
+            false
+        };
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
 /// Keep a single environment component. A failed bake leaves the scene unchanged.
 pub(crate) fn lighting(
     root: &Path,
@@ -97,7 +176,6 @@ pub(crate) fn lighting(
     args: &Value,
     bake: bool,
 ) -> Result<Value, EngineError> {
-    use bhippi_engine::render::probes;
     let path = crate::agent::inside(root, file)?;
     let bad = |e: String| EngineError::new("lighting", file, e);
     let text = std::fs::read_to_string(&path).map_err(|e| bad(e.to_string()))?;
@@ -113,6 +191,8 @@ pub(crate) fn lighting(
         return Err(bad("Keep only one environment entity.".into()));
     }
     let mut env = existing.map_or_else(|| json!({}), |e| e["components"]["environment"].clone());
+    let old = env["baked"].as_str().map(String::from);
+    let mut baked = None;
     if bake {
         let moving: Vec<String> =
             serde_json::from_value(args.get("moving").cloned().unwrap_or(json!([])))
@@ -120,22 +200,11 @@ pub(crate) fn lighting(
         let grid =
             probes::bake(&world, root, &probes::BakeOptions { moving, ..Default::default() })
                 .map_err(|e| bad(e.to_string()))?;
-        let rel = format!("assets/light/{}.light", grid.head.stamp);
-        let dest = crate::agent::inside(root, &rel)?;
-        std::fs::create_dir_all(root.join("assets/light")).map_err(|e| bad(e.to_string()))?;
         let bytes = grid.to_bytes();
-        if dest.exists() {
-            if std::fs::read(&dest).map_err(|e| bad(e.to_string()))? != bytes {
-                return Err(bad("Conflicting grid file.".into()));
-            }
-        } else {
-            use std::io::Write;
-            std::fs::File::create_new(&dest)
-                .and_then(|mut f| f.write_all(&bytes))
-                .map_err(|e| bad(e.to_string()))?;
-        }
+        let rel = grid_file(&bytes);
         env["baked"] = json!(rel);
         env["mode"] = json!("baked");
+        baked = Some((rel, bytes));
     } else {
         env["mode"] = args["mode"].clone();
         if env["mode"] == "baked" {
@@ -149,26 +218,31 @@ pub(crate) fn lighting(
             }
         }
     }
+    let _one = LIGHTING.lock().unwrap_or_else(PoisonError::into_inner);
     if std::fs::read_to_string(&path).map_err(|e| bad(e.to_string()))? != text {
-        return Err(bad("Scene changed during lighting work. Retry.".into()));
+        return Err(bad("Scene changed during lighting work.".into()).fix("Try again."));
     }
-    if let Some(e) = existing {
-        edit_scene(
-            root,
-            &path,
-            file,
+    if let Some((rel, bytes)) = &baked {
+        write_grid(root, rel, bytes)?;
+    }
+    let (tool, edit) = match existing {
+        Some(e) => (
             "scene_set_component",
-            &json!({"entity":e["id"].to_string(),"component":"environment","value":env}),
-        )?;
-    } else {
-        edit_scene(
-            root,
-            &path,
-            file,
-            "scene_add_entity",
-            &json!({"name":"Environment","components":{"environment":env}}),
-        )?;
+            json!({"entity":e["id"].to_string(),"component":"environment","value":env}),
+        ),
+        None => {
+            ("scene_add_entity", json!({"name":"Environment","components":{"environment":env}}))
+        }
+    };
+    let edited = edit_scene(root, &path, file, tool, &edit);
+    if let Some((rel, _)) = &baked {
+        // The grid this one replaces, or this one when the scene refused it.
+        let gone = if edited.is_ok() { old.as_deref() } else { Some(rel.as_str()) };
+        if let Some(gone) = gone {
+            remove_unused_grid(root, gone);
+        }
     }
+    edited?;
     Ok(env)
 }
 
@@ -323,6 +397,182 @@ mod tests {
         let baked = lighting(&root, file, &json!({}), true).unwrap();
         assert!(root.join(baked["baked"].as_str().unwrap()).is_file());
     }
+
+    const MAIN: &str = "scenes/main.scene.json";
+
+    /// Bakes `file` and returns where its grid is.
+    fn bake(root: &Path, file: &str, moving: &[&str]) -> String {
+        let env = lighting(root, file, &json!({ "moving": moving }), true).unwrap();
+        env["baked"].as_str().unwrap().to_string()
+    }
+
+    /// The names in `assets/light`, hidden ones too.
+    fn grids(root: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(root.join(LIGHT_DIR)).unwrap();
+        let mut all: Vec<String> = entries
+            .map(|e| format!("{LIGHT_DIR}/{}", e.unwrap().file_name().to_string_lossy()))
+            .collect();
+        all.sort();
+        all
+    }
+
+    fn unused_assets(root: &Path) -> Vec<String> {
+        let report = bhippi_engine::files::validate_project(
+            root,
+            &bhippi_engine::registry(),
+            &bhippi_engine::files::Migrations::new(),
+        );
+        let unused = report.errors.into_iter().filter(|e| e.code == "unused_asset");
+        unused.map(|e| e.location).collect()
+    }
+
+    /// The same stamp with other bytes is another file, a damaged file is
+    /// made again, and a replaced one goes once no scene uses it.
+    #[test]
+    fn baked_grids_are_named_by_content_and_do_not_pile_up() {
+        let root = dir("grids");
+        create(&root, "Grids", "3d").unwrap();
+        let stamp = |rel: &str| probes::LightGrid::read(&root.join(rel)).unwrap().head.stamp;
+        let first = bake(&root, MAIN, &["a", "b"]);
+        let first_stamp = stamp(&first);
+        let second = bake(&root, MAIN, &["b", "a"]);
+        assert_ne!(first, second);
+        assert_eq!(first_stamp, stamp(&second));
+        assert_eq!(grids(&root), std::slice::from_ref(&second), "the replaced grid is gone");
+        assert!(unused_assets(&root).is_empty());
+
+        // As an interrupted write left it.
+        let whole = std::fs::read(root.join(&second)).unwrap();
+        std::fs::write(root.join(&second), &whole[..whole.len() / 2]).unwrap();
+        assert_eq!(bake(&root, MAIN, &["b", "a"]), second);
+        assert_eq!(std::fs::read(root.join(&second)).unwrap(), whole);
+
+        // Another scene still uses it; then none does.
+        let other = "scenes/other.scene.json";
+        std::fs::copy(root.join(MAIN), root.join(other)).unwrap();
+        let third = bake(&root, MAIN, &[]);
+        assert!(root.join(&second).is_file() && root.join(&third).is_file());
+        assert_eq!(bake(&root, other, &[]), third);
+        assert_eq!(grids(&root), std::slice::from_ref(&third));
+
+        // A grid named by its stamp, as before, goes too. Files of the user
+        // stay, whatever they are called.
+        let old = format!("{LIGHT_DIR}/{first_stamp}.light");
+        let own = format!("{LIGHT_DIR}/room.light");
+        let hex = format!("{LIGHT_DIR}/0123456789abcdef.light");
+        for rel in [&old, &own, &hex] {
+            std::fs::write(root.join(rel), &whole).unwrap();
+            remove_unused_grid(&root, rel);
+        }
+        assert!(!root.join(&old).exists());
+        assert!(root.join(&own).is_file() && root.join(&hex).is_file());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// A scene that refuses its environment stays as it was, with no grid
+    /// left behind.
+    #[test]
+    fn a_refused_bake_leaves_no_grid() {
+        let root = dir("refused-bake");
+        create(&root, "Grids", "3d").unwrap();
+        let path = root.join(MAIN);
+        let taken = json!({ "name": "Environment", "components": { "transform": {} } });
+        edit_scene(&root, &path, MAIN, "scene_add_entity", &taken).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(lighting(&root, MAIN, &json!({}), true).unwrap_err().code, "exists");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        assert!(grids(&root).is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// C34: `environment_set` and `lighting_bake` on the room of the golden
+    /// images (`scene_room` in bhippi-engine's `golden_game.rs`).
+    #[test]
+    fn the_lighting_tools_do_what_they_say_on_the_test_room() {
+        use bhippi_engine::render::{Environment, EnvironmentMode};
+        let root = dir("light-room");
+        create(&root, "Room", "3d").unwrap();
+        let path = root.join(MAIN);
+        let mut entities = vec![
+            json!({ "id": 1, "name": "camera", "components": { "transform": { "translation": [0.0, 2.0, 8.5] }, "camera": { "fov": 50.0 } } }),
+            json!({ "id": 2, "name": "sun", "components": { "transform": { "rotation": [-0.35, 0.35, 0.14, 0.86] }, "light": { "kind": "directional", "intensity": 3.0 }, "sky": {} } }),
+        ];
+        for (name, at, size, color) in [
+            ("floor", [0.0, -0.25, 0.0], [8.0, 0.5, 8.0], [0.8, 0.8, 0.8, 1.0]),
+            ("ceiling", [0.0, 4.25, 0.0], [8.0, 0.5, 8.0], [0.8, 0.8, 0.8, 1.0]),
+            ("back", [0.0, 2.0, -4.0], [8.0, 4.0, 0.5], [0.8, 0.8, 0.8, 1.0]),
+            ("left", [-4.0, 2.0, 0.0], [0.5, 4.0, 8.0], [0.85, 0.12, 0.1, 1.0]),
+            ("right", [4.0, 2.0, 0.0], [0.5, 4.0, 8.0], [0.15, 0.7, 0.2, 1.0]),
+            ("screen", [1.8, 1.0, -1.5], [2.0, 2.0, 0.3], [0.8, 0.8, 0.8, 1.0]),
+            ("block", [-1.6, 0.75, 0.0], [1.5, 1.5, 1.5], [0.9, 0.9, 0.9, 1.0]),
+        ] {
+            entities.push(json!({ "id": entities.len() + 1, "name": name, "components": {
+                "transform": { "translation": at, "scale": size },
+                "mesh": { "primitive": "cube", "surface": { "color": color, "roughness": 0.9 } },
+            } }));
+        }
+        let lamp = |live: bool| json!({ "color": [1.0, 0.75, 0.45], "intensity": 6.0, "range": 8.0, "live": live });
+        entities.push(json!({ "id": 20, "name": "lamp", "components": { "transform": { "translation": [2.0, 1.2, -2.8] }, "light": lamp(true) } }));
+        std::fs::write(&path, json!({ "version": 1, "entities": entities }).to_string()).unwrap();
+
+        let world = || {
+            let text = std::fs::read_to_string(&path).unwrap();
+            load_scene(&text, &bhippi_engine::registry(), MAIN).unwrap()
+        };
+        // What the scene on disk says now; there is never a second one.
+        let written = || -> Environment {
+            let w = world();
+            let all: Vec<_> = w.query::<Environment>().map(|(_, e)| e.clone()).collect();
+            assert_eq!(all.len(), 1);
+            all[0].clone()
+        };
+        let set = |args: Value| lighting(&root, MAIN, &args, false);
+
+        let untouched = std::fs::read_to_string(&path).unwrap();
+        let e = set(json!({ "mode": "baked" })).unwrap_err();
+        assert!(e.message.contains("lighting_bake"), "{e:?}");
+        assert!(set(json!({ "mode": "bright" })).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), untouched);
+
+        // A live lamp is not in the grid. Each side of the room takes the
+        // colour of its wall.
+        let first = bake(&root, MAIN, &[]);
+        let grid = probes::LightGrid::read(&root.join(&first)).unwrap();
+        assert!(grid.lights().is_empty());
+        assert!(grid.probes.iter().flatten().flatten().all(|v| v.is_finite()));
+        let red = grid.at([-3.0, 1.5, 0.0], [-1.0, 0.0, 0.0]);
+        let green = grid.at([3.0, 1.5, 0.0], [1.0, 0.0, 0.0]);
+        assert!(red.iter().chain(&green).all(|v| *v > 0.0), "{red:?} {green:?}");
+        assert!(red[0] / red[1] > green[0] / green[1], "{red:?} {green:?}");
+        let floor = |g: &probes::LightGrid| g.at([2.0, 0.0, -2.8], [0.0, 1.0, 0.0])[0];
+        let without = floor(&grid);
+
+        // A still lamp is, and lights the floor under it.
+        let still = json!({ "entity": "lamp", "component": "light", "value": lamp(false) });
+        edit_scene(&root, &path, MAIN, "scene_set_component", &still).unwrap();
+        let second = bake(&root, MAIN, &[]);
+        assert_eq!(grids(&root), std::slice::from_ref(&second));
+        let grid = probes::LightGrid::read(&root.join(&second)).unwrap();
+        assert_eq!(grid.lights(), [20]);
+        assert!(floor(&grid) > without * 1.5, "{} {without}", floor(&grid));
+        assert_eq!(grid.head.stamp, probes::stamp(&world(), &root, &[]), "up to date");
+        let env = written();
+        assert_eq!((env.mode, env.baked.as_deref()), (EnvironmentMode::Baked, Some(&*second)));
+
+        // The modes are written to the scene and keep the grid for later.
+        set(json!({ "mode": "none", "show_sky": false, "background": [0.1, 0.2, 0.3] })).unwrap();
+        let env = written();
+        assert_eq!((env.mode, env.show_sky), (EnvironmentMode::None, false));
+        assert_eq!(env.background, [0.1, 0.2, 0.3]);
+        for (name, mode) in [("live", EnvironmentMode::Live), ("baked", EnvironmentMode::Baked)] {
+            set(json!({ "mode": name })).unwrap();
+            let env = written();
+            assert_eq!((env.mode, env.baked.as_deref()), (mode, Some(&*second)));
+        }
+        assert!(unused_assets(&root).is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// G3.20b: a model dropped on the viewport joins the start scene at
     /// the origin; anything else is refused and the scene stays as it was.
     #[test]

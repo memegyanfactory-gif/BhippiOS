@@ -14,7 +14,7 @@ use bhippi_computer::guard::{AllowList, exe_key};
 use bhippi_computer::stop::StopCause;
 use bhippi_computer::{
     ALLOW_KEY, ANY_APP_KEY, APPS_KEY, CHATS_KEY, ComputerConfig, ComputerEvent, Controller,
-    DOWNLOADS_RUN_KEY, ENABLED_KEY, REFUSE_SENSITIVE_KEY,
+    DOWNLOADS_RUN_KEY, ENABLED_KEY, PREFER_BLENDER_KEY, REFUSE_SENSITIVE_KEY,
 };
 use bhippi_core::SharedStore;
 use bhippi_mcp::{ApprovalAnswer, ApprovalPrompt, Approvals};
@@ -61,6 +61,11 @@ pub fn chats_allowed(store: &SharedStore) -> bool {
 /// "Let agents launch apps" (on by default), read per call.
 pub fn apps_allowed(store: &SharedStore) -> bool {
     read(store, APPS_KEY).is_none_or(|v| v != "off")
+}
+
+/// "Prefer Blender when installed" (off by default), read per call.
+pub fn blender_preferred(store: &SharedStore) -> bool {
+    read(store, PREFER_BLENDER_KEY).is_some_and(|v| v == "on")
 }
 
 /// Computer use as the shell sees it.
@@ -784,6 +789,7 @@ impl Shell {
         let on = config.enabled;
         let chats = self.setting(CHATS_KEY).is_some_and(|v| v == "on");
         let apps = self.setting(APPS_KEY).is_none_or(|v| v != "off");
+        let blender = self.setting(PREFER_BLENDER_KEY).is_some_and(|v| v == "on");
         let theme = glass::theme();
 
         let mut allowed = div().flex().flex_wrap().gap(px(SPACE_XS));
@@ -1004,17 +1010,31 @@ impl Shell {
             ))
             .child(section(
                 "Other apps",
-                [setting_row(
-                    "Let agents launch apps",
-                    "On by default. Chats and the Orchestrator can list installed apps, start \
+                [
+                    setting_row(
+                        "Let agents launch apps",
+                        "On by default. Chats and the Orchestrator can list installed apps, start \
                      them, and run their command-line or headless mode (Blender, ffmpeg, \
                      ImageMagick, LibreOffice, Inkscape, 7-Zip, Python, Node). A headless run \
                      asks you first unless the chat is in Bypass. Blender always renders on the \
                      CPU.",
-                    toggle("apps-launch", apps).on_click(
-                        cx.listener(move |this, _, _, cx| this.flip_setting(APPS_KEY, !apps, cx)),
+                        toggle("apps-launch", apps).on_click(cx.listener(move |this, _, _, cx| {
+                            this.flip_setting(APPS_KEY, !apps, cx)
+                        })),
                     ),
-                )],
+                    setting_row(
+                        "Prefer Blender when installed",
+                        "Off by default: agents making a game use Bhippi's own modelling tools, \
+                         and Blender only when you ask for it, with a card for every run. On: \
+                         they may choose Blender themselves, and a run asks you like any other \
+                         headless run. It stays on the CPU and inside the load limit.",
+                        toggle("prefer-blender", blender).on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.flip_setting(PREFER_BLENDER_KEY, !blender, cx)
+                            },
+                        )),
+                    ),
+                ],
             ))
             .child(section("Where it may click and type", where_rows))
             .child(section("Safety", safety_rows))

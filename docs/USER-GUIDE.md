@@ -107,7 +107,7 @@ Stop the game and press the cube button in the Game pane. The editor opens on th
 
 **Model** (the wireframe button):
 
-- Add a block, a cylinder or a ball. Each is a metre high and stands on the ground in the middle, already chosen, so the arrow keys move it.
+- Add a block, a cylinder or a ball. Each is a metre high and stands on the ground, in the middle or beside what is already there, and is already chosen, so the arrow keys move it.
 - Click a face to choose it, Shift-click to add or take away faces, double-click for the whole part, Esc for none.
 - The second group of tools works on the chosen faces: extrude, inset, bevel, raise, lower, delete. The number beside them is the step in metres. The arrow keys move the faces sideways, Page Up and Page Down up and down, Delete removes them.
 - Join makes one solid of overlapping parts, Mirror adds the mirror image, Smooth rounds the whole shape.
@@ -129,7 +129,7 @@ For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit an
 
 **Review** a planned GLB by setting its `review_reference` to a project image and `review_min` to a score from 0 to 100. Ask for `asset_review`. Compare the reference and four views. Start your feedback with a score like `85/100` and explain what to keep or change. Approval and the minimum score are both required. Replacing the GLB or reference requires fresh review. For characters ask for the `character-from-reference` recipe. Without a reference picture, ask for `reference_image`: a signed-in provider that can make pictures (Codex today) draws one into `docs/reference/`; when none can, the agent says so and asks you for a picture.
 
-**Blender** requires an explicit request and a local installation. Bhippi asks before every run, also in chats that run other apps freely, and Blender renders on the CPU only. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. A failed asset check leaves the files available for correction.
+**Blender** requires an explicit request and a local installation. Bhippi asks before every run, also in chats that run other apps freely (unless you turn on Settings › Computer use › **Prefer Blender when installed**), and Blender renders on the CPU only. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. When the result fails the asset check it is removed and the agent is told why; the script stays, to be corrected and run again.
 
 ## Browser
 

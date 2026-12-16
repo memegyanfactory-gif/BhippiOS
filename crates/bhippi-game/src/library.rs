@@ -10,6 +10,8 @@
 //! keep their command lists, so an item is also a recipe.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use bhippi_engine::files::kinds::Pivot;
 use bhippi_engine::world::{EngineError, did_you_mean};
@@ -86,6 +88,20 @@ impl ItemKind {
             ItemKind::Graph => "graphs",
         }
     }
+}
+
+/// One change of a manifest at a time: two at once would lose one's item.
+static MANIFESTS: Mutex<()> = Mutex::new(());
+
+fn manifests() -> MutexGuard<'static, ()> {
+    MANIFESTS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A temporary folder of its own for each call; the caller removes it.
+fn temp_in(library: &Path, what: &str) -> PathBuf {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    library.join(format!(".{what}-{}-{n}", std::process::id()))
 }
 
 fn is_default<T: Default + PartialEq>(v: &T) -> bool {
@@ -586,7 +602,7 @@ pub fn save(
             return Err(EngineError::new("bad_argument", "height_m", "Heights are 0.01 to 100 m."));
         }
         let mesh = base_mesh::import(&path, file, &about.parts, height)?;
-        let made = library.join(format!(".import-{}", std::process::id()));
+        let made = temp_in(library, "import");
         let kept = save_base(library, &made, &id, &mesh, about);
         let _ = std::fs::remove_dir_all(&made);
         return kept;
@@ -681,6 +697,7 @@ fn keep(
 ) -> Result<String, EngineError> {
     let id = item.id.clone();
     let dir = library.join(OWN_PACK);
+    let _one = manifests();
     let mut pack =
         if dir.join(MANIFEST).is_file() { read_pack(&dir)? } else { Pack::empty("My assets") };
     let failed = |e: String| EngineError::new("write_failed", format!("{OWN_PACK}/{id}"), e);
@@ -739,14 +756,13 @@ fn embed_scan(
 
 /// Puts every scene of a glTF `by` metres higher, under one new node each.
 fn lift(doc: &mut Value, by: f64) {
-    let mut next = doc["nodes"].as_array().map_or(0, Vec::len);
+    let first = doc["nodes"].as_array().map_or(0, Vec::len);
     let mut added = Vec::new();
-    for scene in doc["scenes"].as_array_mut().into_iter().flatten() {
-        let roots = std::mem::replace(&mut scene["nodes"], json!([next]));
+    for (i, scene) in doc["scenes"].as_array_mut().into_iter().flatten().enumerate() {
+        let roots = std::mem::replace(&mut scene["nodes"], json!([first + i]));
         added.push(
             json!({ "name": "on the ground", "translation": [0.0, by, 0.0], "children": roots }),
         );
-        next += 1;
     }
     if let Some(nodes) = doc["nodes"].as_array_mut() {
         nodes.extend(added);
@@ -766,6 +782,19 @@ const SCAN_MAPS: [(&str, &str); 5] = [
 /// Most bytes one scan may take.
 const SCAN_BYTES: u64 = 64_000_000;
 
+/// The name of a Poly Haven asset in the own pack; its id is made from it.
+fn scan_name(id: &str, kind: &str) -> String {
+    format!("polyhaven-{id}-{kind}")
+}
+
+/// Whether the own pack lists this item. A folder alone does not count: one
+/// left by a stopped download is not found by a search either.
+fn has_item(library: &Path, item_id: &str) -> Result<bool, EngineError> {
+    let dir = library.join(OWN_PACK);
+    let _one = manifests();
+    Ok(dir.join(MANIFEST).is_file() && read_pack(&dir)?.items.iter().any(|i| i.id == item_id))
+}
+
 /// Fetches one CC0 asset from Poly Haven into the project's library, with
 /// its source and licence. Only names go out; only their file host is read.
 fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineError> {
@@ -779,11 +808,11 @@ fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineErro
         "texture" | "hdri" => ItemKind::Texture,
         _ => return Err(bad("Choose model, texture or hdri.".into())),
     };
-    let name = format!("polyhaven-{id}-{kind}");
-    let item_id = id_of(&name);
+    let item_id = id_of(&scan_name(id, kind));
     let library = project_dir(root);
-    if library.join(OWN_PACK).join(&item_id).exists() {
-        return Err(bad("Already downloaded. Use library_search.".into()));
+    if has_item(&library, &item_id)? {
+        return Err(bad("Already downloaded.".into())
+            .fix(format!("Use library_add with {OWN_PACK}/{item_id}.")));
     }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
@@ -846,12 +875,36 @@ fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineErro
             parts.push((format!("{item_id}.hdr"), data));
         }
     }
-    let temp = library.join(format!(".fetch-{}", std::process::id()));
-    let source = format!("https://polyhaven.com/a/{id}");
+    let item = store_scan(&library, id, kind, kind_of, &parts)?;
+    Ok(ok(json!({
+        "item": item, "files": parts.iter().map(|(f, _)| f).collect::<Vec<_>>(),
+        "source": scan_source(id), "credit": "Poly Haven", "licence": "CC0-1.0",
+        "next": "library_add puts it in assets/ and writes the credit.",
+    })))
+}
+
+fn scan_source(id: &str) -> String {
+    format!("https://polyhaven.com/a/{id}")
+}
+
+/// Puts a downloaded scan (name in the pack, and what is in it) into the own
+/// pack of `library`; returns its full id.
+fn store_scan(
+    library: &Path,
+    id: &str,
+    kind: &str,
+    kind_of: ItemKind,
+    parts: &[(String, Vec<u8>)],
+) -> Result<String, EngineError> {
+    let bad = |message: String| EngineError::new("poly_haven", id, message);
+    let name = scan_name(id, kind);
+    let item_id = id_of(&name);
+    let temp = temp_in(library, "fetch");
+    let source = scan_source(id);
     let saved = (|| {
         std::fs::create_dir_all(&temp).map_err(|e| bad(e.to_string()))?;
         let mut files = Vec::new();
-        for (file, data) in &parts {
+        for (file, data) in parts {
             let at = temp.join(file);
             std::fs::write(&at, data).map_err(|e| bad(e.to_string()))?;
             files.push((file.clone(), at));
@@ -885,7 +938,7 @@ fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineErro
                 source: Some(source.clone()),
             };
             let picture = img.thumbnail(THUMBNAIL, THUMBNAIL).to_rgba8();
-            return keep(&library, item, &files, Some(picture));
+            return keep(library, item, &files, Some(picture));
         }
         let about = Saving {
             name: &name,
@@ -897,14 +950,10 @@ fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineErro
             parts: Vec::new(),
             scan: true,
         };
-        save(&library, &temp, &files[0].0, &about)
+        save(library, &temp, &files[0].0, &about)
     })();
     let _ = std::fs::remove_dir_all(&temp);
-    Ok(ok(json!({
-        "item": saved?, "files": parts.iter().map(|(f, _)| f).collect::<Vec<_>>(),
-        "source": source, "credit": "Poly Haven", "licence": "CC0-1.0",
-        "next": "library_add puts it in assets/ and writes the credit.",
-    })))
+    saved
 }
 
 // ----- the agents' tools -----

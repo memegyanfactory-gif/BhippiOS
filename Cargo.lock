@@ -817,6 +817,7 @@ name = "bhippi-computer"
 version = "0.1.32"
 dependencies = [
  "async-channel 2.5.0",
+ "bhippi-governor",
  "image",
  "serde_json",
  "windows 0.62.2",
@@ -948,6 +949,7 @@ name = "bhippi-game"
 version = "0.1.32"
 dependencies = [
  "base64 0.22.1",
+ "bhippi-computer",
  "bhippi-draw",
  "bhippi-engine",
  "bhippi-formats",

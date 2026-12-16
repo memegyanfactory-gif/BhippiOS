@@ -168,3 +168,58 @@ fn amendments_wait_for_the_user_when_approved_work_changes() {
     assert_eq!(l.plan.phases[0].tests[0].requirements.len(), 2);
     assert!(!l.plan.phases[0].tests[0].locked, "a changed test needs approving again");
 }
+
+/// C21: dropping or changing what the user must accept takes the approval
+/// back in a rewrite, and shows on the card of an amendment.
+#[test]
+fn acceptance_cannot_be_dropped_behind_the_users_back() {
+    let d = dir("acceptance");
+    let item = |name: &str, extra: serde_json::Value| -> ContentItem {
+        let mut v = serde_json::json!({ "name": name, "kind": "character", "source": "make",
+            "file": format!("assets/models/{name}.glb") });
+        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(v).unwrap()
+    };
+    let hero = |min: Option<u8>, reference: &str| {
+        item("hero", serde_json::json!({ "review_min": min, "review_reference": reference }))
+    };
+    let with = |content: Vec<ContentItem>| PlanFile { content, ..plan() };
+    let approved = || {
+        let mut l = Ledger::write(&d, with(vec![hero(Some(80), "ref.png")])).unwrap();
+        l.approve(Actor::User).unwrap();
+        l
+    };
+
+    // A plain rewrite keeps the approval, also with one more asset.
+    approved();
+    let tree = item("tree", serde_json::json!({}));
+    let mut same = with(vec![tree, hero(Some(80), "ref.png")]);
+    same.summary = "Collect coins in a forest.".into();
+    assert!(Ledger::write(&d, same).unwrap().plan.approved);
+
+    for (what, content) in [
+        ("dropped", vec![hero(None, "ref.png")]),
+        ("lowered", vec![hero(Some(10), "ref.png")]),
+        ("another reference", vec![hero(Some(80), "easy.png")]),
+        ("removed", vec![]),
+    ] {
+        approved();
+        assert!(!Ledger::write(&d, with(content)).unwrap().plan.approved, "{what}");
+    }
+
+    // An amendment waits and says what changes.
+    let mut l = approved();
+    let mut next = l.plan.clone();
+    next.content = vec![hero(None, "easy.png"), item("tree", serde_json::json!({}))];
+    assert_eq!(l.amend("tidy up", next).unwrap(), AmendmentState::Waiting);
+    let card = l.waiting().unwrap().changes.join("; ");
+    assert!(card.contains("lowest score you accept from 80 to none"), "{card}");
+    assert!(card.contains("from \"ref.png\" to \"easy.png\""), "{card}");
+    assert!(card.contains("content \"tree\" added"), "{card}");
+    let mut next = l.plan.clone();
+    next.content.clear();
+    l.amend("not needed", next).unwrap();
+    let card = l.waiting().unwrap().changes.join("; ");
+    assert!(card.contains("content \"hero\" removed"), "{card}");
+    assert_eq!(l.plan.content[0].review_min, Some(80), "not applied yet");
+}

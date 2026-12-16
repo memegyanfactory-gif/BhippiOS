@@ -9,6 +9,7 @@
 - collider: The collision shape and surface of a body (or a fixed shape on its own).
 - collider-2d: The 2D collision shape and surface of a body (or a fixed shape on its own).
 - emitter: Emits particles from its entity.
+- environment: How the scene is lit beside its lights, and what is behind it. A scene
 - light: A light at the entity.
 - mesh: Draws a model file or a built-in shape at the entity.
 - move-intent: What a character wants to do this step (set by scripts or input): a

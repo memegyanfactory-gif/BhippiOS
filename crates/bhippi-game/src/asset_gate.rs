@@ -493,6 +493,10 @@ pub fn project_assets(root: &Path, plan: &PlanFile) -> Vec<String> {
             }
         }
     }
+    // A Blender file beside its `.glb` is what that was made from.
+    files.retain(|f| {
+        !f.strip_suffix(".blend").is_some_and(|stem| root.join(format!("{stem}.glb")).is_file())
+    });
     files.sort();
     let mut problems = Vec::new();
     for c in &plan.content {

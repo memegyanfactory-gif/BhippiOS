@@ -121,14 +121,71 @@
     "ContentItem": {
       "additionalProperties": false,
       "properties": {
+        "file": {
+          "description": "A 3D model's file (`assets/models/chair.glb`): the asset gate checks\nit against the fields below.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "kind": {
           "type": "string"
         },
         "name": {
           "type": "string"
         },
+        "open": {
+          "description": "It has open borders on purpose: leaves, cloth, terrain.",
+          "type": "boolean"
+        },
+        "pivot": {
+          "$ref": "#/$defs/Pivot"
+        },
+        "review_min": {
+          "description": "Minimum score out of 100, in addition to the owner's approval.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "review_reference": {
+          "description": "Require an explicit owner decision for this asset and reference.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shared_uvs": {
+          "description": "Mirrored or tiling parts share their place in the texture.",
+          "type": "boolean"
+        },
+        "size_m": {
+          "description": "Its size in metres: across, up, deep.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 3,
+          "minItems": 3,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "source": {
           "$ref": "#/$defs/ContentSource"
+        },
+        "triangles": {
+          "description": "The most triangles it may have.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -187,6 +244,26 @@
         "name"
       ],
       "type": "object"
+    },
+    "Pivot": {
+      "description": "Where an asset's origin is.",
+      "oneOf": [
+        {
+          "const": "base",
+          "description": "Under it, at its lowest point: things that stand.",
+          "type": "string"
+        },
+        {
+          "const": "center",
+          "description": "At its middle: pickups, projectiles, things that spin.",
+          "type": "string"
+        },
+        {
+          "const": "any",
+          "description": "Anywhere: lamps that hang, doors on their hinge.",
+          "type": "string"
+        }
+      ]
     },
     "PlanSize": {
       "enum": [

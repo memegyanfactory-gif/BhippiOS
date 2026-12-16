@@ -114,6 +114,8 @@ pub struct GamePane {
     /// The smoke run asked for the editor before the folder was known:
     /// whether it goes on to Paint.
     studio_when_ready: Option<bool>,
+    /// A model was placed while the game played.
+    scene_changed: bool,
     focus: FocusHandle,
     folder: Option<PathBuf>,
     run: Run,
@@ -163,6 +165,7 @@ impl GamePane {
         Self {
             studio: None,
             studio_when_ready: None,
+            scene_changed: false,
             focus: cx.focus_handle(),
             folder: None,
             run: Run::NoGame,
@@ -245,6 +248,8 @@ impl GamePane {
         if let Some(id) = chosen {
             panel.update(cx, |p, cx| p.choose(&id, cx));
         }
+        cx.subscribe(&panel, |this, _, _: &super::game_library::Placed, cx| this.scene_placed(cx))
+            .detach();
         self.library = Some(panel);
     }
 
@@ -326,6 +331,27 @@ impl GamePane {
     fn stop(&mut self, cx: &mut Context<Self>) {
         self.send(Command::Stop, cx);
         self.run = Run::Stopped;
+        if std::mem::take(&mut self.scene_changed) {
+            self.load_again(cx);
+        }
+    }
+
+    /// The scene file changed: the player has its own copy, and takes the
+    /// new one, after the game when one is on.
+    fn scene_placed(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.run, Run::Playing | Run::Paused) {
+            self.scene_changed = true;
+        } else {
+            self.load_again(cx);
+        }
+    }
+
+    fn load_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(project) = self.game_root().map(Path::to_path_buf)
+            && self.host.is_some()
+        {
+            self.send(Command::Load { project, seed: None }, cx);
+        }
     }
 
     fn focus_viewport_soon(&mut self, cx: &mut Context<Self>) {
@@ -607,7 +633,9 @@ pub(super) fn card(theme: &Theme) -> gpui::Div {
 
 /// Presses on a floating card stay on it (never reach the game below).
 pub(super) fn own_presses<E: InteractiveElement>(e: E) -> E {
-    e.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    // Nor are drops and the wheel for the stage beneath.
+    e.occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }
 
