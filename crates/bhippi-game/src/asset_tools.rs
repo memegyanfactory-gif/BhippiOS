@@ -579,7 +579,6 @@ fn flag(args: &Value, key: &str) -> bool {
     args.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// The tools, with the last asset kept so a look after a change is quick.
 /// Apply an editor action to the same command lists used by the agent.
 /// An empty action only previews the current file.
 pub fn viewport_edit(
@@ -610,6 +609,7 @@ pub fn viewport_edit(
     ))
 }
 
+/// The tools, with the last asset kept so a look after a change is quick.
 #[derive(Default)]
 pub(crate) struct AssetTools {
     last: Mutex<Option<(PathBuf, Arc<Asset>)>>,

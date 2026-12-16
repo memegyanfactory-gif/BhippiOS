@@ -26,7 +26,7 @@ const KINDS: [(Option<ItemKind>, Icon, &str); 4] = [
     (Some(ItemKind::Texture), Icon::FileImage, "Textures"),
 ];
 
-/// Packs as read, with a picture for each item by its full id.
+/// A model on its way from the panel to the viewport: its full id.
 #[derive(Clone)]
 pub(super) struct LibraryDrag(pub String);
 impl Render for LibraryDrag {
@@ -35,6 +35,7 @@ impl Render for LibraryDrag {
     }
 }
 
+/// Packs as read, with a picture for each item by its full id.
 struct Shelf {
     library: Library,
     pictures: std::collections::HashMap<String, Arc<Image>>,
