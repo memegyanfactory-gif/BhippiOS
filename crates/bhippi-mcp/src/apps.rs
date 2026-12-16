@@ -100,6 +100,7 @@ impl AppsOps for SystemApps {
 const NAMES: [&str; 3] = ["apps_list", "app_launch", "app_run_headless"];
 
 /// The app tools.
+#[derive(Clone)]
 pub struct AppTools {
     ops: Arc<dyn AppsOps>,
     approvals: Option<Arc<Approvals>>,
@@ -253,7 +254,33 @@ impl AppTools {
         Ok(format!("Started {} (pid {pid}).", app.name))
     }
 
+    /// One Blender request always needs its own approval, even in bypass mode.
+    pub fn run_blender(
+        &self,
+        caller: &Caller,
+        script: &Path,
+        folder: &Path,
+    ) -> Result<String, String> {
+        if !self.ops.enabled() {
+            return Err("App launching is off.".into());
+        }
+        self.headless(
+            caller,
+            &json!({"app":"blender","script":script,"cwd":folder,"out_dir":folder}),
+            true,
+        )
+    }
+
     fn run_headless(&self, caller: &Caller, args: &Value) -> Result<String, String> {
+        self.headless(caller, args, false)
+    }
+
+    fn headless(
+        &self,
+        caller: &Caller,
+        args: &Value,
+        explicit_blender: bool,
+    ) -> Result<String, String> {
         let chat = caller.chat_id.as_deref().filter(|c| !c.is_empty()).ok_or(
             "app_run_headless needs a chat (Bhippi asks its user before running anything).",
         )?;
@@ -294,13 +321,23 @@ impl AppTools {
             .join(apps::run_folder_name(recipe.map_or(&app.name, |r| r.id), SystemTime::now()));
         let prepared = prepare(recipe, &request, &run_dir)?;
         let shown = command_line(&app.exe, &prepared.args);
-        if !self.ops.runs_freely(chat) {
+        if explicit_blender && app.recipe != Some("blender") {
+            return Err("Blender is not installed.".into());
+        }
+        if explicit_blender || !self.ops.runs_freely(chat) {
             let Some(approvals) = &self.approvals else {
                 return Err(
                     "Running apps needs the user's approval, and there is nobody to ask.".into()
                 );
             };
-            let title = format!("{} wants to run {} headless", caller.name, app.name);
+            let title = if explicit_blender {
+                format!(
+                    "{} requests Blender for this script. Allow only if you asked for Blender.",
+                    caller.name
+                )
+            } else {
+                format!("{} wants to run {} headless", caller.name, app.name)
+            };
             if !approvals.ask(chat, &caller.name, "headless", &title, &shown, ASK_TIMEOUT) {
                 return Err(format!(
                     "The user did not allow running {} (or did not answer). Do not retry; ask \
@@ -332,6 +369,9 @@ impl AppTools {
             watch,
         };
         let outcome = self.ops.run(&spec)?;
+        if explicit_blender && (outcome.timed_out || outcome.exit_code != Some(0)) {
+            return Err(report(&app.name, &shown, &outcome, timeout));
+        }
         Ok(report(&app.name, &shown, &outcome, timeout))
     }
 }

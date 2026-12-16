@@ -105,7 +105,21 @@ enum Side {
     Stats,
 }
 
+const BLOCK: &str = "box position=[0,0,0.5] size=[1,1,1]";
+const CLAY: &str = "layer_add_fill name=clay base_color=[0.7,0.2,0.1] roughness=0.6";
+const UV: &str = "uv_unwrap resolution=256";
+
+#[derive(Default)]
+struct Workpiece {
+    paint: bool,
+    busy: bool,
+    preview: Option<Arc<RenderImage>>,
+    steps: u64,
+    error: Option<String>,
+}
+
 pub struct GamePane {
+    workpiece: Option<Workpiece>,
     focus: FocusHandle,
     folder: Option<PathBuf>,
     run: Run,
@@ -168,6 +182,7 @@ impl GamePane {
             more_menu: false,
             side: None,
             library: None,
+            workpiece: None,
             console: Vec::new(),
             name: String::new(),
             game_frame: 0,
@@ -193,6 +208,7 @@ impl GamePane {
             return;
         }
         self.shut_down();
+        self.close_workpiece();
         self.folder = folder;
         self.run = if self.game_root().is_some() { Run::Stopped } else { Run::NoGame };
         self.frame = None;
@@ -515,6 +531,10 @@ impl GamePane {
     /// The smoke run (`pane-game-*` keys).
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
+            "model-block" | "paint-clay" => {
+                self.workpiece = Some(Workpiece::default());
+                self.edit_workpiece(false, &[BLOCK], false, what == "paint-clay", cx);
+            }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
             "plan" => {
@@ -648,6 +668,154 @@ pub(super) fn fact(label: &str, value: String, theme: &Theme) -> gpui::Div {
 }
 
 impl GamePane {
+    fn close_workpiece(&mut self) {
+        if let Some(image) = self.workpiece.take().and_then(|w| w.preview) {
+            self.stale.push(image);
+        }
+    }
+
+    fn edit_workpiece(
+        &mut self,
+        paint: bool,
+        commands: &'static [&'static str],
+        undo: bool,
+        demo_paint: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self.game_root().map(Path::to_owned) else { return };
+        let w = self.workpiece.get_or_insert_with(Workpiece::default);
+        if w.busy {
+            return;
+        }
+        w.busy = true;
+        w.paint = paint;
+        w.error = None;
+        cx.notify();
+        let folder = root.clone();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let (mut buf, n) = bhippi_game::viewport_edit(&root, paint, commands, undo)?;
+                    for p in buf.pixels_mut() {
+                        p.0.swap(0, 2);
+                    }
+                    Ok::<_, String>((Arc::new(RenderImage::new(vec![image::Frame::new(buf)])), n))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.folder.as_ref() != Some(&folder) {
+                    return;
+                }
+                let Some(w) = this.workpiece.as_mut() else { return };
+                w.busy = false;
+                match result {
+                    Ok((img, n)) => {
+                        if let Some(old) = w.preview.replace(img) {
+                            this.stale.push(old);
+                        }
+                        w.steps = n;
+                        if demo_paint {
+                            this.edit_workpiece(true, &[UV, CLAY], false, false, cx);
+                        }
+                    }
+                    Err(e) => w.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn studio(&self, w: &Workpiece, theme: &Theme, cx: &mut Context<Self>) -> gpui::Div {
+        let mut bar = card(theme).flex().items_center().gap(px(SPACE_XS)).p(px(SPACE_XS));
+        let actions: &[(&str, Icon, &str, &'static [&'static str])] = if w.paint {
+            &[
+                ("unwrap", Icon::Grid, "Unwrap UVs", &[UV]),
+                ("clay", Icon::Palette, "Add clay fill", &[CLAY]),
+                (
+                    "blue",
+                    Icon::Circle,
+                    "Add blue fill",
+                    &["layer_add_fill name=blue base_color=[0.1,0.32,0.7] roughness=0.35"],
+                ),
+                ("bake", Icon::Gauge, "Bake surface maps", &["bake resolution=128 ao_samples=8"]),
+            ]
+        } else {
+            &[
+                ("block", Icon::Square, "Add one metre block", &[BLOCK]),
+                (
+                    "post",
+                    Icon::Circle,
+                    "Add cylinder",
+                    &["cylinder position=[0,0,0.75] radius=0.3 depth=1.5 segments=32"],
+                ),
+                ("union", Icon::Plus, "Union solids", &["union"]),
+            ]
+        };
+        let paint = w.paint;
+        bar = bar
+            .child(fact(if paint { "Paint" } else { "Model" }, format!("{} steps", w.steps), theme))
+            .child(divider(theme));
+        for &(id, glyph, tip, commands) in actions {
+            bar = bar.child(
+                button(id, glyph, false, theme).tooltip(bhippi_ui::kit::tooltip(tip)).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        this.edit_workpiece(paint, commands, false, false, cx)
+                    }),
+                ),
+            );
+        }
+        bar = bar
+            .child(
+                button("back-step", Icon::Undo, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Undo last step"))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_workpiece(paint, &[], true, false, cx)
+                    })),
+            )
+            .child(divider(theme))
+            .child(
+                button("swap-mode", if paint { Icon::Cube } else { Icon::Palette }, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip(if paint { "Model" } else { "Paint" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.edit_workpiece(!paint, &[], false, false, cx)
+                    })),
+            )
+            .child(
+                button("scene", Icon::Grid, false, theme)
+                    .tooltip(bhippi_ui::kit::tooltip("Return to scene"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !this.workpiece.as_ref().is_some_and(|w| w.busy) {
+                            this.close_workpiece();
+                            cx.notify();
+                        }
+                    })),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .p(px(SPACE_SM))
+            .gap(px(SPACE_SM))
+            .child(bar)
+            .child(fact("Asset", "assets/models/workpiece.glb".into(), theme))
+            .when(w.busy, |d| d.child(icon(Icon::Loader).size(px(16.))))
+            .when_some(w.error.clone(), |d, e| {
+                d.child(
+                    div()
+                        .text_color(theme.danger)
+                        .child(icon(Icon::AlertTriangle).size(px(14.)))
+                        .child(e),
+                )
+            })
+            .when_some(w.preview.clone(), |d, img| {
+                d.child(
+                    gpui::img(img).flex_1().min_h_0().w_full().object_fit(gpui::ObjectFit::Contain),
+                )
+            })
+    }
+
     fn controls(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let running = matches!(self.run, Run::Playing | Run::Paused);
         let mut row = div().flex().items_center().p(px(SPACE_XS)).gap(px(2.));
@@ -673,6 +841,33 @@ impl GamePane {
                         ))),
                 )
                 .child(divider(theme));
+        }
+        if !running && !self.standalone {
+            for (id, glyph, tip, paint) in [
+                ("model", Icon::Cube, "Model workpiece", false),
+                ("paint", Icon::Palette, "Paint workpiece", true),
+            ] {
+                row = row.child(
+                    button(id, glyph, false, theme).tooltip(bhippi_ui::kit::tooltip(tip)).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.side = None;
+                            this.more_menu = false;
+                            this.device_menu = false;
+                            if !paint
+                                && this.game_root().is_some_and(|r| {
+                                    !r.join("assets/models/workpiece.model.txt").exists()
+                                })
+                            {
+                                this.workpiece = Some(Workpiece::default());
+                                cx.notify();
+                            } else {
+                                this.edit_workpiece(paint, &[], false, false, cx);
+                            }
+                        }),
+                    ),
+                );
+            }
+            row = row.child(divider(theme));
         }
         match self.run {
             Run::Playing => {
@@ -1255,6 +1450,9 @@ impl Render for GamePane {
             cx.drop_image(old, Some(window));
         }
         let root = div().id("game-pane").size_full().relative().overflow_hidden().bg(theme.bg);
+        if let Some(w) = &self.workpiece {
+            return root.child(self.studio(w, &theme, cx)).into_any_element();
+        }
         match self.run.clone() {
             Run::NoGame => return root.child(self.empty(&theme, cx)).into_any_element(),
             Run::Failed(m) => return root.child(self.failed(&m, &theme, cx)).into_any_element(),
@@ -1267,6 +1465,11 @@ impl Render for GamePane {
         let waiting = picture.is_none();
         let stage = div()
             .id("game-stage")
+            .on_drop(cx.listener(|this, drag: &super::game_library::LibraryDrag, _, cx| {
+                if let Some(panel) = &this.library {
+                    panel.update(cx, |panel, cx| panel.add(drag.0.clone(), true, cx));
+                }
+            }))
             .track_focus(&self.focus)
             .absolute()
             .inset_0()

@@ -59,6 +59,64 @@ pub struct Round {
     pub answer: Option<RoundAnswer>,
 }
 
+/// Bind approval to the exact versions of both images/meshes, not a filename.
+pub(crate) fn asset_key(root: &Path, file: &str, reference: &str) -> Result<String, EngineError> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for name in [file, reference] {
+        let path = crate::agent::inside(root, name)?;
+        let data = std::fs::read(&path).map_err(|e| failed(&path, e))?;
+        hash.update(Sha256::digest(name.as_bytes()));
+        hash.update(Sha256::digest(data));
+    }
+    Ok(format!("asset-{:x}", hash.finalize()))
+}
+
+fn owner_score(a: &RoundAnswer) -> Option<u8> {
+    let first = a.words.split_whitespace().next()?;
+    first.strip_suffix("/100").unwrap_or(first).parse::<u8>().ok().filter(|n| *n <= 100)
+}
+
+pub(crate) fn accepted(
+    root: &Path,
+    item: &bhippi_engine::files::kinds::ContentItem,
+) -> Result<(), EngineError> {
+    let (Some(file), Some(min)) = (&item.file, item.review_min) else { return Ok(()) };
+    let blocked = || {
+        EngineError::new(
+            "asset_not_accepted",
+            file.as_str(),
+            format!(
+                "Use asset_review. The owner must approve this version and score it at least {min}/100."
+            ),
+        )
+    };
+    let reference = item.review_reference.as_deref().ok_or_else(blocked)?;
+    let key = asset_key(root, file, reference)?;
+    let rounds = read(root, &key);
+    let answer = rounds.last().and_then(|r| r.answer.as_ref()).ok_or_else(blocked)?;
+    if answer.good && owner_score(answer).is_some_and(|n| n >= min) {
+        Ok(())
+    } else {
+        Err(blocked())
+    }
+}
+
+pub(crate) fn check_scene(root: &Path, doc: &Value) -> Result<(), EngineError> {
+    if !root.join(crate::plan::PLAN_JSON).exists() {
+        return Ok(());
+    }
+    let ledger = crate::plan::Ledger::load(root)?;
+    for entity in doc["entities"].as_array().into_iter().flatten() {
+        if let Some(model) = entity["components"]["mesh"]["model"].as_str() {
+            for item in ledger.plan.content.iter().filter(|i| i.file.as_deref() == Some(model)) {
+                accepted(root, item)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn file(root: &Path, phase: &str) -> PathBuf {
     root.join("docs/evidence").join(format!("{phase}.rounds.json"))
 }
@@ -273,6 +331,13 @@ mod tests {
 
     /// C22: a round shows before and after beside the reference, asks, keeps
     /// the answer, and is not over without one.
+    #[test]
+    fn owner_score_requires_a_number_in_range() {
+        let score = |words: &str| owner_score(&RoundAnswer { good: true, words: words.into() });
+        assert_eq!(score("91/100 good pose"), Some(91));
+        assert_eq!(score("yes"), None);
+        assert_eq!(score("101"), None);
+    }
     #[test]
     fn a_round_ends_only_with_the_users_answer() {
         let d = dir();

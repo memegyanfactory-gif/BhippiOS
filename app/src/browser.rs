@@ -141,6 +141,7 @@ fn start_mcp(
         }),
         data_dir.join("app-runs"),
     );
+    let apps = bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals.clone()));
     // The Mobile pane's phone, for chats, once the user has opened that pane.
     let mobile = {
         let (bypass_hub, sees_hub) = (core.hub(), core.hub());
@@ -175,7 +176,7 @@ fn start_mcp(
             // every agent, provider and account alike.
             .with_vision(Arc::new(move |chat: &str| vision_hub.chat_has_vision(chat)))
         }),
-        apps: Some(bhippi_mcp::AppTools::new(Arc::new(apps), Some(approvals))),
+        apps: Some(apps.clone()),
         mobile: Some(mobile),
         // The game engine's tools (G2.18), on the folder of the chat calling.
         extra: vec![{
@@ -194,6 +195,7 @@ fn start_mcp(
                         options
                     }),
                 )
+                .with_blender(apps)
                 .with_library(crate::workspace::game_library::own_library())
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))
                 .with_chat_qa(Arc::new(crate::prefs::chat_qa_on))

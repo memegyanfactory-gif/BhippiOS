@@ -4,6 +4,7 @@
 pub mod agent;
 pub mod asset_gate;
 mod asset_tools;
+pub use asset_tools::viewport_edit;
 pub mod bench;
 pub mod docs;
 pub mod draw_tools;

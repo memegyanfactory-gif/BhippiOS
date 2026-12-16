@@ -90,6 +90,113 @@ fn not_found(key: &str, entities: &[Value]) -> EngineError {
         .fix("Use scene_read to see the entities.")
 }
 
+/// Keep a single environment component. A failed bake leaves the scene unchanged.
+pub(crate) fn lighting(
+    root: &Path,
+    file: &str,
+    args: &Value,
+    bake: bool,
+) -> Result<Value, EngineError> {
+    use bhippi_engine::render::probes;
+    let path = crate::agent::inside(root, file)?;
+    let bad = |e: String| EngineError::new("lighting", file, e);
+    let text = std::fs::read_to_string(&path).map_err(|e| bad(e.to_string()))?;
+    let world = bhippi_engine::world::load_scene(&text, &bhippi_engine::registry(), file)?;
+    let doc: Value = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let mut envs = doc["entities"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["components"]["environment"].is_object());
+    let existing = envs.next();
+    if envs.next().is_some() {
+        return Err(bad("Keep only one environment entity.".into()));
+    }
+    let mut env = existing.map_or_else(|| json!({}), |e| e["components"]["environment"].clone());
+    if bake {
+        let moving: Vec<String> =
+            serde_json::from_value(args.get("moving").cloned().unwrap_or(json!([])))
+                .map_err(|e| bad(e.to_string()))?;
+        let grid =
+            probes::bake(&world, root, &probes::BakeOptions { moving, ..Default::default() })
+                .map_err(|e| bad(e.to_string()))?;
+        let rel = format!("assets/light/{}.light", grid.head.stamp);
+        let dest = crate::agent::inside(root, &rel)?;
+        std::fs::create_dir_all(root.join("assets/light")).map_err(|e| bad(e.to_string()))?;
+        let bytes = grid.to_bytes();
+        if dest.exists() {
+            if std::fs::read(&dest).map_err(|e| bad(e.to_string()))? != bytes {
+                return Err(bad("Conflicting grid file.".into()));
+            }
+        } else {
+            use std::io::Write;
+            std::fs::File::create_new(&dest)
+                .and_then(|mut f| f.write_all(&bytes))
+                .map_err(|e| bad(e.to_string()))?;
+        }
+        env["baked"] = json!(rel);
+        env["mode"] = json!("baked");
+    } else {
+        env["mode"] = args["mode"].clone();
+        if env["mode"] == "baked" {
+            let rel =
+                env["baked"].as_str().ok_or_else(|| bad("Run lighting_bake first.".into()))?;
+            probes::LightGrid::read(&crate::agent::inside(root, rel)?).map_err(bad)?;
+        }
+        for k in ["background", "show_sky"] {
+            if let Some(v) = args.get(k) {
+                env[k] = v.clone();
+            }
+        }
+    }
+    if std::fs::read_to_string(&path).map_err(|e| bad(e.to_string()))? != text {
+        return Err(bad("Scene changed during lighting work. Retry.".into()));
+    }
+    if let Some(e) = existing {
+        edit_scene(
+            root,
+            &path,
+            file,
+            "scene_set_component",
+            &json!({"entity":e["id"].to_string(),"component":"environment","value":env}),
+        )?;
+    } else {
+        edit_scene(
+            root,
+            &path,
+            file,
+            "scene_add_entity",
+            &json!({"name":"Environment","components":{"environment":env}}),
+        )?;
+    }
+    Ok(env)
+}
+
+/// Drop a library model at the origin of the project's configured start scene.
+pub fn place_model(root: &Path, model: &str) -> Result<(), EngineError> {
+    let path = crate::agent::inside(root, model)?;
+    if !path.is_file() || !(model.ends_with(".glb") || model.ends_with(".gltf")) {
+        return Err(EngineError::new("bad_model", model, "Drop a GLB or glTF model."));
+    }
+    let game = std::fs::read(crate::agent::inside(root, "game.json")?)
+        .map_err(|e| EngineError::new("read_failed", "game.json", e.to_string()))?;
+    let doc: Value = serde_json::from_slice(&game)
+        .map_err(|e| EngineError::new("bad_json", "game.json", e.to_string()))?;
+    let file = doc["start_scene"]
+        .as_str()
+        .ok_or_else(|| EngineError::new("bad_scene", "game.json", "Missing start scene."))?;
+    let scene = crate::agent::inside(root, file)?;
+    let name = path.file_stem().unwrap_or_default().to_string_lossy();
+    edit_scene(
+        root,
+        &scene,
+        file,
+        "scene_add_entity",
+        &json!({"name":name,"components":{"transform":{},"mesh":{"model":model}}}),
+    )?;
+    Ok(())
+}
+
 /// Applies one tool's edit to the scene at `path`; returns the entity count.
 pub fn edit_scene(
     root: &Path,
@@ -98,7 +205,6 @@ pub fn edit_scene(
     tool: &str,
     args: &Value,
 ) -> Result<usize, EngineError> {
-    let _ = root;
     let text = std::fs::read_to_string(path)
         .map_err(|e| EngineError::new("read_failed", file, e.to_string()))?;
     let mut doc: Value = serde_json::from_str(&text)
@@ -185,6 +291,7 @@ pub fn edit_scene(
         _ => return Err(EngineError::new("unknown_tool", tool, "Not a scene tool.")),
     }
     let count = entities.len();
+    crate::rounds::check_scene(root, &doc)?;
     // Checked with the engine's own loader; saved in its canonical form.
     let registry = bhippi_engine::registry();
     let world = load_scene(&doc.to_string(), &registry, file)?;
@@ -204,6 +311,18 @@ mod tests {
         d
     }
 
+    #[test]
+    fn lighting_reuses_the_environment_and_requires_a_grid() {
+        let root = dir("lighting");
+        create(&root, "Sky", "3d").unwrap();
+        let file = "scenes/main.scene.json";
+        for mode in ["none", "live"] {
+            assert_eq!(lighting(&root, file, &json!({"mode":mode}), false).unwrap()["mode"], mode);
+        }
+        assert!(lighting(&root, file, &json!({"mode":"baked"}), false).is_err());
+        let baked = lighting(&root, file, &json!({}), true).unwrap();
+        assert!(root.join(baked["baked"].as_str().unwrap()).is_file());
+    }
     #[test]
     fn a_new_3d_project_loads_and_validates() {
         let d = dir("new");

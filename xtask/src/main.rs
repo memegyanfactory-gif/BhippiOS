@@ -102,13 +102,13 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
         return Ok(());
     }
     let provider = value("--provider").unwrap_or_else(|| "claude".into());
-    if provider != "claude" {
-        return Err(format!("BLOCKED: only the claude CLI is wired so far (asked for {provider})"));
+    if !matches!(provider.as_str(), "claude" | "codex" | "gemini") {
+        return Err(format!("Use claude, codex or gemini (asked for {provider})"));
     }
     let only = value("--only");
     let out = root.join("target").join("gamebench").join(&provider);
     let mut scores = Vec::new();
-    for brief in bhippi_game::bench::briefs() {
+    for brief in bhippi_game::bench::expanded_briefs() {
         if only.as_deref().is_some_and(|o| o != brief.id) {
             continue;
         }
@@ -121,22 +121,60 @@ fn gamebench(root: &Path, args: &[String]) -> Result {
         fs::write(dir.join(".mcp.json"), mcp.to_string()).map_err(|e| e.to_string())?;
         println!("== {} ({} {})", brief.id, brief.size, brief.dimension);
         let started = std::time::Instant::now();
-        let claude = if cfg!(windows) { "claude.cmd" } else { "claude" };
-        let status = Command::new(claude)
+        let exe = if cfg!(windows) { format!("{provider}.cmd") } else { provider.clone() };
+        let mut command = Command::new(&exe);
+        let prompt = bhippi_game::bench::message(&brief);
+        match provider.as_str() {
+            "codex" => {
+                let path = serde_json::to_string(&program).map_err(|e| e.to_string())?;
+                command.args([
+                    "exec",
+                    "--sandbox",
+                    "workspace-write",
+                    "-c",
+                    &format!("mcp_servers.bhippi-game.command={path}"),
+                    "-c",
+                    r#"mcp_servers.bhippi-game.args=["--game-mcp"]"#,
+                    &prompt,
+                ]);
+            }
+            "gemini" => {
+                fs::create_dir_all(dir.join(".gemini")).map_err(|e| e.to_string())?;
+                fs::write(dir.join(".gemini/settings.json"), mcp.to_string())
+                    .map_err(|e| e.to_string())?;
+                command.args([
+                    "--approval-mode",
+                    "auto_edit",
+                    "--allowed-mcp-server-names",
+                    "bhippi-game",
+                    "-p",
+                    &prompt,
+                ]);
+            }
+            _ => {
+                command.args([
+                    "-p",
+                    &prompt,
+                    "--mcp-config",
+                    ".mcp.json",
+                    "--allowedTools",
+                    "mcp__bhippi-game",
+                    "Read",
+                    "Write",
+                    "Edit",
+                    "Glob",
+                    "Grep",
+                ]);
+            }
+        }
+        let status = command
             .current_dir(&dir)
-            .args([
-                "-p",
-                &bhippi_game::bench::message(&brief),
-                "--mcp-config",
-                ".mcp.json",
-                "--allowedTools",
-            ])
-            .args(["mcp__bhippi-game", "Read", "Write", "Edit", "Glob", "Grep"])
             .stdout(fs::File::create(dir.join("agent.log")).map_err(|e| e.to_string())?)
             .status();
         let minutes = started.elapsed().as_secs_f64() / 60.0;
-        if let Err(e) = status {
-            return Err(format!("could not start {claude}: {e}"));
+        let exit = status.map_err(|e| format!("could not start {exe}: {e}"))?;
+        if !exit.success() {
+            return Err(format!("{provider} failed on {}: {exit}", brief.id));
         }
         let mut s = bhippi_game::bench::score(&player(), &dir, &brief.id);
         s.notes.push(format!("{minutes:.1} min"));

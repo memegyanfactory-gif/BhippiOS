@@ -1322,6 +1322,7 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 
 | Area | Verdict | Choice |
 |---|---|---|
+| Poly Haven downloads | USE | `ureq` 3 (MIT/Apache, already in workspace), no redirects, asset size limits |
 | GPU access | USE | `wgpu` 31 (MIT/Apache) |
 | Windowing for exported games | USE | `winit` (Apache) — mac-plan covers iOS shell |
 | Entity/scene core | **WRITE** | our world: sparse sets + scene tree, change ticks, schemas |

@@ -99,6 +99,22 @@ Bhippi has its own game engine. Open the **Game** pane from the top bar (the gam
 
 The engine reference agents use is in `docs/engine/reference/` (made with `cargo xtask engine-docs`).
 
+### Creating a prop in the Game pane
+
+Stop playback and select the cube. **Model** opens `assets/models/workpiece`. Add a block and a cylinder, then use Union to join them. The cylinder extends above the block. Undo removes the last command in the current mode. For a second asset ask the agent to use a different basename with `model_run`.
+
+Switch to **Paint** with the palette. Unwrap the UVs, choose a fill and bake the maps. Each command updates the preview. The editable lists live in `.model.txt` and `.paint.txt` beside the exported `.glb`. Return to the scene with the grid button. Ask the agent to place the GLB with `mesh.model` or save it to the library.
+
+Open **More > Library** to search by name or kind. The plus button copies an item into the project. Drag a model onto the viewport to add it at the origin of the start scene. If placement fails, check the imported files before retrying. Ask for `library_fetch` with a [Poly Haven](https://polyhaven.com) asset ID such as `rock_wall_02` and kind `texture` to fetch the 1K diffuse image. The item retains the source and CC0 licence.
+
+For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit and export pictures. Ask for `engine_docs` topics `drawing`, `graphs` and `nodes` for examples.
+
+**Lighting** can be live, baked or off. Ask for `environment_set` with mode `live` or `none`, or `lighting_bake` to compute and activate a CPU probe grid. List script-driven objects in `moving` to exclude them. Bake again after changing lights or static objects.
+
+**Review** a planned GLB by setting its `review_reference` to a project image and `review_min` to a score from 0 to 100. Ask for `asset_review`. Compare the reference and four views. Start your feedback with a score like `85/100` and explain what to keep or change. Approval and the minimum score are both required. Replacing the GLB or reference requires fresh review. For characters ask for the `character-from-reference` recipe.
+
+**Blender** requires an explicit request and a local installation. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. A failed asset check leaves the files available for correction.
+
 ## Browser
 
 - The Browser pane (title bar's globe, or "Open browser" in the palette) uses WebView2 tabs with a persistent profile, so sign-ins survive restarts. Downloads are refused (with a notice), `file://` and internal pages are blocked.

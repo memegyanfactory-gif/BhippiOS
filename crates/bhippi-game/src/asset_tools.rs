@@ -561,6 +561,36 @@ fn flag(args: &Value, key: &str) -> bool {
 }
 
 /// The tools, with the last asset kept so a look after a change is quick.
+/// Apply an editor action to the same command lists used by the agent.
+/// An empty action only previews the current file.
+pub fn viewport_edit(
+    root: &Path,
+    paint: bool,
+    commands: &[&str],
+    undo: bool,
+) -> Result<(RgbaImage, u64), String> {
+    use base64::Engine as _;
+    let (tool, suffix) = if paint { ("paint_run", PAINT) } else { ("model_run", MODEL) };
+    let file = format!("assets/models/workpiece{suffix}");
+    let mut args = json!({"file":file,"commands":commands,"dry_run":commands.is_empty() && !undo});
+    if paint && !root.join(&file).exists() {
+        args["resolution"] = json!(256);
+    }
+    if undo {
+        let text = std::fs::read_to_string(root.join(&file)).map_err(|e| e.to_string())?;
+        args["keep_steps"] = json!(steps(&text).count().checked_sub(1).ok_or("Nothing to undo")?);
+    }
+    let out = AssetTools::default().call(root, tool, &args).map_err(|e| e.to_string())?;
+    let info: Value = serde_json::from_str(out.content[0]["text"].as_str().unwrap_or_default())
+        .map_err(|e| e.to_string())?;
+    let data = out.content.get(1).and_then(|v| v["data"].as_str()).ok_or("No preview")?;
+    let png = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?;
+    Ok((
+        image::load_from_memory(&png).map_err(|e| e.to_string())?.into_rgba8(),
+        info["steps"].as_u64().unwrap_or_default(),
+    ))
+}
+
 #[derive(Default)]
 pub(crate) struct AssetTools {
     last: Mutex<Option<(PathBuf, Arc<Asset>)>>,
@@ -1022,6 +1052,28 @@ mod tests {
         let data = o.content[1]["data"].as_str().unwrap();
         let png = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
         image::load_from_memory(&png).unwrap().to_rgba8()
+    }
+
+    #[test]
+    fn viewport_reopens_and_undoes_fill() {
+        let d = Dir::new("viewport");
+        viewport_edit(&d.0, false, &["box position=[0,0,0.5] size=[1,1,1]"], false).unwrap();
+        assert_eq!(
+            viewport_edit(
+                &d.0,
+                true,
+                &[
+                    "uv_unwrap resolution=256",
+                    "layer_add_fill name=clay base_color=[0.7,0.2,0.1] roughness=0.6"
+                ],
+                false
+            )
+            .unwrap()
+            .1,
+            2
+        );
+        assert_eq!(viewport_edit(&d.0, true, &[], true).unwrap().1, 1);
+        assert_eq!(viewport_edit(&d.0, false, &[], false).unwrap().1, 1);
     }
 
     const STOOL: [&str; 5] = [

@@ -273,6 +273,12 @@ pub enum Status {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ContentItem {
+    /// Require an explicit owner decision for this asset and reference.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_reference: Option<String>,
+    /// Minimum score out of 100, in addition to the owner's approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_min: Option<u8>,
     pub name: String,
     pub kind: String,
     pub source: ContentSource,

@@ -29,6 +29,7 @@ pub type PlayerFactory = Arc<dyn Fn() -> PlayerOptions + Send + Sync>;
 
 /// What the tools need from the app.
 pub struct GameTools {
+    blender: Option<bhippi_mcp::AppTools>,
     /// The folder the chat works in.
     folder_of: FolderOf,
     /// How to start a headless player (the app starts itself with `--player`).
@@ -61,7 +62,7 @@ pub struct GameTools {
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 39] = [
+const NAMES: [&str; 44] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -70,6 +71,10 @@ const NAMES: [&str; 39] = [
     "game_project_create",
     "game_validate",
     "scene_read",
+    "asset_review",
+    "blender_run",
+    "environment_set",
+    "lighting_bake",
     "scene_add_entity",
     "scene_set_component",
     "scene_remove_entity",
@@ -99,6 +104,7 @@ const NAMES: [&str; 39] = [
     "library_search",
     "library_add",
     "library_save",
+    "library_fetch",
     "game_perf",
     "game_visual_round",
 ];
@@ -141,8 +147,59 @@ pub(crate) fn inside(root: &Path, rel: &str) -> Result<PathBuf, EngineError> {
 }
 
 impl GameTools {
+    pub fn with_blender(mut self, apps: bhippi_mcp::AppTools) -> Self {
+        self.blender = Some(apps);
+        self
+    }
+    fn blender_run(
+        &self,
+        caller: &Caller,
+        root: &Path,
+        args: &Value,
+    ) -> Result<ToolOutput, EngineError> {
+        let file = need_str(args, "file")?;
+        let script = need_str(args, "script")?;
+        let bad = |s: String| EngineError::new("blender", file, s);
+        let apps = self
+            .blender
+            .as_ref()
+            .ok_or_else(|| bad("Blender needs an interactive app session.".into()))?;
+        if !file.starts_with("assets/models/")
+            || !file.ends_with(".glb")
+            || !script.ends_with(".py")
+        {
+            return Err(bad("Use a project .py script and assets/models/name.glb.".into()));
+        }
+        let glb = inside(root, file)?;
+        let blend = glb.with_extension("blend");
+        let script = inside(root, script)?.canonicalize().map_err(|e| bad(e.to_string()))?;
+        if !script.starts_with(root.canonicalize().map_err(|e| bad(e.to_string()))?)
+            || !script.is_file()
+            || glb.exists()
+            || blend.exists()
+        {
+            return Err(bad("Use a project script and unused output names.".into()));
+        }
+        apps.run_blender(caller, &script, root).map_err(bad)?;
+        if !blend.is_file() || !glb.is_file() {
+            return Err(bad("The script must save both the .blend and the matching .glb.".into()));
+        }
+        let gate = crate::asset_gate::check_asset(
+            &glb,
+            file,
+            &crate::asset_gate::Expect::from_plan(root, file),
+        )?;
+        if !gate.passed {
+            return Err(bad(format!("Asset failed checks: {:?}", gate.items)));
+        }
+        Ok(ok(
+            json!({"file":file,"blend":file.trim_end_matches(".glb").to_owned()+".blend","gate":gate}),
+        ))
+    }
+
     pub fn new(folder_of: FolderOf, player: PlayerFactory) -> Self {
         Self {
+            blender: None,
             folder_of,
             player,
             qa_level: Arc::new(|| 1),
@@ -287,6 +344,30 @@ impl GameTools {
                 "scene_read",
                 "A scene file as JSON.",
                 json!({ "file": s("scenes/main.scene.json") }),
+                &["file"],
+            ),
+            tool(
+                "asset_review",
+                "Show a planned GLB beside its review_reference and ask the owner for a score and comments. Set review_min (0 to 100) on the content item.",
+                json!({"file":s("Planned GLB")}),
+                &["file"],
+            ),
+            tool(
+                "blender_run",
+                "Only if the user explicitly requested Blender for this task. Run a project Python script on the installed Blender, with CPU rendering and one-time permission. The script must save both outputs relative to the project.",
+                json!({"script":s("Project .py path"),"file":s("assets/models/name.glb and matching .blend")}),
+                &["script", "file"],
+            ),
+            tool(
+                "environment_set",
+                "Set scene lighting. Use lighting_bake to create a baked grid first.",
+                json!({"file":s("Scene file"),"mode":{"type":"string","enum":["live","none","baked"]},"show_sky":{"type":"boolean"},"background":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3}}),
+                &["file", "mode"],
+            ),
+            tool(
+                "lighting_bake",
+                "Bake a CPU light grid and activate it in the scene. List scripted moving objects to exclude.",
+                json!({"file":s("Scene file"),"moving":{"type":"array","items":{"type":"string"}}}),
                 &["file"],
             ),
             tool(
@@ -634,6 +715,66 @@ impl GameTools {
                     json!({ "clean": report.is_clean(), "files": report.files, "errors": report.errors }),
                 ))
             }
+            "asset_review" => {
+                let file = need_str(args, "file")?;
+                let ledger = Ledger::load(&root)?;
+                let item = ledger
+                    .plan
+                    .content
+                    .iter()
+                    .find(|i| i.file.as_deref() == Some(file))
+                    .ok_or_else(|| {
+                        EngineError::new("not_planned", file, "Add the asset to plan content.")
+                    })?;
+                let reference = item
+                    .review_reference
+                    .as_deref()
+                    .filter(|_| file.ends_with(".glb") && item.review_min.is_some_and(|n| n <= 100))
+                    .ok_or_else(|| {
+                        EngineError::new(
+                            "no_reference",
+                            file,
+                            "Set review_reference and review_min (0 to 100) on a GLB.",
+                        )
+                    })?;
+                let key = crate::rounds::asset_key(&root, file, reference)?;
+                let save = format!("docs/evidence/{key}.png");
+                self.assets.call(
+                    &root,
+                    "asset_render",
+                    &json!({"file":file,"turnaround":true,"save":save}),
+                )?;
+                let note = format!(
+                    "Rate {}. Start your comments with a score out of 100, for example 85/100, then give your feedback. Approval requires at least {}.",
+                    item.name,
+                    item.review_min.unwrap_or_default()
+                );
+                let call = crate::rounds::Call {
+                    phase: &key,
+                    after: Some(&save),
+                    before: None,
+                    reference: Some(reference),
+                    note: &note,
+                    panels: 4,
+                };
+                let (mut facts, sheet) = crate::rounds::run(
+                    &root,
+                    caller.chat_id.as_deref().unwrap_or_default(),
+                    &call,
+                    self.ask_round.as_ref(),
+                )?;
+                facts["accepted"] = json!(crate::rounds::accepted(&root, item).is_ok());
+                let mut out = ok(facts);
+                crate::asset_tools::show(&mut out, &sheet, "Reference and turnaround".into())?;
+                Ok(out)
+            }
+            "blender_run" => self.blender_run(caller, &root, args),
+            "environment_set" | "lighting_bake" => Ok(ok(crate::project::lighting(
+                &root,
+                need_str(args, "file")?,
+                args,
+                name == "lighting_bake",
+            )?)),
             "scene_read" => {
                 let file = need_str(args, "file")?;
                 let text = std::fs::read_to_string(inside(&root, file)?)

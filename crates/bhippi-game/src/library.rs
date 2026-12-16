@@ -589,7 +589,9 @@ pub fn save(
         item.triangles = check.facts["triangles"].as_u64();
         (item.pivot, item.open, item.shared_uvs) = (expect.pivot, expect.open, expect.shared_uvs);
         // Without a graphics card it is kept without a picture.
-        picture = asset_tools::thumbnail(&files[0].1, THUMBNAIL).ok();
+        if !about.tags.iter().any(|t| t == "polyhaven") {
+            picture = asset_tools::thumbnail(&files[0].1, THUMBNAIL).ok();
+        }
     } else if matches!(about.kind, ItemKind::Texture | ItemKind::Sprite | ItemKind::Tiles) {
         let img = image::open(&files[0].1)
             .map_err(|e| EngineError::new("bad_picture", file, e.to_string()))?;
@@ -622,11 +624,144 @@ pub fn save(
     Ok(format!("{OWN_PACK}/{id}"))
 }
 
+/// Keep external buffers and images inside the glTF so renaming an import
+/// cannot strand sidecars or resolve arbitrary paths from a download.
+fn embed_scan(
+    doc: &mut Value,
+    mut fetch: impl FnMut(&str) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    use base64::Engine as _;
+    for key in ["buffers", "images"] {
+        if let Some(entries) = doc[key].as_array_mut() {
+            for entry in entries {
+                let uri = entry["uri"].as_str().ok_or("Missing scan resource")?;
+                let mime = if key == "buffers" {
+                    "application/octet-stream"
+                } else if uri.ends_with(".jpg") {
+                    "image/jpeg"
+                } else if uri.ends_with(".png") {
+                    "image/png"
+                } else {
+                    return Err("Unsupported scan texture".into());
+                };
+                let data = fetch(uri)?;
+                entry["uri"] = json!(format!(
+                    "data:{mime};base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(data)
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineError> {
+    let bad = |message: String| EngineError::new("poly_haven", id, message);
+    if id.is_empty() || id.len() > 58 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+    {
+        return Err(bad("Use a Poly Haven asset ID.".into()));
+    }
+    let (role, ext, kind_of) = match kind {
+        "model" => ("gltf", "gltf", ItemKind::Model),
+        "texture" => ("Diffuse", "jpg", ItemKind::Texture),
+        "hdri" => ("hdri", "hdr", ItemKind::Texture),
+        _ => return Err(bad("Choose model, texture or hdri.".into())),
+    };
+    let name = format!("polyhaven-{id}-{kind}");
+    let library = project_dir(root);
+    if library.join(OWN_PACK).join(id_of(&name)).exists() {
+        return Err(bad("Already downloaded. Use library_search.".into()));
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(std::time::Duration::from_secs(30)))
+        .build()
+        .into();
+    let get = |url: &str, limit: u64| -> Result<Vec<u8>, String> {
+        let mut response = agent
+            .get(url)
+            .header("User-Agent", "BhippiOS-G3/0.1")
+            .call()
+            .map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err("Unexpected download status".into());
+        }
+        response.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| e.to_string())
+    };
+    let meta: Value = serde_json::from_slice(
+        &get(&format!("https://api.polyhaven.com/files/{id}"), 2_000_000).map_err(bad)?,
+    )
+    .map_err(|e| bad(e.to_string()))?;
+    let resource = &meta[role]["1k"][ext];
+    let mut left = 64_000_000;
+    let mut download = |part: &Value| -> Result<Vec<u8>, String> {
+        let url = part["url"]
+            .as_str()
+            .filter(|u| u.starts_with("https://dl.polyhaven.org/file/ph-assets/"))
+            .ok_or("No matching Poly Haven file")?;
+        let size = part["size"]
+            .as_u64()
+            .filter(|n| *n > 0 && *n <= left)
+            .ok_or("Scan exceeds download budget")?;
+        left -= size;
+        let data = get(url, size + 1)?;
+        if data.len() as u64 != size {
+            return Err("Incomplete scan".into());
+        }
+        Ok(data)
+    };
+    let mut data = download(resource).map_err(bad)?;
+    if kind_of == ItemKind::Model {
+        let mut doc: Value = serde_json::from_slice(&data).map_err(|e| bad(e.to_string()))?;
+        embed_scan(&mut doc, |uri| download(&resource["include"][uri])).map_err(bad)?;
+        data = serde_json::to_vec(&doc).map_err(|e| bad(e.to_string()))?;
+    }
+    std::fs::create_dir_all(&library).map_err(|e| bad(e.to_string()))?;
+    let file = format!("{name}.{ext}");
+    let temp = library.join(&file);
+    use std::io::Write;
+    let mut output = std::fs::File::create_new(&temp).map_err(|e| bad(e.to_string()))?;
+    let result = output.write_all(&data);
+    drop(output);
+    let source = format!("https://polyhaven.com/a/{id}");
+    let saved = result.map_err(|e| bad(e.to_string())).and_then(|()| {
+        save(
+            &library,
+            &library,
+            &file,
+            &Saving {
+                name: &name,
+                kind: kind_of,
+                tags: vec!["polyhaven".into(), kind.into()],
+                licence: "CC0-1.0",
+                source: Some(source.clone()),
+            },
+        )
+    });
+    let _ = std::fs::remove_file(temp);
+    Ok(ok(json!({"item":saved?,"source":source,"credit":"Poly Haven","licence":"CC0-1.0"})))
+}
+
+#[test]
+fn scan_sidecars_are_embedded_or_refused() {
+    let mut doc = json!({"buffers":[{"uri":"a.bin"}],"images":[{"uri":"textures/a.jpg"}]});
+    assert!(embed_scan(&mut doc.clone(), |_| Err("missing".into())).is_err());
+    embed_scan(&mut doc, |_| Ok(vec![1, 2, 3])).unwrap();
+    assert_eq!(doc["images"][0]["uri"], "data:image/jpeg;base64,AQID");
+    assert_eq!(doc["buffers"][0]["uri"], "data:application/octet-stream;base64,AQID");
+}
+
 // ----- the agents' tools -----
 
 pub(crate) fn definitions() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     vec![
+        tool(
+            "library_fetch",
+            "Fetch a 1K CC0 asset from Poly Haven (https://polyhaven.com) into the project library. Models must pass the asset gate.",
+            json!({"id":s("Poly Haven asset slug"),"kind":{"type":"string","enum":["model","texture","hdri"]}}),
+            &["id", "kind"],
+        ),
         tool(
             "library_search",
             "Finds ready assets (models, materials, textures, sprites, sounds) by words, with size, triangles, licence and pictures. Look here before making a prop yourself.",
@@ -676,6 +811,7 @@ pub(crate) fn call(
     args: &Value,
 ) -> Result<ToolOutput, EngineError> {
     match name {
+        "library_fetch" => fetch_cc0(root, need_str(args, "id")?, need_str(args, "kind")?),
         "library_search" => {
             let library = Library::open(yours, Some(root));
             search(&library, args)
@@ -687,7 +823,7 @@ pub(crate) fn call(
             let files = add(root, pack, item, name)?;
             let next = match item.kind {
                 ItemKind::Model => {
-                    "Use it in a scene: mesh { shape: { type: model, file } }. Change it with model_run and paint_run when it has those files."
+                    "Use it in a scene: mesh { model: file }. Change it with model_run and paint_run when it has those files."
                 }
                 ItemKind::Material => {
                     "Run its lines on a model: read the file and give them to paint_run."

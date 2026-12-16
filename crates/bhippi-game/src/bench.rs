@@ -37,6 +37,94 @@ pub fn briefs() -> Vec<Brief> {
         .unwrap_or_default()
 }
 
+/// G3 includes the eight frozen G2 cases so scores can be compared.
+pub fn expanded_briefs() -> Vec<Brief> {
+    let mut cases = briefs();
+    for (dimension, id, title, prompt) in [
+        (
+            "2d",
+            "orchard",
+            "Orchard",
+            "Move a basket with arrows. Catch 15 apples before three misses. Avoid rotten fruit, display lives and restart with R.",
+        ),
+        (
+            "2d",
+            "tide",
+            "Tide Pools",
+            "Hop between drifting platforms with WASD. Reach all three flags before the tide rises in 60 seconds. Water costs one life.",
+        ),
+        (
+            "2d",
+            "switches",
+            "Signal Box",
+            "Route ten trains to matching stations by clicking track switches. Show arrivals and end on a collision.",
+        ),
+        (
+            "2d",
+            "parcels",
+            "Parcel Sort",
+            "Drag packages into three matching bins against a 45 second timer. Award combos, show mistakes and offer a replay.",
+        ),
+        (
+            "2d",
+            "garden",
+            "Night Garden",
+            "Plant seeds in a 5 by 5 grid and water them with clicks. Harvest five flowers before 20 turns expire. Show growth stages.",
+        ),
+        (
+            "2d",
+            "echo",
+            "Echo Steps",
+            "Repeat a growing sequence on four coloured pads using number keys. Flash each cue, show the round and end after one wrong note or eight rounds.",
+        ),
+        (
+            "3d",
+            "harbor",
+            "Harbor Pilot",
+            "Steer a boat with arrows through five numbered buoy gates. Show the next target and time. Reset to the previous gate on hitting a pier.",
+        ),
+        (
+            "3d",
+            "summit",
+            "Summit",
+            "Climb a tower using WASD and Space. Include moving platforms, a halfway checkpoint, a fall reset and a summit banner.",
+        ),
+        (
+            "3d",
+            "museum",
+            "Museum Shift",
+            "Walk a gallery in first person. Inspect four exhibits with E to reveal clues and unlock the exit. Show the clue count.",
+        ),
+        (
+            "3d",
+            "crane",
+            "Crane Yard",
+            "Move a crane above a grid using arrows. Use Space to pick up and stack three crates on marked pads before time expires.",
+        ),
+        (
+            "3d",
+            "glider",
+            "Glider",
+            "Bank and pitch with arrows to fly through eight rings. Show missed rings and altitude. Land on the runway to finish.",
+        ),
+        (
+            "3d",
+            "observatory",
+            "Observatory",
+            "Orbit a telescope with the mouse and align its reticle with five highlighted stars. Hold alignment for two seconds each. Show progress and completion.",
+        ),
+    ] {
+        cases.push(Brief {
+            id: id.into(),
+            title: title.into(),
+            dimension: dimension.into(),
+            size: if matches!(id, "switches" | "observatory") { "L" } else { "M" }.into(),
+            prompt: prompt.into(),
+        });
+    }
+    cases
+}
+
 /// What the agent is told for a brief (one message; nothing else follows).
 pub fn message(brief: &Brief) -> String {
     format!(
@@ -155,6 +243,13 @@ pub fn table(provider: &str, scores: &[Score]) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn g3_twenty_unique_briefs() {
+        let cases = expanded_briefs();
+        assert_eq!(cases.len(), 20);
+        assert_eq!(cases.iter().filter(|b| b.dimension == "2d").count(), 10);
+        assert_eq!(cases.iter().map(|b| &b.id).collect::<std::collections::HashSet<_>>().len(), 20);
+    }
     #[test]
     fn eight_briefs_half_2d_half_3d() {
         let b = briefs();
