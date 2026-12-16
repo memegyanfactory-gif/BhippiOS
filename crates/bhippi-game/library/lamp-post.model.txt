@@ -1,0 +1,5 @@
+bhippi-commands 1
+lathe position=[0, 0, 0] outline=[0, 0, 0.16, 0, 0.16, 0.06, 0.11, 0.1, 0.09, 0.5, 0.05, 0.58, 0.04, 2.7, 0, 2.7] segments=20
+pipe path=[0, 0, 2.6, 0, 0, 2.95, 0, -0.12, 3.13, 0, -0.35, 3.2, 0, -0.6, 3.2] radius=0.032 segments=12
+box position=[0, -0.72, 3.19] size=[0.22, 0.42, 0.09]
+union

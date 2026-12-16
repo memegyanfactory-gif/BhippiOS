@@ -193,6 +193,7 @@ fn start_mcp(
                         options
                     }),
                 )
+                .with_library(crate::workspace::game_library::own_library())
                 .with_qa_level(Arc::new(crate::prefs::game_qa_level))
                 .with_chat_qa(Arc::new(crate::prefs::chat_qa_on))
                 .with_reviewer({

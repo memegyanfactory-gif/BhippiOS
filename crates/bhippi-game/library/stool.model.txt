@@ -1,0 +1,8 @@
+bhippi-commands 1
+pipe path=[0.16, 0.16, 0, 0.11, 0.11, 0.62] radius=0.018 segments=10
+mirror axis=x merge=0.0001
+mirror axis=y merge=0.0001
+box position=[0, 0.137, 0.25] size=[0.29, 0.02, 0.025]
+box position=[0, -0.137, 0.25] size=[0.29, 0.02, 0.025]
+cylinder position=[0, 0, 0.625] radius=0.18 depth=0.04 segments=32
+union

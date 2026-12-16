@@ -1,0 +1,9 @@
+# Skin: layers for paint_run, after uv_unwrap and bake.
+layer_add_fill name=skin base_color=[0.74, 0.54, 0.44] roughness=0.5
+layer_add_fill name=blotches base_color=[0.7, 0.45, 0.37] roughness=0.55
+mask_generator layer=blotches kind=grunge amount=0.45 softness=0.5 scale=6
+layer_add_fill name=thin base_color=[0.8, 0.4, 0.33] roughness=0.45
+mask_generator layer=thin kind=thickness level=0.2 softness=0.3
+layer_set layer=thin opacity=0.4
+layer_add_fill name=folds base_color=[0.5, 0.29, 0.23] roughness=0.6
+mask_generator layer=folds kind=dirt amount=0.35 softness=0.4

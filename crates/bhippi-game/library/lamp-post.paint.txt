@@ -1,0 +1,10 @@
+# resolution 1024
+uv_unwrap resolution=1024
+bake resolution=512 curvature_radius=0.006
+layer_add_fill name=paint base_color=[0.12, 0.2, 0.17] roughness=0.45
+layer_add_fill name=faded base_color=[0.17, 0.26, 0.22] roughness=0.6
+mask_generator layer=faded kind=grunge amount=0.45 softness=0.4 scale=5
+layer_add_fill name=bare base_color=[0.66, 0.65, 0.63] metallic=1 roughness=0.32
+mask_generator layer=bare kind=edge_wear amount=0.45 noise_scale=24 noise_strength=0.5
+layer_add_fill name=grime base_color=[0.1, 0.08, 0.06] roughness=0.9
+mask_generator layer=grime kind=dirt amount=0.3 softness=0.3

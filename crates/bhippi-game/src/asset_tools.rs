@@ -31,8 +31,8 @@ use serde_json::{Value, json};
 use crate::agent::{inside, need_str, ok};
 use crate::asset_gate::{Expect, check_asset};
 
-const MODEL: &str = ".model.txt";
-const PAINT: &str = ".paint.txt";
+pub(crate) const MODEL: &str = ".model.txt";
+pub(crate) const PAINT: &str = ".paint.txt";
 /// The line of a paint list that keeps the texture size.
 const RESOLUTION: &str = "# resolution ";
 /// Edges sharper than this shade hard (the bake's default too).
@@ -282,7 +282,7 @@ impl Asset {
     }
 
     /// One picture a view, side by side, all at one scale.
-    fn picture(&self, views: &[(&'static str, f32, f32)], size: u32) -> RgbaImage {
+    fn picture(&self, views: &[Shot], size: u32, shades: [f32; 2]) -> RgbaImage {
         let plain;
         let blank;
         let (uv, set) = match self.set() {
@@ -295,7 +295,7 @@ impl Asset {
                 (&plain, &blank)
             }
         };
-        let drawn = on_a_readable_backdrop(views, |(name, yaw, pitch), light| {
+        let drawn = on_a_readable_backdrop(views, shades, |(name, yaw, pitch), shade| {
             let distance = if flat(name) { 60.0 } else { 4.0 };
             let o = PreviewOptions {
                 size,
@@ -303,7 +303,7 @@ impl Asset {
                 pitch,
                 smooth_angle: SMOOTH,
                 distance,
-                background: [if light { LIGHT } else { DARK }; 3],
+                background: [shade; 3],
             };
             let p = preview(&self.mesh, uv, set, &o);
             Ok::<_, std::convert::Infallible>(RgbaImage::from_fn(size, size, |x, y| {
@@ -321,27 +321,30 @@ impl Asset {
 type Shot = (&'static str, f32, f32);
 
 /// The two backdrops, display-encoded.
-const DARK: f32 = 0.16;
-const LIGHT: f32 = 0.62;
+const SHADES: [f32; 2] = [0.16, 0.62];
+/// The library's pictures stand in one grid, so all have the same backdrop.
+const LIBRARY: [f32; 2] = [0.34; 2];
 
-/// Every view side by side, on the dark backdrop, or on the light one when
-/// the asset itself is too dark to stand out from the first.
+/// Every view side by side, on the first backdrop, or on the second when
+/// the asset is too much like the first to stand out from it.
 fn on_a_readable_backdrop<E>(
     views: &[Shot],
-    mut draw: impl FnMut(Shot, bool) -> Result<RgbaImage, E>,
+    shades: [f32; 2],
+    mut draw: impl FnMut(Shot, f32) -> Result<RgbaImage, E>,
 ) -> Result<RgbaImage, E> {
-    let mut light = false;
+    let mut shade = shades[0];
     let mut out = Vec::with_capacity(views.len());
     for (i, &v) in views.iter().enumerate() {
-        let mut img = draw(v, light)?;
+        let mut img = draw(v, shade)?;
         if i == 0
+            && shades[1] != shade
             && crate::picture::check(&img)
                 .problems
                 .iter()
                 .any(|p| p.code == "blends_into_background")
         {
-            light = true;
-            img = draw(v, light)?;
+            shade = shades[1];
+            img = draw(v, shade)?;
         }
         out.push(img);
     }
@@ -376,23 +379,24 @@ fn row(pictures: impl Iterator<Item = RgbaImage>) -> RgbaImage {
 /// Any other 3D file, drawn by the engine's viewer.
 fn draw_model(
     model: &Model,
-    views: &[(&'static str, f32, f32)],
+    views: &[Shot],
     size: u32,
     wireframe: bool,
+    shades: [f32; 2],
 ) -> Result<RgbaImage, String> {
     let bounds = model.bounds().ok_or("the file has nothing to draw")?;
     let mut viewer = Viewer::new()?;
     let studio = bhippi_engine::hdri::BUILT_IN[0].0;
     viewer.set_environment(&bhippi_engine::built_in_environment(studio)?);
     viewer.set_model(model);
-    on_a_readable_backdrop(views, |(name, yaw, pitch), light| {
+    on_a_readable_backdrop(views, shades, |(name, yaw, pitch), shade| {
         let mut view = View::framing(bounds, size, size);
         if flat(name) {
             view.fov = 3f32.to_radians();
             view.frame(bounds);
         }
         (view.yaw, view.pitch) = (yaw.to_radians(), pitch.to_radians());
-        view.background = [bhippi_texture::preview::to_linear(if light { LIGHT } else { DARK }); 3];
+        view.background = [bhippi_texture::preview::to_linear(shade); 3];
         view.true_material = model.is_textured();
         view.overlays.gizmo = false;
         view.overlays.wireframe = wireframe;
@@ -404,6 +408,40 @@ fn draw_model(
     })
 }
 
+/// The asset that two lists make; `name` goes into its `.glb`.
+fn from_lists(name: &str, model: String, paint: String) -> Result<Asset, EngineError> {
+    let place = Place { shown: name.into(), base: PathBuf::from(name) };
+    let asset = Asset::build(&place, (model, paint))?;
+    match asset.problem {
+        Some(e) => Err(e),
+        None => Ok(asset),
+    }
+}
+
+/// The `.glb` that two lists make, for the library.
+pub(crate) fn glb_of(name: &str, model: String, paint: String) -> Result<Vec<u8>, EngineError> {
+    from_lists(name, model, paint)?.glb(name).map_err(|e| failed(name, e))
+}
+
+/// The library's picture of what two lists make, drawn without a GPU.
+#[cfg(test)]
+pub(crate) fn picture_of(
+    name: &str,
+    model: String,
+    paint: String,
+    size: u32,
+) -> Result<RgbaImage, EngineError> {
+    Ok(from_lists(name, model, paint)?.picture(&VIEWS[..1], size, LIBRARY))
+}
+
+/// The library's picture of a model file.
+pub(crate) fn thumbnail(file: &Path, size: u32) -> Result<RgbaImage, EngineError> {
+    let shown = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let model = read(file, &shown)?;
+    draw_model(&model, &VIEWS[..1], size, false, LIBRARY)
+        .map_err(|e| EngineError::new("render_failed", shown, e))
+}
+
 fn png(img: &RgbaImage) -> Result<Vec<u8>, EngineError> {
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| failed("", e))?;
@@ -411,7 +449,11 @@ fn png(img: &RgbaImage) -> Result<Vec<u8>, EngineError> {
 }
 
 /// Adds a picture and, under it, what it shows.
-fn show(out: &mut ToolOutput, img: &RgbaImage, caption: String) -> Result<(), EngineError> {
+pub(crate) fn show(
+    out: &mut ToolOutput,
+    img: &RgbaImage,
+    caption: String,
+) -> Result<(), EngineError> {
     use base64::Engine as _;
     let data = base64::engine::general_purpose::STANDARD.encode(png(img)?);
     out.content.push(json!({ "type": "image", "data": data, "mimeType": "image/png" }));
@@ -761,7 +803,7 @@ impl AssetTools {
             return Ok(());
         }
         let caption = caption(place.name(), &VIEWS[..1], asset.set().is_some());
-        show(out, &asset.picture(&VIEWS[..1], 512), caption)
+        show(out, &asset.picture(&VIEWS[..1], 512, SHADES), caption)
     }
 
     fn inspect(
@@ -869,7 +911,7 @@ impl AssetTools {
             if asset.mesh.face_count() == 0 {
                 return Err(EngineError::new("nothing_drawn", file, "The asset has no faces yet."));
             }
-            let img = asset.picture(&views, size);
+            let img = asset.picture(&views, size, SHADES);
             write_picture(&img, save)?;
             show(&mut out, &img, caption(place.name(), &views, asset.set().is_some()))?;
             return Ok(out);
@@ -892,7 +934,7 @@ impl AssetTools {
         wireframe: bool,
         save: Option<(&str, PathBuf)>,
     ) -> Result<(), EngineError> {
-        let img = draw_model(model, views, size, wireframe)
+        let img = draw_model(model, views, size, wireframe, SHADES)
             .map_err(|e| EngineError::new("render_failed", file, e))?;
         write_picture(&img, save)?;
         show(out, &img, caption(file, views, model.is_textured()))

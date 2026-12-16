@@ -1,0 +1,8 @@
+# Oiled wood: layers for paint_run, after uv_unwrap and bake.
+layer_add_fill name=wood base_color=[0.45, 0.28, 0.16] roughness=0.55
+layer_add_fill name=dark base_color=[0.33, 0.19, 0.1] roughness=0.65
+mask_generator layer=dark kind=grunge amount=0.5 softness=0.45 scale=9
+layer_add_fill name=worn base_color=[0.64, 0.46, 0.3] roughness=0.7
+mask_generator layer=worn kind=edge_wear amount=0.4 noise_scale=20 noise_strength=0.4
+layer_add_fill name=crevices base_color=[0.14, 0.08, 0.05] roughness=0.85
+mask_generator layer=crevices kind=dirt amount=0.35 softness=0.3

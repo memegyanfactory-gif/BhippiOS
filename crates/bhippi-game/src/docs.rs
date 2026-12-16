@@ -202,10 +202,36 @@ Messages and fixes:
 Commands (parameters in round brackets may be left out):
 ";
 
+/// Topic `library`.
+const LIBRARY: &str = "\
+# The asset library
+
+Ready props and materials for any project. Three sources are searched together: built_in, yours
+(kept on this PC for every project) and project (.bhippi/library in the project).
+
+- library_search { query: \"wood chair\" }: size, triangles, licence and pictures. Every word must fit.
+- library_add { item: \"starter/chair\", name: \"kitchen-chair\" }: copies it into assets/ and writes its
+  licence in docs/credits.md. Items with a .model.txt are recipes: change them with model_run and
+  paint_run (keep_steps goes back to an earlier step), as if you had made them.
+- A material is a .paint.txt: run uv_unwrap and bake on your model, then its lines with paint_run.
+- library_save { file, name, tags, licence }: keeps an asset for later projects. A model must pass the
+  asset gate. licence is \"Own work\" for what was made here; for anything else the licence it came with.
+
+A pack is a folder with pack.json and the files it names:
+```json
+{ \"format\": \"bhippi-pack\", \"version\": 1, \"name\": \"Garden\", \"licence\": \"CC0-1.0\",
+  \"items\": [{ \"id\": \"oak-tree\", \"name\": \"Oak tree\", \"kind\": \"model\", \"tags\": [\"tree\", \"nature\"],
+    \"files\": [\"oak-tree.glb\"], \"thumbnail\": \"oak-tree.png\", \"triangles\": 5200,
+    \"size_m\": [4, 7, 4], \"pivot\": \"base\" }] }
+```
+kind is model, material, texture, sprite, tiles, sound, font or graph. size_m is across, up, deep.
+A pack with no licence, or with a file missing, is refused; library_search says why.
+";
+
 const INDEX: &str = "\
 engine_docs topics: components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-recipes, modelling and texturing (3D assets with model_run and paint_run), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+recipes, modelling and texturing (3D assets with model_run and paint_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -323,6 +349,7 @@ pub fn topic(name: &str) -> String {
             }
             out
         }
+        "library" => LIBRARY.to_string(),
         "nodes" => bhippi_graph::docs_markdown(),
         "plan" => pretty(&schema(FileKind::Plan, &registry)),
         "scene" => pretty(&schema(FileKind::Scene, &registry)),
@@ -350,6 +377,7 @@ pub fn topic(name: &str) -> String {
                 "nodes",
                 "modelling",
                 "texturing",
+                "library",
             ]);
             known.extend(bhippi_graph::specs().iter().map(|s| s.kind));
             let near = bhippi_engine::world::did_you_mean(other, known.iter().copied());

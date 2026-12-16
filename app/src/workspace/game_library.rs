@@ -1,0 +1,452 @@
+//! The Game pane's Library panel (engine plan §12, G3.20): ready models and
+//! materials as pictures, found by words and by kind; the chosen one shows
+//! its size, triangles and licence, and goes into the project with one
+//! press. Packs are read in the background when the panel opens; after that
+//! it works only when something is pressed or typed.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bhippi_game::library::{self, ItemKind, Library, Source};
+use bhippi_ui::icons::{Icon, icon};
+use bhippi_ui::theme::{RADIUS_SM, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme};
+use bhippi_ui::{TextInput, TextInputEvent};
+use gpui::{Context, Entity, Image, ImageFormat, Render, Window, div, img, prelude::*, px};
+
+/// Most tiles drawn; the search reaches the rest.
+const TILES: usize = 60;
+const COLUMNS: u16 = 3;
+const PICTURE: f32 = 88.;
+
+/// What the list is narrowed to.
+const KINDS: [(Option<ItemKind>, Icon, &str); 4] = [
+    (None, Icon::Grid, "Everything"),
+    (Some(ItemKind::Model), Icon::Cube, "Models"),
+    (Some(ItemKind::Material), Icon::Palette, "Materials"),
+    (Some(ItemKind::Texture), Icon::FileImage, "Textures"),
+];
+
+/// Packs as read, with a picture for each item by its full id.
+struct Shelf {
+    library: Library,
+    pictures: std::collections::HashMap<String, Arc<Image>>,
+}
+
+enum Note {
+    Adding,
+    Added(String),
+    Failed(String),
+}
+
+pub struct LibraryPanel {
+    folder: Option<PathBuf>,
+    /// `None` while the packs are being read.
+    shelf: Option<Arc<Shelf>>,
+    search: Entity<TextInput>,
+    kind: Option<ItemKind>,
+    chosen: Option<String>,
+    note: Option<Note>,
+}
+
+/// The user's own library, for every project.
+pub fn own_library() -> Option<PathBuf> {
+    crate::diagnostics::data_dir().map(|d| d.join("library"))
+}
+
+impl LibraryPanel {
+    pub fn new(folder: Option<PathBuf>, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| {
+            let mut input = TextInput::new(cx);
+            input.set_placeholder("Search the library", cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        cx.subscribe(&search, |_, _, event, cx| {
+            if let TextInputEvent::Changed = event {
+                cx.notify();
+            }
+        })
+        .detach();
+        let from = folder.clone();
+        cx.spawn(async move |this, cx| {
+            let shelf = cx
+                .background_spawn(async move {
+                    let library = Library::open(own_library().as_deref(), from.as_deref());
+                    let pictures = library
+                        .items()
+                        .filter_map(|(p, i)| {
+                            let png = Image::from_bytes(ImageFormat::Png, p.thumbnail(i)?);
+                            Some((library::full_id(p, i), Arc::new(png)))
+                        })
+                        .collect();
+                    Arc::new(Shelf { library, pictures })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.shelf = Some(shelf);
+                cx.notify();
+            });
+        })
+        .detach();
+        Self { folder, shelf: None, search, kind: None, chosen: None, note: None }
+    }
+
+    pub fn chosen(&self) -> Option<String> {
+        self.chosen.clone()
+    }
+
+    /// Shows an item's details.
+    pub fn choose(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.chosen = Some(id.into());
+        self.note = None;
+        cx.notify();
+    }
+
+    /// Copies the chosen item into the project, off the UI thread: a model
+    /// kept as its recipe is made first.
+    fn add(&mut self, id: String, cx: &mut Context<Self>) {
+        let (Some(root), Some(shelf)) = (self.folder.clone(), self.shelf.clone()) else { return };
+        if matches!(self.note, Some(Note::Adding)) {
+            return;
+        }
+        self.note = Some(Note::Adding);
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let done =
+                cx.background_spawn(async move { add_free(&root, &shelf.library, &id) }).await;
+            let _ = this.update(cx, |this, cx| {
+                this.note = Some(match done {
+                    Ok(file) => Note::Added(file),
+                    Err(e) => Note::Failed(format!("{} {}", e.message, e.fix)),
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn search_box(&self, theme: &Theme) -> impl IntoElement {
+        div()
+            .h(px(30.))
+            .px(px(SPACE_SM))
+            .flex()
+            .items_center()
+            .gap(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg)
+            .child(icon(Icon::Search).size(px(13.)).text_color(theme.text_muted))
+            .child(div().flex_1().min_w_0().text_size(px(TEXT_UI)).child(self.search.clone()))
+    }
+
+    fn kinds(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(1.))
+            .rounded(px(RADIUS_SM))
+            .border_1()
+            .border_color(theme.border);
+        for (kind, glyph, label) in KINDS {
+            row = row.child(
+                super::game_pane::button(label, glyph, self.kind == kind, theme)
+                    .size(px(26.))
+                    .tooltip(bhippi_ui::kit::tooltip(label))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.kind = kind;
+                        cx.notify();
+                    })),
+            );
+        }
+        row
+    }
+
+    fn message(glyph: Icon, text: &str, theme: &Theme) -> gpui::AnyElement {
+        div()
+            .flex_1()
+            .min_h(px(120.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(SPACE_XS))
+            .child(icon(glyph).size(px(18.)).text_color(theme.text_muted))
+            .child(
+                div()
+                    .text_size(px(TEXT_META))
+                    .text_color(theme.text_muted)
+                    .text_center()
+                    .child(text.to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn tiles(&self, shelf: &Shelf, theme: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let query = self.search.read(cx).text().to_string();
+        let found = shelf.library.search(&query, self.kind, None);
+        if found.is_empty() {
+            return if query.trim().is_empty() {
+                Self::message(
+                    Icon::Archive,
+                    "None yet. Ask an agent to keep one in the library, and it shows here.",
+                    theme,
+                )
+            } else {
+                Self::message(Icon::Search, "Nothing fits. Try another word.", theme)
+            };
+        }
+        let more = found.len().saturating_sub(TILES);
+        let hover = theme.bg_hover;
+        let grid = div().grid().grid_cols(COLUMNS).gap(px(SPACE_XS)).children(
+            found.iter().take(TILES).map(|(p, i)| {
+                let id = library::full_id(p, i);
+                let on = self.chosen.as_deref() == Some(id.as_str());
+                let picture = match shelf.pictures.get(&id) {
+                    Some(p) => img(p.clone()).size_full().rounded(px(4.)).into_any_element(),
+                    None => icon(glyph_of(i.kind))
+                        .size(px(24.))
+                        .text_color(theme.text_muted)
+                        .into_any_element(),
+                };
+                div()
+                    .id(gpui::SharedString::from(format!("library-{id}")))
+                    .min_w_0()
+                    .p(px(3.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(3.))
+                    .rounded(px(RADIUS_SM))
+                    .border_1()
+                    .border_color(if on { theme.accent } else { gpui::transparent_black().into() })
+                    .when(on, |d| d.bg(theme.bg_active))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(
+                        div()
+                            .size(px(PICTURE))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(4.))
+                            .bg(theme.bg)
+                            .child(picture),
+                    )
+                    .child(
+                        div()
+                            .max_w_full()
+                            .text_size(px(TEXT_META))
+                            .text_color(theme.text)
+                            .truncate()
+                            .child(i.name.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.choose(&id, cx)))
+            }),
+        );
+        div()
+            .id("library-tiles")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(grid)
+            .when(more > 0, |d| {
+                d.child(
+                    div()
+                        .pt(px(SPACE_XS))
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .text_center()
+                        .child(format!("{more} more: search to find them")),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The chosen item: facts, and the button that puts it in the project.
+    fn details(&self, shelf: &Shelf, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let id = self.chosen.clone()?;
+        let (pack, item) = shelf.library.find(&id).ok()?;
+        let fact = |label, value: String| super::game_pane::fact(label, value, theme);
+        let from = match pack.source {
+            Source::BuiltIn => "Built in",
+            Source::Yours => "Yours",
+            Source::Project => "This project",
+        };
+        let adding = matches!(self.note, Some(Note::Adding));
+        let can_add = self.folder.is_some() && !adding;
+        let add = super::game_pane::button("library-add", Icon::Plus, can_add, theme)
+            .when(!can_add, |b| b.opacity(0.5).cursor_default())
+            .tooltip(bhippi_ui::kit::tooltip(if self.folder.is_some() {
+                "Add to this project"
+            } else {
+                "Open a project to add it"
+            }))
+            .when(can_add, |b| {
+                b.on_click(cx.listener(move |this, _, _, cx| this.add(id.clone(), cx)))
+            });
+        let note = self.note.as_ref().map(|n| {
+            let (glyph, color, text) = match n {
+                Note::Adding => (Icon::Loader, theme.text_muted, "Adding…".to_string()),
+                Note::Added(f) => (Icon::CircleCheck, theme.accent_green, format!("Added {f}")),
+                Note::Failed(e) => (Icon::AlertTriangle, theme.danger, e.clone()),
+            };
+            div()
+                .flex()
+                .items_start()
+                .gap(px(SPACE_XS))
+                .child(div().pt(px(1.)).child(icon(glyph).size(px(13.)).text_color(color)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text)
+                        .child(text),
+                )
+        });
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_XS))
+                .p(px(SPACE_SM))
+                .border_t_1()
+                .border_color(theme.border)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .child(icon(glyph_of(item.kind)).size(px(14.)).text_color(theme.accent))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(TEXT_UI))
+                                .text_color(theme.text)
+                                .child(item.name.clone()),
+                        )
+                        .child(add),
+                )
+                .when_some(item.size_m, |d, [x, y, z]| {
+                    d.child(fact("Width × height × depth", format!("{x:.2} × {y:.2} × {z:.2} m")))
+                })
+                .when_some(item.triangles, |d, n| d.child(fact("Triangles", n.to_string())))
+                .child(fact("From", from.into()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .text_size(px(TEXT_META))
+                        .child(div().text_color(theme.text_muted).child("Licence"))
+                        .child(div().text_color(theme.text).child(pack.licence(item).to_string())),
+                )
+                .children(note),
+        )
+    }
+}
+
+fn glyph_of(kind: ItemKind) -> Icon {
+    match kind {
+        ItemKind::Model => Icon::Cube,
+        ItemKind::Material => Icon::Palette,
+        ItemKind::Texture | ItemKind::Sprite => Icon::FileImage,
+        ItemKind::Tiles => Icon::Grid,
+        ItemKind::Sound => Icon::Mic,
+        ItemKind::Font => Icon::Type,
+        ItemKind::Graph => Icon::Branch,
+    }
+}
+
+/// Adds an item under its own name, or with a number when that is taken.
+fn add_free(
+    root: &Path,
+    library: &Library,
+    id: &str,
+) -> Result<String, bhippi_engine::world::EngineError> {
+    let (pack, item) = library.find(id)?;
+    let mut name = item.id.clone();
+    for n in 2..100 {
+        match library::add(root, pack, item, &name) {
+            Err(e) if e.code == "file_exists" => name = format!("{}-{n}", item.id),
+            Err(e) => return Err(e),
+            Ok(files) => return Ok(files.into_iter().next().unwrap_or_default()),
+        }
+    }
+    library::add(root, pack, item, &name).map(|f| f.into_iter().next().unwrap_or_default())
+}
+
+impl Render for LibraryPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = active_theme(window, cx);
+        let body = div().flex_1().min_h_0().flex().flex_col();
+        let Some(shelf) = self.shelf.clone() else {
+            return body.child(Self::message(Icon::Loader, "Reading the library…", &theme));
+        };
+        let refused = shelf.library.refused.iter().map(|e| {
+            div()
+                .flex()
+                .items_start()
+                .gap(px(SPACE_XS))
+                .child(
+                    div()
+                        .pt(px(1.))
+                        .child(icon(Icon::AlertTriangle).size(px(13.)).text_color(theme.danger)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(TEXT_META))
+                        .text_color(theme.text_muted)
+                        .child(format!(
+                            "Pack {} is not used. {}",
+                            e.location.split('/').next().unwrap_or_default(),
+                            e.message
+                        )),
+                )
+        });
+        body.child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(SPACE_SM))
+                .p(px(SPACE_SM))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .child(div().flex_1().min_w_0().child(self.search_box(&theme)))
+                        .child(self.kinds(&theme, cx)),
+                )
+                .children(refused)
+                .child(self.tiles(&shelf, &theme, cx)),
+        )
+        .children(self.details(&shelf, &theme, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pressing Add twice keeps both.
+    #[test]
+    fn an_item_added_twice_gets_a_number() {
+        let root = std::env::temp_dir().join(format!("bhippi-add-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let library = Library::open(None, Some(&root));
+        let add = || add_free(&root, &library, "starter/raw-wood").unwrap();
+        assert_eq!(add(), "assets/models/raw-wood.paint.txt");
+        assert_eq!(add(), "assets/models/raw-wood-2.paint.txt");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

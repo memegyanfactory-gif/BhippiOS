@@ -10,6 +10,8 @@ pub mod export;
 pub mod gate;
 mod graph_tools;
 pub mod guidance;
+pub mod library;
+mod library_built_in;
 pub mod picture;
 pub mod plan;
 pub mod player;

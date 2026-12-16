@@ -1,0 +1,5 @@
+bhippi-commands 1
+box position=[0, 0, 0.1] size=[0.8, 0.8, 0.2]
+lathe position=[0, 0, 0] outline=[0, 0.15, 0.36, 0.15, 0.37, 0.24, 0.31, 0.3, 0.28, 0.36, 0.26, 2.5, 0.3, 2.58, 0.36, 2.68, 0.36, 2.75, 0, 2.75] segments=32
+box position=[0, 0, 2.8] size=[0.8, 0.8, 0.16]
+union

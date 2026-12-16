@@ -100,6 +100,7 @@ enum Run {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Plan,
+    Library,
     Console,
     Stats,
 }
@@ -120,6 +121,8 @@ pub struct GamePane {
     device_menu: bool,
     more_menu: bool,
     side: Option<Side>,
+    /// Made when the Library panel opens, gone when it closes.
+    library: Option<gpui::Entity<super::game_library::LibraryPanel>>,
     console: Vec<String>,
     name: String,
     game_frame: u64,
@@ -159,6 +162,7 @@ impl GamePane {
             device_menu: false,
             more_menu: false,
             side: None,
+            library: None,
             console: Vec::new(),
             name: String::new(),
             game_frame: 0,
@@ -186,6 +190,9 @@ impl GamePane {
         self.run = if self.game_root().is_some() { Run::Stopped } else { Run::NoGame };
         self.frame = None;
         self.console.clear();
+        if self.library.is_some() {
+            self.open_library(cx);
+        }
         self.plan = None;
         self.plan_stamp = None;
         self.reload_plan();
@@ -198,6 +205,16 @@ impl GamePane {
 
     fn game_root(&self) -> Option<&Path> {
         self.folder.as_deref().filter(|f| f.join("game.json").is_file())
+    }
+
+    fn open_library(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder.clone();
+        let chosen = self.library.take().and_then(|p| p.read(cx).chosen());
+        let panel = cx.new(|cx| super::game_library::LibraryPanel::new(folder, cx));
+        if let Some(id) = chosen {
+            panel.update(cx, |p, cx| p.choose(&id, cx));
+        }
+        self.library = Some(panel);
     }
 
     fn shut_down(&mut self) {
@@ -491,6 +508,13 @@ impl GamePane {
                 self.side = Some(Side::Plan);
                 self.reload_plan();
             }
+            "library" | "library-item" => {
+                self.side = Some(Side::Library);
+                self.open_library(cx);
+                if let Some(p) = self.library.as_ref().filter(|_| what == "library-item") {
+                    p.update(cx, |p, cx| p.choose("starter/chair", cx));
+                }
+            }
             "console" => self.side = Some(Side::Console),
             "stats" => self.side = Some(Side::Stats),
             "playing-console" => {
@@ -537,7 +561,7 @@ fn own_presses<E: InteractiveElement>(e: E) -> E {
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }
 
-fn button(
+pub(super) fn button(
     id: impl Into<gpui::ElementId>,
     glyph: Icon,
     on: bool,
@@ -595,7 +619,7 @@ fn menu_row(
 }
 
 /// A muted label over a clear value.
-fn fact(label: &str, value: String, theme: &Theme) -> gpui::Div {
+pub(super) fn fact(label: &str, value: String, theme: &Theme) -> gpui::Div {
     div()
         .flex()
         .justify_between()
@@ -693,6 +717,10 @@ impl GamePane {
                     move |this, _, _, cx| {
                         this.side = if this.side == Some(side) { None } else { Some(side) };
                         this.more_menu = false;
+                        this.library = None;
+                        if this.side == Some(Side::Library) {
+                            this.open_library(cx);
+                        }
                         if this.side == Some(Side::Plan) {
                             this.reload_plan();
                             this.watch_plan(cx);
@@ -709,6 +737,7 @@ impl GamePane {
                     .p(px(SPACE_XS))
                     .min_w(px(180.))
                     .child(row("game-plan", Icon::ListTodo, "Plan", Side::Plan, cx))
+                    .child(row("game-library", Icon::Cube, "Library", Side::Library, cx))
                     .child(row("game-console", Icon::Terminal, "Console", Side::Console, cx))
                     .child(row("game-stats", Icon::Gauge, "Stats", Side::Stats, cx))
                     .child(div().h(px(1.)).my(px(SPACE_XS)).bg(theme.border))
@@ -743,8 +772,12 @@ impl GamePane {
     }
 
     fn side_panel(&self, side: Side, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        // The library is tall, but stays inside a short pane.
+        let pane = self.area.get().map_or(600., |(b, _)| f32::from(b.size.height));
+        let room = (pane - 64.).clamp(240., 560.);
         let (title, glyph) = match side {
             Side::Plan => ("Plan", Icon::ListTodo),
+            Side::Library => ("Library", Icon::Cube),
             Side::Console => ("Console", Icon::Terminal),
             Side::Stats => ("Stats", Icon::Gauge),
         };
@@ -763,11 +796,19 @@ impl GamePane {
                     .tooltip(bhippi_ui::kit::tooltip("Close"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.side = None;
+                        this.library = None;
                         cx.notify();
                     })),
             );
         let body = match side {
             Side::Plan => self.plan_body(theme, cx),
+            Side::Library => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .children(self.library.clone())
+                .into_any_element(),
             Side::Console => {
                 let mut lines = div()
                     .id("game-console-lines")
@@ -827,8 +868,9 @@ impl GamePane {
         own_presses(
             card(theme)
                 .id("game-side")
-                .w(px(300.))
+                .w(px(if side == Side::Library { 324. } else { 300. }))
                 .max_h(px(420.))
+                .when(side == Side::Library, |d| d.h(px(room)).max_h(px(room)))
                 .flex()
                 .flex_col()
                 .child(header)

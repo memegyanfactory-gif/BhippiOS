@@ -1,0 +1,471 @@
+{
+  "format": "bhippi-pack",
+  "version": 1,
+  "name": "Bhippi starter props",
+  "licence": "Free to use in any project, also sold ones; no credit needed",
+  "source": "Made for Bhippi OS with its own tools",
+  "items": [
+    {
+      "id": "chair",
+      "name": "Chair",
+      "kind": "model",
+      "tags": [
+        "furniture",
+        "wood",
+        "seat",
+        "indoor"
+      ],
+      "files": [
+        "chair.model.txt",
+        "chair.paint.txt"
+      ],
+      "thumbnail": "chair.png",
+      "triangles": 276,
+      "size_m": [
+        0.45,
+        0.94,
+        0.45
+      ]
+    },
+    {
+      "id": "stool",
+      "name": "Round stool",
+      "kind": "model",
+      "tags": [
+        "furniture",
+        "wood",
+        "seat",
+        "bar"
+      ],
+      "files": [
+        "stool.model.txt",
+        "stool.paint.txt"
+      ],
+      "thumbnail": "stool.png",
+      "triangles": 512,
+      "size_m": [
+        0.36,
+        0.647,
+        0.36
+      ]
+    },
+    {
+      "id": "table",
+      "name": "Table",
+      "kind": "model",
+      "tags": [
+        "furniture",
+        "wood",
+        "desk",
+        "indoor"
+      ],
+      "files": [
+        "table.model.txt",
+        "table.paint.txt"
+      ],
+      "thumbnail": "table.png",
+      "triangles": 156,
+      "size_m": [
+        1.4,
+        0.75,
+        0.8
+      ]
+    },
+    {
+      "id": "shelf",
+      "name": "Bookshelf",
+      "kind": "model",
+      "tags": [
+        "furniture",
+        "wood",
+        "storage",
+        "indoor"
+      ],
+      "files": [
+        "shelf.model.txt",
+        "shelf.paint.txt"
+      ],
+      "thumbnail": "shelf.png",
+      "triangles": 164,
+      "size_m": [
+        0.8,
+        1.8,
+        0.3
+      ]
+    },
+    {
+      "id": "crate",
+      "name": "Wooden crate",
+      "kind": "model",
+      "tags": [
+        "container",
+        "wood",
+        "box",
+        "storage",
+        "platformer"
+      ],
+      "files": [
+        "crate.model.txt",
+        "crate.paint.txt"
+      ],
+      "thumbnail": "crate.png",
+      "triangles": 238,
+      "size_m": [
+        0.8,
+        0.8,
+        0.8
+      ]
+    },
+    {
+      "id": "oil-drum",
+      "name": "Oil drum",
+      "kind": "model",
+      "tags": [
+        "container",
+        "metal",
+        "barrel",
+        "industrial"
+      ],
+      "files": [
+        "oil-drum.model.txt",
+        "oil-drum.paint.txt"
+      ],
+      "thumbnail": "oil-drum.png",
+      "triangles": 1504,
+      "size_m": [
+        0.596,
+        0.885,
+        0.596
+      ]
+    },
+    {
+      "id": "barrel",
+      "name": "Wooden barrel",
+      "kind": "model",
+      "tags": [
+        "container",
+        "wood",
+        "barrel",
+        "medieval"
+      ],
+      "files": [
+        "barrel.model.txt",
+        "barrel.paint.txt"
+      ],
+      "thumbnail": "barrel.png",
+      "triangles": 1088,
+      "size_m": [
+        0.616,
+        0.9,
+        0.616
+      ]
+    },
+    {
+      "id": "bench",
+      "name": "Park bench",
+      "kind": "model",
+      "tags": [
+        "furniture",
+        "outdoor",
+        "wood",
+        "seat",
+        "city"
+      ],
+      "files": [
+        "bench.model.txt",
+        "bench.paint.txt"
+      ],
+      "thumbnail": "bench.png",
+      "triangles": 308,
+      "size_m": [
+        1.5,
+        0.84,
+        0.44
+      ]
+    },
+    {
+      "id": "lamp-post",
+      "name": "Street lamp",
+      "kind": "model",
+      "tags": [
+        "light",
+        "metal",
+        "outdoor",
+        "city"
+      ],
+      "files": [
+        "lamp-post.model.txt",
+        "lamp-post.paint.txt"
+      ],
+      "thumbnail": "lamp-post.png",
+      "triangles": 374,
+      "size_m": [
+        0.32,
+        3.235,
+        1.09
+      ]
+    },
+    {
+      "id": "pillar",
+      "name": "Stone pillar",
+      "kind": "model",
+      "tags": [
+        "architecture",
+        "stone",
+        "column",
+        "temple"
+      ],
+      "files": [
+        "pillar.model.txt",
+        "pillar.paint.txt"
+      ],
+      "thumbnail": "pillar.png",
+      "triangles": 604,
+      "size_m": [
+        0.8,
+        2.88,
+        0.8
+      ]
+    },
+    {
+      "id": "well",
+      "name": "Stone well",
+      "kind": "model",
+      "tags": [
+        "architecture",
+        "stone",
+        "medieval",
+        "outdoor"
+      ],
+      "files": [
+        "well.model.txt",
+        "well.paint.txt"
+      ],
+      "thumbnail": "well.png",
+      "triangles": 380,
+      "size_m": [
+        1.52,
+        0.84,
+        1.52
+      ]
+    },
+    {
+      "id": "vase",
+      "name": "Clay vase",
+      "kind": "model",
+      "tags": [
+        "container",
+        "clay",
+        "pot",
+        "indoor",
+        "breakable"
+      ],
+      "files": [
+        "vase.model.txt",
+        "vase.paint.txt"
+      ],
+      "thumbnail": "vase.png",
+      "triangles": 3008,
+      "size_m": [
+        0.263,
+        0.4,
+        0.263
+      ]
+    },
+    {
+      "id": "traffic-cone",
+      "name": "Traffic cone",
+      "kind": "model",
+      "tags": [
+        "road",
+        "city",
+        "plastic",
+        "marker"
+      ],
+      "files": [
+        "traffic-cone.model.txt",
+        "traffic-cone.paint.txt"
+      ],
+      "thumbnail": "traffic-cone.png",
+      "triangles": 270,
+      "size_m": [
+        0.36,
+        0.7,
+        0.36
+      ]
+    },
+    {
+      "id": "anvil",
+      "name": "Anvil",
+      "kind": "model",
+      "tags": [
+        "tool",
+        "metal",
+        "medieval",
+        "workshop"
+      ],
+      "files": [
+        "anvil.model.txt",
+        "anvil.paint.txt"
+      ],
+      "thumbnail": "anvil.png",
+      "triangles": 148,
+      "size_m": [
+        0.511,
+        0.31,
+        0.2
+      ]
+    },
+    {
+      "id": "boulder",
+      "name": "Boulder",
+      "kind": "model",
+      "tags": [
+        "rock",
+        "stone",
+        "nature",
+        "outdoor"
+      ],
+      "files": [
+        "boulder.model.txt",
+        "boulder.paint.txt"
+      ],
+      "thumbnail": "boulder.png",
+      "triangles": 1152,
+      "size_m": [
+        1.359,
+        0.901,
+        1.082
+      ]
+    },
+    {
+      "id": "sword",
+      "name": "Short sword",
+      "kind": "model",
+      "tags": [
+        "weapon",
+        "metal",
+        "medieval",
+        "prop"
+      ],
+      "files": [
+        "sword.model.txt",
+        "sword.paint.txt"
+      ],
+      "thumbnail": "sword.png",
+      "triangles": 376,
+      "size_m": [
+        0.2,
+        0.75,
+        0.044
+      ]
+    },
+    {
+      "id": "painted-metal",
+      "name": "Painted metal, worn",
+      "kind": "material",
+      "tags": [
+        "metal",
+        "paint",
+        "worn"
+      ],
+      "files": [
+        "painted-metal.paint.txt"
+      ],
+      "thumbnail": "painted-metal.png"
+    },
+    {
+      "id": "worn-steel",
+      "name": "Worn steel",
+      "kind": "material",
+      "tags": [
+        "metal",
+        "bare",
+        "weapon"
+      ],
+      "files": [
+        "worn-steel.paint.txt"
+      ],
+      "thumbnail": "worn-steel.png"
+    },
+    {
+      "id": "oiled-wood",
+      "name": "Oiled wood",
+      "kind": "material",
+      "tags": [
+        "wood",
+        "furniture"
+      ],
+      "files": [
+        "oiled-wood.paint.txt"
+      ],
+      "thumbnail": "oiled-wood.png"
+    },
+    {
+      "id": "raw-wood",
+      "name": "Raw planks",
+      "kind": "material",
+      "tags": [
+        "wood",
+        "pale"
+      ],
+      "files": [
+        "raw-wood.paint.txt"
+      ],
+      "thumbnail": "raw-wood.png"
+    },
+    {
+      "id": "dusty-stone",
+      "name": "Dusty stone",
+      "kind": "material",
+      "tags": [
+        "stone",
+        "rock",
+        "dust"
+      ],
+      "files": [
+        "dusty-stone.paint.txt"
+      ],
+      "thumbnail": "dusty-stone.png"
+    },
+    {
+      "id": "fired-clay",
+      "name": "Fired clay",
+      "kind": "material",
+      "tags": [
+        "clay",
+        "pottery"
+      ],
+      "files": [
+        "fired-clay.paint.txt"
+      ],
+      "thumbnail": "fired-clay.png"
+    },
+    {
+      "id": "fabric",
+      "name": "Fabric",
+      "kind": "material",
+      "tags": [
+        "cloth",
+        "clothes"
+      ],
+      "files": [
+        "fabric.paint.txt"
+      ],
+      "thumbnail": "fabric.png"
+    },
+    {
+      "id": "skin",
+      "name": "Skin",
+      "kind": "material",
+      "tags": [
+        "character",
+        "body"
+      ],
+      "files": [
+        "skin.paint.txt"
+      ],
+      "thumbnail": "skin.png"
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+bhippi-commands 1
+cylinder position=[0.19, 0.19, 0.22] radius=0.02 depth=0.44 segments=12
+mirror axis=x merge=0.0001
+mirror axis=y merge=0.0001
+box position=[0, 0, 0.45] size=[0.45, 0.45, 0.04]
+box position=[-0.19, 0.2, 0.69] size=[0.035, 0.03, 0.5]
+box position=[0.19, 0.2, 0.69] size=[0.035, 0.03, 0.5]
+box position=[0, 0.2, 0.88] size=[0.41, 0.025, 0.1]
+box position=[0, 0.2, 0.7] size=[0.41, 0.02, 0.06]
+union

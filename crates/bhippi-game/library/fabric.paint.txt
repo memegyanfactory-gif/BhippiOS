@@ -1,0 +1,8 @@
+# Fabric: layers for paint_run, after uv_unwrap and bake.
+layer_add_fill name=cloth base_color=[0.3, 0.12, 0.14] roughness=0.95
+layer_add_fill name=faded base_color=[0.4, 0.2, 0.2] roughness=1
+mask_generator layer=faded kind=grunge amount=0.5 softness=0.5 scale=12
+layer_add_fill name=rubbed base_color=[0.5, 0.3, 0.29] roughness=1
+mask_generator layer=rubbed kind=edge_wear amount=0.35 softness=0.3
+layer_add_fill name=folds base_color=[0.16, 0.06, 0.08] roughness=1
+mask_generator layer=folds kind=dirt amount=0.4 softness=0.4

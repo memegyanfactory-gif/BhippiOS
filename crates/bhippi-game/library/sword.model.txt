@@ -1,0 +1,7 @@
+bhippi-commands 1
+lathe position=[0, 0, 0] outline=[0, 0.14, 0.028, 0.14, 0.023, 0.62, 0.018, 0.69, 0, 0.75] segments=4
+scale_faces faces=[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] factor=[1, 0.22, 1]
+box position=[0, 0, 0.145] size=[0.2, 0.028, 0.026]
+cylinder position=[0, 0, 0.08] radius=0.014 depth=0.12 segments=12
+sphere position=[0, 0, 0.022] radius=0.022 segments=16 rings=10
+union

@@ -1,0 +1,10 @@
+bhippi-commands 1
+box position=[-0.385, 0, 0.9] size=[0.03, 0.3, 1.8]
+box position=[0.385, 0, 0.9] size=[0.03, 0.3, 1.8]
+box position=[0, 0.14, 0.9] size=[0.78, 0.015, 1.79]
+box position=[0, 0, 0.08] size=[0.76, 0.295, 0.025]
+box position=[0, 0, 0.5] size=[0.76, 0.295, 0.025]
+box position=[0, 0, 0.92] size=[0.76, 0.295, 0.025]
+box position=[0, 0, 1.34] size=[0.76, 0.295, 0.025]
+box position=[0, 0, 1.78] size=[0.76, 0.295, 0.025]
+union

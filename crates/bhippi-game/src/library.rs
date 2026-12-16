@@ -1,0 +1,792 @@
+//! The asset library (engine plan §12, G3.20, acceptance C31): packs of
+//! models, materials, pictures and sounds, each a folder with a `pack.json`
+//! that says what every item is, how big it is and under which licence.
+//! Three sources are shown together: built in, yours (for every project) and
+//! this project's. Agents use `library_search`, `library_add` and
+//! `library_save`.
+//!
+//! A pack is used only when it is whole: one without a licence, or with a
+//! file missing, is refused with the reason. Items made with `model_run`
+//! keep their command lists, so an item is also a recipe.
+
+use std::path::{Path, PathBuf};
+
+use bhippi_engine::files::kinds::Pivot;
+use bhippi_engine::world::{EngineError, did_you_mean};
+use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
+use image::{Rgba, RgbaImage, imageops};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::agent::{inside, need_str, ok};
+use crate::asset_gate::{Expect, check_asset};
+use crate::asset_tools;
+
+const FORMAT: &str = "bhippi-pack";
+/// The file that makes a folder a pack.
+const MANIFEST: &str = "pack.json";
+/// The pack `library_save` writes to.
+const OWN_PACK: &str = "my-assets";
+/// Most items one search answers with, and shows in its picture.
+const FOUND: usize = 12;
+const SHOWN: usize = 6;
+/// Side of a thumbnail.
+pub const THUMBNAIL: u32 = 256;
+/// Biggest manifest read.
+const MOST_BYTES: u64 = 8 << 20;
+
+/// What an item is: where it goes in a project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemKind {
+    Model,
+    /// A list of texturing commands, for `paint_run`.
+    Material,
+    Texture,
+    Sprite,
+    Tiles,
+    Sound,
+    Font,
+    Graph,
+}
+
+impl ItemKind {
+    pub const ALL: [ItemKind; 8] = [
+        ItemKind::Model,
+        ItemKind::Material,
+        ItemKind::Texture,
+        ItemKind::Sprite,
+        ItemKind::Tiles,
+        ItemKind::Sound,
+        ItemKind::Font,
+        ItemKind::Graph,
+    ];
+    pub fn name(self) -> &'static str {
+        match self {
+            ItemKind::Model => "model",
+            ItemKind::Material => "material",
+            ItemKind::Texture => "texture",
+            ItemKind::Sprite => "sprite",
+            ItemKind::Tiles => "tiles",
+            ItemKind::Sound => "sound",
+            ItemKind::Font => "font",
+            ItemKind::Graph => "graph",
+        }
+    }
+    /// The project folder its files go to.
+    fn folder(self) -> &'static str {
+        match self {
+            ItemKind::Model | ItemKind::Material => "assets/models",
+            ItemKind::Texture => "assets/textures",
+            ItemKind::Sprite => "assets/sprites",
+            ItemKind::Tiles => "assets/tiles",
+            ItemKind::Sound => "assets/audio",
+            ItemKind::Font => "assets/fonts",
+            ItemKind::Graph => "graphs",
+        }
+    }
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+
+/// One asset of a pack.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Item {
+    /// Lowercase and hyphenated; the name its files get in a project.
+    pub id: String,
+    pub name: String,
+    pub kind: ItemKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Its files in the pack, the main one first.
+    pub files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triangles: Option<u64>,
+    /// Across, up, deep, in metres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_m: Option<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub pivot: Pivot,
+    /// Open borders are meant: leaves, cloth.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub open: bool,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub shared_uvs: bool,
+    /// When it differs from the pack's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub licence: Option<String>,
+    /// Where it came from, or who made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// `pack.json`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pack {
+    pub format: String,
+    pub version: u32,
+    pub name: String,
+    /// For every item that has none of its own.
+    #[serde(default)]
+    pub licence: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub items: Vec<Item>,
+}
+
+impl Pack {
+    pub(crate) fn empty(name: &str) -> Self {
+        Self {
+            format: FORMAT.into(),
+            version: 1,
+            name: name.into(),
+            licence: String::new(),
+            source: None,
+            items: Vec::new(),
+        }
+    }
+}
+
+/// Where packs come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    BuiltIn,
+    Yours,
+    Project,
+}
+
+impl Source {
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::BuiltIn => "built_in",
+            Source::Yours => "yours",
+            Source::Project => "project",
+        }
+    }
+}
+
+/// A pack that may be used.
+#[derive(Clone, Debug)]
+pub struct Loaded {
+    pub source: Source,
+    /// The folder's name: the first half of an item's full id.
+    pub id: String,
+    pub pack: Pack,
+    /// `None`: inside the program.
+    dir: Option<PathBuf>,
+}
+
+/// Everything there is, and what was refused.
+#[derive(Clone, Debug, Default)]
+pub struct Library {
+    pub packs: Vec<Loaded>,
+    /// Pack folders that may not be used, and why.
+    pub refused: Vec<EngineError>,
+}
+
+fn good_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 80
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !s.starts_with('-')
+}
+
+/// "Oak Chair 2" → "oak-chair-2".
+fn id_of(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').chars().take(60).collect()
+}
+
+/// Reads and checks one pack folder.
+fn read_pack(dir: &Path) -> Result<Pack, EngineError> {
+    let shown = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let at = |what: &str| format!("{shown}/{MANIFEST}: {what}");
+    let file = dir.join(MANIFEST);
+    let bad = |m: String| EngineError::new("bad_pack", at(""), m).fix("See engine_docs `library`.");
+    if std::fs::metadata(&file).map_err(|e| bad(e.to_string()))?.len() > MOST_BYTES {
+        return Err(bad("The manifest is too big.".into()));
+    }
+    let text = std::fs::read_to_string(&file).map_err(|e| bad(e.to_string()))?;
+    let pack: Pack = serde_json::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    if pack.format != FORMAT || pack.version != 1 {
+        return Err(bad(format!("It is not a `{FORMAT}` of version 1.")));
+    }
+    let mut ids = std::collections::HashSet::new();
+    for (i, item) in pack.items.iter().enumerate() {
+        let here = |what: &str| at(&format!("items[{i}] \"{}\" {what}", item.id));
+        if !good_id(&item.id) || !ids.insert(item.id.as_str()) {
+            return Err(EngineError::new(
+                "bad_pack",
+                here("id"),
+                "Ids are lowercase and hyphenated, and each is used once.",
+            ));
+        }
+        if item.licence.as_deref().unwrap_or(&pack.licence).trim().is_empty() {
+            return Err(EngineError::new(
+                "no_licence",
+                here("licence"),
+                "The pack does not say under which licence this may be used.",
+            )
+            .fix("Write the licence of the pack, or of the item, such as \"CC0-1.0\"."));
+        }
+        if item.files.is_empty() {
+            return Err(EngineError::new("missing_file", here("files"), "It names no file."));
+        }
+        for f in item.files.iter().chain(&item.thumbnail) {
+            if !inside(dir, f)?.is_file() {
+                return Err(EngineError::new(
+                    "missing_file",
+                    here(f),
+                    "The pack names a file that is not there.",
+                )
+                .fix("Put the file in the pack, or take the item out of it."));
+            }
+        }
+    }
+    Ok(pack)
+}
+
+impl Library {
+    /// The packs built in, in `yours` and in the project at `root`.
+    pub fn open(yours: Option<&Path>, root: Option<&Path>) -> Self {
+        let mut out = Self { packs: vec![crate::library_built_in::pack()], refused: Vec::new() };
+        let project = root.map(project_dir);
+        for (source, dir) in [(Source::Yours, yours), (Source::Project, project.as_deref())] {
+            let Some(dir) = dir else { continue };
+            let mut folders: Vec<PathBuf> = std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join(MANIFEST).is_file())
+                .collect();
+            folders.sort();
+            for f in folders {
+                let id = f.file_name().map(|n| n.to_string_lossy().into_owned());
+                match read_pack(&f) {
+                    Ok(pack) => out.packs.push(Loaded {
+                        source,
+                        id: id.unwrap_or_default(),
+                        pack,
+                        dir: Some(f),
+                    }),
+                    Err(e) => out.refused.push(e),
+                }
+            }
+        }
+        out
+    }
+
+    /// Every item, with its pack.
+    pub fn items(&self) -> impl Iterator<Item = (&Loaded, &Item)> {
+        self.packs.iter().flat_map(|p| p.pack.items.iter().map(move |i| (p, i)))
+    }
+
+    /// The items that answer `query`, best first: every word must be in the
+    /// name, a tag or the kind. An empty query lists all.
+    pub fn search(
+        &self,
+        query: &str,
+        kind: Option<ItemKind>,
+        source: Option<Source>,
+    ) -> Vec<(&Loaded, &Item)> {
+        let words: Vec<String> = query
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect();
+        let mut found: Vec<(u32, &Loaded, &Item)> = self
+            .items()
+            .filter(|(p, i)| {
+                kind.is_none_or(|k| k == i.kind) && source.is_none_or(|s| s == p.source)
+            })
+            .filter_map(|(p, i)| {
+                let name = i.name.to_lowercase();
+                let mut score = 0;
+                for w in &words {
+                    // "chairs" finds "chair".
+                    let one = w.strip_suffix('s').filter(|s| s.len() > 2).unwrap_or(w);
+                    let tag = |t: &String| t.to_lowercase();
+                    score += if name.split_whitespace().any(|n| n == w || n == one) {
+                        8
+                    } else if i.tags.iter().map(tag).any(|t| t == *w || t == one) {
+                        5
+                    } else if name.contains(one) || i.id.contains(one) {
+                        3
+                    } else if i.tags.iter().map(tag).any(|t| t.contains(one)) {
+                        2
+                    } else if i.kind.name() == one || p.pack.name.to_lowercase().contains(one) {
+                        1
+                    } else {
+                        return None;
+                    };
+                }
+                Some((score, p, i))
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.name.cmp(&b.2.name)));
+        found.into_iter().map(|(_, p, i)| (p, i)).collect()
+    }
+
+    /// The item called `pack/id`, or `id` when only one pack has it.
+    pub fn find(&self, full: &str) -> Result<(&Loaded, &Item), EngineError> {
+        let found: Vec<_> = self
+            .items()
+            .filter(|(p, i)| match full.split_once('/') {
+                Some((pack, id)) => p.id == pack && i.id == id,
+                None => i.id == full,
+            })
+            .collect();
+        match found[..] {
+            [one] => Ok(one),
+            [] => {
+                let known: Vec<String> =
+                    self.items().flat_map(|(p, i)| [i.id.clone(), full_id(p, i)]).collect();
+                Err(EngineError::new("unknown_item", full, "The library has no such item.")
+                    .suggest(did_you_mean(full, known.iter().map(String::as_str)))
+                    .fix("Look for it with library_search."))
+            }
+            _ => Err(EngineError::new(
+                "which_item",
+                full,
+                "Several packs have an item by this name.",
+            )
+            .suggest(found.iter().map(|(p, i)| full_id(p, i)).collect())
+            .fix("Name it with its pack: pack/item.")),
+        }
+    }
+}
+
+pub fn full_id(p: &Loaded, i: &Item) -> String {
+    format!("{}/{}", p.id, i.id)
+}
+
+/// A project's own packs.
+fn project_dir(root: &Path) -> PathBuf {
+    root.join(".bhippi").join("library")
+}
+
+impl Loaded {
+    pub(crate) fn built_in(id: &str, pack: Pack) -> Self {
+        Self { source: Source::BuiltIn, id: id.into(), pack, dir: None }
+    }
+
+    pub fn licence<'a>(&'a self, item: &'a Item) -> &'a str {
+        item.licence.as_deref().unwrap_or(&self.pack.licence)
+    }
+
+    /// One file of the pack.
+    fn read(&self, file: &str) -> Result<Vec<u8>, EngineError> {
+        let failed = |e: String| EngineError::new("read_failed", format!("{}/{file}", self.id), e);
+        match &self.dir {
+            Some(dir) => std::fs::read(inside(dir, file)?).map_err(|e| failed(e.to_string())),
+            None => crate::library_built_in::file(file)
+                .map(<[u8]>::to_vec)
+                .ok_or_else(|| failed("It is not in the program.".into())),
+        }
+    }
+
+    /// The item's picture, when it has one.
+    pub fn thumbnail(&self, item: &Item) -> Option<Vec<u8>> {
+        self.read(item.thumbnail.as_deref()?).ok()
+    }
+}
+
+/// Puts an item's files into a project as `name`; returns the paths written,
+/// the one to use first. Nothing is written over.
+pub fn add(
+    root: &Path,
+    pack: &Loaded,
+    item: &Item,
+    name: &str,
+) -> Result<Vec<String>, EngineError> {
+    if !good_id(name) {
+        return Err(EngineError::new("bad_name", name, "Names are lowercase and hyphenated.")
+            .fix(format!("Use {}.", id_of(name))));
+    }
+    let folder = item.kind.folder();
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    for f in &item.files {
+        let file = f.rsplit('/').next().unwrap_or(f);
+        // Each keeps what comes after its name: chair.model.txt, chair.glb.
+        let rest = file
+            .strip_prefix(item.id.as_str())
+            .filter(|r| r.starts_with('.') || r.starts_with('-'))
+            .or_else(|| file.find('.').map(|at| &file[at..]))
+            .unwrap_or("");
+        files.push((format!("{folder}/{name}{rest}"), pack.read(f)?));
+    }
+    // A model given as its command lists only: its .glb is made here.
+    let glb = format!("{folder}/{name}.glb");
+    let makes_glb = item.kind == ItemKind::Model
+        && !files.iter().any(|(f, _)| *f == glb)
+        && files.iter().any(|(f, _)| f.ends_with(asset_tools::MODEL));
+    let taken = files.iter().map(|(f, _)| f).chain(makes_glb.then_some(&glb));
+    for f in taken {
+        if root.join(f).exists() {
+            return Err(EngineError::new(
+                "file_exists",
+                f.as_str(),
+                "The project already has this file.",
+            )
+            .fix("Give another `name`."));
+        }
+    }
+    let failed = |f: &str, e: String| EngineError::new("write_failed", f, e);
+    if makes_glb {
+        let text = |end: &str| {
+            let found = files.iter().find(|(f, _)| f.ends_with(end));
+            found.map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
+        };
+        let bytes = asset_tools::glb_of(name, text(asset_tools::MODEL), text(asset_tools::PAINT))?;
+        files.insert(0, (glb, bytes));
+    }
+    for (f, bytes) in &files {
+        let path = root.join(f);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| failed(f, e.to_string()))?;
+        }
+        std::fs::write(&path, bytes).map_err(|e| failed(f, e.to_string()))?;
+    }
+    credit(root, pack, item, name)?;
+    Ok(files.into_iter().map(|(f, _)| f).collect())
+}
+
+/// Keeps who made what, and under which licence, in the project's docs.
+fn credit(root: &Path, pack: &Loaded, item: &Item, name: &str) -> Result<(), EngineError> {
+    let path = root.join("docs").join("credits.md");
+    let failed =
+        |e: std::io::Error| EngineError::new("write_failed", "docs/credits.md", e.to_string());
+    let mut text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(_) => {
+            "# Credits\n\nWhere this project's assets come from, and their licences.\n\n".into()
+        }
+    };
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let from = item.source.as_ref().or(pack.pack.source.as_ref());
+    text.push_str(&format!(
+        "- {name}: \"{}\" from {}{}, {}\n",
+        item.name,
+        pack.pack.name,
+        from.map(|s| format!(" ({s})")).unwrap_or_default(),
+        pack.licence(item),
+    ));
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    std::fs::write(&path, text).map_err(failed)
+}
+
+/// What [`save`] is told about an asset.
+pub struct Saving<'a> {
+    pub name: &'a str,
+    pub kind: ItemKind,
+    pub tags: Vec<String>,
+    pub licence: &'a str,
+    pub source: Option<String>,
+}
+
+/// Keeps a project's asset in the pack `my-assets` under `library`. A model
+/// must pass the asset gate. Saving an item again puts the new one in its
+/// place.
+pub fn save(
+    library: &Path,
+    root: &Path,
+    file: &str,
+    about: &Saving<'_>,
+) -> Result<String, EngineError> {
+    let id = id_of(about.name);
+    if !good_id(&id) {
+        return Err(EngineError::new("bad_name", about.name, "The name needs letters or digits."));
+    }
+    if about.licence.trim().is_empty() {
+        return Err(EngineError::new(
+            "no_licence",
+            "licence",
+            "Say under which licence it may be used.",
+        )
+        .fix("\"Own work\" for what you made; else the licence it came with, such as CC0-1.0."));
+    }
+    let missing = |f: &str| EngineError::new("missing_file", f, "There is no such file.");
+    // The asset's files by what comes after its name.
+    let stem = [asset_tools::MODEL, asset_tools::PAINT, ".glb"]
+        .iter()
+        .find_map(|e| file.strip_suffix(e))
+        .filter(|_| matches!(about.kind, ItemKind::Model | ItemKind::Material));
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    match stem {
+        Some(stem) => {
+            let ends: &[&str] = if about.kind == ItemKind::Material {
+                &[asset_tools::PAINT]
+            } else {
+                &[".glb", asset_tools::MODEL, asset_tools::PAINT]
+            };
+            for end in ends {
+                let path = inside(root, &format!("{stem}{end}"))?;
+                if path.is_file() {
+                    files.push((format!("{id}{end}"), path));
+                }
+            }
+        }
+        None => {
+            let path = inside(root, file)?;
+            let ext =
+                file.rsplit('/').next().and_then(|f| f.find('.').map(|i| f[i..].to_lowercase()));
+            files.push((format!("{id}{}", ext.unwrap_or_default()), path));
+        }
+    }
+    if files.is_empty() || !files[0].1.is_file() {
+        return Err(missing(file));
+    }
+    let mut item = Item {
+        id: id.clone(),
+        name: about.name.trim().into(),
+        kind: about.kind,
+        tags: about.tags.clone(),
+        files: files.iter().map(|(f, _)| format!("{id}/{f}")).collect(),
+        thumbnail: None,
+        triangles: None,
+        size_m: None,
+        pivot: Pivot::Base,
+        open: false,
+        shared_uvs: false,
+        licence: Some(about.licence.trim().into()),
+        source: about.source.clone(),
+    };
+    let mut picture = None;
+    if about.kind == ItemKind::Model {
+        let shown = stem.map_or_else(|| file.to_string(), |s| format!("{s}.glb"));
+        let expect = Expect::from_plan(root, &shown);
+        let check = check_asset(&files[0].1, &shown, &expect)?;
+        if !check.passed {
+            let problems: Vec<_> = check.items.iter().flat_map(|i| i.problems.clone()).collect();
+            return Err(EngineError::new(
+                "gate_failed",
+                shown,
+                format!("It does not pass the asset gate: {}", problems.join("; ")),
+            )
+            .fix("Fix what asset_inspect lists, then save it."));
+        }
+        let size = &check.facts["size_m"];
+        let part = |k: &str| size[k].as_f64().unwrap_or_default() as f32;
+        item.size_m = Some([part("x"), part("y_up"), part("z")]);
+        item.triangles = check.facts["triangles"].as_u64();
+        (item.pivot, item.open, item.shared_uvs) = (expect.pivot, expect.open, expect.shared_uvs);
+        // Without a graphics card it is kept without a picture.
+        picture = asset_tools::thumbnail(&files[0].1, THUMBNAIL).ok();
+    } else if matches!(about.kind, ItemKind::Texture | ItemKind::Sprite | ItemKind::Tiles) {
+        let img = image::open(&files[0].1)
+            .map_err(|e| EngineError::new("bad_picture", file, e.to_string()))?;
+        picture = Some(img.thumbnail(THUMBNAIL, THUMBNAIL).to_rgba8());
+    }
+
+    let dir = library.join(OWN_PACK);
+    let mut pack =
+        if dir.join(MANIFEST).is_file() { read_pack(&dir)? } else { Pack::empty("My assets") };
+    let failed = |e: String| EngineError::new("write_failed", format!("{OWN_PACK}/{id}"), e);
+    let into = dir.join(&id);
+    std::fs::create_dir_all(&into).map_err(|e| failed(e.to_string()))?;
+    for (name, from) in &files {
+        std::fs::copy(from, into.join(name)).map_err(|e| failed(e.to_string()))?;
+    }
+    if let Some(img) = picture {
+        let name = format!("{id}/thumbnail.png");
+        img.save(dir.join(&name)).map_err(|e| failed(e.to_string()))?;
+        item.thumbnail = Some(name);
+    }
+    pack.items.retain(|i| i.id != id);
+    pack.items.push(item);
+    pack.items.sort_by(|a, b| a.id.cmp(&b.id));
+    let text = serde_json::to_string_pretty(&pack).map_err(|e| failed(e.to_string()))?;
+    // Whole or not at all: a half-written manifest would lose the pack.
+    let half = dir.join(format!("{MANIFEST}.new"));
+    std::fs::write(&half, text)
+        .and_then(|()| std::fs::rename(&half, dir.join(MANIFEST)))
+        .map_err(|e| failed(e.to_string()))?;
+    Ok(format!("{OWN_PACK}/{id}"))
+}
+
+// ----- the agents' tools -----
+
+pub(crate) fn definitions() -> Vec<Value> {
+    let s = |d: &str| json!({ "type": "string", "description": d });
+    vec![
+        tool(
+            "library_search",
+            "Finds ready assets (models, materials, textures, sprites, sounds) by words, with size, triangles, licence and pictures. Look here before making a prop yourself.",
+            json!({
+                "query": s("Words, such as \"wood chair\"; empty lists everything"),
+                "kind": s("model, material, texture, sprite, tiles, sound, font or graph"),
+                "source": s("built_in, yours or project"),
+            }),
+            &[],
+        ),
+        tool(
+            "library_add",
+            "Copies a library item into the project and notes its licence in docs/credits.md. Models made with model_run stay editable.",
+            json!({ "item": s("Its id from library_search"), "name": s("Its name in the project; default its own") }),
+            &["item"],
+        ),
+        tool(
+            "library_save",
+            "Keeps an asset of this project in the library, for every project of this user. Models must pass the asset gate.",
+            json!({
+                "file": s("assets/models/chair.glb"), "name": s("Oak chair"),
+                "kind": s("Default model"),
+                "tags": { "type": "array", "items": { "type": "string" } },
+                "licence": s("\"Own work\" when it was made here, else the licence it came with"),
+                "source": s("Where it came from, when it was not made here"),
+            }),
+            &["file", "name", "licence"],
+        ),
+    ]
+}
+
+fn kind_arg(args: &Value) -> Result<Option<ItemKind>, EngineError> {
+    let Some(k) = args.get("kind").and_then(Value::as_str) else { return Ok(None) };
+    let known = ItemKind::ALL.map(ItemKind::name);
+    ItemKind::ALL.into_iter().find(|i| i.name() == k).map(Some).ok_or_else(|| {
+        EngineError::new("unknown_kind", "kind", format!("No kind `{k}`."))
+            .suggest(did_you_mean(k, known))
+            .fix(format!("Use one of: {}.", known.join(", ")))
+    })
+}
+
+/// Runs a `library_*` tool. `yours` is the user's library folder.
+pub(crate) fn call(
+    yours: Option<&Path>,
+    root: &Path,
+    name: &str,
+    args: &Value,
+) -> Result<ToolOutput, EngineError> {
+    match name {
+        "library_search" => {
+            let library = Library::open(yours, Some(root));
+            search(&library, args)
+        }
+        "library_add" => {
+            let library = Library::open(yours, Some(root));
+            let (pack, item) = library.find(need_str(args, "item")?)?;
+            let name = args.get("name").and_then(Value::as_str).unwrap_or(&item.id);
+            let files = add(root, pack, item, name)?;
+            let next = match item.kind {
+                ItemKind::Model => {
+                    "Use it in a scene: mesh { shape: { type: model, file } }. Change it with model_run and paint_run when it has those files."
+                }
+                ItemKind::Material => {
+                    "Run its lines on a model: read the file and give them to paint_run."
+                }
+                _ => "Use the first file in a scene, material or HUD.",
+            };
+            Ok(ok(json!({
+                "added": full_id(pack, item), "files": files, "licence": pack.licence(item),
+                "size_m": item.size_m, "next": next,
+            })))
+        }
+        _ => {
+            let yours = yours.ok_or_else(|| {
+                EngineError::new("no_library", "", "This run has no library folder to save in.")
+            })?;
+            let tags = args.get("tags").and_then(Value::as_array).into_iter().flatten();
+            let about = Saving {
+                name: need_str(args, "name")?,
+                kind: kind_arg(args)?.unwrap_or(ItemKind::Model),
+                tags: tags.filter_map(|t| t.as_str().map(str::to_lowercase)).take(20).collect(),
+                licence: need_str(args, "licence")?,
+                source: args.get("source").and_then(Value::as_str).map(str::to_string),
+            };
+            let id = save(yours, root, need_str(args, "file")?, &about)?;
+            Ok(ok(json!({ "saved": id, "next": "library_search finds it in every project." })))
+        }
+    }
+}
+
+fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
+    let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+    let source = match args.get("source").and_then(Value::as_str) {
+        None => None,
+        Some(s) => {
+            let all = [Source::BuiltIn, Source::Yours, Source::Project];
+            Some(all.into_iter().find(|x| x.name() == s).ok_or_else(|| {
+                EngineError::new("unknown_source", "source", format!("No source `{s}`."))
+                    .suggest(did_you_mean(s, all.map(Source::name)))
+                    .fix("Use built_in, yours or project.")
+            })?)
+        }
+    };
+    let found = library.search(query, kind_arg(args)?, source);
+    let items: Vec<Value> = found
+        .iter()
+        .take(FOUND)
+        .map(|(p, i)| {
+            json!({
+                "item": full_id(p, i), "name": i.name, "kind": i.kind, "tags": i.tags,
+                "size_m": i.size_m, "triangles": i.triangles, "licence": p.licence(i),
+                "source": p.source.name(),
+                "editable": i.files.iter().any(|f| f.ends_with(asset_tools::MODEL)),
+            })
+        })
+        .collect();
+    let mut tags: Vec<&str> =
+        library.items().flat_map(|(_, i)| &i.tags).map(String::as_str).collect();
+    tags.sort_unstable();
+    tags.dedup();
+    let mut out = ok(json!({
+        "found": found.len(), "items": items,
+        "refused_packs": library.refused.iter().map(|e| e.to_json()["error"].clone()).collect::<Vec<_>>(),
+        "next": if found.is_empty() {
+            format!("Nothing fits. Try one of these tags, or make it with model_run: {}.", tags.join(", "))
+        } else {
+            "Put one in the project with library_add.".into()
+        },
+    }));
+    let pictured: Vec<(String, RgbaImage)> = found
+        .iter()
+        .take(FOUND)
+        .filter_map(|(p, i)| {
+            let img = image::load_from_memory(&p.thumbnail(i)?).ok()?.to_rgba8();
+            Some((full_id(p, i), img))
+        })
+        .take(SHOWN)
+        .collect();
+    if !pictured.is_empty() {
+        let names: Vec<&str> = pictured.iter().map(|(n, _)| n.as_str()).collect();
+        let sheet = sheet(pictured.iter().map(|(_, i)| i));
+        let caption = format!("Library items, from left to right: {}.", names.join(", "));
+        asset_tools::show(&mut out, &sheet, caption)?;
+    }
+    Ok(out)
+}
+
+/// Thumbnails side by side.
+fn sheet<'a>(pictures: impl Iterator<Item = &'a RgbaImage>) -> RgbaImage {
+    let all: Vec<_> = pictures.collect();
+    let side = THUMBNAIL;
+    let mut out = RgbaImage::from_pixel(side * all.len() as u32, side, Rgba([41, 41, 41, 255]));
+    for (i, p) in all.iter().enumerate() {
+        let x = i as u32 * side + side.saturating_sub(p.width()) / 2;
+        let y = side.saturating_sub(p.height()) / 2;
+        imageops::overlay(&mut out, *p, i64::from(x), i64::from(y));
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "library_tests.rs"]
+mod tests;

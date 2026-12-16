@@ -1,0 +1,10 @@
+bhippi-commands 1
+box position=[0.62, 0.32, 0.36] size=[0.06, 0.06, 0.72]
+mirror axis=x merge=0.0001
+mirror axis=y merge=0.0001
+box position=[0, 0.32, 0.66] size=[1.26, 0.025, 0.09]
+box position=[0, -0.32, 0.66] size=[1.26, 0.025, 0.09]
+box position=[0.62, 0, 0.66] size=[0.025, 0.66, 0.09]
+box position=[-0.62, 0, 0.66] size=[0.025, 0.66, 0.09]
+box position=[0, 0, 0.73] size=[1.4, 0.8, 0.04]
+union

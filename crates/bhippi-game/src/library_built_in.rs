@@ -1,0 +1,93 @@
+//! The library pack inside the program: `library/` of this crate. The test
+//! `record_the_built_in_pack` measures the items and draws their pictures.
+
+use crate::library::{Loaded, Pack};
+
+/// The pack's id.
+pub(crate) const ID: &str = "starter";
+
+macro_rules! files {
+    ($($name:literal),* $(,)?) => {
+        const FILES: &[(&str, &[u8])] =
+            &[$(($name, include_bytes!(concat!("../library/", $name)))),*];
+    };
+}
+files![
+    "chair.model.txt",
+    "chair.paint.txt",
+    "chair.png",
+    "stool.model.txt",
+    "stool.paint.txt",
+    "stool.png",
+    "table.model.txt",
+    "table.paint.txt",
+    "table.png",
+    "shelf.model.txt",
+    "shelf.paint.txt",
+    "shelf.png",
+    "crate.model.txt",
+    "crate.paint.txt",
+    "crate.png",
+    "oil-drum.model.txt",
+    "oil-drum.paint.txt",
+    "oil-drum.png",
+    "barrel.model.txt",
+    "barrel.paint.txt",
+    "barrel.png",
+    "bench.model.txt",
+    "bench.paint.txt",
+    "bench.png",
+    "lamp-post.model.txt",
+    "lamp-post.paint.txt",
+    "lamp-post.png",
+    "pillar.model.txt",
+    "pillar.paint.txt",
+    "pillar.png",
+    "well.model.txt",
+    "well.paint.txt",
+    "well.png",
+    "vase.model.txt",
+    "vase.paint.txt",
+    "vase.png",
+    "traffic-cone.model.txt",
+    "traffic-cone.paint.txt",
+    "traffic-cone.png",
+    "anvil.model.txt",
+    "anvil.paint.txt",
+    "anvil.png",
+    "boulder.model.txt",
+    "boulder.paint.txt",
+    "boulder.png",
+    "sword.model.txt",
+    "sword.paint.txt",
+    "sword.png",
+    "painted-metal.paint.txt",
+    "painted-metal.png",
+    "worn-steel.paint.txt",
+    "worn-steel.png",
+    "oiled-wood.paint.txt",
+    "oiled-wood.png",
+    "raw-wood.paint.txt",
+    "raw-wood.png",
+    "dusty-stone.paint.txt",
+    "dusty-stone.png",
+    "fired-clay.paint.txt",
+    "fired-clay.png",
+    "fabric.paint.txt",
+    "fabric.png",
+    "skin.paint.txt",
+    "skin.png",
+];
+
+const MANIFEST: &str = include_str!("../library/pack.json");
+
+pub(crate) fn pack() -> Loaded {
+    // A test opens it: an empty pack never ships.
+    let pack =
+        serde_json::from_str(MANIFEST).unwrap_or_else(|_| Pack::empty("Bhippi starter props"));
+    Loaded::built_in(ID, pack)
+}
+
+pub(crate) fn file(name: &str) -> Option<&'static [u8]> {
+    FILES.iter().find(|f| f.0 == name).map(|f| f.1)
+}
