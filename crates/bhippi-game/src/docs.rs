@@ -202,6 +202,87 @@ Messages and fixes:
 Commands (parameters in round brackets may be left out):
 ";
 
+/// Topic `drawing`. Its examples are run by a test.
+const DRAWING: &str = "\
+# Drawing 2D art
+
+hero.draw.txt is a list of commands; draw_run edits it and writes hero.png beside it (the frames or
+tiles in one sheet), hero.sheet.json (grid and clips) and, for vector pictures, hero.svg.
+The answer's `use` holds the sprite, sprite-animation or tilemap component for a scene.
+
+x runs right, y runs down, from [0, 0] at the top left corner. Frames and cells count from 0.
+Sizes that work: characters 16 to 64 pixels, tiles 16 or 32, icons as vector on a canvas of 64.
+
+Order for a sprite: canvas, palette (8 to 16 colours), the outline of the body as big shapes, then
+light from the top left (one lighter, one darker colour), then details with `pixels`, then outline.
+Keep parts that move on their own layer: copy the frame, then `move` that layer.
+A sprite of two frames with a clip:
+```sprite
+canvas size=[16, 16]
+palette colors=[#1b1420, #7a3b2e, #c8643c, #f0b060, #2f6b66, #58a08c, #f7e8c8]
+color_define name=k color=p0
+color_define name=s color=p6
+color_define name=t color=p4
+color_define name=l color=p5
+layer_add name=body
+rect at=[5, 7] size=[6, 5] color=p2
+rect at=[5, 7] size=[2, 5] color=p3
+rect at=[5, 11] size=[6, 1] color=p1
+layer_add name=head
+pixels at=[4, 2] rows=.tttttt./tllttttt/tsssssst/.sksksst/.sssssss/..sssss.
+layer_add name=legs under=body
+rect at=[5, 12] size=[2, 3] color=p1
+rect at=[9, 12] size=[2, 3] color=p1
+outline color=p0 layer=legs
+outline color=p0 layer=body
+outline color=p0 layer=head
+frame_add copy=0
+move by=[0, 1] layer=head
+move by=[0, 1] layer=body
+clip name=idle from=0 to=1 fps=3
+```
+Walking: 4 to 8 frames; the feet pass on the same lowest row, the body rises one pixel when they pass.
+
+Ground tiles: draw the inner tile and what lies on its open top side (grass) in the top left corner of
+two layers; `autotile` turns them into all 16 tiles, and draw_run's `map` gives the tilemap:
+```ground
+canvas size=[64, 64]
+palette colors=[#3b2a24, #5a3d2e, #7b5638, #2f5d3a, #4f8f46, #8cc252]
+rect at=[0, 0] size=[16, 16] color=p1
+speckle color=p0 amount=0.12 seed=3
+speckle color=p2 amount=0.1 seed=8
+layer_add name=grass
+rect at=[0, 0] size=[16, 3] color=p4
+line points=[0, 0, 15, 0] color=p5
+dots points=[1, 3, 2, 3, 5, 3, 6, 3, 6, 4, 10, 3, 13, 3, 14, 3, 14, 4] color=p4
+dots points=[1, 4, 5, 4, 10, 4, 13, 4] color=p3
+layer_add name=tiles
+autotile base=main edge=grass
+```
+A tile that lies next to its own copies should have a seam near 0; `move by=[8, 8] wrap=true` brings
+its borders to the middle, where they can be drawn over.
+
+Icons and HUD art as smooth shapes, sharp at any size:
+```icon
+canvas size=[64, 64] kind=vector
+path d=\"M32 56 C 8 40 6 24 14 15 C 21 8 30 12 32 20 C 34 12 43 8 50 15 C 58 24 56 40 32 56 Z\" color=#ff6a5c to=#b3203a stroke=#4d0f1f width=3
+path d=\"M18 22 C 19 18 22 16 26 17\" stroke=#ffd0c8 width=3
+```
+
+Sprites from 3D: model file=assets/models/chair.glb pitch=25 turn=8 fills 8 frames, turned once round,
+feet on the bottom row; clip=Walk count=8 plays an animation. Then `quantize colors=16` and
+`outline` make it pixel art. look=normal gives the normal map of the same frames (another file).
+Pictures from outside (image generators, scans): image file=… size=[32, 32], then quantize.
+
+Messages and fixes:
+- off_palette: a colour that is no palette colour; write p0, p1 and so on, or run quantize.
+- empty_frame, still_clip: a frame was added and not drawn; frame_add copy=0, then change it.
+- pixel_only: the canvas is kind=vector; pour, speckle, outline and pixels need kind=pixel.
+
+Commands (parameters in round brackets may be left out; drawing commands marked * also take layer,
+frame and every=true for all frames):
+";
+
 /// Topic `library`.
 const LIBRARY: &str = "\
 # The asset library
@@ -231,7 +312,7 @@ A pack with no licence, or with a file missing, is refused; library_search says 
 const INDEX: &str = "\
 engine_docs topics: components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-recipes, modelling and texturing (3D assets with model_run and paint_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+recipes, modelling and texturing (3D assets with model_run and paint_run), drawing (2D art with draw_run), library (ready assets and packs), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -350,6 +431,23 @@ pub fn topic(name: &str) -> String {
             out
         }
         "library" => LIBRARY.to_string(),
+        "drawing" | "draw" => {
+            let mut out = DRAWING.to_string();
+            for c in bhippi_draw::COMMANDS {
+                out.push_str(&format!(
+                    "- {}{}: {}\n",
+                    c.name,
+                    if c.draws { "*" } else { "" },
+                    c.about
+                ));
+                for p in c.params {
+                    let name =
+                        if p.required { p.name.to_string() } else { format!("({})", p.name) };
+                    out.push_str(&format!("    {name}: {}\n", p.about));
+                }
+            }
+            out
+        }
         "nodes" => bhippi_graph::docs_markdown(),
         "plan" => pretty(&schema(FileKind::Plan, &registry)),
         "scene" => pretty(&schema(FileKind::Scene, &registry)),
@@ -378,6 +476,7 @@ pub fn topic(name: &str) -> String {
                 "modelling",
                 "texturing",
                 "library",
+                "drawing",
             ]);
             known.extend(bhippi_graph::specs().iter().map(|s| s.kind));
             let near = bhippi_engine::world::did_you_mean(other, known.iter().copied());

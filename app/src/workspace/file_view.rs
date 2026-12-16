@@ -128,6 +128,8 @@ enum Content {
     Model(Entity<super::model_view::ModelView>),
     /// A node graph (`*.graph.json`) in the node editor.
     Graph(Entity<super::node_editor::NodeEditor>),
+    /// A picture made of commands (`*.draw.txt`) in the Draw editor.
+    Drawing(Entity<super::draw_editor::DrawEditor>),
 }
 
 /// One open file.
@@ -433,6 +435,13 @@ impl Workspace {
             Content::Graph(v) => Some(v.clone()),
             _ => None,
         };
+        // So does a picture made of commands.
+        let drawing = bhippi_draw::is_draw_file(&abs);
+        let shown_drawing = match &view.content {
+            Content::Drawing(v) => Some(v.clone()),
+            _ => None,
+        };
+        let root = dir.clone();
         let lines = view.card.lines.clone();
         let want_diff = modes_for(&view.card).contains(&Mode::Changes);
         let proposed = view.card.proposed;
@@ -441,7 +450,7 @@ impl Workspace {
             let abs = file;
             let read = if !abs.exists() {
                 Err(None)
-            } else if image || graph {
+            } else if image || graph || drawing {
                 Ok(None)
             } else {
                 match std::fs::metadata(&abs) {
@@ -496,6 +505,16 @@ impl Workspace {
                         let path = abs.clone();
                         Content::Graph(shown.unwrap_or_else(|| {
                             cx.new(|cx| super::node_editor::NodeEditor::new(path, cx))
+                        }))
+                    }
+                    Ok(None) if drawing => {
+                        let path = abs.clone();
+                        let root = root
+                            .clone()
+                            .or_else(|| abs.parent().map(Path::to_path_buf))
+                            .unwrap_or_default();
+                        Content::Drawing(shown_drawing.unwrap_or_else(|| {
+                            cx.new(|cx| super::draw_editor::DrawEditor::new(path, root, cx))
                         }))
                     }
                     Ok(None) if model => {
@@ -1161,6 +1180,9 @@ impl Workspace {
                 Content::Graph(editor) => {
                     div().flex().flex_1().size_full().child(editor.clone()).into_any_element()
                 }
+                Content::Drawing(editor) => {
+                    div().flex().flex_1().size_full().child(editor.clone()).into_any_element()
+                }
                 Content::Text { editor, blocks, .. } => {
                     if view.mode == Mode::Preview && view.card.kind() == FileKind::Markdown {
                         let style = MarkdownStyle {
@@ -1344,6 +1366,7 @@ fn diff_row(
 
 /// The line under a 3D view: how to move around it.
 const GRAPH_HINT: &str = "Node graph \u{b7} drag from a socket to link \u{b7} scroll to zoom \u{b7} Shift+A to add \u{b7} saved as you edit";
+const DRAW_HINT: &str = "Drawing \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} Ctrl+click takes a colour \u{b7} saved as you draw";
 const MODEL_HINT: &str = "3D model \u{b7} drag to turn \u{b7} right-drag to move \u{b7} scroll to zoom \u{b7} F to frame";
 
 /// The line under a picture: how to move around it.
@@ -1366,6 +1389,11 @@ pub(super) fn graph_hint(theme: &Theme) -> AnyElement {
     hint_line(GRAPH_HINT, theme)
 }
 
+/// The hint line under the Draw editor in the Files pane.
+pub(super) fn draw_hint(theme: &Theme) -> AnyElement {
+    hint_line(DRAW_HINT, theme)
+}
+
 fn hint_line(text: &'static str, theme: &Theme) -> AnyElement {
     div()
         .flex()
@@ -1378,7 +1406,7 @@ fn hint_line(text: &'static str, theme: &Theme) -> AnyElement {
         .border_color(theme.border)
         .text_size(px(TEXT_META))
         .text_color(theme.text_faint)
-        .child(div().min_w_0().ellipsis().child(text))
+        .child(div().flex_1().min_w_0().ellipsis().child(text))
         .into_any_element()
 }
 
@@ -1401,6 +1429,7 @@ fn file_view_footer(view: &FileView, theme: &Theme, _cx: &mut Context<Workspace>
         Content::Picture(_) => PICTURE_HINT.to_string(),
         Content::Model(_) => MODEL_HINT.to_string(),
         Content::Graph(_) => GRAPH_HINT.to_string(),
+        Content::Drawing(_) => DRAW_HINT.to_string(),
         Content::Missing => "Not on disk".to_string(),
         _ => String::new(),
     };

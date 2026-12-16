@@ -67,6 +67,11 @@ pub struct View {
     pub scale: f32,
     /// A transparent background (for pictures to place elsewhere).
     pub transparent: bool,
+    /// Only the model: no contact shadow under it (sprites).
+    pub bare: bool,
+    /// Colours are the surface's direction seen from the camera, as a normal
+    /// map for 2D lights: red right, green up, blue towards the viewer.
+    pub normals: bool,
 }
 
 impl View {
@@ -89,6 +94,8 @@ impl View {
             overlays: Overlays { gizmo: true, ..Overlays::default() },
             scale: 1.0,
             transparent: false,
+            bare: false,
+            normals: false,
         };
         v.frame(bounds);
         v
@@ -1181,7 +1188,12 @@ impl Viewer {
                 self.env_lod,
             ],
             shadow,
-            flags: [if view.overlays.uv_checker { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
+            flags: [
+                if view.overlays.uv_checker { 1.0 } else { 0.0 },
+                if view.normals { 1.0 } else { 0.0 },
+                0.0,
+                0.0,
+            ],
             light_view_proj,
             key: [key_dir[0], key_dir[1], key_dir[2], 0.55 * key_strength],
         };
@@ -1274,7 +1286,7 @@ impl Viewer {
                 pass.set_index_buffer(m.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..m.count, 0, 0..1);
             }
-            if shadow[3] > 0.0 {
+            if shadow[3] > 0.0 && !view.bare {
                 pass.set_pipeline(&self.shadow);
                 pass.draw(0..6, 0..1);
             }

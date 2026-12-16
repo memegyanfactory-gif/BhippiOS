@@ -748,6 +748,7 @@ dependencies = [
  "bhippi-browser",
  "bhippi-computer",
  "bhippi-core",
+ "bhippi-draw",
  "bhippi-editor",
  "bhippi-engine",
  "bhippi-formats",
@@ -837,6 +838,16 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "bhippi-draw"
+version = "0.1.31"
+dependencies = [
+ "bhippi-geom",
+ "png 0.18.1",
+ "serde_json",
+ "tiny-skia",
 ]
 
 [[package]]
@@ -933,6 +944,7 @@ name = "bhippi-game"
 version = "0.1.31"
 dependencies = [
  "base64 0.22.1",
+ "bhippi-draw",
  "bhippi-engine",
  "bhippi-formats",
  "bhippi-geom",

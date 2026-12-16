@@ -1,0 +1,544 @@
+//! `draw_run` (engine plan G3.22): 2D pictures as lists of commands, for
+//! agents; and what the Draw editor shares with it: reading a project's
+//! pictures and 3D models for a list, and writing what the game loads.
+//!
+//! A picture is `hero.draw.txt`. Beside it, made again after each change:
+//! `hero.png` (the frames or tiles in one sheet), `hero.sheet.json` (its
+//! grid and clips as scene components) when there is more than one cell,
+//! and `hero.svg` for a vector picture.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use bhippi_draw::doc::steps;
+use bhippi_draw::{DrawDoc, Loader, Pic, SUFFIX, Wanted, sheet, tiles};
+use bhippi_engine::viewer::{View, Viewer};
+use bhippi_engine::world::EngineError;
+use bhippi_geom::CommandError;
+use bhippi_mcp::rpc::{ToolOutput, tool_def as tool};
+use image::{Rgba, RgbaImage};
+use serde_json::{Value, json};
+
+use crate::agent::{inside, need_str, ok};
+use crate::asset_tools::show;
+
+/// The picture an answer carries is about this big.
+const SHOWN: usize = 640;
+/// Pictures brought in that are kept, so running a list again is quick.
+const KEPT: usize = 8;
+/// Biggest map `draw_run` turns into tiles.
+const MAP: usize = 256;
+
+pub(crate) fn definitions() -> Vec<Value> {
+    let s = |d: &str| json!({ "type": "string", "description": d });
+    vec![tool(
+        "draw_run",
+        "Draws 2D art with a list of commands: pixel sprites, vector pictures, animation frames, tilesets, sprites made from 3D models. Writes the .png sheet (and .svg), returns a picture and numbers. Read engine_docs `drawing` first.",
+        json!({
+            "file": s("assets/sprites/hero.draw.txt"),
+            "commands": { "type": "array", "items": { "type": "string" }, "description": "[\"canvas size=[32, 32]\", …]; none just shows it" },
+            "keep_steps": { "type": "integer", "description": "Keep only this many steps of the list, then run the commands" },
+            "map": { "type": "array", "items": { "type": "string" }, "description": "With a 16-tile ground: rows of # (ground) and . ; returns the tilemap component and a picture of it" },
+            "dry_run": { "type": "boolean", "description": "Show the result, write nothing" },
+        }),
+        &["file"],
+    )]
+}
+
+fn named(file: &str, e: CommandError) -> EngineError {
+    EngineError::new(e.code, format!("{file}: {}", e.location), e.message)
+        .suggest(e.did_you_mean)
+        .fix(e.fix)
+}
+
+fn failed(file: &str, e: impl ToString) -> EngineError {
+    EngineError::new("write_failed", file, e.to_string())
+}
+
+/// Reads the project's files for draw lists, keeping the last few.
+pub fn loader(root: PathBuf) -> Loader {
+    type Kept = (Wanted, Option<SystemTime>, Vec<Pic>);
+    let kept: Mutex<Vec<Kept>> = Mutex::default();
+    Arc::new(move |wanted: &Wanted| {
+        let file = match wanted {
+            Wanted::Image { file } | Wanted::Model { file, .. } => file,
+        };
+        let path = inside(&root, file).map_err(|e| e.message)?;
+        let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        let mut kept = kept.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((.., pics)) = kept.iter().find(|(w, s, _)| w == wanted && *s == stamp) {
+            return Ok(pics.clone());
+        }
+        let pics = match wanted {
+            Wanted::Image { .. } => vec![picture(&path)?],
+            Wanted::Model { .. } => model(&path, wanted)?,
+        };
+        kept.retain(|(w, ..)| w != wanted);
+        kept.push((wanted.clone(), stamp, pics.clone()));
+        if kept.len() > KEPT {
+            kept.remove(0);
+        }
+        Ok(pics)
+    })
+}
+
+fn picture(path: &Path) -> Result<Pic, String> {
+    let img = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w > 8192 || h > 8192 {
+        return Err(format!("{w} by {h} pixels are too many."));
+    }
+    Ok(Pic { w: w as usize, h: h as usize, px: img.pixels().map(|p| p.0).collect() })
+}
+
+fn to_linear(v: u8) -> f32 {
+    bhippi_texture::preview::to_linear(f32::from(v) / 255.0)
+}
+
+/// A rendered pixel, whose colour is darkened by how little it covers, as a
+/// straight colour.
+fn straight(p: [u8; 4]) -> [u8; 4] {
+    let [b, g, r, a] = p;
+    if a == 0 || a == 255 {
+        return if a == 0 { [0; 4] } else { [r, g, b, a] };
+    }
+    let cover = f32::from(a) / 255.0;
+    let up = |v: u8| {
+        let v = bhippi_texture::preview::to_display((to_linear(v) / cover).min(1.0));
+        (v * 255.0).round() as u8
+    };
+    [up(r), up(g), up(b), a]
+}
+
+/// A 3D model as sprites: every picture at one scale, the model's feet on
+/// the bottom row, its middle in the middle.
+fn model(path: &Path, wanted: &Wanted) -> Result<Vec<Pic>, String> {
+    let Wanted::Model { size, yaws, pitch, clip, normal, .. } = wanted else {
+        return Err("Not a model.".into());
+    };
+    let model = bhippi_formats::read(path).map_err(|e| e.to_string())?;
+    let bounds = model.bounds().ok_or("The model has nothing to draw.")?;
+    let times: Vec<Option<(usize, f32)>> = match clip {
+        None => vec![None],
+        Some((name, count)) => {
+            let names: Vec<&str> = model.clips.iter().map(|c| c.name.as_str()).collect();
+            let i = names.iter().position(|n| n == name).ok_or_else(|| {
+                format!("It has no animation `{name}`; it has: {}.", names.join(", "))
+            })?;
+            let long = model.clips[i].duration;
+            (0..*count).map(|k| Some((i, long * k as f32 / *count as f32))).collect()
+        }
+    };
+    let mut viewer = Viewer::new()?;
+    let studio = bhippi_engine::hdri::BUILT_IN[0].0;
+    viewer.set_environment(&bhippi_engine::built_in_environment(studio)?);
+    viewer.set_model(&model);
+    // Drawn big, then averaged down.
+    let side = (size[0].max(size[1]) * 4).clamp(512, 2048) as u32;
+    let mut view = View::framing(bounds, side, side);
+    view.fov = 3f32.to_radians();
+    view.frame(bounds);
+    if clip.is_some() {
+        // Arms and legs reach out of the pose the model rests in.
+        view.distance *= 1.5;
+    }
+    view.pitch = pitch.to_radians();
+    view.true_material = model.is_textured();
+    (view.transparent, view.bare, view.normals) = (true, true, *normal);
+    view.overlays = Default::default();
+    let mut big = Vec::new();
+    for &yaw in yaws {
+        for &pose in &times {
+            (view.yaw, view.pose) = (yaw.to_radians(), pose);
+            let f = viewer.render(&view)?;
+            let px = f.bgra.as_chunks::<4>().0.iter().map(|p| straight(*p)).collect();
+            big.push(Pic { w: f.width as usize, h: f.height as usize, px });
+        }
+    }
+    // One cut for all: as wide to the left of the middle as to the right.
+    let middle = side as usize / 2;
+    let (mut half, mut top, mut bottom) = (1, usize::MAX, 0);
+    for [x, y, w, h] in big.iter().filter_map(Pic::bounds) {
+        half = half.max(middle.abs_diff(x)).max((x + w).abs_diff(middle));
+        (top, bottom) = (top.min(y), bottom.max(y + h));
+    }
+    if top == usize::MAX {
+        return Err("Nothing of the model is seen from there.".into());
+    }
+    let (cw, ch) = (half * 2, bottom - top);
+    let fit = (size[0] as f32 / cw as f32).min(size[1] as f32 / ch as f32);
+    let (w, h) = (
+        ((cw as f32 * fit).round() as usize).clamp(1, size[0]),
+        ((ch as f32 * fit).round() as usize).clamp(1, size[1]),
+    );
+    Ok(big
+        .iter()
+        .map(|p| {
+            let small = p.cut(middle as i32 - half as i32, top as i32, cw, ch).scaled(w, h);
+            let at = [((size[0] - w) / 2) as i32, (size[1] - h) as i32];
+            let mut out = Pic::new(size[0], size[1]);
+            out.lay(&small, at, 1.0, Default::default());
+            out
+        })
+        .collect())
+}
+
+/// The file beside a draw list that ends in `end`.
+fn beside(path: &Path, end: &str) -> PathBuf {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    path.with_file_name(format!("{}{end}", &name[..name.len().saturating_sub(SUFFIX.len())]))
+}
+
+/// Writes the list and everything made from it; `shown` is the list's path
+/// in the project. Returns the project paths written, the sheet first.
+pub fn save(doc: &DrawDoc, path: &Path, shown: &str) -> Result<Vec<String>, EngineError> {
+    let stem = shown.strip_suffix(SUFFIX).unwrap_or(shown);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| failed(shown, e))?;
+    }
+    let image = format!("{stem}.png");
+    let mut files: Vec<(&str, Vec<u8>)> =
+        vec![(".png", sheet::png(&sheet::sheet(doc, 1.0)).map_err(|e| failed(&image, e))?)];
+    let [columns, rows] = sheet::grid(doc);
+    let extra = [".sheet.json", ".svg"];
+    if columns * rows > 1 {
+        let text = serde_json::to_string_pretty(&sheet::info(doc, &image))
+            .map_err(|e| failed(shown, e))?;
+        files.push((extra[0], text.into_bytes()));
+    }
+    if let Some(svg) = sheet::svg(doc, 0) {
+        files.push((extra[1], svg.into_bytes()));
+    }
+    // One no longer made would tell of an older picture.
+    for end in extra.iter().filter(|e| !files.iter().any(|(f, _)| f == *e)) {
+        let _ = std::fs::remove_file(beside(path, end));
+    }
+    for (end, bytes) in &files {
+        std::fs::write(beside(path, end), bytes).map_err(|e| failed(&format!("{stem}{end}"), e))?;
+    }
+    std::fs::write(path, doc.to_text()).map_err(|e| failed(shown, e))?;
+    Ok(files.iter().map(|(end, _)| format!("{stem}{end}")).collect())
+}
+
+/// `draw_run`, with the last picture kept so the next change is quick.
+#[derive(Default)]
+pub(crate) struct DrawTools {
+    last: Mutex<Option<(PathBuf, DrawDoc)>>,
+}
+
+impl DrawTools {
+    pub(crate) fn call(&self, root: &Path, args: &Value) -> Result<ToolOutput, EngineError> {
+        let shown = need_str(args, "file")?.replace('\\', "/");
+        let path = inside(root, &shown)?;
+        if !bhippi_draw::is_draw_file(&path) {
+            return Err(EngineError::new("bad_name", shown, "A picture's file ends in .draw.txt.")
+                .fix("Use a name like assets/sprites/hero.draw.txt."));
+        }
+        let list = |key: &str| -> Result<Vec<&str>, EngineError> {
+            let Some(v) = args.get(key).filter(|v| !v.is_null()) else { return Ok(Vec::new()) };
+            let all = v.as_array().and_then(|l| l.iter().map(Value::as_str).collect());
+            all.ok_or_else(|| {
+                EngineError::new("bad_argument", key, format!("`{key}` must be a list of lines."))
+            })
+        };
+        let (new, map) = (list("commands")?, list("map")?);
+        let old = match std::fs::read_to_string(&path) {
+            Ok(t) => Some(t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(EngineError::new("read_failed", shown, e.to_string())),
+        };
+        if old.is_none() && new.is_empty() {
+            return Err(EngineError::new("missing_file", shown, "There is no such picture yet.")
+                .fix("Start it with commands: canvas size=[32, 32], then what to draw."));
+        }
+        if old.is_none() && beside(&path, ".png").exists() {
+            return Err(EngineError::new(
+                "file_exists",
+                shown,
+                "A .png with this name is already here, and it was not drawn with draw_run.",
+            )
+            .fix("Use another name; bring the .png in with `image`."));
+        }
+        let mut doc = self.load(root, &path, &shown, old.as_deref().unwrap_or(""))?;
+        let have = doc.steps();
+        let keep = match args.get("keep_steps").filter(|v| !v.is_null()) {
+            None => have,
+            Some(v) => v.as_u64().map(|n| n as usize).filter(|n| *n <= have).ok_or_else(|| {
+                EngineError::new(
+                    "bad_argument",
+                    "keep_steps",
+                    format!("The list has {have} steps."),
+                )
+                .fix(format!("Give a number from 0 to {have}."))
+            })?,
+        };
+        while doc.steps() > keep {
+            doc.undo();
+        }
+        for line in new.iter().flat_map(|l| steps(l)) {
+            let step = doc.steps() + 1;
+            doc.run(line).map_err(|e| named(&shown, e.at_step(step)))?;
+        }
+        let dry = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
+        let files = if dry { Vec::new() } else { save(&doc, &path, &shown)? };
+        let image = format!("{}.png", shown.strip_suffix(SUFFIX).unwrap_or(&shown));
+        let (facts, problems) = sheet::facts(&doc);
+        let mut report = json!({
+            "file": shown, "written": !dry, "files": files, "steps": doc.steps(),
+            "picture": facts, "problems": problems,
+            "use": sheet::info(&doc, &image),
+            "next": if problems.is_empty() {
+                "Look at the picture. `use` holds the components for a scene entity."
+            } else {
+                "Fix the problems (keep_steps goes back), then look again."
+            },
+        });
+        let drawn_map = if map.is_empty() { None } else { Some(tilemap(&doc, &map, &image)?) };
+        if let Some((component, _)) = &drawn_map {
+            report["tilemap"] = component.clone();
+        }
+        let mut out = ok(report);
+        let (pic, factor) = enlarged(&doc);
+        let [columns, rows] = sheet::grid(&doc);
+        let what = match (doc.tile(), columns * rows) {
+            (Some(_), n) => format!("its {n} tiles, {columns} in a row"),
+            (None, 1) => "one frame".into(),
+            (None, _) => format!("its {} frames, {columns} in a row", doc.frames()),
+        };
+        let name = image.rsplit('/').next().unwrap_or(&image).to_string();
+        let caption = format!("{name}, {factor} times its size: {what}. The checks are empty.");
+        show(&mut out, &on_checks(&pic), caption)?;
+        if let Some((_, pic)) = drawn_map {
+            show(&mut out, &on_checks(&pic), format!("The map drawn with {name}."))?;
+        }
+        *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Some((path, doc));
+        Ok(out)
+    }
+
+    fn load(
+        &self,
+        root: &Path,
+        path: &Path,
+        shown: &str,
+        text: &str,
+    ) -> Result<DrawDoc, EngineError> {
+        let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((p, d)) = last.as_ref()
+            && p == path
+            && steps(text).eq(steps(&d.to_text()))
+        {
+            return Ok(d.clone());
+        }
+        DrawDoc::from_text(text, Some(loader(root.to_path_buf()))).map_err(|e| named(shown, e))
+    }
+}
+
+/// The `tilemap` component for a map drawn as text, and how it looks.
+fn tilemap(doc: &DrawDoc, rows: &[&str], image: &str) -> Result<(Value, Pic), EngineError> {
+    let Some(t) = doc.tile().filter(|_| sheet::grid(doc) == [4, 4]) else {
+        return Err(EngineError::new("no_tiles", "map", "A map needs the 16 tiles of one ground.")
+            .fix("Make them with `autotile` first (engine_docs drawing)."));
+    };
+    let (w, h, tiles) = tiles::map(rows);
+    if w == 0 || w > MAP || h > MAP {
+        return Err(EngineError::new(
+            "out_of_range",
+            "map",
+            format!("A map is 1 to {MAP} tiles on each side; this is {w} by {h}."),
+        ));
+    }
+    let set = doc.frame(0, 1.0);
+    let mut pic = Pic::new(w * t, h * t);
+    for (i, n) in tiles.iter().enumerate().filter(|(_, n)| **n > 0) {
+        let n = *n as usize - 1;
+        let tile = set.cut(((n % 4) * t) as i32, ((n / 4) * t) as i32, t, t);
+        pic.lay(&tile, [((i % w) * t) as i32, ((i / w) * t) as i32], 1.0, Default::default());
+    }
+    let component = json!({
+        "tileset": image, "grid": { "columns": 4, "rows": 4 }, "tile_size": 1.0,
+        "width": w, "height": h, "tiles": tiles,
+        "solid": (1..=16).collect::<Vec<u32>>(),
+    });
+    Ok((component, fitted(&pic).0))
+}
+
+/// Pixels repeated until the picture is big enough to see, or averaged down.
+fn fitted(p: &Pic) -> (Pic, f32) {
+    let long = p.w.max(p.h).max(1);
+    if long > SHOWN * 2 {
+        let f = SHOWN as f32 / long as f32;
+        let part = |v: usize| ((v as f32 * f).round() as usize).max(1);
+        return (p.scaled(part(p.w), part(p.h)), f);
+    }
+    let f = (SHOWN as f32 / long as f32).round().max(1.0) as usize;
+    (p.scaled(p.w * f, p.h * f), f as f32)
+}
+
+fn enlarged(doc: &DrawDoc) -> (Pic, f32) {
+    let one = sheet::sheet(doc, 1.0);
+    if !doc.is_vector() {
+        return fitted(&one);
+    }
+    // Shapes are drawn again at that size, not enlarged.
+    let f = SHOWN as f32 / one.w.max(one.h).max(1) as f32;
+    (sheet::sheet(doc, f), (f * 10.0).round() / 10.0)
+}
+
+/// On a checkerboard, so empty pixels show as empty.
+fn on_checks(p: &Pic) -> RgbaImage {
+    RgbaImage::from_fn(p.w as u32, p.h as u32, |x, y| {
+        let v = if (x / 8 + y / 8) % 2 == 0 { 120 } else { 140 };
+        let top = p.px[y as usize * p.w + x as usize];
+        Rgba(bhippi_draw::pic::over([v, v, v, 255], top, 1.0, Default::default()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new(name: &str) -> Self {
+            let d = std::env::temp_dir().join(format!("bhippi-draw-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(&d).unwrap();
+            Self(d)
+        }
+    }
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn said(o: &ToolOutput) -> Value {
+        serde_json::from_str(o.content[0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    /// Saves the pictures of an answer when someone wants to look.
+    fn keep(o: &ToolOutput, name: &str) {
+        use base64::Engine as _;
+        let Some(dir) = std::env::var_os("BHIPPI_SHOW") else { return };
+        for (i, c) in o.content.iter().filter(|c| c["type"] == "image").enumerate() {
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(c["data"].as_str().unwrap())
+                .unwrap();
+            std::fs::write(Path::new(&dir).join(format!("{name}-{i}.png")), data).unwrap();
+        }
+    }
+
+    /// G3.22: every example of the docs runs, has no problems, and gives the
+    /// files and components a game loads.
+    #[test]
+    fn the_drawing_docs_work() {
+        let d = Dir::new("docs");
+        let docs = crate::docs::topic("drawing");
+        let tools = DrawTools::default();
+        for name in ["sprite", "ground", "icon"] {
+            let block = docs.split(&format!("```{name}\n")).nth(1).expect(name);
+            let lines: Vec<&str> = block.split("```").next().unwrap().lines().collect();
+            let file = format!("assets/sprites/{name}.draw.txt");
+            let mut args = json!({ "file": file, "commands": lines });
+            if name == "ground" {
+                args["map"] =
+                    json!(["............", "....###.....", "..######...#", "############"]);
+            }
+            let out = tools.call(&d.0, &args).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            keep(&out, name);
+            let r = said(&out);
+            assert_eq!(r["problems"], json!([]), "{name}");
+            let image = image::open(d.0.join(format!("assets/sprites/{name}.png"))).unwrap();
+            assert!(image.width() > 8);
+            assert!(out.content[2]["text"].as_str().unwrap().contains(name));
+            match name {
+                "sprite" => {
+                    let a: bhippi_engine::twod::SpriteAnimation =
+                        serde_json::from_value(r["use"]["sprite-animation"].clone()).unwrap();
+                    use bhippi_engine::world::SceneComponent as _;
+                    a.check().unwrap();
+                    let s: bhippi_engine::twod::Sprite =
+                        serde_json::from_value(r["use"]["sprite"].clone()).unwrap();
+                    s.check().unwrap();
+                    assert!(d.0.join("assets/sprites/sprite.sheet.json").is_file());
+                }
+                "ground" => {
+                    use bhippi_engine::world::SceneComponent as _;
+                    let t: bhippi_engine::twod::Tilemap =
+                        serde_json::from_value(r["tilemap"].clone()).unwrap();
+                    t.check().unwrap();
+                    assert_eq!(t.solid_boxes().len(), 6, "22 tiles joined into few boxes");
+                }
+                _ => assert!(d.0.join("assets/sprites/icon.svg").is_file()),
+            }
+        }
+    }
+
+    /// Steps back, shows without writing, refuses to take over a picture.
+    #[test]
+    fn an_agent_goes_back_and_tries_without_writing() {
+        let d = Dir::new("agent");
+        let t = DrawTools::default();
+        let file = "a.draw.txt";
+        let run = |v: Value| t.call(&d.0, &v);
+        assert_eq!(run(json!({ "file": file })).unwrap_err().code, "missing_file");
+        run(json!({ "file": file, "commands": ["canvas size=[8, 8]", "rect at=[0, 0] size=[8, 8] color=#f00", "clear"] })).unwrap();
+        let r = said(&run(json!({ "file": file, "keep_steps": 2, "dry_run": true })).unwrap());
+        assert_eq!((&r["steps"], &r["written"]), (&json!(2), &json!(false)));
+        let list = || std::fs::read_to_string(d.0.join(file)).unwrap();
+        assert_eq!(list().lines().count(), 3, "nothing was written");
+        let e = run(json!({ "file": file, "keep_steps": 2, "commands": ["rekt"] })).unwrap_err();
+        assert_eq!(e.location, "a.draw.txt: step 3: rekt");
+        assert_eq!(list().lines().count(), 3);
+        run(json!({ "file": file, "keep_steps": 2 })).unwrap();
+        assert_eq!(list().lines().count(), 2);
+        std::fs::write(d.0.join("b.png"), b"mine").unwrap();
+        let e = run(json!({ "file": "b.draw.txt", "commands": ["canvas size=[8, 8]"] }));
+        assert_eq!(e.unwrap_err().code, "file_exists");
+        assert_eq!(run(json!({ "file": "../a.draw.txt" })).unwrap_err().code, "bad_path");
+    }
+
+    /// A 3D model as sprites (G3.21): its feet on the bottom row, every view
+    /// at one scale, and a normal map of the same outline.
+    #[test]
+    fn a_model_becomes_sprites_with_a_normal_map() {
+        let d = Dir::new("model");
+        let library = crate::library::Library::open(None, None);
+        let (pack, item) = library.find("chair").unwrap();
+        crate::library::add(&d.0, pack, item, "chair").unwrap();
+        let t = DrawTools::default();
+        let run = |file: &str, look: &str| {
+            let line =
+                format!("model file=assets/models/chair.glb yaw=35 pitch=25 turn=8 look={look}");
+            let commands = json!(["canvas size=[48, 64]", line]);
+            t.call(&d.0, &json!({ "file": file, "commands": commands })).unwrap()
+        };
+        let color = run("chair.draw.txt", "color");
+        keep(&color, "chair");
+        let r = said(&color);
+        assert_eq!(r["picture"]["frames"], 8);
+        let boxes: Vec<[usize; 4]> = serde_json::from_value(r["picture"]["drawn"].clone()).unwrap();
+        assert!(boxes.iter().any(|b| b[1] + b[3] == 64), "{boxes:?}");
+        assert!(boxes.iter().all(|b| b[3] > 45), "the chair fills its frame: {boxes:?}");
+        let normal = run("chair-normal.draw.txt", "normal");
+        keep(&normal, "chair-normal");
+        assert_eq!(said(&normal)["picture"]["drawn"], r["picture"]["drawn"]);
+        let map = image::open(d.0.join("chair-normal.png")).unwrap().to_rgba8();
+        let mut off = 0;
+        let mut n = 0;
+        for p in map.pixels().filter(|p| p.0[3] == 255) {
+            let v = [0, 1, 2].map(|k| f32::from(p.0[k]) / 127.5 - 1.0);
+            let long = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            n += 1;
+            // Pixels where two faces meet are a mean of both.
+            off += usize::from((long - 1.0).abs() > 0.1 || v[2] < -0.05);
+        }
+        assert!(n > 500 && off * 4 < n, "{off} of {n} are no directions");
+        let none = DrawDoc::from_text(
+            "canvas size=[8, 8]\nmodel file=assets/models/chair.glb clip=walk",
+            Some(loader(d.0.clone())),
+        );
+        assert!(none.unwrap_err().message.contains("no animation"));
+    }
+}

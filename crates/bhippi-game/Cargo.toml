@@ -14,6 +14,8 @@ bhippi-graph.workspace = true
 # Modelling, texturing and the asset gate (G3.14, G3.15).
 bhippi-formats.workspace = true
 bhippi-geom.workspace = true
+# 2D art: draw_run (G3.22).
+bhippi-draw.workspace = true
 bhippi-texture = { path = "../bhippi-texture" }
 serde_json.workspace = true
 serde.workspace = true

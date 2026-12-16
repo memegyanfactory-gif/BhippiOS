@@ -27,13 +27,13 @@ Each line becomes an automated test unless marked *manual*. IDs are `C1…` (G1 
 - [x] C16 Texture export presets (ours, Unreal, Unity, Godot, glTF) write the documented files, channels packing and bit depths; our engine and a glTF viewer load the result (round trip). — `bhippi-texture` `tests/export.rs`; `bhippi-formats` `a_written_glb_reads_back_the_same`; `bhippi-engine` `every_map_of_a_material_shows` (2026-12-16).
 
 ## Tools, asset gate, the agent (G3.13–G3.15, G3.24, G3.35–G3.39)
-- [ ] C17 `model_run`, `paint_run`, `draw_run`, `asset_inspect` and `asset_render` answer in the §6.2 format, return pictures sized for models with a caption, and the same facts as numbers. — done for all but `draw_run` (G3.22): `bhippi-game` `asset_tools::tests`.
+- [x] C17 `model_run`, `paint_run`, `draw_run`, `asset_inspect` and `asset_render` answer in the §6.2 format, return pictures sized for models with a caption, and the same facts as numbers. — 2026-12-16: `bhippi-game` `asset_tools::tests` and `draw_tools::tests`.
 - [x] C18 Asset gate: an asset with a hole, a flipped face, a wrong scale (a 100 m chair), a pivot off the ground, overlapping UVs, a missing texture or a budget overrun fails with the item named; a clean asset passes. — `every_fault_is_named_and_a_clean_asset_passes` (2026-12-16).
 - [ ] C19 `picture_check` reports each of: nothing drawn, too dark, burnt out, subject cut off (edge named), too small, missing-texture pink, blends into the backdrop; and reports no problem on a well-lit, well-framed render on a flat or a graded studio backdrop.
 - [ ] C20 `picture_compare`: the same subject at another size, position and backdrop scores above 95; a different colour or outline scores lower and the worst part is named; sheets are compared view by view; on the owner's two real sheets of 2026-12-13 (scored 1/100 by him) the tool does not score above 60.
 - [ ] C21 Asset acceptance (G3.36): scene or shot work that uses an asset the user has not accepted is refused by the gate with the asset named, when the plan asks for acceptance.
 - [ ] C22 QA level 3: each visual round shows before and after beside the reference, asks the user, and records the answer; the round does not end without it.
-- [ ] C23 Model mode and Paint mode core tools work in the viewport (smoke keys `model-*`, `paint-*`, `draw-*`; *manual* look by the owner, rule 10 of `AGENTS.md`).
+- [ ] C23 Model mode and Paint mode core tools work in the viewport (smoke keys `model-*`, `paint-*`, `draw-*`; *manual* look by the owner, rule 10 of `AGENTS.md`). — `draw-*` done (G3.21); `model-*` and `paint-*` wait for G3.13.
 
 ## Formats (G3.16–G3.19)
 - [x] C24 Alembic reader: every archive in Blender's Alembic test data opens with the right object tree, schemas and counts; truncated and bit-flipped copies of every small archive never panic and never allocate from a size in the file without a bound; HDF5 archives are refused with a clear message. — re-run 2026-12-16: `tests/alembic_corpus.rs`: 10 of 10 archives open, 25,640 damaged copies read without a panic; HDF5: unit test in `bhippi-formats` `alembic`.

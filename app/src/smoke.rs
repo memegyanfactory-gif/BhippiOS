@@ -81,6 +81,8 @@
 //!   `nodes-close`, `nodes-add`, `nodes-terrain`, `nodes-damaged` (the
 //!   Files pane on recipe graphs; `-window` after a name puts the pane in
 //!   its own window; see `workspace/picture_demo.rs`).
+//!   Draw editor (engine plan G3.21): `draw-sprite`, `draw-tiles`,
+//!   `draw-ground`, `draw-shape`, `draw-damaged` (`-window` as above).
 //!   First run (U9.7): `first-run` (no project: the start screen and the
 //!   sidebar's empty state), `first-run-open` (the same with the folders
 //!   shown open, as when pointed at), `first-run-panels` (a project with
@@ -713,6 +715,13 @@ pub fn run(
                             workspace.show_alone_with_tab(&id, "", window, cx);
                         }
                         workspace.demo_nodes(nodes, window, cx);
+                    }
+                    // The Draw editor (engine plan G3.21).
+                    draw if draw.starts_with("draw-") => {
+                        if let Some(id) = workspace.open_chats().1 {
+                            workspace.show_alone_with_tab(&id, "", window, cx);
+                        }
+                        workspace.demo_draw(draw, window, cx);
                     }
                     "chat-image-thumbs" | "image-viewer" => {
                         if let Some(id) = workspace.open_chats().1 {

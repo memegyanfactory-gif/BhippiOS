@@ -24,6 +24,7 @@ members = [
     "crates/bhippi-formats",
     "crates/bhippi-geom",
     "crates/bhippi-texture",
+    "crates/bhippi-draw",
     "crates/bhippi-graph",
     "crates/bhippi-engine",
     "crates/bhippi-governor",
@@ -60,6 +61,7 @@ bhippi-phone = { path = "crates/bhippi-phone" }
 bhippi-mobile = { path = "crates/bhippi-mobile" }
 bhippi-formats = { path = "crates/bhippi-formats" }
 bhippi-geom = { path = "crates/bhippi-geom" }
+bhippi-draw = { path = "crates/bhippi-draw" }
 bhippi-graph = { path = "crates/bhippi-graph" }
 bhippi-engine = { path = "crates/bhippi-engine" }
 bhippi-governor = { path = "crates/bhippi-governor" }

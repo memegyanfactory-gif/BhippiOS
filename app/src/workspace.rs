@@ -10,6 +10,7 @@ mod diff_model;
 mod diff_pane;
 mod diff_search;
 mod dock;
+pub(crate) mod draw_editor;
 mod file_tree;
 mod file_view;
 mod files;

@@ -1,0 +1,555 @@
+//! One command line, such as `rect at=[2, 3] size=[8, 4] color=#e04030`,
+//! read and checked against the list of commands.
+
+use bhippi_geom::CommandError;
+use bhippi_geom::command::did_you_mean;
+
+use crate::pic::Colour;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Number,
+    Count,
+    Switch,
+    Name,
+    /// `#rrggbb`, `#rrggbbaa`, `none`, or a colour the list has named.
+    Colour,
+    Colours,
+    /// `[x, y]`.
+    Point,
+    /// `[x, y, x, y, …]`.
+    Points,
+    /// Pixels as text, rows split by `/`.
+    Rows,
+    /// Text in quotes when it has spaces.
+    Text,
+}
+
+impl Kind {
+    pub fn written(self) -> &'static str {
+        match self {
+            Kind::Number => "a number",
+            Kind::Count => "a whole number, 0 or more",
+            Kind::Switch => "true or false",
+            Kind::Name => "a name without spaces (letters, digits, _ and -)",
+            Kind::Colour => "a colour: #rrggbb, #rrggbbaa, none, or a name from color_define",
+            Kind::Colours => "a list of colours [#rrggbb, …]",
+            Kind::Point => "two numbers [x, y]",
+            Kind::Points => "points [x, y, x, y, …]",
+            Kind::Rows => "rows of one letter a pixel, split by /: .aa./abba",
+            Kind::Text => "text, in \"quotes\" when it has spaces",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Param {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub required: bool,
+    pub about: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Spec {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub params: &'static [Param],
+    /// Also takes `layer`, `frame` and `every`.
+    pub draws: bool,
+}
+
+const fn must(name: &'static str, kind: Kind, about: &'static str) -> Param {
+    Param { name, kind, required: true, about }
+}
+const fn may(name: &'static str, kind: Kind, about: &'static str) -> Param {
+    Param { name, kind, required: false, about }
+}
+const fn spec(name: &'static str, about: &'static str, params: &'static [Param]) -> Spec {
+    Spec { name, about, params, draws: false }
+}
+const fn draw(name: &'static str, about: &'static str, params: &'static [Param]) -> Spec {
+    Spec { name, about, params, draws: true }
+}
+
+/// What every drawing command takes too.
+pub const WHERE: [Param; 3] = [
+    may("layer", Kind::Name, "The layer to draw on (the one chosen with `on`)"),
+    may("frame", Kind::Count, "The frame to draw on, from 0 (the one chosen with `on`)"),
+    may("every", Kind::Switch, "Draw on every frame"),
+];
+
+const AT: Param = must("at", Kind::Point, "Its top left corner");
+const COLOR: Param = must("color", Kind::Colour, "Its colour");
+const FILL: Param = may("color", Kind::Colour, "The colour inside");
+const STROKE: Param = may("stroke", Kind::Colour, "The colour of its outline");
+const WIDTH: Param = may("width", Kind::Number, "Width of the outline (1)");
+const TO: Param = may("to", Kind::Colour, "Fades to this colour");
+const ANGLE: Param = may("angle", Kind::Number, "Where the fade runs: 0 right, 90 down (90)");
+
+/// Every command, in the order the docs list them.
+pub const COMMANDS: &[Spec] = &[
+    spec(
+        "canvas",
+        "Starts the picture. First in every list.",
+        &[
+            must("size", Kind::Point, "Width and height of one frame"),
+            may(
+                "kind",
+                Kind::Name,
+                "pixel (hard pixels) or vector (smooth shapes, any size) (pixel)",
+            ),
+        ],
+    ),
+    spec(
+        "palette",
+        "Sets the colours the picture keeps to; they are named p0, p1 and so on.",
+        &[
+            may("colors", Kind::Colours, "The colours"),
+            may("preset", Kind::Name, "grey4, grey8, pico8 or dusk16"),
+        ],
+    ),
+    spec(
+        "color_define",
+        "Names a colour. A name of one letter can be used in `pixels`.",
+        &[must("name", Kind::Name, "Its name"), COLOR],
+    ),
+    spec(
+        "layer_add",
+        "Adds an empty layer on top and draws on it from here.",
+        &[
+            must("name", Kind::Name, "A name no other layer has"),
+            may("under", Kind::Name, "Put it under this layer instead"),
+        ],
+    ),
+    spec(
+        "layer_set",
+        "Shows, hides, fades, blends or renames a layer.",
+        &[
+            must("layer", Kind::Name, "The layer"),
+            may("visible", Kind::Switch, "Is it shown"),
+            may("opacity", Kind::Number, "0 to 1"),
+            may("blend", Kind::Name, "normal, multiply, screen or add"),
+            may("name", Kind::Name, "Its new name"),
+        ],
+    ),
+    spec(
+        "layer_move",
+        "Moves a layer.",
+        &[
+            must("layer", Kind::Name, "The layer"),
+            must("index", Kind::Count, "Its new place, 0 is the bottom"),
+        ],
+    ),
+    spec("layer_remove", "Removes a layer.", &[must("layer", Kind::Name, "The layer")]),
+    spec(
+        "frame_add",
+        "Adds frames at the end and draws on the first of them from here.",
+        &[
+            may("count", Kind::Count, "How many (1)"),
+            may("copy", Kind::Count, "Start each as a copy of this frame"),
+        ],
+    ),
+    spec("frame_remove", "Removes a frame.", &[must("frame", Kind::Count, "The frame, from 0")]),
+    spec(
+        "clip",
+        "Names a run of frames as an animation.",
+        &[
+            must("name", Kind::Name, "Such as idle, run or jump"),
+            must("from", Kind::Count, "Its first frame"),
+            must("to", Kind::Count, "Its last frame"),
+            may("fps", Kind::Number, "Frames a second (10)"),
+            may("looping", Kind::Switch, "Starts over at its end (true)"),
+        ],
+    ),
+    spec(
+        "on",
+        "Chooses where the next commands draw.",
+        &[may("layer", Kind::Name, "The layer"), may("frame", Kind::Count, "The frame, from 0")],
+    ),
+    draw(
+        "pixels",
+        "Draws pixels from text: . is left alone, _ is cleared, a letter is a colour from color_define.",
+        &[AT, must("rows", Kind::Rows, "Such as .aa./abba")],
+    ),
+    draw("dots", "Colours single pixels.", &[must("points", Kind::Points, "Where"), COLOR]),
+    draw(
+        "line",
+        "Draws a line through points.",
+        &[
+            must("points", Kind::Points, "At least two points"),
+            COLOR,
+            may("width", Kind::Number, "Its width (1)"),
+        ],
+    ),
+    draw(
+        "rect",
+        "Draws a box.",
+        &[
+            AT,
+            must("size", Kind::Point, "Width and height"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+            may("radius", Kind::Number, "Rounds the corners (0)"),
+        ],
+    ),
+    draw(
+        "ellipse",
+        "Draws a circle or an ellipse.",
+        &[
+            must("center", Kind::Point, "Its middle"),
+            must("radius", Kind::Point, "Half its width and height"),
+            FILL,
+            TO,
+            ANGLE,
+            STROKE,
+            WIDTH,
+        ],
+    ),
+    draw(
+        "polygon",
+        "Draws a closed shape through points.",
+        &[must("points", Kind::Points, "At least three points"), FILL, TO, ANGLE, STROKE, WIDTH],
+    ),
+    draw(
+        "path",
+        "Draws an SVG path: M, L, H, V, C, S, Q, T and Z, large letters absolute.",
+        &[must("d", Kind::Text, "Such as \"M 2 8 Q 8 0 14 8 Z\""), FILL, TO, ANGLE, STROKE, WIDTH],
+    ),
+    draw(
+        "fill",
+        "Pours a colour over the pixels of one colour that touch each other. Pixel pictures only.",
+        &[
+            must("at", Kind::Point, "Where it starts"),
+            COLOR,
+            may("tolerance", Kind::Count, "How far colours may differ, 0 to 255 (0)"),
+        ],
+    ),
+    draw(
+        "speckle",
+        "Scatters single pixels over what is drawn. Pixel pictures only.",
+        &[
+            COLOR,
+            may("amount", Kind::Number, "Share of the pixels, 0 to 1 (0.1)"),
+            may("seed", Kind::Count, "Another number, other places (1)"),
+        ],
+    ),
+    draw(
+        "outline",
+        "Draws a line of one pixel round what is drawn. Pixel pictures only.",
+        &[COLOR, may("corners", Kind::Switch, "Also where only corners touch (false)")],
+    ),
+    draw(
+        "recolor",
+        "Changes one colour into another.",
+        &[
+            must("from", Kind::Colour, "The colour to change"),
+            must("to", Kind::Colour, "What it becomes"),
+        ],
+    ),
+    draw("clear", "Empties the layer in this frame.", &[]),
+    draw(
+        "move",
+        "Moves what is drawn.",
+        &[
+            must("by", Kind::Point, "How far right and down"),
+            may(
+                "wrap",
+                Kind::Switch,
+                "What leaves one side comes in at the other: for tiles (false)",
+            ),
+        ],
+    ),
+    draw(
+        "flip",
+        "Mirrors what is drawn in place.",
+        &[must("axis", Kind::Name, "x (left and right change) or y")],
+    ),
+    draw("turn", "Turns what is drawn a quarter to the right. Square pictures only.", &[]),
+    draw("symmetry", "Copies the left half, mirrored, onto the right. Pixel pictures only.", &[]),
+    draw(
+        "image",
+        "Puts in a picture of the project. Pixel pictures only.",
+        &[
+            must("file", Kind::Text, "Such as assets/sprites/hero.png"),
+            may("at", Kind::Point, "Its top left corner ([0, 0])"),
+            may("size", Kind::Point, "Scaled to this (its own size)"),
+            may(
+                "cells",
+                Kind::Point,
+                "Columns and rows of a sheet: each cell goes to the next frame",
+            ),
+        ],
+    ),
+    draw(
+        "model",
+        "Puts in a drawing of a 3D model of the project. Pixel pictures only.",
+        &[
+            must("file", Kind::Text, "Such as assets/models/chair.glb"),
+            may("yaw", Kind::Number, "Turned from the front, in degrees (35)"),
+            may("pitch", Kind::Number, "Seen from above, in degrees (20)"),
+            may("turn", Kind::Count, "This many frames, turned once round"),
+            may("clip", Kind::Text, "This animation, over as many frames as `count`"),
+            may("count", Kind::Count, "Frames of the animation (8)"),
+            may("look", Kind::Name, "color or normal (a normal map for 2D lights) (color)"),
+        ],
+    ),
+    draw(
+        "quantize",
+        "Moves every pixel to the nearest palette colour and makes it solid or empty: cleans up renders and outside pictures.",
+        &[may(
+            "colors",
+            Kind::Count,
+            "Without a palette: pick this many colours and keep them as one (16)",
+        )],
+    ),
+    spec(
+        "tileset",
+        "Says the canvas is a set of tiles: it is cut into these and not into frames.",
+        &[must("tile", Kind::Count, "Width and height of one tile")],
+    ),
+    draw(
+        "autotile",
+        "Makes the 16 tiles of one ground from two drawings. The canvas is 4 by 4 tiles. Tile n (from 0) is used where n = 1 (same ground above) + 2 (right) + 4 (below) + 8 (left).",
+        &[
+            must("base", Kind::Name, "The layer with the inner tile in its top left corner"),
+            must(
+                "edge",
+                Kind::Name,
+                "The layer with what lies on an open top side, in the same corner",
+            ),
+        ],
+    ),
+];
+
+pub(crate) fn error(
+    code: &'static str,
+    location: impl Into<String>,
+    message: impl Into<String>,
+    fix: impl Into<String>,
+) -> CommandError {
+    CommandError {
+        code,
+        location: location.into(),
+        message: message.into(),
+        did_you_mean: Vec::new(),
+        fix: fix.into(),
+    }
+}
+
+/// A line, checked: every parameter is known and written as its kind asks.
+#[derive(Debug)]
+pub(crate) struct Args {
+    pub spec: &'static Spec,
+    values: Vec<(String, String)>,
+}
+
+/// `key=value` pairs; values may be `[…]` or `"…"`.
+fn split(line: &str) -> Result<(String, Vec<(String, String)>), CommandError> {
+    let line = line.trim();
+    let (name, mut rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let mut out = Vec::new();
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return Ok((name.into(), out));
+        }
+        let bad =
+            |m: &str| error("bad_syntax", name, m, "Write key=value pairs, such as size=[16, 16].");
+        let (key, after) = rest.split_once('=').ok_or_else(|| bad("A word stands alone."))?;
+        if key.is_empty() || key.contains(char::is_whitespace) {
+            return Err(bad(&format!("`{key}` is not one key.")));
+        }
+        let (value, next) = match after.chars().next() {
+            Some('[') => {
+                let end = after.find(']').ok_or_else(|| bad("A [ has no ]."))?;
+                (after[1..end].to_string(), &after[end + 1..])
+            }
+            Some('"') => {
+                let end = after[1..].find('"').ok_or_else(|| bad("A quote is not closed."))? + 1;
+                (after[1..end].to_string(), &after[end + 1..])
+            }
+            _ => {
+                let end = after.find(char::is_whitespace).unwrap_or(after.len());
+                (after[..end].to_string(), &after[end..])
+            }
+        };
+        out.push((key.to_string(), value));
+        rest = next;
+    }
+}
+
+fn items(v: &str) -> impl Iterator<Item = &str> {
+    v.split([',', ' ']).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn numbers(v: &str) -> Option<Vec<f32>> {
+    items(v)
+        .map(|n| n.parse::<f32>().ok().filter(|n| n.is_finite() && n.abs() <= 100_000.0))
+        .collect()
+}
+
+fn fits(kind: Kind, v: &str) -> bool {
+    match kind {
+        Kind::Number => numbers(v).is_some_and(|n| n.len() == 1),
+        Kind::Count => v.parse::<u32>().is_ok(),
+        Kind::Switch => matches!(v, "true" | "false"),
+        Kind::Name => {
+            !v.is_empty() && v.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        }
+        Kind::Colour => items(v).count() == 1,
+        Kind::Colours => !v.is_empty(),
+        Kind::Point => numbers(v).is_some_and(|n| n.len() == 2),
+        Kind::Points => numbers(v).is_some_and(|n| n.len() >= 2 && n.len() % 2 == 0),
+        Kind::Rows | Kind::Text => !v.is_empty(),
+    }
+}
+
+impl Args {
+    pub fn read(line: &str) -> Result<Self, CommandError> {
+        let (name, values) = split(line)?;
+        let Some(spec) = COMMANDS.iter().find(|c| c.name == name) else {
+            let mut e = error(
+                "unknown_command",
+                name.as_str(),
+                format!("There is no command `{name}`."),
+                "See engine_docs `drawing` for every command.",
+            );
+            e.did_you_mean = did_you_mean(&name, COMMANDS.iter().map(|c| c.name));
+            return Err(e);
+        };
+        let known: Vec<&Param> =
+            spec.params.iter().chain(WHERE.iter().filter(|_| spec.draws)).collect();
+        for (i, (key, v)) in values.iter().enumerate() {
+            let place = format!("{name}.{key}");
+            let Some(p) = known.iter().find(|p| p.name == key) else {
+                let names: Vec<&str> = known.iter().map(|p| p.name).collect();
+                let mut e = error(
+                    "unknown_parameter",
+                    place,
+                    format!("`{name}` has no `{key}`."),
+                    format!("It takes: {}.", names.join(", ")),
+                );
+                e.did_you_mean = did_you_mean(key, names);
+                return Err(e);
+            };
+            if values[..i].iter().any(|(k, _)| k == key) {
+                return Err(error(
+                    "given_twice",
+                    place,
+                    format!("`{key}` is given twice."),
+                    "Keep one.",
+                ));
+            }
+            if !fits(p.kind, v) {
+                return Err(error(
+                    "wrong_type",
+                    place,
+                    format!("`{key}` must be {}; got `{v}`.", p.kind.written()),
+                    format!("{}: {}.", p.name, p.about),
+                ));
+            }
+        }
+        if let Some(p) =
+            known.iter().find(|p| p.required && !values.iter().any(|(k, _)| k == p.name))
+        {
+            return Err(error(
+                "missing_parameter",
+                format!("{name}.{}", p.name),
+                format!("`{name}` needs `{}`.", p.name),
+                format!("{}: {}; it is {}.", p.name, p.about, p.kind.written()),
+            ));
+        }
+        Ok(Self { spec, values })
+    }
+
+    pub fn place(&self, key: &str) -> String {
+        format!("{}.{key}", self.spec.name)
+    }
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.values.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+    pub fn number(&self, key: &str) -> Option<f32> {
+        self.text(key)?.trim().parse().ok()
+    }
+    pub fn count(&self, key: &str) -> Option<usize> {
+        self.text(key)?.parse().ok()
+    }
+    pub fn switch(&self, key: &str) -> bool {
+        self.text(key) == Some("true")
+    }
+    pub fn point(&self, key: &str) -> Option<[f32; 2]> {
+        match numbers(self.text(key)?)?[..] {
+            [x, y] => Some([x, y]),
+            _ => None,
+        }
+    }
+    pub fn points(&self, key: &str) -> Vec<[f32; 2]> {
+        let all = self.text(key).and_then(numbers).unwrap_or_default();
+        all.as_chunks::<2>().0.to_vec()
+    }
+    pub fn list(&self, key: &str) -> Vec<&str> {
+        self.text(key).map(|v| items(v).collect()).unwrap_or_default()
+    }
+    /// A number that must lie between two others.
+    pub fn within(&self, key: &str, lo: f32, hi: f32, or: f32) -> Result<f32, CommandError> {
+        let v = self.number(key).unwrap_or(or);
+        if (lo..=hi).contains(&v) {
+            return Ok(v);
+        }
+        Err(error(
+            "out_of_range",
+            self.place(key),
+            format!("`{key}` is {v}; it goes from {lo} to {hi}."),
+            format!("Give a number from {lo} to {hi}."),
+        ))
+    }
+    /// One of a list of names.
+    pub fn pick<'n>(&self, key: &str, known: &[&'n str]) -> Result<Option<&'n str>, CommandError> {
+        let Some(w) = self.text(key) else { return Ok(None) };
+        if let Some(n) = known.iter().find(|n| **n == w) {
+            return Ok(Some(n));
+        }
+        let mut e = error(
+            "unknown_name",
+            self.place(key),
+            format!("There is no {key} `{w}`."),
+            format!("Use one of: {}.", known.join(", ")),
+        );
+        e.did_you_mean = did_you_mean(w, known.iter().copied());
+        Err(e)
+    }
+}
+
+/// `#rgb`, `#rrggbb`, `#rrggbbaa` or `none`.
+pub fn hex(v: &str) -> Option<Colour> {
+    if v == "none" {
+        return Some([0; 4]);
+    }
+    let h = v.strip_prefix('#')?;
+    if !h.is_ascii() {
+        return None;
+    }
+    let two = |i: usize| u8::from_str_radix(h.get(i..i + 2)?, 16).ok();
+    match h.len() {
+        3 => {
+            let one = |i: usize| u8::from_str_radix(h.get(i..i + 1)?, 16).ok().map(|v| v * 17);
+            Some([one(0)?, one(1)?, one(2)?, 255])
+        }
+        6 => Some([two(0)?, two(2)?, two(4)?, 255]),
+        8 => Some([two(0)?, two(2)?, two(4)?, two(6)?]),
+        _ => None,
+    }
+}
+
+/// A colour as it is written.
+pub fn hex_of(c: Colour) -> String {
+    match c {
+        [_, _, _, 0] => "none".into(),
+        [r, g, b, 255] => format!("#{r:02x}{g:02x}{b:02x}"),
+        [r, g, b, a] => format!("#{r:02x}{g:02x}{b:02x}{a:02x}"),
+    }
+}

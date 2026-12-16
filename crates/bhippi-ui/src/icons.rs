@@ -193,10 +193,22 @@ pub enum Icon {
     Arrange,
     /// Scattered dots: points on a surface.
     Scatter,
+    /// An eraser (the Draw editor).
+    Eraser,
+    /// A slanted line.
+    Line,
+    /// A tipped bucket with a drop: pour a colour.
+    Bucket,
+    /// A pipette: take a colour.
+    Pipette,
+    /// Four arrows: move something.
+    Move,
+    /// Two circles over each other: the frame before under this one.
+    Onion,
 }
 
 impl Icon {
-    pub const ALL: [Self; 131] = [
+    pub const ALL: [Self; 137] = [
         Self::Plus,
         Self::Search,
         Self::ChevronDown,
@@ -328,6 +340,12 @@ impl Icon {
         Self::Redo,
         Self::Arrange,
         Self::Scatter,
+        Self::Eraser,
+        Self::Line,
+        Self::Bucket,
+        Self::Pipette,
+        Self::Move,
+        Self::Onion,
     ];
 
     /// File name inside the `icons/` asset folder.
@@ -464,6 +482,12 @@ impl Icon {
             Self::Redo => "redo",
             Self::Arrange => "arrange",
             Self::Scatter => "scatter",
+            Self::Eraser => "eraser",
+            Self::Line => "line",
+            Self::Bucket => "bucket",
+            Self::Pipette => "pipette",
+            Self::Move => "move",
+            Self::Onion => "onion",
         }
     }
 
@@ -789,6 +813,20 @@ impl Icon {
             Self::Arrange => {
                 r#"<rect x="3" y="4" width="7" height="5" rx="1"/><rect x="3" y="15" width="7" height="5" rx="1"/><rect x="14" y="4" width="7" height="5" rx="1"/><rect x="14" y="15" width="7" height="5" rx="1"/>"#
             }
+            Self::Eraser => {
+                r#"<path d="m7 20-3.6-3.6a2 2 0 0 1 0-2.8L13 4a2 2 0 0 1 2.8 0l4.6 4.6a2 2 0 0 1 0 2.8L11.8 20"/><path d="M7 20h13"/><path d="m8.5 8.5 7.5 7.5"/>"#
+            }
+            Self::Line => r#"<path d="M5 19 19 5"/>"#,
+            Self::Bucket => {
+                r#"<path d="m18.5 11-7.8-7.8-7.4 7.4a2 2 0 0 0 0 2.8l5 5a2 2 0 0 0 2.8 0Z"/><path d="m5 2 5 5"/><path d="M2.8 12.5H17"/><path d="M21.5 19a1.9 1.9 0 1 1-3.8 0c0-1.5 1.9-3.5 1.9-3.5s1.9 2 1.9 3.5Z"/>"#
+            }
+            Self::Pipette => {
+                r#"<path d="m3 21 1-1h3l9-9"/><path d="M4 20v-3l9-9"/><path d="m14.5 6 3.2-3.2a2.2 2.2 0 0 1 3.5 3.5L18 9.5l.5.5a1.8 1.8 0 0 1-3 2.5L11.5 9A1.8 1.8 0 0 1 14 6Z"/>"#
+            }
+            Self::Move => {
+                r#"<path d="M12 3v18"/><path d="M3 12h18"/><path d="m9 6 3-3 3 3"/><path d="m9 18 3 3 3-3"/><path d="m6 9-3 3 3 3"/><path d="m18 9 3 3-3 3"/>"#
+            }
+            Self::Onion => r#"<circle cx="9" cy="12" r="6"/><circle cx="15" cy="12" r="6"/>"#,
             Self::Scatter => {
                 r#"<circle cx="6" cy="17" r="1.5"/><circle cx="11" cy="10" r="1.5"/><circle cx="18" cy="14" r="1.5"/><circle cx="16" cy="5" r="1.5"/><circle cx="5" cy="6" r="1.5"/><circle cx="13" cy="19" r="1.5"/>"#
             }

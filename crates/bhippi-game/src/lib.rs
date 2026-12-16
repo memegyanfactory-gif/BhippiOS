@@ -6,6 +6,7 @@ pub mod asset_gate;
 mod asset_tools;
 pub mod bench;
 pub mod docs;
+pub mod draw_tools;
 pub mod export;
 pub mod gate;
 mod graph_tools;

@@ -5,7 +5,7 @@
 
 /// For chats outside a game's folder.
 pub const ONE_LINE: &str = "To make a game, call game_status first: Bhippi's game tools plan, build and test it with you. \
-     Look in library_search for ready 3D assets; make others with model_run and paint_run (read engine_docs modelling and texturing first). \
+     Look in library_search for ready 3D assets; make others with model_run and paint_run, and 2D art with draw_run (read engine_docs modelling, texturing and drawing first). \
      Before showing any render (from any program), run picture_check on it; when there is a \
      reference picture, picture_compare them and show the user that sheet.";
 
@@ -24,8 +24,8 @@ approves them they are locked and you may not edit them.
 game_phase_check passes; fix what it lists inside the phase.
 5. When the user changes their mind, amend the plan first (game_plan_amend), then the game. When \
 blocked, record it with game_blocker and move to the next independent task.
-6. Look for props and materials with library_search first. Make other 3D assets with model_run and paint_run (engine_docs modelling, texturing), not with your own \
-scripts; pass the gate in asset_inspect before a scene uses them.
+6. Look for props and materials with library_search first. Make other 3D assets with model_run and paint_run (engine_docs modelling, texturing), and 2D art with draw_run (drawing), not with your \
+own scripts; pass the gate in asset_inspect before a scene uses them.
 7. Check behaviour with game_run (and game_screenshot to look); a test that also passes with no \
 input proves nothing.";
 

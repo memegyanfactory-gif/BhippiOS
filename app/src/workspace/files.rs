@@ -48,6 +48,8 @@ pub enum ShownView {
     Picture(Entity<super::image_view::ImageView>),
     /// A node graph (engine plan G3.31).
     Graph(Entity<super::node_editor::NodeEditor>),
+    /// A picture made of commands (engine plan G3.21).
+    Drawing(Entity<super::draw_editor::DrawEditor>),
 }
 
 impl ShownView {
@@ -56,6 +58,7 @@ impl ShownView {
             Self::Model(v) => v.clone().into_any_element(),
             Self::Picture(v) => v.clone().into_any_element(),
             Self::Graph(v) => v.clone().into_any_element(),
+            Self::Drawing(v) => v.clone().into_any_element(),
         }
     }
 
@@ -296,7 +299,8 @@ impl Workspace {
             bhippi_ui::file_cards::FileKind::of(path) == bhippi_ui::file_cards::FileKind::Model3D;
         let picture = bhippi_formats::picture::is_picture_file(Path::new(path));
         let graph = bhippi_graph::file::is_graph_file(Path::new(path));
-        if model || picture || graph {
+        let drawing = bhippi_draw::is_draw_file(Path::new(path));
+        if model || picture || graph || drawing {
             for folder in ancestors(path) {
                 self.browser.open_dirs.insert(folder);
             }
@@ -305,6 +309,11 @@ impl Workspace {
                 let file = abs.clone();
                 let view = if graph {
                     ShownView::Graph(cx.new(|cx| super::node_editor::NodeEditor::new(file, cx)))
+                } else if drawing {
+                    let root = dir.clone();
+                    ShownView::Drawing(
+                        cx.new(|cx| super::draw_editor::DrawEditor::new(file, root, cx)),
+                    )
                 } else if model {
                     ShownView::Model(cx.new(|cx| super::model_view::ModelView::new(file, cx)))
                 } else {
@@ -734,7 +743,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
         let (copy, reveal) = (model.abs.clone(), model.abs.clone());
         let picture = model.view.is_picture();
         let graph = matches!(model.view, ShownView::Graph(_));
-        let kind = if picture {
+        let drawing = matches!(model.view, ShownView::Drawing(_));
+        let kind = if picture || drawing {
             bhippi_ui::file_cards::FileKind::Image
         } else {
             bhippi_ui::file_cards::FileKind::Model3D
@@ -784,7 +794,7 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
                             .child(folder),
                     ),
             )
-            .when(svg || graph, |d| {
+            .when(svg || graph || drawing, |d| {
                 d.child(
                     bhippi_ui::kit::icon_button_sm("files-model-text", Icon::Code, theme)
                         .tooltip(bhippi_ui::kit::tooltip("Open as text"))
@@ -827,6 +837,8 @@ error: could not compile `demo` (bin \"demo\") due to 1 previous error; 2 warnin
             .child(div().flex().flex_col().flex_1().min_h_0().min_w_0().child(model.view.element()))
             .child(if graph {
                 super::file_view::graph_hint(theme)
+            } else if drawing {
+                super::file_view::draw_hint(theme)
             } else if picture {
                 super::file_view::picture_hint(theme)
             } else {

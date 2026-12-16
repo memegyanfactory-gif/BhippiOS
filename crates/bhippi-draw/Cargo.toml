@@ -1,0 +1,15 @@
+[package]
+name = "bhippi-draw"
+description = "2D art for the creation suite (engine plan G3.21, G3.22): pixel and vector pictures with layers, frames, palettes and tilesets as lists of commands, sprite sheets and SVG. No UI, no GPU."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The error shape of every command list.
+bhippi-geom.workspace = true
+# Fills and strokes of paths; already in the app (resvg). BSD-3-Clause.
+tiny-skia = "0.11"
+png = "0.18"
+serde_json.workspace = true

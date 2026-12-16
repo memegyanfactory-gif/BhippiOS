@@ -11,7 +11,7 @@ struct Frame {
     sh: array<vec4<f32>, 9>,
     params: vec4<f32>,      // x exposure, y env rotation (radians), z matte (1/0), w max env lod
     shadow: vec4<f32>,      // xyz centre, w radius
-    flags: vec4<f32>,       // x UV checker (1/0)
+    flags: vec4<f32>,       // x UV checker (1/0), y show normals (1/0)
     light_view_proj: mat4x4<f32>, // the key light's shadow-map projection
     key: vec4<f32>,         // xyz towards the key light, w shadow strength
 };
@@ -165,8 +165,19 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     let occlusion = textureSample(occlusion_tex, base_smp, i.uv).r;
     let glow = textureSample(emissive_tex, base_smp, i.uv).rgb * material.emissive.rgb;
     let smooth_n = n;
-    if (material.params.w > 0.0 && frame.params.z < 0.5 && !checker) {
+    if (material.params.w > 0.0 && (frame.params.z < 0.5 || frame.flags.y > 0.5) && !checker) {
         n = bumped(n, i.world, i.uv, textureSample(normal_tex, base_smp, i.uv).xyz, material.params.w);
+    }
+    if (frame.flags.y > 0.5) {
+        // Seen from the camera: its right and up are rows of the projection.
+        let m = frame.view_proj;
+        let right = normalize(vec3<f32>(m[0].x, m[1].x, m[2].x));
+        let up = normalize(vec3<f32>(m[0].y, m[1].y, m[2].y));
+        let c = vec3<f32>(dot(n, right), dot(n, up), dot(n, cross(right, up))) * 0.5 + 0.5;
+        // The target stores sRGB; a normal map is plain numbers.
+        let low = c / 12.92;
+        let high = pow((c + 0.055) / 1.055, vec3<f32>(2.4));
+        return vec4<f32>(select(high, low, c <= vec3<f32>(0.04045)), 1.0);
     }
     let v = normalize(frame.camera.xyz - i.world);
     let rot = frame.params.y;

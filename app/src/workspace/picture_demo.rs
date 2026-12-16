@@ -101,4 +101,42 @@ impl Workspace {
             self.pop_out(super::PaneTab::Files, cx);
         }
     }
+
+    /// Smoke: the Draw editor (engine plan G3.21) in the Files pane on the
+    /// examples of the drawing docs: `draw-sprite` (layers, frames, a clip),
+    /// `draw-tiles` (a ground beside its own copies), `draw-ground` (the 16
+    /// tiles), `draw-shape` (a vector picture), `draw-damaged`.
+    pub fn demo_draw(&mut self, show: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let what = show.trim_start_matches("draw-");
+        let (what, window_too) = match what.strip_suffix("-window") {
+            Some(w) => (w, true),
+            None => (what, false),
+        };
+        let path = self.data_dir.join("smoke-draw").join(format!("{what}.draw.txt"));
+        let docs = bhippi_game::docs::topic("drawing");
+        let example = |name: &str| {
+            let start = format!("```{name}\n");
+            let text = docs.split(&start).nth(1).and_then(|t| t.split("```").next());
+            text.unwrap_or_default().to_string()
+        };
+        let text = match what {
+            "shape" => example("icon"),
+            "ground" => example("ground"),
+            "tiles" => {
+                let ground = example("ground").replace("size=[64, 64]", "size=[16, 16]");
+                ground.split("layer_add").next().unwrap_or_default().to_string()
+            }
+            "damaged" => example("sprite").replacen("rect", "rekt", 1),
+            _ => example("sprite"),
+        };
+        let _ = std::fs::create_dir_all(self.data_dir.join("smoke-draw"));
+        let _ = std::fs::write(&path, text);
+        self.smoke_open_in_editor(&path.to_string_lossy(), window, cx);
+        if let Some(ShownModel { view: ShownView::Drawing(view), .. }) = &self.browser.model {
+            view.update(cx, |v, cx| v.demo(what, cx));
+        }
+        if window_too {
+            self.pop_out(super::PaneTab::Files, cx);
+        }
+    }
 }

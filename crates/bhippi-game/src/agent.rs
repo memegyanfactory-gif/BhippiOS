@@ -50,6 +50,8 @@ pub struct GameTools {
     graphs: crate::graph_tools::GraphTools,
     /// `model_run`, `paint_run`, `asset_inspect` and `asset_render`.
     assets: crate::asset_tools::AssetTools,
+    /// `draw_run`.
+    drawings: crate::draw_tools::DrawTools,
     /// The user's own library, for every project.
     library: Option<PathBuf>,
 }
@@ -57,7 +59,7 @@ pub struct GameTools {
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 36] = [
+const NAMES: [&str; 37] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -91,6 +93,7 @@ const NAMES: [&str; 36] = [
     "paint_run",
     "asset_inspect",
     "asset_render",
+    "draw_run",
     "library_search",
     "library_add",
     "library_save",
@@ -145,6 +148,7 @@ impl GameTools {
             unattended: false,
             graphs: Default::default(),
             assets: Default::default(),
+            drawings: Default::default(),
             library: None,
         }
     }
@@ -474,6 +478,9 @@ impl GameTools {
         }
         if matches!(name, "model_run" | "paint_run" | "asset_inspect" | "asset_render") {
             return self.assets.call(&root, name, args);
+        }
+        if name == "draw_run" {
+            return self.drawings.call(&root, args);
         }
         if name.starts_with("library_") {
             return crate::library::call(self.library.as_deref(), &root, name, args);
@@ -1020,6 +1027,7 @@ impl ToolSet for GameTools {
         let mut defs = Self::definitions();
         defs.extend(crate::graph_tools::definitions());
         defs.extend(crate::asset_tools::definitions());
+        defs.extend(crate::draw_tools::definitions());
         defs.extend(crate::library::definitions());
         if self.unattended {
             defs.push(tool(
