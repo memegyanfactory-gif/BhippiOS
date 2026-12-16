@@ -195,6 +195,7 @@ struct Face {
 /// A polygon mesh.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Mesh {
+    pub rig: crate::rig::Rig,
     verts: Vec<Vert>,
     halfs: Vec<Half>,
     edge_alive: Vec<bool>,

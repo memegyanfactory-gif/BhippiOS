@@ -254,11 +254,18 @@ impl Asset {
 
     fn glb(&self, name: &str) -> Result<Vec<u8>, String> {
         let mut out = GlbAsset { name: name.into(), ..GlbAsset::default() };
+        let rig = &self.mesh.rig;
+        let mut binding = bhippi_formats::glb::Binding::default();
+        for b in rig.bones() {
+            let [x, y, z] = b.head;
+            binding.bones.push((b.name.clone(), b.parent, [x, z, -y]));
+        }
         let painted = self.set();
         let mut seen = std::collections::HashMap::new();
         for t in surface(&self.mesh, painted.map(|p| p.0), SMOOTH) {
             for k in 0..3 {
                 let key = (
+                    rig.weights(t.vertices[k]).map(|_| t.vertices[k]),
                     t.pos[k].map(f32::to_bits),
                     t.normal[k].map(f32::to_bits),
                     t.uv[k].map(f32::to_bits),
@@ -266,6 +273,16 @@ impl Asset {
                 let next = out.positions.len() as u32;
                 let i = *seen.entry(key).or_insert(next);
                 if i == next {
+                    if let Some(row) = rig.weights(t.vertices[k]) {
+                        let mut joints = [0; 4];
+                        let mut weights = [0.; 4];
+                        for (slot, &(id, w)) in row.iter().enumerate() {
+                            joints[slot] = id as u16;
+                            weights[slot] = w;
+                        }
+                        binding.joints.push(joints);
+                        binding.weights.push(weights);
+                    }
                     out.positions.push(t.pos[k]);
                     out.normals.push(t.normal[k]);
                     if painted.is_some() {
@@ -287,7 +304,7 @@ impl Asset {
                 transparent: any(Channel::Opacity, |v| v < 0.995),
             });
         }
-        bhippi_formats::glb::write(&out)
+        bhippi_formats::glb::write_bound(&out, &binding)
     }
 
     /// One picture a view, side by side, all at one scale.
@@ -1072,6 +1089,55 @@ mod tests {
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rig_glb_preserves_joint_hierarchy_and_weights_at_seams() {
+        let dir = Dir::new("rig");
+        let path = dir.0.join("rig.glb");
+        let commands = "bhippi-commands 1
+box position=[0,0,1] size=[1,1,2]
+bone index=0 label=base parent=0 head=[0,0,0] tail=[0,0,1]
+bone index=1 label=tip parent=1 head=[0,0,1] tail=[0,0,2]
+bind_weights";
+        let data = glb_of("rig", commands.into(), String::new(), String::new()).unwrap();
+        std::fs::write(&path, data).unwrap();
+        let model = bhippi_formats::read(&path).unwrap();
+        let skin = model.meshes[0].skin.as_ref().unwrap();
+        assert_eq!(skin.bones.len(), 2);
+        assert_eq!(model.bones[skin.bones[1]].parent, Some(skin.bones[0]));
+        assert_eq!(skin.weights.len(), skin.bind_positions.len());
+        assert!(skin.weights.len() >= 8);
+        for w in &skin.weights {
+            assert!((w.iter().sum::<f32>() - 1.).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn heat_binding_covers_both_base_humans() {
+        let commands = "bhippi-commands 1
+bone index=0 label=torso parent=0 head=[0,0,0.85] tail=[0,0,1.45]
+bone index=1 label=head parent=1 head=[0,0,1.45] tail=[0,0,1.75]
+bone index=2 label=arm.L parent=1 head=[0.15,0,1.4] tail=[0.55,0,1.0]
+mirror_bone index=2 label=arm.R parent=1
+bone index=4 label=leg.L parent=1 head=[0.1,0,0.85] tail=[0.1,0,0.05]
+mirror_bone index=4 label=leg.R parent=1
+bind_weights";
+        for gender in ["female", "male"] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("library/base-human-{gender}.base.txt"));
+            let mesh = Mesh::from_text(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let history = History::from_text(mesh, commands).unwrap();
+            let mesh = history.mesh();
+            let mut used = [false; 6];
+            for v in mesh.vertices() {
+                let row = mesh.rig.weights(v).unwrap();
+                assert!((1..=4).contains(&row.len()));
+                assert!((row.iter().map(|p| p.1).sum::<f32>() - 1.).abs() < 1e-5);
+                used[row[0].0] = true;
+            }
+            assert!(used.into_iter().all(|x| x));
         }
     }
 

@@ -63,7 +63,16 @@ impl Binary {
 }
 
 /// The asset as a `.glb` file. The same asset always gives the same bytes.
+#[derive(Default)]
+pub struct Binding {
+    pub bones: Vec<(String, Option<usize>, [f32; 3])>,
+    pub joints: Vec<[u16; 4]>,
+    pub weights: Vec<[f32; 4]>,
+}
 pub fn write(asset: &GlbAsset) -> Result<Vec<u8>, String> {
+    write_bound(asset, &Binding::default())
+}
+pub fn write_bound(asset: &GlbAsset, skin: &Binding) -> Result<Vec<u8>, String> {
     let n = asset.positions.len();
     if n == 0 || asset.indices.is_empty() {
         return Err("the mesh has no faces".into());
@@ -112,6 +121,56 @@ pub fn write(asset: &GlbAsset) -> Result<Vec<u8>, String> {
         "scenes": [{ "nodes": [0] }],
         "nodes": [{ "name": asset.name, "mesh": 0 }],
     });
+    if !skin.joints.is_empty() || !skin.weights.is_empty() {
+        if skin.joints.len() != n
+            || skin.weights.len() != n
+            || skin.joints.iter().flatten().any(|&j| j as usize >= skin.bones.len())
+            || skin.weights.iter().any(|w| {
+                w.iter().any(|x| !x.is_finite() || *x < 0.)
+                    || (w.iter().sum::<f32>() - 1.).abs() > 1e-5
+            })
+        {
+            return Err("Invalid vertex binding".into());
+        }
+        let mut nodes = vec![json!({"mesh":0,"skin":0,"name":asset.name})];
+        let mut roots = vec![0];
+        let mut children = vec![Vec::new(); skin.bones.len()];
+        let mut matrices = vec![];
+        for (i, (name, parent, head)) in skin.bones.iter().enumerate() {
+            if !head.iter().all(|x| x.is_finite()) {
+                return Err("Invalid joint".into());
+            }
+            let mut offset = *head;
+            if let Some(p) = *parent {
+                if p >= i {
+                    return Err("Invalid joint parent".into());
+                }
+                children[p].push(i + 1);
+                offset = std::array::from_fn(|k| head[k] - skin.bones[p].2[k]);
+            } else {
+                roots.push(i + 1);
+            }
+            nodes.push(json!({"name":name,"translation":offset}));
+            let [x, y, z] = *head;
+            for value in [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., -x, -y, -z, 1.] {
+                matrices.extend(value.to_le_bytes());
+            }
+        }
+        for (i, list) in children.iter().enumerate() {
+            if !list.is_empty() {
+                nodes[i + 1]["children"] = json!(list);
+            }
+        }
+        root["nodes"] = json!(nodes);
+        root["scenes"][0]["nodes"] = json!(roots);
+        root["skins"] = json!([{"joints":(1..=skin.bones.len()).collect::<Vec<_>>(),"inverseBindMatrices":accessors.len()}]);
+        accessors.push(json!({"bufferView":bin.add(&matrices,None),"componentType":5126,"type":"MAT4","count":skin.bones.len()}));
+        let bytes: Vec<_> = skin.joints.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
+        attributes["JOINTS_0"] = json!(accessors.len());
+        accessors.push(json!({"bufferView":bin.add(&bytes,Some(34962)),"componentType":5123,"type":"VEC4","count":n}));
+        attributes["WEIGHTS_0"] = json!(accessors.len());
+        accessors.push(json!({"bufferView":bin.floats(&skin.weights),"componentType":5126,"type":"VEC4","count":n}));
+    }
     let mut material = json!({
         "name": asset.name,
         "pbrMetallicRoughness": {

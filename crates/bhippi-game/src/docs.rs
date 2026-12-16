@@ -111,6 +111,13 @@ const MODELLING: &str = "\
 
 An asset is assets/models/<name>.model.txt, a list of commands; model_run edits it and writes
 <name>.glb beside it, which scenes use: mesh { model: assets/models/<name>.glb }.
+Rig after finishing geometry. Use bone with consecutive indices from 0. Repeat an index to move or rename it. Set parent=0 for a root or parent=1 for the first bone. Use single-word labels. Adding or moving bones clears weights. Run bind_weights before painting or exporting. Example after modelling a symmetric body:
+bone index=0 label=spine parent=0 head=[0,0,0.9] tail=[0,0,1.5]
+bone index=1 label=arm.L parent=1 head=[0.2,0,1.5] tail=[0.6,0,1.5]
+mirror_bone index=1 label=arm.R parent=1
+bind_weights
+Paint by vertex id with paint_weight, smooth_weights or mirror_weights. Mirroring requires an exact X reflection of the vertex and bone endpoints.
+
 Units are metres. While modelling Z is up, the ground is z = 0 and the front faces -Y. (The .glb is Y up.)
 
 Work in this order, looking at the picture after each call:
@@ -457,7 +464,7 @@ pub fn topic(name: &str) -> String {
         "graphs" => GRAPHS.to_string(),
         "modelling" | "modeling" => {
             let mut out = MODELLING.to_string();
-            for c in bhippi_geom::COMMANDS {
+            for c in bhippi_geom::command::all_commands() {
                 let takes: Vec<String> =
                     c.params.iter().map(|p| format!("{}: {}", p.name, p.about)).collect();
                 out.push_str(&format!("- {}: {}", c.name, c.about));
@@ -580,7 +587,7 @@ mod tests {
     #[test]
     fn every_asset_command_is_documented() {
         let (m, t) = (topic("modelling"), topic("texturing"));
-        for c in bhippi_geom::COMMANDS {
+        for c in bhippi_geom::command::all_commands() {
             assert!(m.contains(&format!("\n- {}: ", c.name)), "{}", c.name);
         }
         for c in bhippi_texture::command::COMMANDS {

@@ -126,6 +126,7 @@ pub enum Kind {
     /// Positions one after another: `[x, y, z, x, y, z]`.
     Points,
     /// Pairs one after another: `[a, b, a, b]`.
+    Label,
     Pairs,
 }
 
@@ -144,6 +145,7 @@ impl Kind {
             Kind::Edges => "a list of edge ids [a, b, …]",
             Kind::Axis => "an axis: x, y or z",
             Kind::Points => "positions in one flat list [x, y, z, x, y, z, …]",
+            Kind::Label => "a bone name using letters, numbers, dash, dot or underscore",
             Kind::Pairs => "pairs in one flat list [a, b, a, b, …]",
         }
     }
@@ -167,6 +169,59 @@ pub struct Spec {
 
 const fn p(name: &'static str, kind: Kind, about: &'static str) -> Param {
     Param { name, kind, about }
+}
+
+/// Rig operations use the same parser and history as geometry, but require
+/// a finished mesh and, for paint operations, an existing binding.
+pub const RIG_COMMANDS: &[Spec] = &[
+    Spec {
+        name: "bone",
+        about: "Set or append a bone by zero-based index. Parent is one-based, zero for root. Finish geometry first.",
+        params: &[
+            p("index", Kind::Count, "index"),
+            p("label", Kind::Label, "label"),
+            p("parent", Kind::Count, "parent"),
+            p("head", Kind::Point, "head"),
+            p("tail", Kind::Point, "tail"),
+        ],
+    },
+    Spec {
+        name: "mirror_bone",
+        about: "Append a bone reflected across X. Parent is one-based, zero for root.",
+        params: &[
+            p("index", Kind::Count, "index"),
+            p("label", Kind::Label, "label"),
+            p("parent", Kind::Count, "parent"),
+        ],
+    },
+    Spec {
+        name: "bind_weights",
+        about: "Compute heat weights for all vertices. Replaces painted weights.",
+        params: &[],
+    },
+    Spec {
+        name: "paint_weight",
+        about: "Add a signed influence from -1 to 1 and normalize.",
+        params: &[
+            p("vertex", Kind::Count, "vertex"),
+            p("index", Kind::Count, "index"),
+            p("delta", Kind::Number, "delta"),
+        ],
+    },
+    Spec {
+        name: "smooth_weights",
+        about: "Average influences of adjacent vertices.",
+        params: &[p("vertex", Kind::Count, "vertex")],
+    },
+    Spec {
+        name: "mirror_weights",
+        about: "Copy influences to the opposite X vertex.",
+        params: &[p("vertex", Kind::Count, "vertex")],
+    },
+];
+
+pub fn all_commands() -> impl Iterator<Item = &'static Spec> {
+    COMMANDS.iter().chain(RIG_COMMANDS)
 }
 
 /// Every command, in the order the docs list them.
@@ -462,7 +517,7 @@ pub const COMMANDS: &[Spec] = &[
 
 /// The command with this name.
 pub fn spec(name: &str) -> Option<&'static Spec> {
-    COMMANDS.iter().find(|s| s.name == name)
+    all_commands().find(|s| s.name == name)
 }
 
 // ----- text -----
@@ -576,6 +631,12 @@ pub enum Command {
     MoveFaces { faces: Vec<FaceId>, by: [f32; 3] },
     TurnFaces { faces: Vec<FaceId>, axis: Axis, degrees: f32 },
     ScaleFaces { faces: Vec<FaceId>, factor: [f32; 3] },
+    Bone { index: u32, label: String, parent: u32, head: [f32; 3], tail: [f32; 3] },
+    MirrorBone { index: u32, label: String, parent: u32 },
+    BindWeights {},
+    PaintWeight { vertex: u32, index: u32, delta: f32 },
+    SmoothWeights { vertex: u32 },
+    MirrorWeights { vertex: u32 },
     Subdivide { levels: u32 },
     Union,
     CutBox { position: [f32; 3], size: [f32; 3] },
@@ -713,6 +774,18 @@ impl Args<'_> {
         }
     }
 
+    fn label(&self) -> Result<String, CommandError> {
+        match self.value("label") {
+            Value::Word(s)
+                if !s.is_empty()
+                    && s.len() <= 128
+                    && s.chars().all(|c| c.is_alphanumeric() || "._-".contains(c)) =>
+            {
+                Ok(s.clone())
+            }
+            _ => Err(self.wrong_type("label", Kind::Label, "invalid name")),
+        }
+    }
     fn axis(&self, param: &str) -> Result<Axis, CommandError> {
         match self.value(param) {
             Value::Word(w) => Axis::parse(w).ok_or_else(|| self.wrong_type(param, Kind::Axis, w)),
@@ -889,6 +962,31 @@ impl fmt::Display for Command {
                 f.write_str(" factor=")?;
                 write_point(f, factor)
             }
+            Command::Bone { index, label, parent, head, tail } => {
+                write!(f, " index={index} label={label} parent={parent}")?;
+                write!(f, " head=")?;
+                write_point(f, head)?;
+                write!(f, " tail=")?;
+                write_point(f, tail)?;
+                Ok(())
+            }
+            Command::MirrorBone { index, label, parent } => {
+                write!(f, " index={index} label={label} parent={parent}")?;
+                Ok(())
+            }
+            Command::BindWeights {} => Ok(()),
+            Command::PaintWeight { vertex, index, delta } => {
+                write!(f, " vertex={vertex} index={index} delta={delta}")?;
+                Ok(())
+            }
+            Command::SmoothWeights { vertex } => {
+                write!(f, " vertex={vertex}")?;
+                Ok(())
+            }
+            Command::MirrorWeights { vertex } => {
+                write!(f, " vertex={vertex}")?;
+                Ok(())
+            }
             Command::Subdivide { levels } => write!(f, " levels={levels}"),
             Command::Union => Ok(()),
             Command::CutCylinder { position, axis, radius, depth, segments } => {
@@ -991,6 +1089,12 @@ impl Command {
             Command::MoveFaces { .. } => "move_faces",
             Command::TurnFaces { .. } => "turn_faces",
             Command::ScaleFaces { .. } => "scale_faces",
+            Command::Bone { .. } => "bone",
+            Command::MirrorBone { .. } => "mirror_bone",
+            Command::BindWeights { .. } => "bind_weights",
+            Command::PaintWeight { .. } => "paint_weight",
+            Command::SmoothWeights { .. } => "smooth_weights",
+            Command::MirrorWeights { .. } => "mirror_weights",
             Command::Subdivide { .. } => "subdivide",
             Command::Union => "union",
             Command::CutBox { .. } => "cut_box",
@@ -1012,7 +1116,7 @@ impl Command {
                 format!("`{}`", call.name),
                 format!("There is no command `{}`.", call.name),
             )
-            .suggest(did_you_mean(&call.name, COMMANDS.iter().map(|s| s.name)))
+            .suggest(did_you_mean(&call.name, all_commands().map(|s| s.name)))
             .fix("Use one of the commands the docs list."));
         };
         for (i, (key, _)) in call.args.iter().enumerate() {
@@ -1161,6 +1265,26 @@ impl Command {
                 faces: a.ids("faces", Kind::Faces)?.into_iter().map(FaceId).collect(),
                 factor: a.point("factor")?,
             },
+            "bone" => Command::Bone {
+                index: a.count("index")?,
+                label: a.label()?,
+                parent: a.count("parent")?,
+                head: a.point("head")?,
+                tail: a.point("tail")?,
+            },
+            "mirror_bone" => Command::MirrorBone {
+                index: a.count("index")?,
+                label: a.label()?,
+                parent: a.count("parent")?,
+            },
+            "bind_weights" => Command::BindWeights {},
+            "paint_weight" => Command::PaintWeight {
+                vertex: a.count("vertex")?,
+                index: a.count("index")?,
+                delta: a.number("delta")?,
+            },
+            "smooth_weights" => Command::SmoothWeights { vertex: a.count("vertex")? },
+            "mirror_weights" => Command::MirrorWeights { vertex: a.count("vertex")? },
             "subdivide" => Command::Subdivide { levels: a.count("levels")? },
             "union" => Command::Union,
             "cut_box" => Command::CutBox { position: a.point("position")?, size: a.point("size")? },
@@ -1300,6 +1424,48 @@ impl Command {
 
     /// Runs the command. On an error the mesh is unchanged.
     pub fn apply(&self, mesh: &mut Mesh) -> Result<Change, CommandError> {
+        let mut rig = std::mem::take(&mut mesh.rig);
+        let result = match self {
+            Command::Bone { index, label, parent, head, tail } => Some(rig.set(
+                *index as usize,
+                crate::rig::Bone {
+                    name: label.clone(),
+                    parent: parent.checked_sub(1).map(|p| p as usize),
+                    head: *head,
+                    tail: *tail,
+                },
+            )),
+            Command::MirrorBone { index, label, parent } => Some(rig.mirror_bone(
+                *index as usize,
+                label.clone(),
+                parent.checked_sub(1).map(|p| p as usize),
+            )),
+            Command::BindWeights {} => Some(rig.bind(mesh)),
+            Command::PaintWeight { vertex, index, delta } => {
+                Some(rig.paint(VertexId(*vertex), *index as usize, *delta))
+            }
+            Command::SmoothWeights { vertex } => Some(rig.smooth(mesh, VertexId(*vertex))),
+            Command::MirrorWeights { vertex } => Some(rig.mirror_weights(mesh, VertexId(*vertex))),
+            _ => None,
+        };
+        mesh.rig = rig;
+        if let Some(r) = result {
+            r.map_err(|e| CommandError::new("rig", self.name(), e))?;
+            let counts = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
+            return Ok(Change {
+                vertices: (counts.0, counts.0),
+                edges: (counts.1, counts.1),
+                faces: (counts.2, counts.2),
+                ..Change::default()
+            });
+        }
+        if !mesh.rig.bones().is_empty() {
+            return Err(CommandError::new(
+                "rig",
+                self.name(),
+                "Edit geometry before the first bone in history.",
+            ));
+        }
         if let Some(result) = self.model(mesh) {
             let before = (mesh.vertex_count(), mesh.edge_count(), mesh.face_count());
             let out = result.map_err(|e| {
@@ -1483,6 +1649,18 @@ mod tests {
             Command::MoveFaces { faces: vec![FaceId(1), FaceId(2)], by: [0.1, 0.0, -1.5] },
             Command::TurnFaces { faces: vec![FaceId(1)], axis: Axis::X, degrees: 90.0 },
             Command::ScaleFaces { faces: vec![FaceId(1)], factor: [0.5, 0.5, 1.0] },
+            Command::Bone {
+                index: 0,
+                label: "arm".into(),
+                parent: 0,
+                head: [0.; 3],
+                tail: [1.; 3],
+            },
+            Command::MirrorBone { index: 0, label: "arm".into(), parent: 0 },
+            Command::BindWeights {},
+            Command::PaintWeight { vertex: 0, index: 0, delta: 0.5 },
+            Command::SmoothWeights { vertex: 0 },
+            Command::MirrorWeights { vertex: 0 },
             Command::Subdivide { levels: 2 },
             Command::Union,
             Command::CutBox { position: [0.0; 3], size: [0.1, 0.2, 0.3] },
@@ -1495,7 +1673,7 @@ mod tests {
             },
         ];
         // One of each: a new command without a test here fails this line.
-        assert_eq!(all.len(), COMMANDS.len());
+        assert_eq!(all.len(), all_commands().count());
         for c in all {
             let text = c.to_string();
             let back = Command::parse(&text).unwrap_or_else(|e| panic!("{text}: {e}"));

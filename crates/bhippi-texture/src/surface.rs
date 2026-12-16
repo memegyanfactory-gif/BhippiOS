@@ -135,6 +135,7 @@ pub fn corner_normals(mesh: &Mesh, degrees: f32) -> Vec<Vec<V3>> {
 /// One triangle of a mesh with everything a texel needs.
 #[derive(Debug, Clone, Copy)]
 pub struct SurfaceTri {
+    pub vertices: [bhippi_geom::VertexId; 3],
     pub face: FaceId,
     pub pos: [V3; 3],
     /// Shading normals (smooth up to the smoothing angle).
@@ -188,9 +189,11 @@ pub fn surface(mesh: &Mesh, uv: Option<&UvMap>, smooth_angle: f32) -> Vec<Surfac
             },
             None => None,
         };
+        let vertices: Vec<_> = mesh.face_vertices(f).collect();
         for c in triangulate(&p) {
             let normal = c.map(|k| normals[f.index()][k]);
             out.push(SurfaceTri {
+                vertices: c.map(|k| vertices[k]),
                 face: f,
                 pos: c.map(|k| p[k]),
                 normal,

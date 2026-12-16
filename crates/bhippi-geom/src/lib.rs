@@ -14,6 +14,7 @@ pub mod modifier;
 pub mod ops;
 pub mod polys;
 pub mod primitive;
+pub mod rig;
 pub mod text;
 
 pub use command::{COMMANDS, Call, Change, Command, CommandError, Kind, Param, Spec, Value};
