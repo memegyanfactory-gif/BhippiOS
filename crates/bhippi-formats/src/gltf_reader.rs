@@ -386,8 +386,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
     let mut colors = Vec::new();
     for m in arr(&doc.json, "materials") {
         let color = material_color(m);
-        let image = color.texture.and_then(|t| texture_image(&doc, t));
-        let slot = image.and_then(|img| {
+        let mut load = |out: &mut Model, img: usize| {
             // Decoded later (`Model::decode_textures`), several at a time.
             *image_slot.entry(img).or_insert_with(|| match doc.image_bytes(img) {
                 Ok(bytes) => {
@@ -398,7 +397,27 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
                     None
                 }
             })
-        });
+        };
+        let slot =
+            color.texture.and_then(|t| texture_image(&doc, t)).and_then(|img| load(&mut out, img));
+        // The other maps, when they use the same UVs as the colour (a mesh
+        // here has one set).
+        let mut map = |info: Option<&Value>, what: &str| {
+            let source = color_source([1.0; 4], info);
+            let img = texture_image(&doc, source.texture?)?;
+            if color.texture.is_some() && source.tex_coord != color.tex_coord {
+                out.warnings.push(format!("the {what} map uses other UVs and is not shown"));
+                return None;
+            }
+            load(&mut out, img)
+        };
+        let metal_rough = map(
+            m.get("pbrMetallicRoughness").and_then(|p| p.get("metallicRoughnessTexture")),
+            "roughness",
+        );
+        let occlusion = map(m.get("occlusionTexture"), "occlusion");
+        let normal = map(m.get("normalTexture"), "normal");
+        let glow = map(m.get("emissiveTexture"), "emissive");
         let pbr = m.get("pbrMetallicRoughness");
         out.materials.push(Material {
             name: m.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
@@ -407,6 +426,11 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
             metallic: pbr.map_or(0.0, |p| num(p, "metallicFactor", 1.0)),
             roughness: pbr.map_or(0.6, |p| num(p, "roughnessFactor", 1.0)),
             emissive: floats(m, "emissiveFactor", [0.0; 3]),
+            metal_rough_texture: metal_rough,
+            occlusion_texture: occlusion,
+            normal_texture: normal,
+            normal_scale: m.get("normalTexture").map_or(1.0, |n| num(n, "scale", 1.0)),
+            emissive_texture: glow,
         });
         colors.push(color);
     }

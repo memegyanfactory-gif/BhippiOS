@@ -70,10 +70,142 @@ layer), then foliage (scatter with slope_max and height limits; instance of cros
 `recipe: ground` and `recipe: terrain` in graph_run start from a finished example.
 A layer stack is a chain of `layer` nodes: base at the bottom, each layer's fill and mask linked in.";
 
+/// Topic `modelling`: the files, the order of work, a worked prop. The
+/// command list is added from the commands themselves.
+const MODELLING: &str = "\
+# Modelling 3D assets
+
+An asset is assets/models/<name>.model.txt, a list of commands; model_run edits it and writes
+<name>.glb beside it, which scenes use: mesh { shape: { type: model, file: assets/models/<name>.glb } }.
+Units are metres. While modelling Z is up, the ground is z = 0 and the front faces -Y. (The .glb is Y up.)
+
+Work in this order, looking at the picture after each call:
+1. Size first. Know the real size (a chair is 0.45 m to the seat, 0.9 m in all) and write it in the
+   plan: content { name, kind, source: make, file, size_m: [across, up, deep], triangles }.
+2. Block out with whole parts: box, cylinder, pipe, lathe, sphere. Stand it on z = 0, centred on x = y = 0.
+3. `union` parts that poke into each other, so no faces hide inside. Let them overlap by a few
+   millimetres: parts that only touch do not join.
+4. Shape: cut_box and cut_cylinder for holes and notches, extrude and inset for panels, bevel for edges
+   that catch light. Get ids from asset_inspect { faces: \"+z\" }.
+5. Check with asset_render { turnaround: true } and picture_compare against the reference.
+
+Ids: adding a part, moving, turning and scaling keep every id, and new_faces names the new part.
+Commands that rebuild the mesh (extrude, bevel, cuts, union, mirror, …) renumber: look again before
+using ids. keep_steps: n goes back to step n.
+
+A chair, whole (model_run, 0.45 x 0.94 x 0.45 m):
+```model
+cylinder position=[0.19, 0.19, 0.22] radius=0.02 depth=0.44 segments=12
+mirror axis=x merge=0.0001
+mirror axis=y merge=0.0001
+box position=[0, 0, 0.45] size=[0.45, 0.45, 0.04]
+box position=[-0.19, 0.2, 0.69] size=[0.035, 0.03, 0.5]
+box position=[0.19, 0.2, 0.69] size=[0.035, 0.03, 0.5]
+box position=[0, 0.2, 0.88] size=[0.41, 0.025, 0.1]
+box position=[0, 0.2, 0.7] size=[0.41, 0.02, 0.06]
+union
+```
+
+What the checks say, and the fix:
+- hole: an open border. `fill edge=…` closes it; or it is a sheet (leaf, cloth): say open: true in the plan.
+- flipped_face: a face looks inwards. `flip` turns the whole mesh; a part mirrored by scale_faces
+  with one negative factor is inside out.
+- poking_through, self_intersection: parts cross. Use union, or move them apart.
+- zero_area_face: corners in one place. merge_by_distance distance=0.0001.
+- stray_vertex: remove_vertex.
+- wrong_scale: 1 unit is 1 m. scale_faces every face, or redo the sizes.
+- pivot_off_ground: the lowest point is not at z = 0. move_faces every face by the difference; things that
+  hang or spin: pivot: any or center in the plan.
+- over_budget: fewer segments, or no subdivide.
+
+Commands (one a line; lists are flat):
+";
+
+/// Topic `texturing`.
+const TEXTURING: &str = "\
+# Texturing 3D assets
+
+<name>.paint.txt beside the model is a list of commands; paint_run edits it and puts the maps into
+<name>.glb. It runs again when the mesh changes, so paint follows the model.
+
+Order: uv_unwrap, then bake (smart masks read it), then layers from the base up. Each layer has a
+colour, roughness, metallic; a mask says where it shows. Colours are display (sRGB), 0 to 1. Real surfaces are not one flat
+value: vary colour and roughness with a grunge mask, wear edges, gather dirt in corners.
+Metal is metallic=1 or 0, never between; nothing is pure black or white.
+
+Every recipe starts with:
+```start
+uv_unwrap resolution=1024
+bake resolution=512 curvature_radius=0.006
+```
+curvature_radius is how wide worn edges are, in metres: 3 to 8 mm on furniture and tools, 2 to 5 cm on
+buildings and rocks. Left out it is 2.5 % of the model, which covers thin parts whole.
+Metal, painted and worn (the bare metal shows at the edges):
+```metal
+layer_add_fill name=paint base_color=[0.16, 0.3, 0.42] roughness=0.45
+layer_add_fill name=faded base_color=[0.22, 0.36, 0.47] roughness=0.6
+mask_generator layer=faded kind=grunge amount=0.45 softness=0.4 scale=5
+layer_add_fill name=bare base_color=[0.66, 0.65, 0.63] metallic=1 roughness=0.32
+mask_generator layer=bare kind=edge_wear amount=0.45 noise_scale=24 noise_strength=0.5
+layer_add_fill name=grime base_color=[0.1, 0.08, 0.06] roughness=0.9
+mask_generator layer=grime kind=dirt amount=0.3 softness=0.3
+```
+Wood, oiled (worn paler at the edges):
+```wood
+layer_add_fill name=wood base_color=[0.45, 0.28, 0.16] roughness=0.55
+layer_add_fill name=dark base_color=[0.33, 0.19, 0.1] roughness=0.65
+mask_generator layer=dark kind=grunge amount=0.5 softness=0.45 scale=9
+layer_add_fill name=worn base_color=[0.64, 0.46, 0.3] roughness=0.7
+mask_generator layer=worn kind=edge_wear amount=0.4 noise_scale=20 noise_strength=0.4
+layer_add_fill name=crevices base_color=[0.14, 0.08, 0.05] roughness=0.85
+mask_generator layer=crevices kind=dirt amount=0.35 softness=0.3
+```
+Stone, with dust on top:
+```stone
+layer_add_fill name=stone base_color=[0.46, 0.44, 0.41] roughness=0.88
+layer_add_fill name=patches base_color=[0.35, 0.34, 0.33] roughness=0.95
+mask_generator layer=patches kind=grunge amount=0.5 softness=0.35 scale=7
+layer_add_fill name=chipped base_color=[0.62, 0.6, 0.56] roughness=0.8
+mask_generator layer=chipped kind=edge_wear amount=0.5 noise_scale=14 noise_strength=0.6
+layer_add_fill name=dust base_color=[0.6, 0.56, 0.48] roughness=1
+mask_generator layer=dust kind=dust amount=0.35 softness=0.4
+```
+Fabric (no shine, faded where it is rubbed):
+```fabric
+layer_add_fill name=cloth base_color=[0.3, 0.12, 0.14] roughness=0.95
+layer_add_fill name=faded base_color=[0.4, 0.2, 0.2] roughness=1
+mask_generator layer=faded kind=grunge amount=0.5 softness=0.5 scale=12
+layer_add_fill name=rubbed base_color=[0.5, 0.3, 0.29] roughness=1
+mask_generator layer=rubbed kind=edge_wear amount=0.35 softness=0.3
+layer_add_fill name=folds base_color=[0.16, 0.06, 0.08] roughness=1
+mask_generator layer=folds kind=dirt amount=0.4 softness=0.4
+```
+Skin (soft red where it is thin, darker in folds):
+```skin
+layer_add_fill name=skin base_color=[0.74, 0.54, 0.44] roughness=0.5
+layer_add_fill name=blotches base_color=[0.7, 0.45, 0.37] roughness=0.55
+mask_generator layer=blotches kind=grunge amount=0.45 softness=0.5 scale=6
+layer_add_fill name=thin base_color=[0.8, 0.4, 0.33] roughness=0.45
+mask_generator layer=thin kind=thickness level=0.2 softness=0.3
+layer_set layer=thin opacity=0.4
+layer_add_fill name=folds base_color=[0.5, 0.29, 0.23] roughness=0.6
+mask_generator layer=folds kind=dirt amount=0.35 softness=0.4
+```
+Or start from a finished material: material_apply name=rusty_iron (also worn_plastic, dusty_stone, polished_gold, rubber).
+
+Messages and fixes:
+- no_bake: a mask needs `bake` earlier in the list. Changing UVs clears the bake: bake again after it.
+- overlapping_uvs: uv_unwrap again. Stretch over 2: lower angle_limit, or give seams.
+- texels_per_metre far apart, or under 256 on a hero prop: raise resolution, or give texel_density.
+- Dust on the sides or under it: `up` is [0, 1, 0], Y up like the .glb.
+
+Commands (parameters in round brackets may be left out):
+";
+
 const INDEX: &str = "\
 engine_docs topics: components (every component), <component name> (its JSON schema), files,
 scripts (the script API as TypeScript), plan (the plan.json schema), scene, ui, game (file schemas),
-recipes, graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
+recipes, modelling and texturing (3D assets with model_run and paint_run), graphs (node graphs), nodes (every node type), <node type>. Read the schema before writing a component; errors name the field and the fix.";
 
 fn generator() -> SchemaGenerator {
     SchemaGenerator::new(SchemaSettings::draft2020_12())
@@ -166,6 +298,31 @@ pub fn topic(name: &str) -> String {
             out
         }
         "graphs" => GRAPHS.to_string(),
+        "modelling" | "modeling" => {
+            let mut out = MODELLING.to_string();
+            for c in bhippi_geom::COMMANDS {
+                let takes: Vec<String> =
+                    c.params.iter().map(|p| format!("{}: {}", p.name, p.about)).collect();
+                out.push_str(&format!("- {}: {}", c.name, c.about));
+                if !takes.is_empty() {
+                    out.push_str(&format!(" ({})", takes.join("; ")));
+                }
+                out.push('\n');
+            }
+            out
+        }
+        "texturing" => {
+            let mut out = TEXTURING.to_string();
+            for c in bhippi_texture::command::COMMANDS {
+                out.push_str(&format!("- {}: {}\n", c.name, c.about));
+                for p in c.params {
+                    let name =
+                        if p.required { p.name.to_string() } else { format!("({})", p.name) };
+                    out.push_str(&format!("    {name}: {}\n", p.about));
+                }
+            }
+            out
+        }
         "nodes" => bhippi_graph::docs_markdown(),
         "plan" => pretty(&schema(FileKind::Plan, &registry)),
         "scene" => pretty(&schema(FileKind::Scene, &registry)),
@@ -191,6 +348,8 @@ pub fn topic(name: &str) -> String {
                 "recipes",
                 "graphs",
                 "nodes",
+                "modelling",
+                "texturing",
             ]);
             known.extend(bhippi_graph::specs().iter().map(|s| s.kind));
             let near = bhippi_engine::world::did_you_mean(other, known.iter().copied());
@@ -202,9 +361,34 @@ pub fn topic(name: &str) -> String {
     }
 }
 
+/// The lines of a worked example in a topic, by the word after its fence.
+#[cfg(test)]
+pub(crate) fn example(topic: &str, name: &str) -> Vec<String> {
+    topic
+        .lines()
+        .skip_while(|l| *l != format!("```{name}"))
+        .skip(1)
+        .take_while(|l| *l != "```")
+        .map(str::to_string)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// G3.14: every modelling and texturing command is in the docs.
+    #[test]
+    fn every_asset_command_is_documented() {
+        let (m, t) = (topic("modelling"), topic("texturing"));
+        for c in bhippi_geom::COMMANDS {
+            assert!(m.contains(&format!("\n- {}: ", c.name)), "{}", c.name);
+        }
+        for c in bhippi_texture::command::COMMANDS {
+            assert!(t.contains(&format!("\n- {}: ", c.name)), "{}", c.name);
+        }
+        assert!(topic("texturng").contains("Did you mean \"texturing\""));
+    }
 
     #[test]
     fn every_component_has_a_schema_topic() {

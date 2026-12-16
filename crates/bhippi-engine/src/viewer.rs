@@ -289,6 +289,7 @@ struct LineUniform {
 struct MaterialUniform {
     base_color: [f32; 4],
     params: [f32; 4],
+    emissive: [f32; 4],
 }
 
 impl Viewer {
@@ -374,7 +375,15 @@ impl Viewer {
         });
         let material_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("material"),
-            entries: &[uniform(0, wgpu::ShaderStages::FRAGMENT), texture(1), sampler_entry(2)],
+            entries: &[
+                uniform(0, wgpu::ShaderStages::FRAGMENT),
+                texture(1),
+                sampler_entry(2),
+                texture(3),
+                texture(4),
+                texture(5),
+                texture(6),
+            ],
         });
         let line_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("lines"),
@@ -742,12 +751,28 @@ impl Viewer {
             anisotropy_clamp: 8,
             ..Default::default()
         });
-        let textures: Vec<wgpu::TextureView> = model
-            .textures
-            .iter()
-            .map(|t| self.upload_texture(t.width, t.height, &t.rgba))
-            .collect();
-        let white = self.upload_texture(1, 1, &[255, 255, 255, 255]);
+        // Colours are sRGB, the other maps linear: a picture used as both
+        // is uploaded as both.
+        let mut uploaded: std::collections::HashMap<(usize, bool), wgpu::TextureView> =
+            Default::default();
+        for m in &model.materials {
+            for (slot, colour) in [
+                (m.base_color_texture, true),
+                (m.emissive_texture, true),
+                (m.metal_rough_texture, false),
+                (m.occlusion_texture, false),
+                (m.normal_texture, false),
+            ] {
+                if let Some(i) = slot
+                    && let Some(t) = model.textures.get(i)
+                {
+                    uploaded
+                        .entry((i, colour))
+                        .or_insert_with(|| self.upload_texture(t.width, t.height, &t.rgba, colour));
+                }
+            }
+        }
+        let white = self.upload_texture(1, 1, &[255, 255, 255, 255], false);
         let mut materials: Vec<bhippi_formats::Material> = model.materials.clone();
         // Meshes without a material: a neutral matte clay.
         materials.push(bhippi_formats::Material {
@@ -757,10 +782,21 @@ impl Viewer {
         self.materials = materials
             .iter()
             .map(|m| {
-                let tex = m.base_color_texture.and_then(|i| textures.get(i));
+                let map = |slot: Option<usize>, colour| {
+                    let found = slot.and_then(|i| uploaded.get(&(i, colour)));
+                    wgpu::BindingResource::TextureView(found.unwrap_or(&white))
+                };
+                let tex = m.base_color_texture.and_then(|i| uploaded.get(&(i, true)));
+                let bump = m.normal_texture.filter(|i| uploaded.contains_key(&(*i, false)));
                 let uniform = MaterialUniform {
                     base_color: m.base_color,
-                    params: [m.metallic, m.roughness, if tex.is_some() { 1.0 } else { 0.0 }, 0.0],
+                    params: [
+                        m.metallic,
+                        m.roughness,
+                        if tex.is_some() { 1.0 } else { 0.0 },
+                        bump.map_or(0.0, |_| m.normal_scale),
+                    ],
+                    emissive: [m.emissive[0], m.emissive[1], m.emissive[2], 0.0],
                 };
                 let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("material"),
@@ -779,6 +815,19 @@ impl Viewer {
                         wgpu::BindGroupEntry {
                             binding: 2,
                             resource: wgpu::BindingResource::Sampler(&tex_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: map(m.metal_rough_texture, false),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 4,
+                            resource: map(m.occlusion_texture, false),
+                        },
+                        wgpu::BindGroupEntry { binding: 5, resource: map(m.normal_texture, false) },
+                        wgpu::BindGroupEntry {
+                            binding: 6,
+                            resource: map(m.emissive_texture, true),
                         },
                     ],
                 })
@@ -1012,56 +1061,14 @@ impl Viewer {
         self.built_lines = Some(key);
     }
 
-    fn upload_texture(&self, width: u32, height: u32, rgba: &[u8]) -> wgpu::TextureView {
-        // CPU mip chain (box filter) so distant textures do not shimmer.
-        let mut levels: Vec<(u32, u32, Vec<u8>)> = vec![(width, height, rgba.to_vec())];
-        while let Some((w, h, data)) = levels.last().filter(|(w, h, _)| *w > 1 || *h > 1) {
-            let (nw, nh) = ((*w / 2).max(1), (*h / 2).max(1));
-            let mut next = vec![0u8; (nw * nh * 4) as usize];
-            for y in 0..nh {
-                for x in 0..nw {
-                    for c in 0..4 {
-                        let mut sum = 0u32;
-                        for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                            let sx = (x * 2 + dx).min(w - 1);
-                            let sy = (y * 2 + dy).min(h - 1);
-                            sum += u32::from(data[((sy * w + sx) * 4 + c) as usize]);
-                        }
-                        next[((y * nw + x) * 4 + c) as usize] = (sum / 4) as u8;
-                    }
-                }
-            }
-            levels.push((nw, nh, next));
-        }
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("base colour"),
-            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
-            mip_level_count: levels.len() as u32,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        for (mip, (w, h, data)) in levels.iter().enumerate() {
-            self.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &tex,
-                    mip_level: mip as u32,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                data,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(w * 4),
-                    rows_per_image: Some(*h),
-                },
-                wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
-            );
-        }
-        tex.create_view(&Default::default())
+    fn upload_texture(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        colour: bool,
+    ) -> wgpu::TextureView {
+        upload_mipped(&self.device, &self.queue, width, height, rgba, colour)
     }
 
     fn targets(&mut self, w: u32, h: u32) -> &Targets {
@@ -1366,6 +1373,70 @@ fn vertices_of(
             uv: m.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
         })
         .collect()
+}
+
+/// A texture with its chain of half-size copies; `colour` is sRGB.
+pub(crate) fn upload_mipped(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    width: u32,
+    height: u32,
+    rgba: &[u8],
+    colour: bool,
+) -> wgpu::TextureView {
+    // CPU mip chain (box filter) so distant textures do not shimmer.
+    let mut levels: Vec<(u32, u32, Vec<u8>)> = vec![(width, height, rgba.to_vec())];
+    while let Some((w, h, data)) = levels.last().filter(|(w, h, _)| *w > 1 || *h > 1) {
+        let (nw, nh) = ((*w / 2).max(1), (*h / 2).max(1));
+        let mut next = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let mut sum = 0u32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let sx = (x * 2 + dx).min(w - 1);
+                        let sy = (y * 2 + dy).min(h - 1);
+                        sum += u32::from(data[((sy * w + sx) * 4 + c) as usize]);
+                    }
+                    next[((y * nw + x) * 4 + c) as usize] = (sum / 4) as u8;
+                }
+            }
+        }
+        levels.push((nw, nh, next));
+    }
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("material map"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: if colour {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        },
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    for (mip, (w, h, data)) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: mip as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 4),
+                rows_per_image: Some(*h),
+            },
+            wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+        );
+    }
+    tex.create_view(&Default::default())
 }
 
 /// The baked HDRI for a built-in name, from the app's assets.

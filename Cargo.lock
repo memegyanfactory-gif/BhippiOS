@@ -934,9 +934,12 @@ version = "0.1.31"
 dependencies = [
  "base64 0.22.1",
  "bhippi-engine",
+ "bhippi-formats",
+ "bhippi-geom",
  "bhippi-governor",
  "bhippi-graph",
  "bhippi-mcp",
+ "bhippi-texture",
  "flate2",
  "image",
  "schemars",

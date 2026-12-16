@@ -549,31 +549,11 @@ pub fn report(mesh: &Mesh, map: &UvMap) -> UvReport {
             dmax = dmax.max(d);
         }
     }
-    // Overlaps: grid over the square.
-    // Cells the size of the middle triangle, so crowded UVs stay quick.
-    let mut areas: Vec<f32> = tris.iter().map(|t| area2(t.uv[0], t.uv[1], t.uv[2]).abs()).collect();
-    areas.sort_by(f32::total_cmp);
-    let middle = areas.get(areas.len() / 2).copied().unwrap_or(1.0);
-    let cell = (middle.sqrt() * 2.0).clamp(1e-5, 1.0);
-    let mut grid = Grid::new(cell);
-    let mut owner = Vec::with_capacity(tris.len());
-    let mut overlapping = 0;
-    for t in &tris {
-        let mut seen = std::collections::HashSet::new();
-        grid.overlapping(&t.uv, 1e-7, |i| {
-            if owner[i as usize] != t.face && seen.insert(i) {
-                overlapping += 1;
-            }
-            false
-        });
-        grid.insert(t.uv);
-        owner.push(t.face);
-    }
     UvReport {
         charts: map.chart_count,
         triangles: tris.len(),
         flipped,
-        overlapping,
+        overlapping: overlapping_pairs(&tris, usize::MAX),
         max_stretch,
         mean_stretch: if sum_area > 0.0 { sum_stretch / sum_area } else { 1.0 },
         density_min: if dmin == f32::MAX { 0.0 } else { dmin },
@@ -581,6 +561,35 @@ pub fn report(mesh: &Mesh, map: &UvMap) -> UvReport {
         coverage,
         outside,
     }
+}
+
+/// Pairs of UV triangles of different faces that overlap, counted up to
+/// `most` (and then no further).
+pub fn overlapping_pairs(tris: &[UvTri], most: usize) -> usize {
+    // A grid over the square, with cells the size of the middle triangle,
+    // so crowded UVs stay quick.
+    let mut areas: Vec<f32> = tris.iter().map(|t| area2(t.uv[0], t.uv[1], t.uv[2]).abs()).collect();
+    areas.sort_by(f32::total_cmp);
+    let middle = areas.get(areas.len() / 2).copied().unwrap_or(1.0);
+    let cell = (middle.sqrt() * 2.0).clamp(1e-5, 1.0);
+    let mut grid = Grid::new(cell);
+    let mut owner = Vec::with_capacity(tris.len());
+    let mut overlapping = 0;
+    for t in tris {
+        let mut seen = std::collections::HashSet::new();
+        grid.overlapping(&t.uv, 1e-7, |i| {
+            if owner[i as usize] != t.face && seen.insert(i) {
+                overlapping += 1;
+            }
+            overlapping >= most
+        });
+        if overlapping >= most {
+            break;
+        }
+        grid.insert(t.uv);
+        owner.push(t.face);
+    }
+    overlapping
 }
 
 /// A checker texture for judging stretch and density by eye: `cells` × `cells`

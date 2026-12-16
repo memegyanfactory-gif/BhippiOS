@@ -2,6 +2,8 @@
 //! by the app's Game pane and by agent tools alike.
 
 pub mod agent;
+pub mod asset_gate;
+mod asset_tools;
 pub mod bench;
 pub mod docs;
 pub mod export;

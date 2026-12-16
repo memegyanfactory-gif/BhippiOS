@@ -6,6 +6,7 @@
 pub mod alembic;
 pub mod blend;
 pub mod fbx;
+pub mod glb;
 mod gltf_reader;
 pub mod hdri;
 mod model;
@@ -26,8 +27,8 @@ pub use model::{Bone, Clip, Material, Mesh, Model, Skin, Stats, Texture, Track};
 /// Names the readers' current behaviour. Change it whenever a reader's
 /// output for the same file changes (a fix or a new feature), so caches of
 /// read models (the app's model cache) never serve an older result.
-pub const READERS_TAG: &str =
-    "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11+obj-faces-2026-12-16";
+pub const READERS_TAG: &str = "usd-primitives-and-own-transform-2026-12-10+picture-textures-2026-12-11+obj-faces-2026-12-16\
+     +material-maps-2026-12-16";
 
 /// File extensions the viewer opens (lower case, without the dot).
 pub const EXTENSIONS: &[&str] = &[

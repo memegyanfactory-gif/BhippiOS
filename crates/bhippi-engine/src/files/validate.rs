@@ -91,9 +91,17 @@ pub(crate) fn walk(root: &Path) -> Vec<String> {
 /// The name part to check (without the folder and the kind's suffix).
 fn stem_of(path: &str) -> (&str, &str) {
     let file = path.rsplit('/').next().unwrap_or(path);
-    for suffix in
-        [".scene.json", ".prefab.json", ".ui.json", ".mat.json", ".graph.json", ".test.ts", ".d.ts"]
-    {
+    for suffix in [
+        ".scene.json",
+        ".prefab.json",
+        ".ui.json",
+        ".mat.json",
+        ".graph.json",
+        ".test.ts",
+        ".d.ts",
+        ".model.txt",
+        ".paint.txt",
+    ] {
         if let Some(stem) = file.strip_suffix(suffix) {
             return (stem, suffix);
         }
@@ -355,6 +363,11 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
     }
     // Unused assets.
     for path in files.iter().filter(|p| p.starts_with("assets/")) {
+        // The lists a model is made from (G3.14) go with the model.
+        let made = [".model.txt", ".paint.txt"].iter().find_map(|s| path.strip_suffix(s));
+        if made.is_some_and(|stem| all.contains(format!("{stem}.glb").as_str())) {
+            continue;
+        }
         if !mentioned.contains(path.as_str()) {
             errors.push(
                 EngineError::new(

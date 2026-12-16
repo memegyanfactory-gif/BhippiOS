@@ -700,6 +700,7 @@ fn sample_model() -> Model {
                 metallic: 0.25,
                 roughness: 0.5,
                 emissive: [0.0; 3],
+                ..Default::default()
             },
             Material { name: "Zwei".into(), ..Material::default() },
         ],

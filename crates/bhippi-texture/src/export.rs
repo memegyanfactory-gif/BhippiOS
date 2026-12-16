@@ -268,8 +268,18 @@ fn is_colour(m: &MapSpec, i: usize) -> bool {
 }
 
 fn save_png(set: &TextureSet, m: &MapSpec, path: &Path) -> Result<(), ExportError> {
-    let file = BufWriter::new(File::create(path)?);
-    let mut enc = png::Encoder::new(file, set.resolution, set.resolution);
+    encode_png(set, m, BufWriter::new(File::create(path)?))
+}
+
+/// One map as a PNG file, for formats that keep their textures inside.
+pub fn png_bytes(set: &TextureSet, m: &MapSpec) -> Result<Vec<u8>, ExportError> {
+    let mut out = Vec::new();
+    encode_png(set, m, &mut out)?;
+    Ok(out)
+}
+
+fn encode_png(set: &TextureSet, m: &MapSpec, to: impl std::io::Write) -> Result<(), ExportError> {
+    let mut enc = png::Encoder::new(to, set.resolution, set.resolution);
     enc.set_color(match m.components.len() {
         1 => png::ColorType::Grayscale,
         3 => png::ColorType::Rgb,

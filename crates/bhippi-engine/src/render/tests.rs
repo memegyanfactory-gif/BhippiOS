@@ -279,6 +279,82 @@ fn model_files_draw_with_their_materials() {
 }
 
 /// A HUD widget for the tests.
+/// A floor with the given maps, 6 m wide, from a .glb as `paint_run` makes it.
+/// `u` and `v` are the ways the texture runs, as (x, z).
+fn painted_floor(
+    dir: &Path,
+    u: [f32; 2],
+    v: [f32; 2],
+    orm: [u8; 3],
+    normal: [u8; 3],
+    glow: Option<[u8; 3]>,
+) -> Option<[f32; 3]> {
+    use bhippi_formats::glb::{GlbAsset, GlbMaps, write};
+    let png = |c: [u8; 3]| {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(4, 4, image::Rgb(c))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    };
+    let corners = [[-3.0, 3.0], [3.0, 3.0], [3.0, -3.0], [-3.0, -3.0]];
+    let asset = GlbAsset {
+        name: "floor".into(),
+        positions: corners.iter().map(|c| [c[0], 0.0, c[1]]).collect(),
+        normals: vec![[0.0, 1.0, 0.0]; 4],
+        uvs: corners.iter().map(|c| [u, v].map(|d| c[0] * d[0] + c[1] * d[1])).collect(),
+        indices: vec![0, 1, 2, 0, 2, 3],
+        maps: Some(GlbMaps {
+            base_color: png([150, 150, 150]),
+            orm: png(orm),
+            normal: png(normal),
+            emissive: glow.map(png),
+            transparent: false,
+        }),
+    };
+    std::fs::write(dir.join("floor.glb"), write(&asset).unwrap()).unwrap();
+    let mut r = renderer(dir)?;
+    let mut w = World::new();
+    camera(&mut w);
+    let e = put(&mut w, "floor", Transform::default());
+    w.insert(
+        e,
+        MeshRenderer { model: Some("floor.glb".into()), primitive: None, ..Default::default() },
+    );
+    // Light from above and from +Z.
+    let sun = put(&mut w, "sun", Transform { rotation: rotation_x(-45.0), ..Default::default() });
+    w.insert(sun, Light { kind: LightKind::Directional, intensity: 2.0, ..Default::default() });
+    w.insert(sun, Sky::default());
+    let f = r.render(&w, &[], &[], 80, 60).unwrap();
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    Some(px(&f, 40, 30).map(f32::from))
+}
+
+/// C16: the game shows every map of a material, the normal map the right
+/// way round however the texture lies on the surface.
+#[test]
+fn every_map_of_a_material_shows() {
+    let dir = project("maps");
+    let (matt, flat) = ([255, 255, 0], [128, 128, 255]);
+    let (x, z) = ([0.1, 0.0], [0.0, 0.1]);
+    let floor = |u, v, orm, normal, glow| painted_floor(&dir, u, v, orm, normal, glow);
+    let Some(plain) = floor(x, z, matt, flat, None) else { return };
+    let light = |c: Option<[f32; 3]>| c.unwrap().iter().sum::<f32>() - plain.iter().sum::<f32>();
+    // Green is up in the picture, which is -Z here: away from the sun.
+    assert!(light(floor(x, z, matt, [128, 218, 218], None)) < -20.0);
+    assert!(light(floor(x, z, matt, [128, 38, 218], None)) > 10.0);
+    // Red is along u: towards +Z, then with the texture turned and mirrored.
+    assert!(light(floor(z, [-0.1, 0.0], matt, [218, 128, 218], None)) > 10.0);
+    assert!(light(floor(z, x, matt, [218, 128, 218], None)) > 10.0);
+    assert!(light(floor([0.0, -0.1], x, matt, [38, 128, 218], None)) > 10.0);
+    // Occlusion, metal and glow.
+    assert!(light(floor(x, z, [0, 255, 0], flat, None)) < -20.0);
+    assert!(light(floor(x, z, [255, 255, 255], flat, None)).abs() > 20.0);
+    let green = floor(x, z, matt, flat, Some([0, 200, 0])).unwrap();
+    assert!(green[1] > plain[1] + 20.0 && (green[0] - plain[0]).abs() < 2.0, "{green:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn widget(id: &str, kind: UiKind, rect: [f32; 4], text: Option<&str>, color: [f32; 4]) -> Placed {
     Placed {
         id: id.into(),

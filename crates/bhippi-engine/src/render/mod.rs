@@ -116,13 +116,41 @@ struct GpuMaterial {
     metallic: f32,
     roughness: f32,
     emissive: [f32; 3],
-    texture: Option<usize>,
+    textured: bool,
+    /// Strength of the normal map; 0 without one.
+    bump: f32,
+    maps: wgpu::BindGroup,
+}
+
+/// The bind group of a material's maps: colour, metal and roughness,
+/// occlusion, normal, glow.
+fn maps_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    maps: [wgpu::TextureView; 5],
+) -> wgpu::BindGroup {
+    let map = |binding, i: usize| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(&maps[i]),
+    };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("material maps"),
+        layout,
+        entries: &[
+            map(0, 0),
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
+            map(2, 1),
+            map(3, 2),
+            map(4, 3),
+            map(5, 4),
+        ],
+    })
 }
 
 struct GpuModel {
     parts: Vec<Part>,
     materials: Vec<GpuMaterial>,
-    textures: Vec<wgpu::BindGroup>,
     root: M4,
 }
 
@@ -160,6 +188,10 @@ pub struct GameRenderer {
     cascade_views: Dynamic,
     quad_views: Dynamic,
     tex_layout: wgpu::BindGroupLayout,
+    /// A material's five maps and their sampler.
+    maps_layout: wgpu::BindGroupLayout,
+    /// White everywhere: surfaces of one value.
+    no_maps: wgpu::BindGroup,
     linear: wgpu::Sampler,
     pixel: wgpu::Sampler,
     sky: wgpu::RenderPipeline,
@@ -273,6 +305,28 @@ impl GameRenderer {
         };
         let object_layout = dynamic_layout("game object", vf);
         let dynamic_layout_vertex = dynamic_layout("game view", wgpu::ShaderStages::VERTEX);
+        let maps_layout = {
+            let map = |binding| wgpu::BindGroupLayoutEntry {
+                binding,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            };
+            let sampler = wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            };
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("material maps"),
+                entries: &[map(0), sampler, map(2), map(3), map(4), map(5)],
+            })
+        };
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("game texture"),
             entries: &[
@@ -358,8 +412,14 @@ impl GameRenderer {
             address_mode_v: wgpu::AddressMode::Repeat,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
             ..Default::default()
         });
+        let no_maps = {
+            let white = crate::viewer::upload_mipped(&device, &queue, 1, 1, &[255; 4], false);
+            maps_group(&device, &maps_layout, &linear, std::array::from_fn(|_| white.clone()))
+        };
         // Pixel art stays crisp: nearest filtering for sprites and tiles.
         let pixel = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("game pixel"),
@@ -370,7 +430,7 @@ impl GameRenderer {
 
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("game mesh"),
-            bind_group_layouts: &[Some(&frame_layout), Some(&object_layout), Some(&tex_layout)],
+            bind_group_layouts: &[Some(&frame_layout), Some(&object_layout), Some(&maps_layout)],
             immediate_size: 0,
         });
         let sky_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -596,6 +656,8 @@ impl GameRenderer {
             cascade_views,
             quad_views,
             tex_layout,
+            maps_layout,
+            no_maps,
             linear,
             pixel,
             sky,
@@ -625,15 +687,8 @@ impl GameRenderer {
         ] {
             let s = shapes::build(p);
             let part = r.part(&s.positions, &s.normals, &s.uvs, &s.indices, None);
-            r.shapes.insert(
-                p,
-                GpuModel {
-                    parts: vec![part],
-                    materials: vec![],
-                    textures: vec![],
-                    root: math::IDENTITY,
-                },
-            );
+            r.shapes
+                .insert(p, GpuModel { parts: vec![part], materials: vec![], root: math::IDENTITY });
         }
         Ok(r)
     }
@@ -723,21 +778,23 @@ impl GameRenderer {
         let model = match bhippi_formats::read(&path) {
             Ok(mut m) => {
                 m.decode_textures();
-                let textures = m
-                    .textures
-                    .iter()
-                    .map(|t| {
-                        Self::texture_group(
-                            &self.device,
-                            &self.queue,
-                            &self.tex_layout,
-                            &self.linear,
-                            t.width.max(1),
-                            t.height.max(1),
-                            &t.rgba,
-                        )
-                    })
-                    .collect();
+                // Colours are sRGB, the other maps linear.
+                let mut views: HashMap<(usize, bool), wgpu::TextureView> = HashMap::new();
+                let white =
+                    crate::viewer::upload_mipped(&self.device, &self.queue, 1, 1, &[255; 4], false);
+                let mut view = |device: &wgpu::Device, queue: &wgpu::Queue, slot, colour| {
+                    let found = Option::and_then(slot, |i: usize| Some((i, m.textures.get(i)?)));
+                    match found {
+                        Some((i, t)) => views
+                            .entry((i, colour))
+                            .or_insert_with(|| {
+                                let (w, h) = (t.width.max(1), t.height.max(1));
+                                crate::viewer::upload_mipped(device, queue, w, h, &t.rgba, colour)
+                            })
+                            .clone(),
+                        None => white.clone(),
+                    }
+                };
                 let materials = m
                     .materials
                     .iter()
@@ -746,7 +803,20 @@ impl GameRenderer {
                         metallic: mat.metallic,
                         roughness: mat.roughness,
                         emissive: mat.emissive,
-                        texture: mat.base_color_texture,
+                        textured: mat.base_color_texture.is_some(),
+                        bump: mat.normal_texture.map_or(0.0, |_| mat.normal_scale),
+                        maps: maps_group(
+                            &self.device,
+                            &self.maps_layout,
+                            &self.linear,
+                            [
+                                view(&self.device, &self.queue, mat.base_color_texture, true),
+                                view(&self.device, &self.queue, mat.metal_rough_texture, false),
+                                view(&self.device, &self.queue, mat.occlusion_texture, false),
+                                view(&self.device, &self.queue, mat.normal_texture, false),
+                                view(&self.device, &self.queue, mat.emissive_texture, true),
+                            ],
+                        ),
                     })
                     .collect();
                 let parts = m
@@ -763,7 +833,7 @@ impl GameRenderer {
                         )
                     })
                     .collect();
-                Some(GpuModel { parts, materials, textures, root: m.root })
+                Some(GpuModel { parts, materials, root: m.root })
             }
             Err(e) => {
                 self.report(format!("model {file}: {e}"));
@@ -1041,7 +1111,8 @@ impl GameRenderer {
             primitive: Option<Primitive>,
             part: usize,
             object: u32,
-            texture: Option<usize>,
+            /// The model's material, for its maps.
+            material: Option<usize>,
             blend: bool,
             shadow: bool,
             depth: f32,
@@ -1075,8 +1146,7 @@ impl GameRenderer {
                                 color[3] * t[3],
                             ];
                         }
-                        let texture =
-                            mat.and_then(|m| m.texture).filter(|t| *t < model.textures.len());
+                        let textured = mat.is_some_and(|m| m.textured);
                         object_data.push(ObjectU {
                             model: m,
                             normal,
@@ -1084,8 +1154,8 @@ impl GameRenderer {
                             material: [
                                 mat.map_or(0.0, |m| m.metallic),
                                 mat.map_or(0.6, |m| m.roughness),
-                                if texture.is_some() { 1.0 } else { 0.0 },
-                                0.0,
+                                if textured { 1.0 } else { 0.0 },
+                                mat.map_or(0.0, |m| m.bump),
                             ],
                             emissive: mat.map_or([0.0; 4], |m| {
                                 [m.emissive[0], m.emissive[1], m.emissive[2], 0.0]
@@ -1096,7 +1166,7 @@ impl GameRenderer {
                             primitive: None,
                             part: i,
                             object: object_data.len() as u32 - 1,
-                            texture,
+                            material: part.material,
                             blend: color[3] < 0.999,
                             shadow: mr.cast_shadows,
                             depth,
@@ -1117,7 +1187,7 @@ impl GameRenderer {
                         primitive: Some(p),
                         part: 0,
                         object: object_data.len() as u32 - 1,
-                        texture: None,
+                        material: None,
                         blend: color[3] < 0.999,
                         shadow: mr.cast_shadows,
                         depth,
@@ -1445,14 +1515,14 @@ impl GameRenderer {
                         &self.objects.group,
                         &[(u64::from(d.object) * self.objects.stride) as u32],
                     );
-                    let tex = d.texture.and_then(|i| {
+                    let maps = d.material.and_then(|i| {
                         d.model
                             .as_ref()
                             .and_then(|f| self.models.get(f))
                             .and_then(|m| m.as_ref())
-                            .and_then(|m| m.textures.get(i))
+                            .and_then(|m| m.materials.get(i))
                     });
-                    pass.set_bind_group(2, tex.unwrap_or(&self.white), &[]);
+                    pass.set_bind_group(2, maps.map_or(&self.no_maps, |m| &m.maps), &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..part.count, 0, 0..1);

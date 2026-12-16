@@ -13,8 +13,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
+use crate::boolean::{BoolOp, boolean};
+use crate::curve;
 use crate::mesh::{EdgeId, FaceId, HalfEdgeId, KernelError, Mesh, VertexId};
 use crate::polys::{Polys, V3, add, cross, dot, length, lerp, normalize, scale, sub};
+use crate::primitive::{MAX_FACES, Primitive};
+
+/// Most faces round a pipe or a lathe shape.
+const MAX_ROUND: u32 = 1024;
 
 /// Why an operation was refused.
 #[derive(Debug, Clone, PartialEq)]
@@ -955,6 +961,184 @@ pub fn mirror(mesh: &Mesh, axis: Axis, merge: f64) -> Result<Mesh, OpError> {
     }
     let (p, _) = Polys::from_mesh(mesh);
     build(&mirror_polys(&p, axis, merge))
+}
+
+// ----- parts and solids (G3.14) -----
+
+/// A box with its own length along each axis.
+pub fn box_part(position: [f32; 3], size: [f32; 3]) -> Result<Polys, OpError> {
+    if size.iter().any(|s| *s <= 0.0) {
+        return Err(OpError::new("bad_size", "every length of the box must be more than 0"));
+    }
+    let mut part =
+        Primitive::Cube { size: 1.0 }.polys().map_err(|e| OpError::new(e.code, e.message))?;
+    part.map_points(|q| [0, 1, 2].map(|k| q[k] * f64::from(size[k]) + f64::from(position[k])));
+    Ok(part)
+}
+
+/// A closed cylinder lying along `axis`.
+pub fn cylinder_part(
+    position: [f32; 3],
+    axis: Axis,
+    radius: f32,
+    depth: f32,
+    segments: u32,
+) -> Result<Polys, OpError> {
+    let mut part =
+        Primitive::Cylinder { radius: f64::from(radius), depth: f64::from(depth), segments }
+            .polys()
+            .map_err(|e| OpError::new(e.code, e.message))?;
+    // The axes turned round in order, so the faces keep facing out.
+    let turn = axis.index() + 1;
+    part.map_points(|q| {
+        let mut out = position.map(f64::from);
+        for k in 0..3 {
+            out[(k + turn) % 3] += q[k];
+        }
+        out
+    });
+    Ok(part)
+}
+
+/// A round bar along a path.
+pub fn pipe_part(path: &[[f32; 3]], radius: f32, segments: u32) -> Result<Polys, OpError> {
+    if radius <= 0.0 || !(3..=MAX_ROUND).contains(&segments) {
+        return Err(OpError::new(
+            "bad_size",
+            format!("a pipe needs a radius over 0 and 3 to {MAX_ROUND} segments"),
+        ));
+    }
+    let path: Vec<V3> = path.iter().map(|q| q.map(f64::from)).collect();
+    let mesh = curve::sweep(&curve::profile::circle(f64::from(radius), segments), &path, true)
+        .map_err(|e| OpError::new(e.code, e.message))?;
+    Ok(Polys::from_mesh(&mesh).0)
+}
+
+/// An outline of (radius, height) turned a whole turn round the z axis.
+pub fn lathe_part(
+    position: [f32; 3],
+    outline: &[[f32; 2]],
+    segments: u32,
+) -> Result<Polys, OpError> {
+    if !(3..=MAX_ROUND).contains(&segments) {
+        return Err(OpError::new("bad_size", format!("give 3 to {MAX_ROUND} segments")));
+    }
+    let outline: Vec<[f64; 2]> = outline.iter().map(|q| q.map(f64::from)).collect();
+    let mesh = curve::revolve(&outline, std::f64::consts::TAU, segments, false)
+        .map_err(|e| OpError::new(e.code, e.message))?;
+    let mut part = Polys::from_mesh(&mesh).0;
+    part.map_points(|q| [0, 1, 2].map(|k| q[k] + f64::from(position[k])));
+    Ok(part)
+}
+
+/// Moves every corner of `faces` by `to(position, middle of the selection)`.
+/// Returns the vertices moved. A missing face changes nothing.
+pub fn place_faces(
+    mesh: &mut Mesh,
+    faces: &[FaceId],
+    to: impl Fn(V3, V3) -> V3,
+) -> Result<Vec<VertexId>, KernelError> {
+    if let Some(f) = faces.iter().find(|f| !mesh.has_face(**f)) {
+        return Err(KernelError::Missing { what: "face", id: f.0 });
+    }
+    let mut ids: Vec<VertexId> = faces.iter().flat_map(|f| mesh.face_vertices(*f)).collect();
+    ids.sort();
+    ids.dedup();
+    let at = |mesh: &Mesh, v: VertexId| mesh.position(v).unwrap_or_default().map(f64::from);
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for &v in &ids {
+        let q = at(mesh, v);
+        for k in 0..3 {
+            lo[k] = lo[k].min(q[k]);
+            hi[k] = hi[k].max(q[k]);
+        }
+    }
+    let middle = lerp(lo, hi, 0.5);
+    for &v in &ids {
+        let q = to(at(mesh, v), middle);
+        mesh.set_position(v, q.map(|c| c as f32))?;
+    }
+    Ok(ids)
+}
+
+/// Catmull–Clark, `levels` times.
+pub fn subdivide(mesh: &Mesh, levels: u32) -> Result<Mesh, OpError> {
+    if !(1..=4).contains(&levels) {
+        return Err(OpError::new("bad_value", "levels must be 1 to 4"));
+    }
+    if mesh.face_count() == 0 {
+        return Err(OpError::new("nothing_selected", "the mesh has no faces"));
+    }
+    let corners: usize = mesh.faces().map(|f| mesh.face_vertices(f).count()).sum();
+    if corners.saturating_mul(4usize.pow(levels - 1)) > MAX_FACES {
+        return Err(OpError::new("too_many_faces", "that would make more than 10 million faces"));
+    }
+    let mut p = Polys::from_mesh(mesh).0;
+    for _ in 0..levels {
+        p = crate::modifier::catmull_clark(&p);
+    }
+    build(&p)
+}
+
+fn closed(mesh: &Mesh) -> Result<(), OpError> {
+    if mesh.face_count() == 0 || !mesh.is_closed() {
+        return Err(OpError::new(
+            "not_closed",
+            "only closed parts can be joined or cut; fill the holes first",
+        ));
+    }
+    Ok(())
+}
+
+/// Every part of the mesh joined into one solid where they overlap.
+pub fn union_parts(mesh: &Mesh) -> Result<Mesh, OpError> {
+    closed(mesh)?;
+    let mut left: HashSet<FaceId> = mesh.faces().collect();
+    let mut parts = Vec::new();
+    for f in mesh.faces() {
+        if !left.contains(&f) {
+            continue;
+        }
+        let shell = linked(mesh, f);
+        shell.iter().for_each(|f| {
+            left.remove(f);
+        });
+        let (mut p, map) = Polys::from_mesh(mesh);
+        p.faces = shell
+            .iter()
+            .map(|f| mesh.face_vertices(*f).map(|v| map[v.index()]).collect())
+            .collect();
+        p.drop_unused();
+        if p.volume() <= 0.0 {
+            return Err(OpError::new(
+                "inside_out",
+                format!("the part with face {f} is inside out"),
+            ));
+        }
+        parts.push(build(&p)?);
+    }
+    let mut parts = parts.into_iter();
+    let (Some(first), Some(second)) = (parts.next(), parts.next()) else {
+        return Err(OpError::new("one_part", "there is only one part"));
+    };
+    std::iter::once(second).chain(parts).try_fold(first, |all, part| {
+        boolean(&all, &part, BoolOp::Union).map_err(|e| OpError::new(e.code, e.message))
+    })
+}
+
+/// The mesh with `tool` cut out of it.
+pub fn cut(mesh: &Mesh, tool: &Polys) -> Result<Mesh, OpError> {
+    closed(mesh)?;
+    let before = mesh.volume();
+    let out = boolean(mesh, &build(tool)?, BoolOp::Difference)
+        .map_err(|e| OpError::new(e.code, e.message))?;
+    if out.face_count() == 0 {
+        return Err(OpError::new("nothing_left", "that would cut the whole mesh away"));
+    }
+    if (before - out.volume()).abs() <= before.abs() * 1e-9 {
+        return Err(OpError::new("cuts_nothing", "the cutter does not touch the mesh"));
+    }
+    Ok(out)
 }
 
 /// The unit normal of a face.

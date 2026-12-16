@@ -219,6 +219,11 @@ pub fn encode(m: &Model) -> Vec<u8> {
         w.f32(mat.metallic);
         w.f32(mat.roughness);
         w.floats(&[mat.emissive]);
+        w.opt(mat.metal_rough_texture);
+        w.opt(mat.occlusion_texture);
+        w.opt(mat.normal_texture);
+        w.f32(mat.normal_scale);
+        w.opt(mat.emissive_texture);
     }
     w.len(m.textures.len());
     for t in &m.textures {
@@ -388,6 +393,11 @@ pub fn decode(bytes: &[u8]) -> Result<Model, ReadError> {
             metallic,
             roughness,
             emissive,
+            metal_rough_texture: r.opt()?,
+            occlusion_texture: r.opt()?,
+            normal_texture: r.opt()?,
+            normal_scale: r.f32()?,
+            emissive_texture: r.opt()?,
         });
     }
     let textures = r.len(16)?;

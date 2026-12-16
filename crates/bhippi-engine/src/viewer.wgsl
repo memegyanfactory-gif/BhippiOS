@@ -18,7 +18,8 @@ struct Frame {
 
 struct Material {
     base_color: vec4<f32>,
-    params: vec4<f32>,      // x metallic, y roughness, z has texture (1/0)
+    params: vec4<f32>,      // x metallic, y roughness, z has texture (1/0), w strength of the normal map
+    emissive: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -29,6 +30,10 @@ struct Material {
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var base_tex: texture_2d<f32>;
 @group(1) @binding(2) var base_smp: sampler;
+@group(1) @binding(3) var metal_rough_tex: texture_2d<f32>;
+@group(1) @binding(4) var occlusion_tex: texture_2d<f32>;
+@group(1) @binding(5) var normal_tex: texture_2d<f32>;
+@group(1) @binding(6) var emissive_tex: texture_2d<f32>;
 
 struct VsIn {
     @location(0) pos: vec3<f32>,
@@ -123,6 +128,23 @@ fn tonemap(c: vec3<f32>) -> vec3<f32> {
     return clamp((c * (a * c + b)) / (c * (cc * c + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+// The surface's normal with a tangent-space normal map on it. The mesh has
+// no tangents: they come from how the UVs run across the picture.
+fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength: f32) -> vec3<f32> {
+    let p1 = dpdx(p); let p2 = dpdy(p);
+    let t1 = dpdx(uv); let t2 = dpdy(uv);
+    let a = cross(p2, n); let b = cross(n, p1);
+    let turn = sign(dot(p1, a));
+    let t = (a * t1.x + b * t2.x) * turn;
+    let down = (a * t1.y + b * t2.y) * turn;
+    let size = max(dot(t, t), dot(down, down));
+    if (size < 1e-24) { return n; }
+    let s = inverseSqrt(size);
+    let m = texel * 2.0 - 1.0;
+    // Green is up, V runs down.
+    return normalize((t * m.x - down * m.y) * s * strength + n * max(m.z, 0.001));
+}
+
 @fragment
 fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var albedo = material.base_color.rgb;
@@ -139,22 +161,29 @@ fn fs_main(i: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
     }
     var n = normalize(i.normal);
     if (!front) { n = -n; }
+    let mr = textureSample(metal_rough_tex, base_smp, i.uv);
+    let occlusion = textureSample(occlusion_tex, base_smp, i.uv).r;
+    let glow = textureSample(emissive_tex, base_smp, i.uv).rgb * material.emissive.rgb;
+    let smooth_n = n;
+    if (material.params.w > 0.0 && frame.params.z < 0.5 && !checker) {
+        n = bumped(n, i.world, i.uv, textureSample(normal_tex, base_smp, i.uv).xyz, material.params.w);
+    }
     let v = normalize(frame.camera.xyz - i.world);
     let rot = frame.params.y;
-    let diffuse_light = sh_irradiance(rotate_y(n, -rot)) * key_shadow(i.world, n);
+    let diffuse_light = sh_irradiance(rotate_y(n, -rot)) * key_shadow(i.world, smooth_n);
     var color: vec3<f32>;
     if (frame.params.z > 0.5 || checker) {
         // Matte: the textures and shape read without any shine.
         color = albedo * diffuse_light;
     } else {
-        let metallic = clamp(material.params.x, 0.0, 1.0);
-        let roughness = clamp(material.params.y, 0.04, 1.0);
+        let metallic = clamp(material.params.x * mr.b, 0.0, 1.0);
+        let roughness = clamp(material.params.y * mr.g, 0.04, 1.0);
         let n_dot_v = max(dot(n, v), 1e-4);
         let f0 = mix(vec3<f32>(0.04), albedo, metallic);
         let r = reflect(-v, n);
         let spec_light = env_sample(rotate_y(r, -rot), roughness * frame.params.w);
         let spec = spec_light * env_brdf(f0, roughness, n_dot_v);
-        color = albedo * (1.0 - metallic) * diffuse_light + spec;
+        color = (albedo * (1.0 - metallic) * diffuse_light + spec) * occlusion + glow;
     }
     return vec4<f32>(tonemap(color * frame.params.x), 1.0);
 }

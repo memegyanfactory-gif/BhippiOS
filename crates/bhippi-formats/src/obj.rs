@@ -37,7 +37,7 @@ pub fn read(path: &Path) -> Result<Model, ReadError> {
                     roughness: m
                         .shininess
                         .map_or(0.6, |s| (1.0 - (s / 1000.0).clamp(0.0, 1.0)).max(0.05)),
-                    emissive: [0.0; 3],
+                    ..Material::default()
                 });
             }
         }

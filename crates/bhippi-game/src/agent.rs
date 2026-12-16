@@ -48,12 +48,14 @@ pub struct GameTools {
     unattended: bool,
     /// `graph_run` and `graph_inspect`, with the last graph's kept results.
     graphs: crate::graph_tools::GraphTools,
+    /// `model_run`, `paint_run`, `asset_inspect` and `asset_render`.
+    assets: crate::asset_tools::AssetTools,
 }
 
 /// Starts a reviewer: (parent chat id, brief) → the reviewer's chat id.
 pub type Reviewer = Arc<dyn Fn(&str, String) -> Result<String, String> + Send + Sync>;
 
-const NAMES: [&str; 29] = [
+const NAMES: [&str; 33] = [
     "game_status",
     "engine_docs",
     "game_plan_write",
@@ -83,6 +85,10 @@ const NAMES: [&str; 29] = [
     "picture_compare",
     "graph_run",
     "graph_inspect",
+    "model_run",
+    "paint_run",
+    "asset_inspect",
+    "asset_render",
 ];
 
 pub(crate) fn ok(v: Value) -> ToolOutput {
@@ -133,6 +139,7 @@ impl GameTools {
             reviewing: Default::default(),
             unattended: false,
             graphs: Default::default(),
+            assets: Default::default(),
         }
     }
 
@@ -187,7 +194,7 @@ impl GameTools {
             ),
             tool(
                 "engine_docs",
-                "The engine's reference: `topic` is a component name (its JSON schema), `components` (all of them), `files` (project layout), `scripts` (the script API), `graphs` (node graphs), a node type, or `recipes`. Read before writing files.",
+                "The engine's reference: `topic` is a component name (its JSON schema), `components` (all of them), `files` (project layout), `scripts` (the script API), `modelling` and `texturing` (3D assets), `graphs` (node graphs), a node type, or `recipes`. Read before writing files.",
                 json!({ "topic": s("What to read; empty for the index.") }),
                 &[],
             ),
@@ -452,6 +459,9 @@ impl GameTools {
         let root = self.root(caller)?;
         if name.starts_with("graph_") {
             return self.graphs.call(&root, name, args);
+        }
+        if matches!(name, "model_run" | "paint_run" | "asset_inspect" | "asset_render") {
+            return self.assets.call(&root, name, args);
         }
         match name {
             "game_status" => Ok(ok(status(&root))),
@@ -994,6 +1004,7 @@ impl ToolSet for GameTools {
     fn list(&self, _caller: &Caller) -> Vec<Value> {
         let mut defs = Self::definitions();
         defs.extend(crate::graph_tools::definitions());
+        defs.extend(crate::asset_tools::definitions());
         if self.unattended {
             defs.push(tool(
                 "game_approve",

@@ -1046,7 +1046,7 @@ fn material(
         base_color_texture,
         metallic: metallic as f32,
         roughness: roughness.clamp(0.04, 1.0) as f32,
-        emissive: [0.0; 3],
+        ..Material::default()
     });
     let i = out.materials.len() - 1;
     materials.insert(key.to_string(), i);

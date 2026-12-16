@@ -33,7 +33,7 @@ struct Object {
     model: mat4x4<f32>,
     normal: mat4x4<f32>,
     color: vec4<f32>,       // linear RGBA
-    material: vec4<f32>,    // x metallic, y roughness, z has texture
+    material: vec4<f32>,    // x metallic, y roughness, z has texture, w strength of the normal map (0 none)
     emissive: vec4<f32>,
 }
 
@@ -43,6 +43,10 @@ struct Object {
 @group(1) @binding(0) var<uniform> object: Object;
 @group(2) @binding(0) var base_tex: texture_2d<f32>;
 @group(2) @binding(1) var base_sampler: sampler;
+@group(2) @binding(2) var metal_rough_tex: texture_2d<f32>;
+@group(2) @binding(3) var occlusion_tex: texture_2d<f32>;
+@group(2) @binding(4) var normal_tex: texture_2d<f32>;
+@group(2) @binding(5) var emissive_tex: texture_2d<f32>;
 
 // ---- sky ----------------------------------------------------------------
 
@@ -159,6 +163,23 @@ fn shade(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>, albedo: 
     return (diffuse + ggx(n, v, l, rough, f0)) * radiance * nl;
 }
 
+// The surface's normal with a tangent-space normal map on it. The mesh has
+// no tangents: they come from how the UVs run across the picture.
+fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength: f32) -> vec3<f32> {
+    let p1 = dpdx(p); let p2 = dpdy(p);
+    let t1 = dpdx(uv); let t2 = dpdy(uv);
+    let a = cross(p2, n); let b = cross(n, p1);
+    let turn = sign(dot(p1, a));
+    let t = (a * t1.x + b * t2.x) * turn;
+    let down = (a * t1.y + b * t2.y) * turn;
+    let size = max(dot(t, t), dot(down, down));
+    if (size < 1e-24) { return n; }
+    let s = inverseSqrt(size);
+    let m = texel * 2.0 - 1.0;
+    // Green is up, V runs down.
+    return normalize((t * m.x - down * m.y) * s * strength + n * max(m.z, 0.001));
+}
+
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var n = normalize(in.normal);
@@ -169,13 +190,19 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         base *= textureSample(base_tex, base_sampler, in.uv);
     }
     let albedo = base.rgb;
-    let metallic = object.material.x;
-    let rough = clamp(object.material.y, 0.04, 1.0);
+    let mr = textureSample(metal_rough_tex, base_sampler, in.uv);
+    let occlusion = textureSample(occlusion_tex, base_sampler, in.uv).r;
+    let glow = textureSample(emissive_tex, base_sampler, in.uv).rgb;
+    let metallic = object.material.x * mr.b;
+    let rough = clamp(object.material.y * mr.g, 0.04, 1.0);
+    if object.material.w > 0.0 {
+        n = bumped(n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
+    }
     // Ambient from the sky colours, by which way the surface faces.
     // The sky lights softly: overhead it is half horizon, half zenith (less blue).
     let overhead = mix(frame.sky_horizon.rgb, frame.sky_top.rgb, 0.5);
     let ambient = mix(frame.sky_ground.rgb, overhead, n.y * 0.5 + 0.5) * frame.sky_top.w;
-    var c = albedo * ambient * (1.0 - metallic * 0.5);
+    var c = albedo * ambient * (1.0 - metallic * 0.5) * occlusion;
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);
         c += shade(n, v, l, frame.sun_color.rgb, albedo, metallic, rough) * sun_shadow(in.world, n);
@@ -194,7 +221,7 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
         }
         c += shade(n, v, l, li.color.rgb * att, albedo, metallic, rough);
     }
-    c += object.emissive.rgb;
+    c += object.emissive.rgb * glow;
     // ACES-like filmic curve (the frame is sRGB).
     let x = c;
     let mapped = clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));

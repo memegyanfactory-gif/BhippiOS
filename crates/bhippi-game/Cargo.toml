@@ -11,6 +11,10 @@ bhippi-engine.workspace = true
 bhippi-governor.workspace = true
 # Node graphs: graph_run, graph_inspect (G3.31).
 bhippi-graph.workspace = true
+# Modelling, texturing and the asset gate (G3.14, G3.15).
+bhippi-formats.workspace = true
+bhippi-geom.workspace = true
+bhippi-texture = { path = "../bhippi-texture" }
 serde_json.workspace = true
 serde.workspace = true
 # Agent tools on Bhippi's MCP server (G2.18).

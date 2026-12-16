@@ -33,6 +33,24 @@ fn two_squares() -> Mesh {
     .unwrap()
 }
 
+/// Two closed cubes that poke into each other: `union` and the cuts need
+/// closed parts.
+fn two_solids() -> Mesh {
+    let mut m = Mesh::new();
+    for line in ["cube position=[0, 0, 0] size=1", "cube position=[0.5, 0.25, 0.25] size=1"] {
+        Command::parse(line).unwrap().apply(&mut m).unwrap();
+    }
+    m
+}
+
+fn base_for(command: &str) -> Mesh {
+    match command {
+        "bridge" => two_squares(),
+        "union" | "cut_box" | "cut_cylinder" => two_solids(),
+        _ => open_box(),
+    }
+}
+
 /// One valid use of every command on [`open_box`] (`bridge` needs two holes
 /// apart: [`two_squares`]).
 const SAMPLES: &[&str] = &[
@@ -64,6 +82,16 @@ const SAMPLES: &[&str] = &[
     "dissolve_edges edges=[3]",
     "dissolve_vertices vertices=[0]",
     "mirror axis=x merge=0.001",
+    "box position=[3, 0, 0] size=[1, 2, 0.5]",
+    "pipe path=[3, 0, 0, 3, 0, 1, 4, 0, 2] radius=0.1 segments=8",
+    "lathe position=[3, 0, 0] outline=[0, 0, 0.5, 0.2, 0, 1] segments=8",
+    "move_faces faces=[0] by=[0, 0, -1]",
+    "turn_faces faces=[0] axis=z degrees=30",
+    "scale_faces faces=[0] factor=[2, 2, 1]",
+    "subdivide levels=1",
+    "union",
+    "cut_box position=[-0.5, -0.5, -0.5] size=[0.2, 0.2, 0.2]",
+    "cut_cylinder position=[-0.25, -0.3, 0] axis=z radius=0.1 depth=3 segments=12",
 ];
 
 /// C4: every command has typed parameters, a dry run that changes nothing
@@ -72,7 +100,7 @@ const SAMPLES: &[&str] = &[
 #[test]
 fn every_command_has_a_dry_run_and_precise_errors() {
     for spec in COMMANDS {
-        let base = if spec.name == "bridge" { two_squares() } else { open_box() };
+        let base = base_for(spec.name);
         let line = SAMPLES
             .iter()
             .find(|l| l.split(' ').next() == Some(spec.name))
@@ -377,4 +405,67 @@ fn a_modelled_shape_replays_to_the_same_bytes() {
     let e = edited.run(bad).unwrap_err();
     assert_eq!((e.code, e.location.as_str()), ("bad_primitive", "step 10: sphere"));
     assert_eq!(edited, before);
+}
+
+/// The commands a prop is blocked out with (G3.14), against exact volumes.
+#[test]
+fn props_are_blocked_out_with_boxes_pipes_lathes_joins_and_cuts() {
+    use std::f64::consts::PI;
+    let run = |lines: &[&str]| {
+        let mut h = History::default();
+        for l in lines {
+            h.run(Command::parse(l).unwrap()).unwrap_or_else(|e| panic!("{l}: {e}"));
+        }
+        assert_eq!(h.mesh().validate(), Vec::<String>::new());
+        h
+    };
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-4 * b.abs().max(1.0), "{a} is not {b}");
+    near(run(&["box position=[1, 2, 3] size=[1, 2, 0.5]"]).mesh().volume(), 1.0);
+    // A 12-sided bar: the area of the polygon times the length.
+    let polygon = |r: f64, n: f64| 0.5 * n * r * r * (2.0 * PI / n).sin();
+    let bar = run(&["pipe path=[0, 0, 0, 0, 0, 2] radius=0.1 segments=12"]);
+    near(bar.mesh().volume(), 2.0 * polygon(0.1, 12.0));
+    let cone = run(&["lathe position=[0, 0, 1] outline=[0, 0, 0.5, 0, 0, 1] segments=24"]);
+    near(cone.mesh().volume(), polygon(0.5, 24.0) / 3.0);
+    assert!(cone.mesh().is_closed());
+    // Two cubes overlapping in a quarter: 1 + 1 - 0.5 * 0.75 * 0.75.
+    let two = ["cube position=[0, 0, 0] size=1", "cube position=[0.5, 0.25, 0.25] size=1"];
+    let joined = run(&[two[0], two[1], "union"]);
+    near(joined.mesh().volume(), 2.0 - 0.5 * 0.75 * 0.75);
+    assert_eq!(joined.mesh().shell_count(), 1);
+    // Holes through a cube along each axis keep facing the right way.
+    for axis in ["x", "y", "z"] {
+        let cut =
+            format!("cut_cylinder position=[0, 0, 0] axis={axis} radius=0.2 depth=3 segments=16");
+        let drilled = run(&[two[0], &cut]);
+        near(drilled.mesh().volume(), 1.0 - polygon(0.2, 16.0));
+        assert_eq!(drilled.mesh().euler(), 0, "a hole goes through");
+    }
+    // Turning a part keeps its ids and its size; a quarter turn swaps two axes.
+    let turned = run(&[
+        "box position=[0, 0, 1] size=[1, 2, 3]",
+        "turn_faces faces=[0, 1] axis=x degrees=90",
+    ]);
+    near(turned.mesh().volume(), 6.0);
+    let top = turned.mesh().vertices().map(|v| turned.mesh().position(v).unwrap()[2]);
+    near(f64::from(top.fold(f32::MIN, f32::max)), 2.0);
+    let smooth = run(&[two[0], "subdivide levels=2"]);
+    assert_eq!(smooth.mesh().face_count(), 96);
+    // Refusals say what is wrong and change nothing.
+    for (line, code) in [
+        ("box position=[0, 0, 0] size=[1, 0, 1]", "bad_size"),
+        ("pipe path=[0, 0, 0] radius=1 segments=8", "path_too_short"),
+        ("pipe path=[0, 0, 0, 1] radius=1 segments=8", "wrong_type"),
+        ("cut_box position=[9, 9, 9] size=[1, 1, 1]", "cuts_nothing"),
+        ("cut_box position=[0, 0, 0] size=[9, 9, 9]", "nothing_left"),
+        ("union", "one_part"),
+        ("move_faces faces=[99] by=[1, 0, 0]", "missing_element"),
+        ("move_faces faces=[] by=[1, 0, 0]", "nothing_selected"),
+        ("subdivide levels=9", "bad_value"),
+    ] {
+        let mut m = run(&[two[0]]).mesh().clone();
+        let before = m.clone();
+        let e = Command::parse(line).and_then(|c| c.apply(&mut m)).unwrap_err();
+        assert_eq!((e.code, m == before), (code, true), "{line}: {e}");
+    }
 }

@@ -276,6 +276,43 @@ pub struct ContentItem {
     pub name: String,
     pub kind: String,
     pub source: ContentSource,
+    /// A 3D model's file (`assets/models/chair.glb`): the asset gate checks
+    /// it against the fields below.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Its size in metres: across, up, deep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_m: Option<[f32; 3]>,
+    /// The most triangles it may have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub triangles: Option<u64>,
+    #[serde(default, skip_serializing_if = "Pivot::is_base")]
+    pub pivot: Pivot,
+    /// It has open borders on purpose: leaves, cloth, terrain.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open: bool,
+    /// Mirrored or tiling parts share their place in the texture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_uvs: bool,
+}
+
+/// Where an asset's origin is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Pivot {
+    /// Under it, at its lowest point: things that stand.
+    #[default]
+    Base,
+    /// At its middle: pickups, projectiles, things that spin.
+    Center,
+    /// Anywhere: lamps that hang, doors on their hinge.
+    Any,
+}
+
+impl Pivot {
+    fn is_base(&self) -> bool {
+        *self == Pivot::Base
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

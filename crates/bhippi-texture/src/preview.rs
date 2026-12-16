@@ -19,13 +19,23 @@ pub struct PreviewOptions {
     pub pitch: f32,
     /// Must match the bake's `smooth_angle_low`.
     pub smooth_angle: f32,
+    /// How far the eye is, in radii of the mesh; far away (60) draws it flat,
+    /// as reference sheets are.
+    pub distance: f32,
     /// Background colour (display-encoded).
     pub background: V3,
 }
 
 impl Default for PreviewOptions {
     fn default() -> Self {
-        Self { size: 256, yaw: 35.0, pitch: 25.0, smooth_angle: 40.0, background: [0.16; 3] }
+        Self {
+            size: 256,
+            yaw: 35.0,
+            pitch: 25.0,
+            smooth_angle: 40.0,
+            distance: 4.0,
+            background: [0.16; 3],
+        }
     }
 }
 
@@ -97,9 +107,9 @@ pub fn preview(mesh: &Mesh, uv: &UvMap, set: &TextureSet, options: &PreviewOptio
     let back = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
     let right = normalize(cross([0.0, 1.0, 0.0], back));
     let up = cross(back, right);
-    let away = 4.0;
+    let away = options.distance.max(1.5);
     let eye = add(centre, scale(back, away * radius));
-    let zoom = 0.5 * (away * away - 1.0f32).sqrt() * 0.92;
+    let zoom = 0.5 * (away * away - 1.0).sqrt() * 0.92;
 
     let mut lit = Image::filled(side, side, &options.background.map(to_linear));
     let mut depth = vec![f32::MAX; (side * side) as usize];

@@ -346,6 +346,13 @@ pub fn phase_check(
             problems,
         });
     }
+    // Assets: shape, size, pivot, UVs, textures and budget, each by name (G3.15).
+    let problems = crate::asset_gate::project_assets(root, &ledger.plan);
+    items.push(Item {
+        check: "3D assets pass the asset gate".into(),
+        ok: problems.is_empty(),
+        problems,
+    });
     // 6. Budgets are measured with the performance work (G2.29); reported, not yet enforced.
     items.push(Item {
         check: "budgets (measured from G2.29; not enforced yet)".into(),
