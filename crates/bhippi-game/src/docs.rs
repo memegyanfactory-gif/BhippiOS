@@ -396,7 +396,7 @@ pub fn topic(name: &str) -> String {
         "files" => FILES.to_string(),
         "recipes" => format!("{RECIPES}\n\nSee character-from-reference for the character workflow."),
         "character-from-reference" => r#"Character from a reference
-1. Reference sheet. Use the supplied sheet or request front, right, back and left views in one pose. Check consistent height, ground line and camera scale. Save the approved sheet in the project.
+1. Reference sheet. Use the supplied sheet, or ask for one with reference_image (turnaround true): front, right, back and left views in one pose. When it answers no_image_provider, ask the user for a sheet. Check consistent height, ground line and camera scale. Save the approved sheet in the project.
 2. Base mesh. Use library_search and library_add. Check licence, topology and dimensions. Imported GLBs without command lists cannot be edited with model_run.
 3. Proportions. Compare head count, shoulder and hip widths, hand and knee heights in all four views. Save a revision.
 4. Face. Check brow, eye spacing, nose profile, jaw and ears in front and profile crops. Confirm likeness first.
@@ -520,7 +520,7 @@ mod tests {
     #[test]
     fn character_recipe_covers_review_and_deformation() {
         let recipe = topic("character-from-reference");
-        for check in ["library_search","Proportions","Face","Skin","Clothing","Props","cards","strands","weights","panels 4","asset_review"] {
+        for check in ["reference_image","library_search","Proportions","Face","Skin","Clothing","Props","cards","strands","weights","panels 4","asset_review"] {
             assert!(recipe.contains(check),"{check}");
         }
     }

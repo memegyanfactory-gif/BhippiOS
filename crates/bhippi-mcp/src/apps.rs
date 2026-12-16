@@ -338,7 +338,10 @@ impl AppTools {
             } else {
                 format!("{} wants to run {} headless", caller.name, app.name)
             };
-            if !approvals.ask(chat, &caller.name, "headless", &title, &shown, ASK_TIMEOUT) {
+            // The bridge has a kind of its own, asked every time: an "always"
+            // given to other headless runs never covers it (§10.5).
+            let kind = if explicit_blender { "blender" } else { "headless" };
+            if !approvals.ask(chat, &caller.name, kind, &title, &shown, ASK_TIMEOUT) {
                 return Err(format!(
                     "The user did not allow running {} (or did not answer). Do not retry; ask \
                      them in your reply.",
@@ -563,6 +566,52 @@ mod tests {
         assert!(bg.content[0]["text"].as_str().unwrap().contains("app_run_headless"));
         let missing = tools.call(&caller(), "app_launch", &json!({ "app": "gimp" })).unwrap();
         assert!(missing.is_error);
+    }
+
+    /// C33 (G3.26): the Blender bridge asks the user each time, also in a
+    /// chat that runs apps freely, and runs on the CPU only.
+    #[test]
+    fn the_blender_bridge_asks_every_time_and_stays_on_the_cpu() {
+        let fake = Fake::new();
+        fake.free.store(true, Ordering::SeqCst);
+        let approvals = Arc::new(Approvals::new());
+        let tools = Arc::new(AppTools::new(fake.clone(), Some(approvals.clone())));
+        let folder = fake.dir.join("project");
+        std::fs::create_dir_all(&folder).unwrap();
+        let script = folder.join("make.py");
+        std::fs::write(&script, "import bpy\n").unwrap();
+        let run = |answer: ApprovalAnswer| {
+            let (t, s, f) = (tools.clone(), script.clone(), folder.clone());
+            let call = std::thread::spawn(move || t.run_blender(&caller(), &s, &f));
+            let asked = std::time::Instant::now();
+            let card = loop {
+                if let Some(card) = approvals.pending().first() {
+                    break card.clone();
+                }
+                assert!(asked.elapsed() < Duration::from_secs(10), "the user was not asked");
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(card.kind, "blender");
+            assert!(card.title.contains("Allow only if you asked for Blender"), "{}", card.title);
+            assert!(card.detail.contains("make.py"), "{}", card.detail);
+            approvals.answer(card.id, answer);
+            call.join().unwrap()
+        };
+        assert!(run(ApprovalAnswer::Deny).is_err());
+        assert!(fake.ran.lock().unwrap().is_empty());
+        run(ApprovalAnswer::Always).unwrap();
+        {
+            let ran = fake.ran.lock().unwrap();
+            assert!(ran[0].args.windows(3).any(|w| w == ["--", "--cycles-device", "CPU"]));
+            assert!(ran[0].env.contains(&("CUDA_VISIBLE_DEVICES".into(), "-1".into())));
+        }
+        // A yes, even "always", is for one run: the next one asks again.
+        run(ApprovalAnswer::Once).unwrap();
+        assert_eq!(fake.ran.lock().unwrap().len(), 2);
+        // With app launching off nothing is asked or run.
+        fake.on.store(false, Ordering::SeqCst);
+        assert!(tools.run_blender(&caller(), &script, &folder).is_err());
+        let _ = std::fs::remove_dir_all(&fake.dir);
     }
 
     #[test]

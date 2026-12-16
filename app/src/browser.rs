@@ -237,6 +237,27 @@ fn start_mcp(
                         )
                         .map(|c| c.id)
                     })
+                })
+                // Reference pictures (G3.39): a sub-chat on a provider whose
+                // agent has an image tool. Starting it fails when that
+                // provider is not installed or signed in.
+                .with_image_maker({
+                    let ops = review_ops.clone();
+                    Arc::new(move |parent: &str, provider: &str, brief: String| {
+                        use bhippi_mcp::ChatOps as _;
+                        ops.spawn_subchat(
+                            parent,
+                            bhippi_mcp::chats::SubChatArgs {
+                                brief,
+                                agent: Some(provider.to_string()),
+                                model: None,
+                                effort: None,
+                                mode: None,
+                                workspace: Default::default(),
+                            },
+                        )
+                        .map(|c| c.id)
+                    })
                 }),
             ) as Arc<dyn bhippi_mcp::ToolSet>
         }],

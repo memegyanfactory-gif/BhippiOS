@@ -28,7 +28,7 @@ use bhippi_ui::theme::{
     RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS, TEXT_META, TEXT_UI, Theme, active_theme,
 };
 use gpui::{
-    Bounds, Context, Corners, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    Bounds, Context, Corners, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Render, RenderImage, Window, canvas, div, prelude::*, px,
 };
 
@@ -120,6 +120,8 @@ struct Workpiece {
 
 pub struct GamePane {
     workpiece: Option<Workpiece>,
+    /// Any model or paint command, typed: the commands agents use.
+    command: Entity<bhippi_ui::TextInput>,
     focus: FocusHandle,
     folder: Option<PathBuf>,
     run: Run,
@@ -166,7 +168,24 @@ impl GamePane {
     pub fn new(cx: &mut Context<Self>) -> Self {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let command = cx.new(|cx| {
+            let mut input = bhippi_ui::TextInput::new(cx);
+            input.set_placeholder("Any command, such as cylinder radius=0.3 depth=1.5", cx);
+            input.set_max_lines(1, cx);
+            input
+        });
+        cx.subscribe(&command, |this, _, event, cx| {
+            if let bhippi_ui::TextInputEvent::Submit(text) = event {
+                let (text, paint) =
+                    (text.trim().to_string(), this.workpiece.as_ref().is_some_and(|w| w.paint));
+                if !text.is_empty() {
+                    this.edit_workpiece(paint, vec![text], false, false, cx);
+                }
+            }
+        })
+        .detach();
         Self {
+            command,
             focus: cx.focus_handle(),
             folder: None,
             run: Run::NoGame,
@@ -533,7 +552,7 @@ impl GamePane {
         match what {
             "model-block" | "paint-clay" => {
                 self.workpiece = Some(Workpiece::default());
-                self.edit_workpiece(false, &[BLOCK], false, what == "paint-clay", cx);
+                self.edit_workpiece(false, vec![BLOCK.into()], false, what == "paint-clay", cx);
             }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,
@@ -677,7 +696,7 @@ impl GamePane {
     fn edit_workpiece(
         &mut self,
         paint: bool,
-        commands: &'static [&'static str],
+        commands: Vec<String>,
         undo: bool,
         demo_paint: bool,
         cx: &mut Context<Self>,
@@ -695,7 +714,8 @@ impl GamePane {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let (mut buf, n) = bhippi_game::viewport_edit(&root, paint, commands, undo)?;
+                    let lines: Vec<&str> = commands.iter().map(String::as_str).collect();
+                    let (mut buf, n) = bhippi_game::viewport_edit(&root, paint, &lines, undo)?;
                     for p in buf.pixels_mut() {
                         p.0.swap(0, 2);
                     }
@@ -714,8 +734,10 @@ impl GamePane {
                             this.stale.push(old);
                         }
                         w.steps = n;
+                        // A typed command that ran leaves the box free for the next.
+                        this.command.update(cx, |input, cx| input.clear(cx));
                         if demo_paint {
-                            this.edit_workpiece(true, &[UV, CLAY], false, false, cx);
+                            this.edit_workpiece(true, vec![UV.into(), CLAY.into()], false, false, cx);
                         }
                     }
                     Err(e) => w.error = Some(e),
@@ -760,7 +782,13 @@ impl GamePane {
             bar = bar.child(
                 button(id, glyph, false, theme).tooltip(bhippi_ui::kit::tooltip(tip)).on_click(
                     cx.listener(move |this, _, _, cx| {
-                        this.edit_workpiece(paint, commands, false, false, cx)
+                        this.edit_workpiece(
+                            paint,
+                            commands.iter().map(|c| c.to_string()).collect(),
+                            false,
+                            false,
+                            cx,
+                        )
                     }),
                 ),
             );
@@ -770,7 +798,7 @@ impl GamePane {
                 button("back-step", Icon::Undo, false, theme)
                     .tooltip(bhippi_ui::kit::tooltip("Undo last step"))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit_workpiece(paint, &[], true, false, cx)
+                        this.edit_workpiece(paint, Vec::new(), true, false, cx)
                     })),
             )
             .child(divider(theme))
@@ -778,7 +806,7 @@ impl GamePane {
                 button("swap-mode", if paint { Icon::Cube } else { Icon::Palette }, false, theme)
                     .tooltip(bhippi_ui::kit::tooltip(if paint { "Model" } else { "Paint" }))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.edit_workpiece(!paint, &[], false, false, cx)
+                        this.edit_workpiece(!paint, Vec::new(), false, false, cx)
                     })),
             )
             .child(
@@ -799,6 +827,20 @@ impl GamePane {
             .p(px(SPACE_SM))
             .gap(px(SPACE_SM))
             .child(bar)
+            .child(
+                card(theme)
+                    .w_full()
+                    .max_w(px(560.))
+                    .h(px(30.))
+                    .px(px(SPACE_SM))
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_XS))
+                    .child(icon(Icon::Terminal).size(px(13.)).text_color(theme.text_muted))
+                    .child(
+                        div().flex_1().min_w_0().text_size(px(TEXT_UI)).child(self.command.clone()),
+                    ),
+            )
             .child(fact("Asset", "assets/models/workpiece.glb".into(), theme))
             .when(w.busy, |d| d.child(icon(Icon::Loader).size(px(16.))))
             .when_some(w.error.clone(), |d, e| {
@@ -861,7 +903,7 @@ impl GamePane {
                                 this.workpiece = Some(Workpiece::default());
                                 cx.notify();
                             } else {
-                                this.edit_workpiece(paint, &[], false, false, cx);
+                                this.edit_workpiece(paint, Vec::new(), false, false, cx);
                             }
                         }),
                     ),

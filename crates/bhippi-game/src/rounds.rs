@@ -329,8 +329,6 @@ mod tests {
         })
     }
 
-    /// C22: a round shows before and after beside the reference, asks, keeps
-    /// the answer, and is not over without one.
     #[test]
     fn owner_score_requires_a_number_in_range() {
         let score = |words: &str| owner_score(&RoundAnswer { good: true, words: words.into() });
@@ -338,6 +336,69 @@ mod tests {
         assert_eq!(score("yes"), None);
         assert_eq!(score("101"), None);
     }
+
+    /// C21 (G3.36): scene work with an asset the user has not accepted is
+    /// refused with the asset named; a yes with a score at or above the
+    /// plan's level opens it, for this version of the file only.
+    #[test]
+    fn an_asset_is_refused_in_scenes_until_the_user_accepts_this_version() {
+        let d = std::env::temp_dir().join(format!("bhippi-accept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let d = Dir(d);
+        let model = "assets/models/hero.glb";
+        std::fs::create_dir_all(d.0.join("assets/models")).unwrap();
+        std::fs::write(d.0.join(model), b"first version").unwrap();
+        figure([180, 60, 40], 50).save(d.0.join("ref.png")).unwrap();
+        figure([180, 60, 40], 46).save(d.0.join("turn.png")).unwrap();
+        let plan = serde_json::json!({
+            "version": 1, "summary": "A hero.", "size": "S",
+            "requirements": [ { "id": "G-R1", "text": "The hero stands in the hall." } ],
+            "content": [
+                { "name": "hero", "kind": "character", "source": "make", "file": model,
+                  "review_reference": "ref.png", "review_min": 80 },
+                { "name": "crate", "kind": "prop", "source": "make", "file": "assets/models/crate.glb" }
+            ],
+            "structure": [], "phases": [], "open_questions": []
+        });
+        std::fs::write(d.0.join(crate::plan::PLAN_JSON), plan.to_string()).unwrap();
+        let scene = |file: &str| {
+            serde_json::json!({ "entities": [ { "id": 1, "components": { "mesh": { "model": file } } } ] })
+        };
+        // An asset the plan does not ask acceptance for is free.
+        check_scene(&d.0, &scene("assets/models/crate.glb")).unwrap();
+        let refused = check_scene(&d.0, &scene(model)).unwrap_err();
+        assert_eq!(refused.code, "asset_not_accepted");
+        assert!(refused.location.contains("hero.glb"), "{refused:?}");
+
+        let answer = |good: bool, words: &'static str| {
+            let ask: AskRound = Arc::new(move |_, _| Some(RoundAnswer { good, words: words.into() }));
+            let key = asset_key(&d.0, model, "ref.png").unwrap();
+            let call = Call {
+                phase: &key,
+                after: Some("turn.png"),
+                before: None,
+                reference: Some("ref.png"),
+                note: "Rate the hero.",
+                panels: 1,
+            };
+            run(&d.0, "chat", &call, Some(&ask)).unwrap();
+            check_scene(&d.0, &scene(model))
+        };
+        // A yes below the level, a score without the yes, a yes without a score.
+        assert!(answer(true, "70/100 too thin").is_err());
+        assert!(answer(false, "95/100 but redo the hands").is_err());
+        assert!(answer(true, "looks fine").is_err());
+        answer(true, "85/100 keep it").unwrap();
+        // The gate's list for the phase check agrees.
+        let ledger = crate::plan::Ledger::load(&d.0).unwrap();
+        assert!(accepted(&d.0, &ledger.plan.content[0]).is_ok());
+        // A changed file is a new version: accepted no longer.
+        std::fs::write(d.0.join(model), b"second version").unwrap();
+        assert_eq!(check_scene(&d.0, &scene(model)).unwrap_err().code, "asset_not_accepted");
+    }
+
+    /// C22: a round shows before and after beside the reference, asks, keeps
+    /// the answer, and is not over without one.
     #[test]
     fn a_round_ends_only_with_the_users_answer() {
         let d = dir();

@@ -101,7 +101,7 @@ The engine reference agents use is in `docs/engine/reference/` (made with `cargo
 
 ### Creating a prop in the Game pane
 
-Stop playback and select the cube. **Model** opens `assets/models/workpiece`. Add a block and a cylinder, then use Union to join them. The cylinder extends above the block. Undo removes the last command in the current mode. For a second asset ask the agent to use a different basename with `model_run`.
+Stop playback and select the cube. **Model** opens `assets/models/workpiece`. Add a block and a cylinder, then use Union to join them. The cylinder extends above the block. Undo removes the last command in the current mode. The box under the buttons takes any command an agent can use (for example `cylinder radius=0.3 depth=1.5`, or `layer_add_fill name=red base_color=[0.8,0.1,0.1]` in Paint); Enter runs it, and a command that is refused says why and changes nothing. For a second asset ask the agent to use a different basename with `model_run`.
 
 Switch to **Paint** with the palette. Unwrap the UVs, choose a fill and bake the maps. Each command updates the preview. The editable lists live in `.model.txt` and `.paint.txt` beside the exported `.glb`. Return to the scene with the grid button. Ask the agent to place the GLB with `mesh.model` or save it to the library.
 
@@ -111,9 +111,9 @@ For 2D work, open a `.draw.txt` command list in Files. Use `draw_run` to edit an
 
 **Lighting** can be live, baked or off. Ask for `environment_set` with mode `live` or `none`, or `lighting_bake` to compute and activate a CPU probe grid. List script-driven objects in `moving` to exclude them. Bake again after changing lights or static objects.
 
-**Review** a planned GLB by setting its `review_reference` to a project image and `review_min` to a score from 0 to 100. Ask for `asset_review`. Compare the reference and four views. Start your feedback with a score like `85/100` and explain what to keep or change. Approval and the minimum score are both required. Replacing the GLB or reference requires fresh review. For characters ask for the `character-from-reference` recipe.
+**Review** a planned GLB by setting its `review_reference` to a project image and `review_min` to a score from 0 to 100. Ask for `asset_review`. Compare the reference and four views. Start your feedback with a score like `85/100` and explain what to keep or change. Approval and the minimum score are both required. Replacing the GLB or reference requires fresh review. For characters ask for the `character-from-reference` recipe. Without a reference picture, ask for `reference_image`: a signed-in provider that can make pictures (Codex today) draws one into `docs/reference/`; when none can, the agent says so and asks you for a picture.
 
-**Blender** requires an explicit request and a local installation. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. A failed asset check leaves the files available for correction.
+**Blender** requires an explicit request and a local installation. Bhippi asks before every run, also in chats that run other apps freely, and Blender renders on the CPU only. Check the script before granting one-time permission. It must save both the Blender project and its matching GLB. A failed asset check leaves the files available for correction.
 
 ## Browser
 

@@ -680,7 +680,7 @@ fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineErro
     let get = |url: &str, limit: u64| -> Result<Vec<u8>, String> {
         let mut response = agent
             .get(url)
-            .header("User-Agent", "BhippiOS-G3/0.1")
+            .header("User-Agent", "asset-library/0.1")
             .call()
             .map_err(|e| e.to_string())?;
         if !response.status().is_success() {
