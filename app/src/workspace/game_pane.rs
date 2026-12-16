@@ -120,6 +120,9 @@ struct Workpiece {
 
 pub struct GamePane {
     workpiece: Option<Workpiece>,
+    /// The smoke run asked for the workpiece before the folder was known:
+    /// whether it goes on to Paint.
+    workpiece_when_ready: Option<bool>,
     /// Any model or paint command, typed: the commands agents use.
     command: Entity<bhippi_ui::TextInput>,
     focus: FocusHandle,
@@ -186,6 +189,7 @@ impl GamePane {
         .detach();
         Self {
             command,
+            workpiece_when_ready: None,
             focus: cx.focus_handle(),
             folder: None,
             run: Run::NoGame,
@@ -242,7 +246,18 @@ impl GamePane {
             self.play_when_ready = false;
             self.play(cx);
         }
+        if self.game_root().is_some()
+            && let Some(paint) = self.workpiece_when_ready.take()
+        {
+            self.demo_workpiece(paint, cx);
+        }
         cx.notify();
+    }
+
+    /// The smoke run's workpiece: a block, and in Paint a clay fill on it.
+    fn demo_workpiece(&mut self, paint: bool, cx: &mut Context<Self>) {
+        self.workpiece = Some(Workpiece::default());
+        self.edit_workpiece(false, vec![BLOCK.into()], false, paint, cx);
     }
 
     fn game_root(&self) -> Option<&Path> {
@@ -551,8 +566,12 @@ impl GamePane {
     pub fn demo(&mut self, what: &str, cx: &mut Context<Self>) {
         match what {
             "model-block" | "paint-clay" => {
-                self.workpiece = Some(Workpiece::default());
-                self.edit_workpiece(false, vec![BLOCK.into()], false, what == "paint-clay", cx);
+                let paint = what == "paint-clay";
+                if self.game_root().is_some() {
+                    self.demo_workpiece(paint, cx);
+                } else {
+                    self.workpiece_when_ready = Some(paint);
+                }
             }
             "device" => self.device = Device::PhonePortrait,
             "more" => self.more_menu = true,

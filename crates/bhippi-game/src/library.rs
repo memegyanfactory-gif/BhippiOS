@@ -742,6 +742,30 @@ fn fetch_cc0(root: &Path, id: &str, kind: &str) -> Result<ToolOutput, EngineErro
     Ok(ok(json!({"item":saved?,"source":source,"credit":"Poly Haven","licence":"CC0-1.0"})))
 }
 
+/// G3.38, against the real site: `cargo test -p bhippi-game --lib poly_haven -- --ignored`.
+/// `BHIPPI_FETCH=<id>:<kind>` tries another asset.
+#[test]
+#[ignore = "downloads from polyhaven.com"]
+fn a_poly_haven_asset_arrives_with_its_source_and_licence() {
+    let root = std::env::temp_dir().join(format!("bhippi-fetch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let asked = std::env::var("BHIPPI_FETCH").unwrap_or_else(|_| "rock_wall_02:texture".into());
+    let (id, kind) = asked.split_once(':').unwrap();
+    let out = fetch_cc0(&root, id, kind).unwrap();
+    let facts: Value = serde_json::from_str(out.content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(facts["licence"], "CC0-1.0");
+    let manifest =
+        std::fs::read_to_string(project_dir(&root).join(OWN_PACK).join(MANIFEST)).unwrap();
+    assert!(manifest.contains("CC0-1.0"), "{manifest}");
+    assert!(manifest.contains(&format!("https://polyhaven.com/a/{id}")), "{manifest}");
+    println!("{facts}\n{manifest}");
+    // A second time it is already there, and nothing is downloaded over it.
+    assert!(fetch_cc0(&root, id, kind).is_err());
+    assert!(fetch_cc0(&root, "../etc", "texture").is_err());
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
 fn scan_sidecars_are_embedded_or_refused() {
     let mut doc = json!({"buffers":[{"uri":"a.bin"}],"images":[{"uri":"textures/a.jpg"}]});
