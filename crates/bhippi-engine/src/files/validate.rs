@@ -41,7 +41,8 @@ const TOP_LEVEL: [&str; 16] = [
     ".bhippi",
 ];
 /// The folders under `assets/`.
-const ASSET_FOLDERS: [&str; 6] = ["models", "textures", "audio", "sprites", "tiles", "fonts"];
+const ASSET_FOLDERS: [&str; 7] =
+    ["models", "textures", "audio", "sprites", "tiles", "fonts", "light"];
 
 /// What the validator found.
 #[derive(Debug, Default)]
@@ -364,7 +365,8 @@ pub fn validate_project(root: &Path, registry: &Registry, migrations: &Migration
     // Unused assets.
     for path in files.iter().filter(|p| p.starts_with("assets/")) {
         // The lists a model is made from (G3.14) go with the model.
-        let made = [".model.txt", ".paint.txt"].iter().find_map(|s| path.strip_suffix(s));
+        let made =
+            [".model.txt", ".paint.txt", ".base.txt"].iter().find_map(|s| path.strip_suffix(s));
         if made.is_some_and(|stem| all.contains(format!("{stem}.glb").as_str())) {
             continue;
         }

@@ -282,7 +282,10 @@ fn pump(ops: &dyn ChatOps, me: &str, run: &mut Run) {
         .iter()
         .filter(|e| e.depth == 1 && !is_settled(e.chat.status) && !mine(&e.chat.id))
         .count();
-    let open = children.iter().filter(|e| e.depth == 1).count();
+    let open = children
+        .iter()
+        .filter(|e| e.depth == 1 && (!is_settled(e.chat.status) || mine(&e.chat.id)))
+        .count();
     let spawnable = if settings.enabled { settings.max_children.saturating_sub(open) } else { 0 };
     let idle = idle_pool(ops, run).len();
     let capacity = MAX_LOCAL

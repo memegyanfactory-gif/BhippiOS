@@ -38,6 +38,12 @@ oxc_transformer = "0.162"
 oxc_codegen = "0.162"
 oxc_span = "0.162"
 
+# Baked light (G3.27): the BVH the rays use and its vector types (as in
+# bhippi-texture), half floats for the grid. MIT OR Apache-2.0.
+obvhs = { version = "0.4", default-features = false }
+glam = "0.34"
+half = { version = "2.7", features = ["bytemuck"] }
+
 [target.'cfg(windows)'.dependencies]
 # Frame transport: shared memory (G2.5).
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Memory"] }

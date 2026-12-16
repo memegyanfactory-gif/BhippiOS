@@ -88,9 +88,10 @@ Each requirement has an ID. Phases refer to these IDs; a requirement is ticked o
 | R23 | Advanced particles and effects: node graph, CPU and GPU, millions of particles, 2D and 3D, readable by agents | §13C | G2, VX1–VX4 |
 | R25 | Dense geometry: billions of triangles in real time with automatic detail, streaming, on every device tier, for raster and rays alike | §13E | VG0–VG5 |
 | R24 | Advanced physics and simulation: joints, ragdolls, cloth, ropes, soft bodies, vehicles, destruction, liquids, smoke and fire | §13D | G2, PX1–PX5 |
+| R26 | Native artist and game workflows covering Blender and extending into playable games, faster at matched quality, with full agent access | §1.4, §6.3 | all phases |
 
 - [ ] R1 · - [ ] R2 · - [ ] R3 · - [ ] R4 · - [ ] R5 · - [ ] R6 · - [ ] R7 · - [ ] R8 · - [ ] R9 · - [ ] R10
-- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21 · - [ ] R22 · - [ ] R23 · - [ ] R24 · - [ ] R25
+- [ ] R11 · - [ ] R12 · - [ ] R13 · - [ ] R14 · - [ ] R15 · - [ ] R16 · - [ ] R17 · - [ ] R18 · - [ ] R19 · - [ ] R20 · - [ ] R21 · - [ ] R22 · - [ ] R23 · - [ ] R24 · - [ ] R25 · - [ ] R26
 
 ### 1.2 Honest scale
 
@@ -121,6 +122,21 @@ The aim is one program that covers what people today use several for. This table
 | Terrain and foliage | §13, G3.25 | G3, G7 |
 | Audio | §13 | G2+ |
 | **Gaps, not yet planned in detail** (each gets a section before work starts, rule 9): a node compositor for rendered layers; a cinematics timeline (cameras, cuts, cutscenes); camera tracking from video; a video editor; CAD import (STEP); an add-on API for users' own tools | G8+ list | G8+ |
+
+---
+
+### 1.4 Native creation and agent coverage (R26, owner 2026-12-16)
+
+- [ ] **Game, film and art leadership.** Compare against Unreal on a matched interactive game and cinematic sequence, and Blender on asset creation and film frames. Record versions, exact geometry, effects, render scale, quality settings, native versus reconstructed frames, 1% lows, p95/p99 frame times, build size, cold shader stalls, memory, temporal stability and time to first edit. Test the same agent briefs blind, recording completion rate, corrective turns, visual defects and reproducibility. Require comparable visual quality and publish failures with wins.
+
+The destination is a complete native art and game pipeline that surpasses Blender. Blender is an optional reference and interchange aid. Run the native acceptance suite on a clean machine without it. Count a workflow once it works for a person and an agent, including after save and reopen. Keep the existing phase gates.
+
+- [x] **Blender inventory baseline.** Blender 5.3.0 build 02f0899d78e3, factory startup, 2026-12-16. `blender -b --factory-startup -t 1 -P docs/blender_inventory.py` produced [20 area identifiers (including EMPTY and bars), 63 ID subclasses and 2,560 registered operators](blender_inventory.json). This includes technical operations and excludes third-party extensions.
+- [ ] **Coverage inventory.** Map the Blender identifiers against §1.3. For each record the native alternative, limitations, manual steps, command schema, fixture, phase and evidence. Track missing, partial, equivalent and extended separately. Recheck when the reference version changes.
+- [ ] **Artist journey.** From an empty project model and sculpt a character, retopologise, unwrap, paint, shade with nodes, rig, animate, simulate hair and cloth, light, render, composite, edit sound and video and export a shot. Include 2D drawing, camera tracking, linked assets, overrides and recovery after interrupted saves.
+- [ ] **Game journey.** Reuse the editable character, materials and animation directly in a playable scene. Generate collision and LODs, bake lighting, add controls and audio, profile a replay and export a standalone build. Change the source mesh and check that instances refresh without losing local overrides.
+- [ ] **Speed.** Replay identical inputs and edits on the same machine, power limit, thread count and device. Separate cold startup, warm edits, viewport p50/p95 frame times, peak memory, bake time and time to matched image error. Record five runs, medians and spread in §20. Check artefacts and work lost before declaring a win. Compare CPU with CPU. Track GPU separately under §0.
+- [ ] **Human and AI equivalence.** Replay both journeys via the UI and via documented commands with no screen clicks. Compare canonical scene state, rendered frames and game replay hashes. Report unsupported operations and stale handles explicitly.
 
 ---
 
@@ -310,6 +326,11 @@ Setting: **Settings › Game engine › System load limit**, default **80%**, ra
 - Same seed + same input = same result (physics `enhanced-determinism`, seeded scripts).
 - Outputs are short by default and paged; big results go to a file the tool names.
 - The agent edits scripts and JSON with its normal file tools; the engine validates on save and reports errors on the next tool call.
+
+- [ ] **Operation coverage test.** Enumerate the editor command registry. For each operation expose a stable ID, typed inputs, units and coordinate spaces, defaults, examples, availability, preconditions and side effects. Read selection, hierarchy, mesh elements, modifiers, node sockets, animation, dependencies and diagnostics with stable IDs and pagination. Large data uses bounded slices.
+- [ ] **Safe edits.** Preview changes and costs, reject stale revisions, apply a batch as one undo step, and return changed IDs, revision and before/after evidence. Test cancellation, rollback, undo, redo and recovery on invalid inputs. For exports disclose file effects and support a non-writing preview.
+- [x] **First library slice.** Page search results including origin and editability. Preview library_add paths, credit and conflicts without writes. Test the last page and a failed add. Evidence 2026-12-16: `agent_can_page_and_preview_without_writing`, `cargo test -j 3 -p bhippi-game --lib library` (6 passed, 2 ignored).
+- [ ] **Lighting slice.** Expose the bake and reference camera through job tools with settings, cost, cancellation, progress, output paths, scene hash and comparison metrics. Verify against the Rust harness before claiming AI support.
 
 ### 6.4 How the agent sees (pictures and numbers, always both)
 
@@ -1356,6 +1377,7 @@ USE = use as is. BRIDGE = use now behind our interface, replace later. WRITE = o
 | Quad remesh | **WRITE** | after Instant Meshes (BSD) |
 | UV unwrap/pack | BRIDGE → WRITE | `uvunwrap` (MIT, pure) or `xatlas` binding now; ours: LSCM → ABF++ → SLIM, OptCuts seams |
 | Tangents | USE | `bevy_mikktspace` 1.0 (standalone, no Bevy dependency; Zlib/MIT/Apache) |
+| Periodic material noise | PORT | [Gustavson and McEwan PSRD 2D](https://github.com/stegu/psrdnoise), MIT, preserve notice with Rust port |
 | BVH for picking, baking | USE | `obvhs` (MIT/Apache), `parry3d`; `glam` (MIT/Apache) for `obvhs`'s vector types only |
 | PNG writing (8 and 16 bit) | USE | `png` (MIT/Apache), already in the workspace; texture export (G3.12) |
 | Texture/lightmap baker | **WRITE** | on `obvhs` |
@@ -1471,7 +1493,7 @@ Rust makes speed possible; these rules make it happen.
 | G6 | Mobile and web export | L | 0 / 10 | Not started |
 | G7 | Rendering V1 and suite Full tier | XL | 0 / 17 | Not started |
 | G8+ | Advanced | open | — | Not started |
-| RT0 | Renderer: spikes and decisions | S | 0 / 9 | Not started |
+| RT0 | Renderer: spikes and decisions | S | 0 / 9 | CPU comparisons started under RT0.9, approval pending |
 | RT1 | Renderer: CPU path tracer core | XL | 0 / 16 | Not started |
 | RT2 | Renderer: GPU and CPU+GPU | XL | 0 / 12 | Not started |
 | RT3 | Renderer: production shading and geometry | XL | 0 / 13 | Not started |
@@ -1659,6 +1681,7 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [x] **G3.20** Library: packs, manifests, search, Library panel, recipes.
   Evidence (2026-12-16): `crates/bhippi-game/src/library.rs`: packs are folders with a `pack.json` (names, kinds, tags, files, thumbnail, triangles, size, pivot, licence per pack or item, source); built in, yours (`<app data>/library`) and this project's (`.bhippi/library`) are searched together; one without a licence, with a missing file, a path that leaves the pack or a torn manifest is refused with the reason and the rest still work. Tools `library_search` (ranked, with pictures), `library_add` (copies into `assets/`, makes the `.glb` from a recipe, writes `docs/credits.md`, never overwrites) and `library_save` (a model must pass the asset gate). Built-in pack `library/`: 16 props and 8 materials, all command lists made here, so each is a recipe. Panel: Game pane › More › Library (`app/src/workspace/game_library.rs`), smoke keys `pane-game-library` and `pane-game-library-item`, looked at. Tests: `every_built_in_model_passes_the_asset_gate`, `a_pack_without_a_licence_or_a_file_is_refused`, `search_ranks_by_name_then_tag`, `an_agent_finds_adds_and_saves_assets`, `an_item_added_twice_gets_a_number`. Not in it: sockets and variants (nothing uses them yet), Lighting and Sounds sections (HDRIs come with G3.27).
 - [ ] **G3.20b** Library, the rest (split off 2026-12-16): the owner's base meshes as a pack, and dragging an item from the panel into the scene.
+- [x] Add a separate CC0 library pack with original URLs and licences. Verify binary meshes decode before offering them. Evidence 2026-12-16: `cc0_models_load_with_textures_and_credits`, `cargo test -j 3 -p bhippi-game --lib library` (6 passed, 2 ignored).
   BLOCKED: the base-mesh files are still to be supplied by the owner (D5). They go in with `library_save`, or as a folder with a `pack.json`. Dragging needs picking in the viewport, which comes with the Scene panel.
 - [x] **G3.21** Draw mode first tier: pixel and vector editors, tileset editor, sprite sheet tools, 3D-to-sprite.
   Evidence (2026-12-16): `crates/bhippi-draw`: a picture is `hero.draw.txt`, a list of commands (pixel or vector canvas, palettes, layers, frames, clips, `autotile` to 16 tiles, `model` for frames from a 3D file with a matching normal map); beside it come `hero.png` (the sheet), `hero.sheet.json` and, for vector, `hero.svg`. `tests/draw.rs`: 14 passed. Editor `app/src/workspace/draw_editor.rs`, in the Files pane and the side view: pencil, eraser, line, box, ellipse, bucket, pipette, move; layers, colours, frames with the one before shown faintly, playback, the picture beside its own copies, pixel grid, undo and redo. People and agents write the same commands. Smoke keys `draw-sprite`, `draw-shape`, `draw-ground`, `draw-tiles`, `draw-damaged` (`-window`), screenshots looked at narrow and wide; drawn in with mouse messages (pencil, line, bucket, undo, new frame): the three files on disk followed. Not in this tier: editing the points of a vector shape after it was drawn, placing tiles of a map by hand (`draw_run`'s `map` makes the tilemap).
@@ -1672,6 +1695,8 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
   Evidence (2026-12-16): nodes `terrain` (a height texture, from `noise` or `image`, as a welded grid), `scatter` with slope and height limits, `cross_quads` + `instance` for foliage, `slope` as a material mask; recipe `recipes::terrain`. `crates/bhippi-graph/tests/acceptance.rs`: `c30_terrain_from_noise_is_the_same_for_the_same_seed`, `c30_terrain_from_an_image_has_the_heights_of_its_pixels`, `c30_foliage_keeps_to_its_slope_and_height_masks`; golden image `tests/golden/terrain.png` (looked at). Not part of this task: the running game does not load a graph yet (bake, N7, G7).
 - [ ] **G3.26** Blender bridge (`blender_run`) behind the explicit-request rule.
 - [ ] **G3.27** Environment modes and probe baking (`environment_set`, `lighting_bake`).
+- [x] Sample emissive triangles explicitly with multiple importance sampling in the CPU bake. Evidence 2026-12-16: `emitter_energy_matches_square_integral` (repeatable and within 0.02 of analytic radiance), `small_panel_probe_matches_solid_angle` (6.73% relative RMS across 128 estimates at 256 rays), `a_closed_room_keeps_the_sky_out_and_a_lamp_lights_it`.
+- [ ] Measure ceiling ripple and thin-wall leakage separately. Compare successive grid resolutions against a converged reference and check that filtering does not bleed through occluders.
 - [ ] **G3.28** GameBench grows to 20 briefs; three providers.
 - [ ] **G3.29** Smoke keys `model-*`, `paint-*`, `draw-*`.
 - [ ] **G3.30** Docs: suite user guide.
@@ -1688,6 +1713,13 @@ Exit gate: from one chat message, with no manual help, an agent writes a plan an
 - [ ] **G3.36** Asset acceptance before scene work: `asset_review` shows the turnaround beside the reference, records the owner's score and words, and the gate refuses scene or shot work that uses an asset not yet accepted (level set in the plan). (proposed 2026-12-13, waits for the owner)
 - [ ] **G3.37** Recipe `character-from-reference` in `engine_docs`: reference sheet → base mesh from the library → proportions → face → skin detail maps → clothes as separate pieces → props → hair (cards for games, strands for close-ups) → rig → turnaround and compare, with the check to pass at each step. (proposed 2026-12-13)
 - [ ] **G3.38** Library sources with licences: a base-human pack (CC0) and a fetcher for CC0 scans (models, textures, HDRIs) that records source and licence in the manifest and passes the asset gate. Licences checked before any pack ships [unverified]. (proposed 2026-12-13)
+- [ ] **Source audit.** Keep licences for code and images separate. Only bundle redistributable files. For [Blendkit water](https://www.blendkit.com/asset-gallery-detail/39d7318e-ba5e-4057-8d55-a37a2315d26b/) validate local access via the official integration and rights before any packaging.
+  BLOCKED: The official link led to add-on installers. No direct material download was obtained. The [royalty-free terms](https://www.blendkit.com/docs/licenses/) restrict resale in asset packs. No Blendkit files included.
+- [x] **Native starter shaders.** Port MIT periodic simplex noise with analytic gradients, test continuity and derivatives, expose through paint_run and add original editable material recipes with previews. Evidence 2026-12-16: `flow_wraps_and_has_analytic_slopes`, `record_surface_pack` and `surface_recipes_are_visible_to_agents`. Inspected Verdigris Copper, Glacier Ceramic and Volcanic Brass previews. CPU paint masks only.
+- [x] **Poly Haven starter.** Import a CC0 stone set with sRGB diffuse, linear roughness, AO, OpenGL normals and height/displacement. Validate matching dimensions, filenames and licence after project import. Evidence 2026-12-16: `rock_wall_maps_keep_roles_after_rename` verifies 5 maps at 1024², channel roles, CC0 and preview/import agreement for [Rock Wall 02](https://polyhaven.com/a/rock_wall_02).
+- [ ] **PBR binding.** Add per-channel UV scale and physical displacement range, colour-space and normal convention metadata. Preview, bake, render and export at matched scale. Height and displacement may share one image. Check seams and fallback when tessellation is unavailable.
+- [ ] **Catalogue scale.** Benchmark 10,000 indexed entries with lazy maps, deduplication, preview cache, versions, origin, rights, offline fallback and paged AI queries. Count verified distinct assets separately from variants. Make the three existing Poly Haven HDRIs searchable and add outdoor and night references.
+- [ ] **Shader candidates.** Review [tuxalin water](https://github.com/tuxalin/water-shader) and [tileable shaders](https://github.com/tuxalin/procedural-tileable-shaders) (MIT code, check dependencies and bundled media separately). Evaluate [MaterialX](https://github.com/AcademySoftwareFoundation/MaterialX) for interchange. Record unsupported nodes and require a bake or explicit fallback.
 - [ ] **G3.39** `reference_image`: asks whichever signed-in provider can make images for a reference or turnaround sheet and saves it in the project; says plainly when none can. (proposed 2026-12-13)
 
 Exit gate: the agent models and textures 50 reference props with zero broken meshes on three providers; "make a landscape like this image" produces a terrain scene that QA level 3 improves and asks about each round; Alembic and .blend corpora open.
@@ -1725,6 +1757,7 @@ A track of its own beside the G phases. It needs only what is already built (the
 - [ ] **RT0.7** GPU watt cap: read GPU power, steer by duty cycle, show it holds under a set limit (U15). Short runs, owner's OK before running on the owner's PC.
 - [ ] **RT0.8** Denoiser: wavelet and regression filters on three noisy renders against clean references; numbers and pictures for the owner; owner confirms or changes D15 (U16).
 - [ ] **RT0.9** Reference scene set chosen with licences checked (U18); **RT1 acceptance test list written and approved by the owner** (§16.2).
+- [x] CPU comparison harness sharing G3.27 transport. Match geometry, camera, light power and colour transform in Cycles and Rust. Compare a coloured room with mirror and glass, then a rippled water surface (IOR 1.333) over a diffuse floor. Record resolution, samples, noise and pixel error in §20. Keep a flat-water control. Evidence: §20.1 and the three linked comparison sheets.
 
 Exit gate: every RT0 item has numbers in §20 and a decision in §21; the owner has approved the RT1 acceptance list.
 
@@ -1753,6 +1786,7 @@ Exit gate: the RT1 acceptance list passes; an agent, from one chat message, ligh
 - [ ] **RT2.2** `wgpu` backend on any GPU with our BVH in compute.
 - [ ] **RT2.3** Hardware ray queries where offered (RT0.4).
 - [ ] **RT2.4** `cuda` backend through the driver; several GPUs.
+- [ ] **CUDA and Apple Silicon parity.** Run matched room, water, material, animation and bake tests on CUDA and Apple Silicon via wgpu Metal. Record adapter, driver, execution backend, peak memory, precision error and wall time. Include unavailable driver, low unified memory, device loss, cancellation, CPU fallback and visible fallback reason. Only enable automatic GPU selection after the applicable safety gates. Never count a CPU run as a GPU result.
 - [ ] **RT2.5** OptiX traversal, only if RT0.4 allowed it; else `BLOCKED:` with the reason.
 - [ ] **RT2.6** Detection and speed test in `bhippi-governor`; full `render_devices`; `device: auto` rules with the reason shown.
 - [ ] **RT2.7** Hybrid scheduler (§13A.5): shared chunk queue, speed-sized chunks, devices joining and leaving, GPU lost → CPU finishes.
@@ -1798,6 +1832,7 @@ Exit gate: smoke with fire, a cloud lit by the sun and a foggy forest with god r
 - [ ] **RT5.2** Path guiding (surface and volume).
 - [ ] **RT5.3** Manifold next-event estimation for light through clear surfaces.
 - [ ] **RT5.4** Photon pass (progressive photon mapping) for focused caustics, with a `caustics` AOV.
+- [ ] Compare focused light on the submerged floor with and without the photon pass. Check energy, peak position, convergence and animation flicker. Compare at equal wall time and against a converged reference before claiming superiority.
 - [ ] **RT5.5** Bidirectional integrator (vertex connection and merging), CPU first.
 - [ ] **RT5.6** Hero-wavelength spectral mode; dispersion; thin-film colours.
 - [ ] **RT5.7** Water kit: wave displacement, absorption by depth, foam, underwater volume.
@@ -2014,6 +2049,7 @@ Exit gate: a scene of one billion instanced source triangles moves at the frame 
 ## 19. Unknowns register
 | # | Unknown | How to resolve | Status |
 |---|---|---|---|
+| U32 | Blendkit local material acquisition and pack redistribution | G3.38, verify supported add-on route and written distribution rights separately | BLOCKED: no direct asset file obtained and no pack grant verified |
 | U1 | Frame transport cost on this PC | G0.1 | open |
 | U2 | WARP speed | G0.2 | open |
 | U3 | GPU-load steering accuracy | G0.3 | open |
@@ -2075,9 +2111,25 @@ Exit gate: a scene of one billion instanced source triangles moves at the frame 
 | 2026-12-16 | UV unwrap and pack, 100,352 triangles (wavy grid, 8 charts) | **58 ms** (budget < 2 s) | Ryzen 9 5950X | release, one thread; `bhippi-texture` `--test uv -- --ignored` |
 | 2026-12-16 | Bake of all 8 maps at 1024², 200k triangle high mesh, 32 AO + 16 thickness + 16 curvature rays a texel | 6.3 s | same, other builds running | release, 3 threads; `--test bake -- --ignored` |
 
+### 20.1 CPU reference prototype, 2026-12-16
+
+Reproduce from the repository root with `blender -b -t 3 -P docs/cycles_reference.py` and `cargo test -j 3 --config 'profile.test.package.bhippi-engine.opt-level=3' -p bhippi-engine --lib probes:: -- --include-ignored --nocapture` (12 passed). The camera and bake share path tracing, ideal specular interfaces and emissive triangle sampling. The optional photon receiver belongs to the CPU reference camera. It currently requires a horizontal diffuse plane. No production GPU or UI integration is implied.
+
+Cycles 5.3.0 on the left and Rust on the right. Both use 256 samples per pixel, 8 bounce settings, box filter, no denoise, standard sRGB and no glossy blur. Rust adds 8 million light paths per water frame into a 144² floor grid. Compare the raw PNG RGB values divided by 255. Block error is RMS after averaging nonoverlapping 8×8 blocks. These noisy images cannot establish absolute accuracy.
+
+| Scene | Pixel RMS | Block RMS | Native seconds, one run |
+|---|---:|---:|---:|
+| [Room, glass and mirror, 320²](render-comparison/room.png) | 0.0354 | 0.00446 | 16.89 |
+| [Flat water, 224²](render-comparison/flat.png) | 0.2022 | 0.04895 | 9.74 |
+| [Rippled water, 224²](render-comparison/water.png) | 0.2207 | 0.06603 | 11.47 |
+
+With `PATH_ONLY=1` the original water estimator gives 0.3009 pixel RMS and 0.03833 block RMS. Photons reduce grain but raise mean display RGB from 0.5342 to 0.5918 (Cycles 0.5384). Check linear HDR radiance against a converged control before tuning exposure. Remaining uncertainty includes filter width, sampling noise and clipping. Mean measured incident flux density over the 5.2 m square is 2.2431 flat and 2.2264 rippled. Cycles reported 49.16 s to save the last of all three frames, including scene setup. The Rust harness took 38.22 s overall. Neither timing is a controlled performance comparison.
+
 ## 21. Change log
 | Date | Change | Approved by |
 |---|---|---|
+| 2026-12-16 | R26 native Blender coverage, speed comparisons, AI operation coverage, CC0 props and matched CPU lighting and water references | owner in chat |
+| 2026-12-16 | Compare with Unreal and Blender, expand reusable shader and PBR catalogues, measure CUDA and Apple Silicon | owner in chat |
 | 2026-12-09 | First plan | owner |
 | 2026-12-10 | Full suite, no Blender dependency, no AI models, load limit, HDRIs, texturing at Substance level, 2D in full, planning-first, Blender exception, Mac plan | owner |
 | 2026-12-10 | G0.8 decision: FBX reading through `ufbx` (MIT, C) behind our interface; pure-Rust `fbx-rs` not yet complete enough | spike evidence |

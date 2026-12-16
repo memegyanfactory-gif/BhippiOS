@@ -19,7 +19,7 @@ pub const ENABLED_KEY: &str = "subchats.enabled";
 pub const MAX_CHILDREN_KEY: &str = "subchats.max_children";
 pub const MAX_DEPTH_KEY: &str = "subchats.max_depth";
 pub const TEAM_KEY: &str = "subchats.team_runs";
-/// Sub-chats one chat may have open at once unless the user changes it.
+/// Sub-chats one chat may run at once unless the user changes it.
 pub const DEFAULT_MAX_CHILDREN: usize = 4;
 /// How deep sub-chats may nest (a sub-chat's sub-chat is depth 2).
 pub const DEFAULT_MAX_DEPTH: usize = 2;
@@ -212,8 +212,8 @@ impl SpawnRefusal {
                  can split it."
             ),
             Self::TooMany { open, max } => format!(
-                "This chat already has {open} sub-chats open, the limit ({max}). Wait for one \
-                 with subchat_wait and reuse it with subchat_send, or ask the user to archive one."
+                "This chat already has {open} active sub-chats, the limit ({max}). Wait for one \
+                 with subchat_wait then start a new chat or reuse it with subchat_send."
             ),
             Self::Budget(budget) => format!(
                 "Budget reached: this chat tree's sub-chats have cost {}, so no more sub-chats or \
@@ -382,13 +382,11 @@ pub fn clip(text: &str, max: usize) -> String {
 /// user's current limits filled in.
 pub fn guide(settings: &SubChatSettings) -> String {
     format!(
-        "Sub-chats: subchat_spawn starts a parallel agent chat in this project that reports back \
-         ({children} open per chat, {depth} deep, one cost budget per tree). Split only sizeable, \
-         truly independent parts that edit different files; do small or sequential work \
-         yourself. Briefs must stand alone (goal, files, constraints, how to verify); use a \
-         cheaper model and low effort for mechanical parts and workspace \"worktree\" when \
-         several edit code. Wait with subchat_wait (minutes) instead of polling; fix failures \
-         with subchat_send; end with one summary for the user.",
+        "Sub-chats: subchat_spawn runs independent tasks in parallel ({children} open at once, \
+         {depth} deep, shared budget); finished chats free their slots. Split only sizeable parts; \
+         do small work yourself. Give goal, files, limits and checks; worktree for parallel \
+         edits, cheaper models for simple work. Wait with subchat_wait (minutes), follow up with \
+         subchat_send, then summarize.",
         children = settings.max_children,
         depth = settings.max_depth,
     )

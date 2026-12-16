@@ -8,7 +8,7 @@
 //! The Orchestrator's hidden workspace is left out: its chat is not one of
 //! the user's project chats.
 
-use bhippi_protocol::{Chat, ChatStatus};
+use bhippi_protocol::{Chat, ChatOrigin, ChatStatus};
 
 use crate::{Inner, is_settled, lock};
 
@@ -26,7 +26,8 @@ pub struct OpenChat {
     pub agent: String,
     pub model: Option<String>,
     pub status: ChatStatus,
-    /// The parent chat's shown name, for a sub-chat.
+    /// How it came from another chat, in words: "sub-chat of Saturn". Only a
+    /// sub-chat says so; its parent alone can manage it with `subchat_*`.
     pub parent: Option<String>,
     pub archived: bool,
     /// The chat that asked.
@@ -344,6 +345,17 @@ impl Overview {
     }
 }
 
+/// How a chat relates to the chat it came from. A handoff is a chat of its
+/// own, so it is never called a sub-chat.
+fn relation(origin: ChatOrigin, from: &str) -> Option<String> {
+    match origin {
+        ChatOrigin::SubChat | ChatOrigin::SubChatUser => Some(format!("sub-chat of {from}")),
+        ChatOrigin::Handoff => Some(format!("handed off from {from}, not its sub-chat")),
+        ChatOrigin::Orchestrator => Some(format!("started by {from}")),
+        ChatOrigin::User => None,
+    }
+}
+
 /// One chat, one line: name, agent, status and where it shows.
 fn line(chat: &OpenChat) -> String {
     let mut parts = vec![chat.label()];
@@ -359,7 +371,7 @@ fn line(chat: &OpenChat) -> String {
         parts.push("on screen".into());
     }
     if let Some(parent) = &chat.parent {
-        parts.push(format!("sub-chat of {parent}"));
+        parts.push(parent.clone());
     }
     if let Some(activity) = &chat.activity {
         parts.push(format!("\"{activity}\""));
@@ -455,7 +467,11 @@ pub(crate) fn overview(inner: &Inner, me: Option<&str>) -> Overview {
                 .map_or_else(|| c.agent_id.clone(), |a| a.display_name().to_string()),
             model: c.model.clone(),
             status: c.status,
-            parent: c.parent_chat_id.as_deref().and_then(name_of),
+            parent: c
+                .parent_chat_id
+                .as_deref()
+                .and_then(name_of)
+                .and_then(|from| relation(c.origin, &from)),
             archived: c.archived,
             me: Some(c.id.as_str()) == me,
             on_screen: view.pane_ids.contains(&c.id),
@@ -613,6 +629,19 @@ mod tests {
         assert!(only.contains("Terminal #2 in Terminal only") && only.contains("selected"));
         snapshot.terminals.clear();
         assert!(snapshot.list(Some("Terminal only")).is_err());
+    }
+
+    #[test]
+    fn only_a_sub_chat_is_called_one() {
+        let said = |origin| relation(origin, "Europa").unwrap_or_default();
+        assert_eq!(said(ChatOrigin::SubChat), "sub-chat of Europa");
+        assert_eq!(said(ChatOrigin::SubChatUser), "sub-chat of Europa");
+        assert_eq!(said(ChatOrigin::Handoff), "handed off from Europa, not its sub-chat");
+        assert_eq!(said(ChatOrigin::Orchestrator), "started by Europa");
+        assert_eq!(said(ChatOrigin::User), "");
+        let mut neptune = chat("Neptune", None, "Page maker", ChatStatus::Running);
+        neptune.parent = relation(ChatOrigin::Handoff, "Europa");
+        assert!(line(&neptune).contains("handed off from Europa"));
     }
 
     #[test]

@@ -1,0 +1,81 @@
+{
+  "format": "bhippi-pack",
+  "version": 1,
+  "name": "Surface studies",
+  "licence": "Free to use in any project, including commercial projects",
+  "items": [
+    {
+      "id": "verdigris-copper",
+      "name": "Verdigris Copper",
+      "kind": "material",
+      "files": [
+        "verdigris-copper.paint.txt"
+      ],
+      "tags": [
+        "verdigris",
+        "copper",
+        "procedural",
+        "flow"
+      ],
+      "thumbnail": "verdigris-copper.png",
+      "source": "Bhippi original material recipe"
+    },
+    {
+      "id": "glacier-ceramic",
+      "name": "Glacier Ceramic",
+      "kind": "material",
+      "files": [
+        "glacier-ceramic.paint.txt"
+      ],
+      "tags": [
+        "glacier",
+        "ceramic",
+        "procedural",
+        "flow"
+      ],
+      "thumbnail": "glacier-ceramic.png",
+      "source": "Bhippi original material recipe"
+    },
+    {
+      "id": "volcanic-brass",
+      "name": "Volcanic Brass",
+      "kind": "material",
+      "files": [
+        "volcanic-brass.paint.txt"
+      ],
+      "tags": [
+        "volcanic",
+        "brass",
+        "procedural",
+        "flow"
+      ],
+      "thumbnail": "volcanic-brass.png",
+      "source": "Bhippi original material recipe"
+    },
+    {
+      "id": "rock-wall",
+      "name": "Rock Wall 02",
+      "kind": "texture",
+      "files": [
+        "rock-wall-diff.jpg",
+        "rock-wall-nor_gl.jpg",
+        "rock-wall-rough.jpg",
+        "rock-wall-ao.jpg",
+        "rock-wall-disp.jpg"
+      ],
+      "tags": [
+        "stone",
+        "rock",
+        "pbr",
+        "normal",
+        "displacement",
+        "height",
+        "roughness",
+        "ao"
+      ],
+      "thumbnail": "rock-wall.png",
+      "source": "Poly Haven https://polyhaven.com/a/rock_wall_02",
+      "licence": "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/"
+    }
+  ]
+}

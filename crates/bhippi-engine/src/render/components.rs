@@ -111,6 +111,10 @@ pub struct Light {
     pub outer_angle: f32,
     /// Directional only in G2 (cascaded shadow maps).
     pub shadows: bool,
+    /// Point and spot: keep it out of baked light, for one that moves,
+    /// flickers or is switched by a script. Without baked light every light
+    /// is live anyway.
+    pub live: bool,
 }
 
 impl Default for Light {
@@ -123,6 +127,7 @@ impl Default for Light {
             inner_angle: 20.0,
             outer_angle: 30.0,
             shadows: true,
+            live: false,
         }
     }
 }
@@ -202,9 +207,62 @@ impl Default for Sky {
 
 impl SceneComponent for Sky {}
 
+/// Where the soft light on things comes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvironmentMode {
+    /// The sky lights everything evenly, every frame.
+    #[default]
+    Live,
+    /// From the file in `baked` (made by `lighting_bake`): the sky shadowed
+    /// by the scene, light bounced off surfaces, and the still lamps.
+    Baked,
+    /// None: only the lights in the scene. What they do not reach is black.
+    None,
+}
+
+/// How the scene is lit beside its lights, and what is behind it. A scene
+/// without one is live with the sky shown.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Environment {
+    pub mode: EnvironmentMode,
+    /// Show the sky behind the scene; else the `background` colour.
+    pub show_sky: bool,
+    /// sRGB, 0–1.
+    pub background: [f32; 3],
+    /// The baked light, `assets/light/<name>.light`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baked: Option<String>,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            mode: EnvironmentMode::Live,
+            show_sky: true,
+            background: [0.05, 0.05, 0.06],
+            baked: None,
+        }
+    }
+}
+
+impl SceneComponent for Environment {
+    fn check(&self) -> Result<(), String> {
+        if self.mode == EnvironmentMode::Baked && self.baked.is_none() {
+            return Err("baked light needs its file in \"baked\": run lighting_bake".into());
+        }
+        if self.background.iter().any(|c| !(0.0..=1.0).contains(c)) {
+            return Err("background is three numbers from 0 to 1".into());
+        }
+        Ok(())
+    }
+}
+
 pub fn register(registry: &mut Registry) {
     registry.register::<MeshRenderer>("mesh");
     registry.register::<Light>("light");
     registry.register::<Camera>("camera");
     registry.register::<Sky>("sky");
+    registry.register::<Environment>("environment");
 }

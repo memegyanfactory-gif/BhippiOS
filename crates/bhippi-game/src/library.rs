@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use crate::agent::{inside, need_str, ok};
 use crate::asset_gate::{Expect, check_asset};
 use crate::asset_tools;
+use crate::base_mesh::{self, BASE};
 
 const FORMAT: &str = "bhippi-pack";
 /// The file that makes a folder a pack.
@@ -262,7 +263,14 @@ fn read_pack(dir: &Path) -> Result<Pack, EngineError> {
 impl Library {
     /// The packs built in, in `yours` and in the project at `root`.
     pub fn open(yours: Option<&Path>, root: Option<&Path>) -> Self {
-        let mut out = Self { packs: vec![crate::library_built_in::pack()], refused: Vec::new() };
+        let mut out = Self {
+            packs: vec![
+                crate::library_built_in::pack(),
+                crate::library_built_in::sample_props(),
+                crate::library_built_in::surfaces(),
+            ],
+            refused: Vec::new(),
+        };
         let project = root.map(project_dir);
         for (source, dir) in [(Source::Yours, yours), (Source::Project, project.as_deref())] {
             let Some(dir) = dir else { continue };
@@ -413,6 +421,15 @@ pub fn add(
     item: &Item,
     name: &str,
 ) -> Result<Vec<String>, EngineError> {
+    import_item(root, pack, item, name, false)
+}
+fn import_item(
+    root: &Path,
+    pack: &Loaded,
+    item: &Item,
+    name: &str,
+    preview: bool,
+) -> Result<Vec<String>, EngineError> {
     if !good_id(name) {
         return Err(EngineError::new("bad_name", name, "Names are lowercase and hyphenated.")
             .fix(format!("Use {}.", id_of(name))));
@@ -451,8 +468,16 @@ pub fn add(
             let found = files.iter().find(|(f, _)| f.ends_with(end));
             found.map(|(_, b)| String::from_utf8_lossy(b).into_owned()).unwrap_or_default()
         };
-        let bytes = asset_tools::glb_of(name, text(asset_tools::MODEL), text(asset_tools::PAINT))?;
+        let bytes = asset_tools::glb_of(
+            name,
+            text(asset_tools::MODEL),
+            text(asset_tools::PAINT),
+            text(BASE),
+        )?;
         files.insert(0, (glb, bytes));
+    }
+    if preview {
+        return Ok(files.into_iter().map(|(f, _)| f).collect());
     }
     for (f, bytes) in &files {
         let path = root.join(f);
@@ -500,6 +525,29 @@ pub struct Saving<'a> {
     pub tags: Vec<String>,
     pub licence: &'a str,
     pub source: Option<String>,
+    /// For a model of another program (`base_mesh`): its height and the
+    /// parts to take, all when empty.
+    pub height_m: Option<f32>,
+    pub parts: Vec<String>,
+}
+
+/// Writes a base mesh as an asset under `made` and keeps that one.
+fn save_base(
+    library: &Path,
+    made: &Path,
+    id: &str,
+    mesh: &bhippi_geom::Mesh,
+    about: &Saving<'_>,
+) -> Result<String, EngineError> {
+    let (base, list) = (mesh.to_text(), "bhippi-commands 1\n".to_string());
+    let glb = asset_tools::glb_of(id, list.clone(), String::new(), base.clone())?;
+    let dir = made.join("assets/models");
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join(format!("{id}{BASE}")), base))
+        .and_then(|()| std::fs::write(dir.join(format!("{id}{}", asset_tools::MODEL)), list))
+        .and_then(|()| std::fs::write(dir.join(format!("{id}.glb")), glb))
+        .map_err(|e| EngineError::new("write_failed", id, e.to_string()))?;
+    save(library, made, &format!("assets/models/{id}.glb"), about)
 }
 
 /// Keeps a project's asset in the pack `my-assets` under `library`. A model
@@ -524,6 +572,22 @@ pub fn save(
         .fix("\"Own work\" for what you made; else the licence it came with, such as CC0-1.0."));
     }
     let missing = |f: &str| EngineError::new("missing_file", f, "There is no such file.");
+    // From another program: its polygons become the start of a command list.
+    if about.kind == ItemKind::Model && file.to_ascii_lowercase().ends_with(".fbx") {
+        let path = inside(root, file)?;
+        if !path.is_file() {
+            return Err(missing(file));
+        }
+        let height = about.height_m;
+        if height.is_some_and(|h| !(0.01..=100.0).contains(&h)) {
+            return Err(EngineError::new("bad_argument", "height_m", "Heights are 0.01 to 100 m."));
+        }
+        let mesh = base_mesh::import(&path, file, &about.parts, height)?;
+        let made = library.join(format!(".import-{}", std::process::id()));
+        let kept = save_base(library, &made, &id, &mesh, about);
+        let _ = std::fs::remove_dir_all(&made);
+        return kept;
+    }
     // The asset's files by what comes after its name.
     let stem = [asset_tools::MODEL, asset_tools::PAINT, ".glb"]
         .iter()
@@ -535,7 +599,7 @@ pub fn save(
             let ends: &[&str] = if about.kind == ItemKind::Material {
                 &[asset_tools::PAINT]
             } else {
-                &[".glb", asset_tools::MODEL, asset_tools::PAINT]
+                &[".glb", asset_tools::MODEL, asset_tools::PAINT, BASE]
             };
             for end in ends {
                 let path = inside(root, &format!("{stem}{end}"))?;
@@ -572,7 +636,9 @@ pub fn save(
     let mut picture = None;
     if about.kind == ItemKind::Model {
         let shown = stem.map_or_else(|| file.to_string(), |s| format!("{s}.glb"));
-        let expect = Expect::from_plan(root, &shown);
+        let mut expect = Expect::from_plan(root, &shown);
+        // Clothes and eye sockets of a base mesh have open borders.
+        expect.open |= files.iter().any(|(f, _)| f.ends_with(BASE));
         let check = check_asset(&files[0].1, &shown, &expect)?;
         if !check.passed {
             let problems: Vec<_> = check.items.iter().flat_map(|i| i.problems.clone()).collect();
@@ -634,20 +700,23 @@ pub(crate) fn definitions() -> Vec<Value> {
                 "query": s("Words, such as \"wood chair\"; empty lists everything"),
                 "kind": s("model, material, texture, sprite, tiles, sound, font or graph"),
                 "source": s("built_in, yours or project"),
+                "offset": {"type":"integer","minimum":0,"description":"Start at next_offset to continue a search."},
             }),
             &[],
         ),
         tool(
             "library_add",
             "Copies a library item into the project and notes its licence in docs/credits.md. Models made with model_run stay editable.",
-            json!({ "item": s("Its id from library_search"), "name": s("Its name in the project; default its own") }),
+            json!({ "item": s("Its id from library_search"), "name": s("Its name in the project; default its own"),"dry_run":{"type":"boolean","description":"Preview paths, licence and conflicts without writing."} }),
             &["item"],
         ),
         tool(
             "library_save",
-            "Keeps an asset of this project in the library, for every project of this user. Models must pass the asset gate.",
+            "Keeps an asset of this project in the library, for every project of this user. Models must pass the asset gate. An .fbx becomes a base mesh that model_run goes on from.",
             json!({
-                "file": s("assets/models/chair.glb"), "name": s("Oak chair"),
+                "file": s("assets/models/chair.glb"), "height_m": { "type": "number" },
+                "parts": { "type": "array", "items": { "type": "string" } },
+                "name": s("Oak chair"),
                 "kind": s("Default model"),
                 "tags": { "type": "array", "items": { "type": "string" } },
                 "licence": s("\"Own work\" when it was made here, else the licence it came with"),
@@ -668,6 +737,26 @@ fn kind_arg(args: &Value) -> Result<Option<ItemKind>, EngineError> {
     })
 }
 
+/// Describes Poly Haven map suffixes after project renaming. A single
+/// greyscale image drives either bump or true displacement.
+fn texture_maps(files: &[String]) -> Value {
+    let mut maps = serde_json::Map::new();
+    for file in files {
+        let Some((base, _)) = file.rsplit_once('.') else { continue };
+        let Some((_, suffix)) = base.rsplit_once('-') else { continue };
+        let (channel, space) = match suffix {
+            "diff" => ("base_color", "sRGB"),
+            "nor_gl" => ("normal_opengl", "linear"),
+            "rough" => ("roughness", "linear"),
+            "ao" => ("occlusion", "linear"),
+            "disp" => ("height_displacement", "linear"),
+            _ => continue,
+        };
+        maps.insert(channel.into(), json!({"file":file,"color_space":space}));
+    }
+    Value::Object(maps)
+}
+
 /// Runs a `library_*` tool. `yours` is the user's library folder.
 pub(crate) fn call(
     yours: Option<&Path>,
@@ -684,7 +773,24 @@ pub(crate) fn call(
             let library = Library::open(yours, Some(root));
             let (pack, item) = library.find(need_str(args, "item")?)?;
             let name = args.get("name").and_then(Value::as_str).unwrap_or(&item.id);
-            let files = add(root, pack, item, name)?;
+            let preview = match args.get("dry_run") {
+                None => false,
+                Some(Value::Bool(v)) => *v,
+                _ => {
+                    return Err(EngineError::new(
+                        "bad_argument",
+                        "dry_run",
+                        "Expected true or false.",
+                    ));
+                }
+            };
+            let files = import_item(root, pack, item, name, preview)?;
+            let maps = (item.kind == ItemKind::Texture).then(|| texture_maps(&files));
+            if preview {
+                return Ok(ok(
+                    json!({"dry_run":true,"maps":maps,"item":full_id(pack,item),"files":files,"credit_file":"docs/credits.md","licence":pack.licence(item),"origin":item.source.as_ref().or(pack.pack.source.as_ref())}),
+                ));
+            }
             let next = match item.kind {
                 ItemKind::Model => {
                     "Use it in a scene: mesh { shape: { type: model, file } }. Change it with model_run and paint_run when it has those files."
@@ -692,10 +798,15 @@ pub(crate) fn call(
                 ItemKind::Material => {
                     "Run its lines on a model: read the file and give them to paint_run."
                 }
+                ItemKind::Texture
+                    if maps.as_ref().and_then(Value::as_object).is_some_and(|m| !m.is_empty()) =>
+                {
+                    "Use the named maps with their indicated color spaces. Set displacement scale for the scene."
+                }
                 _ => "Use the first file in a scene, material or HUD.",
             };
             Ok(ok(json!({
-                "added": full_id(pack, item), "files": files, "licence": pack.licence(item),
+                "added": full_id(pack, item), "files": files, "maps":maps, "licence": pack.licence(item),
                 "size_m": item.size_m, "next": next,
             })))
         }
@@ -710,6 +821,10 @@ pub(crate) fn call(
                 tags: tags.filter_map(|t| t.as_str().map(str::to_lowercase)).take(20).collect(),
                 licence: need_str(args, "licence")?,
                 source: args.get("source").and_then(Value::as_str).map(str::to_string),
+                height_m: args.get("height_m").and_then(Value::as_f64).map(|h| h as f32),
+                parts: (args.get("parts").and_then(Value::as_array).into_iter().flatten())
+                    .filter_map(|p| p.as_str().map(str::to_string))
+                    .collect(),
             };
             let id = save(yours, root, need_str(args, "file")?, &about)?;
             Ok(ok(json!({ "saved": id, "next": "library_search finds it in every project." })))
@@ -731,6 +846,15 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
         }
     };
     let found = library.search(query, kind_arg(args)?, source);
+    let offset = match args.get("offset") {
+        None => 0,
+        Some(v) => v.as_u64().and_then(|i| usize::try_from(i).ok()).ok_or_else(|| {
+            EngineError::new("bad_argument", "offset", "Expected a nonnegative integer.")
+        })?,
+    };
+    let total = found.len();
+    let found = &found[offset.min(total)..];
+    let next_offset = (found.len() > FOUND).then(|| offset + FOUND);
     let items: Vec<Value> = found
         .iter()
         .take(FOUND)
@@ -738,8 +862,8 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
             json!({
                 "item": full_id(p, i), "name": i.name, "kind": i.kind, "tags": i.tags,
                 "size_m": i.size_m, "triangles": i.triangles, "licence": p.licence(i),
-                "source": p.source.name(),
-                "editable": i.files.iter().any(|f| f.ends_with(asset_tools::MODEL)),
+                "source": p.source.name(), "origin":i.source.as_ref().or(p.pack.source.as_ref()),
+                "editable": i.files.iter().any(|f| f.ends_with(asset_tools::MODEL) || f.ends_with(asset_tools::PAINT)),
             })
         })
         .collect();
@@ -748,9 +872,11 @@ fn search(library: &Library, args: &Value) -> Result<ToolOutput, EngineError> {
     tags.sort_unstable();
     tags.dedup();
     let mut out = ok(json!({
-        "found": found.len(), "items": items,
+        "found": total, "items": items, "offset":offset,"next_offset":next_offset,
         "refused_packs": library.refused.iter().map(|e| e.to_json()["error"].clone()).collect::<Vec<_>>(),
-        "next": if found.is_empty() {
+        "next": if total>0 && found.is_empty() {
+            "End of results.".into()
+        }else if found.is_empty() {
             format!("Nothing fits. Try one of these tags, or make it with model_run: {}.", tags.join(", "))
         } else {
             "Put one in the project with library_add.".into()

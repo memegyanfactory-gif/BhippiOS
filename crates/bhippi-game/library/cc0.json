@@ -1,0 +1,50 @@
+{
+  "format": "bhippi-pack",
+  "version": 1,
+  "name": "Khronos sample props",
+  "licence": "CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/",
+  "items": [
+    {
+      "id": "avocado",
+      "name": "Avocado",
+      "kind": "model",
+      "tags": [
+        "fruit",
+        "food",
+        "kitchen"
+      ],
+      "files": [
+        "avocado.glb"
+      ],
+      "thumbnail": "avocado.png",
+      "size_m": [
+        0.04256182163953781,
+        0.06289579719305038,
+        0.027618002146482468
+      ],
+      "triangles": 682,
+      "source": "Microsoft https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Avocado"
+    },
+    {
+      "id": "lantern",
+      "name": "Lantern",
+      "kind": "model",
+      "tags": [
+        "lighting",
+        "metal",
+        "outdoor"
+      ],
+      "files": [
+        "lantern.glb"
+      ],
+      "thumbnail": "lantern.png",
+      "size_m": [
+        0.15491198003292084,
+        0.2566421627998352,
+        0.04631419479846954
+      ],
+      "triangles": 5394,
+      "source": "Microsoft, sbtron and Frank Galligan https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Lantern (scaled to 1%)"
+    }
+  ]
+}

@@ -429,7 +429,7 @@ impl Shell {
                 ),
                 setting_row(
                     "Sub-chats per chat",
-                    "How many sub-chats one chat may have open at once.",
+                    "How many sub-chats may work at once. Finished chats free their slots.",
                     choices(
                         "subchats-max",
                         [1usize, 2, 3, 4, 6, 8].map(|n| (n, n.to_string())),

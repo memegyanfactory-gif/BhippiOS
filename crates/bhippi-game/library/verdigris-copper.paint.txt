@@ -1,0 +1,6 @@
+# Editable periodic finish. Apply after uv_unwrap and bake.
+layer_add_fill name=body base_color=[0.77, 0.39, 0.19] metallic=1 roughness=0.26
+layer_add_fill name=veins base_color=[0.05, 0.45, 0.39] metallic=0 roughness=0.65 height=0.56
+mask_generator layer=veins kind=flow amount=0.42 softness=0.22 scale=6 seed=8
+layer_add_fill name=fleck base_color=[0.05, 0.45, 0.39] roughness=0.42
+mask_generator layer=fleck kind=flow amount=0.21 softness=0.18 scale=24 seed=9

@@ -489,7 +489,7 @@ impl ChatTools {
                 "Start a parallel sub-chat in this project on one independent part; it reports \
                  back. Returns its id.",
                 json!({
-                    "role": { "type": "string", "description": "Roster label: Code, Review, Design…" },
+                    "role": { "type": "string", "description": "Optional roster label. Unknown labels use Code.", "examples":TEAM_ROLES },
                     "brief": { "type": "string", "description": "Standalone brief: goal, context, constraints, how to verify." },
                     "agent": { "type": "string", "description": "Default: yours." },
                     "model": { "type": "string", "description": "Default: yours." },
@@ -559,13 +559,14 @@ impl ChatTools {
                 let (agent, note) = self.screen_agent(text_arg(args, "agent"));
                 // A model belongs to the agent asked for, not to the fallback.
                 let model = if note.is_some() { None } else { text_arg(args, "model") };
-                let role = text_arg(args, "role")
-                    .map(|role| {
-                        TEAM_ROLES.into_iter().find(|r| r.eq_ignore_ascii_case(&role)).ok_or_else(
-                            || format!("Unknown team role. Use one of: {}.", TEAM_ROLES.join(", ")),
-                        )
-                    })
-                    .transpose()?;
+                // A roster label is optional presentation metadata. It
+                // cannot elevate permissions or invalidate a valid brief.
+                let role = text_arg(args, "role").map(|role| {
+                    TEAM_ROLES
+                        .into_iter()
+                        .find(|r| r.eq_ignore_ascii_case(role.trim()))
+                        .unwrap_or("Code")
+                });
                 let mut brief = required(args, "brief", name)?;
                 if let Some(label) = role {
                     brief = format!(
@@ -584,7 +585,14 @@ impl ChatTools {
                 if let Some(label) = role {
                     self.ops.set_team_role(&chat.id, label);
                 }
-                let open = self.ops.subchats(me).iter().filter(|e| e.depth == 1).count();
+                let children = self.ops.subchats(me);
+                let open = children
+                    .iter()
+                    .filter(|e| {
+                        e.depth == 1
+                            && (e.chat.id == chat.id || !bhippi_core::is_settled(e.chat.status))
+                    })
+                    .count();
                 let max = self.ops.subchat_settings().max_children;
                 let note = note.map(|n| format!("{n}\n")).unwrap_or_default();
                 Ok(format!(
@@ -653,7 +661,10 @@ impl ChatTools {
             overview.my_project.as_deref().ok_or("Choose a project chat to plan its website.")?;
         let settings = self.ops.subchat_settings();
         let children = self.ops.subchats(me);
-        let open = children.iter().filter(|entry| entry.depth == 1).count();
+        let open = children
+            .iter()
+            .filter(|entry| entry.depth == 1 && !bhippi_core::is_settled(entry.chat.status))
+            .count();
         let busy = children
             .iter()
             .filter(|entry| {
@@ -713,11 +724,19 @@ impl ChatTools {
         if with_limits {
             let settings = self.ops.subchat_settings();
             let open = entries.iter().filter(|e| e.depth == 1).count();
+            let active = entries
+                .iter()
+                .filter(|e| e.depth == 1 && !bhippi_core::is_settled(e.chat.status))
+                .count();
             let budget = self.ops.tree_budget(me);
+            let summary = if open > settings.max_children {
+                format!("{open} chats in history, {} concurrent slots", settings.max_children)
+            } else {
+                format!("{open} of {} open sub-chats", settings.max_children)
+            };
             out.push_str(&format!(
-                "\nLimits: {open} of {} open sub-chats, nesting up to {} deep{}. This tree has \
+                "\nLimits: {summary}, nesting up to {} deep{}. {active} active. Finished chats free their slots. This tree has \
                  spent {}{}.",
-                settings.max_children,
                 settings.max_depth,
                 if settings.enabled { "" } else { " (the user has turned new sub-chats off)" },
                 budget.describe(),
@@ -1675,7 +1694,7 @@ impl ChatOps for CoreChatOps {
         if !self.hub.is_below(ancestor, &found.id) {
             return Err(format!(
                 "{} is not one of your sub-chats; you can only manage chats you started (see \
-                 subchat_list).",
+                 subchat_list). Follow it with chat_status and chat_result.",
                 found.planet_name
             ));
         }
@@ -2656,6 +2675,28 @@ mod tests {
             .filter_map(|e| s.tools.ops.team_role(&e.chat.id))
             .collect();
         assert!(roles.contains(&"Review"), "{roles:?}");
+    }
+
+    #[test]
+    fn descriptive_role_and_four_finished_children_allow_a_new_spawn() {
+        let s = setup();
+        let me = user_chat(&s);
+        let id = me.chat_id.as_deref().unwrap();
+        s.store.lock().unwrap().set_chat_status(id, ChatStatus::Running).unwrap();
+        for _ in 0..5 {
+            let (error, msg) = call(
+                &s.tools,
+                &me,
+                "subchat_spawn",
+                json!({"brief":"Finish the next task","role":"G3 completion"}),
+            );
+            assert!(!error, "{msg}");
+            let (error, msg) = call(&s.tools, &me, "subchat_wait", json!({"timeout_s":5}));
+            assert!(!error, "{msg}");
+        }
+        let entries = s.tools.ops.subchats(id);
+        assert_eq!(entries.len(), 5);
+        assert!(entries.iter().all(|e| s.tools.ops.team_role(&e.chat.id) == Some("Code")));
     }
 
     #[test]

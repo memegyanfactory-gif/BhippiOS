@@ -27,6 +27,9 @@ struct Frame {
     cascades: array<mat4x4<f32>, 3>,
     light_count: vec4<u32>,
     lights: array<GpuLight, 16>,
+    background: vec4<f32>,  // rgb linear, w 1 when the sky is shown instead
+    grid_min: vec4<f32>,    // the baked grid's corner, w 0 live, 1 baked, 2 no soft light
+    grid_size: vec4<f32>,   // its size, w how far off a surface it is read
 }
 
 struct Object {
@@ -47,6 +50,11 @@ struct Object {
 @group(2) @binding(3) var occlusion_tex: texture_2d<f32>;
 @group(2) @binding(4) var normal_tex: texture_2d<f32>;
 @group(2) @binding(5) var emissive_tex: texture_2d<f32>;
+
+@group(3) @binding(0) var grid_mean: texture_3d<f32>;
+@group(3) @binding(1) var grid_x: texture_3d<f32>;
+@group(3) @binding(2) var grid_y: texture_3d<f32>;
+@group(3) @binding(3) var grid_z: texture_3d<f32>;
 
 // ---- sky ----------------------------------------------------------------
 
@@ -77,6 +85,9 @@ fn sky_color(dir: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
+    if frame.background.w < 0.5 {
+        return vec4<f32>(frame.background.rgb, 1.0);
+    }
     let far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
     let dir = normalize(far.xyz / far.w - frame.camera_pos.xyz);
     var c = sky_color(dir);
@@ -180,6 +191,59 @@ fn bumped(n: vec3<f32>, p: vec3<f32>, uv: vec2<f32>, texel: vec3<f32>, strength:
     return normalize((t * m.x - down * m.y) * s * strength + n * max(m.z, 0.001));
 }
 
+// `falling` in render/probes.rs, for the three colours at once.
+fn falling(mean: vec3<f32>, x: vec3<f32>, y: vec3<f32>, z: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let long = sqrt(x * x + y * y + z * z);
+    let r = min(long / max(3.0 * mean, vec3<f32>(1e-6)), vec3<f32>(1.0));
+    let q = max(0.5 + 0.5 * (x * n.x + y * n.y + z * n.z) / max(long, vec3<f32>(1e-6)), vec3<f32>(1e-4));
+    let a = (1.0 - r) / (1.0 + r);
+    let p = 1.0 + 2.0 * r;
+    return mean * (a + (1.0 - a) * (p + 1.0) * pow(q, p));
+}
+
+// Baked light at a place (`LightGrid::at`): the 8 probes round it, those
+// behind the surface counting for little.
+fn baked_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let dims = vec3<i32>(textureDimensions(grid_mean));
+    let step = frame.grid_size.xyz / vec3<f32>(dims);
+    let p = world + n * frame.grid_size.w;
+    let f = clamp((p - frame.grid_min.xyz) / step - 0.5, vec3<f32>(0.0), vec3<f32>(dims - 1));
+    let lo = vec3<i32>(floor(f));
+    let t = f - floor(f);
+    var sum = vec3<f32>(0.0);
+    var total = 0.0;
+    for (var k = 0; k < 8; k++) {
+        let up = vec3<i32>(k & 1, (k >> 1u) & 1, (k >> 2u) & 1);
+        let i = min(lo + up, dims - 1);
+        let near = mix(1.0 - t, t, vec3<f32>(up));
+        let at = frame.grid_min.xyz + (vec3<f32>(i) + 0.5) * step;
+        let to = at - p;
+        let facing = dot(to / max(length(to), 1e-6), n) * 0.5 + 0.5;
+        let w = near.x * near.y * near.z * (facing * facing + 0.15);
+        if w <= 0.0 {
+            continue;
+        }
+        total += w;
+        sum += w * falling(textureLoad(grid_mean, i, 0).rgb, textureLoad(grid_x, i, 0).rgb,
+            textureLoad(grid_y, i, 0).rgb, textureLoad(grid_z, i, 0).rgb, n);
+    }
+    return sum / max(total, 1e-6);
+}
+
+// The soft light on a surface: white under an even white sky.
+fn soft_light(world: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    if frame.grid_min.w > 1.5 {
+        return vec3<f32>(0.0);
+    }
+    if frame.grid_min.w > 0.5 {
+        return baked_light(world, n);
+    }
+    // The sky colours, by which way the surface faces. Overhead it is half
+    // horizon, half zenith (less blue).
+    let overhead = mix(frame.sky_horizon.rgb, frame.sky_top.rgb, 0.5);
+    return mix(frame.sky_ground.rgb, overhead, n.y * 0.5 + 0.5) * frame.sky_top.w;
+}
+
 @fragment
 fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     var n = normalize(in.normal);
@@ -198,10 +262,7 @@ fn fs_mesh(in: MeshOut, @builtin(front_facing) front: bool) -> @location(0) vec4
     if object.material.w > 0.0 {
         n = bumped(n, in.world, in.uv, textureSample(normal_tex, base_sampler, in.uv).xyz, object.material.w);
     }
-    // Ambient from the sky colours, by which way the surface faces.
-    // The sky lights softly: overhead it is half horizon, half zenith (less blue).
-    let overhead = mix(frame.sky_horizon.rgb, frame.sky_top.rgb, 0.5);
-    let ambient = mix(frame.sky_ground.rgb, overhead, n.y * 0.5 + 0.5) * frame.sky_top.w;
+    let ambient = soft_light(in.world, n);
     var c = albedo * ambient * (1.0 - metallic * 0.5) * occlusion;
     if frame.sun_dir.w > 0.5 {
         let l = normalize(frame.sun_dir.xyz);

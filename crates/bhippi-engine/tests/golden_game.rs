@@ -9,7 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use bhippi_engine::render::{
-    Camera, GameRenderer, Light, LightKind, MeshRenderer, Primitive, Sky, Surface,
+    Camera, Environment, EnvironmentMode, GameRenderer, Light, LightKind, MeshRenderer, Primitive,
+    Sky, Surface,
 };
 use bhippi_engine::twod::{Camera2d, Grid, Sprite, Tilemap};
 use bhippi_engine::world::{Name, Transform, World};
@@ -190,6 +191,85 @@ fn the_game_renderer_matches_its_references() {
     check("game-3d", r.render(&scene_3d(), &[], &[], 480, 270).unwrap());
     check("game-2d", r.render(&scene_2d(&dir), &[], &[], 480, 270).unwrap());
     assert!(r.errors.is_empty(), "{:?}", r.errors);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A room open to the front with a red and a green wall, a doorway of sun
+/// and a lamp behind a screen.
+fn scene_room() -> World {
+    let mut w = World::new();
+    let c = put(&mut w, "camera", Transform { translation: [0.0, 2.0, 8.5], ..Default::default() });
+    w.insert(c, Camera { fov: 50.0, ..Default::default() });
+    let sun =
+        put(&mut w, "sun", Transform { rotation: [-0.35, 0.35, 0.14, 0.86], ..Default::default() });
+    w.insert(sun, Light { kind: LightKind::Directional, intensity: 3.0, ..Default::default() });
+    w.insert(sun, Sky::default());
+    for (name, at, size, color) in [
+        ("floor", [0.0, -0.25, 0.0], [8.0, 0.5, 8.0], [0.8, 0.8, 0.8]),
+        ("ceiling", [0.0, 4.25, 0.0], [8.0, 0.5, 8.0], [0.8, 0.8, 0.8]),
+        ("back", [0.0, 2.0, -4.0], [8.0, 4.0, 0.5], [0.8, 0.8, 0.8]),
+        ("left", [-4.0, 2.0, 0.0], [0.5, 4.0, 8.0], [0.85, 0.12, 0.1]),
+        ("right", [4.0, 2.0, 0.0], [0.5, 4.0, 8.0], [0.15, 0.7, 0.2]),
+        ("screen", [1.8, 1.0, -1.5], [2.0, 2.0, 0.3], [0.8, 0.8, 0.8]),
+        ("block", [-1.6, 0.75, 0.0], [1.5, 1.5, 1.5], [0.9, 0.9, 0.9]),
+    ] {
+        let e = put(&mut w, name, Transform { translation: at, scale: size, ..Default::default() });
+        w.insert(
+            e,
+            MeshRenderer {
+                primitive: Some(Primitive::Cube),
+                surface: Surface {
+                    color: [color[0], color[1], color[2], 1.0],
+                    roughness: 0.9,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
+    let lamp =
+        put(&mut w, "lamp", Transform { translation: [2.0, 1.2, -2.8], ..Default::default() });
+    w.insert(
+        lamp,
+        Light { color: [1.0, 0.75, 0.45], intensity: 6.0, range: 8.0, ..Default::default() },
+    );
+    let env = w.spawn();
+    w.insert(env, Environment::default());
+    w
+}
+
+/// G3.27, C34: one room lit live, baked and by its lights alone.
+#[test]
+fn the_environment_modes_match_their_references() {
+    use bhippi_engine::render::probes::{BakeOptions, bake};
+    let dir = std::env::temp_dir().join(format!("bhippi-golden-light-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut r = match GameRenderer::new(&dir) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("no graphics adapter ({e}): skipped");
+            return;
+        }
+    };
+    let mut w = scene_room();
+    let options = BakeOptions { spacing: 0.75, ..Default::default() };
+    std::fs::write(dir.join("room.light"), bake(&w, &dir, &options).unwrap().to_bytes()).unwrap();
+    let env = w.query::<Environment>().next().unwrap().0;
+    for (name, mode, show_sky) in [
+        ("light-live", EnvironmentMode::Live, true),
+        ("light-baked", EnvironmentMode::Baked, true),
+        ("light-none", EnvironmentMode::None, false),
+    ] {
+        let baked = (mode == EnvironmentMode::Baked).then(|| "room.light".to_string());
+        w.insert(env, Environment { mode, show_sky, baked, ..Default::default() });
+        check(name, r.render(&w, &[], &[], 480, 270).unwrap());
+    }
+    assert!(r.errors.is_empty(), "{:?}", r.errors);
+    // A missing file says so and the sky lights the scene.
+    let baked = Some("gone.light".to_string());
+    w.insert(env, Environment { mode: EnvironmentMode::Baked, baked, ..Default::default() });
+    check("light-live", r.render(&w, &[], &[], 480, 270).unwrap());
+    assert_eq!(r.errors.len(), 1, "{:?}", r.errors);
     std::fs::remove_dir_all(&dir).ok();
 }
 

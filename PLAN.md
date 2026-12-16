@@ -552,3 +552,6 @@ Still open:
 - [ ] [Supercomputer Use](docs/supercomputer-use-plan.md) starts with the cursor badge and verified action feedback.
 
 - [x] Project awareness (2026-12-12). Report open chat IDs and terminal tabs by project in chat_list, terminal state in app_state and counts in chat context. Include worktrees and terminal-only projects. Keep shell output and arguments private. Verified by `terminal_ownership_uses_project_and_worktree_boundaries`, `project_terminals_are_independent_of_chat_counts_and_focus` and `terminal_inventory_tracks_hidden_tabs_and_close_for_both_roles` (202 core and 55 MCP tests passed).
+
+### Sub-chat reliability (owner, 2026-12-16)
+- [x] Allow descriptive optional roster labels without rejecting a valid brief. Limit concurrent work rather than retaining finished chats in the spawn count. Preserve depth, feature switch, budget and active capacity checks. Reproduce the four idle children case and the custom G3 role through the actual MCP tool. Handoff chats are no longer called sub-chats in chat_status. Verified by `only_unfinished_subchats_occupy_slots`, `descriptive_role_and_four_finished_children_allow_a_new_spawn` and `only_a_sub_chat_is_called_one`; workspace tests, clippy and `--smoke` passed 2026-12-16.
